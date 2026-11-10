@@ -156,7 +156,7 @@ export function createJsonTransport({ origin, fingerprint, timeoutMs = 10000, al
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
       || url.pathname !== '/') throw failure('invalid_console_origin');
   const agent = fingerprint ? createPinnedAgent(fingerprint) : new https.Agent({ keepAlive: false });
-  return async function request(method, pathname, { headers = {}, body, signal, beforeSend } = {}) {
+  return async function request(method, pathname, { headers = {}, body, signal, beforeSend, responseType = 'json' } = {}) {
     if (!['GET', 'POST', 'PUT', 'PATCH'].includes(method) || !pathname.startsWith('/')
         || pathname.startsWith('//') || (allowQuery ? /[\\#]/ : /[\\?#]/).test(pathname)
         || new URL(pathname, url).origin !== url.origin) {
@@ -166,21 +166,33 @@ export function createJsonTransport({ origin, fingerprint, timeoutMs = 10000, al
     beforeSend?.();
     return new Promise((resolve, reject) => {
       const payload = body === undefined ? undefined : JSON.stringify(body);
+      if (!['json', 'jpeg'].includes(responseType) || responseType === 'jpeg' && method !== 'GET') throw failure('invalid_response_type');
       const req = https.request(new URL(pathname, url), {
-        agent, method, headers: { accept: 'application/json', ...headers,
+        agent, method, headers: { accept: responseType === 'jpeg' ? 'image/jpeg' : 'application/json', ...headers,
           ...(payload ? { 'content-type': 'application/json', 'content-length': Buffer.byteLength(payload) } : {}) },
       }, res => {
         const chunks = [];
         let size = 0;
         res.on('data', chunk => {
           size += chunk.length;
-          if (size > LIMIT) res.destroy(failure('response_too_large'));
+          if (size > (responseType === 'jpeg' ? 512 * 1024 : LIMIT)) res.destroy(failure('response_too_large'));
           else chunks.push(chunk);
         });
         res.on('error', reject);
         res.on('end', () => {
           if (res.statusCode < 200 || res.statusCode >= 300) {
             reject(failure(`http_${res.statusCode}`));
+            return;
+          }
+          if (responseType === 'jpeg') {
+            const bytes = Buffer.concat(chunks);
+            if (!/^image\/jpeg(?:;|$)/i.test(res.headers['content-type'] || '')
+                || bytes.length < 4 || bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255
+                || bytes[bytes.length - 2] !== 255 || bytes[bytes.length - 1] !== 217) {
+              reject(failure('invalid_camera_image'));
+              return;
+            }
+            resolve({ data: bytes });
             return;
           }
           if (!/^application\/json(?:;|$)/i.test(res.headers['content-type'] || '')) {
@@ -255,6 +267,44 @@ export function createUnifiClient({ domain, origin, username, password, fingerpr
     return authenticating;
   }
   return {
+    async snapshot(cameraId, { signal, assertCurrent } = {}) {
+      if (domain !== 'protect' || !/^[a-f0-9]{24}$/.test(cameraId || '')
+          || typeof assertCurrent !== 'function') throw failure('invalid_camera_request');
+      assertCurrent();
+      const cookie = await authenticate(signal, assertCurrent);
+      assertCurrent();
+      let inventory;
+      try {
+        inventory = await request('GET', '/proxy/protect/api/bootstrap', {
+          headers: { cookie }, signal, beforeSend: assertCurrent,
+        });
+      } catch (error) {
+        session = null;
+        throw error;
+      }
+      const cameras = inventory.data?.cameras;
+      if (!Array.isArray(cameras) || cameras.length > 200) throw failure('invalid_camera_inventory');
+      const matches = cameras.filter(camera => camera.id === cameraId);
+      if (matches.length !== 1 || matches[0].isConnected !== true || matches[0].isAdopted !== true
+          || matches[0].isUpdating === true) throw failure('camera_not_ready');
+      assertCurrent();
+      let result;
+      try {
+        result = await request('GET', `/proxy/protect/api/cameras/${cameraId}/snapshot?w=640&h=360&force=true&ts=${now()}`, {
+          headers: { cookie }, signal, beforeSend: assertCurrent, responseType: 'jpeg',
+        });
+      } catch (error) {
+        session = null;
+        throw error;
+      }
+      assertCurrent();
+      if (!Buffer.isBuffer(result.data) || result.data.length > 512 * 1024 || result.data.length < 4
+          || result.data[0] !== 255 || result.data[1] !== 216 || result.data[2] !== 255
+          || result.data[result.data.length - 2] !== 255 || result.data[result.data.length - 1] !== 217) {
+        throw failure('invalid_camera_image');
+      }
+      return result.data;
+    },
     async read(operation, { signal, assertCurrent } = {}) {
       if (!OPERATIONS[domain].includes(operation)) throw failure('unsupported_operation');
       assertCurrent?.();

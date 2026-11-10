@@ -136,6 +136,8 @@ const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = re
 const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
 const { createMediaWidgetsRouter } = require('./lib/mediaWidgets');
+const { createMicrosoftTodoRouter } = require('./lib/microsoftTodo');
+const { createUnifiCameraRouter } = require('./lib/unifiCameraWidget');
 const { captureNativeBrowserFrame } = require('./lib/nativeBrowserFrame');
 const {
   failedRouteResponse: sentinelLinkedinFailedRouteResponse,
@@ -1462,6 +1464,24 @@ app.use('/api/frost/media', requireAuth, verifyCsrfUnsafe, createMediaWidgetsRou
   }),
   onError: details => logger.warn('app', 'Native music widget request failed', details),
 }));
+app.use('/api/frost/cameras', requireAuth, verifyCsrfUnsafe, createUnifiCameraRouter({
+  connect: () => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.read', 'operator.write'], clientDisplayName: 'SNFX native UniFi camera viewer',
+  }),
+  onError: details => logger.warn('app', 'Native UniFi camera viewer failed', details),
+}));
+for (const admin of [false, true]) {
+  app.use(admin ? '/api/admin/frost/todo' : '/api/frost/todo', requireAuth, verifyCsrfUnsafe, createMicrosoftTodoRouter({
+    admin,
+    connect: () => connectGateway({
+      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+      scopes: admin ? ['operator.read', 'operator.write', 'operator.admin'] : ['operator.read', 'operator.write'],
+      clientDisplayName: admin ? 'SNFX native Microsoft To Do setup' : 'SNFX native Microsoft To Do widget',
+    }),
+    onError: details => logger.warn('app', 'Native Microsoft To Do request failed', details),
+  }));
+}
 app.use('/api/frost/markdown-workspace', requireAuth, verifyCsrfUnsafe, createMarkdownWorkspaceRouter({
   workspace: createMarkdownWorkspace({
     enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',

@@ -1439,6 +1439,40 @@
                 </div>
               </div>
             </template>
+            <template id="widget-unifi-cameras-settings-template">
+              <div class="widget-admin-settings">
+                <p class="block-desc">Uses the native snfx-unifi plugin's configured Protect read account, console URL and TLS trust/pin. No camera credentials or stream URLs are sent to the browser. Enable the optional unifi_camera_widget tool for Frost to control views and display privacy by voice.</p>
+                <p class="block-desc">Opens floating by default; dock, undock and resize with the standard widget controls. Switch individual cameras or display all cameras in the grid. Uses authenticated, periodically refreshed camera previews (every 5 seconds), not video or audio streaming.</p>
+                <p class="block-desc">Display privacy starts on and removes previews when hidden, minimized or signed out. Turning it off permits viewing for ten minutes. This is display privacy only: camera recording and physical/device privacy settings are not changed. The native viewing state is shared by authenticated operators; local hidden/minimized viewers remain private until reopened and explicitly permitted.</p>
+              </div>
+            </template>
+            <template id="widget-microsoft-todo-settings-template">
+              <div class="widget-admin-settings" data-todo-admin>
+                <p class="block-desc">Direct Microsoft Graph integration through native OpenClaw. Register a Microsoft Entra public-client app with delegated Tasks.ReadWrite and offline_access, and enable public client flows. Supports personal or work/school accounts permitted by your app and tenant. No client secret or Microsoft password is required here. Tokens stay in OpenClaw's private local credential store, never in the browser or repository. Install and enable snfx-todo first; grant its microsoft_todo tool to Frost for chat and voice.</p>
+                <div class="form-group">
+                  <label for="widget-todo-client-id">Application (client) ID</label>
+                  <input id="widget-todo-client-id" name="clientId" type="text" class="input" maxlength="36" autocomplete="off" />
+                </div>
+                <div class="form-group">
+                  <label for="widget-todo-tenant">Tenant ID or account type</label>
+                  <input id="widget-todo-tenant" name="tenant" type="text" class="input" maxlength="36" value="common" placeholder="common, consumers, organizations, or tenant UUID" />
+                </div>
+                <div class="form-group">
+                  <label for="widget-todo-list">Default list ID (optional)</label>
+                  <input id="widget-todo-list" name="defaultListId" type="text" class="input" maxlength="2048" autocomplete="off" />
+                  <small class="form-hint">Blank selects the first available list. The widget lets you switch lists; ask Frost to list your Microsoft To Do list IDs.</small>
+                </div>
+                <div class="btn-group">
+                  <button type="button" class="btn btn-secondary" data-todo-action="get">Load status</button>
+                  <button type="button" class="btn btn-secondary" data-todo-action="update">Save Microsoft setup</button>
+                  <button type="button" class="btn btn-secondary" data-todo-action="connect">Connect Microsoft account</button>
+                  <button type="button" class="btn btn-secondary" data-todo-action="disconnect">Disconnect account</button>
+                </div>
+                <p data-todo-signin hidden><a data-todo-link target="_blank" rel="noopener noreferrer">Open Microsoft sign-in</a> and enter <strong data-todo-code></strong>.</p>
+                <p class="status-msg" role="status" aria-live="polite">Load native connection status.</p>
+                <small class="form-hint">Connection setup saves separately from the widget enable checkbox. This is one instance-owned Microsoft account, visible to authenticated Frost operators; do not connect an account you do not want them to manage. Changing the client or tenant disconnects the previous account.</small>
+              </div>
+            </template>
             <template id="widget-home-assistant-settings-template">
               <div class="widget-admin-settings">
                 <div class="form-group">
@@ -2028,7 +2062,7 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=1"></script>
-  <script src="/js/admin.js?v=113"></script>
+  <script src="/js/admin.js?v=114"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

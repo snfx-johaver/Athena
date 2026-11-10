@@ -19,7 +19,8 @@ function mockSettingsSdk(source, folder) {
   ).replace(
     "import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';",
     "const dispatchGatewayMethod = () => { throw Error('unexpected management dispatch'); };"
-  ).replace("'./native-settings.mjs'", JSON.stringify(pathToFileURL(path.join(folder, 'native-settings.mjs')).href));
+  ).replace("'./native-settings.mjs'", JSON.stringify(pathToFileURL(path.join(folder, 'native-settings.mjs')).href))
+    .replace("'./camera-widget.mjs'", JSON.stringify(pathToFileURL(path.join(folder, 'camera-widget.mjs')).href));
 }
 
 async function loadNativeEntry(clientUrl) {
@@ -800,14 +801,20 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
       registerTool(tool, options) { tools.push({ tool, options }); } });
     assert.equal(hooks.length, 1);
     assert.equal(hooks[0].name, 'before_tool_call');
-    assert.equal(tools.length, 4);
+    assert.equal(tools.length, 5);
     const manifest = JSON.parse(fs.readFileSync(path.join(folder, 'openclaw.plugin.json'), 'utf8'));
-    assert.deepEqual(manifest.contracts.tools, TOOLS);
+    assert.deepEqual(manifest.contracts.tools, [...TOOLS, 'unifi_camera_widget']);
     for (const { tool: descriptor, options } of tools) {
       assert.equal(descriptor.contextVersion, 2);
       assert.equal(options.optional, true);
       const tool = descriptor.create(baseContext);
       assert.deepEqual(options.names, [tool.name]);
+      if (tool.name === 'unifi_camera_widget') {
+        assert.deepEqual(tool.parameters.properties.operation.enum, ['status', 'view', 'privacy']);
+        await assert.rejects(descriptor.create({ ...baseContext, assertInvocationCurrent: undefined })
+          .execute('call', { operation: 'privacy', enabled: false }), /current-camera-invocation-required/);
+        continue;
+      }
       if (READ_TOOLS.includes(tool.name)) {
         assert.deepEqual(tool.parameters.properties.operation.enum, OPERATIONS[tool.name.includes('network') ? 'network' : 'protect']);
         assert.equal(hooks[0].callback({ toolName: tool.name, params: { operation: 'health' } }, baseContext), undefined);

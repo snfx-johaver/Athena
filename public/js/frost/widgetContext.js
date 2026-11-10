@@ -1,4 +1,6 @@
 const WIDGET_CONTEXT_PATTERNS = [
+  ['microsoft-todo', /\b(microsoft to[ -]?do|to[ -]?do list|task list|takenlijst)\b/i],
+  ['unifi-cameras', /\b(cameras?|unifi protect|camerabeelden)\b/i],
   ['spotify', /\b(spotify|sonos)\b/i],
   ['markdown-workspace', /\b(openclaw markdown|markdown workspace|markdown files?|md files?)\b/i],
   ['weather', /\b(weather|forecast|temperature outside|outside temperature|weer|weersverwachting)\b/i],
@@ -32,6 +34,8 @@ const WIDGET_CONTEXT_PATTERNS = [
 ];
 
 const WIDGET_COMMAND_TARGETS = [
+  ['microsoft-todo', 'Microsoft To Do', ['todo', 'to do', 'to-do', 'todo list', 'task list', 'tasks', 'takenlijst']],
+  ['unifi-cameras', 'UniFi cameras', ['cameras', 'camera', 'home cameras', 'protect cameras', 'camerabeelden']],
   ['spotify', 'Spotify', ['spotify control', 'spotify music', 'sonos', 'sonos control', 'sonos music']],
   ['markdown-workspace', 'OpenClaw Markdown', ['markdown workspace', 'markdown files', 'md files']],
   ['routing-flow', 'System routing map', ['routing map', 'system routing']],
@@ -493,6 +497,9 @@ export function parseWidgetCommand(text) {
     ? contextualWidgetIds
     : exports.contextualWidgetIds)(input);
   if (!ids.length) return null;
+  if (ids.includes('unifi-cameras') && !/^(?:please\s+)?(?:open|show|close|hide|minimize|expand)\s+(?:the\s+)?(?:unifi\s+|home\s+|protect\s+)?cameras?\s*[.!?]*$/i.test(input)) {
+    return null;
+  }
   let action = '';
   if (/\b(close|hide|remove|dismiss|sluit|verberg)\b/i.test(input)) action = 'close';
   else if (/\b(minimi[sz]e|collapse|inklappen)\b/i.test(input)) action = 'minimize';

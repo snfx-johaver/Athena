@@ -1,5 +1,6 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { createUnifiClient, loadCredentials, OPERATIONS } from './client.mjs';
+import { registerCameraWidget, createCameraTransport } from './camera-widget.mjs';
 import { approvalForChange, createControlTool, ownsUnifi } from './controls.mjs';
 import { readSecretFileSync, writePrivateSecretFileAtomic } from 'openclaw/plugin-sdk/secret-file-runtime';
 import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';
@@ -40,6 +41,15 @@ export default definePluginEntry({
         observedAt: source.observedAt, count: source.data.count, complete: true };
     });
     const clients = new Map();
+    let previewClient;
+    registerCameraWidget(api, () => {
+      if (!previewClient) previewClient = createUnifiClient({
+        domain: 'protect', origin: config.origin, fingerprint: config.certificateSha256,
+        ...loadCredentials('protect', config.credentialFiles?.protect),
+        request: createCameraTransport(config),
+      });
+      return previewClient;
+    });
     let networkReader;
     const client = domain => {
       if (!clients.has(domain)) clients.set(domain, createUnifiClient({
