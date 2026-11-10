@@ -4294,7 +4294,7 @@ async function setupVoice() {
       const focused = document.activeElement;
       savedWidgetLayout = activityWidgetLayout(layout.widgets, nativeActivityEnabled);
       if (!Object.hasOwn(savedWidgetLayout, 'unifi-cameras')) {
-        savedWidgetLayout['unifi-cameras'] = { rail: 'right',
+        savedWidgetLayout['unifi-cameras'] = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
           floating: defaultCameraFloatingGeometry(window.innerWidth, window.innerHeight) };
       }
       Object.assign(columnPreferences, layout.columns);

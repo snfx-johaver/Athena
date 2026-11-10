@@ -618,7 +618,8 @@ async function main() {
       ui.edit();
       account = 'b';
       events['snfx-auth']({ detail: { authenticated: true, accountScope: widgetAccountScope('admin:22') } });
-      const defaultCamera = { rail: 'right', floating: { x: 250, y: 40, width: 900, height: 720 } };
+      const defaultCamera = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
+        floating: { x: 250, y: 40, width: 900, height: 720 } };
       assert.deepEqual(ui.widgets, { 'unifi-cameras': defaultCamera });
       assert.equal(ui.columns.left, 1);
       assert.equal(panel.placement.column, 0);
