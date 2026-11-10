@@ -217,13 +217,23 @@ async function widgetAdminContract() {
       return { ok: res.statusCode === 200, json: async () => res.payload };
     },
   });
-  vm.runInContext(shippedFunction(admin, 'loadWidgets'), ui);
+  const loadWidgets = shippedFunction(admin, 'loadWidgets');
+  const todoImport = "await import('/js/frost/microsoftTodoAdmin.js?v=1')";
+  assert.equal(loadWidgets.split(todoImport).length, 2, 'Inject only the browser module-loader boundary');
+  let todoMounts = 0;
+  ui.todoAdminModule = { mountMicrosoftTodoAdmin(root, headers) {
+    assert.equal(root, byId('widgets-list'));
+    assert.equal(headers()['X-CSRF-Token'], 'fixture');
+    todoMounts++;
+  } };
+  vm.runInContext(loadWidgets.replace(todoImport, 'todoAdminModule'), ui);
   const start = admin.indexOf("  document.getElementById('save-widgets-btn').addEventListener");
   const end = admin.indexOf("\n  document.querySelectorAll('.sidebar-link", start);
   assert.ok(end > start);
   vm.runInContext(admin.slice(start, end), ui);
   await ui.loadWidgets();
   assert.equal(ui.widgetsLoaded, true);
+  assert.equal(todoMounts, 1, 'Existing widget setup also mounts Microsoft account setup');
   assert.equal(byId('widget-home-assistant-mcp-url').value, '');
   assert.deepEqual(JSON.parse(byId('widget-home-assistant-mapping').value), { shoppingListEntity: 'todo.local' });
   byId('widget-home-assistant-mapping').value = JSON.stringify({ badges: [{ entity: 'light.local', name: 'Local lights' }] });
