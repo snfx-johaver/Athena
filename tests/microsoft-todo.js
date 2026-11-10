@@ -13,6 +13,66 @@ const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const config = { clientId: '00000000-0000-0000-0000-000000000001', tenant: 'common', defaultListId: '' };
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+test('real Admin controller saves current revisions, shows device consent, polls and reports errors without leaking tokens', async () => {
+  const dom = fixtureDom(), doc = dom.document;
+  const form = doc.createElement('section');
+  form.setAttribute('data-todo-admin', '');
+  doc.body.append(form);
+  function element(tag, attribute, value) {
+    const node = doc.createElement(tag); node.setAttribute(attribute, value); form.append(node); return node;
+  }
+  const status = element('p', 'role', 'status');
+  const client = element('input', 'name', 'clientId');
+  element('input', 'name', 'tenant');
+  element('input', 'name', 'defaultListId');
+  const signIn = element('div', 'data-todo-signin', '');
+  const code = element('code', 'data-todo-code', '');
+  const link = element('a', 'data-todo-link', '');
+  const buttons = {};
+  for (const action of ['get', 'update', 'connect', 'disconnect']) {
+    const button = element('button', 'data-todo-action', action);
+    button.dataset.todoAction = action;
+    button.click = () => form.fire('click', { target: button });
+    buttons[action] = button;
+  }
+  const calls = [];
+  let failed = false;
+  dom.globals.fetch = async (url, init) => {
+    assert.equal(init.headers['X-CSRF-Token'], 'fixture-token');
+    assert.equal(init.credentials, 'same-origin');
+    const action = url.split('/').pop(), body = JSON.parse(init.body);
+    calls.push({ action, body });
+    if (failed) return json({ message: 'Planted native setup failure' }, 503);
+    return json({ revision: action === 'get' ? 'first-revision' : 'next-revision',
+      configured: true, connected: action === 'poll', values: config,
+      ...(action === 'connect' ? { verificationUri: 'https://www.microsoft.com/link', userCode: 'ABCD-EFGH', interval: 5000 } : {}) });
+  };
+  dom.load('microsoftTodoAdmin.js', ['mountMicrosoftTodoAdmin']).mountMicrosoftTodoAdmin(doc.body,
+    () => ({ 'X-CSRF-Token': 'fixture-token' }));
+  await settle();
+  assert.equal(calls[0].action, 'get');
+  assert.equal(client.value, config.clientId);
+  client.value = '  ' + config.clientId + '  ';
+  buttons.update.click(); await settle();
+  assert.equal(calls[1].body.expectedRevision, 'first-revision');
+  assert.equal(calls[1].body.values.clientId, config.clientId);
+  buttons.connect.click(); await settle();
+  assert.equal(calls[2].body.expectedRevision, 'next-revision');
+  assert.equal(code.textContent, 'ABCD-EFGH');
+  assert.equal(link.href, 'https://www.microsoft.com/link');
+  assert.equal(signIn.hidden, false);
+  const timer = [...dom.timers.values()][0];
+  assert.equal(timer.delay, 5000);
+  await timer.callback(); await settle();
+  assert.equal(calls[3].action, 'poll');
+  assert.match(status.textContent, /Microsoft account connected/);
+  assert.equal(signIn.hidden, true);
+  failed = true;
+  buttons.disconnect.click(); await settle();
+  assert.equal(calls[4].body.disconnect, true);
+  assert.equal(status.textContent, 'Planted native setup failure');
+  assert.equal(buttons.update.disabled, false);
+});
 function rawTask(id = 'task-one') {
   return { id, title: '<script>not executable</script>', status: 'notStarted', importance: 'normal',
     body: { contentType: 'text', content: 'Notes' }, dueDateTime: null,
