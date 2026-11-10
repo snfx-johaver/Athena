@@ -3688,13 +3688,16 @@ app.get('/api/kometa/logs', requireAuth, async (req, res) => {
 // ring buffer keeps only the tail. The old dashboard shipped the whole 1.1 MB
 // file to the browser every 15 seconds and counted there; this returns a few
 // hundred lines and five numbers, and its memory is bounded by the tail size
-// rather than by the log.
+// rather than by the log. Filters select matching lines before the bounded tail,
+// never just within the visible tail; the statistics still cover the whole file.
 app.get('/api/kometa/logs/:name', requireAuth, async (req, res) => {
   const name = req.params.name;
   if (!kometaLog.isValidLogName(name)) {
     return res.status(400).json({ error: 'Unknown log file' });
   }
   const tailSize = kometaLog.clampTail(req.query.lines);
+  const filter = req.query.filter === undefined ? 'all' : req.query.filter;
+  if (!kometaLog.isLogFilter(filter)) return res.status(400).json({ error: 'Unknown log filter' });
   const filePath = path.join(KOMETA_LOGS_DIR, name);
 
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
@@ -3706,23 +3709,12 @@ app.get('/api/kometa/logs/:name', requireAuth, async (req, res) => {
     if (!st.isFile()) return res.status(400).json({ error: 'Unknown log file' });
     stream = fs.createReadStream(filePath, { encoding: 'utf8' });
     const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
-    const acc = kometaLog.createStats();
-    const tail = new kometaLog.TailBuffer(tailSize);
-    const kinds = new kometaLog.TailBuffer(tailSize);
-    for await (const line of rl) {
-      kinds.push(kometaLog.KIND_CODE[kometaLog.accumulateLine(acc, line)]);
-      tail.push(line);
-    }
-    const stats = kometaLog.finalizeStats(acc);
+    const view = kometaLog.createLogView(tailSize, filter);
+    for await (const line of rl) view.push(line);
     res.json({
       configured: true,
       name,
-      lines: tail.toArray(),
-      // Parallel to `lines`: one classification code per line, so the browser
-      // colours the log without carrying a second copy of the rules.
-      kinds: kinds.toArray(),
-      stats,
-      totalLines: stats.totalLines,
+      ...view.finish(),
       bytes: st.size,
     });
   } catch (err) {

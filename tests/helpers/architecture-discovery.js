@@ -82,7 +82,7 @@ module.exports = async function architectureDiscoveryContracts() {
     assert.match(upgraded.tabs[0].html, /Retained local flow/);
     assert.match(upgraded.tabs[0].html, /not independent agents/);
     assert.match(upgraded.tabs[1].html, /Retained local evidence/);
-    assert.match(upgraded.tabs[1].html, /authorized native read binding/);
+    assert.match(upgraded.tabs[1].html, /Missing or stale evidence stays visible/);
     const twice = topology.getTopology({ instance: { ...before, tabs: upgraded.tabs } });
     assert.equal(twice.tabs[0].html.split('<!-- architecture-alignment:start -->').length, 2);
     const outdated = structuredClone(upgraded.tabs);
@@ -172,11 +172,13 @@ module.exports = async function architectureDiscoveryContracts() {
       assert.equal(routingNode.layer, 'integrations');
       assert.equal(section.topology.routing.layers.length, 6);
       assert.ok(!section.topology.routing.layers.some(layer => layer.id === 'discovery'));
-      assert.ok(section.topology.tabs.every(tab => tab.revision === section.revision && tab.html.includes(section.revision)));
+      assert.ok(section.topology.tabs.every(tab => tab.revision === section.revision));
+      assert.ok(section.topology.tabs.every(tab => !tab.html.includes('Discovery snapshot')),
+        'Verbose repeated discovery prose must not be appended to every tab');
       assert.equal(section.status.discovery.sources.find(source => source.id === 'unifi-network').complete, true);
       assert.equal(section.status.discovery.completeness, 'partial', 'One complete inventory is not complete infrastructure');
     }
-    assert.ok(next.topology.tabs.every(tab => tab.html.includes('&lt;Fixture two&gt;')));
+    assert.equal(next.topology.system.nodes.find(node => node.inventoryDiscovered).label, '<Fixture two>');
     assert.equal(next.topology.system.nodes.find(node => node.inventoryDiscovered).id,
       first.topology.system.nodes.find(node => node.inventoryDiscovered).id);
   });

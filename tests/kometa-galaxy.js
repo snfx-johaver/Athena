@@ -759,6 +759,8 @@ ok(!/for\s*\(\s*(?:let|var)\s+\w+\s*=\s*0\s*;\s*\w+\s*<\s*\d+\s*;/.test(stripCom
   'no fixed-count star loop: the number of stars is the number of events');
 
 ok(/data-kmt-tab="galaxy"/.test(appSrc), 'the Galaxy tab is present in the tab strip');
+ok(/data-kmt-tab="overview">Overview<\/button>' \+\s*'<button[^>]+data-kmt-tab="galaxy">Galaxy/.test(appSrc),
+  'Galaxy is the second Media menu option, immediately after Overview');
 ok(/tabindex="0"/.test(constellationSrc || ''), 'a constellation is reachable by keyboard');
 ok(/aria-label="/.test(constellationSrc || ''), 'and carries an accessible name');
 ok(/keydown/.test(appSrc.slice(appSrc.indexOf('function kometaWire('))),

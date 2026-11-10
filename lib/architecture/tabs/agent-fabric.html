@@ -1,65 +1,33 @@
-<div class="bus">
-  <b>One UI, native reasoning ownership.</b> OpenClaw-exclusive installations
-  use Frost's native reasoning loop: answer directly, compose and delegate when
-  useful, and track outcomes when needed without extra approval gates.
-  Compatibility direct turns are available
-  only on other deployments. Talk shares the visible conversation while its
-  audio transport remains separate.
-</div>
-
-<div class="zone amber">
-  <h2>Native ownership is separate</h2>
-  <p>Fabric owns the SNFX task, event, approval and UI persistence boundary, not native delegation itself.
-    OpenClaw MAIN owns scoped specialist dispatch through existing policy-filtered native tools.
-    A real FORGE spawn established availability, not full acceptance: lost task constraints remain a blocking defect.
-    Native sessions and role workspace memory are not PostgreSQL conversation history.
-    Canonical guidance is mirrored read-only and projected per role; OpenClaw does not inherit Scout startup,
-    work-only sources, shared-vault write authority or new grants from that mirror.</p>
-</div>
-
-<div class="zone green">
-  <h2>Execution paths</h2>
-  <div class="grid g3">
-    <div class="node g"><span class="dot" data-arch-node="direct-runtime-path"></span>
-      <div class="t">Compatibility direct chat</div><div class="d">Local, OpenAI, Anthropic or Hermes only where direct providers are admitted. OpenClaw-exclusive deployments reject these paths without deleting saved configuration.</div></div>
-    <div class="node g"><span class="dot" data-arch-node="agent-fabric-api"></span>
-      <div class="t">Agent</div><div class="d">Authenticated task, run, event, artifact, handoff, capability and approval APIs.</div></div>
-    <div class="node a"><span class="dot" data-arch-node="openclaw-talk-runtime"></span>
-      <div class="t">Talk</div><div class="d">Whisper transcript, OpenClaw response and XTTS output are appended to the same conversation.</div></div>
-  </div>
-</div>
-
-<div class="zone amber">
-  <h2>Durability and recovery</h2>
-  <!-- architecture-alignment:start -->
-  <p>Lightweight replies; durable tracking when needed, not another execution loop.
-    Native chat finals deliver the reply without an extra retained-outcome wait.
-    Tracking records retain exact-run identity for interruption and cancellation;
-    their existence does not require a delegated workflow. Routine execution
-    details stay in Activity; relevant progress, approvals, failures and
-    uncertainty remain visible in conversation. A reply is not proof of tool
-    effects or delegated completion. Existing permissions are unchanged.</p>
-  <!-- architecture-alignment:end -->
-  <div class="grid g3">
-    <div class="node a"><span class="dot" data-arch-node="agent-fabric-store"></span>
-      <div class="t">PostgreSQL truth</div><div class="d">Tasks and owner-scoped conversations survive reloads and container replacement.</div></div>
-    <div class="node a"><span class="dot" data-arch-node="agent-dispatch-queue"></span>
-      <div class="t">Redis / BullMQ dispatch</div><div class="d">Dispatch failure becomes a durable failed task, never a success-shaped response.</div></div>
-    <div class="node a"><span class="dot" data-arch-node="agent-approval-gate"></span>
-      <div class="t">Approval boundary</div><div class="d">Only runtimes that implement approval advertise it; requests and decisions are audited.</div></div>
-  </div>
-</div>
-
+<!-- architecture-alignment:start -->
 <div class="zone cyan">
-  <h2>Conversation continuity</h2>
-  <div class="call good">
-    The Chats drawer lists only the authenticated owner's conversations. The
-    selected thread remains active across panel reconstruction and reload.
-    <b>New chat</b> is the only normal boundary that clears it. Direct, Agent,
-    provider and Talk metadata remain attached to the thread; completed Agent
-    tasks remain authoritative and are not reconstructed as invented messages.
-    Chat-history deletion is owner-scoped. The Agent widget's clear-finished-history
-    control separately dismisses terminal revisions in this browser; active tasks,
-    pending approvals and audit records are preserved, and changed revisions can reappear.
+  <h2>Conversation to outcome</h2>
+  <ol class="arch-journey" aria-label="Execution flow">
+    <li><b>Understand</b><span>Goal, context and constraints.</span></li>
+    <li><b>Act</b><span>Native tools; delegate only when useful.</span></li>
+    <li><b>Verify</b><span>Confirm the result, not just delivery.</span></li>
+    <li><b>Retain</b><span>Conversation and durable outcomes.</span></li>
+  </ol>
+  <p>Native chat finals deliver the reply without an extra retained-outcome wait. Existing permissions are unchanged.</p>
+</div>
+<!-- architecture-alignment:end -->
+<div class="zone green">
+  <h2>Clear ownership</h2>
+  <div class="grid g3">
+    <div class="node g"><span class="dot" data-arch-node="openclaw-agent-runtime"></span>
+      <div class="t">OpenClaw</div><div class="d">Reasoning, native tools, sessions and workspace memory.</div></div>
+    <div class="node b"><span class="dot" data-arch-node="agent-fabric-api"></span>
+      <div class="t">Athena / Fabric</div><div class="d">Conversation UI, tasks, server-sent events, artifacts and cancellation.</div></div>
+    <div class="node a"><span class="dot" data-arch-node="agent-fabric-store"></span>
+      <div class="t">PostgreSQL</div><div class="d">Owner-scoped conversations, task outcomes and audit records.</div></div>
+    <div class="node a"><span class="dot" data-arch-node="agent-dispatch-queue"></span>
+      <div class="t">Redis / BullMQ</div><div class="d">Dispatch, not durable truth. Failed dispatch remains a failed task.</div></div>
+  </div>
+</div>
+<div class="zone blue">
+  <h2>Recovery</h2>
+  <div class="grid g3">
+    <div class="node b"><div class="t">Interrupted stream</div><div class="d">Reconcile exact-run status; do not repeat effects.</div></div>
+    <div class="node c"><div class="t">Visible progress</div><div class="d">Routine details in Activity; results and exceptions in chat.</div></div>
+    <div class="node a"><div class="t">Separate stores</div><div class="d">Deleting a conversation does not erase native sessions or task audit records.</div></div>
   </div>
 </div>

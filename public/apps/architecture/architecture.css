@@ -75,7 +75,7 @@
 
   color: var(--f-ink);
   font-family: var(--font-body);
-  font-size: 13px;
+  font-size: 15px;
   /* The readability floor below costs vertical space, and this section is not
      allowed to grow. It is paid for out of leading rather than out of page:
      1.55 across this much prose was ~7000px of pure leading, so 1.45 returns
@@ -166,7 +166,7 @@
      same nominal size. Unbounded it also drags every inherited size back under
      the 12px floor — 13px became 11.96, 12px became 11.04 — so the floor is
      applied here rather than undone here. */
-  font-size: max(12px, 0.92em);
+  font-size: max(13px, 0.92em);
 }
 
 /* ---- status bar ---------------------------------------------------------- */
@@ -194,7 +194,7 @@
 .arch-age.is-stale { color: var(--f-amber); }
 .arch-warn { color: var(--f-amber); }
 
-.arch-counts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--f-dim); }
+.arch-counts { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13.5px; color: var(--f-dim); }
 .arch-count { display: inline-flex; align-items: center; gap: 6px; }
 
 .arch-refresh {
@@ -698,7 +698,7 @@
   padding: 10px 12px;
   color: var(--f-ink);
   font-family: var(--font);
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 650;
   cursor: pointer;
   list-style-position: inside;
@@ -740,6 +740,20 @@
 }
 
 /* ---- projected 3D routing map ------------------------------------------- */
+.arch-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
+.arch-summary-card { min-width: 0; display: grid; align-content: start; gap: 10px; padding: 16px; border: 1px solid var(--f-edge); border-radius: 10px; background: var(--f-deep); }
+.arch-summary-card strong { font-size: 19px; line-height: 1.3; color: var(--f-ink); overflow-wrap: anywhere; }
+.arch-summary-label { color: var(--f-dim); font-size: 14px; font-weight: 600; }
+.arch-summary-detail { color: var(--f-dim); font-size: 14px; line-height: 1.5; }
+.arch-summary-card details { font-size: 14px; overflow-wrap: anywhere; }
+.arch-summary-card summary,
+.arch-catalogue-note summary { cursor: pointer; color: var(--f-dim); }
+.arch-catalogue-note { margin-top: 16px; font-size: 14px; }
+.arch-section-icon { color: var(--f-accent); margin-right: 10px; }
+.arch-journey { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; counter-reset: stage; }
+.arch-journey li { counter-increment: stage; padding: 16px; border: 1px solid var(--f-edge); border-radius: 10px; background: var(--f-deep); display: grid; gap: 8px; }
+.arch-journey li::before { content: counter(stage, decimal-leading-zero); color: var(--f-cyan); font-size: 20px; font-weight: 700; }
+.arch-journey li span { color: var(--f-dim); font-size: 14px; }
 .arch-routing { min-width: 0; }
 .arch-routing-toolbar {
   display: flex;
@@ -996,11 +1010,11 @@
   align-self: center;
   min-width: 0;
   font-weight: 700;
-  font-size: 13px;
+  font-size: 15px;
   color: var(--f-ink);
 }
 .arch-root .node .port { color: var(--f-dim); font-weight: 500; }
-.arch-root .node .d { grid-column: 1 / -1; margin-top: 3px; font-size: 12.5px; color: var(--f-dim); }
+.arch-root .node .d { grid-column: 1 / -1; margin-top: 5px; font-size: 14px; color: var(--f-dim); }
 .arch-root .node .d b { color: var(--f-ink); font-weight: 600; }
 
 .arch-root .node.c { border-left-color: var(--f-cyan); }
@@ -1102,6 +1116,7 @@
 .arch-count .arch-dot::before { content: '?'; }
 .arch-count .arch-dot.is-live { color: var(--f-live); }
 .arch-count .arch-dot.is-live::before,
+.arch-count .arch-dot.is-configured::before,
 .arch-count .arch-dot.is-implemented::before { content: '\2713'; }
 .arch-count .arch-dot.is-down { color: var(--f-down); }
 .arch-count .arch-dot.is-down::before,
@@ -1110,6 +1125,7 @@
 .arch-count .arch-dot.is-degraded { color: var(--f-amber); }
 .arch-count .arch-dot.is-stale::before,
 .arch-count .arch-dot.is-degraded::before { content: '!'; }
+.arch-count .arch-dot.is-configured,
 .arch-count .arch-dot.is-implemented { color: var(--f-violet); }
 .arch-count .arch-dot.is-standby { color: var(--f-amber); }
 .arch-count .arch-dot.is-standby::before { content: '\2013'; }
@@ -1344,7 +1360,7 @@
 
 /* ---- tables -------------------------------------------------------------- */
 
-.arch-root table { width: 100%; border-collapse: collapse; font-size: 12.5px; margin: 6px 0; }
+.arch-root table { width: 100%; border-collapse: collapse; font-size: 14px; margin: 6px 0; }
 .arch-root th,
 .arch-root td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--f-edge); vertical-align: top; }
 .arch-root th {
@@ -1460,10 +1476,9 @@
 .arch-root.is-viewer-first > .arch-figures,
 .arch-root.is-viewer-first .arch-view-menu-head { display: none; }
 .arch-root.is-viewer-first .arch-view-menu { padding: 5px; margin-bottom: 6px; }
-.arch-root.is-viewer-first .arch-tab { padding: 6px; font-size: 11px; }
+.arch-root.is-viewer-first .arch-tab { padding: 8px; font-size: 13px; }
 .arch-root.is-viewer-first .arch-tabstrip { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
 .arch-root.is-viewer-first .arch-tab:last-child { grid-column: auto; }
-.arch-root.is-viewer-first .arch-tab-icon { display: none; }
 .arch-viewer-frame {
   --au-ink: #e4f3ff;
   --au-muted: #96acc7;
@@ -1546,8 +1561,8 @@
   width: min(360px, calc(100% - 24px)); margin: 0;
 }
 .arch-routing-metrics > div { flex: 1; min-width: 0; padding: 7px 9px; background: var(--f-panel); border-radius: 7px; }
-.arch-routing-metrics span { font-size: 10px; }
-.arch-routing-metrics strong { font-size: 13px; margin: 2px 0; }
+.arch-routing-metrics span { font-size: 12px; }
+.arch-routing-metrics strong { font-size: 15px; margin: 2px 0; }
 .arch-routing-metrics progress { display: block; width: 100%; height: 3px; accent-color: var(--f-cyan); }
 .arch-universe .au-header { top: 10px; right: 10px; left: auto; width: min(260px, 30%); }
 .arch-universe .au-header > div:first-child { display: none; }

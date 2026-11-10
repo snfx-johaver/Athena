@@ -2862,7 +2862,7 @@
     jobs: null, jobsLoading: false, jobLog: null,
     peoplePath: '', logsPath: '',
     logs: [], activeLog: '', logData: null, logsConfigured: null,
-    autoRefresh: true, loadingLog: false,
+    autoRefresh: true, loadingLog: false, logFilter: 'all', logRequest: 0, logError: '',
     // Galaxy. `galaxyConfigured: null` means "not asked yet", which is a third
     // state from "asked and absent" -- the map must not claim either until the
     // request has actually happened.
@@ -3515,28 +3515,30 @@
               '<p>The mounted directory exists but has no direct-child PNG files.</p></div>');
     }
 
-  function kometaStatCard(value, label, alert) {
-    return '<div class="kmt-stat' + (alert ? ' is-alert' : '') + '">' +
-      '<span class="kmt-stat-num">' + escapeHtml(String(value)) + '</span>' +
-      '<span class="kmt-stat-label">' + escapeHtml(label) + '</span></div>';
-  }
-
   function kometaRenderActivity() {
     if (kometaState.logsConfigured === false) {
       return kometaUnconfigured('The Curator activity source', kometaState.logsPath);
     }
-    const data = kometaState.logData;
-    const stats = (data && data.stats) || null;
+    const previous = kometaState.logData;
+    const data = previous?.name === kometaState.activeLog
+      && (previous.filter || 'all') === kometaState.logFilter ? previous : null;
+    const stats = previous?.name === kometaState.activeLog ? previous.stats : null;
     const options = kometaState.logs.map(l =>
       '<option value="' + escapeHtml(l.name) + '"' + (l.name === kometaState.activeLog ? ' selected' : '') + '>' +
         escapeHtml(l.name) + ' \u2014 ' + Math.round(l.size / 1024) + ' KB</option>').join('');
 
+    const filterCard = (value, label, filter, alert) => '<button type="button" class="kmt-stat'
+      + (alert ? ' is-alert' : '') + '" data-kmt-log-filter="' + filter + '" aria-pressed="'
+      + (kometaState.logFilter === filter) + '" aria-label="'
+      + escapeHtml(label + ': ' + value + '. Show ' + filter + ' lines')
+      + '"><span class="kmt-stat-num">' + escapeHtml(String(value))
+      + '</span><span class="kmt-stat-label">' + escapeHtml(label) + '</span></button>';
     const cards = stats
-      ? kometaStatCard(stats.status, 'Last run', /error/i.test(stats.status)) +
-        kometaStatCard(stats.lastActivity || '\u2014', 'Last activity') +
-        kometaStatCard(stats.errors, 'Errors', stats.errors > 0) +
-        kometaStatCard(stats.warnings, 'Warnings', stats.warnings > 0) +
-        kometaStatCard(stats.collections, 'Collections')
+      ? filterCard(stats.status, 'Last run', 'issues', /error/i.test(stats.status)) +
+        filterCard(stats.lastActivity || '\u2014', 'Last activity', 'all') +
+        filterCard(stats.errors, 'Errors', 'error', stats.errors > 0) +
+        filterCard(stats.warnings, 'Warnings', 'warning', stats.warnings > 0) +
+        filterCard(stats.collections, 'Collections', 'collections')
       : '';
 
     const lines = data && data.lines && data.lines.length
@@ -3544,19 +3546,28 @@
           '<div class="kmt-line is-' + (KOMETA_LINE_CLASS[(data.kinds || [])[i]] || 'info') + '">' +
             escapeHtml(line) + '</div>').join('')
       : '<div class="kmt-line is-info">' +
-          (kometaState.loadingLog ? 'Loading\u2026' : 'No log lines to show.') + '</div>';
+          (kometaState.loadingLog ? 'Loading\u2026' : 'No matching log lines.') + '</div>';
 
     return '<div class="kmt-stats">' + cards + '</div>' +
+      (kometaState.logError ? '<p role="alert" class="kmt-notice is-error">'
+        + escapeHtml(kometaState.logError) + '</p>' : '') +
       '<div class="kmt-logbar">' +
         '<label class="visually-hidden" for="kmt-log-select">Log file</label>' +
         '<select class="kmt-select" id="kmt-log-select" data-kmt-log-select="1"' +
           (kometaState.logs.length ? '' : ' disabled') + '>' +
           (options || '<option>No logs found</option>') + '</select>' +
         '<button class="kmt-btn" type="button" data-kmt-log-refresh="1">Refresh</button>' +
+        '<label class="visually-hidden" for="kmt-log-filter">Activity filter</label>' +
+        '<select class="kmt-select" id="kmt-log-filter" data-kmt-log-filter-select="1">' +
+          [['all', 'All lines'], ['issues', 'Errors & warnings'], ['error', 'Errors'],
+            ['warning', 'Warnings'], ['collections', 'Collections']].map(([value, label]) =>
+            '<option value="' + value + '"' + (kometaState.logFilter === value ? ' selected' : '')
+              + '>' + label + '</option>').join('') + '</select>' +
         '<label class="kmt-toggle"><input type="checkbox" data-kmt-auto="1"' +
           (kometaState.autoRefresh ? ' checked' : '') + ' /> Auto-refresh</label>' +
-        (data ? '<span class="kmt-meta">' + escapeHtml(String(data.lines.length)) + ' of ' +
-          escapeHtml(String(data.totalLines)) + ' lines</span>' : '') +
+        (data ? '<span class="kmt-meta" role="status">' + escapeHtml(String(data.lines.length)) + ' of ' +
+          escapeHtml(String(data.matchedLines ?? data.totalLines)) + ' matching lines (' +
+          escapeHtml(String(data.totalLines)) + ' total)</span>' : '') +
       '</div>' +
       '<div class="kmt-log" role="log" aria-label="Curator activity log" tabindex="0">' + lines + '</div>';
   }
@@ -4755,14 +4766,22 @@
   async function kometaLoadLog() {
     if (!kometaState.activeLog) return;
     kometaState.loadingLog = true;
+    const request = ++kometaState.logRequest;
+    const name = kometaState.activeLog;
+    const filter = kometaState.logFilter;
+    kometaState.logError = '';
     try {
-      const res = await kometaFetch('/api/kometa/logs/' + encodeURIComponent(kometaState.activeLog));
-      if (!res.ok) return;
+      const res = await kometaFetch('/api/kometa/logs/' + encodeURIComponent(name)
+        + '?filter=' + encodeURIComponent(filter));
+      if (!res.ok) throw new Error('Log request failed (HTTP ' + res.status + ').');
       const data = await res.json();
+      if (request !== kometaState.logRequest) return;
       if (data.configured === false) { kometaState.logsConfigured = false; return; }
       kometaState.logData = data;
-    } catch (e) { /* keep whatever was on screen */ }
-    finally { kometaState.loadingLog = false; }
+    } catch (error) {
+      if (request === kometaState.logRequest) kometaState.logError =
+        (error.message || 'Log request failed.') + ' Displayed data may be out of date.';
+    } finally { if (request === kometaState.logRequest) kometaState.loadingLog = false; }
   }
 
   function kometaLogScrollToEnd() {
@@ -4959,6 +4978,15 @@
         return;
       }
       if (e.target.closest('[data-kmt-log-refresh]')) { kometaShowActivity(true); }
+      const logFilter = e.target.closest('[data-kmt-log-filter]');
+      if (logFilter) {
+        kometaState.logFilter = kometaState.logFilter === logFilter.dataset.kmtLogFilter
+          ? 'all' : logFilter.dataset.kmtLogFilter;
+        const selected = logFilter.dataset.kmtLogFilter;
+        kometaShowActivity(true).then(() => container.querySelector(
+          '[data-kmt-log-filter="' + selected + '"]')?.focus({ preventScroll: true }));
+        kometaPaint();
+      }
     });
 
     // An SVG <g role="button"> is focusable but does not synthesise a click
@@ -5031,6 +5059,13 @@
         kometaState.activeLog = e.target.value;
         kometaState.logData = null;
         kometaShowActivity(true);
+        return;
+      }
+      if (e.target.matches('[data-kmt-log-filter-select]')) {
+        kometaState.logFilter = e.target.value;
+        kometaShowActivity(true).then(() =>
+          container.querySelector('[data-kmt-log-filter-select]')?.focus({ preventScroll: true }));
+        kometaPaint();
         return;
       }
       if (e.target.matches('[data-kmt-auto]')) kometaState.autoRefresh = e.target.checked;
@@ -5488,6 +5523,7 @@
         '<div class="kmt-console">' +
           '<div class="kmt-tabstrip" role="tablist">' +
             '<button class="kmt-tab is-active" role="tab" aria-selected="true" data-kmt-tab="overview">Overview</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="galaxy">Galaxy</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="operations">Operations</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="people">People</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="separators">Separator Posters</button>' +
@@ -5496,7 +5532,6 @@
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="run">Run</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="docs">Documentation</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="activity">Activity</button>' +
-            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="galaxy">Galaxy</button>' +
           '</div>' +
           '<div class="kmt-panel" role="tabpanel"></div>' +
         '</div>';

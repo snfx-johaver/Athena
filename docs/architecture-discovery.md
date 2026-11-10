@@ -37,6 +37,21 @@ revisions, and rebuild the active tab when its revision changes. A structural
 failure returns HTTP 503 rather than success with null. The browser retains
 the previous view with its original timestamp and an explicit error.
 
+The routing widget renders the same `flow` tab through `renderTabContent` and
+the same graph renderer as the section; it has no separate diagram or reference
+copy. Universe and hierarchy viewport dimensions and graph coordinates are
+unchanged. Tabs are executive summaries; source diagnostics live under
+**Status sources**, with per-source evidence behind disclosures rather than a
+repeated inventory paragraph on every tab. Component chips, source cards and
+the overview reuse the same labelled status-icon vocabulary.
+
+Current graph projections omit compatibility provider routes in an
+OpenClaw-exclusive deployment, an explicitly disabled browser Talk relay and
+the undeployed HA-control proposal. Native Browser dashboards are represented
+separately from the existing isolated browser worker. These projections never
+remove a quiet service based on missing logs, rewrite saved settings, or retire
+a separate speech service merely because Frost uses XTTS.
+
 Each source reports `id`, evidence `kind`, `state`, `complete`, `checkedAt`,
 `observedAt`, `count`, `reason` and derived `stale`. Overall coverage remains
 **partial**: completing one catalogue never proves a complete infrastructure
@@ -48,6 +63,7 @@ inventory. Missing counts are null, not zero.
 | MCP hub | Identified registry members/readiness, not target health, runtime policy or caller grants. At most 16 configured candidate origins. |
 | Loki | Container labels and Docker series within the existing bounded time window; at most 512 results and 128 characters per label. Neither presence nor absence establishes running state. |
 | UniFi Network | Optional existing authorized native `unifi_network__read` binding with exactly `{operation: "devices"}`. Reuses `keeperInventorySources.unifiInventoryBatches` receipt validation. |
+| Portainer | Optional authorized `portainer_inventory__read` receipt for Docker endpoints and container state. Application health remains unmeasured; the reader's presence and freshness come from the snapshot. |
 | NAS worker | `/metrics` exposes only `gpuPercent`, `gpuMemoryPercent` and `diskPercent`. Explicitly unsupported as an inventory source. |
 
 HTTP bodies are bounded to 1 MiB while streaming and the existing HTTP deadlines
