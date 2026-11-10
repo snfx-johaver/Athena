@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.0](https://github.com/snfx-johaver/Athena/compare/v5.51.0...v5.52.0) (2026-11-10)
+
+
+### Added
+
+* **frost:** Microsoft To Do and UniFi camera widgets ([#338](https://github.com/snfx-johaver/Athena/issues/338)) ([71fc7c3](https://github.com/snfx-johaver/Athena/commit/71fc7c3613bc08bb3f2ab6224dd023b01eb95ba2))
+
 ## [5.51.0](https://github.com/snfx-johaver/Athena/compare/v5.50.1...v5.51.0) (2026-11-10)
 
 
