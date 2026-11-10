@@ -215,7 +215,7 @@ test('actual camera widget has all six selections, grid, icon controls and clear
   assert.equal(widget.element.querySelectorAll('img').length, 0);
   assert.equal(dom.timers.size, 0);
   const source = read('public/js/frost/Frost.js');
-  assert.match(source, /savedWidgetLayout\['unifi-cameras'\] = \{ rail: 'right',\s*floating: defaultCameraFloatingGeometry/);
+  assert.match(source, /savedWidgetLayout\['unifi-cameras'\] = \{ rail: 'right', column: 0, order: 0, minimized: false, removed: false,\s*floating: defaultCameraFloatingGeometry/);
 });
 test('voice opens both widget targets while camera selection, grid and privacy requests remain native AI turns', () => {
   const source = read('public/js/frost/widgetContext.js').replace(/^export /gm, '');
