@@ -569,6 +569,7 @@ async function main() {
       });
       const ui = new Function('createWidgetLayoutStore', 'deps', `
         const { document, window, localStorage, panel, heading, controls, node, agentWidgets, visualWidgets, mediaWidgets } = deps;
+        const nativeDataWidgets = mediaWidgets;
         const activityWidgetLayout = deps.activityWidgetLayout;
         const nativeActivityEnabled = false, nativeRequestView = null;
         const actList = { replaceChildren() {} }, agentTasksList = { replaceChildren() {} }, agentTasksSummary = {};
@@ -590,6 +591,7 @@ async function main() {
         function reflowWidgetColumns() {}
         function syncMusic() {}
         function renderCatalog() {}
+        ${read('public/js/frost/unifiCameraWidget.js').match(/export function defaultCameraFloatingGeometry[\s\S]*?\n\}/)[0].replace('export ', '')}
         function persistWidgetLayout() { queueWidgetPreferences(); }
         ${frost.slice(start, end)}
         return {
@@ -607,7 +609,7 @@ async function main() {
         visualWidgets: { start() {}, stop() {} },
         node, panel, heading, controls, localStorage: { ...local, removeItem: key => local.values.delete(key) },
         document: { createElement: node, addEventListener: (name, listener) => { events[name] = listener; } },
-        window: { snfxCsrfToken: () => 'fixture-token', addEventListener() {} },
+        window: { innerWidth: 1400, innerHeight: 900, snfxCsrfToken: () => 'fixture-token', addEventListener() {} },
       });
       await ui.restoring;
       assert.equal(ui.columns.left, 3);
@@ -616,7 +618,9 @@ async function main() {
       ui.edit();
       account = 'b';
       events['snfx-auth']({ detail: { authenticated: true, accountScope: widgetAccountScope('admin:22') } });
-      assert.deepEqual(ui.widgets, {});
+      const defaultCamera = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
+        floating: { x: 250, y: 40, width: 900, height: 720 } };
+      assert.deepEqual(ui.widgets, { 'unifi-cameras': defaultCamera });
       assert.equal(ui.columns.left, 1);
       assert.equal(panel.placement.column, 0);
       assert.equal(panel.minimized, false);
@@ -629,7 +633,7 @@ async function main() {
       gate.resolve();
       await ui.restoring;
       assert.equal(ui.ready, true);
-      assert.deepEqual(ui.widgets, second.widgets);
+      assert.deepEqual(ui.widgets, { ...second.widgets, 'unifi-cameras': defaultCamera });
       assert.equal(panel.placement.rail, 'right');
       assert.equal(pool.rows.get('admin:11').revision, 100);
     });

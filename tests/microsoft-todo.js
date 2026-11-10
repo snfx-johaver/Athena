@@ -1,0 +1,276 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const express = require('express');
+const { requireAuth } = require('../lib/sessionGuard');
+const { createTodoClient, validateRequest, validateConfig, projectTask, graphChanges } =
+  require('../integrations/openclaw/snfx-todo/client.cjs');
+const { projectTodoReceipt, projectSettings, createMicrosoftTodoRouter } = require('../lib/microsoftTodo');
+const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+const config = { clientId: '00000000-0000-0000-0000-000000000001', tenant: 'common', defaultListId: '' };
+const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+function rawTask(id = 'task-one') {
+  return { id, title: '<script>not executable</script>', status: 'notStarted', importance: 'normal',
+    body: { contentType: 'text', content: 'Notes' }, dueDateTime: null,
+    lastModifiedDateTime: new Date().toISOString(), checklistItems: [{ id: 'step-one', displayName: 'First step', isChecked: false }] };
+}
+function fixture(options = {}) {
+  let state = options.empty ? null : { version: 1, revision: 'fixture-revision', values: config,
+    accessToken: 'fixture-access', refreshToken: 'fixture-refresh', expiresAt: Date.now() + 3600000 };
+  let clock = Date.now();
+  const calls = [];
+  const tasks = new Map([['task-one', rawTask()], ['task-two', rawTask('task-two')]]);
+  const controls = { ignoreWrite: false, failReadback: false, failWrite: false, badPage: '', nextOAuth: null, saves: 0 };
+  const client = createTodoClient({
+    rootDir: path.join(__dirname, 'synthetic-private-store-never-created'),
+    now: () => clock,
+    readFile() { if (!state) throw Object.assign(new Error('missing fixture'), { code: 'ENOENT' }); return JSON.stringify(state); },
+    async writeFile({ content, durable }) {
+      assert.equal(durable, true);
+      controls.saves++;
+      if (!options.ignoreSave) state = JSON.parse(content);
+    },
+    async fetchImpl(url, init) {
+      calls.push({ url, init });
+      assert.equal(init.redirect, 'error');
+      if (url.includes('login.microsoftonline.com')) {
+        const body = new URLSearchParams(init.body);
+        assert.equal(body.get('client_id'), config.clientId);
+        if (url.endsWith('devicecode')) return json({ device_code: 'fixture-device-code', user_code: 'ABCD-EFGH',
+          verification_uri: 'https://www.microsoft.com/link', expires_in: 900, interval: 5 });
+        return controls.nextOAuth || json({ token_type: 'Bearer', access_token: 'fixture-new-access',
+          refresh_token: 'fixture-new-refresh', expires_in: 3600, scope: 'Tasks.ReadWrite' });
+      }
+      assert.equal(new URL(url).origin, 'https://graph.microsoft.com');
+      assert.match(init.headers.Authorization, /^Bearer fixture-/);
+      const parsed = new URL(url);
+      const parts = parsed.pathname.split('/');
+      const taskId = decodeURIComponent(parts[7] || '');
+      const stepId = decodeURIComponent(parts[9] || '');
+      const method = init.method;
+      if (method === 'GET') {
+        if (parts.length === 5) return json({ value: [{ id: 'list-one', displayName: 'Personal', isOwner: true, isShared: false }],
+          ...(controls.badPage ? { '@odata.nextLink': controls.badPage } : {}) });
+        if (parts.length === 7) return json({ value: [...tasks.values()] });
+        if (controls.failReadback) throw new Error('planted readback failure');
+        return tasks.has(taskId) ? json(tasks.get(taskId)) : json({ error: 'missing' }, 404);
+      }
+      if (controls.failWrite) throw new Error('planted write failure');
+      const changes = init.body ? JSON.parse(init.body) : {};
+      if (parts[8] === 'checklistItems') {
+        const task = tasks.get(taskId);
+        if (!controls.ignoreWrite) {
+          if (method === 'POST') task.checklistItems.push({ id: 'step-new', ...changes });
+          if (method === 'PATCH') Object.assign(task.checklistItems.find(step => step.id === stepId), changes);
+          if (method === 'DELETE') task.checklistItems = task.checklistItems.filter(step => step.id !== stepId);
+        }
+        return method === 'DELETE' ? new Response(null, { status: 204 }) : json({ id: stepId || 'step-new' });
+      }
+      if (!taskId && method === 'POST') {
+        if (!controls.ignoreWrite) tasks.set('task-new', { ...rawTask('task-new'), checklistItems: [], ...changes });
+        return json({ id: 'task-new' }, 201);
+      }
+      if (!controls.ignoreWrite) {
+        if (method === 'DELETE') tasks.delete(taskId);
+        else Object.assign(tasks.get(taskId), changes);
+      }
+      return method === 'DELETE' ? new Response(null, { status: 204 }) : json({ id: taskId });
+    },
+  });
+  const guard = () => {};
+  return { client, calls, controls, tasks, state: () => state, advance: ms => { clock += ms; },
+    execute: input => client.execute(input, undefined, guard),
+    settings: (action, input) => client.settings(action, input, undefined, guard) };
+}
+test('typed requests reject field injection, title-based writes, missing revisions and invalid dates', () => {
+  for (const input of [
+    { operation: 'exec' }, { operation: 'lists', url: 'https://outside.invalid' },
+    { operation: 'create', listId: 'list-one', changes: { title: '' } },
+    { operation: 'update', listId: 'list-one', taskId: 'task-one', changes: { completed: true } },
+    { operation: 'create', listId: 'list-one', changes: { title: 'X', dueDate: '2026-02-31' } },
+    { operation: 'create', listId: 'list-one', changes: { title: 'X', dueDate: null, dueInstant: null } },
+    { operation: 'create', listId: 'list-one', changes: { title: 'X', completed: 'true' } },
+    { operation: 'create', listId: 'list-one', changes: { title: 'X', arbitrary: 'field' } },
+  ]) assert.throws(() => validateRequest(input));
+  assert.throws(() => validateConfig({ ...config, tenant: '../consumers' }));
+  assert.throws(() => validateConfig({ ...config, clientSecret: 'not-supported' }));
+  assert.deepEqual(graphChanges({ description: '<b>Text</b>\nMore', dueDate: null }),
+    { body: { contentType: 'html', content: '&lt;b&gt;Text&lt;/b&gt;<br>More' }, dueDateTime: null });
+});
+test('Admin setup is durable, revision checked, device-code based and never returns credentials', async () => {
+  const f = fixture({ empty: true });
+  assert.equal((await f.settings('get', {})).configured, false);
+  const saved = await f.settings('update', { expectedRevision: 'unconfigured', values: config });
+  assert.equal(f.controls.saves, 1);
+  await assert.rejects(f.settings('update', { expectedRevision: 'unconfigured', values: config }), /todo-settings-conflict/);
+  const signIn = await f.settings('connect', { expectedRevision: saved.revision });
+  assert.equal(signIn.userCode, 'ABCD-EFGH');
+  assert.doesNotMatch(JSON.stringify(signIn), /fixture-device-code|accessToken|refreshToken/);
+  assert.equal((await f.settings('poll', { expectedRevision: saved.revision })).pending, true);
+  assert.equal(f.calls.length, 1, 'poll interval is enforced natively');
+  f.advance(5000);
+  f.controls.nextOAuth = json({ error: 'authorization_pending' }, 400);
+  assert.equal((await f.settings('poll', { expectedRevision: saved.revision })).pending, true);
+  f.advance(5000);
+  f.controls.nextOAuth = json({ error: 'slow_down' }, 400);
+  assert.equal((await f.settings('poll', { expectedRevision: saved.revision })).interval, 10000);
+  f.advance(10000);
+  f.controls.nextOAuth = null;
+  const connected = await f.settings('poll', { expectedRevision: saved.revision });
+  assert.equal(connected.connected, true);
+  assert.equal(f.state().refreshToken, 'fixture-new-refresh');
+  assert.doesNotMatch(JSON.stringify(projectSettings(connected, 'poll')), /fixture-new|Token/);
+  const disconnected = await f.settings('update', { expectedRevision: connected.revision, values: config, disconnect: true });
+  assert.equal(disconnected.connected, false);
+  assert.equal(f.state().refreshToken, undefined);
+  await assert.rejects(f.execute({ operation: 'snapshot' }), /not-connected/);
+  const broken = fixture({ empty: true, ignoreSave: true });
+  await assert.rejects(broken.settings('update', { expectedRevision: 'unconfigured', values: config }), /readback-failed/);
+});
+test('snapshots preserve duplicate titles, provider order, subtasks, dates and inert text', async () => {
+  const f = fixture();
+  const result = await f.execute({ operation: 'snapshot' });
+  assert.equal(result.tasks.length, 2);
+  assert.equal(result.tasks[0].title, result.tasks[1].title);
+  assert.notEqual(result.tasks[0].id, result.tasks[1].id);
+  assert.equal(result.tasks[0].checklist[0].completed, false);
+  assert.doesNotMatch(JSON.stringify(projectTodoReceipt(result, { operation: 'snapshot' })), /fixture-access|Authorization/);
+  const bad = structuredClone(result); bad.tasks[0].title = 'tampered without changing revision';
+  assert.throws(() => projectTodoReceipt(bad, { operation: 'snapshot' }));
+  f.controls.badPage = 'https://outside.invalid/steal';
+  await assert.rejects(f.execute({ operation: 'lists' }), /invalid-graph-pagination/);
+  assert.equal(f.calls.some(call => call.url.includes('outside.invalid')), false);
+});
+test('existing task and checklist mutations use exact IDs, reread revisions and verify changed state', async () => {
+  const f = fixture();
+  let task = projectTask(f.tasks.get('task-two'));
+  const request = (operation, changes, checklistId) => ({ operation, listId: 'list-one', taskId: task.id,
+    expectedRevision: task.revision, ...(changes ? { changes } : {}), ...(checklistId ? { checklistId } : {}) });
+  const result = await f.execute(request('update', { title: 'Changed', important: true, completed: true, dueDate: '2026-11-12' }));
+  assert.equal(result.accepted, true);
+  assert.equal(f.tasks.get('task-one').status, 'notStarted');
+  assert.equal(f.tasks.get('task-two').status, 'completed');
+  await assert.rejects(f.execute(request('update', { title: 'Stale' })), /todo-conflict/);
+  task = projectTask(f.tasks.get('task-two'));
+  await f.execute(request('checklist-update', { title: 'Renamed in place', completed: true }, 'step-one'));
+  assert.equal(f.tasks.get('task-two').checklistItems[0].id, 'step-one');
+  assert.equal(f.tasks.get('task-two').checklistItems[0].displayName, 'Renamed in place');
+  task = projectTask(f.tasks.get('task-two'));
+  await f.execute(request('checklist-create', { title: 'New step', completed: false }));
+  task = projectTask(f.tasks.get('task-two'));
+  await f.execute(request('checklist-delete', null, 'step-new'));
+  assert.equal(f.tasks.get('task-two').checklistItems.length, 1);
+  task = projectTask(f.tasks.get('task-two'));
+  await f.execute(request('update', { description: 'Updated notes', dueDate: null, completed: false }));
+  assert.equal(f.tasks.get('task-two').dueDateTime, null);
+  task = projectTask(f.tasks.get('task-two'));
+  await f.execute(request('delete'));
+  assert.equal(f.tasks.has('task-two'), false);
+  assert.equal(f.tasks.has('task-one'), true);
+});
+test('ignored writes, failed readback and failed creates cannot claim success or automatically retry', async () => {
+  const f = fixture();
+  f.controls.ignoreWrite = true;
+  const task = projectTask(f.tasks.get('task-one'));
+  await assert.rejects(f.execute({ operation: 'update', listId: 'list-one', taskId: task.id,
+    expectedRevision: task.revision, changes: { important: true } }), /write-sent-refresh-required/);
+  assert.equal(f.calls.filter(call => call.init.method === 'PATCH').length, 1);
+  f.controls.ignoreWrite = false;
+  f.controls.failReadback = true;
+  await assert.rejects(f.execute({ operation: 'create', listId: 'list-one', changes: { title: 'Sent once' } }),
+    /write-sent-refresh-required/);
+  assert.equal(f.calls.filter(call => call.init.method === 'POST').length, 1);
+  assert.equal(f.tasks.get('task-new').title, 'Sent once');
+  const denied = fixture();
+  await assert.rejects(denied.client.execute({ operation: 'lists' }, undefined, () => { throw new Error('revoked'); }), /revoked/);
+  assert.equal(denied.calls.length, 0);
+});
+test('expired access refreshes once and persists rotated refresh tokens without leaking them', async () => {
+  const f = fixture();
+  f.advance(3600000);
+  await f.execute({ operation: 'lists' });
+  assert.equal(f.calls.filter(call => call.url.includes('/token')).length, 1);
+  assert.equal(f.state().refreshToken, 'fixture-new-refresh');
+  await f.execute({ operation: 'lists' });
+  assert.equal(f.calls.filter(call => call.url.includes('/token')).length, 1);
+});
+test('native plugin binds AI and gateway operations to current authority; secrets are never tools', async () => {
+  const folder = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-todo');
+  const source = read('integrations/openclaw/snfx-todo/index.mjs')
+    .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';", 'const definePluginEntry = value => value;')
+    .replace("import { readSecretFileSync, writePrivateSecretFileAtomic } from 'openclaw/plugin-sdk/secret-file-runtime';",
+      "const readSecretFileSync = () => { throw Error('secret tripwire'); }; const writePrivateSecretFileAtomic = () => { throw Error('write tripwire'); };")
+    .replace("'./client.cjs'", JSON.stringify(pathToFileURL(path.join(folder, 'client.cjs')).href));
+  const plugin = (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
+  const tools = [], methods = new Map();
+  plugin.register({ registerTool: descriptor => tools.push(descriptor),
+    registerGatewayMethod: (name, callback) => methods.set(name, callback), logger: { warn() {} } });
+  assert.equal(tools.length, 1);
+  assert.equal(tools[0].create({}).name, 'microsoft_todo');
+  await assert.rejects(tools[0].create({}).execute('x', { operation: 'lists' }), /Current native To Do invocation/);
+  for (const [name, callback] of methods) {
+    let response;
+    await callback({ params: {}, client: { connect: { role: 'operator', scopes: ['operator.read'] } },
+      hasCurrentClientAuthority: () => true, respond: (...args) => { response = args; } });
+    assert.equal(response[0], false, name);
+    assert.doesNotMatch(JSON.stringify(response), /secret tripwire/);
+  }
+});
+test('HTTP bridge requires authentication, rejects injected configuration and projects only valid native receipts', async () => {
+  const f = fixture();
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => { req.session = req.headers['x-fixture-auth'] ? { authenticated: true } : {}; next(); });
+  let calls = 0, stopped = 0;
+  app.use('/todo', requireAuth, createMicrosoftTodoRouter({
+    connect: async () => ({ methods: ['snfx.todo.execute'], stop() { stopped++; },
+      async request(_name, input) { calls++; return f.execute(input); } }), onError() {},
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  try {
+    const request = (body, auth = true) => fetch('http://127.0.0.1:' + server.address().port + '/todo', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', ...(auth ? { 'X-Fixture-Auth': '1' } : {}) },
+      body: JSON.stringify(body),
+    });
+    assert.equal((await request({ operation: 'lists' }, false)).status, 401);
+    assert.equal((await request({ operation: 'lists', token: 'injection' })).status, 400);
+    const response = await request({ operation: 'snapshot' });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('cache-control'), /no-store/);
+    assert.equal((await response.json()).tasks.length, 2);
+    assert.equal(calls, 1); assert.equal(stopped, 1);
+    assert.match(read('server.js'), /admin \? '\/api\/admin\/frost\/todo' : '\/api\/frost\/todo', requireAuth, verifyCsrfUnsafe/);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+test('real task widget sorts, expands, edits, saves via OpenClaw and clears private account state', async () => {
+  const dom = fixtureDom();
+  const { createMicrosoftTodoWidget, sortTodoTasks } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget', 'sortTodoTasks']);
+  const f = fixture();
+  const calls = [];
+  const widget = createMicrosoftTodoWidget({ document: dom.document, fetch: async (_url, init) => {
+    const input = JSON.parse(init.body); calls.push(input);
+    try { return json(await f.execute(input)); } catch (error) { return json({ message: error.message }, 409); }
+  } });
+  dom.document.body.appendChild(widget.element);
+  widget.start(); await settle();
+  assert.equal(widget.element.querySelectorAll('.frost-todo-row').length, 2);
+  assert.equal(widget.element.querySelectorAll('script').length, 0);
+  assert.equal(sortTodoTasks([{ title: 'Z', important: false }, { title: 'A', important: true }], 'important')[0].title, 'A');
+  dom.button(widget.element, 'Show subtasks').fire('click');
+  assert.equal(widget.element.querySelectorAll('.frost-todo-step').length, 1);
+  dom.button(widget.element, 'Edit task').fire('click');
+  dom.button(widget.element, 'Task title').value = 'Unsaved parent';
+  dom.button(widget.element, 'Complete subtask').fire('click'); await settle();
+  assert.equal(dom.button(widget.element, 'Task title').value, 'Unsaved parent');
+  dom.button(widget.element, 'Save task').fire('click'); await settle();
+  assert.equal(f.tasks.get('task-one').title, 'Unsaved parent');
+  assert.equal(calls.filter(input => input.operation === 'update').length, 1);
+  widget.clear();
+  assert.equal(widget.element.querySelectorAll('.frost-todo-row').length, 0);
+  assert.doesNotMatch(widget.element.textContent, /Unsaved parent|Notes/);
+  assert.equal(dom.timers.size, 0);
+});

@@ -1,0 +1,10 @@
+{
+  "id": "snfx-todo",
+  "name": "Microsoft To Do",
+  "version": "1.0.0",
+  "enabledByDefault": false,
+  "activation": { "onStartup": true },
+  "categories": ["productivity", "tools"],
+  "contracts": { "tools": ["microsoft_todo"] },
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}

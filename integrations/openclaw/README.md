@@ -97,6 +97,117 @@ is not proof of audible playback: inspect the returned live transport status.
 Qualification must use offline command fixtures and read-only live checks;
 do not start playback, change volume or alter queues merely to test setup.
 
+## Microsoft To Do widget and native AI control
+
+Install the complete `snfx-todo/` directory into the persistent native extensions
+directory, add its absolute installed path to `plugins.load.paths`, include
+`snfx-todo` in an explicit `plugins.allow` list if present, and enable
+`plugins.entries.snfx-todo.enabled`. Grant the optional `microsoft_todo` tool to
+the native Frost agent through the existing tool policy. Preserve other plugin,
+agent and permission settings. Reload/restart the native gateway using the
+deployment's normal lifecycle; the website does not install plugins or edit
+native configuration automatically.
+
+In **Admin > Widgets > Microsoft To Do**, load native status, enter a Microsoft
+Entra application/client ID and tenant (`common`, `consumers`, `organizations`,
+or a tenant UUID), then **Save Microsoft setup**. Register the application as a
+public client with account types matching the desired Microsoft account, enable
+public client flows, and add delegated Microsoft Graph `Tasks.ReadWrite`.
+Device authorization requests this scope and `offline_access`; tenant consent,
+conditional-access and device-code policies still apply. Application-only
+client credentials are not used. No client secret, Microsoft password, redirect
+URL or existing website-login token is required or reused.
+
+Choose **Connect Microsoft account**, follow Microsoft's link and enter its
+short-lived code. Admin polls only while the form remains attached, honoring
+Microsoft's poll interval/slow-down response. The private device code never
+reaches the browser. Refresh tokens rotate durably under
+`<OPENCLAW_STATE_DIR>/credentials/snfx-todo/microsoft.json`, through the native
+private-secret-file runtime; writes are read back before being acknowledged.
+Only redacted configuration/status reaches Admin. Keep this local directory
+private and on persistent storage. Do not copy tokens into repository defaults,
+widget preferences, browser storage, logs or model context.
+
+Enable the widget separately using **Save widget catalogue**. It follows the
+[Mushroom Addition task card layout](https://github.com/snfx-johaver/mushroom-addition/blob/main/docs/TODO.md):
+list navigation, sort selector, refresh/add icons, separate completion,
+subtask expansion/count, edit and importance icons, collapsed completed tasks,
+and an add input outside the scroll region. Parent edits are explicit Save/Cancel;
+step completion, rename/add/delete and importance save immediately. Deletions
+require confirmation. Task content renders as text. Sorting is display-only,
+and untouched dates/body/progress fields are not rewritten.
+
+The browser and AI share typed OpenClaw operations; neither bypasses the native
+Microsoft client. Existing-task edits require exact list/task IDs plus the
+revision from a fresh snapshot. Reads follow same-endpoint Graph pagination and
+reject duplicates, truncated step expansions, responses over 2 MiB, or more
+than 1,000 items instead of presenting a partial list as complete. Native writes
+are serialized and checked against independent readback. Unexpected description
+normalization is reported as sent-but-unverified, not silently accepted.
+Graph does not promise atomic compare-and-swap here: the pre-write revision
+check cannot eliminate a provider-side edit in the interval before the write.
+Never retry an uncertain create blindly; refresh first.
+
+This connection is **instance-owned**, not per-browser Microsoft login.
+Authenticated Frost operators can see/manage its tasks. Changing app/tenant or
+choosing Disconnect removes native tokens. Disconnect does not revoke consent
+at Microsoft; revoke that separately in the Microsoft account/tenant if needed.
+Frost's normal voice conversation can discover/use `microsoft_todo` just like
+chat, for example “Add a task to my personal list” or “Mark that task complete.”
+“Open the Microsoft To Do widget” uses the existing widget voice commands.
+These are capabilities, not authorization for an agent to invent task changes.
+
+## UniFi Protect camera widget
+
+Update the complete `snfx-unifi/` native extension to version 1.3.0 and reload
+the gateway. The camera viewer reuses its private Protect credentials
+(`credentialFiles.protect` or the supported `UNIFI_PROTECT_USERNAME`/
+`UNIFI_PROTECT_PASSWORD` deployment variables), configured console origin, and
+trusted TLS certificate or administrator-provisioned pin. Use a Protect account
+with camera viewing permission; no recording/configuration permission or
+`enableWrites` setting is required. Grant the optional `unifi_camera_widget`
+tool to the native Frost agent for voice/chat control. Do not reapply the dated
+GRID-only migration helper to change a modern native agent's ownership.
+
+Enable **UniFi cameras** in Admin's widget configurator. The card starts floating
+on first placement, fits six cameras in a responsive all-camera grid, and offers
+camera selection, previous/next, grid/single, privacy, refresh and full-screen
+icon buttons. Standard widget controls dock, undock, resize, minimize and close
+it, with account-persisted placement. It discovers all authorized cameras
+(bounded to 32), rather than shipping six instance-specific IDs.
+
+These are **640x360 JPEG previews refreshed every five seconds**, not continuous
+video, recordings, two-way audio or RTSP exposure. Native Protect authentication
+and snapshot fetching stay server-side; the website receives only bounded,
+validated image bytes. The browser never receives console addresses, cookies
+or stream credentials. Frames do not enter model context or durable storage.
+Unavailable cameras and failed snapshots are shown explicitly, not as fresh
+frames. Verify compatibility read-only against the installed Protect release:
+the viewer uses its authenticated `/proxy/protect/api/bootstrap` and
+`/proxy/protect/api/cameras/{id}/snapshot` endpoints.
+
+**Display privacy is not physical camera privacy.** It hides/clears previews and
+prevents native image requests; it does not stop camera recording or change
+device privacy settings. Native viewing starts private after a gateway restart.
+An explicit privacy-off request grants a ten-minute viewing lease. Re-enabling
+privacy invalidates in-flight image responses. Hiding/minimizing the widget,
+leaving Frost, going offline, hiding the page or signing out clears local images.
+The viewing state is shared by authenticated operators; each stopped/new local
+viewer stays hidden until explicitly permitted or a subsequent native view
+command changes its state.
+
+By voice, say “Open cameras,” “Show the front door camera,” “Show all cameras
+in a grid,” or “Turn camera privacy on.” Opening alone does not grant permission
+to display images. Specific camera/grid/privacy requests reach the native tool
+rather than being swallowed as local widget-open commands. For a viewing
+request, resolve exact IDs with `status`, choose `view`, and explicitly set
+`privacy enabled=false` only when the user requested camera viewing.
+
+Offline regression coverage: `npm run test:native-widgets` (also enrolled through
+`test:media` in `test:unit`). Fixtures exercise task/state mutations and six
+synthetic cameras only; never create real tasks, change recordings or disable
+privacy merely to validate installation.
+
 ## Staged Frost rebuild
 
 `frost-core/` supplies the fresh candidate identity, shared voice, contextual

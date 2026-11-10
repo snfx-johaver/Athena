@@ -143,7 +143,8 @@
     "test:lifecycle": "node tests/frost-lifecycle-projections.js",
     "test:executive-boards": "node tests/frost-executive-boards.js && node tests/scout-board-action-consumer.js",
     "test:frost-presentation": "node tests/frost-admin-runtime.js && node tests/installation-defaults.js && node tests/frost-runtime-presentation.js && node tests/frost-presentation-boards.js && node tests/frost-hologram.js && node tests/frost-visual-audio.js && node tests/frost-request-journey.js && node tests/code-rain.js && node tests/athena-instance-defaults.js",
-    "test:media": "node tests/media-widgets.js"
+    "test:media": "node tests/media-widgets.js && npm run test:native-widgets",
+    "test:native-widgets": "node tests/microsoft-todo.js && node tests/unifi-camera-widget.js"
   },
   "keywords": [],
   "author": "",

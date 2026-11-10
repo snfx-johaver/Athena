@@ -2,9 +2,11 @@ import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=7';
 import { createMediaWidget } from './mediaWidgets.js?v=3';
+import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=1';
+import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=1';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=2';
 import { createVisualWidgets } from './visualWidgets.js?v=9';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=32';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=33';
 import './widgetCoordinator.js?v=33';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=17';
@@ -1621,6 +1623,9 @@ async function setupVoice() {
     const homeAssistantPanel = homeAssistantWidget.element;
     const markdownWorkspaceWidget = createMarkdownWorkspaceWidget();
     const mediaWidgets = [createMediaWidget('spotify')];
+    const microsoftTodoWidget = createMicrosoftTodoWidget();
+    const unifiCameraWidget = createUnifiCameraWidget();
+    const nativeDataWidgets = [...mediaWidgets, microsoftTodoWidget, unifiCameraWidget];
 
     const browserTasksPanel = document.createElement('section');
     browserTasksPanel.className = 'frost-cc-panel';
@@ -2002,7 +2007,7 @@ async function setupVoice() {
     });
     function syncMusic() {
       floatingWidgets.sync(musicRequested && widgetPreferencesReady && !document.hidden);
-      for (const widget of mediaWidgets) {
+      for (const widget of nativeDataWidgets) {
         if (musicRequested && widgetPreferencesReady && !document.hidden && navigator.onLine !== false
             && widgetConnected(widget.element) && !widget.element.classList.contains('is-minimized')) widget.start();
         else widget.stop();
@@ -3478,6 +3483,10 @@ async function setupVoice() {
         if (event.cancelable) event.preventDefault();
         return;
       }
+      if (event.detail?.presentationOnly && isExplicitWidgetRequest(event.detail.text)) {
+        const ids = contextualWidgetIds(event.detail.text).filter(id => ['microsoft-todo', 'unifi-cameras'].includes(id));
+        if (ids.length) applyTargetedWidgetCommand({ action: 'open', ids }, event.detail.text);
+      }
       const clockIntent = clockCoordinatorEnabled && clockPresentationIntent(event.detail?.text);
       if (clockIntent) presentClock('current_time_requested');
       const weatherIntent = weatherCoordinatorEnabled && weatherPresentationIntent(event.detail?.text);
@@ -3740,6 +3749,8 @@ async function setupVoice() {
     registerWidget(browserTasksPanel, 'browser-tasks', 'right');
     registerWidget(markdownWorkspaceWidget.element, 'markdown-workspace', 'right');
     registerWidget(mediaWidgets[0].element, 'spotify', 'right');
+    registerWidget(microsoftTodoWidget.element, 'microsoft-todo', 'right');
+    registerWidget(unifiCameraWidget.element, 'unifi-cameras', 'right');
     registerWidget(agentTasksPanel, 'agent-tasks', 'right');
     registerWidget(securityPanel, 'system-security', 'right');
     widgetManager.reconcile();
@@ -4282,6 +4293,10 @@ async function setupVoice() {
     function applyWidgetPreferences(layout) {
       const focused = document.activeElement;
       savedWidgetLayout = activityWidgetLayout(layout.widgets, nativeActivityEnabled);
+      if (!Object.hasOwn(savedWidgetLayout, 'unifi-cameras')) {
+        savedWidgetLayout['unifi-cameras'] = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
+          floating: defaultCameraFloatingGeometry(window.innerWidth, window.innerHeight) };
+      }
       Object.assign(columnPreferences, layout.columns);
       for (const side of ['left', 'right']) {
         surface.style.setProperty(`--frost-cc-${side}-max`, String(columnPreferences[side]));
@@ -4299,7 +4314,7 @@ async function setupVoice() {
     }
 
     function clearAccountWidgets() {
-      for (const widget of mediaWidgets) widget.clear();
+      for (const widget of nativeDataWidgets) widget.clear();
       agentTasksGeneration += 1;
       agentTasksSnapshot = [];
       agentTasksAccountScope = null;

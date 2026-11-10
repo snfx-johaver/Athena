@@ -329,7 +329,7 @@ function globalWidgetCommandHarness(source = frost, native = false) {
   const end = source.indexOf('    const handleWidgetCommand = text =>', start);
   assert.ok(start > 0 && end > start, 'global widget command extraction failed');
   const ids = CATALOG.map(item => item.id);
-  assert.equal(ids.length, 30, 'the registry has one unified music player, not a duplicate Sonos card');
+  assert.equal(ids.length, 32, 'the registry includes unified music, Microsoft To Do and UniFi cameras');
   const savedWidgetLayout = Object.fromEntries(ids.map(id => [id, {
     rail: id === 'activity' ? 'right' : 'left',
     column: 0,
@@ -376,9 +376,9 @@ function globalWidgetCommandHarness(source = frost, native = false) {
 check('global minimize persists every widget including a disconnected registered panel', () => {
   const h = globalWidgetCommandHarness();
   const affected = h.apply('minimize');
-  assert.equal(affected.length, 30);
-  assert.equal(h.cancelled.size, 30);
-  assert.equal(h.minimizedInDom.size, 29);
+  assert.equal(affected.length, h.ids.length);
+  assert.equal(h.cancelled.size, h.ids.length);
+  assert.equal(h.minimizedInDom.size, h.ids.length - 1);
   assert.equal(h.minimizedInDom.has('activity'), false);
   assert.equal(h.savedWidgetLayout.activity.removed, false);
   assert.equal(h.savedWidgetLayout.activity.minimized, true);
@@ -390,7 +390,7 @@ check('global minimize skips removed entries without reopening them', () => {
   const h = globalWidgetCommandHarness();
   h.savedWidgetLayout.activity.removed = true;
   const affected = h.apply('minimize');
-  assert.equal(affected.length, 29);
+  assert.equal(affected.length, h.ids.length - 1);
   assert.equal(h.savedWidgetLayout.activity.removed, true);
   assert.equal(h.savedWidgetLayout.activity.minimized, false);
   assert.equal(h.cancelled.has('activity'), false);
@@ -399,8 +399,8 @@ check('global minimize skips removed entries without reopening them', () => {
 check('global close still removes the complete registered set', () => {
   const h = globalWidgetCommandHarness();
   const affected = h.apply('close');
-  assert.equal(affected.length, 30);
-  assert.equal(h.removedFromDom.size, 30);
+  assert.equal(affected.length, h.ids.length);
+  assert.equal(h.removedFromDom.size, h.ids.length);
   assert.ok(h.ids.every(id => h.savedWidgetLayout[id].removed === true));
   assert.equal(h.persisted(), 1);
 });
@@ -408,7 +408,7 @@ check('global close still removes the complete registered set', () => {
 check('native global commands affect the merged Activity once and retain rollback aliases', () => {
   const h = globalWidgetCommandHarness(frost, true);
   const affected = h.apply('close');
-  assert.equal(affected.length, 28);
+  assert.equal(affected.length, h.ids.length - 2);
   assert.equal(h.removedFromDom.has('agent-tasks'), true);
   assert.equal(h.removedFromDom.has('activity'), false);
   assert.equal(h.removedFromDom.has('request-flow'), false);
@@ -435,6 +435,8 @@ check('every catalogue widget has an executable natural-language context', () =>
       'exports.$1 = function($2) {',
     ))(module, module.exports);
   const samples = {
+    'microsoft-todo': 'show the Microsoft To Do widget',
+    'unifi-cameras': 'show cameras',
     'markdown-workspace': 'show the OpenClaw Markdown widget',
     spotify: 'show the Spotify widget',
     'routing-flow': 'show the system routing map',

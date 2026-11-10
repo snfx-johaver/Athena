@@ -51,6 +51,8 @@ COPY integrations/openclaw/publish-runtime-boards.js ./integrations/openclaw/pub
 COPY integrations/openclaw/frost-core/ ./integrations/openclaw/frost-core/
 COPY integrations/openclaw/native-guidance/ ./integrations/openclaw/native-guidance/
 COPY integrations/openclaw/snfx-media/ ./integrations/openclaw/snfx-media/
+COPY integrations/openclaw/snfx-todo/ ./integrations/openclaw/snfx-todo/
+COPY integrations/openclaw/snfx-unifi/ ./integrations/openclaw/snfx-unifi/
 COPY integrations/openclaw/build-native-candidate.cjs integrations/openclaw/guidance-sync.cjs integrations/openclaw/configure-model-efficiency.cjs integrations/openclaw/local-endpoint.cjs integrations/openclaw/README.md ./integrations/openclaw/
 COPY integrations/openclaw/contracts/FORGE.md integrations/openclaw/contracts/GRID.md ./integrations/openclaw/contracts/
 COPY lib/ ./lib/

@@ -1,0 +1,72 @@
+.frost-native-widget { --native-accent: var(--accent, #8ccaff); }
+.frost-native-widget [hidden] { display: none !important; }
+.frost-native-widget :is(button, input, textarea, select) {
+  font: inherit; color: var(--text); background: var(--surface-control, var(--card-bg));
+  border: 1px solid var(--border); border-radius: 9px; min-width: 0;
+}
+.frost-native-widget :is(input, textarea, select) { padding: 8px; }
+.frost-native-widget :is(button) { cursor: pointer; }
+.frost-native-widget button:disabled { cursor: default; opacity: .5; }
+.frost-native-widget :focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: 2px; }
+.frost-native-widget .frost-native-icon-button {
+  display: inline-grid; place-items: center; flex: 0 0 32px; width: 32px; height: 32px;
+  padding: 7px; border: 0; border-radius: 12px;
+}
+.frost-native-icon-button svg, .frost-todo-mark svg { width: 100%; height: 100%; pointer-events: none; }
+.frost-native-widget button:not(:disabled):hover { background: color-mix(in srgb, var(--native-accent) 15%, var(--surface-control, var(--card-bg))); }
+.frost-native-widget .is-primary, .frost-native-widget button[aria-pressed="true"] { color: var(--native-accent); background: color-mix(in srgb, var(--native-accent) 16%, var(--surface-control, var(--card-bg))); }
+.frost-todo-row-actions button[aria-pressed="true"] svg { fill: currentColor; }
+.frost-native-widget .is-danger { color: var(--danger, #e45765); margin-left: auto; }
+.frost-native-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.frost-native-toolbar > label { display: flex; flex: 1; align-items: center; gap: 8px; font-size: .8rem; }
+.frost-native-toolbar > strong { flex: 1; }
+.frost-native-message { font-size: .76rem; line-height: 1.45; margin: 0; color: var(--text-muted, var(--text)); }
+.frost-native-message[data-state="error"] { color: var(--danger, #e45765); }
+.frost-todo-content { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.frost-todo-heading { display: flex; align-items: center; gap: 12px; font-size: .9rem; }
+.frost-todo-heading strong { overflow-wrap: anywhere; }
+.frost-todo-mark { width: 36px; height: 36px; padding: 9px; box-sizing: border-box; border-radius: 50%; color: var(--native-accent); background: color-mix(in srgb, var(--native-accent) 16%, transparent); flex-shrink: 0; }
+.frost-todo-lists { display: flex; flex-wrap: wrap; gap: 5px; }
+.frost-todo-lists:empty { display: none; }
+.frost-todo-lists button { padding: 5px 8px; font-size: .75rem; overflow-wrap: anywhere; }
+.frost-todo-scroll { max-height: 480px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.frost-todo-row { display: flex; align-items: start; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.frost-todo-row-actions { display: flex; gap: 4px; flex-shrink: 0; }
+.frost-todo-row .frost-todo-task-copy { background: none; border: 0; border-radius: 0; padding: 5px 0; flex: 1; min-width: 0; text-align: left; }
+.frost-todo-task-title { display: block; font-size: .85rem; line-height: 1.35; overflow-wrap: anywhere; font-weight: 600; }
+.frost-todo-task-copy small { display: block; font-size: .72rem; color: var(--text-muted, var(--text)); margin-top: 3px; }
+.frost-todo-steps { padding-left: 32px; }
+.frost-todo-step { display: flex; align-items: center; gap: 5px; margin: 7px 0; font-size: .8rem; }
+.frost-todo-step > :is(input, span) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.frost-todo-completed summary { font-size: .8rem; cursor: pointer; padding: 12px 0; }
+.frost-todo-completed .frost-todo-task-title { text-decoration: line-through; opacity: .7; }
+.frost-todo-add { display: flex; gap: 8px; padding: 8px; border-radius: 14px; background: var(--surface-control, var(--card-bg)); }
+.frost-todo-add input { flex: 1; background: var(--card-bg); }
+.frost-todo-add button { align-self: center; }
+.frost-todo-editor { border: 1px solid var(--border); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
+.frost-native-field { display: flex; flex-direction: column; gap: 5px; font-size: .8rem; }
+.frost-native-field:has(input[type="checkbox"]) { flex-direction: row; align-items: center; }
+.frost-todo-editor textarea { resize: vertical; min-height: 90px; }
+.frost-todo-editor small { font-size: .7rem; }
+.frost-camera-content { display: flex; flex-direction: column; gap: 12px; }
+.frost-camera-content .frost-native-toolbar select { flex: 1 1 140px; width: 100%; }
+.frost-camera-private { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 180px; border: 1px solid var(--border); border-radius: 12px; color: var(--text-muted, var(--text)); }
+.frost-camera-private svg { width: 40px; height: 40px; }
+.frost-camera-gallery { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; overflow: auto; max-height: 70vh; }
+.frost-camera-gallery[data-mode="grid"] { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
+.frost-camera-tile { position: relative; margin: 0; min-width: 0; min-height: 120px; aspect-ratio: 16 / 9; background: var(--surface-control, var(--card-bg)); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+.frost-camera-tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.frost-camera-tile figcaption { position: absolute; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; background: var(--card-bg); color: var(--text); font-size: .8rem; }
+.frost-camera-tile figcaption strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.frost-camera-time { position: absolute; inset: auto 0 0; padding: 4px 8px; background: var(--card-bg); color: var(--text); font-size: .7rem; }
+.frost-camera-gallery:fullscreen { max-height: none; width: 100%; height: 100%; padding: 12px; box-sizing: border-box; background: var(--card-bg); align-content: center; }
+.frost-camera-gallery:fullscreen .frost-camera-tile { max-height: 90vh; }
+.frost-camera-widget.frost-media-float { container-name: frost-widget; container-type: inline-size; }
+@container frost-widget (max-width: 300px) {
+  .frost-todo-row { gap: 4px; flex-wrap: wrap; }
+  .frost-todo-row-actions { margin-left: auto; }
+  .frost-todo-row .frost-todo-task-copy { flex-basis: calc(100% - 40px); }
+}
+@media (pointer: coarse) {
+  .frost-native-widget .frost-native-icon-button { width: 40px; height: 40px; flex-basis: 40px; padding: 10px; }
+}
