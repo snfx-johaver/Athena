@@ -148,6 +148,50 @@ function mutateConversation(before, after) {
       'tool_result_received', 'A returned result must not become external-effect success');
     const unsafe = await execute([tool('result', PRIVATE + ' invalid tool', 'unsafe', { isError: true })]);
     assert.equal(toolProgressEvents(unsafe.events)[0].metadata.tool, 'native_tool');
+    const browserFrames = result => [
+      tool('start', 'browser', 'browser-inner', { parentToolCallId: 'browser-outer' }),
+      tool('result', 'browser', 'browser-inner', { parentToolCallId: 'browser-outer', result }),
+      tool('result', 'tool_call', 'browser-outer', { result: { details: {
+        tool: { id: 'openclaw:plugin:browser', name: 'browser' }, result,
+      } } }),
+    ];
+    const browserResult = { details: { browserDashboard: {
+      sessionKey: 'replace-at-callback', name: 'snfx-browser', instanceId: 'owned-widget', paused: false,
+      browserTab: { targetId: PRIVATE }, url: PRIVATE,
+    } } };
+    const bindBrowser = frame => {
+      const details = frame.payload.data.result?.details;
+      const dashboard = details?.browserDashboard || details?.result?.details?.browserDashboard;
+      if (dashboard) dashboard.sessionKey = frame.payload.sessionKey;
+      return frame;
+    };
+    const browserReturned = await execute(browserFrames(browserResult), { mutateFrame: bindBrowser });
+    const views = browserReturned.events.filter(event => event.metadata.browserDashboard);
+    assert(views.length > 0, 'Actual native Browser results must retain the session-owned view handoff');
+    assert(views.every(event => event.metadata.runtimeRunId === browserReturned.sent.idempotencyKey
+      && event.metadata.tool === 'browser'));
+    assert.deepEqual(views[0].metadata.browserDashboard, {
+      name: 'snfx-browser', instanceId: 'owned-widget', paused: false,
+    });
+    for (const change of [
+      dashboard => { dashboard.sessionKey = 'foreign'; },
+      dashboard => { dashboard.name = '../invalid'; },
+      dashboard => { dashboard.instanceId = ''; },
+      dashboard => { dashboard.paused = 'false'; },
+    ]) {
+      const invalid = await execute(browserFrames(browserResult), { mutateFrame: frame => {
+        bindBrowser(frame);
+        const details = frame.payload.data.result?.details;
+        const dashboard = details?.browserDashboard || details?.result?.details?.browserDashboard;
+        if (dashboard) change(dashboard);
+        return frame;
+      } });
+      assert.equal(invalid.events.some(event => event.metadata.browserDashboard), false);
+    }
+    const failedBrowser = await execute([
+      tool('result', 'browser', 'failed-browser', { isError: true, result: browserResult }),
+    ], { mutateFrame: bindBrowser });
+    assert.equal(failedBrowser.events.some(event => event.metadata.browserDashboard), false);
     for (const change of [payload => { payload.runId = 'foreign'; },
       payload => { payload.sessionKey = 'foreign'; }, payload => { payload.sessionId = 'foreign'; },
       payload => { payload.agentId = 'foreign'; }, payload => { payload.seq = null; }]) {

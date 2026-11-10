@@ -2809,8 +2809,9 @@ body.cursor-hover .cursor-ring {
   width: 32px;
   height: 32px;
   border-radius: 50%;
-  border: none;
-  background: rgba(30, 30, 50, 0.7);
+  border: 1px solid var(--border);
+  background: var(--surface-control);
+  color: var(--text);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   font-size: 14px;
@@ -2818,7 +2819,7 @@ body.cursor-hover .cursor-ring {
   text-align: center;
   cursor: pointer;
   transition: background 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
-  box-shadow: 0 2px 8px rgba(0,0,0,0.3);
+  box-shadow: var(--shadow-sm);
   padding: 0;
 }
 .frost-mute-btn.frost-mic-mute {
@@ -2842,12 +2843,19 @@ body.cursor-hover .cursor-ring {
   stroke-width: 1.8;
 }
 .frost-mute-btn:hover {
-  background: rgba(50, 50, 80, 0.9);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface-control));
+  border-color: var(--accent);
   transform: scale(1.1);
 }
 .frost-mute-btn.muted {
-  background: rgba(200, 50, 50, 0.6);
-  box-shadow: 0 2px 12px rgba(200, 50, 50, 0.4);
+  background: color-mix(in srgb, var(--danger) 12%, var(--surface-control));
+  border-color: var(--danger);
+  color: var(--danger);
+  box-shadow: var(--shadow-sm);
+}
+.frost-mute-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 3px;
 }
 
 .frost-orb-label {

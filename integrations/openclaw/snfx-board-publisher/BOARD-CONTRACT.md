@@ -44,6 +44,32 @@ presentation tabs when no instance role exists; configured names and visibility
 still take precedence. The Council tab inventory does not depend on the current agent
 filter or the board-list pagination ceiling.
 
+Ordinary native Browser tab actions with
+no explicit profile or remote target use the session's `snfx-browser`
+`browser:dashboard` widget. The tool hook binds an actual Browser operation,
+not user text. Opening an address creates that widget once; later operations
+use the same isolated native context. Both direct calls and the native
+`tool_call` Browser envelope are bound. Explicit dashboard selectors and
+profile/node operations retain native behavior. Native RPC admission retains
+the current run's authority; the hook requires its runtime identity and never
+supplies operator grants. A conflicting
+widget, foreign target or retired physical session fails visibly rather than
+falling back to an invisible host tab. Concurrent bindings create only one
+widget, and reopening an address resumes a paused dashboard before navigation.
+
+The qualified 2026.10.6 image recipe corrects dashboard scope selection in
+the Browser source, Gateway bundle and deferred-tool worker together. A
+trusted native session selects the session dashboard route even when the
+optional operator-scope hint is absent; it does not fall back to host Admin.
+Requested read/write scopes still pass through native RPC admission.
+
+The owned native Browser result carries `details.browserDashboard`. The
+conversation adapter projects only its name, instance ID and paused state
+through the current task/run event. The client opens that exact existing
+dashboard and reads its frame; it neither navigates a duplicate tab nor adopts
+an arbitrary target ID. Account, conversation, turn and widget-instance guards
+remain in effect. Successful headless navigation alone is not rendering proof.
+
 Historical or unregistered boards may retain `agent_key: null`. Council widgets
 leave these ungrouped records untouched and exclude them from persona briefings
 and actions, without rejecting other valid boards in the same snapshot. Missing

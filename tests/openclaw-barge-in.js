@@ -269,6 +269,81 @@ try {
     window.FrostAudioHub.sharedAudioHub = originalRecorderHub;
     globalThis.MediaRecorder = originalMediaRecorder;
 
+    const originalWorkletNode = globalThis.AudioWorkletNode;
+    const originalAudioNow = Date.now;
+    let audioNow = 5000;
+    let detectorNode;
+    const moduleUrls = [];
+    globalThis.AudioWorkletNode = class {
+      constructor(context, name) {
+        assert.equal(name, 'frost-wake-word-processor');
+        this.port = {};
+        detectorNode = this;
+      }
+      connect() {}
+      disconnect() {}
+    };
+    try {
+      Date.now = () => audioNow;
+      const detector = new VoiceController({}, { onStateChange() {} });
+      detector.isRecording = true;
+      detector.mediaRecorder = {};
+      detector._audioHub = { trackNode() {}, release() {} };
+      detector._stopSttStream = () => {};
+      const claim = {
+        context: {
+          destination: {},
+          audioWorklet: { async addModule(url) { moduleUrls.push(url); } },
+        },
+        source: { connect() {} },
+      };
+      let armed = true;
+      const onsets = [];
+      await detector._startHttpBargeInDetector(
+        claim, detector.mediaRecorder, () => armed, at => onsets.push(at));
+      assert.deepEqual(moduleUrls, ['/js/frost/wake-word-processor.js?v=1']);
+      const capturedFrame = level => {
+        audioNow += 250; // UI message delivery is slower than captured audio.
+        detectorNode.port.onmessage({
+          data: { type: 'audio-chunk', data: new Float32Array(1280).fill(level) },
+        });
+      };
+      for (let i = 0; i < 3; i++) capturedFrame(0.2);
+      assert.equal(onsets.length, 0, '240 ms of sound must not interrupt despite delayed delivery');
+      capturedFrame(0);
+      capturedFrame(0);
+      for (let i = 0; i < 6; i++) capturedFrame(0.2);
+      assert.equal(onsets.length, 0, 'Quiet audio must reset the audio-thread onset');
+      capturedFrame(0);
+      capturedFrame(0.2);
+      assert.equal(onsets.length, 1, 'Captured speech must interrupt despite slow UI delivery');
+      assert.equal(onsets[0], 5400, 'Onset trim must follow captured audio, not delayed callbacks');
+      armed = false;
+      for (let i = 0; i < 8; i++) capturedFrame(0.2);
+      assert.equal(onsets.length, 1, 'Unarmed voice must not interrupt');
+      armed = true;
+      capturedFrame(0.2);
+      assert.equal(onsets.length, 1, 'Unarmed audio must not become onset evidence');
+      detector._cleanupRecording();
+      assert.equal(detectorNode.port.onmessage, null, 'Cleanup detaches audio-thread messages');
+      let releaseModule;
+      detector.isRecording = true;
+      detector.mediaRecorder = {};
+      const pendingDetector = detector._startHttpBargeInDetector({
+        ...claim, context: {
+          ...claim.context,
+          audioWorklet: { addModule: () => new Promise(resolve => { releaseModule = resolve; }) },
+        },
+      }, detector.mediaRecorder, () => true, () => { throw Error('Stale detector started'); });
+      detector._cleanupRecording();
+      releaseModule();
+      await pendingDetector;
+      assert.equal(detector._bargeInNode, null, 'Stopped recorder must not acquire a late detector');
+    } finally {
+      Date.now = originalAudioNow;
+      globalThis.AudioWorkletNode = originalWorkletNode;
+    }
+
     const realNow = Date.now;
     const realInterval = globalThis.setInterval;
     const realClearInterval = globalThis.clearInterval;
@@ -321,6 +396,76 @@ try {
       globalThis.clearInterval = () => {};
       globalThis.setTimeout = () => 2;
       globalThis.clearTimeout = () => {};
+      const timerClaim = await hub.acquire();
+      const savedWorklet = globalThis.AudioWorkletNode;
+      try {
+        let captureNode;
+        globalThis.AudioWorkletNode = class {
+          constructor() { this.port = {}; captureNode = this; }
+          connect() {}
+          disconnect() {}
+        };
+        hub.acquire = async () => ({
+          ...timerClaim,
+          context: {
+            ...timerClaim.context,
+            destination: {},
+            audioWorklet: { async addModule() {} },
+          },
+        });
+        let cancelled = 0;
+        let paused = 0;
+        let interrupted = 0;
+        let transcribedCapture = 0;
+        const capture = new VoiceController({}, {
+          onStateChange() {},
+          onInterrupted(event) {
+            assert.deepEqual(event, { transport: 'http' });
+            interrupted++;
+          },
+        });
+        capture.isSpeaking = true;
+        capture.conversationActive = true;
+        capture._pendingModelTurn = { cancel() { cancelled++; } };
+        capture.currentAudio = { currentTime: 3, pause() { paused++; } };
+        capture._startSttStream = () => {};
+        capture._stopAudioPlayback = () => {};
+        capture._convertToWav = async blob => {
+          assert.equal(new Uint8Array(await blob.arrayBuffer())[0], 0x1a);
+          return new Blob([new Uint8Array(6000)], { type: 'audio/wav' });
+        };
+        capture._transcribeAudio = async () => {
+          assert(capture._turnAcoustics.peak > 10,
+            'Captured onset evidence must survive missed analyser polls');
+          assert.equal(isMeasuredRoomFloor(capture._turnAcoustics), false);
+          transcribedCapture++;
+        };
+        await capture.startRecording({ bargeIn: true });
+        capture.mediaRecorder.ondataavailable({ data: new Blob([new Uint8Array([0x1a, 2, 3])]) });
+        const deliverCapture = level => {
+          now += 250;
+          poll(); // The delayed UI analyser sees silence, not the captured syllables.
+          captureNode.port.onmessage({
+            data: { type: 'audio-chunk', data: new Float32Array(1280).fill(level) },
+          });
+        };
+        for (let i = 0; i < 20; i++) deliverCapture(0);
+        for (let i = 0; i < 3; i++) deliverCapture(0.2);
+        assert.equal(interrupted, 0, 'Integrated audio capture must reject short noise');
+        for (let i = 0; i < 4; i++) deliverCapture(0.2);
+        assert.equal(interrupted, 1, 'Captured onset must interrupt through the real recorder closure');
+        assert.equal(cancelled, 1, 'Captured onset must cancel pending native work');
+        assert.equal(paused, 1, 'Captured onset must pause the real playback owner');
+        assert.equal(capture.isSpeaking, false);
+        capture.mediaRecorder.ondataavailable({ data: new Blob(['retained interrupted speech']) });
+        capture._stopRecorder('testComplete');
+        await stoppedRecording;
+        assert.equal(transcribedCapture, 1, 'Accepted audio-clock interruption must reach transcription once');
+        assert.equal(captureNode.port.onmessage, null);
+      } finally {
+        globalThis.AudioWorkletNode = savedWorklet;
+        hub.acquire = async () => timerClaim;
+      }
       for (const peak of [44, 22]) {
         let interrupts = 0;
         let transcripts = 0;
@@ -359,22 +504,50 @@ try {
         };
         await onset.startRecording({ bargeIn });
         amplitude = 30;
-        for (let index = 0; index < 11; index++) poll();
+        for (let index = 0; index < 11; index++) { now += 1; poll(); }
         assert.equal(interrupts, 0, 'Poll count alone must not replace elapsed sound duration');
         amplitude = 0;
-        now += 50; poll();
+        now += 200; poll();
         amplitude = 30;
         for (let index = 0; index < 10; index++) { now += 50; poll(); }
         assert.equal(interrupts, 0, '450 ms since first sound is below the onset duration');
         amplitude = 0;
-        now += 50; poll();
+        now += 200; poll();
         amplitude = 30;
         for (let index = 0; index < 10; index++) { now += 50; poll(); }
-        assert.equal(interrupts, 0, 'Quiet must reset the entire consecutive onset');
+        assert.equal(interrupts, 0, 'A longer quiet gap must reset the entire onset');
         now += 50; poll();
-        assert.equal(interrupts, 1, '500 ms and eleven observations must interrupt');
+        assert.equal(interrupts, 1, '500 ms and eleven loud observations must interrupt');
         assert.equal(streamStarts, 1, 'Recognition starts once for the accepted recording');
         onset._stopRecorder('testComplete');
+        await stoppedRecording;
+      }
+
+      for (const bargeIn of [true, false]) {
+        let interrupts = 0;
+        const syllables = new VoiceController({}, { onStateChange() {} });
+        syllables.isSpeaking = true;
+        syllables.conversationActive = true;
+        syllables._pendingModelTurn = { cancel() {} };
+        syllables._startSttStream = () => {};
+        syllables._interruptHttpSpeech = () => {
+          interrupts++;
+          syllables.isSpeaking = false;
+          syllables._pendingModelTurn = null;
+        };
+        await syllables.startRecording({ bargeIn });
+        const levels = [30, 30, 30, 0, 30, 30, 30, 0, 30, 30, 30, 0, 30, 30];
+        for (const [index, level] of levels.entries()) {
+          amplitude = level;
+          now += 50;
+          poll();
+          if (index < levels.length - 1) {
+            assert.equal(interrupts, 0, 'Quiet gaps must not count as voiced observations');
+          }
+        }
+        assert.equal(interrupts, 1,
+          'Syllabic speech must interrupt despite brief gaps between voiced sounds');
+        syllables._stopRecorder('testComplete');
         await stoppedRecording;
       }
 
@@ -403,13 +576,16 @@ try {
         });
         poll();
       }
-      amplitude = 30;
-      for (let index = 0; index < 11; index += 1) { now += 50; poll(); }
+      for (const level of [30, 30, 30, 0, 30, 30, 30, 0, 30, 30, 30, 0, 30, 30]) {
+        amplitude = level;
+        now += 50;
+        poll();
+      }
       recording.mediaRecorder.ondataavailable({ data: new Blob(['user audio']) });
       now += 800;
       recording.stopRecording();
       await stoppedRecording;
-      assert.strictEqual(converted.tailMs, 1350,
+      assert.strictEqual(converted.tailMs, 1500,
         'monitor audio must be trimmed with a bounded speech onset pre-roll');
       assert.strictEqual(converted.bytes, 30, 'no encoded container fragments may be dropped');
       assert.strictEqual(transcribed.type, 'audio/wav');
@@ -607,7 +783,7 @@ try {
     });
     streaming._afterSpeaking = () => { continued += 1; };
     const oldSpeech = streaming._createStreamingSpeech();
-    oldSpeech.feed('An old response. ');
+    oldSpeech.feed('An old streaming response with enough phrase context to start playing before the answer finishes. ');
     for (let index = 0; index < 10; index += 1) await Promise.resolve();
     assert(streaming.currentAudio, 'the old streaming response must reach playback');
     const oldFinish = oldSpeech.finish();
@@ -955,11 +1131,23 @@ try {
     ['realtime onset preservation', 'for (const audio of onsetFrames)',
       'for (const audio of this._bargeInCandidateFrames)', 'real playback teardown must preserve all interruption onset frames'],
     ['HTTP onset duration', 'const HTTP_BARGE_IN_ONSET_MS = 500;',
-      'const HTTP_BARGE_IN_ONSET_MS = 100;', 'Observed three-poll noise must not interrupt'],
+      'const HTTP_BARGE_IN_ONSET_MS = 100;', '240 ms of sound must not interrupt despite delayed delivery'],
     ['HTTP elapsed time', '&& Date.now() - bargeInOnsetAt >= HTTP_BARGE_IN_ONSET_MS',
       '&& true', 'Poll count alone must not replace elapsed sound duration'],
     ['HTTP quiet reset', 'bargeInOnsetFrames = 0;\n            bargeInOnsetAt = null;',
       '/* quiet reset removed */', '450 ms since first sound is below the onset duration'],
+    ['HTTP syllable gap', 'const HTTP_BARGE_IN_GAP_MS = 150;',
+      'const HTTP_BARGE_IN_GAP_MS = 50;', 'Captured speech must interrupt despite slow UI delivery'],
+    ['HTTP voiced evidence', '&& bargeInOnsetFrames >= HTTP_BARGE_IN_ONSET_POLLS',
+      '&& true', 'Quiet gaps must not count as voiced observations'],
+    ['audio clock evidence', 'if (loudSamples / 16000 * 1000 >= HTTP_BARGE_IN_ONSET_MS)',
+      'if (true)', '240 ms of sound must not interrupt despite delayed delivery'],
+    ['audio quiet reset', 'if (quietSamples / 16000 * 1000 > HTTP_BARGE_IN_GAP_MS)',
+      'if (false)', 'Quiet audio must reset the audio-thread onset'],
+    ['audio message cleanup', 'this._bargeInNode.port.onmessage = null;',
+      '', 'Cleanup detaches audio-thread messages'],
+    ['captured onset acoustics', 'acoustics.peak = Math.max(acoustics.peak, capturedPeak);',
+      '', 'Captured onset evidence must survive missed analyser polls'],
     ['transcription HTTP error', "if (!res.ok) throw new Error('Transcription returned HTTP ' + res.status);",
       '', 'non-OK STT must surface a visible failure'],
     ['room-floor admission', 'if (isMeasuredRoomFloor(this._turnAcoustics))',

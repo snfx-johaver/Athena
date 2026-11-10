@@ -58,7 +58,7 @@ async function main() {
   const warn = console.warn;
   console.warn = (...args) => warn(...args.map(arg => arg instanceof Error ? arg.message : arg));
   const floatingUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/floatingWidgets.js')).toString('base64');
-  const source = read('public/js/frost/widgetLayoutStore.js').replace('./floatingWidgets.js?v=1', floatingUrl);
+  const source = read('public/js/frost/widgetLayoutStore.js').replace('./floatingWidgets.js?v=2', floatingUrl);
   const { createWidgetLayoutStore, validWidgetLayout } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   const serverSource = read('server.js');
   const csrfStart = serverSource.indexOf('function verifyCsrfUnsafe(');
@@ -110,6 +110,41 @@ async function main() {
     return { store, states, local, latest: () => states.at(-1) };
   }
   try {
+    await check('every canonical widget persists floating geometry and a two-column span through API and reload', async () => {
+      const { CATALOG } = require('../lib/widgetCatalog');
+      const floating = { x: 25, y: 30, width: 640, height: 480 };
+      const value = { columns: { left: 6, right: 6 }, widgets: Object.fromEntries(
+        CATALOG.map((item, index) => [item.id, {
+          rail: item.defaultRail, column: index % 6, order: index,
+          minimized: false, removed: false, span: 2, floating,
+        }]),
+      ) };
+      assert.equal(validWidgetLayout(value), true);
+      assert.deepEqual(validateWidgetLayout(value), value);
+      const account = client({ account: 'b' });
+      await account.store.load();
+      assert.equal(await account.store.save(value), true);
+      const reloaded = client({ account: 'b' });
+      assert.deepEqual((await reloaded.store.load()).layout, value);
+      for (const id of CATALOG.map(item => item.id)) {
+        for (const invalid of [{ ...floating, x: -1 }, { ...floating, width: 239 },
+          { ...floating, height: 1201 }, { ...floating, width: 1401 },
+          { ...floating, height: 300.5 }, { ...floating, extra: true }]) {
+          const candidate = { ...value, widgets: { [id]: { ...value.widgets[id], floating: invalid } } };
+          assert.equal(validWidgetLayout(candidate), false);
+          assert.throws(() => validateWidgetLayout(candidate));
+        }
+        for (const span of [0, 3, '2', null]) {
+          const candidate = { ...value, widgets: { [id]: { ...value.widgets[id], span } } };
+          assert.equal(validWidgetLayout(candidate), false);
+          assert.throws(() => validateWidgetLayout(candidate));
+        }
+      }
+      const entry = value.widgets.clock;
+      assert.throws(() => validateWidgetLayout({ ...value, widgets: { invented: entry } }));
+      // Restore fixture isolation: subsequent API checks begin with no layouts.
+      pool.rows.clear();
+    });
     await check('strict canonical validation rejects corrupt columns, widgets and placement', () => {
       assert.deepEqual(validateWidgetLayout(layout()), layout());
       for (const value of [null, [], {}, { ...layout(), columns: { left: 7, right: 1 } },
@@ -547,6 +582,7 @@ async function main() {
         const widgetRegistry = new Map([['clock', panel]]);
         const columnPreferences = { left: 1, right: 1 };
         const surface = { style: { setProperty() {} } };
+        const floatingWidgets = { contains: () => false, release() {} };
         const widgetManager = { reconcile() { panel.placement = savedWidgetLayout.clock || { rail: 'left', column: 0 }; } };
         const WIDGET_LAYOUT_KEY = 'legacy-layout', WIDGET_COLUMNS_KEY = 'legacy-columns';
         let widgetPreferencesReady = false, savedWidgetLayout = {};

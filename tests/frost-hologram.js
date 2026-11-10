@@ -460,6 +460,38 @@ check('transcription pill clears the corner avatar and stays inside narrow viewp
     assert.ok(left + Math.min(420, viewport - 56) <= viewport - 16);
   }
 });
+check('transcription indicator uses theme-aware surfaces and text for every outcome', () => {
+  const start = frost.indexOf('  function ensureHeardEl()');
+  const end = frost.indexOf('\n  // The last pre-listener state', start);
+  assert.ok(start >= 0 && end > start);
+  const context = {
+    document: {
+      body: { appendChild() {} },
+      createElement: () => ({ style: {}, setAttribute() {} }),
+    },
+  };
+  vm.runInNewContext('let heardEl = null;\n' + frost.slice(start, end)
+    + '\nglobalThis.render = renderHeard; globalThis.pill = ensureHeardEl();', context);
+  assert.match(context.pill.style.cssText, /background:var\(--surface-raised\)/);
+  assert.match(context.pill.style.cssText, /border:1px solid var\(--border\)/);
+  for (const [result, tone] of [
+    [{ pending: true }, '--text'],
+    [{ filtered: 'low-peak-speech' }, '--text'],
+    [{ verdict: { reason: 'not-measured' } }, '--text'],
+    [{ text: 'Unmatched speech', verdict: { matched: false } }, '--text'],
+    [{ text: 'Frost', verdict: { matched: true } }, '--success'],
+    [{ ok: false, reason: 'transcribe-failed', status: 502 }, '--warning'],
+    [{ ok: false, reason: 'matcher-missing' }, '--warning'],
+  ]) {
+    context.render(result);
+    assert.equal(context.pill.style.color, `var(${tone})`);
+    assert.equal(context.pill.style.display, 'block');
+    assert.ok(context.pill.textContent);
+  }
+  context.render(null);
+  assert.equal(context.pill.style.display, 'none');
+  assert.equal(context.pill.textContent, '');
+});
 check('only existing states map to listening and processing; idle is not success', () => {
   assert.equal(f.presentationMode('listening').listening, 1);
   for (const state of ['arming', 'thinking', 'transcribing', 'executing', 'synthesizing', 'streaming']) {

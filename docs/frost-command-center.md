@@ -83,6 +83,26 @@ microphone SVG geometry in the floating and chat controls, both muted and
 unmuted. The existing centering fix is in `style.css` and `app.js`; both assets
 must be delivered for it to take effect on older running installations.
 
+Widget content responds to the card's own width, including multi-column and
+detached cards. Service labels stay beside values unless the content width is
+180px or less. Weather, agent metrics and observed request steps reflow by card
+width. Titles stay beside the pinned header controls, and media-result play
+buttons stay beside their text. Long titles and track names truncate rather
+than breaking into vertical text. On desktop, column counts respect the saved
+maxima but reserve a 280px card minimum before adding another column; cards can
+grow to 360px. Resizing does not save temporary collapsed column assignments.
+Voice controls use the shared theme surfaces, text and muted-state colours in
+both light and dark mode.
+
+Every catalogue widget supports Detach/Reattach and a two-column width toggle.
+Detached widgets keep their rail, column and ordering for reattachment; their
+floating position and size are saved with the account layout. Drag the heading
+to move a floating card and its corner handle to resize, including on touch
+screens. With the heading focused, Alt+arrows move and Alt+Shift+arrows resize;
+the resize handle also accepts plain arrow keys. Sizes and positions stay
+bounded by the viewport. The two-column toggle applies while attached and
+retains its preference when the screen temporarily fits only one column.
+
 In native Agent mode, the Browser button and explicit URL controls open the
 enabled Browser widget independently of contextual widget-presentation rollout
 flags. They still require the current account's loaded widget settings and an
@@ -242,7 +262,28 @@ filter. Real-device quiet Dutch/English speech and playback still need acceptanc
 
 The default HTTP voice path supports barge-in during both streaming answers and
 standalone speech. It uses the shared microphone and the existing bounded
-three-poll onset detector; it does not change the chat, STT or TTS provider.
+onset detector. The existing capture worklet delivers every 80 ms frame, so
+at least 500 ms of above-threshold captured audio triggers interruption even
+when the UI delays delivery. Quiet audio exceeding 150 ms resets the onset.
+The existing eleven-poll detector remains available when audio worklets are
+unavailable, with an explicit console warning. It does not change the chat,
+STT or TTS provider.
+The bottom-left transcription indicator uses shared theme surface and text
+tokens for pending, discarded, matched and error outcomes, so it remains
+readable in both light and dark mode.
+Streaming speech groups short sentences into phrases before synthesis to avoid
+resetting voice prosody for every short sentence. The first phrase targets at
+least 64 characters, later phrases 120, with the existing 220-character ceiling.
+The end of the answer flushes shorter remaining text immediately. Playback
+speed stays unchanged, and synthesis still prefetches single-flight while the
+previous phrase plays; the whole answer is not buffered.
+
+The original XTTS model and voice reference remain authoritative. Removed
+replacement models and their conditioning, gain and sentence-retry experiments
+are not runtime dependencies. The private deployment retains the original
+22050 Hz WAV playback label intentionally: changing it alters the familiar
+pitch and tempo, even though XTTS generates samples at 24000 Hz.
+
 An interruption stops current playback, abandons queued speech and cancels the
 active chat request without letting that old response rearm the next turn.
 
@@ -260,9 +301,9 @@ establish audible playback or acoustic echo cancellation on a user's device;
 that acceptance still requires a real microphone and speaker session.
 
 The same bounded recorder remains available while a model is waiting for its
-first token, including typed requests when voice is already armed. Muted or
-unarmed voice does not acquire a microphone for a typed request. Three
-consecutive onset polls interrupt the pending run and retain the next utterance.
+first token for voice-originated requests. Typed requests do not acquire a
+microphone or take over an already armed voice conversation. The same bounded
+onset interrupts the pending run and retains the next utterance.
 Ephemeral chat requests are aborted; a durable Agent task instead receives one
 request through its existing cancellation endpoint. If its creation receipt
 arrives after interruption, that task ID is reconciled and cancelled without

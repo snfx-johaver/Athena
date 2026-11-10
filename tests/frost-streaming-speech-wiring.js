@@ -44,6 +44,46 @@ test('streamed deltas are fed to the speech pipeline', () => {
     'each streamed delta must reach the chunker as it arrives');
 });
 
+test('voice phrases avoid short sentence resets while retaining bounded streaming', () => {
+  const { createSpeechChunker } = require('../public/js/frost/speechChunker');
+  const options = src.match(/const chunker = chunkerApi\.createSpeechChunker\(\{([^}]+)\}\)/);
+  assert(options, 'voice must configure phrase grouping at the real call site');
+  const vm = require('vm');
+  const settings = vm.runInNewContext('({' + options[1] + '})');
+  const text = 'Of course. I can help with that. Let me check the details first. '
+    + 'The weather is clear tonight. It should stay dry until tomorrow morning. '
+    + 'You can leave the windows open for a while. Close them before you go to bed.';
+  function collect(config, deltaSize) {
+    const chunker = createSpeechChunker(config);
+    const chunks = [];
+    for (let i = 0; i < text.length; i += deltaSize) chunks.push(...chunker.push(text.slice(i, i + deltaSize)));
+    chunks.push(...chunker.flush());
+    assert.equal(chunks.join(' ').replace(/\s+/g, ' '), text);
+    return chunks;
+  }
+  const baseline = collect({}, 1);
+  for (const deltaSize of [1, 7, text.length]) {
+    const chunks = collect(settings, deltaSize);
+    assert(chunks.length < baseline.length, 'phrase grouping must reduce independent prosody resets');
+    assert(chunks[0].length >= 64 && chunks[0].length <= 220);
+    assert(chunks.every(chunk => chunk.length <= 220), 'provider ceiling must remain enforced');
+  }
+  const chunker = createSpeechChunker(settings);
+  assert.deepEqual(chunker.push('Of course. '), [], 'short opening must retain following phrase context');
+  const first = chunker.push('I can help with that. Let me check the details first. The weather is clear tonight. ');
+  assert.equal(first.length, 1, 'a bounded phrase must speak before the complete answer');
+  assert.equal([...first, ...chunker.flush()].join(' '),
+    'Of course. I can help with that. Let me check the details first. The weather is clear tonight.',
+    'emitted and buffered phrases must preserve every word exactly once');
+  const short = createSpeechChunker(settings);
+  short.push('All done.');
+  assert.deepEqual(short.flush(), ['All done.'], 'short complete answers must still be spoken');
+  const stopped = createSpeechChunker(settings);
+  stopped.push('Of course. ');
+  stopped.reset();
+  assert.deepEqual(stopped.flush(), [], 'interruption must discard buffered phrase text');
+});
+
 test('SSE frames are reassembled by the tested stream parser', () => {
   assert.match(src, /FrostChatStream/);
   assert.match(src, /createChatStreamParser\(/);
