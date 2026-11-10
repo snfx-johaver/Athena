@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.51.0](https://github.com/snfx-johaver/Athena/compare/v5.50.1...v5.51.0) (2026-11-10)
+
+
+### Added
+
+* **frost:** simplify Architecture and make Media activity actionable ([#337](https://github.com/snfx-johaver/Athena/issues/337)) ([94ecdda](https://github.com/snfx-johaver/Athena/commit/94ecdda6a3a386a9f6dfcd6620e377bcd0652cf9))
+
 ## [5.50.1](https://github.com/snfx-johaver/Athena/compare/v5.50.0...v5.50.1) (2026-11-10)
 
 
