@@ -1116,6 +1116,7 @@
 .arch-count .arch-dot::before { content: '?'; }
 .arch-count .arch-dot.is-live { color: var(--f-live); }
 .arch-count .arch-dot.is-live::before,
+.arch-count .arch-dot.is-configured::before,
 .arch-count .arch-dot.is-implemented::before { content: '\2713'; }
 .arch-count .arch-dot.is-down { color: var(--f-down); }
 .arch-count .arch-dot.is-down::before,
@@ -1124,6 +1125,7 @@
 .arch-count .arch-dot.is-degraded { color: var(--f-amber); }
 .arch-count .arch-dot.is-stale::before,
 .arch-count .arch-dot.is-degraded::before { content: '!'; }
+.arch-count .arch-dot.is-configured,
 .arch-count .arch-dot.is-implemented { color: var(--f-violet); }
 .arch-count .arch-dot.is-standby { color: var(--f-amber); }
 .arch-count .arch-dot.is-standby::before { content: '\2013'; }

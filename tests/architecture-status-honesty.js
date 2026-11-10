@@ -1437,6 +1437,9 @@ async function main() {
     assert.match(summary.innerHTML, /XTTS/);
     assert.match(summary.innerHTML, /Native dashboard/);
     assert.doesNotMatch(summary.innerHTML, /is-live/);
+    assert.match(summary.innerHTML, /arch-dot is-configured/);
+    const styles = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.css'), 'utf8');
+    assert.match(styles, /\.arch-count \.arch-dot\.is-configured::before,[\s\S]*?content: '\\2713'/);
     assert.match(sources.innerHTML, /0 observed/);
     assert.match(sources.innerHTML, /Not measured/);
     assert.match(sources.innerHTML, /&lt;receipt&gt;/);
