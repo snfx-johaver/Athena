@@ -1,8 +1,8 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
-import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=6';
+import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=7';
 import { createMediaWidget } from './mediaWidgets.js?v=3';
-import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=1';
+import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=2';
 import { createVisualWidgets } from './visualWidgets.js?v=9';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=32';
 import './widgetCoordinator.js?v=33';
@@ -11,7 +11,7 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=1
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=6';
-import { VoiceController } from './VoiceController.js?v=104';
+import { VoiceController } from './VoiceController.js?v=106';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=16';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
@@ -1980,9 +1980,9 @@ async function setupVoice() {
             ...(['left', 'right'].includes(entry.rail) ? { rail: entry.rail } : {}),
             ...(Number.isInteger(entry.column) && entry.column >= 0 && entry.column < 6 ? { column: entry.column } : {}),
             ...(Number.isInteger(entry.order) && entry.order >= 0 && entry.order <= 1000 ? { order: entry.order } : {}),
-            ...(['routing-flow', 'request-flow', 'curator-galaxy'].includes(id) && [1, 2].includes(entry.span) ? { span: entry.span } : {}),
+            ...([1, 2].includes(entry.span) ? { span: entry.span } : {}),
             minimized: entry.minimized === true, removed: entry.removed === true,
-            ...(['sonos', 'spotify'].includes(id) && validFloatingWidget(entry.floating) ? { floating: entry.floating } : {}),
+            ...(validFloatingWidget(entry.floating) ? { floating: entry.floating } : {}),
           };
         }
       }
@@ -1994,7 +1994,7 @@ async function setupVoice() {
     let musicRequested = false;
     const floatingWidgets = createFloatingWidgets({
       onChange(panel) {
-        if (!widgetPreferencesReady) return;
+        if (!widgetPreferencesReady || !floatingWidgets.contains(panel)) return;
         const id = panel.dataset.widgetId;
         savedWidgetLayout[id] = { ...savedWidgetLayout[id], floating: floatingWidgets.geometry(panel) };
         persistWidgetLayout();
@@ -2130,9 +2130,9 @@ async function setupVoice() {
 
     function visibleWidgetColumnCount(side) {
       if (window.innerWidth < 1280) return 1;
-      // Reserve chat, surface gutters and rail borders/padding, then share the
-      // remaining width fairly using a 160px minimum and 12px column gap.
-      const slots = Math.max(2, Math.floor((window.innerWidth - 320 - 96 - 50 + 24) / 172));
+      // Reserve chat, surface gutters and rail insets before adding columns.
+      // Match the 280px card minimum and 12px gap in the widget stylesheet.
+      const slots = Math.max(2, Math.floor((window.innerWidth - 720 - 96 - 50 + 24) / 292));
       const counts = { left: 1, right: 1 };
       for (let used = 2; used < slots; used++) {
         const eligible = ['left', 'right'].filter(name => counts[name] < columnPreferences[name]);
@@ -2312,6 +2312,7 @@ async function setupVoice() {
 
     function removeWidget(panel, persist = true) {
       const id = panel.dataset.widgetId;
+      if (floatingWidgets.contains(panel)) floatingWidgets.release(panel);
       panel.remove();
       savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: true };
       if (persist) persistWidgetLayout();
@@ -2323,6 +2324,8 @@ async function setupVoice() {
       panel.classList.add('frost-cc-widget');
       panel.dataset.widgetId = id;
       panel.dataset.defaultRail = rail;
+      panel.dataset.widgetDetachable = 'true';
+      panel.dataset.widgetResizable = 'true';
       const title = panel.querySelector('.frost-cc-title');
       panel.setAttribute('aria-label', title ? title.textContent : id);
       if (title) {
@@ -2408,6 +2411,7 @@ async function setupVoice() {
         for (const [id, panel] of widgetRegistry.entries()) {
           if (activityWidgetId(id, nativeActivityEnabled) !== id
               || !enabledWidgetIds || !enabledWidgetIds.has(id) || savedWidgetLayout[id]?.removed === true) {
+            if (floatingWidgets.contains(panel)) floatingWidgets.release(panel);
             if (widgetConnected(panel)) panel.remove();
             continue;
           }
@@ -4061,7 +4065,8 @@ async function setupVoice() {
       if (!panel) return;
       if (button.dataset.widgetAction === 'detach') {
         const id = panel.dataset.widgetId;
-        const saved = { ...savedWidgetLayout[id] };
+        const saved = { ...savedWidgetLayout[id], rail: widgetRail(panel),
+          column: Number(panel.dataset.widgetColumn ?? 0) };
         if (floatingWidgets.contains(panel)) {
           delete saved.floating;
           floatingWidgets.release(panel);
@@ -4283,6 +4288,7 @@ async function setupVoice() {
         columnSettings.querySelector(`[data-widget-columns="${side}"]`).value = String(columnPreferences[side]);
       }
       for (const [id, panel] of widgetRegistry) {
+        if (floatingWidgets.contains(panel)) floatingWidgets.release(panel);
         panel.remove();
         delete panel.dataset.widgetColumn;
         setWidgetMinimized(panel, savedWidgetLayout[id]?.minimized === true);
@@ -4990,12 +4996,12 @@ async function setupVoice() {
       'position:fixed', 'bottom:220px', 'left:28px', 'z-index:9001',
       'max-width:min(420px, calc(100vw - 56px))', 'box-sizing:border-box',
       'padding:6px 10px', 'border-radius:10px',
-      'font-size:11px', 'line-height:1.35', 'letter-spacing:0.3px',
+      'font-size:12px', 'line-height:1.35', 'letter-spacing:0.3px',
       'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis',
-      'background:rgba(108, 140, 255, 0.08)', 'backdrop-filter:blur(16px)',
+      'background:var(--surface-raised)', 'backdrop-filter:blur(16px)',
       '-webkit-backdrop-filter:blur(16px)',
-      'border:1px solid rgba(140, 180, 255, 0.18)',
-      'color:var(--text-primary)', 'pointer-events:none',
+      'border:1px solid var(--border)',
+      'color:var(--text)', 'pointer-events:none',
       'transition:opacity 0.3s ease', 'display:none',
     ].join(';');
     document.body.appendChild(heardEl);
@@ -5024,13 +5030,13 @@ async function setupVoice() {
       // facts and conflating them is how a working listener gets reported as
       // deaf.
       el.textContent = '· transcribing…';
-      el.style.color = 'rgba(200, 215, 255, 0.55)';
+      el.style.color = 'var(--text)';
       el.style.display = 'block';
       return;
     }
 
     let label;
-    let tone = 'rgba(200, 215, 255, 0.75)';
+    let tone = 'var(--text)';
 
     if (result.ok === false) {
       // Instrument failure, not a non-match. Never silently downgraded to
@@ -5038,7 +5044,7 @@ async function setupVoice() {
       if (result.reason === 'matcher-missing') label = '⚠ name matcher did not load';
       else if (result.reason === 'transcribe-failed') label = `⚠ transcribe failed (${result.status})`;
       else label = `⚠ ${result.message || 'listener error'}`;
-      tone = 'rgba(255, 190, 140, 0.9)';
+      tone = 'var(--warning)';
     } else if (result.filtered) {
       // The server's hallucination verdict. Distinct from an empty transcript
       // and distinct from a non-match -- see lib/speechEvidence.js.
@@ -5048,7 +5054,7 @@ async function setupVoice() {
       label = '· nothing transcribed';
     } else if (result.verdict && result.verdict.matched) {
       label = `✨ “${result.text}”`;
-      tone = 'rgba(170, 200, 255, 1)';
+      tone = 'var(--success)';
     } else {
       label = `· “${result.text}”`;
     }

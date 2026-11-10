@@ -664,8 +664,12 @@ streamed answer through its existing sentence chunker and XTTS/Kokoro TTS path.
 No provider audio or Gateway credential is exposed to the browser.
 
 While Frost is speaking or processing a voice turn, HTTP microphone
-interruptions require at least 500 ms of consecutive above-threshold sound,
-with at least eleven 50 ms observations. A quiet observation resets the onset.
+interruptions require at least 500 ms of above-threshold captured audio.
+The existing audio worklet supplies 80 ms frames independently of UI timers;
+delayed main-thread delivery does not erase speech evidence. Quiet audio
+exceeding 150 ms resets the onset. Quiet frames do not count as speech.
+Browsers without audio worklets retain the eleven-poll timer detector and
+report its use explicitly in the console.
 The recorder retains the onset audio so this delay does not trim the first
 word. This is a noise-burst guard, not speaker identification: sustained
 background speech can still interrupt. Very short interjections during an

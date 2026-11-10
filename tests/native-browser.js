@@ -18,6 +18,181 @@ const ui = require('../public/js/frost/nativeBrowser');
 const id = 'e96baba3-8634-4c07-8bf2-7aa878184e3a';
 const agent = { id, mode: 'agent', provider: 'openclaw' };
 const image = { mimeType: 'image/jpeg', image: '/9j/2Q==', width: 800, height: 600, url: 'https://fixture.invalid/' };
+test('native Browser tab operations share the session dashboard through native runtime admission, not scope hints or prompt parsing', async () => {
+  const { registerBrowserDashboardBinding } = await import('../integrations/openclaw/snfx-board-publisher/browser-dashboard.mjs');
+  const calls = [], errors = [];
+  const context = { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: 'physical', runId: 'turn',
+    abortSignal: new AbortController().signal };
+  let handler, widget, mutate, paused = false;
+  const gateway = {
+    readGatewayToolOperatorScopes() { throw new Error('A presentation hint must not replace native RPC admission'); },
+    async callGatewayTool(method, _options, params, options) {
+      calls.push({ method, params, options });
+      assert.equal(options.scopes, undefined, 'The hook must not manufacture operator grants');
+      assert.equal(options.requireAgentRuntimeIdentity, true);
+      assert.equal(options.signal, context.abortSignal);
+      if (mutate) return mutate(method, params);
+      if (method === 'sessions.describe') return { session: {
+        key: context.sessionKey, sessionId: context.sessionId, lifecycleRevision: 1,
+      } };
+      if (method === 'board.widget.put') {
+        widget = { name: params.name, instanceId: 'widget-instance', contentKind: params.content.kind,
+          pluginKind: params.content.pluginKind, props: params.content.props };
+      }
+      if (method.startsWith('board.')) return { sessionKey: context.sessionKey, widgets: widget ? [widget] : [] };
+      assert.equal(method, 'browser.dashboard.request');
+      assert.deepEqual(params.dashboard, { name: widget.name, instanceId: widget.instanceId });
+      if (params.method === 'POST') {
+        assert.deepEqual(params.body, { resume: true });
+        paused = false;
+      }
+      return { sessionKey: context.sessionKey, name: widget.name, instanceId: widget.instanceId,
+        paused, browserTab: { target: 'host', targetId: 'owned-tab', profile: 'native-default' } };
+    },
+  };
+  registerBrowserDashboardBinding({
+    on(name, callback) { assert.equal(name, 'before_tool_call'); handler = callback; },
+    logger: { error: message => errors.push(message) },
+  }, { loadGateway: async () => gateway });
+  const invoke = (params, ctx = context) => handler({ toolName: 'browser', params }, ctx);
+  const opened = await invoke({ action: 'open', targetUrl: 'https://fixture.invalid/' });
+  assert.deepEqual(opened.params, { action: 'open', dashboard: 'snfx-browser', targetUrl: undefined, url: undefined });
+  assert.equal(widget.props.url, 'https://fixture.invalid/');
+  assert.equal(calls.filter(call => call.method === 'board.widget.put').length, 1);
+  assert(calls.every(call => !['browser.request', 'chat.send', 'agent'].includes(call.method)));
+  const navigate = await invoke({ action: 'open', targetUrl: 'https://fixture.invalid/next' });
+  assert.equal(navigate.params.action, 'navigate');
+  assert.equal(navigate.params.dashboard, widget.name);
+  assert.equal(navigate.params.targetUrl, 'https://fixture.invalid/next');
+  assert.equal(calls.filter(call => call.method === 'board.widget.put').length, 1,
+    'Reuse the actual dashboard instead of replacing its isolated context');
+  paused = true;
+  const resumed = await invoke({ action: 'open', targetUrl: 'https://fixture.invalid/reopened' });
+  assert.equal(resumed.params.action, 'navigate');
+  assert.equal(resumed.params.targetUrl, 'https://fixture.invalid/reopened');
+  assert.equal(paused, false);
+  assert.equal(calls.filter(call => call.method === 'browser.dashboard.request' && call.params.method === 'POST').length, 1);
+  widget = null;
+  const putsBefore = calls.filter(call => call.method === 'board.widget.put').length;
+  const parallel = await Promise.all([
+    invoke({ action: 'open', targetUrl: 'https://fixture.invalid/first' }),
+    invoke({ action: 'open', targetUrl: 'https://fixture.invalid/second' }),
+  ]);
+  assert(parallel.every(result => result.params.dashboard === 'snfx-browser'));
+  assert.equal(calls.filter(call => call.method === 'board.widget.put').length - putsBefore, 1,
+    'Concurrent ordinary opens must not replace the first dashboard instance');
+  for (const id of ['browser', 'openclaw:browser:browser']) {
+    const deferred = await handler({ toolName: 'tool_call',
+      params: { id, args: { action: 'open', targetUrl: 'https://fixture.invalid/deferred' } } }, context);
+    assert.equal(deferred.params.id, id);
+    assert.equal(deferred.params.args.action, 'navigate');
+    assert.equal(deferred.params.args.dashboard, 'snfx-browser');
+  }
+  const beforeOtherTool = calls.length;
+  assert.equal(await handler({ toolName: 'tool_call',
+    params: { id: 'unrelated', args: { action: 'open', targetUrl: image.url } } }, context), undefined);
+  assert.equal(calls.length, beforeOtherTool);
+  assert.equal((await invoke({ action: 'snapshot', targetId: 'owned-tab' })).params.targetId, undefined);
+  assert.equal((await invoke({ action: 'snapshot', targetId: 'foreign-tab' })).block, true);
+  assert.equal((await invoke({ action: 'close' })).params.dashboard, widget.name);
+  for (const params of [{ action: 'status' }, { action: 'open', dashboard: 'explicit' },
+    { action: 'open', profile: 'explicit' }, { action: 'open', node: 'remote' },
+    { action: 'open', target: 'sandbox' }]) {
+    const before = calls.length;
+    assert.equal(await invoke(params), undefined);
+    assert.equal(calls.length, before, 'Explicit native routing must remain untouched');
+  }
+  widget = null;
+  for (const targetUrl of ['file:///private', 'javascript:alert(1)', 'https://user:password@fixture.invalid']) {
+    assert.equal((await invoke({ action: 'open', targetUrl })).block, true);
+    assert.equal(widget, null);
+  }
+  assert.equal((await invoke({ action: 'open', targetUrl: image.url }, { ...context, sessionId: '' })).block, true);
+  widget = { name: 'snfx-browser', instanceId: 'collision', contentKind: 'html' };
+  assert.equal((await invoke({ action: 'open', targetUrl: image.url })).block, true);
+  for (const response of [{ session: { key: 'foreign', sessionId: 'physical' } },
+    { session: { key: context.sessionKey, sessionId: 'retired' } },
+    { session: { key: context.sessionKey, sessionId: 'physical', archived: true } }]) {
+    mutate = () => response;
+    assert.equal((await invoke({ action: 'open', targetUrl: image.url })).block, true);
+  }
+  let descriptions = 0;
+  widget = null;
+  mutate = method => method === 'sessions.describe' ? { session: { key: context.sessionKey,
+    sessionId: context.sessionId, lifecycleRevision: ++descriptions } }
+    : { sessionKey: context.sessionKey, widgets: [] };
+  assert.equal((await invoke({ action: 'open', targetUrl: image.url })).block, true,
+    'Session retirement between inspection and creation must block the operation');
+  assert(errors.length > 0, 'Binding failures must be logged, not swallowed into host-tab fallback');
+});
+
+test('runtime-requested browser view selects the exact existing widget without navigating another tab', async () => {
+  const requests = [];
+  const dashboard = { name: 'owned-browser', instanceId: 'owned-instance', running: true,
+    paused: false, url: image.url };
+  const controller = ui.createController({ render() {}, status() {},
+    fetch: async (url, options) => {
+      const operation = url.split('/').at(-1);
+      requests.push({ operation, body: JSON.parse(options.body) });
+      return { ok: true, json: async () => ({ available: true, dashboards: [dashboard], dashboard,
+        ...(operation === 'frame' ? { frame: image } : {}) }) };
+    } });
+  const result = await controller.open({ conversationId: id,
+    dashboard: { name: dashboard.name, instanceId: dashboard.instanceId }, isCurrent: () => true });
+  assert.deepEqual(requests, [
+    { operation: 'state', body: { name: dashboard.name, instanceId: dashboard.instanceId } },
+    { operation: 'frame', body: { name: dashboard.name, instanceId: dashboard.instanceId } },
+  ]);
+  assert.deepEqual(result.frame, image);
+});
+
+test('owned native Browser result opens its exact viewer once; stale turns cannot display it', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  const start = source.indexOf('              var nativeBrowserProgress = eventData && eventData.metadata;');
+  const end = source.indexOf("              if (nativeTurn && eventType === 'task.presentation_requested'", start);
+  assert(start > 0 && end > start);
+  const opened = [], errors = [];
+  let owned = true;
+  const dashboard = { name: 'snfx-browser', instanceId: 'native-instance', paused: false };
+  const context = vm.createContext({
+    nativeTurn: true, eventType: 'task.progress',
+    eventData: { metadata: { code: 'tool_result_received', tool: 'browser', runtimeRunId: 'native-run', browserDashboard: dashboard } },
+    task: { repository_context: { nativeAgent: { runId: 'native-run' } } },
+    turn: { generation: 1 }, clientTurnGeneration: 1,
+    ownsConversation: () => owned,
+    nativeBrowserOpening: false, nativeBrowserView: null,
+    openNativeBrowser: async (...args) => { opened.push(args); },
+    appendMessage: (...args) => errors.push(args),
+  });
+  const run = () => vm.runInContext(source.slice(start, end), context);
+  run();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(opened.length, 1);
+  assert.equal(opened[0][0], undefined, 'Present the native view, not a second navigation from its URL');
+  assert.equal(opened[0][2], dashboard);
+  assert.equal(opened[0][3](), true);
+  run();
+  assert.equal(opened.length, 1, 'Deferred wrapper echoes must not open the window twice');
+  owned = false;
+  assert.equal(opened[0][3](), false, 'Late viewer fetches remain fenced by current turn ownership');
+  for (const change of [
+    () => { owned = false; },
+    () => { context.eventData.metadata.runtimeRunId = 'foreign'; },
+    () => { context.turn.generation = 0; },
+    () => { context.eventData.metadata.browserDashboard = undefined; },
+    () => { context.eventData.metadata.browserDashboard = { ...dashboard, paused: true }; },
+  ]) {
+    owned = true;
+    context.turn = { generation: 1 };
+    context.eventData.metadata.runtimeRunId = 'native-run';
+    context.eventData.metadata.browserDashboard = dashboard;
+    change();
+    run();
+    assert.equal(opened.length, 1);
+  }
+  assert.deepEqual(errors, []);
+});
+
 test('simple URL controls are narrow, explicit and never consume compound, quoted or negated objectives', () => {
   for (const [text, url] of [
     ['Open a browser to google.com.', 'https://google.com/'],

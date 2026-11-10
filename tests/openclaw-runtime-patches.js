@@ -10,6 +10,8 @@ const { patchRelease: patchQualifiedRelease, prepareCandidateRelease } =
 const { VERSION: OPENCLAW_2026_11_2, INPUTS: OPENCLAW_2026_11_2_INPUTS,
   SUPPORT: OPENCLAW_2026_11_2_SUPPORT, OUTPUTS: OPENCLAW_2026_11_2_OUTPUTS,
   prepareOpenClaw2026112Patch } = require('../integrations/openclaw/openclaw-2026.11.2.cjs');
+const { patchBrowserDashboardScopes, ORIGINAL_DASHBOARD_SCOPES, BROWSER_SCOPE_INPUTS } =
+  require('../integrations/openclaw/browser-dashboard-scopes.cjs');
 const { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT,
   patchDeferredResultProjection2026111, OPENCLAW_2026_11_1_MODEL_RESULT,
   transformDeferredResultProjection2026111, patchDeferredSearchExactOperation2026111,
@@ -485,6 +487,43 @@ ${OPENCLAW_2026_11_1_MODEL_RESULT}
   }
 }
 
+function checkBrowserDashboardScopes() {
+  const source = patchBrowserDashboardScopes(ORIGINAL_DASHBOARD_SCOPES)
+    .replaceAll(' as const', '');
+  const select = vm.compileFunction(source + '\nreturn { sessionScoped, dashboardScopes };',
+    ['opts', 'operatorScopes']);
+  const session = { agentSessionKey: 'agent:fixture:owned' };
+  const cases = [
+    [undefined, 'operator.write'],
+    [['operator.admin'], 'operator.write'],
+    [['operator.write'], 'operator.write'],
+    [['operator.sessions.write'], 'operator.sessions.write'],
+    [['operator.write', 'operator.sessions.write'], 'operator.write'],
+    [['operator.read'], 'operator.write'],
+  ];
+  const compiled = BROWSER_SCOPE_INPUTS[1], worker = BROWSER_SCOPE_INPUTS[2];
+  const compiledSelect = vm.compileFunction(patchBrowserDashboardScopes(compiled.before, compiled)
+    + '\nreturn { sessionScoped, dashboardScopes };', ['opts', 'operatorScopes']);
+  const workerSelect = vm.compileFunction(patchBrowserDashboardScopes(worker.before, worker)
+    + '\nreturn { sessionScoped: i, dashboardScopes: u };', ['e', 'Qt']);
+  for (const [hint, expected] of cases) {
+    for (const result of [select(session, hint), compiledSelect(session, hint),
+      workerSelect(session, () => hint)]) {
+      assert.equal(result.sessionScoped, true);
+      assert.deepEqual(result.dashboardScopes, [expected]);
+      assert(!result.dashboardScopes.includes('operator.admin'),
+        'A missing hint must not switch a session dashboard to host administration');
+    }
+  }
+  assert.equal(select(undefined, undefined).sessionScoped, false);
+  assert.throws(() => patchBrowserDashboardScopes(source), /one unmodified/);
+  assert.throws(() => patchBrowserDashboardScopes(ORIGINAL_DASHBOARD_SCOPES.repeat(2)), /one unmodified/);
+  const broken = vm.compileFunction(ORIGINAL_DASHBOARD_SCOPES.replaceAll(' as const', '')
+    + '\nreturn { sessionScoped, dashboardScopes };', ['opts', 'operatorScopes']);
+  assert.equal(broken(session, undefined).sessionScoped, false,
+    'Negative control reproduces the original host/Admin fallback');
+}
+
 function checkReleasePatcher() {
   const patcherFile = require.resolve('../integrations/openclaw/upgrade-runtime.cjs');
   const patcherRequire = createRequire(patcherFile);
@@ -495,6 +534,7 @@ function checkReleasePatcher() {
     './native-continuity-journal-patch.cjs': ['prepareNativeContinuityJournalPatch', 'journal'],
     './native-continuation-reset.cjs': ['prepareNativeContinuityResetPatch', 'reset'],
     './maintenance-config.cjs': ['prepareMaintenanceConfigPatch', 'maintenance'],
+    './browser-dashboard-scopes.cjs': ['prepareBrowserDashboardScopePatch', 'browser'],
   };
   let unavailable;
   const patchRelease = vm.compileFunction(fs.readFileSync(patcherFile, 'utf8')
@@ -926,5 +966,6 @@ function checkOpenClaw2026112Candidate(root) {
     checkOpenClaw2026112Candidate(path.resolve(process.argv[3]));
     console.log('OpenClaw 2026.11.2 candidate profile: exact source/output pins, drift rejection, import closure, syntax and transactional application passed.');
   }
+  checkBrowserDashboardScopes();
   console.log('Generic runtime patches: compaction, deferred projection/search, admission and transactional native-owner controls passed.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

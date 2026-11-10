@@ -377,7 +377,7 @@ test('unknown/restricted devices, cancelled authority and failing commands never
   await assert.rejects(f.client.execute({ provider: 'sonos', operation: 'snapshot' }, AbortSignal.abort()), /abort/i);
   assert.throws(() => projectStatus('sonos', { ...sonosStatus, volume: null }, 'office'), /Invalid/);
 });
-test('floating geometry is account-persisted only for the two music widgets and stays bounded', async () => {
+test('floating geometry is account-persisted for music and non-music widgets and stays bounded', async () => {
   const floating = { x: 20, y: 40, width: 360, height: 560 };
   const layout = { columns: { left: 1, right: 1 }, widgets: {
     spotify: { rail: 'right', column: 0, order: 0, minimized: false, removed: false, floating },
@@ -390,7 +390,7 @@ test('floating geometry is account-persisted only for the two music widgets and 
     assert(!validFloatingWidget(invalid));
     assert.throws(() => validateWidgetLayout({ ...layout, widgets: { spotify: { ...layout.widgets.spotify, floating: invalid } } }));
   }
-  assert.throws(() => validateWidgetLayout({ ...layout, widgets: { clock: layout.widgets.spotify } }));
+  assert.deepEqual(validateWidgetLayout({ ...layout, widgets: { clock: layout.widgets.spotify } }).widgets.clock.floating, floating);
 });
 test('HTTP music controls require authentication and reject body/route spoofing before invoking native gateway', async () => {
   const calls = [];
@@ -432,21 +432,23 @@ test('HTTP music controls require authentication and reject body/route spoofing 
     assert.match(prompt, /belong to native Sonos\/Spotify skills, not Home Assistant/);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
-test('actual detach header control preserves placement, search DOM, minimize and reversible reattachment', () => {
+test('actual detach header control preserves placement and reversible reattachment for every widget', () => {
   const frost = read('public/js/frost/Frost.js');
   const start = frost.indexOf('    function handleWidgetControl(event)');
   const end = frost.indexOf('    let draggedWidget = null;', start);
   assert(start > 0 && end > start);
-  const panel = { dataset: { widgetId: 'spotify' }, getAttribute: () => 'Spotify',
+  for (const { id } of require('../lib/widgetCatalog').CATALOG) {
+  const panel = { dataset: { widgetId: id, widgetColumn: '1' }, getAttribute: () => id,
     classList: { contains: () => false } };
   let detached = false;
-  let saved = { spotify: { rail: 'right', column: 1, order: 4, minimized: false, removed: false } };
+  let saved = { [id]: { rail: 'right', column: 1, order: 4, minimized: false, removed: false } };
   let placed = 0;
   let persisted = 0;
   const geometry = { x: 40, y: 70, width: 360, height: 550 };
   const button = { dataset: { widgetAction: 'detach' }, closest: () => panel, focus() {} };
   const handler = new Function('deps', `
     const {panel,button,floatingWidgets,placeWidget,persistWidgetLayout}=deps;
+    const widgetRail=()=>deps.saved[panel.dataset.widgetId].rail;
     let widgetPreferencesReady=true,savedWidgetLayout=deps.saved;
     const surface={addEventListener(){}},contextNotice={},catalogButton={focus(){}};
     const refreshWidgetColumns=()=>{},setWidgetMinimized=()=>{},removeWidget=()=>{};
@@ -458,15 +460,16 @@ test('actual detach header control preserves placement, search DOM, minimize and
   const event = { target: { closest: () => button } };
   handler(event);
   assert.equal(detached, true);
-  assert.deepEqual(saved.spotify.floating, geometry);
-  assert.equal(saved.spotify.rail, 'right');
-  assert.equal(saved.spotify.column, 1);
-  assert.equal(saved.spotify.order, 4);
+  assert.deepEqual(saved[id].floating, geometry);
+  assert.equal(saved[id].rail, 'right');
+  assert.equal(saved[id].column, 1);
+  assert.equal(saved[id].order, 4);
   handler(event);
   assert.equal(detached, false);
-  assert.equal(saved.spotify.floating, undefined);
+  assert.equal(saved[id].floating, undefined);
   assert.equal(placed, 2);
   assert.equal(persisted, 2);
+  }
 });
 
 class Element {
@@ -489,6 +492,105 @@ class Element {
   fire(name) { if (this.disabled) return; for (const fn of this.listeners[name] || []) fn({ preventDefault() {} }); }
 }
 const settle = () => new Promise(resolve => setTimeout(resolve, 10));
+test('shared floating controller moves, touch-resizes, keyboard-resizes, clamps and cleans up real panels', async () => {
+  class FloatingElement extends Element {
+    style = {};
+    scrollLeft = 0;
+    scrollTop = 0;
+    captures = new Set();
+    className = '';
+    classList = {
+      contains: name => this.className.split(' ').includes(name),
+      add: name => { this.className = [...new Set([...this.className.split(' '), name])].join(' ').trim(); },
+      remove: name => { this.className = this.className.split(' ').filter(value => value !== name).join(' '); },
+    };
+    contains(node) { return node === this || this.children.some(child => child.contains(node)); }
+    matches(selector) {
+      if (selector.startsWith('.')) return this.classList.contains(selector.slice(1));
+      if (selector === '[data-floating-resize]') return Boolean(this.dataset.floatingResize);
+      return selector === '[data-widget-action="detach"]' && this.dataset.widgetAction === 'detach';
+    }
+    closest(selector) { return this.matches(selector) ? this : this.parent?.closest(selector) || null; }
+    querySelector(selector) {
+      return this.children.find(child => child.matches(selector)) || this.children.map(child => child.querySelector(selector)).find(Boolean) || null;
+    }
+    removeEventListener(name, listener) { this.listeners[name] = (this.listeners[name] || []).filter(fn => fn !== listener); }
+    setPointerCapture(id) { this.captures.add(id); }
+    hasPointerCapture(id) { return this.captures.has(id); }
+    releasePointerCapture(id) { this.captures.delete(id); }
+    getBoundingClientRect() {
+      return { left: parseFloat(this.style.left) || 25, top: parseFloat(this.style.top) || 30,
+        width: parseFloat(this.style.width) || 360, height: parseFloat(this.style.height) || 280 };
+    }
+  }
+  let observed;
+  const pending = new Map();
+  let timerId = 0;
+  class Observer {
+    constructor(callback) { this.callback = callback; observed = this; }
+    observe(panel) { this.panel = panel; }
+    unobserve(panel) { assert.equal(panel, this.panel); this.panel = null; }
+  }
+  const create = new Function('ResizeObserver', 'setTimeout', 'clearTimeout',
+    read('public/js/frost/floatingWidgets.js').replace(/^export /gm, '') + ';return createFloatingWidgets;')(
+    Observer, fn => { pending.set(++timerId, fn); return timerId; }, id => pending.delete(id));
+  const window = new FloatingElement('window');
+  window.innerWidth = 1000; window.innerHeight = 800;
+  const document = { body: new FloatingElement('body'), createElement: tag => new FloatingElement(tag) };
+  let changes = 0;
+  const floating = create({ document, window, onChange: () => { changes++; } });
+  const panel = new FloatingElement('section');
+  const heading = new FloatingElement('h2'); heading.className = 'frost-cc-widget-heading';
+  const detach = new FloatingElement('button'); detach.dataset.widgetAction = 'detach';
+  panel.append(heading, detach);
+  floating.attach(panel);
+  floating.sync(true);
+  assert.deepEqual(floating.geometry(panel), { x: 25, y: 30, width: 360, height: 280 });
+  const handle = panel.querySelector('[data-floating-resize]');
+  assert(handle && handle.attributes['aria-label']);
+  const dispatch = (name, target, values = {}, node = floating.host) => {
+    const event = { target, button: 0, pointerId: 7, clientX: 0, clientY: 0,
+      preventDefault() {}, stopPropagation() {}, ...values };
+    for (const listener of node.listeners[name] || []) listener(event);
+  };
+  dispatch('pointerdown', handle, { clientX: 300, clientY: 200 });
+  dispatch('pointermove', handle, { clientX: 480.3, clientY: 300.7 });
+  dispatch('pointerup', handle);
+  assert.deepEqual(floating.geometry(panel), { x: 25, y: 30, width: 540, height: 381 });
+  assert.equal(changes, 1);
+  panel.scrollTop = 150;
+  dispatch('scroll', panel, { currentTarget: panel }, panel);
+  assert.equal(handle.style.transform, 'translate(0px, 150px)', 'the resize affordance stays accessible while content scrolls');
+  dispatch('keydown', handle, { key: 'ArrowRight' });
+  assert.equal(floating.geometry(panel).width, 560);
+  dispatch('keydown', heading, { key: 'ArrowDown', altKey: true, shiftKey: true });
+  assert.equal(floating.geometry(panel).height, 401);
+  dispatch('pointerdown', heading);
+  dispatch('pointermove', heading, { clientX: 10000, clientY: -10000 });
+  dispatch('pointerup', heading);
+  assert.deepEqual(floating.geometry(panel), { x: 440, y: 0, width: 560, height: 401 });
+  window.innerWidth = 320; window.innerHeight = 400;
+  dispatch('resize', window, {}, window);
+  assert.deepEqual(floating.geometry(panel), { x: 16, y: 0, width: 304, height: 384 });
+  detach.disabled = true;
+  dispatch('keydown', handle, { key: 'ArrowLeft' });
+  assert.equal(floating.geometry(panel).width, 304, 'disabled editing cannot resize');
+  detach.disabled = false;
+  panel.style.width = '280px';
+  observed.callback([{ target: panel }]);
+  assert(pending.size > 0);
+  dispatch('pointerdown', handle);
+  floating.release(panel);
+  assert.equal(handle.hasPointerCapture(7), false);
+  assert.equal(panel.querySelector('[data-floating-resize]'), null);
+  panel.remove();
+  const count = changes;
+  for (const fn of pending.values()) fn();
+  assert.equal(changes, count, 'a released panel cannot save late geometry');
+  assert.equal(panel.style.width, '');
+  assert.equal(detach.attributes['aria-label'], 'Detach widget');
+});
+
 test('real Spotify widget loads playlists by default and applies slider changes without duplicate actions', async () => {
   const { createMediaWidget } = await import('data:text/javascript;base64,' + Buffer.from(read('public/js/frost/mediaWidgets.js')).toString('base64'));
   const calls = [];

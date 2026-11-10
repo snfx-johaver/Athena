@@ -269,6 +269,8 @@ const SILENCE_POLL_MS = 50;
 // admitted two false interruptions on 2026-10-30 after only 150 ms of sound.
 const HTTP_BARGE_IN_ONSET_MS = 500;
 const HTTP_BARGE_IN_ONSET_POLLS = Math.ceil(HTTP_BARGE_IN_ONSET_MS / SILENCE_POLL_MS) + 1;
+// A single quiet poll between syllables must not erase the entire onset.
+const HTTP_BARGE_IN_GAP_MS = 150;
 
 /**
  * How long the client waits for a chat turn before giving up on it.
@@ -1921,6 +1923,7 @@ export class VoiceController {
       let bargeInDetected = !bargeInMode;
       let bargeInOnsetFrames = 0;
       let bargeInOnsetAt = null;
+      let bargeInLastLoudAt = null;
       if (bargeInMode) {
         this._httpBargeInMonitor = true;
         this._httpBargeInDetected = false;
@@ -2108,6 +2111,29 @@ export class VoiceController {
       // admission. Nothing here decides whether audio becomes a user turn.
       let heardSound = false;
 
+      const acceptBargeIn = (onsetAt, capturedPeak = 0) => {
+        if (this.mediaRecorder !== mediaRecorder || !this.isRecording || this.muted) return;
+        if (!bargeInMode) {
+          if (this._pendingModelTurn) this._interruptHttpSpeech();
+          return;
+        }
+        if (bargeInDetected || (!this.isSpeaking && !this._pendingModelTurn)) return;
+        bargeInDetected = true;
+        acoustics.peak = Math.max(acoustics.peak, capturedPeak);
+        this._httpBargeInDetected = true;
+        if (!this.conversationActive) this.beginConversation();
+        speechStartOffsetMs = Math.max(0, onsetAt - recordingStartTime - SILENCE_POLL_MS);
+        chunks.push(...preRoll);
+        preRoll.length = 0;
+        heardSound = true;
+        lastSoundTime = Date.now();
+        this._lastSoundAt = lastSoundTime;
+        if (this.maxTimer) clearTimeout(this.maxTimer);
+        this.maxTimer = setTimeout(() => this._stopRecorder('maxTimer'), 10000);
+        this._startSttStream(claim);
+        this._interruptHttpSpeech();
+      };
+
       const checkSilence = () => {
         if (!this.isRecording) return;
         analyser.getByteTimeDomainData(dataArray);
@@ -2160,20 +2186,23 @@ export class VoiceController {
         if (maxAmplitude > acoustics.peak) acoustics.peak = maxAmplitude;
 
         if ((bargeInMode && !bargeInDetected) || (!bargeInMode && this._pendingModelTurn)) {
-          if (maxAmplitude > BARGE_IN_LEVEL_THRESHOLD) {
-            if (bargeInOnsetAt === null) bargeInOnsetAt = Date.now();
-            bargeInOnsetFrames += 1;
-          } else {
+          const now = Date.now();
+          if (bargeInLastLoudAt !== null && now - bargeInLastLoudAt > HTTP_BARGE_IN_GAP_MS) {
             bargeInOnsetFrames = 0;
             bargeInOnsetAt = null;
+            bargeInLastLoudAt = null;
+          }
+          if (maxAmplitude > BARGE_IN_LEVEL_THRESHOLD) {
+            if (bargeInOnsetAt === null) bargeInOnsetAt = now;
+            if (bargeInLastLoudAt !== now) bargeInOnsetFrames += 1;
+            bargeInLastLoudAt = now;
           }
         }
-        const bargeInOnsetConfirmed = bargeInOnsetFrames >= HTTP_BARGE_IN_ONSET_POLLS
+        const bargeInOnsetConfirmed = maxAmplitude > BARGE_IN_LEVEL_THRESHOLD
+          && bargeInOnsetFrames >= HTTP_BARGE_IN_ONSET_POLLS
           && Date.now() - bargeInOnsetAt >= HTTP_BARGE_IN_ONSET_MS;
 
-        if (!bargeInMode && this._pendingModelTurn && bargeInOnsetConfirmed) {
-          this._interruptHttpSpeech();
-        }
+        if (!bargeInMode && this._pendingModelTurn && bargeInOnsetConfirmed) acceptBargeIn(bargeInOnsetAt);
 
         if (bargeInMode && !bargeInDetected) {
           if (this.muted || (!this.isSpeaking && !this._pendingModelTurn)) {
@@ -2181,20 +2210,7 @@ export class VoiceController {
             return;
           }
           if (bargeInOnsetConfirmed) {
-            bargeInDetected = true;
-            this._httpBargeInDetected = true;
-            if (!this.conversationActive) this.beginConversation();
-            speechStartOffsetMs = Math.max(0, bargeInOnsetAt - recordingStartTime
-              - SILENCE_POLL_MS);
-            chunks.push(...preRoll);
-            preRoll.length = 0;
-            heardSound = true;
-            lastSoundTime = Date.now();
-            this._lastSoundAt = lastSoundTime;
-            if (this.maxTimer) clearTimeout(this.maxTimer);
-            this.maxTimer = setTimeout(() => this._stopRecorder('maxTimer'), 10000);
-            this._startSttStream(claim);
-            this._interruptHttpSpeech();
+            acceptBargeIn(bargeInOnsetAt);
           }
           return;
         }
@@ -2223,6 +2239,10 @@ export class VoiceController {
         () => this._stopRecorder(bargeInMode ? 'bargeMonitorTimeout' : 'maxTimer'),
         bargeInMode ? 120000 : 10000
       );
+      await this._startHttpBargeInDetector(claim, mediaRecorder, () =>
+        !this.muted && ((bargeInMode && !bargeInDetected
+          && (this.isSpeaking || this._pendingModelTurn)) || (!bargeInMode && this._pendingModelTurn)),
+      acceptBargeIn);
     } catch (err) {
       console.error('[Frost] Mic error:', err.name, err.message);
       // Recorder/setup failures after acquisition say nothing about permission.
@@ -2234,9 +2254,66 @@ export class VoiceController {
       } else {
         this.onError('Voice recording could not start. Try again.');
       }
+      this._stopRecorder('captureSetupFailed');
       this._cleanupRecording();
       this.resumeListening();
     }
+  }
+
+  async _startHttpBargeInDetector(claim, recorder, armed, onOnset) {
+    const context = claim.context;
+    if (!context.audioWorklet || typeof AudioWorkletNode === 'undefined') {
+      console.warn('[Frost] Audio-thread barge-in unavailable; using timer detection.');
+      return;
+    }
+    await context.audioWorklet.addModule('/js/frost/wake-word-processor.js?v=1');
+    if (this.mediaRecorder !== recorder || !this.isRecording) return;
+    const node = new AudioWorkletNode(context, 'frost-wake-word-processor');
+    const startedAt = Date.now();
+    let samplesSeen = 0;
+    let onsetSample = null;
+    let loudSamples = 0;
+    let quietSamples = 0;
+    // Measure captured audio, not timer callbacks: a busy UI can delay polls
+    // and message delivery, but the worklet retains every 80 ms audio frame.
+    node.port.onmessage = ({ data }) => {
+      if (this.mediaRecorder !== recorder || !this.isRecording) return;
+      if (data?.type !== 'audio-chunk' || !(data.data instanceof Float32Array)) return;
+      const samples = data.data;
+      const frameStart = samplesSeen;
+      samplesSeen += samples.length;
+      if (!armed()) {
+        onsetSample = null;
+        loudSamples = 0;
+        quietSamples = 0;
+        return;
+      }
+      let peak = 0;
+      for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+      if (peak * 128 > BARGE_IN_LEVEL_THRESHOLD) {
+        if (onsetSample === null) onsetSample = frameStart;
+        loudSamples += samples.length;
+        quietSamples = 0;
+        if (loudSamples / 16000 * 1000 >= HTTP_BARGE_IN_ONSET_MS) {
+          const onsetAt = startedAt + onsetSample / 16000 * 1000;
+          onsetSample = null;
+          loudSamples = 0;
+          onOnset(onsetAt, Math.min(128, Math.ceil(peak * 128)));
+        }
+      } else {
+        quietSamples += samples.length;
+        if (quietSamples / 16000 * 1000 > HTTP_BARGE_IN_GAP_MS) {
+          onsetSample = null;
+          loudSamples = 0;
+        }
+      }
+    };
+    claim.source.connect(node);
+    // The processor outputs silence; connecting it keeps capture processing
+    // alive without feeding microphone audio to the speakers.
+    node.connect(context.destination);
+    this._audioHub.trackNode(RECORDER_CONSUMER_ID, node);
+    this._bargeInNode = node;
   }
 
   beginPendingModelTurn(cancel, { voiceInput = false } = {}) {
@@ -2483,6 +2560,10 @@ export class VoiceController {
   }
 
   _cleanupRecording() {
+    if (this._bargeInNode) {
+      this._bargeInNode.port.onmessage = null;
+      this._bargeInNode = null;
+    }
     this._visualRecordingAnalyser = null;
     this._httpBargeInMonitor = false;
     this._setState('isRecording', false);
@@ -3014,7 +3095,14 @@ export class VoiceController {
       };
     }
 
-    const chunker = chunkerApi.createSpeechChunker();
+    // Tiny independent clips reset XTTS prosody at every short sentence.
+    // Give each synthesis phrase context, retaining a bounded first response
+    // and the provider-safe ceiling rather than buffering the whole answer.
+    const chunker = chunkerApi.createSpeechChunker({
+      firstMinChars: 64,
+      minChars: 120,
+      maxChars: 220,
+    });
     // One answer must have one voice. The first successful synthesis pins the
     // provider for every remaining chunk, so an XTTS failure cannot turn the
     // second half of Frost's answer into Kokoro's voice.

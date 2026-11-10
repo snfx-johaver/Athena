@@ -13,7 +13,7 @@ async function main() {
   try {
     const extension = path.join(packageRoot, 'snfx-board-publisher');
     const staged = packageBoardPublisher(extension);
-    assert.strictEqual(staged.files.length, 20);
+    assert.strictEqual(staged.files.length, 21);
     for (const file of staged.files) {
       const bytes = fs.readFileSync(path.join(extension, file.path));
       assert.strictEqual(bytes.length, file.bytes);
@@ -65,6 +65,7 @@ async function main() {
           assert.equal(tools.includes('knowledge_search'), !nativePrimary);
           assert.equal(tools.includes('knowledge_get_document'), !nativePrimary);
           assert.equal(hooks.includes('agent_end'), !nativePrimary);
+          assert.equal(hooks.includes('before_tool_call'), true);
           assert.equal(services.length, nativePrimary ? 2 : 3);
           assert.equal(methods.length, 1, 'explicit site drafting adapter is retained');
         }
@@ -621,6 +622,9 @@ async function main() {
       __dirname, '..', 'integrations', 'openclaw', 'snfx-board-publisher', 'envoy-draft-rpc.mjs'
     )).href))
     .replace('"./knowledge-sync.mjs"', JSON.stringify(knowledgeModuleUrl.href))
+    .replace('"./browser-dashboard.mjs"', JSON.stringify(pathToFileURL(path.join(
+      path.dirname(pluginPath), 'browser-dashboard.mjs'
+    )).href))
     .replace('"./presentation.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'presentation.mjs'
     )).href))));
@@ -634,7 +638,10 @@ async function main() {
       knowledgeEndpoint: 'https://example.test/api/frost/knowledge',
       knowledgeManifestPath: path.join(path.dirname(pluginPath), 'knowledge-manifest.json'),
     },
-    on: (event, callback) => { assert.strictEqual(event, 'agent_end'); handler = callback; },
+    on: (event, callback) => {
+      assert.ok(['agent_end', 'before_tool_call'].includes(event));
+      if (event === 'agent_end') handler = callback;
+    },
     registerService: (value) => { services.push(value); },
     registerGatewayMethod: (name, callback, options) => {
       assert.strictEqual(name, 'snfx.envoyDraft.prepare');

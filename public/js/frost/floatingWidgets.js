@@ -13,7 +13,7 @@ export function createFloatingWidgets({ onChange, document: doc = document, wind
   const remembered = new WeakMap();
   let timer;
   let level = 0;
-  const clamp = (value, min, max) => Math.max(min, Math.min(Math.max(min, max), value));
+  const clamp = (value, min, max) => Math.round(Math.max(min, Math.min(Math.max(min, max), value)));
   function apply(panel, geometry) {
     const width = clamp(geometry.width, 240, Math.min(1400, win.innerWidth - 16));
     const height = clamp(geometry.height, 120, Math.min(1200, win.innerHeight - 16));
@@ -34,7 +34,9 @@ export function createFloatingWidgets({ onChange, document: doc = document, wind
       if (!previous || width === previous.width && height === previous.height) continue;
       apply(panel, { ...previous, width, height });
       clearTimeout(timer);
-      timer = setTimeout(() => onChange(panel), 200);
+      timer = setTimeout(() => {
+        if (host.contains(panel) && !panel.classList.contains('is-minimized')) onChange(panel);
+      }, 200);
     }
   });
   function label(panel, detached) {
@@ -45,19 +47,46 @@ export function createFloatingWidgets({ onChange, document: doc = document, wind
     button.setAttribute('aria-label', button.title);
     button.setAttribute('aria-pressed', String(detached));
   }
+  function pinResizeHandle(event) {
+    const panel = event.currentTarget;
+    const handle = panel.querySelector('[data-floating-resize]');
+    if (handle) handle.style.transform = `translate(${panel.scrollLeft}px, ${panel.scrollTop}px)`;
+  }
   function attach(panel, geometry) {
+    const bounds = panel.getBoundingClientRect();
     panel.classList.add('frost-media-float');
     host.appendChild(panel);
     apply(panel, validFloatingWidget(geometry) ? geometry : {
-      x: Math.round(win.innerWidth / 2 - 180 + host.children.length * 24), y: 80 + host.children.length * 24, width: 360, height: 560,
+      x: Math.round(bounds.left), y: Math.round(bounds.top),
+      width: Math.max(240, Math.round(bounds.width) || 360),
+      height: Math.max(120, Math.round(bounds.height) || 560),
     });
+    if (!panel.querySelector('[data-floating-resize]')) {
+      const handle = doc.createElement('button');
+      handle.type = 'button';
+      handle.className = 'frost-widget-resize-handle';
+      handle.dataset.floatingResize = 'true';
+      handle.setAttribute('aria-label', 'Resize floating widget. Use arrow keys to resize.');
+      handle.title = 'Drag to resize. Use arrow keys to resize.';
+      handle.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown ArrowLeft ArrowRight');
+      panel.appendChild(handle);
+      panel.addEventListener('scroll', pinResizeHandle, { passive: true });
+    }
+    pinResizeHandle({ currentTarget: panel });
     panel.style.zIndex = String(++level);
     label(panel, true);
     observer.observe(panel);
   }
   function release(panel) {
+    if (drag?.panel === panel) {
+      const current = drag;
+      drag = null;
+      if (current.heading.hasPointerCapture(current.pointerId)) current.heading.releasePointerCapture(current.pointerId);
+    }
     observer.unobserve(panel);
     panel.classList.remove('frost-media-float');
+    panel.removeEventListener('scroll', pinResizeHandle);
+    panel.querySelector('[data-floating-resize]')?.remove();
     for (const property of ['left', 'top', 'width', 'height', 'zIndex']) panel.style[property] = '';
     label(panel, false);
   }
@@ -65,6 +94,15 @@ export function createFloatingWidgets({ onChange, document: doc = document, wind
   host.addEventListener('pointerdown', event => {
     const selected = event.target.closest('.frost-media-float');
     if (selected) selected.style.zIndex = String(++level);
+    const resize = event.target.closest('[data-floating-resize]');
+    if (event.button === 0 && selected && resize
+        && !selected.querySelector('[data-widget-action="detach"]')?.disabled) {
+      drag = { heading: resize, panel: selected, pointerId: event.pointerId,
+        x: event.clientX, y: event.clientY, geometry: { ...remembered.get(selected) }, resize: true };
+      resize.setPointerCapture(event.pointerId);
+      event.preventDefault();
+      return;
+    }
     if (event.button !== 0 || event.target.closest('button, a, input, select, textarea')) return;
     const heading = event.target.closest('.frost-cc-widget-heading');
     const panel = heading?.closest('.frost-media-float');
@@ -76,8 +114,11 @@ export function createFloatingWidgets({ onChange, document: doc = document, wind
   });
   host.addEventListener('pointermove', event => {
     if (!drag || drag.pointerId !== event.pointerId) return;
-    apply(drag.panel, { ...drag.geometry, x: drag.geometry.x + event.clientX - drag.x,
-      y: drag.geometry.y + event.clientY - drag.y });
+    apply(drag.panel, drag.resize
+      ? { ...drag.geometry, width: drag.geometry.width + event.clientX - drag.x,
+        height: drag.geometry.height + event.clientY - drag.y }
+      : { ...drag.geometry, x: drag.geometry.x + event.clientX - drag.x,
+        y: drag.geometry.y + event.clientY - drag.y });
     event.preventDefault();
   });
   function finish() {
@@ -90,14 +131,15 @@ export function createFloatingWidgets({ onChange, document: doc = document, wind
   for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) host.addEventListener(name, finish);
   win.addEventListener('blur', finish);
   host.addEventListener('keydown', event => {
-    const heading = event.target.closest('.frost-cc-widget-heading');
+    const handle = event.target.closest('[data-floating-resize]');
+    const heading = handle || event.target.closest('.frost-cc-widget-heading');
     const panel = heading?.closest('.frost-media-float');
-    if (!panel || !event.altKey || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)
+    if (!panel || (!handle && !event.altKey) || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key)
         || panel.querySelector('[data-widget-action="detach"]')?.disabled) return;
     const next = { ...remembered.get(panel) };
     const horizontal = ['ArrowLeft', 'ArrowRight'].includes(event.key);
     const delta = ['ArrowLeft', 'ArrowUp'].includes(event.key) ? -20 : 20;
-    const key = event.shiftKey ? horizontal ? 'width' : 'height' : horizontal ? 'x' : 'y';
+    const key = handle || event.shiftKey ? horizontal ? 'width' : 'height' : horizontal ? 'x' : 'y';
     next[key] += delta;
     apply(panel, next);
     onChange(panel);

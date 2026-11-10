@@ -13,6 +13,7 @@ const PLUGIN_FILES = [
   'envoy-draft-rpc.mjs',
   'payload.mjs',
   'presentation.mjs',
+  'browser-dashboard.mjs',
   'knowledge-sync.mjs',
   'knowledge-manifest.json',
   'agent-execution-contracts.json',

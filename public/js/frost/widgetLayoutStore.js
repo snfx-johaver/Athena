@@ -1,4 +1,4 @@
-import { validFloatingWidget } from './floatingWidgets.js?v=1';
+import { validFloatingWidget } from './floatingWidgets.js?v=2';
 const endpoint = '/api/frost/widgets/layout';
 const cachePrefix = 'frost-widget-account-v1:';
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -21,8 +21,8 @@ export function validWidgetLayout(layout) {
     && Number.isInteger(entry.column) && entry.column >= 0 && entry.column <= 5
     && Number.isInteger(entry.order) && entry.order >= 0 && entry.order <= 1000
     && typeof entry.minimized === 'boolean' && typeof entry.removed === 'boolean'
-    && (entry.floating === undefined || ['sonos', 'spotify'].includes(id) && validFloatingWidget(entry.floating))
-    && (entry.span === undefined || (['routing-flow', 'request-flow', 'curator-galaxy'].includes(id) && [1, 2].includes(entry.span))));
+    && (entry.floating === undefined || validFloatingWidget(entry.floating))
+    && (entry.span === undefined || [1, 2].includes(entry.span)));
 }
 
 export function createWidgetLayoutStore({

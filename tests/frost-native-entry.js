@@ -429,7 +429,7 @@ async function voiceTransportControl(source, native) {
     const context = vm.createContext({
       nativeTurn: true, turn: { interrupted: false, generation: 1 }, clientTurnGeneration: 1, task: f.task,
       nativeActivity: { updateLive: data => activity.push(data) },
-      nativeBrowserView: { refresh: () => { browserRefreshes++; } },
+      nativeBrowserView: { isOpen: () => true, refresh: () => { browserRefreshes++; } },
       ownsConversation: () => true, lifecycleProjector: null,
       window: { dispatchEvent: event => dispatched.push(event) },
       syncStopResponseControl() {},

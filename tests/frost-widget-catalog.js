@@ -19,6 +19,7 @@ const widgetLayoutStore = read('public/js/frost/widgetLayoutStore.js');
 const architecture = read('public/apps/architecture/architecture.js');
 const app = read('public/js/app.js');
 const css = read('public/ui/styles/frost-command-center.css');
+const widgetControlsCss = read('public/ui/styles/frost-widget-controls.css');
 const adminHtml = read('public/admin/index.html');
 const adminJs = read('public/js/admin.js');
 const index = read('public/index.html');
@@ -33,6 +34,59 @@ function check(label, fn) {
 }
 
 console.log('\nfrost widget catalogue');
+
+check('widget content reflows by card width, not just screen width', () => {
+  assert.match(widgetControlsCss, /container-name:\s*frost-widget/);
+  assert.match(widgetControlsCss,
+    /\.frost-cc-widget \.frost-cc-kv\s*\{[^}]*grid-template-columns:\s*minmax\(0, auto\) minmax\(0, 1fr\)/);
+  assert.match(widgetControlsCss,
+    /@container frost-widget \(max-width: 180px\)\s*\{\s*\.frost-cc-widget \.frost-cc-kv\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
+  assert.match(widgetControlsCss, /:is\(dt, dd\)\s*\{[^}]*min-width:\s*0;[^}]*white-space:\s*normal/);
+  assert.match(widgetControlsCss,
+    /\.frost-cc-weather-forecast\s*\{[^}]*repeat\(auto-fit, minmax\(min\(64px, 100%\), 1fr\)\)/);
+  assert.match(widgetControlsCss,
+    /\.frost-cc-agent-metrics\s*\{[^}]*repeat\(auto-fit, minmax\(min\(130px, 100%\), 1fr\)\)/);
+  assert.match(widgetControlsCss,
+    /@container frost-widget \(max-width: 320px\)[^]*?\.frost-media-now\s*\{[^}]*grid-template-columns:\s*56px minmax\(0, 1fr\)/);
+  assert.match(widgetControlsCss,
+    /\.frost-media-search\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\) auto/);
+  assert.match(widgetControlsCss,
+    /\.frost-cc-widget:not\(\.frost-cc-agent-card\) > \.frost-cc-widget-heading\s*\{[^}]*padding-right:\s*var\(--widget-heading-reserve\);[^}]*padding-top:\s*0/);
+  assert.doesNotMatch(widgetControlsCss, /padding-top:\s*calc\(var\(--widget-control-size\)/);
+  assert.match(widgetControlsCss, /\.frost-media-result\s*\{\s*flex-wrap:\s*nowrap/);
+  assert.match(widgetControlsCss, /\.frost-media-result > div\s*\{\s*flex:\s*1 1 0/);
+  assert.match(widgetControlsCss, /frost-request-flow-track\s*\{[^}]*repeat\(auto-fit, minmax\(min\(120px, 100%\), 1fr\)\)/);
+  assert.match(widgetControlsCss, /:has\(> \.frost-cc-widget-controls > :nth-child\(3\)\)/);
+  for (const entry of ['public/index.html', 'public/frost/index.html']) {
+    assert.match(read(entry), /frost-widget-controls\.css\?v=4/);
+  }
+});
+
+check('voice buttons use theme tokens rather than dark-only surfaces', () => {
+  const source = read('public/css/style.css');
+  const start = source.indexOf('.frost-mute-btn {');
+  const end = source.indexOf('.frost-orb-label {', start);
+  assert(start > 0 && end > start);
+  const buttons = source.slice(start, end);
+  assert.match(buttons, /background:\s*var\(--surface-control\)/);
+  assert.match(buttons, /color:\s*var\(--text\)/);
+  assert.match(buttons, /\.frost-mute-btn\.muted\s*\{[^}]*var\(--danger\)[^}]*color:\s*var\(--danger\)/);
+  assert.match(buttons, /\.frost-mute-btn:focus-visible\s*\{[^}]*var\(--focus-ring\)/);
+  assert.doesNotMatch(buttons, /rgba\(30,\s*30,\s*50/);
+});
+
+check('shared widget registration enables detachable and spanning chrome for every card', () => {
+  const start = frost.indexOf('    function registerWidget(panel, id, rail)');
+  const end = frost.indexOf('    widgetManager =', start);
+  const registration = frost.slice(start, end);
+  assert.match(registration, /panel\.dataset\.widgetDetachable = 'true'/);
+  assert.match(registration, /panel\.dataset\.widgetResizable = 'true'/);
+  assert.match(registration, /\['detach', '\\u2197', 'Detach widget'\]/);
+  assert.match(registration, /\['resize', '\\u2194', 'Use two widget columns when space permits'\]/);
+  assert.doesNotMatch(frost, /\['sonos', 'spotify'\]\.includes\(id\) && validFloatingWidget/);
+  assert.doesNotMatch(frost, /\['routing-flow', 'request-flow', 'curator-galaxy'\]\.includes\(id\) && \[1, 2\]/);
+  assert.match(widgetControlsCss, /:has\(> \.frost-cc-widget-controls > :nth-child\(5\)\)/);
+});
 
 check('the command-center has one accessible catalogue launcher and dialog', () => {
   assert.match(frost, /className = 'frost-cc-catalog-button'/);
@@ -196,8 +250,8 @@ check('system routing, request flow and Curator are independent visual widgets',
   assert.match(visualWidgets, /dataset\.widgetResizable = 'true'/);
   assert.match(frost, /button\.dataset\.widgetAction === 'resize'/);
   assert.match(frost, /span: persisted\.span === 2 \? 2 : 1/);
-  assert.match(widgetLayout, /\['routing-flow', 'request-flow', 'curator-galaxy'\]\.includes\(id\)/);
-  assert.match(widgetLayoutStore, /\['routing-flow', 'request-flow', 'curator-galaxy'\]\.includes\(id\)/);
+  assert.match(widgetLayout, /entry\.span !== undefined && !\[1, 2\]\.includes\(entry\.span\)/);
+  assert.match(widgetLayoutStore, /entry\.span === undefined \|\| \[1, 2\]\.includes\(entry\.span\)/);
   assert.match(architecture, /window\.mountFrostRoutingWidget = async function/);
   assert.match(architecture, /container\.className = 'arch-root frost-cc-routing-view'/);
   assert.doesNotMatch(architecture, /frost:request-path/);
@@ -1062,11 +1116,12 @@ check('six-column maxima save independently and columns four through six survive
   for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
   h.persistWidgetLayout();
   const saved = JSON.stringify(h.saved());
-  for (const [width, expected] of [[1279, 1], [1280, 2], [1600, 3], [1900, 4],
-    [2200, 5], [3000, 6], [3355, 6], [4800, 6]]) {
+  for (const [width, left, right] of [[1279, 1, 1], [1280, 1, 1], [1920, 2, 1],
+    [2560, 3, 2], [3000, 4, 3], [3600, 5, 4], [4200, 6, 5], [4800, 6, 6]]) {
     h.resize(width);
-    assert.equal(h.widgetColumns(h.railLeft).filter(column => !column.hidden).length, expected);
-    assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, expected - 1));
+    assert.equal(h.widgetColumns(h.railLeft).filter(column => !column.hidden).length, left);
+    assert.equal(h.widgetColumns(h.railRight).filter(column => !column.hidden).length, right);
+    assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, right - 1));
   }
   assert.equal(h.widgetRegistry.get('clock').parentNode, h.column(h.railLeft, 3));
   assert.equal(h.widgetRegistry.get('weather').parentNode, h.column(h.railLeft, 4));
@@ -1076,27 +1131,36 @@ check('six-column maxima save independently and columns four through six survive
   assert.equal(h.widgetRegistry.get('github').parentNode, h.column(h.railRight, 5));
 });
 
-check('responsive rails honor independent saved maxima and existing column widths', () => {
+check('responsive rails reserve legible cards and chat before adding saved columns', () => {
   assert.doesNotMatch(css, /--frost-cc-auto-columns/);
   assert.match(css, /--frost-cc-left-columns:\s*1/);
   assert.match(css, /--frost-cc-right-columns:\s*1/);
   assert.match(css, /--frost-cc-measure:\s*clamp\(0px, 100%, 720px\)/);
   assert.match(css, /--frost-cc-rail-w:\s*clamp\(250px, 16vw, 360px\)/);
-  assert.match(css, /--frost-cc-left-w:\s*calc\(var\(--frost-cc-rail-w\) \+ \(var\(--frost-cc-left-columns\) - 1\) \* 272px\)/);
+  assert.match(widgetControlsCss, /--frost-cc-left-min:[^;]*\* 280px/);
+  assert.match(widgetControlsCss, /--frost-cc-right-min:[^;]*\* 280px/);
+  assert.match(widgetControlsCss, /--frost-cc-left-w:[^;]*\* 360px/);
+  assert.match(frost, /window\.addEventListener\('resize', reflowWidgetColumns\)/);
   assert.match(frost, /surface\.style\.setProperty\(`--frost-cc-\$\{side\}-columns`, String\(count\)\)/);
   assert.match(frost, /const needsColumnRebalance = visibleColumns > 1 && !hasSecondaryPlacement;/);
   assert.match(frost, /const needsAttachedRebalance = visibleColumns > 1 && panels\.length > 1/);
-  assert.ok(frost.includes("window.addEventListener('resize', reflowWidgetColumns)"));
-  assert.match(css, /minmax\(var\(--frost-cc-left-min\), var\(--frost-cc-left-w\)\)[\s\S]*minmax\(320px, var\(--frost-cc-measure\)\)[\s\S]*minmax\(var\(--frost-cc-right-min\), var\(--frost-cc-right-w\)\)/);
-  assert.match(css, /\.frost-cc-surface \{ justify-content: center; \}/);
-  assert.doesNotMatch(css, /--frost-cc-column-cap/);
+  const start = frost.indexOf('    function visibleWidgetColumnCount(side)');
+  const end = frost.indexOf('    function widgetColumns', start);
+  const count = new Function('window', 'columnPreferences', frost.slice(start, end) + ';return visibleWidgetColumnCount;');
+  for (let width = 1280; width <= 5200; width += 17) {
+    const readCount = count({ innerWidth: width }, { left: 6, right: 6 });
+    const columns = readCount('left') + readCount('right');
+    assert(columns >= 2 && columns <= 12);
+    if (columns > 2) assert(columns * 280 + (columns - 2) * 12 + 720 + 96 + 50 <= width);
+    assert.equal(count({ innerWidth: width }, { left: 1, right: 1 })('left'), 1);
+  }
   assert.match(css, /grid-auto-rows:\s*max-content;\s*align-content:\s*start;\s*align-items:\s*start/);
   assert.doesNotMatch(css, /grid-auto-flow:\s*dense/);
   assert.match(css, /\.frost-cc-column-settings select\s*\{[^}]*min-height:\s*44px/);
   assert.match(css, /\.frost-cc-layout-action,\s*\.frost-cc-catalog-item button,\s*\.frost-cc-widget-link\s*\{\s*min-height: 44px/);
 });
 
-check('wide screens preserve an existing one-column choice instead of forcing two', () => {
+check('wide screens preserve a one-column preference and rebalance an explicit two-column preference', () => {
   const h = layoutHarness({
     clock: { rail: 'left', order: 0, column: 0 },
     infrastructure: { rail: 'left', order: 1, column: 0 },
@@ -1110,7 +1174,7 @@ check('wide screens preserve an existing one-column choice instead of forcing tw
       github: { rail: 'right', order: 1, column: 0 },
       activity: { rail: 'right', order: 0, column: 0 },
     }, { left: 2, right: 2 });
-    h.resize(1280);
+    h.resize(2560);
     for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
     assert.equal(h.widgetRegistry.get('clock').parentNode, h.column(h.railLeft, 0));
     assert.equal(h.widgetRegistry.get('infrastructure').parentNode, h.column(h.railLeft, 1));
@@ -1162,18 +1226,18 @@ check('column allocation honors both maxima and the shared width budget', () => 
         const r = h.widgetColumns(h.railRight).filter(column => !column.hidden).length;
         assert.ok(l >= 1 && l <= left && r >= 1 && r <= right);
         if (width < 1280) assert.deepEqual([l, r], [1, 1]);
-        else assert.ok(l + r <= Math.max(2, Math.floor((width - 442) / 172)));
-        if (width === 3355) assert.deepEqual([l, r], [left, right]);
+        else assert.ok(l + r <= Math.max(2, Math.floor((width - 842) / 292)));
+        if (width === 4800) assert.deepEqual([l, r], [left, right]);
       }
     }
   }
 });
 
-check('3355px controls reject a planted three-column maximum', () => {
+check('wide-screen controls reject a planted three-column maximum', () => {
   const mutant = frost.replace('return counts[side];', 'return Math.min(counts[side], 3);');
   assert.notEqual(mutant, frost, 'Column cap mutation must land');
   const h = layoutHarness({}, { left: 6, right: 6 }, mutant);
-  h.resize(3355);
+  h.resize(4800);
   assert.throws(() => assert.deepEqual([
     h.widgetColumns(h.railLeft).filter(column => !column.hidden).length,
     h.widgetColumns(h.railRight).filter(column => !column.hidden).length,
@@ -1224,7 +1288,7 @@ check('responsive column merging restores assignments and legacy flat layouts mi
   assert.deepStrictEqual(h.order(h.column(h.railLeft)), ['clock', 'infrastructure']);
   assert.deepStrictEqual(h.order(h.column(h.railLeft, 1)), ['weather']);
   assert.deepStrictEqual(h.order(h.column(h.railLeft, 2)), ['github']);
-  h.resize(1280);
+  h.resize(2200);
   assert.deepStrictEqual(h.order(h.column(h.railLeft, 1)), ['weather', 'github']);
   h.resize(390);
   assert.deepStrictEqual(h.order(h.column(h.railLeft)), ['clock', 'infrastructure', 'weather', 'github']);
@@ -1258,7 +1322,7 @@ check('pointer dragging moves a widget to an exact before-position without nativ
     clock: { rail: 'left', order: 0, column: 0 },
     infrastructure: { rail: 'left', order: 1, column: 1 },
   }, { left: 2, right: 2 });
-  h.resize(1280);
+  h.resize(2048);
   for (const panel of h.widgetRegistry.values()) h.placeWidget(panel);
 
   const clock = h.widgetRegistry.get('clock');

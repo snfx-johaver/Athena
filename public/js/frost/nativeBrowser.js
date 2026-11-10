@@ -125,7 +125,9 @@
       }
       binding = next;
       var token = generation;
-      var state = await request('state');
+      var state = await request('state', next.dashboard ? {
+        name: next.dashboard.name, instanceId: next.dashboard.instanceId,
+      } : {});
       if (!state || !current(token)) return state;
       if (!next.url) return state.dashboard && state.dashboard.running ? request('frame') : state;
       var opened = await request('open', { url: next.url });

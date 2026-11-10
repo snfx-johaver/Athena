@@ -11418,11 +11418,12 @@
         });
       };
 
-      function openNativeBrowser(url, signal) {
+      function openNativeBrowser(url, signal, dashboard, isCurrent) {
         if (!window.SNFXNativeBrowser || historyClearing) {
           return Promise.reject(new Error('Native browser UI is unavailable.'));
         }
         if (signal && signal.aborted) return Promise.resolve(null);
+        if (typeof isCurrent === 'function' && !isCurrent()) return Promise.resolve(null);
         if (nativeBrowserOpening) return Promise.reject(new Error('A native browser operation is already pending.'));
         var hostDetail = { error: 'The Frost Browser widget is unavailable.' };
         window.dispatchEvent(new CustomEvent('frost:native-browser-host', { detail: hostDetail }));
@@ -11444,14 +11445,16 @@
         if (signal) signal.addEventListener('abort', stop, { once: true });
         return ensureConversation('Browser').then(function(id) {
           if (!id || generation !== browserConversationGeneration || browserAccountScope !== mcpAccountScope
-              || signal && signal.aborted) return null;
+              || signal && signal.aborted || typeof isCurrent === 'function' && !isCurrent()) return null;
           return view.open({
               conversationId: id,
               url: url,
+              dashboard: dashboard,
               isCurrent: function() {
                 return generation === browserConversationGeneration && currentConversationId === id
                   && browserAccountScope === mcpAccountScope
                   && window.SNFXNativeAgentModeEnabled === true && !historyClearing
+                  && (typeof isCurrent !== 'function' || isCurrent())
                   && !(signal && signal.aborted);
               },
             });
@@ -12382,9 +12385,21 @@
                   && nativeBrowserProgress && nativeBrowserProgress.code === 'tool_result_received'
                   && nativeBrowserProgress.tool === 'browser'
                   && nativeBrowserProgress.runtimeRunId === task.repository_context?.nativeAgent?.runId
-                  && turn.generation === clientTurnGeneration
-                  && nativeBrowserView) {
-                void nativeBrowserView.refresh();
+                  && turn.generation === clientTurnGeneration) {
+                var dashboard = nativeBrowserProgress.browserDashboard;
+                if (dashboard && dashboard.paused === false && !turn.browserDashboardPresented
+                    && !nativeBrowserOpening) {
+                  turn.browserDashboardPresented = true;
+                  void openNativeBrowser(undefined, undefined, dashboard, function() {
+                    return !turn.interrupted && ownsConversation() && turn.generation === clientTurnGeneration;
+                  }).catch(function(error) {
+                    if (!turn.interrupted && ownsConversation() && turn.generation === clientTurnGeneration) {
+                      appendMessage('assistant', 'The native browser view could not be displayed: ' + error.message);
+                    }
+                  });
+                } else if (nativeBrowserView && nativeBrowserView.isOpen()) {
+                  void nativeBrowserView.refresh();
+                }
               }
               if (nativeTurn && eventType === 'task.presentation_requested' && ownsConversation()) {
                 var presentation = eventData && eventData.metadata && eventData.metadata.presentation;
