@@ -504,6 +504,92 @@ async function main() {
     }
   });
 
+  await check('Activity cards are accessible full-log filters and do not show results for another selection', async () => {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const context = {
+      kometaState: { logs: [], activeLog: 'meta.log', logFilter: 'error',
+        logData: { name: 'meta.log', filter: 'error', lines: ['[ERROR] | Specific failure |'],
+          kinds: ['e'], matchedLines: 4, totalLines: 12000,
+          stats: { status: 'Finished (errors)', errors: 4, warnings: 71, collections: 0 } } },
+      escapeHtml: value => String(value).replace(/[&<>"']/g, char =>
+        ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]),
+      KOMETA_LINE_CLASS: { e: 'error', w: 'warning' },
+    };
+    vm.createContext(context);
+    vm.runInContext(extractNamedFunction(app, 'kometaRenderActivity').source, context);
+    let markup = context.kometaRenderActivity();
+    for (const filter of ['all', 'issues', 'error', 'warning', 'collections']) {
+      assert.match(markup, new RegExp('<button type="button"[^>]+data-kmt-log-filter="' + filter + '"'));
+    }
+    assert.match(markup, /data-kmt-log-filter="error" aria-pressed="true"/);
+    assert.match(markup, /1 of 4 matching lines \(12000 total\)/);
+    assert.match(markup, /Specific failure/);
+    context.kometaState.logFilter = 'warning';
+    markup = context.kometaRenderActivity();
+    assert.doesNotMatch(markup, /Specific failure/);
+    assert.match(markup, /data-kmt-log-filter="warning" aria-pressed="true"/);
+  });
+
+  await check('Activity ignores superseded requests and surfaces HTTP failure instead of a success-shaped empty view', async () => {
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+    const pending = [];
+    const context = {
+      kometaState: { activeLog: 'meta.log', logFilter: 'error', logRequest: 0 },
+      kometaFetch: url => new Promise(resolve => pending.push({ url, resolve })),
+    };
+    vm.createContext(context);
+    vm.runInContext(extractNamedFunction(app, 'kometaLoadLog').source, context);
+    const first = context.kometaLoadLog();
+    context.kometaState.logFilter = 'warning';
+    const second = context.kometaLoadLog();
+    assert.match(pending[0].url, /\?filter=error$/);
+    assert.match(pending[1].url, /\?filter=warning$/);
+    pending[1].resolve({ ok: true, json: async () => ({ name: 'meta.log', filter: 'warning', lines: ['warning'] }) });
+    await second;
+    pending[0].resolve({ ok: true, json: async () => ({ name: 'meta.log', filter: 'error', lines: ['stale error'] }) });
+    await first;
+    assert.equal(context.kometaState.logData.filter, 'warning');
+    const failed = context.kometaLoadLog();
+    pending[2].resolve({ ok: false, status: 503 });
+    await failed;
+    assert.match(context.kometaState.logError, /HTTP 503/);
+    assert.equal(context.kometaState.loadingLog, false);
+  });
+
+  await check('the real Activity endpoint applies validated filters before its bounded tail', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    const start = source.indexOf("app.get('/api/kometa/logs/:name'");
+    const end = source.indexOf('// The collection map behind the Galaxy tab.', start);
+    assert.ok(start >= 0 && end > start);
+    const directory = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'athena-log-filter-'));
+    try {
+      await fs.promises.copyFile(path.join(__dirname, 'fixtures', 'kometa-fullrun-excerpt.log'),
+        path.join(directory, 'meta.log'));
+      let handler;
+      vm.runInNewContext(source.slice(start, end), {
+        app: { get(route, auth, fn) { assert.equal(route, '/api/kometa/logs/:name'); handler = fn; } },
+        requireAuth() {}, fs, path, readline: require('readline'),
+        kometaLog: require('../lib/kometaLog'), KOMETA_LOGS_DIR: directory,
+        logger: { error() { assert.fail('Unexpected log-read failure'); } },
+      });
+      async function request(filter) {
+        let body, status = 200;
+        const response = { set() {}, status(code) { status = code; return this; }, json(value) { body = value; } };
+        await handler({ params: { name: 'meta.log' }, query: { filter, lines: 2 } }, response);
+        return { body, status };
+      }
+      const error = await request('error'), warning = await request('warning');
+      assert.equal(error.status, 200);
+      assert.equal(error.body.lines.length, 2);
+      assert.equal(error.body.matchedLines, 3);
+      assert.ok(error.body.kinds.every(kind => kind === 'e'));
+      assert.ok(warning.body.kinds.every(kind => kind === 'w'));
+      assert.equal(warning.body.stats.errors, 3, 'Filtering never changes full-file stats');
+      assert.equal((await request(['error'])).status, 400);
+      assert.equal((await request('not-a-filter')).status, 400);
+    } finally { await fs.promises.rm(directory, { recursive: true, force: true }); }
+  });
+
   console.log(`\npassed ${passed}   failed 0\n`);
 }
 

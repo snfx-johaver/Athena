@@ -1,63 +1,21 @@
-<div class="bus">
-  <b>Current production Grid.</b> SNFX serves public content, Admin,
-  Frost chat, durable Agent tasks, Command Centre boards and authenticated
-  Grid status from one Node application. PostgreSQL is durable truth;
-  Redis carries dispatch work; inference and voice remain self-hosted by default.
-  Open WebUI and MCPO are no longer current services; their removal is recorded
-  under Status sources.
+<div class="zone cyan">
+  <h2>At a glance</h2>
+  <div class="arch-runtime-summary"></div>
 </div>
-
 <div class="zone blue arch-stack-overview" aria-label="Whole stack inventory">
   <h2>Whole stack</h2>
   <div class="arch-stack-content"></div>
 </div>
-
-<div class="zone cyan">
-  <h2>Human-facing surfaces</h2>
-  <div class="grid g4">
-    <div class="node c"><span class="dot" data-arch-node="snfx-public-site"></span>
-      <div class="t">Public site</div><div class="d">Content, blog, apps, Frost and explicit-only music playback.</div></div>
-    <div class="node c"><span class="dot" data-arch-node="frost-command-center"></span>
-      <div class="t">Frost Command Centre</div><div class="d">Direct chat, Agent tasks, boards, runtime activity and artifacts.</div></div>
-    <div class="node c"><span class="dot" data-arch-node="admin-myspace"></span>
-      <div class="t">Admin</div><div class="d">Provider, voice, widget, database, embedding and integration configuration.</div></div>
-    <div class="node a"><span class="dot" data-arch-node="openclaw-talk-runtime"></span>
-      <div class="t">OpenClaw browser Talk</div><div class="d">Optional authenticated relay at <span class="mono">WS /api/ai/openclaw/realtime</span>; effective enablement is shown separately from process health and native Talk.</div></div>
-  </div>
-</div>
-
 <div class="zone green">
-  <h2>Chat and task behavior</h2>
+  <h2>Everyday experience</h2>
   <div class="grid g3">
-    <div class="node g"><span class="dot" data-arch-node="direct-runtime-path"></span>
-      <div class="t">Compatibility direct chat</div><div class="d">Optional provider streaming outside OpenClaw-exclusive deployments; not a second reasoning loop in One Frost.</div></div>
-    <div class="node g"><span class="dot" data-arch-node="openclaw-agent-runtime"></span>
-      <div class="t">Agent / OpenClaw</div><div class="d">Durable task execution. SSE interruption reconciles through authenticated task status and bounded polling.</div></div>
-    <div class="node a"><span class="dot" data-arch-node="agent-fabric-store"></span>
-      <div class="t">Resumable history</div><div class="d">One owner-scoped active conversation continues across reloads and modes until explicit <b>New chat</b>.</div></div>
-    <div class="node a"><div class="t">Native orchestration</div><div class="d">MAIN can use policy-filtered native agents_list, sessions_spawn and sessions_yield. The scoped FORGE handoff is available; full constraint-preserving execution acceptance remains pending.</div></div>
-    <div class="node a"><div class="t">Site services</div><div class="d">Narrow greetings, identity, clock and configured-location weather bypass Agent tasks. Weather uses the server provider, labels cached readings and reports unavailability without inventing a grant or answer.</div></div>
+    <div class="node g"><span class="dot" data-arch-node="snfx-public-site"></span>
+      <div class="t">Frost</div><div class="d">Chat, voice and widgets in one interface.</div></div>
+    <div class="node b"><span class="dot" data-arch-node="agent-fabric-store"></span>
+      <div class="t">Conversation continuity</div><div class="d">Owner-scoped history. Reload resumes; New chat starts a fresh thread.</div></div>
+    <div class="node c"><span class="dot" data-arch-node="openclaw-board-publisher"></span>
+      <div class="t">Board producers</div><div class="d">Native life boards; independent work boards.</div></div>
+    <div class="node b"><span class="dot" data-arch-node="admin-myspace"></span>
+      <div class="t">Admin</div><div class="d">Instance settings, content and integrations.</div></div>
   </div>
-</div>
-
-<div class="zone blue">
-  <h2>Knowledge and tools</h2>
-  <div class="grid g4">
-    <div class="node b"><span class="dot" data-arch-node="mcp-hub"></span>
-      <div class="t">MCP hub</div><div class="d">Shared transport; catalogue is filtered by runtime capability profiles before model use.</div></div>
-    <div class="node b"><span class="dot" data-arch-node="routing-search"></span>
-      <div class="t">Web search</div><div class="d">SNFX uses its existing bounded SearXNG endpoint. OpenClaw uses the official plugin; no SearXNG MCP proxy was present in the October 11 container inventory.</div></div>
-    <div class="node b"><span class="dot" data-arch-node="snfx-postgres"></span>
-      <div class="t">Permission-aware RAG</div><div class="d">Blog-post-only vectors, authorization before ranking, bounded context and metadata-only citations.</div></div>
-    <div class="node b"><span class="dot" data-arch-node="openclaw-board-publisher"></span>
-      <div class="t">Board producers</div><div class="d">OpenClaw publishes life-board completions; work-side producers keep their existing keys.</div></div>
-  </div>
-</div>
-
-<div class="call">
-  <div class="cap">Privacy boundary</div>
-  Conversation history, task status and Grid data require an authenticated
-  owner. SNFX does not expose OpenClaw's unfiltered native session list.
-  Native sessions and workspace memory remain separate from SNFX conversations;
-  canonical guidance is a read-only mirror with role-specific bootstrap projections.
 </div>

@@ -1,35 +1,16 @@
-<div class="bus">
-  <b>Active constraints only.</b> These are current operational or product
-  boundaries that still affect operation or user expectations.
-</div>
-
 <div class="zone amber">
-  <h2>Voice and Talk</h2>
+  <h2>Operational limits</h2>
   <div class="grid g3">
-    <div class="node a"><div class="t">Turn-based processing</div><div class="d">OpenClaw Talk is interruptible but not continuously transcribed full duplex while agent and TTS processing runs.</div></div>
-    <div class="node a"><div class="t">Acoustic verification</div><div class="d">Echo cancellation is requested and onset gating is tested with executable audio fixtures; real speaker/microphone echo behavior still depends on the device and room.</div></div>
-    <div class="node a"><div class="t">Shared acceleration</div><div class="d">Whisper, Ollama and XTTS contend for the same local inference capacity; XTTS remains serialized.</div></div>
+    <div class="node a"><div class="t">Shared GPU</div><div class="d">Local models, Whisper and XTTS share capacity. Speech synthesis is serialized.</div></div>
+    <div class="node a"><div class="t">Room acoustics</div><div class="d">Echo cancellation and interruption still depend on the microphone, speakers and room.</div></div>
+    <div class="node b"><div class="t">Permission-aware RAG</div><div class="d">Blog posts only; visibility before ranking. Citations link to the blog section.</div></div>
   </div>
 </div>
-
 <div class="zone blue">
-  <h2>Knowledge and sessions</h2>
+  <h2>Evidence limits</h2>
   <div class="grid g3">
-    <div class="node b"><div class="t">RAG scope</div><div class="d">Only blog posts are indexed. Rebuilds are bounded and incompatible or legacy vectors fail closed.</div></div>
-    <div class="node b"><div class="t">Citation target</div><div class="d">Citations link to the blog section because stable per-post public routes do not exist.</div></div>
-    <div class="node b"><div class="t">Session boundary</div><div class="d">SNFX lists owner-scoped conversations, not the gateway's native unfiltered OpenClaw sessions.</div></div>
-  </div>
-</div>
-
-<div class="zone rose">
-  <h2>Infrastructure</h2>
-  <div class="grid g3">
-    <div class="node r"><div class="t">HTTP front door</div><div class="d">Plain HTTP still reaches the DSM landing page instead of the desired redirect; canonical HTTPS remains healthy.</div></div>
-    <div class="node r"><div class="t">Probe boundaries</div><div class="d">A quiet log window is unknown, not down. Metered cloud APIs and unreachable trust domains are not probed on page load.</div></div>
-    <div class="node r"><div class="t">Live status requires auth</div><div class="d">Private topology and runtime readings are intentionally unavailable to anonymous visitors.</div></div>
-    <div class="node r"><div class="t">Native handoff constraints</div><div class="d">MAIN's native FORGE tools are available, but a real handoff omitted no-shell/no-files constraints. Full specialist acceptance remains blocked; Gateway reachability does not certify constraint preservation.</div></div>
-    <div class="node r"><div class="t">HA controls pending</div><div class="d">General native control preparation/admission is unregistered and undeployed. Read-only sensors remain separate. No direct mutation or allowlist fallback is authorized.</div></div>
-    <div class="node r"><div class="t">Coverage is not health</div><div class="d">Network / Protect adapter readiness is not device health. VPN peers, NAS redundancy and backups need evidence outside the current Grid probes.</div></div>
-    <div class="node r"><div class="t">Dated bridge observation</div><div class="d">The Seerr / HA bridge was Docker-unhealthy in the October 11 inventory. This is a historical observation, not a fresh verdict or authorization to change the service.</div></div>
+    <div class="node b"><div class="t">Quiet is not down</div><div class="d">Missing logs or metrics mean unknown, not failure.</div></div>
+    <div class="node a"><div class="t">Readiness is not authority</div><div class="d">A discovered tool or responding adapter grants no new permission.</div></div>
+    <div class="node b"><div class="t">Coverage is partial</div><div class="d">Container state does not certify applications, VPN peers, backups or storage redundancy.</div></div>
   </div>
 </div>

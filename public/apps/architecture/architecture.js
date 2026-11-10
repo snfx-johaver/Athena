@@ -224,6 +224,55 @@
     return '<span class="arch-pill' + (cls ? ' ' + cls : '') + '">' + esc(text) + '</span>';
   }
 
+  function statusChip(value, label) {
+    const key = value === 'logging' ? 'live' : value === 'configured' ? 'implemented' : value;
+    return '<span class="arch-count"><i class="arch-dot ' + (STATE_CLASS[key] || STATE_CLASS.unknown)
+      + '" aria-hidden="true"></i>' + esc(label || value) + '</span>';
+  }
+
+  function paintExecutive(host, model = state) {
+    const configuration = model.topology?.configuration;
+    const summary = host.querySelector('.arch-runtime-summary');
+    const card = (label, value, status, detail) => '<div class="arch-summary-card">'
+      + '<span class="arch-summary-label">' + esc(label) + '</span><strong>' + esc(value) + '</strong>'
+      + statusChip(status) + '<span class="arch-summary-detail">' + esc(detail) + '</span></div>';
+    if (summary) {
+      const voice = configuration?.voice;
+      const native = configuration?.providers?.openclaw?.configured;
+      summary.innerHTML = '<div class="arch-summary-grid">'
+        + card('Reasoning', configuration?.openclawExclusive ? 'OpenClaw only'
+          : native ? 'OpenClaw + configured providers' : configuration ? 'Configured providers' : 'Not read',
+        configuration ? 'configured' : 'unknown', 'Runtime owns model selection and tools.')
+        + card('Speech input', voice?.stt === 'local' ? 'Local Whisper' : voice?.stt || 'Not read',
+          voice ? 'configured' : 'unknown', 'Transcription through Athena.')
+        + card('Speech output', voice?.tts === 'coqui' ? 'XTTS' : voice?.tts || 'Not read',
+          voice ? 'configured' : 'unknown', 'Configured voice; serialized synthesis.')
+        + card('Browser', native ? 'Native dashboard' : 'Not configured',
+          native === true ? 'configured' : native === false ? 'disabled' : 'unknown',
+          'Session-owned viewer; no second navigation.')
+        + '</div>';
+    }
+    const sources = host.querySelector('.arch-source-summary');
+    if (!sources) return;
+    const snapshot = model.status?.discovery || model.topology?.discovery;
+    if (!snapshot) { sources.textContent = 'Source inventory not measured.'; return; }
+    const labels = { 'configured-endpoints': 'HTTP endpoints', 'mcp-registry': 'MCP registry',
+      'loki-window': 'Container logs', 'nas-metrics': 'NAS inventory',
+      'unifi-network': 'UniFi devices', portainer: 'Portainer containers' };
+    sources.innerHTML = '<div class="arch-summary-grid">' + snapshot.sources.map(source => {
+      const status = source.stale ? 'stale' : source.state === 'error' ? 'degraded'
+        : source.state === 'complete' || source.state === 'partial' ? 'configured'
+          : source.state === 'disabled' ? 'disabled' : 'unknown';
+      return '<div class="arch-summary-card"><span class="arch-summary-label">'
+        + esc(labels[source.id] || source.id) + '</span><strong>'
+        + esc(source.count == null ? 'Not measured' : source.count + ' observed') + '</strong>'
+        + statusChip(status, source.stale ? 'stale' : source.state)
+        + '<details><summary>Evidence</summary><p>' + esc(source.reason) + '</p><p>'
+        + esc(source.observedAt ? new Date(source.observedAt).toISOString() : 'No observation timestamp')
+        + '</p></details></div>';
+    }).join('') + '</div><p class="arch-summary-detail">Partial coverage. Inventory, reachability and logging are different evidence.</p>';
+  }
+
   function paintLists(host) {
     const el = host.querySelector('.arch-lists');
     if (!el) return;
@@ -262,24 +311,24 @@
     if (!el || !system) return;
     const focused = el.contains(document.activeElement) ? document.activeElement?.dataset.archComponent : null;
     const inventory = system.inventory;
-    el.innerHTML = '<p>'
-      + esc(system.coverage.note) + '</p>'
-      + (inventory ? '<p>Placement / capacity inventory: ' + esc(inventory.checkedAt)
-        + '. ' + esc(inventory.source) + '. This date does not refresh with health probes.</p>' : '')
-      + '<div class="grid g3">' + system.layers.map(layer => {
+    el.innerHTML = '<div class="grid g3">' + system.layers.filter(layer =>
+      system.nodes.some(node => node.layer === layer.id)).map(layer => {
         const members = system.nodes.filter(node => node.layer === layer.id);
         return '<div class="node b"><div class="t">' + esc(layer.label) + '</div><div class="d">'
           + members.map(node => {
             const evidence = routingEvidence(node);
             return '<button type="button" class="arch-pill" data-arch-component="' + esc(node.id)
               + '" title="' + esc(node.detail + ' / ' + evidence.source + ': ' + evidence.reason) + '">'
-              + esc(node.label) + ' <em>' + esc(evidence.badge) + '</em></button>';
+              + esc(node.label) + ' ' + statusChip(evidence.state, evidence.badge) + '</button>';
           }).join(' ') + '</div></div>';
-      }).join('') + '</div>';
+      }).join('') + '</div><details class="arch-catalogue-note"><summary>Coverage &amp; dated placement</summary><p>'
+      + esc(system.coverage.note) + '</p>'
+      + (inventory ? '<p>Placement / capacity inventory: ' + esc(inventory.checkedAt)
+        + '. ' + esc(inventory.source) + '. Not a current health reading.</p>' : '') + '</details>';
     const links = state.topology?.configuration?.links;
-    if (Array.isArray(links)) el.innerHTML += '<h3>Configured application connections</h3><p>'
-      + (links.length ? links.map(link => pill(link.name + (link.state === 'retired-reference'
-        ? ' / retired service; link still configured' : ' / configured, not health-probed'))).join(' ')
+    const currentLinks = links?.filter(link => link.state !== 'retired-reference');
+    if (Array.isArray(currentLinks)) el.innerHTML += '<h3>Application connections</h3><p class="arch-summary-detail">configured, not health-probed</p><p>'
+      + (currentLinks.length ? currentLinks.map(link => pill(link.name)).join(' ')
         : 'No infrastructure links configured.')
       + '</p>';
     if (focused) el.querySelector('[data-arch-component="' + focused + '"]')?.focus({ preventScroll: true });
@@ -351,8 +400,7 @@
       tally[key]++;
     });
     el.innerHTML = '<span>Blueprint components:</span>' + Object.keys(tally).map(k =>
-      '<span class="arch-count"><i class="arch-dot ' + (STATE_CLASS[k] || STATE_CLASS.live) + '"></i>'
-      + tally[k] + ' ' + k + '</span>').join('');
+      statusChip(k, tally[k] + ' ' + k)).join('');
   }
 
   function compactArchitecturePanel(panel) {
@@ -438,7 +486,7 @@
     add('Purpose', node.detail);
     add('Layer', currentGraph(model)?.layers?.find(layer => layer.id === node.layer)?.label);
     add('Container', node.container);
-    if (node.container) add('Runtime (catalogue)', 'Docker; running state is not polled');
+    if (node.container) add('Runtime (catalogue)', 'Docker; current state requires a matching inventory receipt');
     const graph = currentGraph(model);
     const hosts = graph?.edges.filter(e => e.kind === 'hosting' && e.to === node.id) || [];
     for (const host of hosts) add('Host (curated catalogue)',
@@ -706,7 +754,10 @@
     if (!window.ArchitectureUniverse) throw new Error('Routing renderer is unavailable.');
     const container = document.createElement('div');
     container.className = 'arch-root frost-cc-routing-view';
-    container.innerHTML = '<div class="arch-routing"></div><p role="status" class="frost-cc-visual-note"></p>';
+    container.innerHTML = '<div class="arch-panel"></div><p role="status" class="frost-cc-visual-note"></p>';
+    const flowTab = topology.tabs.find(tab => tab.id === 'flow');
+    if (!flowTab) throw new Error('Architecture routing tab is unavailable.');
+    renderTabContent(container.querySelector('.arch-panel'), flowTab, model);
     host.replaceChildren(container);
     Object.assign(model, {
       signal,
@@ -734,6 +785,10 @@
         await readOperationalData(model);
         signal.throwIfAborted();
         model.routing.fit = model.routing.mode === 'flat';
+        clearUniverses(container);
+        const flowTab = topology.tabs.find(tab => tab.id === 'flow');
+        if (!flowTab) throw new Error('Architecture routing tab is unavailable.');
+        renderTabContent(container.querySelector('.arch-panel'), flowTab, model);
         paintRouting(container, model);
         note.textContent = 'Routing map refreshed.';
       } catch (error) {
@@ -1122,6 +1177,21 @@
     return value + (state.status?.checkedAt && Date.now() - state.status.checkedAt >= SNAPSHOT_TTL_MS ? ' (stale)' : '');
   }
 
+  function renderTabContent(panel, tab, model = state) {
+    panel.innerHTML = tab.html;
+    panel.dataset.archTab = tab.id;
+    panel.dataset.archRevision = model.topology.revision || '';
+    compactArchitecturePanel(panel);
+    panel.querySelectorAll('.arch-section > summary').forEach(summary => {
+      const icon = document.createElement('span');
+      icon.className = 'arch-section-icon';
+      icon.setAttribute('aria-hidden', 'true');
+      icon.textContent = tab.icon || '•';
+      summary.prepend(icon);
+    });
+    paintExecutive(panel, model);
+  }
+
   function paintTab(host) {
     const t = state.topology;
     if (!t) return;
@@ -1130,10 +1200,7 @@
     if (!panel || !tab) return;
     host.querySelector('.arch-root')?.classList.toggle('is-viewer-first', tab.id === 'flow');
     clearUniverses(host);
-    panel.innerHTML = tab.html;
-    panel.dataset.archTab = tab.id;
-    panel.dataset.archRevision = t.revision || '';
-    compactArchitecturePanel(panel);
+    renderTabContent(panel, tab);
     paintRouting(host);
     panel.setAttribute('aria-labelledby', 'arch-tab-' + tab.id);
     host.querySelectorAll('.arch-tab').forEach(b => {

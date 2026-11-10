@@ -375,5 +375,39 @@ eq(log.clampTail(0), log.DEFAULT_TAIL_LINES, 'a zero tail falls back to the defa
 eq(log.clampTail(-5), log.DEFAULT_TAIL_LINES, 'a negative tail falls back to the default');
 eq(log.clampTail('abc'), log.DEFAULT_TAIL_LINES, 'a non-numeric tail falls back to the default');
 
+for (const filter of ['all', 'error', 'warning', 'issues', 'collections']) {
+  const view = log.createLogView(800, filter);
+  for (const line of FULL) view.push(line);
+  const result = view.finish();
+  same(result.stats, full.stats, filter + ' keeps full-file statistics');
+  eq(result.filter, filter, filter + ' reports the applied filter');
+  eq(result.lines.length, result.kinds.length, filter + ' keeps line classifications aligned');
+  eq(result.lines.length, result.lineNumbers.length, filter + ' keeps original line numbers');
+  if (filter === 'error') eq(result.matchedLines, full.stats.errors, 'Errors matches the exact error stat');
+  if (filter === 'warning') {
+    eq(result.matchedLines, full.stats.warnings, 'Warnings matches the exact warning stat');
+    ok(result.lines.every(line => log.classifyLine(line) === 'warning'), 'Warning text mentioning Error does not leak into Errors');
+  }
+  if (filter === 'issues') eq(result.matchedLines, full.stats.errors + full.stats.warnings,
+    'Finished (errors) shows errors and warnings together');
+  if (filter === 'collections') {
+    ok(result.lines.every(line => /(?:Running|Finished) .+ Collection\b(?! File)/.test(line)),
+      'Collections selects collection activity, not collection-file headings');
+  }
+}
+const oldError = log.createLogView(2, 'error');
+oldError.push(REAL_ERROR);
+for (let index = 0; index < 2100; index++) oldError.push('[INFO] | Recent ordinary activity |');
+eq(oldError.finish().matchedLines, 1, 'Filtering searches the entire log, beyond the unfiltered tail');
+same(oldError.finish().lineNumbers, [1], 'A matching line retains its original line number');
+const bounded = log.createLogView(2, 'warning');
+for (let index = 0; index < 5; index++) bounded.push(PLEX);
+eq(bounded.finish().lines.length, 2, 'Filtered output remains bounded');
+eq(bounded.finish().matchedLines, 5, 'Filtered truncation is explicit');
+same(bounded.finish().lineNumbers, [4, 5], 'Filtered output stays chronological');
+for (const invalid of ['', 'ERROR', 'all,error', ['error'], null]) {
+  eq(log.isLogFilter(invalid), false, 'Invalid filter is refused: ' + JSON.stringify(invalid));
+}
+
 console.log(`\npassed ${pass}   failed ${fail}\n`);
 process.exit(fail === 0 ? 0 : 1);

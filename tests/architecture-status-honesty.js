@@ -113,6 +113,7 @@ function rendererHarness(mutate = source => source) {
   vm.runInNewContext(mutate(source).replace(/\}\)\(\);\s*$/, `
     window.test = {
       initialState, compactArchitecturePanel, compactMetrics, routingPoint, paintRouting, paintStack, routingEvidence, wire,
+      paintExecutive, statusChip, renderTabContent,
       toggleAllSections, updateExpandControl, shell, routingShell, readOperationalData,
       setState(value) { state = value; }
     };
@@ -665,11 +666,8 @@ async function main() {
     assert.throws(() => assertRetired({ ...lingeringLogs,
       nodes: [...lingeringLogs.nodes, { id: 'observed-mcpo', container: 'mcpo' }],
     }, topology.NODE_BINDINGS), /retired service remains/);
-    const history = model.tabs.find(tab => tab.id === 'evidence').html;
-    assert.match(history, /Retired services/);
-    assert.match(history, /Open WebUI was removed before\s+2026-10-09/);
-    assert.match(history, /MCPO was decommissioned on 2026-10-09/);
-    assert.match(history, /not through the hub/);
+    const sources = model.tabs.find(tab => tab.id === 'evidence').html;
+    assert.doesNotMatch(sources, /Retired services|Open WebUI|MCPO/);
     const linkwatchEdges = model.system.edges.filter(edge => edge.from === 'linkwatch');
     assert.deepStrictEqual(linkwatchEdges.map(edge => edge.to).sort(),
       ['homeassistant-tool', 'media-tool', 'ollama-tool', 'postgres-tool', 'signal-tool', 'whatsapp-tool']);
@@ -1364,18 +1362,16 @@ async function main() {
     }
   });
 
-  check('both graphs project disabled relay, distinct model owners and pending HA without inventing health', () => {
+  check('both current graphs omit a disabled relay and undeployed HA proposal without inventing health', () => {
     const configuration = { checkedAt: Date.now(), localBackend: 'ollama',
       origins: { ollama: 'http://model.invalid' }, voice: { browserTalkEnabled: false } };
     const top = topology.getTopology({ configuration });
     const snapshot = topology.describeSnapshot({ checkedAt: Date.now(), probes: {},
       loki: { ok: true, containers: ['openclaw', 'snfx-online'], windowMs: 600000 } }, configuration);
     for (const graph of [top.routing, top.system, snapshot.system]) {
-      const talk = graph.nodes.find(node => node.id === 'talk');
-      assert.strictEqual(talk.routeState, 'disabled');
-      assert.ok(graph.edges.filter(edge => edge.from === 'talk' || edge.to === 'talk')
-        .every(edge => edge.state === 'disabled'));
-      assert.strictEqual(graph.nodes.find(node => node.id === 'ha-control').routeState, 'standby');
+      assert.ok(!graph.nodes.some(node => ['talk', 'ha-control'].includes(node.id)));
+      assert.ok(!graph.edges.some(edge => ['talk', 'ha-control'].includes(edge.from)
+        || ['talk', 'ha-control'].includes(edge.to)));
       assert.strictEqual(graph.nodes.find(node => node.id === 'browser-planner').routeState, 'unknown');
       assert.ok(graph.nodes.some(node => node.id === 'native-state' && /native|runtime/i.test(node.detail)));
       assert.ok(graph.nodes.some(node => node.id === 'vault' && /read-only/i.test(node.detail)));
@@ -1391,13 +1387,71 @@ async function main() {
     const enabled = topology.getTopology({ configuration: { ...configuration, voice: { browserTalkEnabled: true } } });
     assert.strictEqual(enabled.routing.nodes.find(node => node.id === 'talk').routeState, 'implemented');
     assert.strictEqual(topology.getTopology().routing.nodes.find(node => node.id === 'talk').routeState, 'unknown');
-    assert.strictEqual(top.routing.nodes.find(node => node.id === 'talk').routeState, 'disabled',
+    assert.ok(!top.routing.nodes.some(node => node.id === 'talk'),
       'projection must not mutate shared catalogue or previous response');
     assert.strictEqual(topology.getTopology({ configuration: { ...configuration, origins: {} } })
       .routing.edges.find(edge => edge.from === 'gateway' && edge.to === 'ollama').state, 'implemented',
     'SNFX endpoint configuration cannot disable the independently owned native provider');
     assert.strictEqual(top.routing.edges.find(edge => edge.from === 'agent' && edge.to === 'scout').state, 'standby');
     assert.strictEqual(top.routing.edges.find(edge => edge.from === 'scout' && edge.to === 'boards').state, 'implemented');
+  });
+
+  check('native-exclusive current views hide compatibility routes but retain quiet services and map the native Browser', () => {
+    const configuration = { openclawExclusive: true, providers: { openclaw: { configured: true } },
+      voice: { browserTalkEnabled: false } };
+    const previous = topology.getTopology();
+    const imported = require('../lib/architecture/instance').migrateLegacyInstance(previous);
+    const before = structuredClone(imported);
+    const current = topology.getTopology({ configuration, instance: imported });
+    for (const graph of [current.routing, current.system]) {
+      for (const id of ['local', 'openai', 'anthropic', 'hermes', 'hermes-api', 'openai-api', 'anthropic-api', 'policy', 'talk', 'ha-control']) {
+        assert.ok(!graph.nodes.some(node => node.id === id), id + ' is not a current route');
+      }
+      assert.ok(graph.nodes.some(node => node.id === 'ollama'), 'Native inference remains');
+      assert.ok(graph.nodes.some(node => node.id === 'native-browser'), 'Native Browser is current');
+      const ids = new Set(graph.nodes.map(node => node.id));
+      assert.ok(graph.edges.every(edge => ids.has(edge.from) && ids.has(edge.to)), 'No dangling routes');
+    }
+    assert.ok(current.system.nodes.some(node => node.id === 'kokoro'), 'A separate configured service is not retired by its absence from Frost voice');
+    assert.ok(!current.system.edges.some(edge => edge.from === 'direct' && edge.to === 'kokoro'),
+      'No invented Frost voice fallback');
+    assert.deepStrictEqual(imported, before, 'Current-view projection must not rewrite saved instance configuration');
+    assert.ok(previous.routing.nodes.some(node => node.id === 'openai'), 'Other deployments retain compatibility');
+    assert.equal(current.routing.width, 3200);
+    assert.deepStrictEqual(current.routing.layers.map(layer => layer.id), previous.routing.layers.map(layer => layer.id));
+  });
+
+  check('executive summaries use configuration and source receipts, not prose health claims', () => {
+    const { api, element } = rendererHarness();
+    const summary = element('section'), sources = element('section');
+    const model = api.initialState();
+    model.topology = { configuration: { openclawExclusive: true, providers: { openclaw: { configured: true } },
+      voice: { stt: 'local', tts: 'coqui' } }, discovery: { sources: [
+      { id: 'portainer', state: 'complete', count: 0, observedAt: Date.now(), reason: '<receipt>' },
+      { id: 'unifi-network', state: 'unsupported', count: null, reason: 'Missing binding' },
+    ] } };
+    const host = { querySelector: selector => selector === '.arch-runtime-summary' ? summary : sources };
+    api.paintExecutive(host, model);
+    assert.match(summary.innerHTML, /OpenClaw only/);
+    assert.match(summary.innerHTML, /Local Whisper/);
+    assert.match(summary.innerHTML, /XTTS/);
+    assert.match(summary.innerHTML, /Native dashboard/);
+    assert.doesNotMatch(summary.innerHTML, /is-live/);
+    assert.match(sources.innerHTML, /0 observed/);
+    assert.match(sources.innerHTML, /Not measured/);
+    assert.match(sources.innerHTML, /&lt;receipt&gt;/);
+    assert.doesNotMatch(sources.innerHTML, /is-live|<details[^>]*open/);
+    model.topology.discovery.sources[0].stale = true;
+    api.paintExecutive(host, model);
+    assert.match(sources.innerHTML, /is-stale/);
+    const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    assert.match(source, /renderTabContent\(container\.querySelector\('\.arch-panel'\), flowTab, model\)/);
+    assert.match(source, /renderTabContent\(panel, tab\)/);
+    const tabs = topology.getTopology().tabs;
+    for (const tab of tabs) {
+      assert.ok(tab.html.split(/\s+/).length < 450, tab.id + ' must remain an executive summary');
+      assert.doesNotMatch(tab.html, /October 11|log observations only|remains unsupported|DSM landing page/);
+    }
   });
 
   check('retired UniFi proxy logs and residual registry listings cannot restore active legacy paths', () => {
@@ -1431,10 +1485,14 @@ async function main() {
     state.routing.scope = 'routing';
     state.routing.mode = 'flat';
     state.topology = topology.getTopology({ configuration: { checkedAt: Date.now(),
-      voice: { browserTalkEnabled: false } } });
+      voice: { browserTalkEnabled: true } } });
     state.status = { checkedAt: Date.now(), nodes: { 'openclaw-talk-runtime': { state: 'live', source: 'self' } } };
     api.setState(state);
     const talk = state.topology.routing.nodes.find(node => node.id === 'talk');
+    talk.routeState = 'disabled';
+    talk.routeReason = 'Archived disabled route';
+    state.topology.routing.edges.filter(edge => edge.from === 'talk' || edge.to === 'talk')
+      .forEach(edge => { edge.state = 'disabled'; });
     assert.strictEqual(api.routingEvidence(talk).state, 'disabled', 'process health must not override route enablement');
     const svg = element('svg');
     const root = element('root');
@@ -1446,7 +1504,7 @@ async function main() {
     assert.ok(talkEdges.length > 0);
     assert.ok(talkEdges.every(edge => /disabled/.test(edge) && !/arch-routing-signal/.test(edge)));
   }
-  check('disabled relay survives optimistic process evidence and has no available-route animation', () => assertDisabledRelayRenderer());
+  check('defensive rendering keeps a disabled route unavailable despite optimistic process evidence', () => assertDisabledRelayRenderer());
   control('renderer dropping lifecycle override is rejected', () => assertDisabledRelayRenderer(source =>
     source.replace("if (node.routeState &&", "if (false &&")));
   control('renderer animating disabled paths is rejected', () => assertDisabledRelayRenderer(source =>
@@ -1494,7 +1552,7 @@ async function main() {
     assert.ok(system.edges.some(edge => edge.from === 'postgres' && edge.to === 'pgvector'));
     assert.ok(system.edges.some(edge => edge.from === 'postgres' && edge.to === 'apache-age'));
     const portainer = system.nodes.find(item => item.id === 'portainer');
-    assert.match(portainer.detail, /Loki logs only/);
+    assert.match(portainer.detail, /optional authorized read-only container inventory/);
     const requested = [];
     const capabilityData = {
       postgres_version: '17.6',
@@ -1623,17 +1681,17 @@ async function main() {
       .map(name => fs.readFileSync(path.join(tabsDir, name), 'utf8'))
       .join('\n');
     for (const required of [
-      /OpenClaw Talk/i,
-      /\/api\/ai\/openclaw\/realtime/,
+      /OpenClaw Gateway/i,
+      /Native tools/i,
       /owner-scoped/i,
       /server-sent events|SSE interruption/i,
       /permission-aware RAG|RAG visibility/i,
-      /capability profiles/i,
+      /Caller authority/i,
       /Board producers/i,
-      /browser task/i,
-      /Turn-based/i,
-      /response\.cancel/,
-      /HTTP front door[\s\S]{0,180}DSM landing page/i,
+      /microphone/i,
+      /Echo cancellation/i,
+      /cancellation/,
+      /Container state does not certify applications/i,
     ]) {
       assert.ok(required.test(tabs), 'required current capability or constraint is absent: ' + required);
     }
