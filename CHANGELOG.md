@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.50.1](https://github.com/snfx-johaver/Athena/compare/v5.50.0...v5.50.1) (2026-11-10)
+
+
+### Fixed
+
+* **frost:** persist deployed browser voice and widget fixes ([#336](https://github.com/snfx-johaver/Athena/issues/336)) ([757d8ba](https://github.com/snfx-johaver/Athena/commit/757d8ba7f0f05a184b91e186b58e3f7ad0d54190))
+
 ## [5.50.0](https://github.com/snfx-johaver/Athena/compare/v5.49.1...v5.50.0) (2026-11-09)
 
 
