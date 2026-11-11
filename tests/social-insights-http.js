@@ -13,6 +13,7 @@ async function main() {
   const realFs = require('node:fs');
   let stored = JSON.stringify({ linkedin: { clientId: 'original-publishing-id' } });
   let inaccessible = false;
+  let linkedinAccount = null, rejectAccountWrite = false;
   const queries = [];
   const sandboxFs = { ...realFs,
     existsSync(p) { return String(p).endsWith('social-settings.json') ? true : realFs.existsSync(p); },
@@ -32,19 +33,37 @@ async function main() {
   const normalRequire = routerModule.require.bind(routerModule);
   routerModule.require = function (name) {
     if (name === 'fs') return sandboxFs;
-    if (name === './db') return { getPool: () => ({ query: async (sql, params) => {
-      queries.push({ sql, params }); return { rows: [] };
-    } }) };
+    if (name === './db') return {
+      getOrCreateSocialUser: async username => ({ id: username + '-social' }),
+      getPool: () => ({ query: async (sql, params) => {
+        queries.push({ sql, params });
+        if (sql.includes('INSERT INTO social_accounts')) {
+          if (rejectAccountWrite) throw new Error('fixture account write failed');
+          linkedinAccount = { account_name: params[2], access_token: params[3], scopes: params[6],
+            token_expires_at: new Date(Date.now() + params[5] * 1000).toISOString() };
+        }
+        return { rows: sql.includes('SELECT a.account_name, a.access_token') && linkedinAccount ? [linkedinAccount] : [] };
+      } }),
+    };
+    if (name === './providers/linkedinProvider') return class {
+      getAuthUrl(state) { return 'https://linkedin.invalid/authorize?state=' + state; }
+      async exchangeCode(code) {
+        assert.equal(code, 'fixture-code');
+        return { accessToken: 'fixture-token', expiresIn: 3600, scope: 'openid profile w_member_social' };
+      }
+      async getProfile() { return { id: 'fixture-member', name: 'Fixture member' }; }
+    };
     if (name === './queue') return {};
     return normalRequire(name);
   };
   routerModule._compile(fs.readFileSync(file, 'utf8'), file);
   let user = 'alice', stale = false;
+  const fixtureSession = {};
   const app = express();
   app.use(express.json({ limit: '100kb' }));
   app.use((req, res, next) => {
-    if (user) req.session = { authenticated: true, username: user,
-      createdAt: Date.now() - (stale ? 25 : 1) * 3600000, destroy(cb) { cb(); } };
+    if (user) req.session = Object.assign(fixtureSession, { authenticated: true, username: user,
+      createdAt: Date.now() - (stale ? 25 : 1) * 3600000, destroy(cb) { cb(); } });
     next();
   });
   app.use('/social', sessionGuard.requireAuthOrRedirect, (req, res, next) => {
@@ -58,11 +77,12 @@ async function main() {
   async function req(route, body, csrf = true) {
     const response = await fetch(url + '/social' + route, {
       ...(body === undefined ? {} : { method: 'PUT', body: JSON.stringify(body) }),
+      redirect: 'manual',
       headers: { 'Content-Type': 'application/json', ...(csrf ? { 'X-CSRF-Token': 'fixture-csrf' } : {}) },
     });
     const text = await response.text();
     return { status: response.status, text, body: text.startsWith('{') ? JSON.parse(text) : null,
-      cache: response.headers.get('cache-control') };
+      cache: response.headers.get('cache-control'), location: response.headers.get('location') };
   }
   try {
     user = null;
@@ -116,6 +136,22 @@ async function main() {
     inaccessible = false;
     assert.equal((await req('/api/insights/settings', { clearCredentials: true })).body.credentialsConfigured, false);
     assert.equal(JSON.parse(stored).linkedin.clientId, 'original-publishing-id');
+    assert.equal((await req('/api/insights?days=7')).body.linkedin.state, 'not_connected');
+    const start = await req('/api/oauth/linkedin');
+    const state = new URL(start.body.url).searchParams.get('state');
+    const callback = await req('/api/oauth/linkedin/callback?code=fixture-code&state=' + state);
+    assert.equal(callback.status, 302);
+    assert.equal(callback.location, '/admin?connected=linkedin#integrations/social');
+    assert.equal((await req('/api/insights?days=7')).body.linkedin.state, 'permission_required',
+      'successful reconnection invalidates the previously cached missing account immediately');
+    rejectAccountWrite = true;
+    const retry = await req('/api/oauth/linkedin');
+    const retryState = new URL(retry.body.url).searchParams.get('state');
+    const rejected = await req('/api/oauth/linkedin/callback?code=fixture-code&state=' + retryState);
+    assert.match(rejected.location, /oauth_error=linkedin_failed/);
+    const beforeCachedRead = queries.length;
+    assert.equal((await req('/api/insights?days=7')).body.linkedin.state, 'permission_required');
+    assert.equal(queries.length, beforeCachedRead, 'a failed account write does not invalidate existing reports');
     const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
     assert.match(serverSource, /app\.use\('\/social', sessionGuard\.requireAuthOrRedirect, verifyCsrfUnsafe, social\.router\)/,
       'production retains the real shared CSRF and auth boundaries');

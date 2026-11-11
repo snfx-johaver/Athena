@@ -370,7 +370,7 @@
     navigate();
     requestAnimationFrame(() => {
       if (!listeners.signal.aborted && location.hash === '#social' && urlState().view === 'insights') {
-        section.scrollIntoView({ block: 'start' });
+        section.scrollIntoView({ block: 'start', behavior: 'instant' });
       }
     });
   }

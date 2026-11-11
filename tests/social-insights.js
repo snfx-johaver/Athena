@@ -170,7 +170,11 @@ async function main() {
     let scrolls = 0;
     const section = { querySelectorAll: () => [], querySelector: selector =>
       ({ '#socialInsights': host, '.section-title': heading, '#socialScheduling': scheduling })[selector],
-    scrollIntoView(options) { assert.equal(options.block, 'start'); scrolls++; } };
+    scrollIntoView(options) {
+      assert.equal(options.block, 'start');
+      assert.equal(options.behavior, 'instant', 'deep links do not inherit an in-flight smooth scroll');
+      scrolls++;
+    } };
     const context = {
       window: { addEventListener() {} },
       document: { getElementById: () => section, addEventListener(name, fn) { events.set(name, fn); } },
@@ -187,6 +191,28 @@ async function main() {
     context.window.SNFXSocialInsights.mount();
     assert.equal(frames.length, 0, 'refreshing an existing mount must not jump the page again');
     events.get('snfx-auth')({ detail: { authenticated: false } });
+  }
+
+  const appSource = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
+  const finish = appSource.match(/^      const finish = \(\) => \{[^]*?^      \};/m)?.[0];
+  assert.ok(finish, 'exercise the actual authenticated section initializer');
+  for (const change of ['none', 'logout', 'account']) {
+    let resolveInfra, mounts = 0, boards = 0;
+    const infra = new Promise(resolve => { resolveInfra = resolve; });
+    const context = {
+      accountScope: 'first',
+      window: { SNFXAuthenticated: true, SNFXAccountScope: 'first',
+        initSocialSection() { mounts++; }, loadFrostCommand() { boards++; } },
+      applyAuthVisibility() {}, authed: true, loadInfraLinks: () => infra,
+    };
+    vm.runInNewContext(finish + '\nfinish();', context);
+    assert.equal(mounts, 0, 'Social waits for the preceding pinned carousel layout');
+    assert.equal(boards, 1, 'independent private sections still initialize without waiting');
+    if (change === 'logout') context.window.SNFXAuthenticated = false;
+    if (change === 'account') context.window.SNFXAccountScope = 'second';
+    resolveInfra();
+    await infra;
+    assert.equal(mounts, change === 'none' ? 1 : 0, 'late initialization respects the current account');
   }
 
   const listeners = new Map(), intervals = new Map(), events = [];

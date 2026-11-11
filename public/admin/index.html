@@ -1317,8 +1317,13 @@
           <!-- LinkedIn OAuth -->
           <div class="content-block" data-integration-section="social">
             <h3>💼 LinkedIn OAuth</h3>
-            <p class="block-desc">OAuth2 credentials for LinkedIn posting.</p>
+            <p class="block-desc">Posting credentials and the saved LinkedIn connection for your signed-in Athena account.</p>
             <div class="integration-status" id="db-li-status"></div>
+            <ol class="form-hint" aria-label="LinkedIn connection setup">
+              <li>Open <a href="https://www.linkedin.com/developers/apps" target="_blank" rel="noopener noreferrer">LinkedIn Developer apps</a> and select the app matching the Client ID below. Under <strong>Auth</strong>, check its credentials and authorized redirect URL. Under <strong>Products</strong>, confirm Share on LinkedIn and Sign In with LinkedIn using OpenID Connect are available.</li>
+              <li>For personal-post analytics, obtain <a href="https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access" target="_blank" rel="noopener noreferrer">Community Management API approval</a> for that same app. Wait until <code>r_member_postAnalytics</code> appears under <strong>Auth &gt; OAuth 2.0 scopes</strong> before enabling the analytics option. A pending review or approval for another app does not grant this app access. <a href="https://learn.microsoft.com/en-us/linkedin/marketing/community-management/members/post-statistics" target="_blank" rel="noopener noreferrer">Personal-post analytics requirements</a>.</li>
+              <li>Use <strong>Link LinkedIn Account</strong> below and finish LinkedIn consent to save a fresh token for this Athena account. Signing into LinkedIn or replacing a client secret does not renew Athena's saved access token. Leave analytics off while approval is pending so posting can reconnect.</li>
+            </ol>
             <div class="form-group">
               <label for="db-li-client-id">Client ID</label>
               <input type="text" id="db-li-client-id" class="input" placeholder="" />
@@ -1337,7 +1342,7 @@
             <h4>Social Insights report access</h4>
             <div class="form-group">
               <label for="db-li-analytics"><input type="checkbox" id="db-li-analytics" disabled /> Request personal-post analytics on the next connection</label>
-              <details class="report-field-help"><summary aria-label="Help: LinkedIn analytics permission">?</summary><div>In the LinkedIn Developer Portal, open the same app used for posting. Obtain approval for the personal-post analytics permission r_member_postAnalytics and confirm it is available under Auth &gt; OAuth 2.0 scopes. Posting permission alone is insufficient. Only then enable this option, save it, and use Link LinkedIn Account below to reconnect and consent. Enabling it before approval can prevent sign-in. Existing tokens and scheduled publishing are unchanged until reconnect.</div></details>
+              <details class="report-field-help"><summary aria-label="Help: LinkedIn analytics permission">?</summary><div>Posting permission alone is insufficient. Follow the LinkedIn connection setup above: Community Management API approval and r_member_postAnalytics under Auth &gt; OAuth 2.0 scopes must belong to this same app. Only then enable this option, save it, and reconnect with consent. Enabling it before approval can prevent sign-in. Existing tokens and scheduled publishing are unchanged until reconnect.</div></details>
               <p class="form-hint">Opt-in and saved separately from OAuth credentials. Approval and a new consent are required; saving alone does not connect reporting.</p>
             </div>
             <div class="form-group form-group--row">
