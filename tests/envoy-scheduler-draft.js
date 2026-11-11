@@ -358,6 +358,7 @@ async function main() {
   };
   let uiAction = null;
   const context = {
+    window: { SNFXExecutiveBoards: require('../public/js/executive-boards') },
     frostState: { data: { boards: [publicBoard] } },
     frostBoardActionItems: () => [item], frostBoardActionRuntime: () => 'openclaw',
     frostBoardActionStatus: () => uiAction,
@@ -484,6 +485,37 @@ async function main() {
     assert.equal(actual[0].scheduled_at, null);
     assert.deepEqual(actual[0].platforms, ['linkedin']);
     assert.equal(actual[0].metadata.frostActionId, running.id);
+    await assert.rejects(store.listPrivateDraftEvidence(''), /owner required/);
+    assert.deepEqual(await store.listPrivateDraftEvidence('different-owner'), []);
+    assert.deepEqual((await store.listPrivateDraftEvidence('fixture-owner')).map(row => row.id), [actual[0].id]);
+    assert.deepEqual(Object.keys((await store.listPrivateDraftEvidence('fixture-owner'))[0]).sort(), ['id', 'updated_at']);
+    await db.query("UPDATE social_posts SET status='scheduled', scheduled_at=NOW() WHERE id=$1", [actual[0].id]);
+    assert.deepEqual(await store.listPrivateDraftEvidence('fixture-owner'), []);
+    await db.query("UPDATE social_posts SET status='draft', scheduled_at=NULL WHERE id=$1", [actual[0].id]);
+    await db.query("UPDATE frost_boards SET visibility='public' WHERE slug=$1", [board.slug]);
+    assert.deepEqual(await store.listPrivateDraftEvidence('fixture-owner'), []);
+    await db.query("UPDATE frost_boards SET visibility='private' WHERE slug=$1", [board.slug]);
+    await db.query("UPDATE frost_board_actions SET runtime='scout' WHERE id=$1", [running.id]);
+    assert.deepEqual(await store.listPrivateDraftEvidence('fixture-owner'), []);
+    await db.query("UPDATE frost_board_actions SET runtime='openclaw' WHERE id=$1", [running.id]);
+    assert.equal((await store.listPrivateDraftEvidence('fixture-owner')).length, 1);
+    await db.exec('BEGIN');
+    try {
+      await db.query(`WITH cloned AS (
+        INSERT INTO frost_board_actions
+          (board_slug,board_checksum,item_id,item_label,runtime,agent_key,action_type,
+           capability,action_payload,authorization_mode,requested_by,idempotency_key,status,expires_at)
+        SELECT board_slug,board_checksum,item_id,item_label,runtime,agent_key,action_type,
+          capability,action_payload,authorization_mode,requested_by,idempotency_key || ':bound:' || n,status,expires_at
+        FROM frost_board_actions CROSS JOIN generate_series(1,101) n WHERE id=$1 RETURNING id
+      )
+      INSERT INTO social_posts(user_id,content,platforms,status,idempotency_key,metadata)
+      SELECT p.user_id,p.content,p.platforms,p.status,'frost-action:' || c.id::text,
+        jsonb_build_object('frostActionId',c.id)
+      FROM cloned c CROSS JOIN social_posts p WHERE p.id=$2`, [running.id, actual[0].id]);
+      assert.equal((await store.listPrivateDraftEvidence('fixture-owner')).length, 100,
+        'Actual SQL caps a 102-record private draft population at 100');
+    } finally { await db.exec('ROLLBACK'); }
     assert.equal((await store.cancel(running.id, 'fixture-owner')).status, 'completed');
     await queued('cancel-first');
     const cancelling = await store.claim('openclaw', action.claimed_by, 300);

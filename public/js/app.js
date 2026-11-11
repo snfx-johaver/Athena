@@ -1042,12 +1042,12 @@
   // This is what keeps an agent tab an overview instead of one enormous scroll.
   function frostIndexCard(board) {
     const title = board.title || board.slug;
-    const syn = frostSynopsis(board, true);
+    const syn = window.SNFXExecutiveBoards.preview(board) || frostSynopsis(board, true);
     const synText = board.synopsis
       ? ((board.synopsis.headline || '') + ' ' +
          (Array.isArray(board.synopsis.items) ? board.synopsis.items.join(' ') : ''))
       : '';
-    return '<button class="fcc-card' + (board.pinned ? ' is-pinned' : '') + '"' +
+    return '<button type="button" class="fcc-card' + (board.pinned ? ' is-pinned' : '') + '"' +
       ' data-fcc-board="' + escapeHtml(board.slug) + '"' +
       ' data-fcc-search="' + escapeHtml((title + ' ' + (board.summary || '') + ' ' + (board.category || '') + ' ' + synText).toLowerCase()) + '">' +
       '<span class="fcc-card-head">' +
@@ -1453,7 +1453,8 @@
   }
 
   function frostActionStatusHtml(action) {
-    if (!action) return '<span class="fcc-action-status is-open">Open</span>';
+    if (!action) return '<div class="fcc-action-result" role="status" aria-live="polite">' +
+      '<span class="fcc-action-status is-open">Open</span></div>';
     const disposition = frostBoardActionDisposition(action);
     const tone = action.status === 'completed' ? 'green'
       : action.status === 'failed' ? 'red'
@@ -1505,7 +1506,8 @@
     return '';
   }
 
-  function frostBoardActionControls(board, teamBoards) {
+  function frostBoardActionControls(board, teamBoards, options) {
+    options = options || {};
     const hub = Array.isArray(teamBoards);
     const sources = hub ? teamBoards : [board];
     const classified = sources.flatMap(source => frostBoardActionItems(source).map(item => {
@@ -1516,8 +1518,7 @@
       '<p>No source-bound actions have been published for this board. This is not evidence that no work is outstanding.</p>' +
       '<p>Review the report in Markdown; the owning publisher must supply supported, approval-gated actions before controls can appear.</p></div>';
     const runtime = frostBoardActionRuntime(board);
-    const open = classified.filter(entry => entry.disposition.state === 'open' ||
-      (hub || entry.item.capability === 'linkedin.scheduler.draft') && entry.disposition.state === 'pending');
+    const open = classified.filter(entry => ['open', 'pending'].includes(entry.disposition.state));
     const history = classified.filter(entry => !open.includes(entry));
     const renderItems = (entries, resolved) => entries.map(entry => {
         const source = entry.board;
@@ -1531,7 +1532,8 @@
           : isDraft && source.draft_transport_ready !== true
             ? source.draft_transport_unavailable_reason || 'ENVOY draft transport is unavailable.'
             : '';
-        const pending = (hub || isDraft) && current && ['queued', 'running'].includes(current.status);
+        const submission = frostState.actionSubmissions && frostState.actionSubmissions[draftKey];
+        const pending = submission || current && ['queued', 'running'].includes(current.status);
         const feedbackUnavailable = hub && (!frostState.data || frostState.data.hubActionsConfigured !== true);
         const disabled = pending || feedbackUnavailable || isDraft && unavailable ? ' disabled' : '';
         const scope = frostBoardActionScope(item);
@@ -1547,6 +1549,7 @@
             (meta.length ? '<p class="fcc-action-meta">' + escapeHtml(meta.join(' \u00b7 ')) + '</p>' : '') +
             (item.detail ? '<p>' + escapeHtml(item.detail) + '</p>' : '') +
             (hub ? '<p class="fcc-action-meta">Board: ' + escapeHtml(source.title || source.slug) + '</p>' : '') +
+            (options.compact ? '<details class="eb-more"><summary>Scope &amp; instructions</summary>' : '') +
             '<div class="fcc-action-preview"><span>Proposed</span>' + escapeHtml(preview) + '</div>' +
             (scope.target
               ? '<div class="fcc-action-preview"><span>Target</span>' + escapeHtml(scope.target) + '</div>'
@@ -1581,14 +1584,16 @@
             '</label>' : '') +
             (unavailable && !resolved ? '<p class="fcc-action-unavailable" role="note">' +
               escapeHtml(unavailable) + '</p>' : '') +
+            (options.compact ? '</details>' : '') +
             (frostState.actionErrors && frostState.actionErrors[draftKey]
               ? '<p class="fcc-action-error" role="alert">' +
-                escapeHtml(frostState.actionErrors[draftKey]) + ' Retry the same action.</p>' : '') +
-            frostActionStatusHtml(current) +
+                escapeHtml(frostState.actionErrors[draftKey]) + ' Check the request status before retrying.</p>' : '') +
+            (submission ? '<div class="fcc-action-result is-submitting" role="status" aria-live="polite">' +
+              '<p>Submitting request\u2026</p></div>' : frostActionStatusHtml(current)) +
           '</div>' +
           '<div class="fcc-action-buttons" role="group" aria-label="Actions for ' +
             escapeHtml(item.label) + '">' +
-            (isDraft && pending
+            (isDraft && pending && !submission
               ? '<button type="button" data-fcc-action="cancel">Cancel draft request</button>'
               : isDraft && current && current.status === 'completed' ? ''
               : resolved && entry.disposition.state !== 'pending'
@@ -1596,17 +1601,18 @@
               : resolved ? ''
                 : isMessage
                   ? '<button type="button" data-fcc-message-edit="' + escapeHtml(item.id) + '">Edit</button>' +
-                    '<button type="button" class="is-primary" data-fcc-action="do_now">Approve &amp; Send</button>' +
-                    '<button type="button" data-fcc-action="dismiss">Cancel</button>'
-                  : '<button type="button" data-fcc-action="done"' + disabled + '>Complete</button>' +
-                '<button type="button" data-fcc-action="dismiss"' + disabled + '>Dismiss</button>' +
-                '<button type="button" data-fcc-action="snooze"' + disabled + '>Snooze 7 days</button>' +
-                '<button type="button" data-fcc-action="send"' +
+                    '<button type="button" class="is-primary" data-fcc-action="do_now"' + disabled + '>Approve &amp; Send</button>' +
+                    '<button type="button" data-fcc-action="dismiss"' + disabled + '>Cancel</button>'
+                  : '<button type="button" class="eb-icon-only" aria-label="Mark complete (owner feedback)" title="Mark complete (owner feedback)" data-fcc-action="done"' + disabled + '>' + window.SNFXExecutiveBoards.icon('check') + '</button>' +
+                '<button type="button" class="eb-icon-only" aria-label="Dismiss item" title="Dismiss item" data-fcc-action="dismiss"' + disabled + '>' + window.SNFXExecutiveBoards.icon('close') + '</button>' +
+                '<button type="button" class="eb-icon-only" aria-label="Snooze 7 days" title="Snooze 7 days" data-fcc-action="snooze"' + disabled + '>' + window.SNFXExecutiveBoards.icon('clock') + '</button>' +
+                (item.immediate && !hub ? '' : '<button type="button" data-fcc-action="send"' +
                   (pending || unavailable ? ' disabled' : '') + '>' +
-              escapeHtml(hub ? 'Ask Scout to prepare' : item.action_label || ('Send to ' +
-                (runtime === 'openclaw' ? 'OpenClaw' : 'Scout'))) + '</button>' +
+              window.SNFXExecutiveBoards.icon('send') + escapeHtml(hub ? 'Ask Scout to prepare' : item.action_label || ('Send to ' +
+                (runtime === 'openclaw' ? 'OpenClaw' : 'Scout'))) + '</button>') +
                 (!hub && item.immediate
-                  ? '<button type="button" class="is-primary" data-fcc-action="do_now">Execute now</button>'
+                  ? '<button type="button" class="is-primary" data-fcc-action="do_now"' + disabled + '>' +
+                    window.SNFXExecutiveBoards.icon('play') + escapeHtml(item.action_label || 'Execute now') + '</button>'
                   : '')) +
           '</div>' +
         '</article>';
@@ -1618,9 +1624,11 @@
         (hub ? '. Preparation is not completion of the underlying obligation; closed items leave this list only after Scout confirms durable feedback.' : '.') +
         '</p></div>' +
         '<span aria-label="' + open.length + ' open actions">' + open.length + '</span></div>' +
-      (open.length ? '<div class="fcc-action-list">' + renderItems(open, false) + '</div>'
+      (options.compact && open.length > 3
+        ? '<p class="eb-note">Showing 3 of ' + open.length + ' open or pending actions.</p>' : '') +
+      (open.length ? '<div class="fcc-action-list">' + renderItems(options.compact ? open.slice(0, 3) : open, false) + '</div>'
         : '<p class="fcc-exec-empty">No open actions.</p>') +
-      (history.length
+      (!options.compact && history.length
         ? '<details class="fcc-action-history"><summary>Resolved & pending (' + history.length +
           ')</summary><div class="fcc-action-list">' + renderItems(history, true) + '</div></details>'
         : '') +
@@ -1740,6 +1748,7 @@
     actionItems.forEach(item => {
       if (profile) return;
       if (bound.has(item.id)) return;
+      if (item.target && item.target.type === 'agent-operation') return;
       if (structured && board.metadata.producer === 'openclaw') return;
       const disposition = frostBoardActionDisposition(frostBoardActionStatus(board.slug, item.id));
       if (disposition.state !== 'open') return;
@@ -1806,101 +1815,12 @@
         frostBoardActionControls(board) + '</section>';
     }
     const executive = frostExecutiveData(board, report);
-    const today = new Date();
-    const stale = executive.stale_after && new Date(executive.stale_after).getTime() < Date.now();
-    const active = executive.items.filter(item => !['done', 'dismissed'].includes(item.status));
-    const results = executive.items.filter(item => item.status === 'done').slice(0, 3);
-    const construction = executive.source_sections.length > 0
-      && !executive.source_sections.some(section => ['available', 'stale'].includes(section.state));
-    const counts = {
-      actions: active.filter(item => item.type === 'task').length,
-      overdue: active.filter(item => item.status === 'overdue' ||
-        item.due_date && new Date(item.due_date + 'T23:59:59').getTime() < today.getTime()).length,
-      blockers: active.filter(item => ['blocker', 'issue', 'risk'].includes(item.type) ||
-        item.status === 'blocked').length,
-      decisions: active.filter(item => ['decision', 'approval'].includes(item.type)).length,
-    };
-    const countCards = [
-      ['Open Actions', counts.actions],
-      ['Overdue', counts.overdue],
-      ['Issues & Risks', counts.blockers],
-      ['Decisions', counts.decisions],
-      ['Stale Data', stale ? 1 : 0],
-    ].filter(entry => entry[1] > 0);
-    const countHtml = countCards.length ? '<div class="fcc-exec-counts">' +
-      countCards.map(entry => '<div class="fcc-exec-count"><strong>' +
-        new Intl.NumberFormat().format(entry[1]) + '</strong><span>' + escapeHtml(entry[0]) +
-        '</span></div>').join('') + '</div>' : '';
-    const itemHtml = active.length ? '<section class="fcc-exec-section"><div class="fcc-exec-section-head">' +
-      '<h4>Needs Attention</h4><span>' + active.length + '</span></div><div class="fcc-exec-items">' +
-      active.sort((a, b) => ['critical', 'high', 'medium', 'low'].indexOf(a.priority) -
-        ['critical', 'high', 'medium', 'low'].indexOf(b.priority)).map(item => {
-          const url = frostSafeBoardUrl(item.url);
-          const due = frostFormatExecutiveDate(item.due_date);
-          return '<article class="fcc-exec-item is-' + escapeHtml(item.priority || 'medium') + '">' +
-            '<div class="fcc-exec-item-main"><span class="fcc-exec-kind">' +
-              escapeHtml(item.type) + '</span><h5>' + escapeHtml(item.title) + '</h5>' +
-              (item.detail ? '<p>' + escapeHtml(item.detail) + '</p>' : '') + '</div>' +
-            '<dl class="fcc-exec-meta">' +
-              (item.owner ? '<div><dt>Owner</dt><dd>' + escapeHtml(item.owner) + '</dd></div>' : '') +
-              (due ? '<div><dt>Due</dt><dd>' + escapeHtml(due) + '</dd></div>' : '') +
-              '<div><dt>Priority</dt><dd>' + escapeHtml(item.priority || 'medium') + '</dd></div>' +
-            '</dl>' +
-            (url ? '<a href="' + escapeHtml(url) +
-              '" target="_blank" rel="noopener noreferrer">Open source</a>'
-              : item.action_id ? '<a href="' + escapeHtml(frostBoardViewUrl(board, 'actions')) +
-                '">Open action</a>' : '') +
-          '</article>';
-        }).join('') + '</div></section>' : '';
-    const kpiHtml = executive.kpis.length ? '<section class="fcc-exec-section"><div class="fcc-exec-section-head">' +
-      '<h4>Measured KPIs</h4></div><div class="fcc-exec-metrics">' + executive.kpis.map(kpi => {
-        const url = frostSafeBoardUrl(kpi.url);
-        const body = '<span>' + escapeHtml(kpi.label) + '</span><strong>' +
-          escapeHtml(kpi.value + (kpi.unit ? ' ' + kpi.unit : '')) + '</strong>' +
-          (kpi.measured_at ? '<small>As of ' + escapeHtml(frostFormatExecutiveDate(kpi.measured_at)) + '</small>' : '');
-        return url ? '<a class="fcc-exec-metric is-' + escapeHtml(kpi.status) + '" href="' +
-          escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' + body + '</a>'
-          : '<div class="fcc-exec-metric is-' + escapeHtml(kpi.status) + '">' + body + '</div>';
-      }).join('') + '</div></section>' : '';
-    const links = executive.source_links.map(link => {
-      const url = frostSafeBoardUrl(link.url);
-      return url ? '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' +
-        escapeHtml(link.label) + '</a>' : '';
-    }).filter(Boolean);
-    const sourceHtml = executive.source_sections.length
-      ? '<section class="fcc-exec-section"><h4>Source coverage</h4><div class="fcc-exec-items">' +
-        executive.source_sections.map(section => {
-          const state = stale && section.state === 'available' ? 'stale' : section.state;
-          const label = { available: 'Available', stale: 'Stale evidence', error: 'Under construction \u00b7 Source error',
-            disabled: 'Under construction \u00b7 Disabled', unavailable: 'Under construction \u00b7 Source unavailable' }[state] || 'Unknown';
-          return '<article class="fcc-exec-item"><h5>' + escapeHtml(section.label) + '</h5>' +
-            '<p><strong>' + escapeHtml(label) + '</strong></p><p>' + escapeHtml(section.detail) + '</p>' +
-            '<p>Source: ' + escapeHtml(section.source) + '</p>' +
-            (section.observed_at ? '<p>Observed: ' + escapeHtml(frostFormatExecutiveDate(section.observed_at)) + '</p>' : '') +
-            '</article>';
-        }).join('') + '</div></section>' : '';
-    return '<div class="fcc-exec-view">' +
-      '<header class="fcc-exec-header">' +
-        '<div><p class="fcc-exec-eyebrow">Decision Surface</p><h4>' +
-          (construction && !/^Under construction\b/i.test(executive.headline) ? 'Under construction \u2014 ' : '') +
-          escapeHtml(executive.headline || (active.length ? 'Attention required' : 'Latest findings')) +
-          '</h4></div>' +
-        '<div class="fcc-exec-freshness' + (stale ? ' is-stale' : '') + '">' +
-          (stale ? 'Stale \u00b7 ' : 'As of ') + escapeHtml(frostFormatExecutiveDate(executive.as_of) || 'Unknown') +
-        '</div>' +
-      '</header>' +
-      countHtml + itemHtml + kpiHtml + sourceHtml +
-      (results.length ? '<section class="fcc-exec-section"><h4>Latest results</h4>' +
-        results.map(item => '<article class="fcc-exec-item"><h5>' + escapeHtml(item.title) + '</h5>' +
-          (item.detail ? '<p>' + escapeHtml(item.detail) + '</p>' : '') + '</article>').join('') +
-        '</section>' : '') +
-      (links.length ? '<nav class="fcc-exec-links" aria-label="Board sources">' + links.join('') + '</nav>' : '') +
-      (!active.length && !executive.kpis.length && !results.length && !executive.source_sections.length
-        ? '<div class="fcc-exec-empty"><strong>Under construction: executive summary</strong>' +
-          '<p>No source-backed executive findings or measured KPIs have been supplied. This is not an all-clear.</p>' +
-          '<p>Existing report content is retained in Markdown. The owning publisher must provide structured findings or verified measurements.</p>' +
-          '<a href="' + escapeHtml(frostBoardViewUrl(board, 'markdown')) + '">Read available report</a></div>' : '') +
-    '</div>';
+    return window.SNFXExecutiveBoards.render({
+      board, executive,
+      urls: { actions: frostBoardViewUrl(board, 'actions'), markdown: frostBoardViewUrl(board, 'markdown') },
+      actionsHtml: frostBoardActionItems(board).length
+        ? frostBoardActionControls(board, undefined, { compact: true }) : '',
+    });
   }
 
   // Full board, used by the detail view. The durable source remains intact,
@@ -1976,7 +1896,7 @@
             escapeHtml(frostTimeAgo(board.last_received_at)) + '</span>' : '') +
         '</div>' +
       '</header>' +
-      (!board.synopsis && board.summary
+      (view !== 'executive' && !board.synopsis && board.summary
         ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
       frostBoardViewTabs(view, board) +
       '<div class="fcc-board-view-panel" id="fcc-board-view-panel" role="tabpanel" tabindex="0" aria-labelledby="fcc-view-' +
@@ -2409,6 +2329,10 @@
       if (pulse && selectedBoard && window.SNFXCuratorPulse) {
         window.SNFXCuratorPulse.mount(pulse, { board: selectedBoard, scope: frostState, csrfToken: frostCsrfToken });
       }
+      const evidence = panel.querySelector('[data-eb-live]');
+      if (evidence && selectedBoard) {
+        window.SNFXExecutiveBoards.mount(evidence, { board: selectedBoard, scope: frostState });
+      }
       frostWireFilter(panel);
       frostRestorePanelState(panel, panelState);
     }
@@ -2604,6 +2528,18 @@
     const requestState = frostState;
     const draftKey = board.slug + ':' + item.id;
     if (!frostState.actionErrors) frostState.actionErrors = {};
+    if (!frostState.actionSubmissions) frostState.actionSubmissions = {};
+    frostState.actionSubmissions[draftKey] = { actionType };
+    delete frostState.actionErrors[draftKey];
+    itemNode.querySelectorAll('[data-fcc-action]').forEach(control => {
+      control.disabled = true;
+      control.setAttribute('aria-busy', 'true');
+    });
+    const progress = itemNode.querySelector('.fcc-action-result');
+    if (progress) {
+      progress.classList.add('is-submitting');
+      progress.innerHTML = '<p>Submitting request\u2026</p>';
+    }
     try {
       const csrf = await frostCsrfToken();
       if (!csrf) throw new Error('Your session could not authorize this action.');
@@ -2617,9 +2553,14 @@
         });
         const result = await response.json();
         if (!response.ok || !result.action) throw new Error(result.error || 'Cancellation was not applied.');
+        if (result.action.id !== current.id || result.action.board_slug !== board.slug
+            || result.action.item_id !== item.id) {
+          throw new Error('The cancellation receipt did not match this request. Its outcome is unconfirmed.');
+        }
         if (requestState !== frostState) return;
         frostState.actions = [result.action, ...(frostState.actions || []).filter(action => action.id !== current.id)];
         delete frostState.actionErrors[draftKey];
+        delete frostState.actionSubmissions[draftKey];
         frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView, { preservePanelState: true });
         return;
       }
@@ -2661,9 +2602,14 @@
       if (!response.ok || !body.action) {
         throw new Error(body.error || 'The action could not be queued.');
       }
+      if (!body.action.id || body.action.board_slug !== board.slug || body.action.item_id !== item.id
+          || body.action.action_type !== actionType) {
+        throw new Error('The server receipt did not match this request. Its outcome is unconfirmed.');
+      }
       if (requestState !== frostState) return;
       if (item.capability !== 'linkedin.scheduler.draft') delete frostState.actionRequests[requestKey];
       delete frostState.actionErrors[draftKey];
+      delete frostState.actionSubmissions[draftKey];
       frostState.actions = [
         body.action,
         ...(frostState.actions || []).filter(action =>
@@ -2678,6 +2624,7 @@
       itemNode.classList.remove('is-submitting');
       button.disabled = false;
       frostState.actionErrors[draftKey] = error.message || 'The action could not be queued.';
+      delete frostState.actionSubmissions[draftKey];
       frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView,
         { preservePanelState: true });
     }

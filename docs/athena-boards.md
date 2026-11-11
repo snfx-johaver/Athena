@@ -81,6 +81,46 @@ Actions remain proposed/recorded items until the existing authorization,
 claim/ack and receipt lifecycle supplies evidence. Publishing never queues,
 approves or executes an action.
 
+### Current operational evidence
+
+Authenticated `GET /api/boards/:slug/evidence` is a private, no-store, read-only
+projection for existing canonical private OpenClaw Council boards (excluding
+CURATOR, which retains its dedicated media API). It returns
+`{schema_version: 1, checkedAt, boardSlug, scope, sections, kpis}`.
+`sections` and `kpis` follow executive v1 source-section and KPI shapes. This is
+application operational evidence, not publisher content, attribution or proof of
+upstream freshness; the stored board and its history are not rewritten.
+
+GRID reuses the configured Architecture service's bounded cached inventory,
+health and telemetry observations, preserving their original observation times
+and stale/error states. HEARTH Household Pulse reuses only explicitly mapped
+Home Assistant widget observations. PULSE receives the configured room
+temperature, with units and source-update/read times, as environment context,
+not wearable health or a trend. ENVOY Draft Queue reads at most 100 current,
+unscheduled LinkedIn drafts linked to completed private OpenClaw ENVOY actions
+for the authenticated owner. Other social/work posts and native proposals are
+not included, and no draft bodies are returned. KEEPER reads
+schema readiness and, for knowledge/source coverage, at most 100 current stored
+observation revisions from its existing private owner scope. This honors the
+native Keeper activation flag. Stored source labels are not a live connector
+inventory; returned record counts are not database totals. Database performance,
+restore readiness and unread upstream sources remain explicit gaps. Other
+domains return a precise unavailable adapter statement, not substitute generic
+infrastructure health. In particular, the existing To Do snapshot does not
+attest its connected account's private/work trust boundary; GitHub access
+remains native-tool-owned, and no portfolio or configured market symbol is
+assumed. Read failures return 503, not fabricated empty data.
+
+Canonical GRID, HEARTH Communication, KEEPER Knowledge Source Browser, PULSE and
+ENVOY Social Engagement boards reuse only existing strict operational actions,
+with exact private visibility, role and OpenClaw runtime checks at catalogue and
+preparation boundaries, including previously stored action items. Owner feedback
+remains available without granting execution. CURATOR's existing action remains.
+Other boards do not gain unsupported executable controls. Wealth boards do not
+inherit the historical fixed MSFT example as an assumed holding. Producer-owned
+action lists remain authoritative; no report republishing or action replay is
+required to expose the site-owned catalogue.
+
 ## Admin and history
 
 Admin > Boards > Roles and Board presentation manages names, descriptions,

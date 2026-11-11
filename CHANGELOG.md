@@ -3,6 +3,20 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.26](https://github.com/snfx-johaver/Athena/compare/v5.52.25...v5.52.26) (2026-11-11)
+
+
+### Added
+
+* **boards:** redesign Council executive dashboards and action feedback bed6cac
+
+
+### Fixed
+
+* **boards:** require private canonical action identity 52f9400
+* **boards:** restore canonical actions and scoped source evidence dc2b768
+* **boards:** validate current evidence and retain integration coverage ca3a17a
+
 ## [5.52.25](https://github.com/snfx-johaver/Athena/compare/v5.52.24...v5.52.25) (2026-11-11)
 
 

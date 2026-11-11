@@ -121,6 +121,16 @@ async function unconfiguredContract(load = loadHomeAssistantSnapshot) {
 async function main() {
   clientLifecycleContract();
   await unconfiguredContract();
+  const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const homeReader = serverSource.match(/function homeAssistantWidgetSnapshot\([^]*?\n\}/);
+  assert(homeReader, 'actual mapped Home Assistant reader');
+  const scopedRead = new Function('readJSON', 'normalizeSettingsStore', 'resolveHomeAssistantTelemetryConfig',
+    'decrypt', 'resolveMcpServers', 'loadHomeAssistantSnapshot', 'listMcpToolsCached', 'callMcpTool', 'logger',
+    `${homeReader[0]}; return homeAssistantWidgetSnapshot;`)(
+    () => ({}), settings => ({ settings }), () => ({ mapping }),
+    () => {}, () => [], input => input, () => {}, () => {}, { warn() {} });
+  assert.deepEqual(scopedRead({ environmentOnly: true }).mapping, { temperatureEntity: mapping.temperatureEntity });
+  assert.deepEqual(scopedRead().mapping, mapping);
   const never = () => { throw new Error('Disabled direct credentials must not be read'); };
   const validated = validateHomeAssistantWidgetConfig(mapping);
   for (const [key, value] of Object.entries(mapping)) assert.deepEqual(validated[key], value);
@@ -147,6 +157,13 @@ async function main() {
   assert.match(snapshot.summary, /trash tomorrow is paper/);
   assert.doesNotMatch(snapshot.summary, /trash today is geen/);
   assert.equal(snapshot.security, 'armed home');
+  assert.deepEqual(snapshot.measurements, [{
+    id: 'configured-room-temperature', label: 'Configured room temperature',
+    value: 21.5, unit: '°C', observed_at: options.checkedAt, source_updated_at: '2026-10-24T15:59:00Z',
+  }]);
+  states.get('sensor.temperature').state = '0';
+  assert.equal(buildHomeSnapshot(states, options).measurements[0].value, 0);
+  states.get('sensor.temperature').state = '21.5';
   assert.equal(badge(snapshot, 'binary_sensor.door').values[1].time, '2026-10-24T15:59:00Z');
   assert.doesNotMatch(JSON.stringify(snapshot), /PRIVATE_ATTRIBUTE/);
   for (const state of ['unknown', 'unavailable', ' ', '', 'ON', 'broken', null, {}]) {
@@ -167,6 +184,7 @@ async function main() {
   assert.equal(badge(snapshot, 'sensor.birthday'), undefined);
   assert.equal(snapshot.alertSignals[0].state, 'off', 'Hidden alert badge must retain explicit inactive signal');
   assert.match(snapshot.summary, /temperature is unavailable/);
+  assert.deepEqual(snapshot.measurements, []);
   assert.match(snapshot.summary, /Shopping list is unavailable/);
   states.delete('binary_sensor.door');
   assert.equal(buildHomeSnapshot(states, options).alertSignals[0].state, null);

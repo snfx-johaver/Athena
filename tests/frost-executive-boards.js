@@ -19,6 +19,7 @@ const css = fs.readFileSync(path.join(root, 'public', 'css', 'style.css'), 'utf8
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const index = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
 const frostIndex = fs.readFileSync(path.join(root, 'public', 'frost', 'index.html'), 'utf8');
+const executiveBoards = require('../public/js/executive-boards');
 
 let checks = 0;
 function check(label, fn) {
@@ -93,6 +94,7 @@ function executiveRenderer() {
     'frostBoardActionDisposition',
     'frostIsProcessNarration',
     'frostExecutiveMetrics',
+    'frostBoardActionControls',
     `${bundle}\nreturn frostExecutiveView;`,
   );
 }
@@ -223,8 +225,8 @@ check('process narration is explicitly excluded from executive derivation', () =
   ]) assert.strictEqual(isProcessNarration(text), true, text);
   assert.strictEqual(isProcessNarration('Approve the renewal by Friday'), false);
   assert.match(app, /frostIsProcessNarration/);
-  assert.match(app, /Under construction: executive summary/);
-  assert.match(app, /This is not an all-clear/);
+  assert.match(executiveBoards.render({}), /Under construction: executive summary/);
+  assert.match(executiveBoards.render({}), /This is not an all-clear/);
   assert.doesNotMatch(app, /Open the current report for source detail/);
 });
 
@@ -265,6 +267,7 @@ check('done, dismiss, snooze, reopen, execute, failure, and approval states are 
 check('action-bound executive items without source URLs render a deep action link', () => {
   const render = executiveRenderer()(
     {
+      SNFXExecutiveBoards: executiveBoards,
       location: {
         origin: 'https://snfx.example',
         href: 'https://snfx.example/frost?frostTab=nexus',
@@ -277,6 +280,7 @@ check('action-bound executive items without source URLs render a deep action lin
     () => ({ state: 'open' }),
     () => false,
     () => [],
+    () => '<p>Operational actions</p>',
   );
   const html = render({
     slug: 'nexus-commitments',
@@ -289,7 +293,7 @@ check('action-bound executive items without source URLs render a deep action lin
       }),
     },
   }, { current: '' });
-  assert.match(html, />Open action<\/a>/);
+  assert.match(html, /Open action<\/span>/);
   assert.match(html, /frostBoard=nexus-commitments/);
   assert.match(html, /frostView=actions/);
   const resultHtml = render({
@@ -306,7 +310,7 @@ check('action-bound executive items without source URLs render a deep action lin
   }, { current: '' });
   assert.match(resultHtml, /Latest results/);
   assert.match(resultHtml, /7\/7 upstreams ready/);
-  assert.doesNotMatch(resultHtml, /Needs Attention|Inspect now/,
+  assert.doesNotMatch(resultHtml, /Inspect now/,
     'Available inspection commands must not masquerade as open obligations');
   const empty = render({ slug: 'empty', metadata: { executive: executive({
     headline: '', items: [], kpis: [], source_links: [],
@@ -329,7 +333,7 @@ check('action-bound executive items without source URLs render a deep action lin
   assert.match(partialHtml, /Disabled/);
   assert.doesNotMatch(partialHtml, /Under construction \u2014 Checked library/);
   sourceBoard.metadata.executive.source_sections[0].state = 'unavailable';
-  assert.match(render(sourceBoard, { current: '' }), /Under construction \u2014 Checked library/);
+  assert.match(render(sourceBoard, { current: '' }), /Source unavailable/);
   sourceBoard.metadata.executive.source_sections[0].state = 'stale';
   assert.match(render(sourceBoard, { current: '' }), /Stale evidence/);
   const profile = render({
@@ -340,7 +344,7 @@ check('action-bound executive items without source URLs render a deep action lin
     synopsis: { status: 'blue', items: ['Health, sleep and recovery'] },
   }, { current: '<p>12 declared tools; role goal, not a measurement.</p>' });
   assert.match(profile, /Under construction: executive summary/);
-  assert.doesNotMatch(profile, /Needs Attention|Inspect available wellbeing data|Health, sleep and recovery/);
+  assert.doesNotMatch(profile, /Inspect available wellbeing data|Health, sleep and recovery/);
 });
 
 check('legacy boards always render exact tabs and honor empty Actions and History deep links', () => {
