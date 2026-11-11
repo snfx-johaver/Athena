@@ -121,6 +121,17 @@ async function readJson(response) {
     catch { fail('invalid-provider-json'); }
   } finally { await reader.cancel(); }
 }
+function signInFailure(data) {
+  const codes = Array.isArray(data?.error_codes) ? data.error_codes : [];
+  if (codes.includes(50059) || codes.includes(50194)) return 'microsoft-todo-tenant-required';
+  if (codes.includes(90002)) return 'microsoft-todo-tenant-not-found';
+  if (codes.includes(700016)) return 'microsoft-todo-application-not-found';
+  if (codes.includes(7000218)) return 'microsoft-todo-public-client-required';
+  if (data?.error === 'invalid_scope') return 'microsoft-todo-permissions-required';
+  if (data?.error === 'authorization_declined' || data?.error === 'access_denied') return 'microsoft-sign-in-denied';
+  if (data?.error === 'expired_token') return 'microsoft-sign-in-expired';
+  return 'microsoft-sign-in-failed';
+}
 function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.now,
   rootDir = path.join(process.env.OPENCLAW_STATE_DIR || path.join(os.homedir(), '.openclaw'), 'credentials', 'snfx-todo') }) {
   const filePath = path.join(rootDir, 'microsoft.json');
@@ -202,7 +213,8 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
         const { response, data } = await oauth(state, 'devicecode', {
           client_id: state.values.clientId, scope: SCOPE,
         }, signal, assertCurrent);
-        if (!response.ok || !text(data.device_code, 10000) || !/^[A-Z0-9-]{4,30}$/.test(data.user_code || '')
+        if (!response.ok) fail(signInFailure(data));
+        if (!text(data.device_code, 10000) || !/^[A-Z0-9-]{4,30}$/.test(data.user_code || '')
             || !Number.isInteger(data.expires_in) || data.expires_in < 1 || data.expires_in > 1800
             || !Number.isInteger(data.interval ?? 5) || (data.interval ?? 5) < 1 || (data.interval ?? 5) > 60) fail('microsoft-sign-in-failed');
         const uri = new URL(data.verification_uri);
@@ -226,7 +238,7 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
         return { ...status(state), pending: true, interval: pending.interval };
       }
       pending = null;
-      if (!response.ok) fail('microsoft-sign-in-failed');
+      if (!response.ok) fail(signInFailure(data));
       await tokens(state, data, assertCurrent);
       return status(state);
     }, assertCurrent);

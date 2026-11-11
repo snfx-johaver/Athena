@@ -128,6 +128,15 @@ conditional-access and device-code policies still apply. Application-only
 client credentials are not used. No client secret, Microsoft password, redirect
 URL or existing website-login token is required or reused.
 
+Copy **Application (client) ID** and **Directory (tenant) ID** from the app
+registration's **Overview**, not the Certificates & secrets page. Single-tenant
+registrations require their directory UUID rather than `common`; personal
+accounts require a registration that supports personal Microsoft accounts.
+Admin reports rejected tenant, application and public-client registration
+settings with corrective guidance. **Default list ID** is only an optional
+Microsoft To Do list identifier; leave it blank until connected, and never
+enter a client secret or Secret ID there.
+
 Choose **Connect Microsoft account**, follow Microsoft's link and enter its
 short-lived code. Admin polls only while the form remains attached, honoring
 Microsoft's poll interval/slow-down response. The private device code never

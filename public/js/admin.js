@@ -3300,8 +3300,11 @@
         list.innerHTML = '<p class="block-desc">No widgets are registered.</p>';
       }
       const settings = data.settings || {};
-      const { mountMicrosoftTodoAdmin } = await import('/js/frost/microsoftTodoAdmin.js?v=1');
-      mountMicrosoftTodoAdmin(list, headers);
+      const { mountMicrosoftTodoAdmin } = await import('/js/frost/microsoftTodoAdmin.js?v=2');
+      mountMicrosoftTodoAdmin(list, async refresh => {
+        if (refresh || !csrfToken) await fetchCsrf();
+        return headers();
+      });
       const setValue = (id, value) => {
         const input = document.getElementById(id);
         if (input) input.value = value == null ? '' : value;

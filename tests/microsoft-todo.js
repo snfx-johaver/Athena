@@ -73,6 +73,40 @@ test('real Admin controller saves current revisions, shows device consent, polls
   assert.equal(status.textContent, 'Planted native setup failure');
   assert.equal(buttons.update.disabled, false);
 });
+test('Admin setup awaits headers and retries only a rejected CSRF request, not other failures', async () => {
+  const dom = fixtureDom(), doc = dom.document;
+  const form = doc.createElement('section');
+  form.setAttribute('data-todo-admin', '');
+  doc.body.append(form);
+  for (const [tag, attribute, value] of [['p', 'role', 'status'], ['input', 'name', 'clientId'],
+    ['input', 'name', 'tenant'], ['input', 'name', 'defaultListId'], ['div', 'data-todo-signin', ''],
+    ['code', 'data-todo-code', '']]) {
+    const node = doc.createElement(tag); node.setAttribute(attribute, value); form.append(node);
+  }
+  const button = doc.createElement('button');
+  button.setAttribute('data-todo-action', 'get'); button.dataset.todoAction = 'get';
+  button.click = () => form.fire('click', { target: button }); form.append(button);
+  const refreshes = [], requests = [];
+  dom.globals.fetch = async (_url, init) => {
+    requests.push(init);
+    if (requests.length === 1) return json({ error: 'Invalid CSRF token' }, 403);
+    if (requests.length === 2) {
+      assert.equal(init.headers['X-CSRF-Token'], 'fresh-token');
+      return json({ revision: 'current', configured: true, connected: false, values: config });
+    }
+    return json({ error: 'Operator permission denied' }, 403);
+  };
+  dom.load('microsoftTodoAdmin.js', ['mountMicrosoftTodoAdmin']).mountMicrosoftTodoAdmin(doc.body, async refresh => {
+    refreshes.push(refresh);
+    return { 'X-CSRF-Token': refresh ? 'fresh-token' : 'old-token' };
+  });
+  await settle();
+  assert.deepEqual(refreshes, [false, true]);
+  assert.equal(form.querySelector('[name="clientId"]').value, config.clientId);
+  button.click(); await settle();
+  assert.equal(requests.length, 3, 'A non-CSRF failure must not be retried');
+  assert.equal(form.querySelector('[role="status"]').textContent, 'Operator permission denied');
+});
 function rawTask(id = 'task-one') {
   return { id, title: '<script>not executable</script>', status: 'notStarted', importance: 'normal',
     body: { contentType: 'text', content: 'Notes' }, dueDateTime: null,
@@ -84,7 +118,8 @@ function fixture(options = {}) {
   let clock = Date.now();
   const calls = [];
   const tasks = new Map([['task-one', rawTask()], ['task-two', rawTask('task-two')]]);
-  const controls = { ignoreWrite: false, failReadback: false, failWrite: false, badPage: '', nextOAuth: null, saves: 0 };
+  const controls = { ignoreWrite: false, failReadback: false, failWrite: false, badPage: '',
+    nextDeviceOAuth: null, nextOAuth: null, saves: 0 };
   const client = createTodoClient({
     rootDir: path.join(__dirname, 'synthetic-private-store-never-created'),
     now: () => clock,
@@ -100,7 +135,7 @@ function fixture(options = {}) {
       if (url.includes('login.microsoftonline.com')) {
         const body = new URLSearchParams(init.body);
         assert.equal(body.get('client_id'), config.clientId);
-        if (url.endsWith('devicecode')) return json({ device_code: 'fixture-device-code', user_code: 'ABCD-EFGH',
+        if (url.endsWith('devicecode')) return controls.nextDeviceOAuth || json({ device_code: 'fixture-device-code', user_code: 'ABCD-EFGH',
           verification_uri: 'https://www.microsoft.com/link', expires_in: 900, interval: 5 });
         return controls.nextOAuth || json({ token_type: 'Bearer', access_token: 'fixture-new-access',
           refresh_token: 'fixture-new-refresh', expires_in: 3600, scope: 'Tasks.ReadWrite' });
@@ -190,6 +225,22 @@ test('Admin setup is durable, revision checked, device-code based and never retu
   await assert.rejects(f.execute({ operation: 'snapshot' }), /not-connected/);
   const broken = fixture({ empty: true, ignoreSave: true });
   await assert.rejects(broken.settings('update', { expectedRevision: 'unconfigured', values: config }), /readback-failed/);
+});
+test('Microsoft registration failures identify tenant, app and public-client corrections without returning provider text', async () => {
+  for (const [errorCode, expected] of [[50059, 'microsoft-todo-tenant-required'],
+    [90002, 'microsoft-todo-tenant-not-found'], [700016, 'microsoft-todo-application-not-found'],
+    [7000218, 'microsoft-todo-public-client-required']]) {
+    const f = fixture();
+    f.controls.nextDeviceOAuth = json({ error: 'invalid_request', error_codes: [errorCode],
+      error_description: 'private-provider-details-tripwire' }, 400);
+    await assert.rejects(f.settings('connect', { expectedRevision: 'fixture-revision' }), error => {
+      assert.equal(error.code, expected);
+      assert.doesNotMatch(error.message, /private-provider-details/);
+      return true;
+    });
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.controls.saves, 0, 'Registration failure must not discard an existing connection');
+  }
 });
 test('snapshots preserve duplicate titles, provider order, subtasks, dates and inert text', async () => {
   const f = fixture();
@@ -304,6 +355,28 @@ test('HTTP bridge requires authentication, rejects injected configuration and pr
     assert.equal((await response.json()).tasks.length, 2);
     assert.equal(calls, 1); assert.equal(stopped, 1);
     assert.match(read('server.js'), /admin \? '\/api\/admin\/frost\/todo' : '\/api\/frost\/todo', requireAuth, verifyCsrfUnsafe/);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+test('Admin bridge exposes actionable registration guidance instead of a generic provider error', async () => {
+  const f = fixture();
+  f.controls.nextDeviceOAuth = json({ error: 'invalid_request', error_codes: [50059],
+    error_description: 'private-provider-details-tripwire' }, 400);
+  const app = express(); app.use(express.json());
+  app.use('/setup', createMicrosoftTodoRouter({
+    admin: true, connect: async () => ({ methods: ['snfx.todo.connect'], stop() {},
+      request: (_name, input) => f.settings('connect', input) }), onError() {},
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  try {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/setup/connect', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedRevision: 'fixture-revision' }),
+    });
+    assert.equal(response.status, 400);
+    const result = await response.json();
+    assert.match(result.message, /Directory \(tenant\) ID.*Overview/);
+    assert.doesNotMatch(JSON.stringify(result), /private-provider-details|fixture-access|fixture-refresh/);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 test('real task widget sorts, expands, edits, saves via OpenClaw and clears private account state', async () => {

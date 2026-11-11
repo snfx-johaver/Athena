@@ -12,13 +12,17 @@ export function mountMicrosoftTodoAdmin(root, headers) {
   let timer = null;
   let generation = 0;
   async function request(action, body) {
-    const response = await fetch('/api/admin/frost/todo/' + action, {
-      method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: headers(),
-      body: JSON.stringify(body), signal: AbortSignal.timeout(50000),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.message || 'Microsoft To Do setup failed.');
-    return result;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const response = await fetch('/api/admin/frost/todo/' + action, {
+        method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: await headers(attempt > 0),
+        body: JSON.stringify(body), signal: AbortSignal.timeout(50000),
+      });
+      const result = await response.json();
+      // This rejection occurs before the native operation; no uncertain write is retried.
+      if (attempt === 0 && response.status === 403 && result.error === 'Invalid CSRF token') continue;
+      if (!response.ok) throw new Error(result.message || result.error || 'Microsoft To Do setup failed.');
+      return result;
+    }
   }
   function show(result, populate = true) {
     revision = result.revision;

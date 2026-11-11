@@ -1452,15 +1452,17 @@
                 <div class="form-group">
                   <label for="widget-todo-client-id">Application (client) ID</label>
                   <input id="widget-todo-client-id" name="clientId" type="text" class="input" maxlength="36" autocomplete="off" />
+                  <small class="form-hint">Copy Application (client) ID from Entra &gt; App registrations &gt; your app &gt; Overview, not Object ID or Secret ID.</small>
                 </div>
                 <div class="form-group">
                   <label for="widget-todo-tenant">Tenant ID or account type</label>
                   <input id="widget-todo-tenant" name="tenant" type="text" class="input" maxlength="36" value="common" placeholder="common, consumers, organizations, or tenant UUID" />
+                  <small class="form-hint">Single-tenant apps need Directory (tenant) ID from the same Overview page. Personal Microsoft accounts require an app registration that supports personal accounts.</small>
                 </div>
                 <div class="form-group">
                   <label for="widget-todo-list">Default list ID (optional)</label>
                   <input id="widget-todo-list" name="defaultListId" type="text" class="input" maxlength="2048" autocomplete="off" />
-                  <small class="form-hint">Blank selects the first available list. The widget lets you switch lists; ask Frost to list your Microsoft To Do list IDs.</small>
+                  <small class="form-hint">Leave blank until connected; this is a To Do list ID, never a client secret or Secret ID. Blank selects the first available list. The widget lets you switch lists; ask Frost to list your Microsoft To Do list IDs.</small>
                 </div>
                 <div class="btn-group">
                   <button type="button" class="btn btn-secondary" data-todo-action="get">Load status</button>
@@ -2062,7 +2064,7 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=1"></script>
-  <script src="/js/admin.js?v=114"></script>
+  <script src="/js/admin.js?v=115"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

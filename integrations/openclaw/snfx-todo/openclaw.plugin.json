@@ -1,7 +1,7 @@
 {
   "id": "snfx-todo",
   "name": "Microsoft To Do",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "enabledByDefault": false,
   "activation": { "onStartup": true },
   "categories": ["productivity", "tools"],
