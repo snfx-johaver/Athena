@@ -532,13 +532,25 @@ module.exports = async function architectureDiscoveryContracts() {
     const limiter = () => {};
     let fail = false;
     let invalidations = 0;
+    let ollamaConnection;
     const logs = [];
     const section = await createArchitectureService(options()).getSection(true);
     const context = {
       app: Object.fromEntries(['get', 'post', 'put'].map(method => [method, (route, ...handlers) =>
         routes.set(method + ' ' + route, handlers)])),
       requireAuth: auth, verifyCsrf: csrf, architectureRefreshLimiter: limiter,
-      createOllamaExplorer: require('../../lib/ollamaExplorer').createOllamaExplorer,
+      createOllamaExplorer: options => {
+        ollamaConnection = options.resolveConnection;
+        return require('../../lib/ollamaExplorer').createOllamaExplorer(options);
+      },
+      readJSON: () => ({ integrations: { localaiChatModel: 'website:latest', localaiPipelineModel: 'pipeline:latest' } }),
+      normalizeSettingsStore: value => ({ settings: value }),
+      defaultIntegrations: () => ({}),
+      configuredModel: require('../../lib/chatModelSelection').configuredModel,
+      getKeeperEmbeddingConfig: () => ({ model: 'planned-embedding:latest' }),
+      getLocalAIBase: () => 'http://fixture.invalid', getLocalAIKey: () => '',
+      createOllamaModelManager: require('../../lib/ollamaModelManager').createOllamaModelManager,
+      path, DATA_DIR: '/offline-fixture',
       createInventoryAdminHandler: require('../../lib/nativeInventoryBridge').createInventoryAdminHandler,
       nativeInventory: { manage: async () => { throw new Error('Unavailable synthetic native binding'); } },
       architecture: {
@@ -555,6 +567,8 @@ module.exports = async function architectureDiscoveryContracts() {
     const body = source.slice(source.indexOf("app.get('/api/architecture/topology'"),
       source.indexOf("app.patch('/api/admin/frost/boards/"));
     vm.runInNewContext(headers + body, context);
+    const declaredModels = (await ollamaConnection()).assignments.map(row => row.model);
+    assert.deepEqual(Array.from(declaredModels), ['website:latest', 'pipeline:latest', 'planned-embedding:latest']);
     function response() {
       return {
         code: 200, headers: {}, data: null,

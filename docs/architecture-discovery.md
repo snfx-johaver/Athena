@@ -11,9 +11,9 @@ search configuration and execution belong to OpenClaw, not this inventory.
 The SearXNG address also remains available to the retained non-native website
 search route; relocating the field does not activate that route for native Frost.
 
-## Ollama model explorer
+## Ollama model manager
 
-**Explore views > Ollama models** adapts the useful inspection contracts from
+**Explore views > Ollama models** provides a compact model manager adapted from
 the supplied Ollama Model Manager package without installing its Flask app,
 second Ollama daemon/model volume, NVML sidecar or GPU recreation script.
 The archive provides no license or upstream attribution; no bundled source is
@@ -46,13 +46,54 @@ explicitly unavailable. Admin > Integrations > Assistant shows the effective
 origin, source and observation time using the same read; there are no new
 settings or secret prefills, and no DB/deployment configuration delta.
 
-All six package mutations (pull, copy, load, unload, delete, GPU allocation)
-are visibly blocked. There are deliberately no mutation endpoints. Neither
-`/api/ps`, declared assignments nor operator confirmation proves that all
-consumers are idle. Pull can replace an installed tag; loading can evict
-models serving Frost or speech; GPU changes restart the shared daemon.
-Safe controls require an established cross-consumer maintenance/admission
-contract first. The existing native model warmer remains authoritative.
+The view prioritizes resource gauges, installed/resident/VRAM totals, a compact
+model table and a download bar. Metadata and runtime protections live behind
+details controls rather than repeating technical prose for every row. Aggregate
+GPU metrics are not labelled as individual GPUs; summed file sizes are not
+deduplicated storage or available disk headroom.
+
+Authenticated, CSRF-protected, rate-limited `POST /api/architecture/ollama/operation`
+accepts explicitly confirmed `pull` (download) and `copy` (new alias) operations.
+The browser can browse the official Ollama library, enter an exact public model
+and tag, create an alias, or download a new version alongside a selected model.
+It does not scrape a registry catalogue or predict VRAM fit. A fresh native
+configuration, verified Ollama version, installed catalogue and residency read
+are required before every operation. Existing, assigned or resident destinations
+are rejected, including implicit `:latest` and official `library/` equivalents.
+The configured backend/credential are reused server-side; redirects and
+user-selected registry hosts/URLs are rejected. Only one operation runs at once
+in the application. No inference, load, keep-alive or native configuration call
+is involved.
+
+Download progress is read from the real Ollama NDJSON stream, with bounded
+frames/output, a two-hour overall deadline and a two-minute no-progress deadline.
+Only a terminal success followed by a fresh catalogue/digest verification is
+reported as installed. Aliases must match the source digest, and every prior
+installed digest must remain present and unchanged. Ollama provides no atomic
+create-only precondition or lock against other clients: concurrent external
+catalogue edits cannot be excluded. A changed catalogue fails verification;
+there is no automatic rollback that might undo somebody else's work.
+
+The latest operation is saved atomically under `data/ollama-manager/operation.json`
+(no credentials or provider URLs). `GET /api/architecture/ollama/operation`
+reattaches the UI after navigation. While visible and a transfer is active, the
+browser reads this local progress receipt every two seconds, not the Ollama
+service. Authenticated/CSRF-protected `POST .../operation/cancel` aborts the
+request. Cancellation, connection loss, timeout or app restart never implies
+server rollback: the receipt explicitly marks an unconfirmed/interrupted
+outcome; partial Ollama blobs can remain. Restart never replays a transfer.
+Downloads share the existing service's network and storage, whose headroom is
+not measured. This is not a guarantee of zero shared-resource pressure.
+
+Overwrite, active-model replacement, delete, load/unload and GPU allocation
+remain blocked without established cross-consumer maintenance authority.
+**New version** stages weights alongside the current model; it does not switch
+Frost/OpenClaw assignments or remove the current version. Neither `/api/ps`,
+declared assignments nor operator confirmation proves that all consumers are
+idle. Loading can evict active models; GPU changes restart the shared daemon.
+The existing modelWarmer remains authoritative for residency. No additional
+settings, components, native grants or production configuration changes are
+required.
 
 SearXNG supplies search results; it is not needed to monitor other services.
 An authorized Portainer source reports container state; UniFi reports network

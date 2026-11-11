@@ -1,24 +1,35 @@
-<div class="zone cyan">
-  <h2>Ollama models</h2>
-  <p>Inspect the existing model service without changing Frost or OpenClaw. Installed models, residency and declared assignments are separate evidence; none proves a model is idle.</p>
-  <div class="arch-ollama-connection" role="status" aria-live="polite">Connection has not been checked.</div>
-  <button type="button" class="arch-ollama-refresh">Read model inventory</button>
-</div>
-<div class="zone blue">
-  <h2>Installed and resident models</h2>
-  <label class="arch-ollama-filter">Filter installed models
-    <input type="search" class="arch-ollama-search" maxlength="200" placeholder="Name, family or quantization" />
-  </label>
-  <div class="arch-ollama-models" aria-live="polite">Open this view to read the model catalogue.</div>
-  <div class="arch-ollama-details" role="status" aria-live="polite"></div>
-</div>
-<div class="zone green">
-  <h2>Shared GPU resources</h2>
-  <div class="arch-ollama-metrics"></div>
-  <p>Host metrics reuse the existing infrastructure source. Per-GPU temperature, power and process attribution are unavailable: no NVML sidecar or privileged Docker access has been added. Model VRAM residency comes from Ollama, not a prediction that another model will fit.</p>
-</div>
-<div class="zone amber">
-  <h2>Management and runtime ownership</h2>
-  <p>OpenClaw owns provider/model assignments and the existing model warmer owns residency. This explorer has no mutation endpoints. Safe maintenance needs coordinated admission across all consumers, not just a confirmation or a resident-model check.</p>
-  <div class="arch-ollama-operations"></div>
+<div class="arch-ollama-manager">
+  <header class="arch-ollama-heading">
+    <div><h2>Model manager</h2><div class="arch-ollama-connection" role="status">Connecting...</div></div>
+    <button type="button" class="arch-ollama-refresh" aria-label="Refresh model inventory">&#8635; Refresh</button>
+  </header>
+  <div class="arch-ollama-kpis" aria-label="Model overview"></div>
+  <div class="arch-ollama-metrics" aria-label="Shared resource utilization"></div>
+  <section class="arch-ollama-download" aria-label="Download a model">
+    <div class="arch-ollama-section-heading"><h3>&#8595; Add model</h3><a href="https://ollama.com/library" target="_blank" rel="noopener noreferrer">Browse Ollama &#8599;</a></div>
+    <form class="arch-ollama-download-form">
+      <label>Model &amp; tag<input class="arch-ollama-download-name" name="model" maxlength="200" required placeholder="e.g. model:tag" autocomplete="off" /></label>
+      <button type="submit" class="arch-ollama-primary">&#8595; Download</button>
+    </form>
+    <div class="arch-ollama-job" role="status" aria-live="polite"></div>
+  </section>
+  <section class="arch-ollama-catalogue" aria-label="Installed models">
+    <div class="arch-ollama-section-heading"><h3>Models</h3><label class="arch-ollama-filter"><span class="sr-only">Filter models</span><input type="search" class="arch-ollama-search" maxlength="200" placeholder="Filter models" /></label></div>
+    <div class="arch-ollama-models"></div>
+    <div class="arch-ollama-details" role="status" aria-live="polite"></div>
+  </section>
+  <details class="arch-ollama-policy"><summary>&#9432; Runtime protection</summary>
+    <p>Downloads and aliases require a new tag. Existing, assigned and resident targets are blocked at admission. Ollama cannot lock out external catalogue edits. Downloads use shared disk and network; disk headroom is not measured.</p>
+    <p>Load, unload, delete, active replacement and GPU changes require coordinated maintenance. OpenClaw owns assignments; modelWarmer owns residency. Resident does not mean idle.</p>
+    <div class="arch-ollama-operations"></div>
+  </details>
+  <dialog class="arch-ollama-confirm" aria-label="Confirm model operation">
+    <form class="arch-ollama-confirm-form">
+      <h3 class="arch-ollama-confirm-title">Download model</h3>
+      <p class="arch-ollama-confirm-summary"></p>
+      <label class="arch-ollama-destination-label">New model &amp; tag<input class="arch-ollama-destination" maxlength="200" required autocomplete="off" /></label>
+      <p class="arch-ollama-confirm-note"></p>
+      <div class="arch-ollama-confirm-buttons"><button type="button" class="arch-ollama-dismiss">Cancel</button><button type="submit" class="arch-ollama-primary">Confirm</button></div>
+    </form>
+  </dialog>
 </div>
