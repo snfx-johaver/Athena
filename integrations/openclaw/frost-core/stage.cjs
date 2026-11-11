@@ -121,6 +121,10 @@ function createStage(source, { port = 18790, token = crypto.randomBytes(32).toSt
     'openclaw.stage.json': JSON.stringify(config, null, 2) + '\n',
     'automation-plan.json': JSON.stringify(AUTOMATIONS, null, 2) + '\n',
   };
+  const outputCatalogue = JSON.stringify(AUTOMATIONS.map(
+    ({ id, persona, actingAgent, boards, deferredWorkBoards }) =>
+      ({ id, persona, actingAgent, boards, deferredWorkBoards }),
+  ), null, 2) + '\n';
   const context = JSON.stringify({
     reasoningOwner: 'frost', grantsAuthority: false, personas: PERSONAS,
   }, null, 2) + '\n';
@@ -138,7 +142,7 @@ function createStage(source, { port = 18790, token = crypto.randomBytes(32).toSt
     files[`workspaces/${id}/AGENTS.md`] = project(sources, instructions);
     for (const sourceFile of sources) files[`workspaces/${id}/${sourceFile.name}`] = sourceFile.text;
     files[`workspaces/${id}/PERSONAS.json`] = context;
-    files[`workspaces/${id}/AUTOMATIONS.json`] = files['automation-plan.json'];
+    files[`workspaces/${id}/AUTOMATIONS.json`] = outputCatalogue;
     files[`workspaces/${id}/skills/frost-context/SKILL.md`] = skill;
     files[`workspaces/${id}/skills/keeper-inventory/SKILL.md`] = inventorySkill;
   }
