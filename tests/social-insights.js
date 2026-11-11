@@ -159,7 +159,7 @@ async function main() {
     ['?socialView=insights&insightTab=website', '#blog', 0],
     ['?socialView=scheduling', '#social', 0],
   ]) {
-    const frames = [], nodes = new Map(), events = new Map();
+    const frames = [], nodes = new Map(), events = new Map(), input = new Map(), refresh = new Map();
     const node = () => ({ dataset: {}, hidden: false, textContent: '', value: '',
       addEventListener() {}, setAttribute() {}, removeAttribute() {}, replaceChildren() {} });
     const host = { ...node(), querySelectorAll: () => [], querySelector(selector) {
@@ -176,7 +176,11 @@ async function main() {
       scrolls++;
     } };
     const context = {
-      window: { addEventListener() {} },
+      window: { addEventListener(name, fn) { input.set(name, fn); },
+        ScrollTrigger: {
+          addEventListener(name, fn) { refresh.set(name, fn); },
+          removeEventListener(name, fn) { if (refresh.get(name) === fn) refresh.delete(name); },
+        } },
       document: { getElementById: () => section, addEventListener(name, fn) { events.set(name, fn); } },
       location: { href: 'https://fixture.invalid/' + query + hash, hash },
       URL, AbortController, AbortSignal,
@@ -190,29 +194,19 @@ async function main() {
     assert.equal(scrolls, expectedScroll, 'restore only an Insights deep link to the auth-hidden Social section');
     context.window.SNFXSocialInsights.mount();
     assert.equal(frames.length, 0, 'refreshing an existing mount must not jump the page again');
+    if (expectedScroll) {
+      refresh.get('refresh')();
+      frames.splice(0).forEach(fn => fn());
+      assert.equal(scrolls, 2, 'late pinned-layout refresh restores the initial destination');
+      input.get('wheel')();
+      refresh.get('refresh')();
+      frames.splice(0).forEach(fn => fn());
+      assert.equal(scrolls, 2, 'user scrolling stops subsequent automatic alignment');
+    } else {
+      assert.equal(refresh.size, 0, 'unrelated views never subscribe to layout-driven scrolling');
+    }
     events.get('snfx-auth')({ detail: { authenticated: false } });
-  }
-
-  const appSource = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
-  const finish = appSource.match(/^      const finish = \(\) => \{[^]*?^      \};/m)?.[0];
-  assert.ok(finish, 'exercise the actual authenticated section initializer');
-  for (const change of ['none', 'logout', 'account']) {
-    let resolveInfra, mounts = 0, boards = 0;
-    const infra = new Promise(resolve => { resolveInfra = resolve; });
-    const context = {
-      accountScope: 'first',
-      window: { SNFXAuthenticated: true, SNFXAccountScope: 'first',
-        initSocialSection() { mounts++; }, loadFrostCommand() { boards++; } },
-      applyAuthVisibility() {}, authed: true, loadInfraLinks: () => infra,
-    };
-    vm.runInNewContext(finish + '\nfinish();', context);
-    assert.equal(mounts, 0, 'Social waits for the preceding pinned carousel layout');
-    assert.equal(boards, 1, 'independent private sections still initialize without waiting');
-    if (change === 'logout') context.window.SNFXAuthenticated = false;
-    if (change === 'account') context.window.SNFXAccountScope = 'second';
-    resolveInfra();
-    await infra;
-    assert.equal(mounts, change === 'none' ? 1 : 0, 'late initialization respects the current account');
+    assert.equal(refresh.size, 0, 'auth teardown removes the global layout listener');
   }
 
   const listeners = new Map(), intervals = new Map(), events = [];

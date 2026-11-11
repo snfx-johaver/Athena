@@ -6963,11 +6963,8 @@
       const finish = () => {
         applyAuthVisibility(authed);
         if (authed) {
-          // Infra's pinned carousel changes the positions of sections below it.
-          loadInfraLinks().then(() => {
-            if (window.SNFXAuthenticated && window.SNFXAccountScope === accountScope &&
-                typeof window.initSocialSection === 'function') window.initSocialSection();
-          });
+          loadInfraLinks();
+          if (typeof window.initSocialSection === 'function') window.initSocialSection();
           if (typeof window.loadFrostCommand === 'function') window.loadFrostCommand();
           if (typeof window.loadKometa === 'function') window.loadKometa();
           if (typeof window.loadArchitecture === 'function') window.loadArchitecture();
@@ -7193,7 +7190,7 @@
     // ---- INFRASTRUCTURE LINKS ----
     async function loadInfraLinks() {
       try {
-        const res = await fetch('/api/infra', { signal: AbortSignal.timeout(15000) });
+        const res = await fetch('/api/infra');
         if (!res.ok) return;
         const links = await res.json();
         const container = document.getElementById('infraCards');

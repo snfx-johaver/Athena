@@ -368,11 +368,25 @@
     });
     mounted = { host, navigate, destroy() { generation++; if (request) request.abort(); listeners.abort(); } };
     navigate();
-    requestAnimationFrame(() => {
-      if (!listeners.signal.aborted && location.hash === '#social' && urlState().view === 'insights') {
-        section.scrollIntoView({ block: 'start', behavior: 'instant' });
+    if (location.hash === '#social' && urlState().view === 'insights') {
+      let followingDeepLink = true;
+      const restoreDeepLink = () => requestAnimationFrame(() => {
+        if (followingDeepLink && !listeners.signal.aborted &&
+            location.hash === '#social' && urlState().view === 'insights') {
+          section.scrollIntoView({ block: 'start', behavior: 'instant' });
+        }
+      });
+      for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+        listen(window, event, () => { followingDeepLink = false; });
       }
-    });
+      // Pinning and delayed reveals can restore an obsolete scroll position.
+      const triggers = window.ScrollTrigger;
+      if (triggers?.addEventListener && triggers?.removeEventListener) {
+        triggers.addEventListener('refresh', restoreDeepLink);
+        listeners.signal.addEventListener('abort', () => triggers.removeEventListener('refresh', restoreDeepLink), { once: true });
+      }
+      restoreDeepLink();
+    }
   }
   root.SNFXSocialInsights = { mount, buildView, change, lineChart };
 })(typeof window !== 'undefined' ? window : globalThis);
