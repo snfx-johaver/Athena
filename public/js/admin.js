@@ -3944,7 +3944,7 @@
       throw new Error('Invalid saved configuration response. Refresh status before editing.');
     }
     const field = name => nativeInventoryField(provider, name);
-    field('state').textContent = data.configured ? 'Configured - read access not tested in this session'
+    field('state').textContent = data.configured ? 'Configured'
       : 'Not configured - complete the connection details below';
     field('effective-origin').textContent = data.origin || 'No origin configured';
     field('source').textContent = data.mode === 'deployment' ? 'Deployment configuration' : 'Saved native override';

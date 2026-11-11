@@ -392,7 +392,7 @@ async function main() {
     for (const provider of ['unifi', 'portainer']) {
       assert.equal(f.field(provider, 'secret').value, '');
       assert.match(f.field(provider, 'credential').textContent, /saved securely/);
-      assert.match(f.field(provider, 'state').textContent, /Configured.*not tested/);
+      assert.equal(f.field(provider, 'state').textContent, 'Configured');
       assert.equal(f.field(provider, 'edit').open, false);
       assert.equal(f.field(provider, 'fields').disabled, false);
     }
@@ -452,6 +452,8 @@ async function main() {
     await f.action('unifi', 'load');
     assert.equal(f.field('unifi', 'secret').value, '');
     assert.equal(f.field('unifi', 'origin').value, 'https://unifi.example');
+    assert.equal(f.field('unifi', 'state').textContent, 'Configured',
+      'reloading configuration must not falsely claim an earlier test never happened');
   });
   await test('Admin saves retain blank secrets with exact native revision; destructive changes require confirmation and failed writes require reload', async () => {
     const f = adminFixture();
