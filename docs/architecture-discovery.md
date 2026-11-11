@@ -84,6 +84,11 @@ log-only components say **quiet**, and resource-only evidence says **metrics**
 or **capacity**. Native role registration and session metadata do not certify
 task acceptance, memory integrity or canonical-guidance equality.
 
+Network API, Protect API and recorder observations have separate projected
+binding keys, including on migrated catalogues that retain the shared
+`unifi-direct` description. One source's response or failure cannot overwrite
+another target's evidence; stored instance descriptions remain unchanged.
+
 HTTP bodies are bounded to 1 MiB while streaming and the existing HTTP deadlines
 cover body reads. UniFi adds an eight-second deadline, abort signal, 1 MiB receipt
 limit and 200-device limit. Native receipts must confirm source, operation,

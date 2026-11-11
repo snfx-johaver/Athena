@@ -254,6 +254,50 @@ module.exports = async function architectureDiscoveryContracts() {
     assert.equal(invalid.nodes['unraid-metrics'].state, 'unknown');
     assert.equal(invalid.sources.at(-1).state, 'error');
   });
+  await check('migrated shared bindings cannot overwrite independent Network, Protect API and recorder observations', async () => {
+    const imported = migrateLegacyInstance(topology.getTopology());
+    for (const graph of [imported.system, imported.routing]) {
+      for (const node of graph.nodes) {
+        if (['protect', 'network-tool', 'protect-tool'].includes(node.id)) node.binding = 'unifi-direct';
+      }
+    }
+    const before = structuredClone(imported);
+    let networkFails = false;
+    const health = (domain, data) => ({ ok: true, source: 'plugin', toolName: `unifi_${domain}__read`,
+      output: { structuredContent: { source: 'unifi-direct', domain, operation: 'health',
+        observedAt: new Date().toISOString(), data } } });
+    const service = createArchitectureService(options({
+      readSettings: () => ({ architectureInstance: imported,
+        integrations: { architectureDiscovery: { unifi: true } } }),
+      readUnifiHealth: async () => {
+        if (networkFails) throw new Error('fixture network unavailable');
+        return health('network', { subsystems: [{ subsystem: 'lan', status: 'error' }] });
+      },
+      readProtectHealth: async () => health('protect', { recorder: {
+        isUpdating: false, startedAt: new Date(Date.now() - 1000).toISOString(),
+      }, cameras: { total: 6, connected: 6, disconnected: 0 } }),
+    }));
+    for (const failure of [false, true]) {
+      networkFails = failure;
+      const section = await service.getSection(true);
+      const nodes = section.topology.system.nodes;
+      const read = id => section.status.nodes[nodes.find(node => node.id === id).binding];
+      assert.equal(new Set(['protect', 'network-tool', 'protect-tool']
+        .map(id => nodes.find(node => node.id === id).binding)).size, 3);
+      assert.equal(read('unifi').state, failure ? 'unknown' : 'degraded');
+      assert.equal(read('network-tool').source, failure ? 'network-health' : 'native-network');
+      assert.equal(read('network-tool').badge, failure ? 'unavailable' : 'reachable');
+      assert.equal(read('protect').source, 'native-protect');
+      assert.equal(read('protect').badge, 'healthy');
+      assert.equal(read('protect-tool').source, 'native-protect');
+      assert.equal(read('protect-tool').badge, 'reachable');
+      for (const id of ['network-tool', 'protect-tool']) {
+        assert.equal(section.topology.routing.nodes.find(node => node.id === id).binding,
+          nodes.find(node => node.id === id).binding);
+      }
+    }
+    assert.deepEqual(imported, before, 'Projection must not rewrite persisted instance content');
+  });
   await check('Home Assistant health requires configured read-only schema and successful body, not hub membership', async () => {
     const settings = { frostWidgets: { homeAssistantUrl: 'http://fixture.invalid' } };
     const args = { settings, env: { HOME_ASSISTANT_WIDGET_MCP_URL: 'http://fixture.invalid/mcp' },
@@ -275,6 +319,10 @@ module.exports = async function architectureDiscoveryContracts() {
     const observed = await collectHealthEvidence({ settings, env: {}, now: Date.now(), readHomeAssistantHealth: async () => result });
     assert.equal(observed.nodes.homeassistant.badge, 'reachable');
     assert.equal(observed.nodes['native-ha'], undefined, 'Widget endpoint health must not invent native tool admission');
+    const mcpOnly = await collectHealthEvidence({ settings: {}, env: args.env,
+      now: Date.now(), readHomeAssistantHealth: async () => result });
+    assert.equal(mcpOnly.nodes.homeassistant.badge, 'reachable',
+      'A configured telemetry endpoint does not require the separate UI home URL');
   });
   await check('container projection is source-qualified, distinguishes running from health and rejects ambiguous names', async () => {
     const item = { source: 'portainer', inventoryDiscovered: true, sourceIdentity: '1:fixture',
