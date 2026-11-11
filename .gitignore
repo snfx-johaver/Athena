@@ -14,6 +14,7 @@ data/social-settings.json
 data/content.json
 # Portable installation state (normally created outside the checkout).
 /state/
+/native/
 /database/
 /requests/
 /status/

@@ -53,6 +53,107 @@ Ordinary configuration is JSON/database state; generated credentials are
 separate private files. Integration secrets already stored by the existing app
 remain within its existing encryption/storage contract and are backed up too.
 
+## Optional native Frost source installation
+
+The default app/database/Redis stack remains unchanged. For a **new, separate**
+Linux installation that should also own its own native Gateway, the existing
+source installer accepts `--with-frost`. Its private install root must be
+outside the source checkout:
+
+```sh
+FROST_MODEL=provider/model node scripts/athena-install.js \
+  --local /srv/new-athena 9900 --generate-only --with-frost
+```
+
+Replace `provider/model` with an explicit model supported by your native
+installation. Missing/invalid `FROST_MODEL` fails before creating state.
+`--generate-only` starts nothing. `--start` instead builds both images, checks
+native configuration, and waits for database, Redis, Gateway and app health.
+The host prerequisites remain Linux, Node >=24.20, Docker Compose v2 and the
+permissions required for Docker and bind-mount ownership. Image construction
+requires access to the pinned upstream image and its package/browser downloads.
+This option is source-only; signed app updates do not upgrade the Gateway.
+
+The installer stages an explicit source allowlist into `native/build`,
+reuses the complete digest-pinned `integrations/openclaw/upgrade-runtime.Dockerfile`
+including native patches, and adds immutable `/opt/athena/guidance` and
+`/opt/athena/extensions`. Board Publisher uses its existing standalone packager;
+the media, To Do, UniFi, Portainer, Keeper-native and market-data plugin sources
+retain their sibling dependency layout. `native/build-manifest.json`
+records each build input's full byte count and SHA-256. No installed container,
+volume, raw host configuration, OAuth token or live guidance is read.
+The recipe now also copies the compatibility module already required at
+patcher startup (`openclaw-2026.11.2.cjs`); this fixes a missing build input,
+not an upgrade of the pinned 2026.10.6 runtime. The staged patcher is actually
+imported offline to catch missing transitive source dependencies.
+The staged build context has its own generated file-exact `.dockerignore`;
+unlisted files remain excluded even if accidentally placed beside the sources.
+
+Only a fresh `native/state/workspace` receives the eight generic guidance files,
+byte-for-byte. The native bootstrap remains AGENTS/SOUL/IDENTITY/USER; FROST and
+the three method files remain lazy. There is no projection generator, per-turn
+loader, new approval step, persona router or second policy authority. The new
+native configuration uses the existing candidate helper's full tools profile,
+tools-mode discovery and autonomous workshop. Existing native files are never
+replaced: any nonempty install target is rejected, including a retry.
+
+Gateway credentials are generated privately, shared only with the app runtime
+environment, and never written into the image build inputs. Native state is
+private under `native/state`; the app never mounts it. Native state is deliberately
+outside the app lifecycle's `state/` snapshot/restore boundary: app updates
+must not restore a running Gateway's sessions or policy files. Back up and
+maintain native state through its native owner, separately. Both Git and the
+app's Docker build context exclude the generated `native/` tree.
+The Gateway is reachable
+on the application's Compose network, with no published host port, host
+network or Docker socket. This option is **not** adoption or migration: never
+use it to add another Gateway to an existing installation. Existing deployments
+continue using their configured native service and private policies.
+
+After generation, configure provider authentication and authorized optional
+plugins through OpenClaw's normal private configuration/onboarding. Bundling a
+plugin does not enable it or grant tools; add its `/opt/athena/extensions/<id>`
+load path and native configuration only for integrations you use. Keep identity,
+preferences, endpoints, credentials, channels and provider settings in private
+state/Admin, never edit generic source templates to encode an installation.
+Select OpenClaw in ATHENA Administration after first-login credential rotation.
+Gateway health/config validation is **not** proof of model authentication,
+tool access, Chromium sandbox readiness or successful reasoning. Missing
+provider/optional service prerequisites must be resolved at their native owner.
+
+To build previously generated artifacts without launching them:
+
+```sh
+cd /srv/new-athena
+docker compose -f compose.yaml -f active-image.json build
+```
+
+Use the installer's `--start` on a fresh target for its ownership, database
+migration and health sequence; `build` alone does not perform those steps.
+Do not rerun the installer on generated state or infer readiness from a build.
+The existing Keeper PostgreSQL17/AGE/vector recipe remains under
+`integrations/keeper-postgres/Dockerfile`; it is not silently substituted for
+the app's PostgreSQL16 database. Keeper-native, model servers, speech services
+and home/LAN integrations are optional separately configured capabilities, not
+permission to bundle or start every service in an existing household.
+
+Offline coverage: `node tests/frost-install.js` exercises fresh/default and CLI
+generation, exact policy/plugin/build hashes, independent credentials,
+existing-private-state preservation, required-source/model failures and a
+planted private-file exclusion. `npm run test:docker` checks policy files
+survive the app build context. These are source/install controls, not a real
+native image or provider qualification; Docker was unavailable on the Windows
+implementation host.
+
+The app dependency stage also skips `ytdlp-nodejs`'s redundant unverified
+latest-executable install hook. It explicitly rebuilds the two required native
+dependencies (`bcrypt`, `msgpackr-extract`) and runs the root prepare script.
+TubeQR's Docker wrapper and download path use the system yt-dlp version already
+pinned in the image. Existing non-Docker wrapper defaults are unchanged.
+`tests/dockerfile-prepare-script.js` checks the complete production hook
+inventory and executes the actual install/rebuild/prepare command sequence
+against offline synthetic packages, including a rejecting downloader control.
+
 ## Release trust, not an invented release feed
 
 No GitHub release or image is published by these tools. There is no default

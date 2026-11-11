@@ -30,7 +30,7 @@ RUN set -eu; \
       *) echo "Installed GitHub CLI version did not match ${gh_version}" >&2; exit 1 ;; \
     esac; \
     rm -rf /usr/local/src/github-cli
-COPY upgrade-runtime.cjs deferred-result-projection.cjs compaction-thinking-override.cjs durable-terminal-receipts.cjs durable-terminal-store.mjs agent-run-authority.cjs plugin-effect-context.mjs native-continuation-producer.cjs native-continuation-producer.mjs native-continuation-read.mjs native-continuity-journal-patch.cjs native-continuity-journal.mjs native-continuation-reset.cjs native-continuation-reset.mjs maintenance-config.cjs maintenance-config.mjs browser-dashboard-scopes.cjs /tmp/snfx-upgrade/
+COPY upgrade-runtime.cjs openclaw-2026.11.2.cjs deferred-result-projection.cjs compaction-thinking-override.cjs durable-terminal-receipts.cjs durable-terminal-store.mjs agent-run-authority.cjs plugin-effect-context.mjs native-continuation-producer.cjs native-continuation-producer.mjs native-continuation-read.mjs native-continuity-journal-patch.cjs native-continuity-journal.mjs native-continuation-reset.cjs native-continuation-reset.mjs maintenance-config.cjs maintenance-config.mjs browser-dashboard-scopes.cjs /tmp/snfx-upgrade/
 RUN node /tmp/snfx-upgrade/upgrade-runtime.cjs /app \
     && node --check /app/node_modules/@openclaw/ai/dist/provider-transport-turn-state-O5JWdUL4.mjs \
     && node --check /app/node_modules/@openclaw/ai/dist/openai-completions-transport-BV-OXX85.mjs

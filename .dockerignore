@@ -11,6 +11,7 @@ node_modules
 data/
 # Portable installation state and private lifecycle artifacts must never enter a build.
 state/
+native/
 database/
 requests/
 status/
@@ -115,6 +116,19 @@ Deployment/
 !integrations/openclaw/contracts/FORGE.md
 !integrations/openclaw/contracts/GRID.md
 !integrations/openclaw/frost-core/**/*.md
+# Only reviewed reusable policy sources belong in this image, not local notes/config.
+integrations/openclaw/native-guidance/*
+!integrations/openclaw/native-guidance/AGENTS.md
+!integrations/openclaw/native-guidance/SOUL.md
+!integrations/openclaw/native-guidance/IDENTITY.md
+!integrations/openclaw/native-guidance/USER.md
+!integrations/openclaw/native-guidance/FROST.md
+!integrations/openclaw/native-guidance/frost-writing.md
+!integrations/openclaw/native-guidance/frost-toolsuse.md
+!integrations/openclaw/native-guidance/frost-memory-strategy.md
+!integrations/openclaw/native-guidance/scripts/
+integrations/openclaw/native-guidance/scripts/*
+!integrations/openclaw/native-guidance/scripts/frost-guidance.py
 wakeword/
 # scripts/ is NOT ignored: package.json's `prepare` runs during npm ci and
 # requires scripts/install-git-hooks.js to be present in the deps stage.

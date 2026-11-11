@@ -9,7 +9,8 @@ const { atomicJson } = require('../lib/updateSpool');
 const { command } = require('./athena-host');
 
 function generateInstall({ root, trust, release, port = 9900, source = false,
-  initialAdminPassword = process.env.INITIAL_ADMIN_PASSWORD }) {
+  initialAdminPassword = process.env.INITIAL_ADMIN_PASSWORD, withFrost = false,
+  frostModel = process.env.FROST_MODEL }) {
   if (initialAdminPassword !== undefined && (typeof initialAdminPassword !== 'string'
     || initialAdminPassword.length < 8 || Buffer.byteLength(initialAdminPassword, 'utf8') > 72
     || /[\r\n\0]/.test(initialAdminPassword))) throw new Error('Initial admin password must be 8-72 UTF-8 bytes without line breaks or NUL');
@@ -18,6 +19,20 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
   }
   if (source ? (trust || release) : (!trust || !release)) {
     throw new Error('Choose a local source build OR a trusted signed release');
+  }
+  if (withFrost) {
+    if (!source) throw new Error('Frost packaging requires --local source installation; signed releases manage only the app');
+    let parent = path.resolve(root);
+    while (!fs.existsSync(parent)) parent = path.dirname(parent);
+    const resolved = path.join(fs.realpathSync(parent), path.relative(parent, path.resolve(root)));
+    const relative = path.relative(fs.realpathSync(path.resolve(__dirname, '..')), resolved);
+    if (!relative || (!path.isAbsolute(relative) && relative !== '..' && !relative.startsWith(`..${path.sep}`))) {
+      throw new Error('Frost install root must be outside the source checkout to keep private state out of Git/build contexts');
+    }
+    if (typeof frostModel !== 'string' || !/^[a-zA-Z0-9._-]+\/[a-zA-Z0-9._:/-]+$/.test(frostModel)) {
+      throw new Error('Set FROST_MODEL to an explicit native provider/model before installing Frost');
+    }
+    require('./frost-install.cjs').runtimeSources();
   }
   if (fs.existsSync(root) && fs.readdirSync(root).length) throw new Error('Install target must be empty; existing deployments are never overwritten');
   fs.mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -29,6 +44,7 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
   fs.chmodSync(path.join(root, 'status'), 0o755);
   const secret = () => crypto.randomBytes(32).toString('hex');
   const password = secret();
+  const frostPassword = withFrost ? secret() : undefined;
   const adminPassword = initialAdminPassword
     ? JSON.stringify(initialAdminPassword).replace(/\$/g, '$$$$') : secret();
   const runtimeEnv = [
@@ -41,6 +57,7 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
       'ATHENA_RELEASE_PUBLIC_KEY_FILE=/etc/athena/release-public.pem',
     ] : []),
     'ATHENA_UPDATE_REQUEST_DIR=/run/athena/requests', 'ATHENA_UPDATE_STATUS_DIR=/run/athena/status',
+    ...(withFrost ? ['OPENCLAW_GATEWAY_URL=ws://frost:18789/', `OPENCLAW_GATEWAY_PASSWORD=${frostPassword}`] : []),
     `ALLOWED_ORIGINS=http://localhost:${port}`, '',
   ].join('\n');
   fs.writeFileSync(path.join(root, 'state', 'secrets', 'runtime.env'), runtimeEnv, { flag: 'wx', mode: 0o600 });
@@ -66,6 +83,10 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
     fs.chmodSync(path.join(root, 'release-public.pem'), 0o644);
     compose.services.app.volumes.push('./release-public.pem:/etc/athena/release-public.pem:ro');
   }
+  if (withFrost) {
+    compose.services.frost = require('./frost-install.cjs').prepareFrost(root, { model: frostModel, password: frostPassword });
+    compose.services.app.depends_on.frost = { condition: 'service_healthy' };
+  }
   const composeText = JSON.stringify(compose, null, 2) + '\n';
   fs.writeFileSync(path.join(root, 'compose.yaml'), composeText, { flag: 'wx', mode: 0o600 });
   atomicJson(path.join(root, 'active-image.json'), { services: { app: { image: compose.services.app.image } } });
@@ -77,16 +98,19 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
 
 async function main() {
   const args = process.argv.slice(2);
+  const withFrost = args.at(-1) === '--with-frost';
+  if (withFrost) args.pop();
   const source = args[0] === '--local';
+  if (withFrost && !source) throw new Error('Frost packaging requires --local source installation; signed releases manage only the app');
   const [root, url, repository, keyFile, portArg, mode] = source
     ? [args[1], null, null, null, args[2], args[3]] : args;
   if (!root || (!source && (!url || !repository || !keyFile)) || !['--generate-only', '--start'].includes(mode)) {
-    throw new Error('Usage: athena-install.js --local ABSOLUTE_EMPTY_ROOT PORT --generate-only|--start; or ABSOLUTE_EMPTY_ROOT HTTPS_MANIFEST_URL IMAGE_REPOSITORY PUBLIC_KEY_FILE PORT --generate-only|--start');
+    throw new Error('Usage: athena-install.js --local ABSOLUTE_EMPTY_ROOT PORT --generate-only|--start [--with-frost]; or ABSOLUTE_EMPTY_ROOT HTTPS_MANIFEST_URL IMAGE_REPOSITORY PUBLIC_KEY_FILE PORT --generate-only|--start');
   }
   if (mode === '--start' && process.platform !== 'linux') throw new Error('Starting installations requires Linux Docker Compose');
   const trust = source ? undefined : trustFromEnv({ ATHENA_RELEASE_URL: url, ATHENA_RELEASE_REPOSITORY: repository, ATHENA_RELEASE_PUBLIC_KEY_FILE: keyFile });
   const release = source ? undefined : await fetchRelease(trust);
-  generateInstall({ root, trust, release, source, port: Number(portArg) });
+  generateInstall({ root, trust, release, source, port: Number(portArg), withFrost });
   if (mode === '--generate-only') {
     console.log('Installation artifacts generated; nothing started. Secrets are in state/secrets (not printed).');
     return;
@@ -100,6 +124,21 @@ async function main() {
   const expectedVersion = source ? require('../package.json').version : release.version;
   if (source) command('docker', [...composeArgs, 'build', '--quiet', 'app'], { timeout: 1200000, capture: false });
   else command('docker', ['pull', image]);
+  if (withFrost) {
+    command('docker', [...composeArgs, 'build', '--quiet', 'frost'], { timeout: 1200000, capture: false });
+    const nativeImage = `athena-frost:${require('../package.json').version}`;
+    const nativeUid = Number(command('docker', ['run', '--rm', '--network', 'none', '--entrypoint', 'id', nativeImage, '-u']));
+    const nativeGid = Number(command('docker', ['run', '--rm', '--network', 'none', '--entrypoint', 'id', nativeImage, '-g']));
+    if (!Number.isInteger(nativeUid) || nativeUid <= 0 || !Number.isInteger(nativeGid) || nativeGid <= 0) {
+      throw new Error('Frost image must have a non-root runtime user');
+    }
+    const nativeRoot = path.join(root, 'native', 'state');
+    for (const relative of ['', 'workspace', 'openclaw.json',
+      ...require('./frost-install.cjs').GUIDANCE.map(name => path.join('workspace', name))]) {
+      fs.chownSync(path.join(nativeRoot, relative), nativeUid, nativeGid);
+    }
+    compose('run', '--rm', '--no-deps', 'frost', 'config', 'validate');
+  }
   const imageVersion = command('docker', ['run', '--rm', '--network', 'none', '--entrypoint', 'node',
     image, '-p', "require('/app/package.json').version"]);
   if (imageVersion !== expectedVersion) throw new Error('Image version does not match selected source/release');
@@ -110,12 +149,13 @@ async function main() {
     'state/data/content.json']) fs.chownSync(path.join(root, relative), uid, gid);
   compose('up', '-d', '--wait', 'db', 'redis');
   compose('run', '--rm', '--no-deps', '--entrypoint', 'node', 'app', 'migrate/platform.js');
-  compose('up', '-d', '--wait', 'app');
+  compose('up', '-d', '--wait', ...(withFrost ? ['frost', 'app'] : ['app']));
   const { createDockerDriver, loadConfig } = require('./athena-host');
   const driver = createDockerDriver(source ? config : loadConfig(path.join(root, 'host.json')));
   driver.preflight();
   await driver.health(expectedVersion);
   console.log('Installation running and verified. Read the generated admin credential locally in state/secrets/runtime.env; change it after sign-in.');
+  if (withFrost) console.log('Frost Gateway health verified, not provider/tool readiness. Configure native provider authentication and authorized plugins privately; select OpenClaw in Administration.');
 }
 if (require.main === module) main().catch(e => {
   console.error(`Installation failed: ${e.message}`);
