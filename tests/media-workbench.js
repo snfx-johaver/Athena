@@ -133,6 +133,18 @@ async function main() {
     const service = workbench.createWorkbench({ read: async config => config.id === 'radarr' ? {} : { total: 0, data: [] } });
     await assert.rejects(service.inspect({}, integrations, {}), /invalid inventory/);
   });
+  await check('a failed primary inventory aborts its concurrent reads instead of leaving provider work in the background', async () => {
+    let cancelled = false;
+    const service = workbench.createWorkbench({ read: async (config, _pathname, { signal }) => {
+      if (config.id === 'radarr') throw Error('Primary unavailable');
+      return new Promise((_resolve, reject) => signal.addEventListener('abort', () => {
+        cancelled = true;
+        reject(Error('Cancelled'));
+      }, { once: true }));
+    } });
+    await assert.rejects(service.inspect({}, integrations, {}), /Primary unavailable/);
+    assert.equal(cancelled, true);
+  });
   await check('multi-episode files never infer full coverage from only one matching episode', async () => {
     const service = workbench.createWorkbench({ read: async (_config, pathname) => {
       if (pathname === '/api/v3/series/5') return { id: 5, title: 'Two episodes' };
@@ -145,6 +157,53 @@ async function main() {
     assert.equal(data.total, 1);
     assert.equal(data.items[0].subtitles.state, 'unknown');
     assert.equal(data.items[0].providerId, null);
+  });
+  await check('invalid episode subtitle identities discard the full response instead of retaining a healthy-looking partial map', async () => {
+    const service = workbench.createWorkbench({ read: async (_config, pathname) => {
+      if (pathname === '/api/v3/series/5') return { id: 5, title: 'Series' };
+      if (pathname.startsWith('/api/v3/episodefile?')) return [{ ...file(7), seriesId: 5 }];
+      if (pathname.startsWith('/api/v3/episode?')) {
+        return [{ id: 8, seriesId: 5, episodeFileId: 7, seasonNumber: 1, episodeNumber: 2 }];
+      }
+      return { data: [1, 2].map(() => ({ sonarrEpisodeId: 8, subtitles: [track('nl')] })) };
+    } });
+    const data = await service.inspect({ kind: 'episode', seriesId: '5' }, integrations, {});
+    assert.equal(data.state, 'degraded');
+    assert.match(data.gaps.join(' '), /identities/);
+    assert.equal(data.items[0].subtitles.state, 'unknown');
+  });
+  await check('workbench controller delegates existing action receipts but supplies its own bounded read and scope per selection', async () => {
+    const handlers = {};
+    const element = { isConnected: true, addEventListener: (name, handler) => { handlers[name] = handler; } };
+    const reads = [], scopes = [];
+    const state = { query: { kind: 'movie', page: '1', review: '1' }, repaint: () => { state.paints++; }, paints: 0 };
+    const controller = view.createController({
+      fetchImpl: async (url, options) => {
+        reads.push({ url, options });
+        return { ok: true, json: async () => ({ marker: 'owned-loader' }) };
+      },
+      pulse: { mount: async (_element, options) => {
+        scopes.push(options.scope);
+        assert.deepEqual(await options.loadEvidence(), { marker: 'owned-loader' });
+        assert.equal(typeof options.renderView, 'function');
+      } },
+    });
+    await controller.mount(element, { state });
+    assert.equal(state.query.review, undefined);
+    assert.equal(reads[0].url, '/api/curator/workbench?kind=movie&page=1');
+    assert.equal(reads[0].options.cache, 'no-store');
+    assert.equal(reads[0].options.credentials, 'same-origin');
+    assert.equal(reads[0].options.redirect, 'error');
+    assert(reads[0].options.signal instanceof AbortSignal);
+    await controller.mount(element, { state, tab: 'optimize' });
+    assert.equal(state.query.review, '1');
+    assert.notEqual(scopes[0], scopes[1]);
+    handlers.click({ target: { closest: selector => selector === '[data-mw-series]' ? { dataset: { mwSeries: '5' } } : null } });
+    assert.deepEqual(state.query, { kind: 'episode', seriesId: '5', page: '1', review: '1' });
+    assert.equal(state.paints, 1);
+    await controller.mount(element, { state, tab: 'subtitles' });
+    assert.equal(state.query.review, undefined);
+    assert.notEqual(scopes[1], scopes[2]);
   });
   await check('native presentation escapes provider text, separates incomplete execution and exposes only existing exact-target search', async () => {
     const service = workbench.createWorkbench({ read: async config => config.id === 'radarr'

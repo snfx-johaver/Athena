@@ -123,6 +123,7 @@
       async mount(element, { tab = 'index', state, csrfToken }) {
         if (!state.query) state.query = { kind: 'movie', page: '1' };
         if (tab === 'optimize') state.query.review = '1';
+        else delete state.query.review;
         const key = tab + ':' + new URLSearchParams(state.query).toString();
         if (!scopes.has(key)) {
           if (scopes.size >= 24) scopes.delete(scopes.keys().next().value);
