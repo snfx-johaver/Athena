@@ -3753,6 +3753,7 @@
 
   async function loadIntegrations() {
     void loadSocialReportAccess('google');
+    void loadNativeInventorySettings();
     integrationsLoaded = false;
     await refreshFrostRuntime();
     const statusEl = document.getElementById('integrations-status');
@@ -3921,65 +3922,142 @@
     }
   });
 
-  const nativeInventoryRevisions = new Map();
-  document.querySelectorAll('[data-native-inventory]').forEach(panel => {
-    panel.addEventListener('click', async event => {
-      const button = event.target.closest('[data-native-inventory-action]');
-      if (!button) return;
-      const provider = panel.dataset.nativeInventory;
-      const action = button.dataset.nativeInventoryAction;
-      const field = name => document.getElementById('int-native-' + provider + '-' + name);
-      const status = field('status');
-      const secret = field('secret');
-      const buttons = panel.querySelectorAll('button');
-      buttons.forEach(item => { item.disabled = true; });
-      try {
-        const base = '/api/admin/architecture/bindings/' + provider;
-        let body;
-        if (action === 'save' || action === 'reset') {
-          if (!nativeInventoryRevisions.has(provider)) throw new Error('Load current native status before saving.');
-          body = { expectedRevision: nativeInventoryRevisions.get(provider) };
-          if (action === 'reset') body.resetToDeployment = true;
-          else {
-            body.values = { origin: field('origin').value.trim(), certificateSha256: field('pin').value.trim() };
-            if (provider === 'unifi') {
-              body.values.site = field('site').value.trim();
-              body.values.username = field('username').value.trim();
-            }
-            body.values[provider === 'unifi' ? 'password' : 'apiKey'] = secret.value;
-            body.clearCredentials = field('clear').checked;
-          }
-        }
-        const pending = fetch(base + (action === 'test' ? '/test' : ''), {
-          method: action === 'load' ? 'GET' : action === 'test' ? 'POST' : 'PUT',
-          headers: headers(), ...(body ? { body: JSON.stringify(body) } : {}),
-          signal: AbortSignal.timeout(20000),
-        });
-        // Secret input is never cached, echoed or retained after submission.
-        secret.value = '';
-        body = null;
-        const response = await pending;
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || 'Native setup unavailable');
-        if (action === 'test') {
-          status.textContent = 'Authenticated inventory read: ' + data.count + ' records; ' + data.scope
-            + '; observed ' + data.observedAt + '. Running state is not application health.';
-        } else {
-          nativeInventoryRevisions.set(provider, data.revision);
-          field('origin').value = data.origin || '';
-          field('pin').value = data.certificateSha256 || '';
-          field('clear').checked = false;
+  const nativeInventoryStates = new Map();
+  const nativeInventoryField = (provider, name) => document.getElementById('int-native-' + provider + '-' + name);
+
+  function updateNativeInventoryControls(panel, state) {
+    const ready = state.revision !== null;
+    nativeInventoryField(panel.dataset.nativeInventory, 'fields').disabled = state.busy || !ready;
+    panel.querySelectorAll('[data-native-inventory-action]').forEach(button => {
+      button.disabled = state.busy || (button.dataset.nativeInventoryAction !== 'load' && !ready);
+    });
+    panel.setAttribute('aria-busy', String(state.busy));
+  }
+
+  function showNativeInventorySettings(provider, data) {
+    if (!data || data.provider !== provider || data.owner !== 'openclaw-native'
+        || typeof data.revision !== 'string' || !data.revision
+        || !['deployment', 'override'].includes(data.mode) || typeof data.configured !== 'boolean'
+        || typeof data.secretConfigured !== 'boolean' || typeof data.origin !== 'string'
+        || typeof data.certificateSha256 !== 'string'
+        || provider === 'unifi' && (typeof data.site !== 'string' || typeof data.username !== 'string')) {
+      throw new Error('Invalid saved configuration response. Refresh status before editing.');
+    }
+    const field = name => nativeInventoryField(provider, name);
+    field('state').textContent = data.configured ? 'Configured - read access not tested in this session'
+      : 'Not configured - complete the connection details below';
+    field('effective-origin').textContent = data.origin || 'No origin configured';
+    field('source').textContent = data.mode === 'deployment' ? 'Deployment configuration' : 'Saved native override';
+    const credential = provider === 'unifi' ? 'Password' : 'API token';
+    field('credential').textContent = data.secretConfigured
+      ? credential + ' saved securely; not displayed' : 'No ' + credential.toLowerCase() + ' configured';
+    field('secret').placeholder = data.secretConfigured ? 'Leave empty to keep the saved credential' : 'Enter a new credential';
+    field('origin').value = data.origin;
+    field('pin').value = data.certificateSha256;
+    field('clear').checked = false;
+    field('secret').value = '';
+    if (provider === 'unifi') {
+      field('site').value = data.site;
+      field('username').value = data.username;
+      field('account').textContent = (data.username || 'No username configured') + ' / ' + data.site;
+    }
+    field('edit').open = !data.configured;
+  }
+
+  async function runNativeInventoryAction(panel, action, automatic = false) {
+    const provider = panel.dataset.nativeInventory;
+    const state = nativeInventoryStates.get(provider);
+    if (state.busy || automatic && state.dirty) return;
+    const field = name => nativeInventoryField(provider, name);
+    const status = field('status');
+    const secret = field('secret');
+    if (action !== 'load' && state.revision === null) {
+      status.textContent = 'Current configuration is unavailable. Refresh status before editing or testing.';
+      return;
+    }
+    if (action === 'load' && state.dirty
+        && !window.confirm('Discard your unsaved connection changes and reload the saved configuration?')) return;
+    if (action === 'reset' && !window.confirm('Remove this saved connection override and return to deployment configuration? Read access may stop.')) return;
+    if (action === 'save' && field('clear').checked
+        && !window.confirm('Remove the saved read credential? This disables access without falling back to deployment credentials.')) return;
+    state.busy = true;
+    updateNativeInventoryControls(panel, state);
+    status.className = 'status-msg';
+    status.textContent = action === 'load' ? 'Loading saved native configuration...'
+      : action === 'test' ? 'Testing the saved connection with an authenticated inventory read...'
+        : 'Saving native connection...';
+    if (action === 'load') field('state').textContent = 'Loading saved connection...';
+    try {
+      const base = '/api/admin/architecture/bindings/' + provider;
+      let body;
+      if (action === 'save' || action === 'reset') {
+        body = { expectedRevision: state.revision };
+        if (action === 'reset') body.resetToDeployment = true;
+        else {
+          body.values = { origin: field('origin').value.trim(), certificateSha256: field('pin').value.trim() };
           if (provider === 'unifi') {
-            field('site').value = data.site || 'default';
-            field('username').value = data.username || '';
+            body.values.site = field('site').value.trim();
+            body.values.username = field('username').value.trim();
           }
-          status.textContent = data.owner + '; ' + data.mode + '; '
-            + (data.secretConfigured ? 'credential configured, not yet tested' : 'credential missing or unavailable');
+          body.values[provider === 'unifi' ? 'password' : 'apiKey'] = secret.value;
+          body.clearCredentials = field('clear').checked;
         }
-      } catch (error) {
+      }
+      const pending = fetch(base + (action === 'test' ? '/test' : ''), {
+        method: action === 'load' ? 'GET' : action === 'test' ? 'POST' : 'PUT',
+        headers: headers(), credentials: 'same-origin', cache: 'no-store',
+        ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(20000),
+      });
+      if (body) secret.value = '';
+      body = null;
+      const response = await pending;
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Native setup unavailable');
+      if (action === 'test') {
+        if (data?.ok !== true || data.complete !== true || !Number.isInteger(data.count) || data.count < 0
+            || !Number.isFinite(Date.parse(data.observedAt))) throw new Error('Inventory read was not verified.');
+        field('state').textContent = 'Saved read access verified';
+        status.textContent = 'Authenticated inventory read: ' + data.count + ' records; observed '
+          + new Date(data.observedAt).toLocaleString()
+          + '. Tests use saved settings, not unsaved edits. Running state is not application health.';
+      } else {
+        showNativeInventorySettings(provider, data);
+        state.revision = data.revision;
+        state.dirty = false;
+        status.textContent = (action === 'load' ? 'Configuration loaded. ' : 'Connection saved. ')
+          + 'Secrets remain private. Use Test saved access to verify connectivity.';
+      }
+    } catch (error) {
+      if (action === 'test') {
+        field('state').textContent = 'Saved read access could not be verified';
+      } else {
+        state.revision = null;
         secret.value = '';
-        status.textContent = 'Native inventory setup: ' + error.message;
-      } finally { buttons.forEach(item => { item.disabled = false; }); }
+        field('state').textContent = 'Configuration status unavailable - not evidence of an empty setup';
+      }
+      status.className = 'status-msg error';
+      status.textContent = 'Native inventory setup: ' + error.message
+        + (action === 'test' ? ' Saved configuration was not changed.' : ' Refresh status to read the current native configuration before editing.');
+    } finally {
+      state.busy = false;
+      updateNativeInventoryControls(panel, state);
+    }
+  }
+
+  function loadNativeInventorySettings() {
+    return Promise.all([...document.querySelectorAll('[data-native-inventory]')]
+      .map(panel => runNativeInventoryAction(panel, 'load', true)));
+  }
+
+  document.querySelectorAll('[data-native-inventory]').forEach(panel => {
+    const state = { revision: null, dirty: false, busy: false };
+    nativeInventoryStates.set(panel.dataset.nativeInventory, state);
+    updateNativeInventoryControls(panel, state);
+    panel.addEventListener('input', () => { state.dirty = true; });
+    panel.addEventListener('change', () => { state.dirty = true; });
+    panel.addEventListener('click', event => {
+      const button = event.target.closest('[data-native-inventory-action]');
+      if (button && !button.disabled) return runNativeInventoryAction(panel, button.dataset.nativeInventoryAction);
     });
   });
 

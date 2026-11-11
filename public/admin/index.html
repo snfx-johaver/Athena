@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=45" />
+  <link rel="stylesheet" href="/css/admin.css?v=46" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
@@ -1116,71 +1116,100 @@
 
           <div class="content-block" data-integration-section="tools">
             <h3>Native-owned inventory credentials</h3>
-            <p class="block-desc">These forms send credentials to the authenticated server for forwarding to OpenClaw's private native secret store. Athena does not store service credentials. Save source setup separately from the discovery toggles. Blank passwords/tokens retain the current secret; clear disables that credential; reset explicitly returns to deployment configuration. Test reads real inventory, not an HTTP status page.</p>
+            <p class="block-desc">Saved connection details load automatically from OpenClaw. Passwords and tokens stay in its private secret store: their saved status is shown, never their contents. Connection changes save separately from the discovery toggles. Test saved access reads real inventory; loading configuration does not test connectivity.</p>
           </div>
           <section class="content-block" id="int-native-unifi" data-native-inventory="unifi" data-integration-section="tools" aria-labelledby="native-unifi-title">
               <h3 id="native-unifi-title">UniFi Network read setup</h3>
               <p class="form-hint">Use a local console account authorized to read the selected Network site. This read override never redirects separately approved write tools.</p>
+              <p class="native-inventory-state" id="int-native-unifi-state" role="status">Loading saved connection...</p>
+              <dl class="native-inventory-summary">
+                <div><dt>Console</dt><dd id="int-native-unifi-effective-origin">Checking saved configuration...</dd></div>
+                <div><dt>Account / site</dt><dd id="int-native-unifi-account">Checking saved configuration...</dd></div>
+                <div><dt>Password</dt><dd id="int-native-unifi-credential">Checking saved credential...</dd></div>
+                <div><dt>Configuration source</dt><dd id="int-native-unifi-source">Checking native source...</dd></div>
+              </dl>
+              <div class="form-actions">
+                <button type="button" class="btn btn-secondary" data-native-inventory-action="load">Refresh status</button>
+                <button type="button" class="btn btn-secondary" data-native-inventory-action="test" disabled>Test saved access</button>
+              </div>
+              <p role="status" id="int-native-unifi-status">Loading configuration only. No connection test has run.</p>
+              <details class="native-inventory-edit" id="int-native-unifi-edit">
+              <summary>Edit connection</summary>
+              <p class="form-hint">Current non-secret values appear below. Leave the replacement password empty to keep the saved password.</p>
+              <fieldset id="int-native-unifi-fields" disabled aria-label="UniFi connection settings">
               <div class="native-inventory-form-grid">
               <div class="form-group">
               <label for="int-native-unifi-origin">HTTPS console origin</label>
-              <input id="int-native-unifi-origin" class="input" type="url" placeholder="https://console.example" />
+              <input id="int-native-unifi-origin" name="unifi-origin" class="input" type="url" autocomplete="off" spellcheck="false" placeholder="https://console.example" />
               </div>
               <div class="form-group">
               <label for="int-native-unifi-site">Site</label>
-              <input id="int-native-unifi-site" class="input" type="text" value="default" maxlength="80" />
+              <input id="int-native-unifi-site" name="unifi-site" class="input" type="text" autocomplete="off" spellcheck="false" maxlength="80" />
               </div>
               <div class="form-group">
               <label for="int-native-unifi-username">Local username</label>
-              <input id="int-native-unifi-username" class="input" type="text" autocomplete="off" maxlength="160" />
+              <input id="int-native-unifi-username" name="unifi-username" class="input" type="text" autocomplete="off" spellcheck="false" maxlength="160" />
               </div>
               <div class="form-group">
-              <label for="int-native-unifi-secret">Password (blank retains current)</label>
-              <input id="int-native-unifi-secret" class="input" type="password" autocomplete="new-password" maxlength="2048" />
+              <label for="int-native-unifi-secret">Replacement password (optional)</label>
+              <input id="int-native-unifi-secret" name="unifi-replacement-password" class="input" type="password" autocomplete="new-password" maxlength="2048" aria-describedby="int-native-unifi-credential" />
               </div>
               <div class="form-group">
               <label for="int-native-unifi-pin">Optional administrator-verified SHA-256 certificate pin</label>
-              <input id="int-native-unifi-pin" class="input" type="text" maxlength="64" placeholder="64 hexadecimal characters; blank uses normal CA verification" />
+              <input id="int-native-unifi-pin" name="unifi-certificate-pin" class="input" type="text" autocomplete="off" spellcheck="false" maxlength="64" placeholder="64 hexadecimal characters; blank uses normal CA verification" />
               </div>
               </div>
               <div class="form-group">
               <label><input id="int-native-unifi-clear" type="checkbox" /> Clear saved read password (no fallback)</label>
               </div>
               <div class="form-actions">
-              <button type="button" class="btn btn-secondary" data-native-inventory-action="load">Load status</button>
-              <button type="button" class="btn btn-secondary" data-native-inventory-action="save">Save native setup</button>
-              <button type="button" class="btn btn-secondary" data-native-inventory-action="test">Test saved read access</button>
+              <button type="button" class="btn btn-primary" data-native-inventory-action="save" disabled>Save connection</button>
               <button type="button" class="btn btn-secondary" data-native-inventory-action="reset">Reset to deployment source</button>
               </div>
-              <p role="status" id="int-native-unifi-status">Load native status before editing. No credentials have been read into this page.</p>
+              </fieldset>
+              </details>
           </section>
           <section class="content-block" id="int-native-portainer" data-native-inventory="portainer" data-integration-section="tools" aria-labelledby="native-portainer-title">
               <h3 id="native-portainer-title">Portainer read setup</h3>
               <p class="form-hint">Use an API access token belonging to a read-only Portainer user scoped to the intended Docker environments. HTTPS with normal CA validation or a separately verified certificate pin is required. No Docker socket or container actions are exposed.</p>
+              <p class="native-inventory-state" id="int-native-portainer-state" role="status">Loading saved connection...</p>
+              <dl class="native-inventory-summary">
+                <div><dt>Portainer</dt><dd id="int-native-portainer-effective-origin">Checking saved configuration...</dd></div>
+                <div><dt>API token</dt><dd id="int-native-portainer-credential">Checking saved credential...</dd></div>
+                <div><dt>Configuration source</dt><dd id="int-native-portainer-source">Checking native source...</dd></div>
+              </dl>
+              <div class="form-actions">
+                <button type="button" class="btn btn-secondary" data-native-inventory-action="load">Refresh status</button>
+                <button type="button" class="btn btn-secondary" data-native-inventory-action="test" disabled>Test saved access</button>
+              </div>
+              <p role="status" id="int-native-portainer-status">Loading configuration only. No connection test has run.</p>
+              <details class="native-inventory-edit" id="int-native-portainer-edit">
+              <summary>Edit connection</summary>
+              <p class="form-hint">Current non-secret values appear below. Leave the replacement token empty to keep the saved token.</p>
+              <fieldset id="int-native-portainer-fields" disabled aria-label="Portainer connection settings">
               <div class="native-inventory-form-grid">
               <div class="form-group">
               <label for="int-native-portainer-origin">HTTPS Portainer origin</label>
-              <input id="int-native-portainer-origin" class="input" type="url" placeholder="https://portainer.example:9443" />
+              <input id="int-native-portainer-origin" name="portainer-origin" class="input" type="url" autocomplete="off" spellcheck="false" placeholder="https://portainer.example:9443" />
               </div>
               <div class="form-group">
-              <label for="int-native-portainer-secret">API access token (blank retains current)</label>
-              <input id="int-native-portainer-secret" class="input" type="password" autocomplete="new-password" maxlength="2048" />
+              <label for="int-native-portainer-secret">Replacement API token (optional)</label>
+              <input id="int-native-portainer-secret" name="portainer-replacement-token" class="input" type="password" autocomplete="new-password" maxlength="2048" aria-describedby="int-native-portainer-credential" />
               </div>
               <div class="form-group">
               <label for="int-native-portainer-pin">Optional administrator-verified SHA-256 certificate pin</label>
-              <input id="int-native-portainer-pin" class="input" type="text" maxlength="64" placeholder="64 hexadecimal characters; blank uses normal CA verification" />
+              <input id="int-native-portainer-pin" name="portainer-certificate-pin" class="input" type="text" autocomplete="off" spellcheck="false" maxlength="64" placeholder="64 hexadecimal characters; blank uses normal CA verification" />
               </div>
               </div>
               <div class="form-group">
               <label><input id="int-native-portainer-clear" type="checkbox" /> Clear saved API token (no fallback)</label>
               </div>
               <div class="form-actions">
-              <button type="button" class="btn btn-secondary" data-native-inventory-action="load">Load status</button>
-              <button type="button" class="btn btn-secondary" data-native-inventory-action="save">Save native setup</button>
-              <button type="button" class="btn btn-secondary" data-native-inventory-action="test">Test saved read access</button>
+              <button type="button" class="btn btn-primary" data-native-inventory-action="save" disabled>Save connection</button>
               <button type="button" class="btn btn-secondary" data-native-inventory-action="reset">Reset to unconfigured deployment source</button>
               </div>
-              <p role="status" id="int-native-portainer-status">Native plugin, exact read grant and a read-only account token are required.</p>
+              </fieldset>
+              </details>
           </section>
           <div class="content-block" data-integration-section="tools">
             <h3>Architecture refresh and manual overlays</h3>
@@ -2075,7 +2104,7 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=1"></script>
-  <script src="/js/admin.js?v=115"></script>
+  <script src="/js/admin.js?v=116"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

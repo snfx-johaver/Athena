@@ -261,8 +261,8 @@ function uiContracts(overview) {
 
 async function inventoryContracts() {
   const panels = ['unifi', 'portainer'].map(provider => ({
-    dataset: { nativeInventory: provider }, addEventListener(_type, handler) { this.click = handler; },
-    querySelectorAll: () => [],
+    dataset: { nativeInventory: provider }, addEventListener(type, handler) { this[type] = handler; },
+    querySelectorAll: () => [], setAttribute() {},
   }));
   const nodes = new Map();
   const node = id => {
@@ -272,13 +272,20 @@ async function inventoryContracts() {
   const calls = [];
   const context = vm.createContext({
     document: { querySelectorAll: () => panels, getElementById: node }, headers: () => ({}), AbortSignal,
+    window: { confirm: () => true },
     fetch: async (url, options) => {
       calls.push({ url, ...options });
-      return { ok: true, json: async () => ({ revision: 'fixture-revision', origin: 'https://fixture.invalid',
-        username: 'fixture-reader', site: 'default', secretConfigured: true, owner: 'native', mode: 'override' }) };
+      return { ok: true, json: async () => url.endsWith('/test')
+        ? { ok: true, complete: true, count: 10, observedAt: new Date().toISOString() }
+        : { provider: url.includes('/unifi') ? 'unifi' : 'portainer',
+          revision: 'fixture-revision', origin: 'https://fixture.invalid', configured: true, certificateSha256: '',
+          username: 'fixture-reader', site: 'default', secretConfigured: true, owner: 'openclaw-native', mode: 'override' } };
     },
   });
-  vm.runInContext(js.slice(js.indexOf('  const nativeInventoryRevisions'), js.indexOf('  function updateSearchIntegrationStatus')), context);
+  const begin = js.indexOf('  const nativeInventoryStates');
+  const end = js.indexOf('  function updateSearchIntegrationStatus', begin);
+  assert(begin > 0 && end > begin, 'exercise the shipped native settings controller');
+  vm.runInContext(js.slice(begin, end), context);
   for (const panel of panels) {
     const provider = panel.dataset.nativeInventory;
     const markup = html.match(new RegExp(`<section[^>]+id="int-native-${provider}"[^]*?</section>`))?.[0];

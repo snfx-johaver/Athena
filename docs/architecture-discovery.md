@@ -168,6 +168,17 @@ CSRF. Overlay nodes require a unique `manual-*` ID, label and detail. Edges must
 reference existing nodes and use a supported kind. Limits are 100 nodes and 400
 edges. The catalogue cannot be replaced through this API.
 
+Native UniFi and Portainer connection panels load their effective configuration
+automatically, independently of the general integration form. The summary shows
+the current origin, configuration source and whether a secret is saved; saved
+passwords and API tokens are never returned or filled into inputs. Editing and
+testing remain disabled until a valid native revision is loaded. Replacement
+secrets are optional, refresh confirms before discarding edits, and credential
+removal or reset requires explicit confirmation. A failed status read is shown
+as unavailable, not as an unconfigured connection. Configuration loading is not
+a connectivity test; **Test saved access** performs the authenticated inventory
+read using saved settings.
+
 Configuration must persist successfully before a cache invalidation or success
 response. There is no JSON/disk fallback on PG failure. Runtime snapshots are
 derived process-local data and are intentionally not persisted. Preserve the

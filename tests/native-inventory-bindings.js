@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { EventEmitter } = require('node:events');
+const vm = require('node:vm');
 const { createNativeInventoryBridge, createInventoryAdminHandler, callNative } = require('../lib/nativeInventoryBridge');
 const { discoverInfrastructure } = require('../lib/architecture/discovery');
 const { createArchitectureService } = require('../lib/architectureService');
@@ -316,10 +317,169 @@ async function main() {
     assert.match(server, /app\.post\('\/api\/admin\/architecture\/bindings\/:provider\/test', requireAuth, architectureRefreshLimiter/);
     const admin = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
     assert.match(admin, /secret\.value = ''/);
-    assert.match(admin, /nativeInventoryRevisions/);
-    assert.doesNotMatch(admin.slice(admin.indexOf('const nativeInventoryRevisions'), admin.indexOf('function updateSearchIntegrationStatus')),
+    assert.match(admin, /void loadNativeInventorySettings\(\)/);
+    assert.doesNotMatch(admin.slice(admin.indexOf('const nativeInventoryStates'), admin.indexOf('function updateSearchIntegrationStatus')),
       /localStorage|sessionStorage|console\./);
     assert.match(require('../package.json').scripts['test:unifi'], /native-inventory-bindings\.js/);
+  });
+  function adminFixture() {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
+    const begin = source.indexOf('  const nativeInventoryStates = new Map();');
+    const end = source.indexOf('  function updateSearchIntegrationStatus', begin);
+    assert(begin > 0 && end > begin, 'exercise the actual native settings controller');
+    const elements = new Map(), requests = [], pending = new Map(), failures = new Map(), invalid = new Set(), overrides = new Map();
+    const element = id => {
+      if (!elements.has(id)) elements.set(id, { value: '', checked: false, disabled: false, open: false, textContent: '' });
+      return elements.get(id);
+    };
+    const panels = ['unifi', 'portainer'].map(provider => ({
+      dataset: { nativeInventory: provider }, listeners: {}, attributes: {},
+      buttons: ['load', 'save', 'test', 'reset'].map(action => ({
+        dataset: { nativeInventoryAction: action }, disabled: false,
+      })),
+      querySelectorAll() { return this.buttons; },
+      setAttribute(key, value) { this.attributes[key] = value; },
+      addEventListener(key, listener) { this.listeners[key] = listener; },
+    }));
+    let confirm = true;
+    const settings = provider => ({ provider, owner: 'openclaw-native', revision: 'revision-' + provider,
+      configured: true, secretConfigured: true, mode: provider === 'unifi' ? 'deployment' : 'override',
+      origin: 'https://' + provider + '.example', certificateSha256: 'a'.repeat(64),
+      ...(provider === 'unifi' ? { site: 'fixture-site', username: 'fixture-reader' } : {}),
+      ...overrides.get(provider) });
+    const context = {
+      document: { getElementById: element, querySelectorAll: () => panels },
+      window: { confirm: () => confirm }, headers: () => ({ 'X-CSRF-Token': 'fixture-csrf' }), AbortSignal,
+      fetch: async (url, init) => {
+        requests.push({ url, ...init });
+        const provider = url.includes('/unifi') ? 'unifi' : 'portainer';
+        if (pending.has(provider)) await pending.get(provider);
+        return { ok: !failures.has(provider), json: async () => failures.has(provider)
+          ? { error: failures.get(provider) } : invalid.has(provider) ? {} : url.endsWith('/test')
+            ? { ok: true, complete: true, count: 0, observedAt: new Date().toISOString() } : settings(provider) };
+      },
+    };
+    vm.createContext(context);
+    vm.runInContext(source.slice(begin, end), context);
+    const run = script => vm.runInContext(script, context);
+    const action = (provider, name) => run(`runNativeInventoryAction(
+      document.querySelectorAll()[${provider === 'unifi' ? 0 : 1}], '${name}')`);
+    return { run, action, requests, pending, failures, invalid, overrides, panels,
+      field: (provider, name) => element('int-native-' + provider + '-' + name),
+      confirm: value => { confirm = value; } };
+  }
+  await test('Admin automatically loads both native owners independently, showing saved configuration without secrets or test claims', async () => {
+    const f = adminFixture();
+    assert.equal(f.field('unifi', 'fields').disabled, true);
+    const before = f.requests.length;
+    await f.action('unifi', 'save');
+    assert.equal(f.requests.length, before, 'cannot save unread settings');
+    let release;
+    f.pending.set('unifi', new Promise(resolve => { release = resolve; }));
+    const loading = f.run('loadNativeInventorySettings()');
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(f.requests.length, 2, 'slow UniFi does not prevent Portainer loading');
+    assert.equal(f.field('unifi', 'fields').disabled, true);
+    assert.equal(f.field('portainer', 'origin').value, 'https://portainer.example');
+    release();
+    await loading;
+    assert(f.requests.every(request => request.method === 'GET' && request.cache === 'no-store'));
+    assert.equal(f.field('unifi', 'origin').value, 'https://unifi.example');
+    assert.equal(f.field('unifi', 'username').value, 'fixture-reader');
+    assert.equal(f.field('unifi', 'site').value, 'fixture-site');
+    assert.equal(f.field('unifi', 'source').textContent, 'Deployment configuration');
+    assert.equal(f.field('portainer', 'source').textContent, 'Saved native override');
+    for (const provider of ['unifi', 'portainer']) {
+      assert.equal(f.field(provider, 'secret').value, '');
+      assert.match(f.field(provider, 'credential').textContent, /saved securely/);
+      assert.match(f.field(provider, 'state').textContent, /Configured.*not tested/);
+      assert.equal(f.field(provider, 'edit').open, false);
+      assert.equal(f.field(provider, 'fields').disabled, false);
+    }
+  });
+  await test('Admin errors and success-shaped invalid reads cannot imply empty configuration or enable writes, and retry recovers', async () => {
+    const f = adminFixture();
+    f.failures.set('unifi', 'Native owner unavailable');
+    f.invalid.add('portainer');
+    await f.run('loadNativeInventorySettings()');
+    for (const provider of ['unifi', 'portainer']) {
+      assert.match(f.field(provider, 'state').textContent, /unavailable.*not evidence of an empty setup/);
+      assert.equal(f.field(provider, 'fields').disabled, true);
+      const panel = f.panels.find(p => p.dataset.nativeInventory === provider);
+      assert.equal(panel.buttons.find(b => b.dataset.nativeInventoryAction === 'load').disabled, false);
+      assert.equal(panel.buttons.find(b => b.dataset.nativeInventoryAction === 'save').disabled, true);
+    }
+    f.failures.clear(); f.invalid.clear();
+    await f.run('loadNativeInventorySettings()');
+    assert.equal(f.field('unifi', 'fields').disabled, false);
+  });
+  await test('Admin distinguishes genuinely missing credentials from failed tests of an existing configured connection', async () => {
+    const f = adminFixture();
+    f.overrides.set('portainer', { configured: false, secretConfigured: false, origin: '' });
+    await f.run('loadNativeInventorySettings()');
+    assert.match(f.field('portainer', 'state').textContent, /Not configured/);
+    assert.match(f.field('portainer', 'credential').textContent, /No api token configured/i);
+    assert.equal(f.field('portainer', 'edit').open, true);
+    await f.action('unifi', 'test');
+    assert.match(f.field('unifi', 'state').textContent, /verified/);
+    f.failures.set('unifi', 'Connection timed out');
+    await f.action('unifi', 'test');
+    assert.match(f.field('unifi', 'state').textContent, /could not be verified/);
+    assert.equal(f.field('unifi', 'origin').value, 'https://unifi.example');
+    assert.match(f.field('unifi', 'credential').textContent, /saved securely/);
+    assert.equal(f.field('unifi', 'fields').disabled, false, 'failed tests do not discard loaded settings');
+  });
+  await test('Admin background reads and cancelled refresh preserve edits; saved tests do not discard replacement credentials', async () => {
+    const f = adminFixture();
+    await f.run('loadNativeInventorySettings()');
+    f.field('unifi', 'secret').value = 'synthetic-replacement';
+    f.field('unifi', 'origin').value = 'https://edited.example';
+    f.panels[0].listeners.input();
+    let count = f.requests.length;
+    await f.run('loadNativeInventorySettings()');
+    assert.equal(f.requests.length, count + 1, 'dirty UniFi skipped; clean Portainer can reload');
+    f.confirm(false); count = f.requests.length;
+    await f.action('unifi', 'load');
+    assert.equal(f.requests.length, count);
+    assert.equal(f.field('unifi', 'origin').value, 'https://edited.example');
+    await f.action('unifi', 'test');
+    assert.equal(f.requests.at(-1).method, 'POST');
+    assert.equal(f.requests.at(-1).body, undefined);
+    assert.equal(f.field('unifi', 'secret').value, 'synthetic-replacement');
+    assert.match(f.field('unifi', 'status').textContent, /0 records/);
+    assert.match(f.field('unifi', 'state').textContent, /verified/);
+    f.confirm(true);
+    await f.action('unifi', 'load');
+    assert.equal(f.field('unifi', 'secret').value, '');
+    assert.equal(f.field('unifi', 'origin').value, 'https://unifi.example');
+  });
+  await test('Admin saves retain blank secrets with exact native revision; destructive changes require confirmation and failed writes require reload', async () => {
+    const f = adminFixture();
+    await f.run('loadNativeInventorySettings()');
+    await f.action('portainer', 'save');
+    const body = JSON.parse(f.requests.at(-1).body);
+    assert.equal(body.expectedRevision, 'revision-portainer');
+    assert.equal(body.values.apiKey, '');
+    assert.equal(body.clearCredentials, false);
+    assert.equal(f.requests.at(-1).headers['X-CSRF-Token'], 'fixture-csrf');
+    f.confirm(false);
+    f.field('portainer', 'clear').checked = true;
+    let count = f.requests.length;
+    await f.action('portainer', 'save');
+    await f.action('portainer', 'reset');
+    assert.equal(f.requests.length, count);
+    f.confirm(true);
+    await f.action('portainer', 'reset');
+    assert.deepEqual(JSON.parse(f.requests.at(-1).body),
+      { expectedRevision: 'revision-portainer', resetToDeployment: true });
+    f.failures.set('portainer', 'Save was not confirmed');
+    f.field('portainer', 'secret').value = 'synthetic-replacement';
+    await f.action('portainer', 'save');
+    assert.equal(f.field('portainer', 'secret').value, '');
+    assert.equal(f.field('portainer', 'fields').disabled, true);
+    count = f.requests.length;
+    await f.action('portainer', 'save');
+    assert.equal(f.requests.length, count, 'never retry a possibly committed write with a stale revision');
   });
   await test('actual Portainer entry requires the SDK raw envelope, root authority and complete fresh proof', async () => {
     const entry = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-portainer', 'index.mjs');

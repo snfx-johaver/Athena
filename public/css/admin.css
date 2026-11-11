@@ -2746,6 +2746,55 @@ input:checked + .toggle-slider--auth {
   gap: 0 24px;
 }
 
+.native-inventory-state {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.native-inventory-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 16px 24px;
+  padding: 18px;
+  margin: 16px 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg3);
+}
+
+.native-inventory-summary div {
+  min-width: 0;
+}
+
+.native-inventory-summary dt {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.native-inventory-summary dd {
+  margin: 6px 0 0;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+.native-inventory-edit {
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+
+.native-inventory-edit summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+
+.native-inventory-edit fieldset {
+  min-width: 0;
+  padding: 0;
+  margin: 16px 0 0;
+  border: 0;
+}
+
 [data-native-inventory] .form-actions {
   flex-wrap: wrap;
 }
