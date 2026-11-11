@@ -3,6 +3,21 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.4](https://github.com/snfx-johaver/Athena/compare/v5.52.3...v5.52.4) (2026-11-11)
+
+
+### Fixed
+
+* **frost:** apply user-facing relevance across replies 1276d3f
+* **todo:** accept equivalent Graph pagination escaping a93419a
+* **todo:** explain registration errors and refresh setup csrf 99da313
+* **todo:** read omitted Graph checklist relationships a488fe1
+
+
+### Documentation
+
+* **frost:** consolidate native guidance ownership 1cf4ca6
+
 ## [5.52.3](https://github.com/snfx-johaver/Athena/compare/v5.52.2...v5.52.3) (2026-11-11)
 
 
