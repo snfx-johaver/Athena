@@ -147,6 +147,11 @@ Only redacted configuration/status reaches Admin. Keep this local directory
 private and on persistent storage. Do not copy tokens into repository defaults,
 widget preferences, browser storage, logs or model context.
 
+When Microsoft omits or partially expands a task's checklist relationship,
+the native client reads its checklist endpoint explicitly with bounded
+concurrency and the same deadline. Missing expansion never means no subtasks;
+revisions and write readback use the complete checklist.
+
 Enable the widget separately using **Save widget catalogue**. It follows the
 [Mushroom Addition task card layout](https://github.com/snfx-johaver/mushroom-addition/blob/main/docs/TODO.md):
 list navigation, sort selector, refresh/add icons, separate completion,

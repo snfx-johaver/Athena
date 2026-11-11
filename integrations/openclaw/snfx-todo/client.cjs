@@ -63,6 +63,11 @@ function projectList(raw) {
       || typeof raw.isOwner !== 'boolean') fail('invalid-graph-list');
   return { id: raw.id, title: raw.displayName, shared: raw.isShared === true, owner: raw.isOwner };
 }
+function projectChecklistItem(step) {
+  if (!object(step) || !id(step.id) || !text(step.displayName, 500, true)
+      || typeof step.isChecked !== 'boolean') fail('invalid-graph-checklist');
+  return { id: step.id, title: step.displayName, completed: step.isChecked };
+}
 function projectTask(raw) {
   if (!object(raw) || !id(raw.id) || !text(raw.title, 500, true)
       || !['notStarted', 'inProgress', 'completed', 'waitingOnOthers', 'deferred'].includes(raw.status)
@@ -72,11 +77,7 @@ function projectTask(raw) {
         || !['text', 'html'].includes(raw.body.contentType?.toLowerCase()))
       || !Array.isArray(raw.checklistItems) || raw.checklistItems.length > MAX_ITEMS
       || raw['checklistItems@odata.nextLink']) fail('invalid-graph-task');
-  const checklist = raw.checklistItems.map(step => {
-    if (!object(step) || !id(step.id) || !text(step.displayName, 500, true)
-        || typeof step.isChecked !== 'boolean') fail('invalid-graph-checklist');
-    return { id: step.id, title: step.displayName, completed: step.isChecked };
-  });
+  const checklist = raw.checklistItems.map(projectChecklistItem);
   if (new Set(checklist.map(step => step.id)).size !== checklist.length) fail('duplicate-checklist-id');
   const due = raw.dueDateTime;
   if (due != null && (!object(due) || !text(due.dateTime, 60) || !text(due.timeZone, 100)
@@ -301,15 +302,36 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
       const selected = lists.find(list => list.id === listId);
       if (!selected) fail('todo-list-unavailable');
       const tasksUrl = GRAPH + '/' + encodeURIComponent(listId) + '/tasks';
+      async function completeTask(raw) {
+        if (!object(raw) || !id(raw.id)) fail('invalid-graph-task');
+        if (raw.checklistItems === undefined || raw['checklistItems@odata.nextLink'] !== undefined) {
+          // Personal-account Graph responses can omit this relationship despite $expand.
+          const checklist = await collection(tasksUrl + '/' + encodeURIComponent(raw.id) + '/checklistItems', step => {
+            projectChecklistItem(step);
+            return step;
+          });
+          raw = { ...raw, checklistItems: checklist };
+          delete raw['checklistItems@odata.nextLink'];
+        }
+        return projectTask(raw);
+      }
       if (input.operation === 'snapshot') {
-        const result = { ...base, lists, listId, tasks: await collection(tasksUrl + '?$expand=checklistItems', projectTask) };
+        const rawTasks = await collection(tasksUrl + '?$expand=checklistItems', raw => {
+          if (!object(raw) || !id(raw.id)) fail('invalid-graph-task');
+          return raw;
+        });
+        const tasks = [];
+        for (let offset = 0; offset < rawTasks.length; offset += 4) {
+          tasks.push(...await Promise.all(rawTasks.slice(offset, offset + 4).map(completeTask)));
+        }
+        const result = { ...base, lists, listId, tasks };
         if (Buffer.byteLength(JSON.stringify(result)) > 2 * 1024 * 1024) fail('todo-list-too-large');
         return result;
       }
       const taskUrl = tasksUrl + '/' + encodeURIComponent(input.taskId || '');
       let before;
       if (input.operation !== 'create') {
-        before = projectTask(await graph(taskUrl + '?$expand=checklistItems'));
+        before = await completeTask(await graph(taskUrl + '?$expand=checklistItems'));
         if (before.revision !== input.expectedRevision) fail('todo-conflict');
         if (input.checklistId && !before.checklist.some(step => step.id === input.checklistId)) fail('todo-checklist-unavailable');
       }
@@ -329,7 +351,7 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
         if (input.operation === 'delete') {
           if (freshRaw !== null) fail('unconfirmed-todo-delete');
         } else {
-          const fresh = projectTask(freshRaw);
+          const fresh = await completeTask(freshRaw);
           const target = checklist ? fresh.checklist.find(step => step.id === writtenId) : fresh;
           if (remove) {
             if (target) fail('unconfirmed-todo-delete');

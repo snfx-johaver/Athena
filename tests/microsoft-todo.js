@@ -118,7 +118,7 @@ function fixture(options = {}) {
   let clock = Date.now();
   const calls = [];
   const tasks = new Map([['task-one', rawTask()], ['task-two', rawTask('task-two')]]);
-  const controls = { ignoreWrite: false, failReadback: false, failWrite: false, badPage: '',
+  const controls = { ignoreWrite: false, failReadback: false, failWrite: false, badPage: '', omitChecklist: false,
     nextDeviceOAuth: null, nextOAuth: null, saves: 0 };
   const client = createTodoClient({
     rootDir: path.join(__dirname, 'synthetic-private-store-never-created'),
@@ -150,9 +150,20 @@ function fixture(options = {}) {
       if (method === 'GET') {
         if (parts.length === 5) return json({ value: [{ id: 'list-one', displayName: 'Personal', isOwner: true, isShared: false }],
           ...(controls.badPage ? { '@odata.nextLink': controls.badPage } : {}) });
-        if (parts.length === 7) return json({ value: [...tasks.values()] });
+        const wireTask = task => {
+          if (!controls.omitChecklist) return task;
+          const raw = { ...task };
+          delete raw.checklistItems;
+          if (controls.omitChecklist === 'partial') {
+            raw.checklistItems = [];
+            raw['checklistItems@odata.nextLink'] = 'https://outside.invalid/untrusted-expanded-page';
+          }
+          return raw;
+        };
+        if (parts.length === 7) return json({ value: [...tasks.values()].map(wireTask) });
         if (controls.failReadback) throw new Error('planted readback failure');
-        return tasks.has(taskId) ? json(tasks.get(taskId)) : json({ error: 'missing' }, 404);
+        if (parts[8] === 'checklistItems') return json({ value: tasks.get(taskId).checklistItems });
+        return tasks.has(taskId) ? json(wireTask(tasks.get(taskId))) : json({ error: 'missing' }, 404);
       }
       if (controls.failWrite) throw new Error('planted write failure');
       const changes = init.body ? JSON.parse(init.body) : {};
@@ -255,6 +266,22 @@ test('snapshots preserve duplicate titles, provider order, subtasks, dates and i
   f.controls.badPage = 'https://outside.invalid/steal';
   await assert.rejects(f.execute({ operation: 'lists' }), /invalid-graph-pagination/);
   assert.equal(f.calls.some(call => call.url.includes('outside.invalid')), false);
+});
+test('omitted or partial expanded checklists are read explicitly, never treated as empty', async () => {
+  for (const shape of [true, 'partial']) {
+    const f = fixture();
+    const expected = projectTask(f.tasks.get('task-one'));
+    f.controls.omitChecklist = shape;
+    const result = await f.execute({ operation: 'snapshot' });
+    assert.deepEqual(result.tasks[0], expected);
+    assert.equal(f.calls.filter(call => new URL(call.url).pathname.endsWith('/checklistItems')).length, 2);
+    assert.equal(f.calls.some(call => call.url.includes('outside.invalid')), false);
+    await f.execute({ operation: 'update', listId: 'list-one', taskId: expected.id,
+      expectedRevision: expected.revision, changes: { title: 'Updated with complete checklist' } });
+    assert.equal(f.tasks.get(expected.id).title, 'Updated with complete checklist');
+    delete f.tasks.get(expected.id).checklistItems[0].isChecked;
+    await assert.rejects(f.execute({ operation: 'snapshot' }), /invalid-graph-checklist/);
+  }
 });
 test('existing task and checklist mutations use exact IDs, reread revisions and verify changed state', async () => {
   const f = fixture();
