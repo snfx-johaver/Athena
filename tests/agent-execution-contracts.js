@@ -852,6 +852,13 @@ check('board actions are constrained by agent ownership and authorization', () =
     ).error,
     /not owned/,
   );
+  assert.strictEqual(boardActionPermission('curator', 'openclaw', 'media.read', 'execute', 'media.search').ok, true);
+  assert.strictEqual(boardActionPermission('curator', 'openclaw', 'media.read', 'prepare', 'media.search').ok, true);
+  assert.strictEqual(boardActionPermission('curator', 'openclaw', 'media.read', 'observe', 'media.search').ok, true);
+  assert.strictEqual(boardActionPermission('curator', 'openclaw', 'media.read', 'invalid', 'media.search').ok, false);
+  for (const mode of ['observe', 'prepare']) {
+    assert.strictEqual(boardActionPermission('curator', 'openclaw', 'media.request', mode, 'media.request').ok, false);
+  }
 });
 
 check('personal mail/calendar declaration belongs to NEXUS without moving other Graph scopes', () => {

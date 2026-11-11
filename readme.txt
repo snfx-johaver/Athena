@@ -758,6 +758,13 @@ The two older presentation identities and legacy runtime-library board remain
 accessible through History but no longer appear as additional active boards
 when the canonical board exists; publishers cannot revive those retired IDs.
 Existing Curator inspection uses the normal frozen-action authorization flow.
+Board-action approval is an operation-specific minimum, shared by the website
+and native consumer: observe < prepare < execute. Immediate read-only actions
+are queued as observe; prepared read requests and older stronger requests run
+at the operation's lower authority, never with extra mutation permission.
+Insufficient approval, wrong owners/runtimes, unbounded payloads and mismatched
+message targets/content remain blocked. A blocked historical request is not
+replayed automatically; the owner can submit a fresh request after the fix.
 Library maintenance buttons require confirmation and CSRF, queue fixed Kometa
 jobs, and distinguish queued receipts from completion. No media mutations run
 automatically while loading or refreshing the dashboard.
@@ -1416,6 +1423,7 @@ snfx-online/
     frostSynopsis.js          Conversation synopsis generation
     agentBoardContext.js      Deterministic current-board grounding for explicit agent status questions
     agentExecutionContracts.js Canonical mandates, operations, approvals, receipts and handoff policy
+    agentAuthorization.js     Shared minimum approval checks; operation policy remains the execution ceiling
     agentResponsibilityProjection.js Closed source-controlled role, capability and approval summaries
     approvalContracts.js      Frozen approval classification, redacted previews, fingerprints and envelopes
     agentTaskPolicy.js        Bounded low-risk Agent operation inference

@@ -13,7 +13,7 @@ async function main() {
   try {
     const extension = path.join(packageRoot, 'snfx-board-publisher');
     const staged = packageBoardPublisher(extension);
-    assert.strictEqual(staged.files.length, 21);
+    assert.strictEqual(staged.files.length, 22);
     for (const file of staged.files) {
       const bytes = fs.readFileSync(path.join(extension, file.path));
       assert.strictEqual(bytes.length, file.bytes);
@@ -32,6 +32,10 @@ async function main() {
       fs.readFileSync(path.join(extension, 'hearth-messaging-contract.cjs')),
       fs.readFileSync(path.join(__dirname, '..', 'lib', 'hearthMessagingContract.js')),
     );
+    assert.deepStrictEqual(
+      fs.readFileSync(path.join(extension, 'agent-authorization.cjs')),
+      fs.readFileSync(path.join(__dirname, '..', 'lib', 'agentAuthorization.js')),
+    );
     const sdk = path.join(packageRoot, 'node_modules', 'openclaw');
     fs.mkdirSync(sdk, { recursive: true });
     fs.writeFileSync(path.join(sdk, 'package.json'), JSON.stringify({
@@ -49,6 +53,10 @@ async function main() {
         const consumer = await import(${JSON.stringify(consumerUrl)});
         assert.equal(entry.default.id, 'snfx-board-publisher');
         assert.equal(typeof consumer.createActionConsumer, 'function');
+        assert.equal(consumer.testing.executionPermission({
+          agent_key: 'curator', capability: 'media.read', authorization_mode: 'execute',
+          action_payload: { target: { operation: 'media.search' } },
+        }).ok, true);
         for (const nativePrimary of [false, true]) {
           const tools = [], services = [], hooks = [], methods = [];
           entry.default.register({
@@ -791,6 +799,25 @@ async function main() {
   assert.doesNotMatch(statusPrompt, /read every message/);
   assert.doesNotMatch(statusPrompt, /Contract tools: \[/);
   assert.strictEqual(actionTesting.executionPermission(statusAction).ok, true);
+  const { boardActionPermission, contracts } = require('../lib/agentExecutionContracts');
+  for (const [agent, contract] of Object.entries(contracts.agents)) {
+    for (const [operation, policy] of Object.entries(contract.operations)) {
+      for (const mode of ['observe', 'prepare', 'execute', 'invalid', 'feedback']) {
+        const allowed = contract.runtimes.includes('openclaw')
+          && (!policy.runtimes || policy.runtimes.includes('openclaw'))
+          && ['observe', 'prepare', 'execute'].indexOf(mode) >= ['observe', 'prepare', 'execute'].indexOf(policy.approval)
+          && ['observe', 'prepare', 'execute'].includes(mode);
+        const native = actionTesting.executionPermission({
+          agent_key: agent, capability: policy.capability, authorization_mode: mode,
+          action_payload: { target: { operation } },
+        });
+        assert.strictEqual(native.ok, allowed, `${agent}/${operation}/${mode}`);
+        if (mode !== 'feedback') {
+          assert.strictEqual(boardActionPermission(agent, 'openclaw', policy.capability, mode, operation).ok, allowed);
+        }
+      }
+    }
+  }
   assert.strictEqual(actionTesting.strictAgentOperation({
     capability: 'market.read',
     action_payload: {
@@ -876,6 +903,76 @@ async function main() {
     statusConsumer.stop();
     global.fetch = originalFetch;
     fs.rmSync(statusSpoolPath, { force: true });
+  }
+
+  const { ACTIONS } = require('../lib/frostBoardActionCatalog');
+  const { prepareActionRequest } = require('../lib/frostActions');
+  const owners = {
+    'openclaw-grid-runtime': 'grid', 'openclaw-curator-library': 'curator',
+    'openclaw-hearth-channels': 'hearth', 'openclaw-keeper-memory': 'keeper',
+    'aureus-mandate': 'aureus', 'pulse-mandate': 'pulse', 'envoy-private-mandate': 'envoy',
+  };
+  let inspectionCase = 0;
+  for (const [slug, entries] of Object.entries(ACTIONS)) {
+    for (const item of entries) {
+      if (item.target.operation === 'channels.inspect') continue; // Dedicated minimized adapter covered above.
+      for (const actionType of item.immediate ? ['do_now', 'send'] : ['send']) {
+        for (const legacy of [false, true]) {
+          const prepared = prepareActionRequest({
+            board: { slug, agent_key: owners[slug], metadata: { action_runtime: 'openclaw' }, checksum: 'a'.repeat(64) },
+            item, actionType, owner: 'owner@example.test',
+            idempotencyKey: 'inspection-consumer-12345678',
+          });
+          assert.ifError(prepared.error);
+          const request = prepared.action;
+          const action = {
+            id: '32345678-1234-4234-9234-' + String(++inspectionCase).padStart(12, '0'),
+            board_slug: slug, item_id: item.id, item_label: item.label,
+            agent_key: owners[slug], action_type: actionType, capability: request.capability,
+            action_payload: request.actionPayload,
+            authorization_mode: legacy ? actionType === 'do_now' ? 'execute' : 'prepare' : request.authorizationMode,
+          };
+          const inspectionSpool = path.join(os.tmpdir(), `snfx-inspection-${process.pid}-${inspectionCase}.jsonl`);
+          let executed = 0, acknowledged = 0;
+          global.fetch = async (url, init) => {
+            if (String(url).endsWith('/claim')) {
+              return { status: 200, ok: true, text: async () => JSON.stringify({ action }) };
+            }
+            const body = JSON.parse(init.body);
+            assert.strictEqual(body.status, 'completed', body.summary);
+            assert.strictEqual(body.receipt.operation, item.target.operation);
+            acknowledged++;
+            return { status: 200, ok: true, text: async () => '{}' };
+          };
+          const inspectionConsumer = createActionConsumer({
+            endpoint: 'https://example.test/api/frost/actions', token: 'x'.repeat(32),
+            workerId: 'openclaw:test:inspection', pollMs: 300000, spoolPath: inspectionSpool,
+            agentIds: [owners[slug]],
+            execute: async ({ message }) => {
+              executed++;
+              assert.match(message, /Authorization mode: observe/);
+              assert.match(message, /stronger request mode does not authorize additional/);
+              return { text: JSON.stringify({
+                schemaVersion: 1, operation: item.target.operation, status: 'completed',
+                summary: 'Read-only fixture inspected.', evidence: ['fixture reading'], changes: [],
+                validation: ['scope checked'], handoffs: [], errors: [],
+              }) };
+            },
+          });
+          try {
+            await inspectionConsumer.start();
+            assert.strictEqual(executed, 1, `${slug}/${actionType}/${legacy} not dispatched`);
+            assert.strictEqual(acknowledged, 1);
+            await inspectionConsumer.tick();
+            assert.strictEqual(executed, 1, 'same inspection replayed instead of acknowledging durable receipt');
+          } finally {
+            inspectionConsumer.stop();
+            global.fetch = originalFetch;
+            fs.rmSync(inspectionSpool, { force: true });
+          }
+        }
+      }
+    }
   }
 
   const claimed = {
@@ -993,7 +1090,7 @@ async function main() {
   assert.match(consumerSource, /await inspectChannels\(\["signal", "whatsapp"\]\)/);
   assert.match(consumerSource, /delivery_outcome_unknown/);
 
-  console.log('OpenClaw board publisher: 54 checks passed');
+  console.log('OpenClaw board publisher: 56 checks passed');
 }
 
 main().catch((error) => {

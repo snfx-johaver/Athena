@@ -6,6 +6,7 @@ import { dirname } from "node:path";
 
 const require = createRequire(import.meta.url);
 const contractCatalog = require("./agent-execution-contracts.json");
+const { authorizationSatisfies } = require("../../../lib/agentAuthorization");
 const {
   actionInput, validateSource, ISOLATED_EMPTY_OUTPUT_DIAGNOSTIC_CODE,
   projectIsolatedEmptyOutputDiagnostics,
@@ -94,7 +95,7 @@ function executionPermission(action) {
   if (operation[1].runtimes && !operation[1].runtimes.includes("openclaw")) {
     return { ok: false, summary: "Operation is unavailable on OpenClaw." };
   }
-  if (action.authorization_mode !== expected) {
+  if (!authorizationSatisfies(action.authorization_mode, expected)) {
     return { ok: false, summary: `Capability ${action.capability} requires ${expected} authorization.` };
   }
   return { ok: true, operation: operation[0], contract, policy: operation[1] };
@@ -287,8 +288,9 @@ function actionPrompt(action, permission = executionPermission(action)) {
     `Mandate: ${permission.contract?.mandate || "Unavailable"}`,
     `Decision boundary: ${permission.contract?.decisionBoundary || "Unavailable"}`,
     `Operation: ${permission.operation || "unknown"}`,
-    `Authorization mode: ${action.authorization_mode}`,
+    `Authorization mode: ${permission.policy?.approval || "unavailable"}`,
     `Action type: ${action.action_type}`,
+    "The operation's authorization mode is the execution ceiling. A stronger request mode does not authorize additional operations, tools, targets, writes, or sends.",
     `Capability: ${action.capability}`,
     `Contract tools: ${isChannelStatus
       ? "status/readiness capability only"
@@ -507,9 +509,7 @@ export function createActionConsumer({
     } else if (!allowedCapabilities.has(action.capability)) {
       result = { status: "blocked", summary: `Capability ${action.capability} is not allowed by this plugin.` };
     } else if (action.action_type === "do_now"
-        && action.authorization_mode !== "execute"
-        && !(action.authorization_mode === "observe"
-          && action.action_payload?.target?.operation === "channels.inspect")) {
+        && !["observe", "prepare", "execute"].includes(action.authorization_mode)) {
       result = { status: "blocked", summary: "Immediate execution was not explicitly authorized." };
     } else if (action.action_type === "send" && action.authorization_mode !== "prepare") {
       result = { status: "blocked", summary: "Prepared-agent routing has an invalid authorization mode." };

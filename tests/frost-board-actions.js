@@ -398,8 +398,32 @@ check('catalogue read actions execute only through their strict operation schema
     assert.strictEqual(state.createCalls, 1);
   });
   assert.ifError(prepared.error);
-  assert.strictEqual(prepared.action.authorizationMode, 'execute');
+  assert.strictEqual(prepared.action.authorizationMode, 'observe');
   assert.strictEqual(prepared.action.actionPayload.target.operation, 'wellbeing.inspect');
+});
+
+check('all bounded inspection actions use operation authority rather than button intent', () => {
+  const { ACTIONS } = require('../lib/frostBoardActionCatalog');
+  const owners = {
+    'openclaw-grid-runtime': 'grid', 'openclaw-curator-library': 'curator',
+    'openclaw-hearth-channels': 'hearth', 'openclaw-keeper-memory': 'keeper',
+    'aureus-mandate': 'aureus', 'pulse-mandate': 'pulse', 'envoy-private-mandate': 'envoy',
+  };
+  for (const [slug, entries] of Object.entries(ACTIONS)) {
+    for (const entry of entries) {
+      for (const actionType of entry.immediate ? ['do_now', 'send'] : ['send']) {
+        const prepared = actions.prepareActionRequest({
+          board: board({ slug, agent_key: owners[slug], metadata: { action_runtime: 'openclaw' } }),
+          item: entry, actionType, owner: 'owner@example.test',
+          idempotencyKey: 'inspection-authorization-12345678',
+        });
+        assert.ifError(prepared.error);
+        assert.strictEqual(prepared.action.authorizationMode, actionType === 'do_now' ? 'observe' : 'prepare');
+        assert.deepStrictEqual(prepared.action.actionPayload.target, entry.target);
+        assert.deepStrictEqual(prepared.action.actionPayload.payload, entry.payload);
+      }
+    }
+  }
 });
 
 check('an action cannot substitute another operation that shares its broad capability', () => {

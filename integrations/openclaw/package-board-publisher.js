@@ -44,6 +44,14 @@ function packageBoardPublisher(destination) {
   )));
   files.set('action-consumer.mjs', Buffer.from(replaceOnce(
     files.get('action-consumer.mjs').toString('utf8'),
+    'require("../../../lib/agentAuthorization")',
+    'require("./agent-authorization.cjs")',
+  )));
+  files.set('agent-authorization.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'lib', 'agentAuthorization.js'),
+  ));
+  files.set('action-consumer.mjs', Buffer.from(replaceOnce(
+    files.get('action-consumer.mjs').toString('utf8'),
     'require("../../../lib/hearthMessagingContract")',
     'require("./hearth-messaging-contract.cjs")',
   )));
