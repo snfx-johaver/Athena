@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.12](https://github.com/snfx-johaver/Athena/compare/v5.52.11...v5.52.12) (2026-11-11)
+
+
+### Fixed
+
+* **insights:** cancel queued carousel snaps during initial navigation 45eefc2
+
 ## [5.52.11](https://github.com/snfx-johaver/Athena/compare/v5.52.10...v5.52.11) (2026-11-11)
 
 
