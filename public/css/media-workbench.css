@@ -1,0 +1,41 @@
+.media-workbench .mw-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+}
+.media-workbench .mw-filters label { display: grid; gap: 5px; flex: 1 1 130px; min-width: 0; }
+.media-workbench .mw-filters label:first-child { flex-basis: 210px; }
+.media-workbench .mw-filters label > span { color: var(--me-muted); font-size: 12px; }
+.media-workbench .mw-filters input, .media-workbench .mw-filters select {
+  width: 100%; min-width: 0; min-height: 44px; padding: 10px 12px; font: inherit;
+  color: var(--text); background: var(--surface-inset); border: 1px solid var(--border); border-radius: 10px;
+}
+.media-workbench .mw-files { display: grid; gap: 12px; }
+.media-workbench .mw-file {
+  padding: clamp(16px, 2vw, 24px); background: var(--surface-raised);
+  border: 1px solid var(--border); border-radius: var(--radius, 14px); min-width: 0;
+}
+.media-workbench .mw-file > header { display: flex; justify-content: space-between; gap: 16px; }
+.media-workbench .mw-file > header > div { min-width: 0; overflow-wrap: anywhere; }
+.media-workbench .mw-file > header > strong { flex: 0 0 auto; font-variant-numeric: tabular-nums; }
+.media-workbench .mw-file-facts, .media-workbench .mw-tracks { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.media-workbench .mw-track { display: inline-flex; gap: 6px; align-items: center; }
+.media-workbench .mw-track[data-source="embedded"] { border-color: var(--accent2); }
+.media-workbench .mw-track[data-source="sidecar"] { border-color: var(--accent); }
+.media-workbench .mw-route { display: grid; gap: 4px; border-inline-start: 3px solid var(--accent3); padding-inline-start: 12px; margin-top: 16px; }
+.media-workbench .mw-route[data-coverage="present"] { border-color: var(--success); }
+.media-workbench .mw-route[data-coverage="unknown"] { border-color: var(--me-muted); }
+.media-workbench .mw-pipeline { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
+.media-workbench .mw-pipeline > span { display: flex; gap: 8px; align-items: center; font-size: 12px; }
+.media-workbench .mw-pipeline b {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 30px; height: 30px; border: 1px solid var(--border); border-radius: 50%; color: var(--accent);
+}
+.media-workbench .mw-pipeline i { color: var(--me-muted); font-style: normal; }
+.media-workbench .mw-pages { display: flex; justify-content: center; align-items: center; gap: 16px; }
+.media-workbench .mw-pages > span { color: var(--me-muted); font-size: 12px; }
+@media (max-width: 680px) {
+  .media-workbench .mw-file > header { flex-wrap: wrap; }
+  .media-workbench .mw-pipeline { justify-content: start; }
+}

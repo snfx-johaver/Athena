@@ -1,0 +1,201 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const workbench = require('../lib/mediaWorkbench');
+const view = require('../public/js/media-workbench');
+
+const integrations = {
+  mediaSubtitleLanguage: 'nl',
+  radarrUrl: 'https://radarr.example', radarrApiKey: 'fixture-radarr-key',
+  sonarrUrl: 'https://sonarr.example', sonarrApiKey: 'fixture-sonarr-key',
+  bazarrUrl: 'https://bazarr.example', bazarrApiKey: 'fixture-bazarr-key',
+};
+const file = (id, info = {}) => ({ id, size: 3 * 1024 ** 3, path: '/private/source.mkv',
+  mediaInfo: { videoCodec: 'h264', resolution: '1920x1080', videoBitDepth: 8,
+    videoBitrate: 0, audioLanguages: 'eng/dut', subtitles: 'eng/dut', ...info } });
+const track = (code2, extra = {}) => ({ code2, forced: false, hi: false,
+  path: '/private/subtitle.srt', ...extra });
+
+async function main() {
+  let checks = 0;
+  async function check(name, run) {
+    await run();
+    checks++;
+    console.log('  ok ' + name);
+  }
+  await check('subtitle coverage separates full, forced-only, HI-only, absent and unknown; routes do not invent sync', () => {
+    const coverage = tracks => workbench.subtitleEvidence({ subtitles: tracks }, 'nl');
+    assert.equal(coverage([track('nl')]).state, 'present');
+    assert.equal(coverage([track('nl')]).route, 'available');
+    assert.equal(coverage([track('nl', { forced: true })]).state, 'missing');
+    assert.equal(coverage([track('nl', { hi: true })]).state, 'hi-only');
+    assert.equal(coverage([track('nl', { hi: true })]).route, 'clean');
+    assert.equal(coverage([track('en')]).route, 'translate');
+    assert.equal(coverage([track('en', { path: null, embedded_track_id: 0 })]).route, 'inspect-embedded');
+    assert.equal(coverage([]).route, 'search');
+    assert.equal(workbench.subtitleEvidence(null, 'nl').state, 'unknown');
+    assert.throws(() => coverage([{ code2: 'nl' }]), /invalid subtitle tracks/);
+    assert(!JSON.stringify(coverage([track('nl')])).includes('/private'));
+  });
+  await check('technical metadata preserves unknown and zero without estimated savings or device assumptions', () => {
+    const row = workbench.fileRow(file(4, { videoCodec: 'h265', videoDynamicRangeType: 'DV HDR10' }),
+      { kind: 'movie', id: 2, title: '<title>', year: 2020 }, null, 'nl');
+    assert.equal(row.codec, 'hevc');
+    assert.equal(row.bitrate, null);
+    assert.deepEqual(row.audio, ['en', 'nl']);
+    assert.equal(row.advice.operation, 'inspect-dv');
+    assert.equal(row.advice.executable, false);
+    assert.equal(row.subtitles.state, 'unknown');
+    assert(!JSON.stringify(row).includes('/private'));
+    assert(!JSON.stringify(row).includes('saving'));
+    assert.equal(workbench.advice({ codec: 'h264', bitDepth: 10 }).operation, 'compatibility');
+    assert.equal(workbench.advice({ codec: 'vc1' }).operation, 'compatibility');
+    assert.equal(workbench.advice({ codec: null }).operation, 'inspect');
+  });
+  await check('query allowlist rejects array injection, invalid identities, excessive pages and arbitrary paths', () => {
+    for (const input of [{ kind: ['movie'] }, { path: '/private' }, { kind: 'episode' },
+      { kind: 'movie', seriesId: '4' }, { page: '0' }, { page: '401' }, { q: 'a'.repeat(121) },
+      { kind: 'episode', seriesId: '../2' }, { sort: 'arbitrary-sql' }]) {
+      assert.throws(() => workbench.validateQuery(input), { code: 'MEDIA_INVALID_INPUT' });
+    }
+    assert.equal(workbench.validateQuery({ kind: 'episode', seriesId: '14' }).seriesId, 14);
+  });
+  await check('movie inventory joins by exact provider identity, filters/paginates and caches on demand without extra calls', async () => {
+    const calls = [];
+    const read = async (config, pathname) => {
+      calls.push(config.id + pathname);
+      if (config.id === 'radarr') return [
+        { id: 1, title: 'Same title', hasFile: true, movieFile: file(11) },
+        { id: 2, title: 'Same title', hasFile: true, movieFile: file(12, { videoCodec: 'h265' }) },
+        { id: 3, title: 'Without file', hasFile: false },
+      ];
+      return { total: 1, data: [{ radarrId: 2, subtitles: [track('nl')] }] };
+    };
+    const service = workbench.createWorkbench({ read });
+    const first = await service.inspect({}, integrations, {});
+    assert.equal(first.total, 2);
+    assert.equal(first.items[0].subtitles.state, 'unknown');
+    assert.equal(first.items[1].subtitles.state, 'present');
+    assert.equal(first.facets.measuredBytes, 6 * 1024 ** 3);
+    assert.equal(first.facets.knownSizes, 2);
+    assert.equal(calls.length, 2);
+    const review = await service.inspect({ review: '1' }, integrations, {});
+    assert.equal(review.total, 1);
+    assert.equal(review.items[0].providerId, 1);
+    assert.equal(review.facets.files, 1);
+    assert.equal(calls.length, 2);
+    const filtered = await service.inspect({ codec: 'hevc', subtitle: 'present' }, integrations, {});
+    assert.equal(filtered.total, 1);
+    assert.equal(filtered.items[0].providerId, 2);
+    assert.equal(filtered.inventoryTotal, 2);
+    assert.equal(calls.length, 2);
+    await service.inspect({}, { ...integrations, bazarrApiKey: 'rotated-key' }, {});
+    assert.equal(calls.length, 4);
+    assert(!JSON.stringify(first).includes('fixture-'));
+  });
+  await check('Bazarr gaps remain explicit and discard partial/duplicated pages, not fabricated NL coverage', async () => {
+    const service = workbench.createWorkbench({ read: async config => config.id === 'radarr'
+      ? [{ id: 1, hasFile: true, movieFile: file(2) }]
+      : { total: 2, data: [{ radarrId: 1, subtitles: [track('nl')] }] } });
+    const value = await service.inspect({}, integrations, {});
+    assert.equal(value.state, 'degraded');
+    assert.equal(value.items[0].subtitles.state, 'unknown');
+    assert.match(value.gaps[0], /pagination/);
+    const empty = workbench.createWorkbench({ read: async config => config.id === 'radarr' ? [] : { total: 0, data: [] } });
+    const zero = await empty.inspect({}, integrations, {});
+    assert.equal(zero.total, 0);
+    assert.equal(zero.facets.measuredBytes, 0);
+    assert.equal(zero.state, 'available');
+  });
+  await check('television is demand-driven per series, groups physical episode files and never searches by title', async () => {
+    const calls = [];
+    const service = workbench.createWorkbench({ read: async (config, pathname) => {
+      calls.push(config.id + pathname);
+      if (pathname === '/api/v3/series') return [{ id: 5, title: 'Series', statistics: { episodeFileCount: 1 } }];
+      if (pathname === '/api/v3/series/5') return { id: 5, title: 'Series' };
+      if (pathname.startsWith('/api/v3/episodefile?')) return [{ ...file(7), seriesId: 5 }];
+      if (pathname.startsWith('/api/v3/episode?')) return [{ id: 8, seriesId: 5, episodeFileId: 7, seasonNumber: 1, episodeNumber: 2 }];
+      if (pathname.startsWith('/api/episodes?')) return { data: [{ sonarrEpisodeId: 8, subtitles: [track('nl')] }] };
+      throw Error('Unexpected read');
+    } });
+    const series = await service.inspect({ kind: 'series' }, integrations, {});
+    assert.equal(series.total, 1);
+    assert.equal(calls.length, 1);
+    const episodes = await service.inspect({ kind: 'episode', seriesId: '5' }, integrations, {});
+    assert.equal(episodes.total, 1);
+    assert.equal(episodes.items[0].title, 'Series / S01E02');
+    assert.equal(episodes.items[0].providerId, 8);
+    assert.equal(episodes.items[0].subtitles.state, 'present');
+    assert.equal(calls.length, 5);
+  });
+  await check('missing language policy and malformed successful responses fail rather than report an empty healthy library', async () => {
+    await assert.rejects(workbench.createWorkbench().inspect({}, {}, {}), { code: 'MEDIA_UNCONFIGURED' });
+    const service = workbench.createWorkbench({ read: async config => config.id === 'radarr' ? {} : { total: 0, data: [] } });
+    await assert.rejects(service.inspect({}, integrations, {}), /invalid inventory/);
+  });
+  await check('multi-episode files never infer full coverage from only one matching episode', async () => {
+    const service = workbench.createWorkbench({ read: async (_config, pathname) => {
+      if (pathname === '/api/v3/series/5') return { id: 5, title: 'Two episodes' };
+      if (pathname.startsWith('/api/v3/episodefile?')) return [{ ...file(7), seriesId: 5 }];
+      if (pathname.startsWith('/api/v3/episode?')) return [1, 2].map(episodeNumber =>
+        ({ id: episodeNumber, seriesId: 5, episodeFileId: 7, seasonNumber: 1, episodeNumber }));
+      return { data: [{ sonarrEpisodeId: 1, subtitles: [track('nl')] }, { sonarrEpisodeId: 2, subtitles: [] }] };
+    } });
+    const data = await service.inspect({ kind: 'episode', seriesId: '5' }, integrations, {});
+    assert.equal(data.total, 1);
+    assert.equal(data.items[0].subtitles.state, 'unknown');
+    assert.equal(data.items[0].providerId, null);
+  });
+  await check('native presentation escapes provider text, separates incomplete execution and exposes only existing exact-target search', async () => {
+    const service = workbench.createWorkbench({ read: async config => config.id === 'radarr'
+      ? [{ id: 3, title: '<img src=x onerror=alert(1)>', hasFile: true, movieFile: file(9) }]
+      : { total: 1, data: [{ radarrId: 3, subtitles: [track('en')], missing_subtitles: [{ code2: 'nl' }] }] } });
+    const data = await service.inspect({}, integrations, {});
+    const index = view.render(data);
+    assert.match(index, /&lt;img/);
+    assert.doesNotMatch(index, /<img|\/private|fixture-/);
+    assert.match(index, /Codec distribution/);
+    assert.match(index, /Unknown|unverified/);
+    assert.doesNotMatch(index, /data-cp-media=/);
+    const subtitles = view.render(data, 'subtitles');
+    assert.match(subtitles, /search-movie-subtitles/);
+    assert.match(subtitles, /isolated execution path/);
+    assert.doesNotMatch(subtitles, /data-cp-media="[^"]*transcribe/);
+    const optimize = view.render(data, 'optimize');
+    assert.match(optimize, /Execution requires an isolated worker/);
+    assert.match(optimize, /No predicted storage savings/);
+    assert.doesNotMatch(optimize, /data-cp-media=/);
+    for (const match of optimize.matchAll(/<button[^>]*>/g)) {
+      assert.match(match[0], /aria-label="[^"]+"/);
+      assert.match(match[0], /title="[^"]+"/);
+    }
+    assert.throws(() => view.render({}), /Current workbench evidence/);
+  });
+  await check('upstream reader bounds bodies, rejects HTML/redirects and redacts credential-bearing errors', async () => {
+    const previous = global.fetch;
+    const config = { configured: true, label: 'Fixture', url: 'https://fixture.example', apiKey: 'private-key' };
+    try {
+      global.fetch = async (_url, options) => {
+        assert.equal(options.redirect, 'error');
+        assert.equal(options.headers['X-Api-Key'], 'private-key');
+        return new Response('{"ok":true}');
+      };
+      assert.deepEqual(await workbench.readJson(config, '/read'), { ok: true });
+      await assert.rejects(workbench.readJson(config, '/read', { maxBytes: 4 }), /evidence limit/);
+      global.fetch = async () => new Response('<html>SPA</html>');
+      await assert.rejects(workbench.readJson(config, '/read'), /valid JSON/);
+      global.fetch = async () => { throw Error('https://private-key@private-host/'); };
+      await assert.rejects(workbench.readJson(config, '/read'), error =>
+        error.message === 'Fixture request failed' && !error.message.includes('private'));
+      global.fetch = async () => ({ ok: true, body: { getReader: () => ({
+        read: async () => { throw Error('https://private-key@private-host/body'); },
+        cancel: async () => { throw Error('https://private-key@private-host/cleanup'); },
+      }) } });
+      await assert.rejects(workbench.readJson(config, '/read'), error =>
+        error.message === 'Fixture response cleanup failed' && !error.message.includes('private'));
+    } finally { global.fetch = previous; }
+  });
+  console.log(`Media workbench: ${checks} checks passed`);
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });
