@@ -358,6 +358,7 @@ async function main() {
   };
   let uiAction = null;
   const context = {
+    window: { SNFXExecutiveBoards: require('../public/js/executive-boards') },
     frostState: { data: { boards: [publicBoard] } },
     frostBoardActionItems: () => [item], frostBoardActionRuntime: () => 'openclaw',
     frostBoardActionStatus: () => uiAction,

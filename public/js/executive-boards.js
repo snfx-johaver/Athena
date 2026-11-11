@@ -209,10 +209,18 @@
         .some(id => board.slug === `openclaw-${board.agent_key}-presentation-${id}`);
   }
   function evidenceView(data, board) {
+    const text = value => typeof value === 'string';
     if (!data || data.schema_version !== 1 || data.boardSlug !== board.slug
         || !Number.isFinite(Date.parse(data.checkedAt)) || typeof data.scope !== 'string'
         || !Array.isArray(data.sections) || !Array.isArray(data.kpis)
-        || data.sections.length > 24 || data.kpis.length > 24) {
+        || data.sections.length > 24 || data.kpis.length > 24
+        || data.sections.some(section => !section
+          || !['id', 'label', 'source', 'detail', 'observed_at'].every(key => text(section[key]))
+          || !Object.hasOwn(sourceNames, section.state))
+        || data.kpis.some(kpi => !kpi
+          || !['id', 'label', 'unit', 'measured_at'].every(key => text(kpi[key]))
+          || !(text(kpi.value) || typeof kpi.value === 'number' && Number.isFinite(kpi.value))
+          || !['good', 'watch', 'bad', 'neutral'].includes(kpi.status))) {
       throw new Error('The evidence response did not match this board.');
     }
     const view = model({

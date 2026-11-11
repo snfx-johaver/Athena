@@ -116,11 +116,16 @@ async function main() {
     assert.equal(ui.safeUrl('/?frostView=actions'), '/?frostView=actions');
   });
   await check('operational evidence has its own identity/time/scope and never overwrites the published assessment', () => {
-    const data = { schema_version: 1, boardSlug: board.slug, checkedAt: new Date().toISOString(), scope: 'Existing bounded private service probes', sections: executive.source_sections, kpis: executive.kpis };
+    const data = { schema_version: 1, boardSlug: board.slug, checkedAt: new Date().toISOString(),
+      scope: 'Existing bounded private service probes',
+      sections: executive.source_sections.map(section => ({ observed_at: '', ...section })),
+      kpis: executive.kpis.map(kpi => ({ unit: '', status: 'neutral', ...kpi })) };
     const html = ui.evidenceView(data, board);
     assert.match(html, /Current operational evidence/);
     assert.match(html, /Separate from the publisher/);
     assert.throws(() => ui.evidenceView({ ...data, boardSlug: 'other' }, board), /did not match/);
+    assert.throws(() => ui.evidenceView({ ...data, sections: [null] }, board), /did not match/);
+    assert.throws(() => ui.evidenceView({ ...data, kpis: [{ ...data.kpis[0], value: {} }] }, board), /did not match/);
     assert.equal(ui.supportsEvidence(board), true);
     assert.equal(ui.supportsEvidence({ ...board, visibility: 'public' }), false);
     assert.equal(ui.supportsEvidence({ ...board, metadata: { action_runtime: 'scout' } }), false);

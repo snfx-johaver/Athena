@@ -1503,6 +1503,7 @@ snfx-online/
     curatorManager.js         TMDb search/filmography and validated Radarr mutations
     curatorMediaProviders.js  Bounded SABnzbd/Bazarr/Profilarr/Prowlarr evidence and confirmed controls
     curatorPulse.js           Live bounded media evidence and retained Curator board identities
+    councilBoardEvidence.js   Private canonical board reads with scoped measurements and explicit gaps
     curatorServices.js        Server-only Seerr/Radarr/Sonarr status and inventory clients
     kometaConfig.js           Sanitized read-only Kometa config and library summary
     kometaDefinitions.js      Read-only bounded YAML inventory and syntax validation
@@ -1921,6 +1922,7 @@ snfx-online/
     curator-pulse.js          Media Pulse evidence, consolidation, history and action confirmation
     media-executive.js        Main Media evidence, exact-item controls and excluded-tab preservation
     executive-boards.js       Council evidence graphics, urgent-item ordering and local action feedback
+    council-board-evidence.js Canonical identity, bounded real reads and cross-domain gap controls
     kometa-manager.js         TMDb/Radarr, manifest YAML and isolated runner contracts
     kometa-runner.js           Runner status against real log errors, exit codes and image wiring
     kometa-separators.js      PNG decode/hash/path/backup and mount boundaries
