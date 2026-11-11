@@ -26,14 +26,13 @@
 .frost-todo-heading { display: flex; align-items: center; gap: 12px; font-size: .9rem; }
 .frost-todo-heading strong { overflow-wrap: anywhere; }
 .frost-todo-mark { width: 36px; height: 36px; padding: 9px; box-sizing: border-box; border-radius: 50%; color: var(--native-accent); background: color-mix(in srgb, var(--native-accent) 16%, transparent); flex-shrink: 0; }
-.frost-todo-lists { display: flex; flex-wrap: wrap; gap: 5px; }
-.frost-todo-lists:empty { display: none; }
-.frost-todo-lists button { padding: 5px 8px; font-size: .75rem; overflow-wrap: anywhere; }
+.frost-todo-lists { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: .8rem; }
+.frost-todo-lists select { flex: 1; width: 100%; text-overflow: ellipsis; }
 .frost-todo-scroll { max-height: 480px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .frost-todo-row { display: flex; align-items: start; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .frost-todo-row-actions { display: flex; gap: 4px; flex-shrink: 0; }
 .frost-todo-row .frost-todo-task-copy { background: none; border: 0; border-radius: 0; padding: 5px 0; flex: 1; min-width: 0; text-align: left; }
-.frost-todo-task-title { display: block; font-size: .85rem; line-height: 1.35; overflow-wrap: anywhere; font-weight: 600; }
+.frost-todo-task-title { display: block; }
 .frost-todo-task-copy small { display: block; font-size: .72rem; color: var(--text-muted, var(--text)); margin-top: 3px; }
 .frost-todo-steps { padding-left: 32px; }
 .frost-todo-step { display: flex; align-items: center; gap: 5px; margin: 7px 0; font-size: .8rem; }

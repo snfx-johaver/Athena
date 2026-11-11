@@ -550,6 +550,7 @@ router.get('/api/oauth/linkedin/callback', async (req, res) => {
       [user.id, profile.id, profile.name, tokens.accessToken, tokens.refreshToken, tokens.expiresIn, tokens.scope || '']
     );
 
+    insights.clear();
     res.redirect(oauthRedirect({ connected: 'linkedin' }));
   } catch (err) {
     console.error('[Social] LinkedIn OAuth error:', err.message);

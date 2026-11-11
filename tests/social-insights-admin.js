@@ -132,6 +132,27 @@ async function main() {
     'Property Access Management', 'Viewer', 'OAuth 2.0 scopes', 'r_member_postAnalytics']) {
     assert.ok(html.includes(guidance), 'provider setup location: ' + guidance);
   }
+  const setup = html.match(/<ol[^>]+aria-label="Google reporting setup">([\s\S]*?)<\/ol>/)?.[1];
+  assert.ok(setup, 'Google setup steps are visible without opening field help');
+  for (const url of ['https://analytics.google.com/analytics/web/',
+    'https://console.cloud.google.com/apis/library/analyticsdata.googleapis.com',
+    'https://console.cloud.google.com/iam-admin/serviceaccounts']) {
+    assert.ok(setup.includes(`href="${url}" target="_blank" rel="noopener noreferrer"`),
+      'safe, direct Google setup link: ' + url);
+  }
+  assert.ok(setup.includes('without Google Cloud project roles'));
+  assert.match(html, /href="\/\?socialView=insights&amp;insightTab=website#social"/);
+  const linkedinSetup = html.match(/<ol[^>]+aria-label="LinkedIn connection setup">([\s\S]*?)<\/ol>/)?.[1];
+  assert.ok(linkedinSetup, 'LinkedIn setup is visible without opening field help');
+  for (const url of ['https://www.linkedin.com/developers/apps',
+    'https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access',
+    'https://learn.microsoft.com/en-us/linkedin/marketing/community-management/members/post-statistics']) {
+    assert.ok(linkedinSetup.includes(`href="${url}" target="_blank" rel="noopener noreferrer"`),
+      'safe official LinkedIn setup link: ' + url);
+  }
+  assert.ok(linkedinSetup.includes('same app') && linkedinSetup.includes('OAuth 2.0 scopes'));
+  assert.ok(linkedinSetup.includes('Leave analytics off while approval is pending'));
+  assert.ok(linkedinSetup.includes("does not renew Athena's saved access token"));
   assert.ok(source.includes("void loadSocialReportAccess('google');"));
   assert.ok(source.includes("void loadSocialReportAccess('linkedin');"));
   assert.ok(dashboard.includes('/admin/#integrations/analytics'));

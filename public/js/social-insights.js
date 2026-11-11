@@ -368,6 +368,32 @@
     });
     mounted = { host, navigate, destroy() { generation++; if (request) request.abort(); listeners.abort(); } };
     navigate();
+    if (location.hash === '#social' && urlState().view === 'insights') {
+      let followingDeepLink = true;
+      const triggers = window.ScrollTrigger;
+      const restoreDeepLink = () => requestAnimationFrame(() => {
+        if (followingDeepLink && !listeners.signal.aborted &&
+            location.hash === '#social' && urlState().view === 'insights') {
+          for (const trigger of triggers?.getAll?.() || []) {
+            const snap = trigger.getTween(true);
+            if (snap && typeof snap.kill === 'function') snap.kill();
+          }
+          section.scrollIntoView({ block: 'start', behavior: 'instant' });
+          triggers?.update?.();
+        }
+      });
+      for (const event of ['wheel', 'touchstart', 'pointerdown', 'keydown']) {
+        listen(window, event, () => { followingDeepLink = false; });
+      }
+      // Pin refreshes and queued carousel snaps can override the initial anchor.
+      if (triggers?.addEventListener && triggers?.removeEventListener) {
+        for (const event of ['refresh', 'scrollEnd']) {
+          triggers.addEventListener(event, restoreDeepLink);
+          listeners.signal.addEventListener('abort', () => triggers.removeEventListener(event, restoreDeepLink), { once: true });
+        }
+      }
+      restoreDeepLink();
+    }
   }
   root.SNFXSocialInsights = { mount, buildView, change, lineChart };
 })(typeof window !== 'undefined' ? window : globalThis);

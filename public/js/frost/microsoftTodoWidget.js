@@ -22,8 +22,11 @@ export function createMicrosoftTodoWidget(options = {}) {
   mark.appendChild(widgetIcon('todo', doc));
   const listTitle = node('strong', '', 'Your tasks');
   heading.append(mark, listTitle);
-  const navigation = node('nav', 'frost-todo-lists');
-  navigation.setAttribute('aria-label', 'Microsoft To Do lists');
+  const navigation = node('label', 'frost-todo-lists', 'List');
+  const listPicker = node('select');
+  listPicker.setAttribute('aria-label', 'Microsoft To Do list');
+  navigation.appendChild(listPicker);
+  navigation.hidden = true;
   const toolbar = node('div', 'frost-native-toolbar');
   const sortLabel = node('label', '', 'Sort tasks');
   const sort = node('select');
@@ -84,6 +87,7 @@ export function createMicrosoftTodoWidget(options = {}) {
         || stale && element !== refreshButton && element !== sort && !navigation.contains(element)
           && element.getAttribute('aria-label') !== 'Close task editor' && element.getAttribute('aria-label') !== 'Cancel task edits';
     }
+    listPicker.disabled = busy || readPending || !active || !listPicker.children.length;
     refreshButton.disabled = busy || readPending || !active;
     panel.setAttribute('aria-busy', String(busy || readPending));
   }
@@ -161,6 +165,7 @@ export function createMicrosoftTodoWidget(options = {}) {
     toggle.setAttribute('aria-pressed', String(task.completed));
     const copy = node('button', 'frost-todo-task-copy');
     copy.type = 'button';
+    copy.title = task.title || '(Untitled task)';
     const name = node('span', 'frost-todo-task-title', task.title || '(Untitled task)');
     copy.appendChild(name);
     if (task.checklist.length) copy.appendChild(node('small', '', `${task.checklist.filter(step => step.completed).length} of ${task.checklist.length}`));
@@ -325,27 +330,14 @@ export function createMicrosoftTodoWidget(options = {}) {
     if (listId !== result.listId) expanded.clear();
     listId = result.listId;
     snapshot = result;
-    navigation.replaceChildren();
+    listPicker.replaceChildren();
     for (const list of result.lists) {
-      const button = node('button', '', list.title);
-      button.type = 'button';
-      button.setAttribute('aria-pressed', String(list.id === listId));
-      button.addEventListener('click', () => {
-        if (busy || listId === list.id) return;
-        if (draft && !window.confirm('Discard unsaved task edits and switch lists?')) return;
-        closeEditor();
-        generation++;
-        for (const controller of controllers) controller.abort();
-        readPending = false;
-        listId = list.id;
-        expanded.clear();
-        snapshot = null;
-        stale = true;
-        renderTasks();
-        void refresh(true);
-      });
-      navigation.appendChild(button);
+      const option = node('option', '', list.title);
+      option.value = list.id;
+      listPicker.appendChild(option);
     }
+    listPicker.value = listId;
+    navigation.hidden = !result.lists.length;
     listTitle.textContent = result.lists.find(list => list.id === listId)?.title || 'No Microsoft To Do lists';
     updated.textContent = `Updated ${new Date(result.checkedAt).toLocaleTimeString()}`;
     updated.dateTime = result.checkedAt;
@@ -386,6 +378,24 @@ export function createMicrosoftTodoWidget(options = {}) {
     if (input.value.trim()) void mutate({ operation: 'create', listId, changes: { title: input.value } }, () => { input.value = ''; input.focus(); });
   });
   sort.addEventListener('change', renderTasks);
+  listPicker.addEventListener('change', () => {
+    const nextListId = listPicker.value;
+    if (!active || busy || readPending || nextListId === listId
+        || !Array.from(listPicker.children).some(option => option.value === nextListId)
+        || draft && !window.confirm('Discard unsaved task edits and switch lists?')) {
+      listPicker.value = listId;
+      return;
+    }
+    closeEditor();
+    generation++;
+    for (const controller of controllers) controller.abort();
+    listId = nextListId;
+    expanded.clear();
+    snapshot = null;
+    stale = true;
+    renderTasks();
+    void refresh(true);
+  });
   disabled();
   return {
     element: panel,
@@ -407,7 +417,10 @@ export function createMicrosoftTodoWidget(options = {}) {
       expanded.clear();
       input.value = '';
       closeEditor();
-      navigation.replaceChildren();
+      listPicker.replaceChildren();
+      listPicker.value = '';
+      listPicker.disabled = true;
+      navigation.hidden = true;
       listTitle.textContent = 'Your tasks';
       updated.textContent = '';
       activeList.replaceChildren();

@@ -154,6 +154,70 @@ async function main() {
   const missing = { ...report, website: { state: 'setup_required', message: 'Configure reports' }, linkedin: { state: 'permission_required', message: 'Reconnect' } };
   for (const tab of ['overview', 'linkedin', 'website', 'articles']) assert.ok(!view.buildView(missing, tab, false).includes('NaN'));
 
+  for (const [query, hash, expectedScroll] of [
+    ['?socialView=insights&insightTab=website', '#social', 1],
+    ['?socialView=insights&insightTab=website', '#blog', 0],
+    ['?socialView=scheduling', '#social', 0],
+  ]) {
+    const frames = [], nodes = new Map(), events = new Map(), input = new Map(), refresh = new Map();
+    const node = () => ({ dataset: {}, hidden: false, textContent: '', value: '',
+      addEventListener() {}, setAttribute() {}, removeAttribute() {}, replaceChildren() {} });
+    const host = { ...node(), querySelectorAll: () => [], querySelector(selector) {
+      if (!nodes.has(selector)) nodes.set(selector, node());
+      return nodes.get(selector);
+    } };
+    const heading = node(), scheduling = node();
+    let scrolls = 0, cancelledSnaps = 0, scrollUpdates = 0;
+    const section = { querySelectorAll: () => [], querySelector: selector =>
+      ({ '#socialInsights': host, '.section-title': heading, '#socialScheduling': scheduling })[selector],
+    scrollIntoView(options) {
+      assert.equal(options.block, 'start');
+      assert.equal(options.behavior, 'instant', 'deep links do not inherit an in-flight smooth scroll');
+      scrolls++;
+    } };
+    const context = {
+      window: { addEventListener(name, fn) { input.set(name, fn); },
+        ScrollTrigger: {
+          addEventListener(name, fn) { refresh.set(name, fn); },
+          removeEventListener(name, fn) { if (refresh.get(name) === fn) refresh.delete(name); },
+          getAll: () => [{ getTween: () => 0 },
+            { getTween: () => ({ kill() { cancelledSnaps++; } }) }],
+          update() { scrollUpdates++; },
+        } },
+      document: { getElementById: () => section, addEventListener(name, fn) { events.set(name, fn); } },
+      location: { href: 'https://fixture.invalid/' + query + hash, hash },
+      URL, AbortController, AbortSignal,
+      requestAnimationFrame(fn) { frames.push(fn); },
+      fetch: async () => ({ ok: false, status: 503 }),
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-insights.js'), 'utf8'), context);
+    context.window.SNFXSocialInsights.mount();
+    assert.equal(scrolls, 0, 'wait for the authenticated section and selected dashboard to finish mounting');
+    frames.splice(0).forEach(fn => fn());
+    assert.equal(scrolls, expectedScroll, 'restore only an Insights deep link to the auth-hidden Social section');
+    context.window.SNFXSocialInsights.mount();
+    assert.equal(frames.length, 0, 'refreshing an existing mount must not jump the page again');
+    if (expectedScroll) {
+      refresh.get('refresh')();
+      frames.splice(0).forEach(fn => fn());
+      assert.equal(scrolls, 2, 'late pinned-layout refresh restores the initial destination');
+      refresh.get('scrollEnd')?.();
+      frames.splice(0).forEach(fn => fn());
+      assert.equal(scrolls, 3, 'a queued carousel snap cannot take the deep link back to Systems');
+      assert.equal(cancelledSnaps, 3, 'automatic snapping is cancelled before each initial alignment');
+      assert.equal(scrollUpdates, 3, 'the scroll plugin sees the corrected position immediately');
+      input.get('wheel')();
+      refresh.get('scrollEnd')();
+      frames.splice(0).forEach(fn => fn());
+      assert.equal(scrolls, 3, 'user scrolling stops subsequent automatic alignment');
+      assert.equal(cancelledSnaps, 3, 'user-driven carousel snapping is left alone');
+    } else {
+      assert.equal(refresh.size, 0, 'unrelated views never subscribe to layout-driven scrolling');
+    }
+    events.get('snfx-auth')({ detail: { authenticated: false } });
+    assert.equal(refresh.size, 0, 'auth teardown removes the global layout listener');
+  }
+
   const listeners = new Map(), intervals = new Map(), events = [];
   let intervalId = 0;
   const dom = { visibilityState: 'visible', title: 'SNFX',

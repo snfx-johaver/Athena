@@ -10,6 +10,16 @@ their respective `frost-*.md` files. The template contains no installation's
 personal preferences. Populate those only through its authorized private
 guidance workflow; do not overwrite existing local files with generic defaults.
 
+Keep each rule in its canonical owner, listed in `FROST.md`, rather than copying
+an operating summary into every file. `AGENTS.md` retains the runtime invariants
+needed even in worker contexts. The standard native bootstrap reads
+`AGENTS.md`, `SOUL.md`, `IDENTITY.md` and `USER.md`; `FROST.md` and `frost-*.md`
+are on-demand detail, not automatically loaded by a link. Confirm the installed
+loader, session filters and hooks before moving an instruction out of bootstrap.
+Preserve private personality, writing preferences, identity and avatar when
+consolidating an existing installation. This is a guidance change, not a change
+to permissions, model configuration or an active turn's injected context.
+
 The native workspace's `AGENTS.md` is hand-maintained, not a projection.
 Retire an obsolete workspace projection generator before changing its guidance,
 using supported native file APIs and exact revision checks; preserve rollback
@@ -118,6 +128,15 @@ conditional-access and device-code policies still apply. Application-only
 client credentials are not used. No client secret, Microsoft password, redirect
 URL or existing website-login token is required or reused.
 
+Copy **Application (client) ID** and **Directory (tenant) ID** from the app
+registration's **Overview**, not the Certificates & secrets page. Single-tenant
+registrations require their directory UUID rather than `common`; personal
+accounts require a registration that supports personal Microsoft accounts.
+Admin reports rejected tenant, application and public-client registration
+settings with corrective guidance. **Default list ID** is only an optional
+Microsoft To Do list identifier; leave it blank until connected, and never
+enter a client secret or Secret ID there.
+
 Choose **Connect Microsoft account**, follow Microsoft's link and enter its
 short-lived code. Admin polls only while the form remains attached, honoring
 Microsoft's poll interval/slow-down response. The private device code never
@@ -127,6 +146,17 @@ private-secret-file runtime; writes are read back before being acknowledged.
 Only redacted configuration/status reaches Admin. Keep this local directory
 private and on persistent storage. Do not copy tokens into repository defaults,
 widget preferences, browser storage, logs or model context.
+
+When Microsoft omits or partially expands a task's checklist relationship,
+the native client reads its checklist endpoint explicitly with bounded
+concurrency and the same deadline. Missing expansion never means no subtasks;
+revisions and write readback use the complete checklist.
+Next-page links may use equivalent ID escaping, but must retain the exact
+Graph origin and decoded path segments of the selected collection.
+
+The widget uses a compact list picker. Task titles share the GitHub card's
+repository-item typography; long titles truncate visually and remain available
+in full on hover and in the task editor.
 
 Enable the widget separately using **Save widget catalogue**. It follows the
 [Mushroom Addition task card layout](https://github.com/snfx-johaver/mushroom-addition/blob/main/docs/TODO.md):

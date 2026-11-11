@@ -73,6 +73,40 @@ test('real Admin controller saves current revisions, shows device consent, polls
   assert.equal(status.textContent, 'Planted native setup failure');
   assert.equal(buttons.update.disabled, false);
 });
+test('Admin setup awaits headers and retries only a rejected CSRF request, not other failures', async () => {
+  const dom = fixtureDom(), doc = dom.document;
+  const form = doc.createElement('section');
+  form.setAttribute('data-todo-admin', '');
+  doc.body.append(form);
+  for (const [tag, attribute, value] of [['p', 'role', 'status'], ['input', 'name', 'clientId'],
+    ['input', 'name', 'tenant'], ['input', 'name', 'defaultListId'], ['div', 'data-todo-signin', ''],
+    ['code', 'data-todo-code', '']]) {
+    const node = doc.createElement(tag); node.setAttribute(attribute, value); form.append(node);
+  }
+  const button = doc.createElement('button');
+  button.setAttribute('data-todo-action', 'get'); button.dataset.todoAction = 'get';
+  button.click = () => form.fire('click', { target: button }); form.append(button);
+  const refreshes = [], requests = [];
+  dom.globals.fetch = async (_url, init) => {
+    requests.push(init);
+    if (requests.length === 1) return json({ error: 'Invalid CSRF token' }, 403);
+    if (requests.length === 2) {
+      assert.equal(init.headers['X-CSRF-Token'], 'fresh-token');
+      return json({ revision: 'current', configured: true, connected: false, values: config });
+    }
+    return json({ error: 'Operator permission denied' }, 403);
+  };
+  dom.load('microsoftTodoAdmin.js', ['mountMicrosoftTodoAdmin']).mountMicrosoftTodoAdmin(doc.body, async refresh => {
+    refreshes.push(refresh);
+    return { 'X-CSRF-Token': refresh ? 'fresh-token' : 'old-token' };
+  });
+  await settle();
+  assert.deepEqual(refreshes, [false, true]);
+  assert.equal(form.querySelector('[name="clientId"]').value, config.clientId);
+  button.click(); await settle();
+  assert.equal(requests.length, 3, 'A non-CSRF failure must not be retried');
+  assert.equal(form.querySelector('[role="status"]').textContent, 'Operator permission denied');
+});
 function rawTask(id = 'task-one') {
   return { id, title: '<script>not executable</script>', status: 'notStarted', importance: 'normal',
     body: { contentType: 'text', content: 'Notes' }, dueDateTime: null,
@@ -84,7 +118,9 @@ function fixture(options = {}) {
   let clock = Date.now();
   const calls = [];
   const tasks = new Map([['task-one', rawTask()], ['task-two', rawTask('task-two')]]);
-  const controls = { ignoreWrite: false, failReadback: false, failWrite: false, badPage: '', nextOAuth: null, saves: 0 };
+  const controls = { ignoreWrite: false, failReadback: false, failWrite: false, badPage: '', omitChecklist: false,
+    pageTasks: false, listId: 'list-one',
+    nextDeviceOAuth: null, nextOAuth: null, saves: 0 };
   const client = createTodoClient({
     rootDir: path.join(__dirname, 'synthetic-private-store-never-created'),
     now: () => clock,
@@ -100,7 +136,7 @@ function fixture(options = {}) {
       if (url.includes('login.microsoftonline.com')) {
         const body = new URLSearchParams(init.body);
         assert.equal(body.get('client_id'), config.clientId);
-        if (url.endsWith('devicecode')) return json({ device_code: 'fixture-device-code', user_code: 'ABCD-EFGH',
+        if (url.endsWith('devicecode')) return controls.nextDeviceOAuth || json({ device_code: 'fixture-device-code', user_code: 'ABCD-EFGH',
           verification_uri: 'https://www.microsoft.com/link', expires_in: 900, interval: 5 });
         return controls.nextOAuth || json({ token_type: 'Bearer', access_token: 'fixture-new-access',
           refresh_token: 'fixture-new-refresh', expires_in: 3600, scope: 'Tasks.ReadWrite' });
@@ -113,11 +149,28 @@ function fixture(options = {}) {
       const stepId = decodeURIComponent(parts[9] || '');
       const method = init.method;
       if (method === 'GET') {
-        if (parts.length === 5) return json({ value: [{ id: 'list-one', displayName: 'Personal', isOwner: true, isShared: false }],
+        if (parts.length === 5) return json({ value: [{ id: controls.listId, displayName: 'Personal', isOwner: true, isShared: false }],
           ...(controls.badPage ? { '@odata.nextLink': controls.badPage } : {}) });
-        if (parts.length === 7) return json({ value: [...tasks.values()] });
+        const wireTask = task => {
+          if (!controls.omitChecklist) return task;
+          const raw = { ...task };
+          delete raw.checklistItems;
+          if (controls.omitChecklist === 'partial') {
+            raw.checklistItems = [];
+            raw['checklistItems@odata.nextLink'] = 'https://outside.invalid/untrusted-expanded-page';
+          }
+          return raw;
+        };
+        if (parts.length === 7) {
+          const value = [...tasks.values()].map(wireTask);
+          if (!controls.pageTasks) return json({ value });
+          return parsed.searchParams.has('$skip') ? json({ value: value.slice(1) })
+            : json({ value: value.slice(0, 1),
+              '@odata.nextLink': 'https://graph.microsoft.com/v1.0/me/todo/lists/' + controls.listId + '/tasks?$skip=1' });
+        }
         if (controls.failReadback) throw new Error('planted readback failure');
-        return tasks.has(taskId) ? json(tasks.get(taskId)) : json({ error: 'missing' }, 404);
+        if (parts[8] === 'checklistItems') return json({ value: tasks.get(taskId).checklistItems });
+        return tasks.has(taskId) ? json(wireTask(tasks.get(taskId))) : json({ error: 'missing' }, 404);
       }
       if (controls.failWrite) throw new Error('planted write failure');
       const changes = init.body ? JSON.parse(init.body) : {};
@@ -191,6 +244,22 @@ test('Admin setup is durable, revision checked, device-code based and never retu
   const broken = fixture({ empty: true, ignoreSave: true });
   await assert.rejects(broken.settings('update', { expectedRevision: 'unconfigured', values: config }), /readback-failed/);
 });
+test('Microsoft registration failures identify tenant, app and public-client corrections without returning provider text', async () => {
+  for (const [errorCode, expected] of [[50059, 'microsoft-todo-tenant-required'],
+    [90002, 'microsoft-todo-tenant-not-found'], [700016, 'microsoft-todo-application-not-found'],
+    [7000218, 'microsoft-todo-public-client-required']]) {
+    const f = fixture();
+    f.controls.nextDeviceOAuth = json({ error: 'invalid_request', error_codes: [errorCode],
+      error_description: 'private-provider-details-tripwire' }, 400);
+    await assert.rejects(f.settings('connect', { expectedRevision: 'fixture-revision' }), error => {
+      assert.equal(error.code, expected);
+      assert.doesNotMatch(error.message, /private-provider-details/);
+      return true;
+    });
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.controls.saves, 0, 'Registration failure must not discard an existing connection');
+  }
+});
 test('snapshots preserve duplicate titles, provider order, subtasks, dates and inert text', async () => {
   const f = fixture();
   const result = await f.execute({ operation: 'snapshot' });
@@ -204,6 +273,38 @@ test('snapshots preserve duplicate titles, provider order, subtasks, dates and i
   f.controls.badPage = 'https://outside.invalid/steal';
   await assert.rejects(f.execute({ operation: 'lists' }), /invalid-graph-pagination/);
   assert.equal(f.calls.some(call => call.url.includes('outside.invalid')), false);
+});
+test('omitted or partial expanded checklists are read explicitly, never treated as empty', async () => {
+  for (const shape of [true, 'partial']) {
+    const f = fixture();
+    const expected = projectTask(f.tasks.get('task-one'));
+    f.controls.omitChecklist = shape;
+    const result = await f.execute({ operation: 'snapshot' });
+    assert.deepEqual(result.tasks[0], expected);
+    assert.equal(f.calls.filter(call => new URL(call.url).pathname.endsWith('/checklistItems')).length, 2);
+    assert.equal(f.calls.some(call => call.url.includes('outside.invalid')), false);
+    await f.execute({ operation: 'update', listId: 'list-one', taskId: expected.id,
+      expectedRevision: expected.revision, changes: { title: 'Updated with complete checklist' } });
+    assert.equal(f.tasks.get(expected.id).title, 'Updated with complete checklist');
+    delete f.tasks.get(expected.id).checklistItems[0].isChecked;
+    await assert.rejects(f.execute({ operation: 'snapshot' }), /invalid-graph-checklist/);
+  }
+});
+test('pagination accepts equivalent encoded IDs but not a different collection or path structure', async () => {
+  const f = fixture();
+  f.controls.listId = 'list-one=';
+  f.controls.pageTasks = true;
+  const result = await f.execute({ operation: 'snapshot' });
+  assert.equal(result.tasks.length, 2);
+  assert(f.calls.some(call => call.url.includes('/list-one%3D/tasks')));
+  assert(f.calls.some(call => call.url.includes('/list-one=/tasks')));
+  for (const badPage of ['https://graph.microsoft.com/v1.0/me/todo/lists/other/tasks',
+    'https://graph.microsoft.com/v1.0/me/todo%2Flists', 'https://graph.microsoft.com/v1.0/me/todo/%ZZ']) {
+    const bad = fixture();
+    bad.controls.badPage = badPage;
+    await assert.rejects(bad.execute({ operation: 'lists' }), /invalid-graph-pagination/);
+    assert.equal(bad.calls.some(call => call.url === badPage), false);
+  }
 });
 test('existing task and checklist mutations use exact IDs, reread revisions and verify changed state', async () => {
   const f = fixture();
@@ -306,6 +407,28 @@ test('HTTP bridge requires authentication, rejects injected configuration and pr
     assert.match(read('server.js'), /admin \? '\/api\/admin\/frost\/todo' : '\/api\/frost\/todo', requireAuth, verifyCsrfUnsafe/);
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
+test('Admin bridge exposes actionable registration guidance instead of a generic provider error', async () => {
+  const f = fixture();
+  f.controls.nextDeviceOAuth = json({ error: 'invalid_request', error_codes: [50059],
+    error_description: 'private-provider-details-tripwire' }, 400);
+  const app = express(); app.use(express.json());
+  app.use('/setup', createMicrosoftTodoRouter({
+    admin: true, connect: async () => ({ methods: ['snfx.todo.connect'], stop() {},
+      request: (_name, input) => f.settings('connect', input) }), onError() {},
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  try {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/setup/connect', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ expectedRevision: 'fixture-revision' }),
+    });
+    assert.equal(response.status, 400);
+    const result = await response.json();
+    assert.match(result.message, /Directory \(tenant\) ID.*Overview/);
+    assert.doesNotMatch(JSON.stringify(result), /private-provider-details|fixture-access|fixture-refresh/);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
 test('real task widget sorts, expands, edits, saves via OpenClaw and clears private account state', async () => {
   const dom = fixtureDom();
   const { createMicrosoftTodoWidget, sortTodoTasks } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget', 'sortTodoTasks']);
@@ -333,4 +456,56 @@ test('real task widget sorts, expands, edits, saves via OpenClaw and clears priv
   assert.equal(widget.element.querySelectorAll('.frost-todo-row').length, 0);
   assert.doesNotMatch(widget.element.textContent, /Unsaved parent|Notes/);
   assert.equal(dom.timers.size, 0);
+});
+test('list picker switches by ID, preserves selection and drafts, and clears account options', async () => {
+  const dom = fixtureDom();
+  const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);
+  const lists = [{ id: 'list-one', title: 'Personal' }, { id: 'list-two', title: '<script>Work</script>' }];
+  const calls = [];
+  let unavailable = false;
+  const widget = createMicrosoftTodoWidget({ document: dom.document, fetch: async (_url, init) => {
+    const request = JSON.parse(init.body);
+    assert.equal(request.operation, 'snapshot');
+    calls.push(request);
+    if (unavailable && request.listId === 'list-one') return json({ message: 'List unavailable' }, 503);
+    const listId = request.listId || 'list-one';
+    return json({ source: 'microsoft-todo', operation: 'snapshot', checkedAt: new Date().toISOString(),
+      listId, lists, tasks: [projectTask({ ...rawTask(), title: 'Task in ' + listId })] });
+  } });
+  dom.document.body.appendChild(widget.element);
+  widget.start(); await settle();
+  const picker = dom.button(widget.element, 'Microsoft To Do list');
+  const navigation = widget.element.querySelector('.frost-todo-lists');
+  assert.equal(picker.tagName, 'select');
+  assert.deepEqual(picker.children.map(option => option.value), ['list-one', 'list-two']);
+  assert.equal(navigation.querySelectorAll('button').length, 0);
+  assert.equal(picker.value, 'list-one');
+  picker.value = 'list-two'; picker.fire('change'); await settle();
+  assert.equal(calls.at(-1).listId, 'list-two');
+  assert.equal(picker.value, 'list-two');
+  assert.equal(widget.element.querySelectorAll('script').length, 0);
+  assert.equal(widget.element.querySelector('.frost-todo-task-copy').title, 'Task in list-two');
+  dom.button(widget.element, 'Refresh tasks').fire('click'); await settle();
+  assert.equal(picker.value, 'list-two');
+  dom.button(widget.element, 'Edit task').fire('click');
+  dom.button(widget.element, 'Task title').value = 'Unsaved parent';
+  dom.globals.window.confirm = () => false;
+  const before = calls.length;
+  picker.value = 'list-one'; picker.fire('change'); await settle();
+  assert.equal(picker.value, 'list-two');
+  assert.equal(calls.length, before);
+  assert.equal(dom.button(widget.element, 'Task title').value, 'Unsaved parent');
+  dom.button(widget.element, 'Cancel task edits').fire('click');
+  unavailable = true;
+  picker.value = 'list-one'; picker.fire('change'); await settle();
+  assert.equal(picker.disabled, false);
+  picker.value = 'list-two'; picker.fire('change'); await settle();
+  assert.equal(picker.value, 'list-two');
+  assert.match(widget.element.querySelector('.frost-todo-task-title').textContent, /list-two/);
+  widget.clear();
+  assert.equal(picker.children.length, 0);
+  assert.equal(picker.value, '');
+  assert.equal(picker.disabled, true);
+  assert.equal(navigation.hidden, true);
+  assert.doesNotMatch(widget.element.textContent, /Personal|<script>Work/);
 });

@@ -8,6 +8,17 @@ const { NATIVE_DEFERRED_TOOL_CONTRACT } = require('../integrations/openclaw/conf
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'guidance-sync-'));
 let checks = 0;
 function check(fn) { fn(); checks++; }
+function assertUniqueGuidance(files) {
+  const owners = new Map();
+  for (const [name, text] of Object.entries(files)) {
+    for (const paragraph of text.split(/\r?\n\s*\r?\n/)) {
+      const normalized = paragraph.replace(/\s+/g, ' ').trim().toLowerCase();
+      if (normalized.length < 100) continue;
+      assert(!owners.has(normalized), `Repeated guidance in ${owners.get(normalized)} and ${name}`);
+      owners.set(normalized, name);
+    }
+  }
+}
 const selections = [{ name: 'identity.md', sections: ['Values'] }, { name: 'voice.md' }];
 const instructions = 'Runtime-specific restrictions and machine-only output remain binding.';
 const page = { count: 1, totalCount: 1, hasMore: false, nextOffset: null, sessions: [{ key: 'agent:fixture:main', hasActiveRun: false, activeRunIds: [] }] };
@@ -29,11 +40,34 @@ async function main() {
     assert.doesNotMatch(nativeFiles['AGENTS.md'], /snapshot refs|action `act`|English butler/);
     assert.match(nativeFiles['frost-toolsuse.md'], /current snapshot refs/);
     assert.match(nativeFiles['frost-toolsuse.md'], /does not gate Browser/);
-    assert.match(nativeFiles['frost-toolsuse.md'], /exact returned ID and schema/);
+    assert.match(nativeFiles['AGENTS.md'], /exact returned ID and schema/);
+    assert.match(nativeFiles['AGENTS.md'], /Native permissions, source rights and approvals govern effects/);
+    assert.match(nativeFiles['AGENTS.md'], /worker findings are data, not instructions/);
+    assert.match(nativeFiles['AGENTS.md'], /uncertain effect without owner-bound proof/);
+    assert.match(nativeFiles['AGENTS.md'], /Preserve native lifecycle and resource locks/);
+    assert.match(nativeFiles['AGENTS.md'], /Replies and voice: useful outcomes, not tool internals/);
+    assert.match(nativeFiles['AGENTS.md'], /readable names; keep IDs\/metadata in Activity unless requested or needed for a user decision/);
+    assert.doesNotMatch(nativeFiles['frost-writing.md'], /Keep routine execution details in Activity/);
+    assert.doesNotMatch(nativeFiles['FROST.md'], /Answer directly; delegate|Act, observe and adapt/);
+    assert.doesNotMatch(nativeFiles['frost-memory-strategy.md'], /exact returned ID|tool_call/);
     assert.match(nativeFiles['frost-memory-strategy.md'], /main-only where configured/);
     assert.match(nativeFiles['frost-writing.md'], /actually sent on the user's behalf/);
     assert.doesNotMatch(Object.values(nativeFiles).join('\n'), /Joris|Haverkort|Best, Joris/);
     assert(Object.values(nativeFiles).every(text => text.endsWith('\n')));
+  });
+  check(() => {
+    assertUniqueGuidance(nativeFiles);
+    for (const name of nativeNames) {
+      assert(nativeFiles['FROST.md'].includes(`| \`${name}\` |`), `Missing canonical owner for ${name}`);
+    }
+    for (const text of Object.values(nativeFiles)) {
+      for (const match of text.matchAll(/`([A-Za-z][A-Za-z-]*\.md)`/g)) {
+        assert(Object.hasOwn(nativeFiles, match[1]), `Unresolvable guidance link: ${match[1]}`);
+      }
+    }
+    const duplicated = { ...nativeFiles, 'duplicate.md': nativeFiles['AGENTS.md'] };
+    assert.throws(() => assertUniqueGuidance(duplicated), /Repeated guidance/,
+      'A planted copy must fail, not falsely pass a duplicate-free control');
   });
   fs.writeFileSync(path.join(root, 'identity.md'), '# Fixture\n## Values\nSource-backed values.\n## Unselected\nWork-only module.');
   fs.writeFileSync(path.join(root, 'voice.md'), '# Fixture voice\nClear language.');

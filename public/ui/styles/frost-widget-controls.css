@@ -38,6 +38,10 @@
   height: 44px;
   padding: 0;
 }
+.frost-cc-widget .frost-media-content button.frost-media-icon-button {
+  height: 32px;
+  padding: 0;
+}
 button[data-widget-icon]::before {
   content: '';
   width: 20px;

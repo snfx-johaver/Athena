@@ -63,6 +63,11 @@ function projectList(raw) {
       || typeof raw.isOwner !== 'boolean') fail('invalid-graph-list');
   return { id: raw.id, title: raw.displayName, shared: raw.isShared === true, owner: raw.isOwner };
 }
+function projectChecklistItem(step) {
+  if (!object(step) || !id(step.id) || !text(step.displayName, 500, true)
+      || typeof step.isChecked !== 'boolean') fail('invalid-graph-checklist');
+  return { id: step.id, title: step.displayName, completed: step.isChecked };
+}
 function projectTask(raw) {
   if (!object(raw) || !id(raw.id) || !text(raw.title, 500, true)
       || !['notStarted', 'inProgress', 'completed', 'waitingOnOthers', 'deferred'].includes(raw.status)
@@ -72,11 +77,7 @@ function projectTask(raw) {
         || !['text', 'html'].includes(raw.body.contentType?.toLowerCase()))
       || !Array.isArray(raw.checklistItems) || raw.checklistItems.length > MAX_ITEMS
       || raw['checklistItems@odata.nextLink']) fail('invalid-graph-task');
-  const checklist = raw.checklistItems.map(step => {
-    if (!object(step) || !id(step.id) || !text(step.displayName, 500, true)
-        || typeof step.isChecked !== 'boolean') fail('invalid-graph-checklist');
-    return { id: step.id, title: step.displayName, completed: step.isChecked };
-  });
+  const checklist = raw.checklistItems.map(projectChecklistItem);
   if (new Set(checklist.map(step => step.id)).size !== checklist.length) fail('duplicate-checklist-id');
   const due = raw.dueDateTime;
   if (due != null && (!object(due) || !text(due.dateTime, 60) || !text(due.timeZone, 100)
@@ -120,6 +121,17 @@ async function readJson(response) {
     try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
     catch { fail('invalid-provider-json'); }
   } finally { await reader.cancel(); }
+}
+function signInFailure(data) {
+  const codes = Array.isArray(data?.error_codes) ? data.error_codes : [];
+  if (codes.includes(50059) || codes.includes(50194)) return 'microsoft-todo-tenant-required';
+  if (codes.includes(90002)) return 'microsoft-todo-tenant-not-found';
+  if (codes.includes(700016)) return 'microsoft-todo-application-not-found';
+  if (codes.includes(7000218)) return 'microsoft-todo-public-client-required';
+  if (data?.error === 'invalid_scope') return 'microsoft-todo-permissions-required';
+  if (data?.error === 'authorization_declined' || data?.error === 'access_denied') return 'microsoft-sign-in-denied';
+  if (data?.error === 'expired_token') return 'microsoft-sign-in-expired';
+  return 'microsoft-sign-in-failed';
 }
 function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.now,
   rootDir = path.join(process.env.OPENCLAW_STATE_DIR || path.join(os.homedir(), '.openclaw'), 'credentials', 'snfx-todo') }) {
@@ -202,7 +214,8 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
         const { response, data } = await oauth(state, 'devicecode', {
           client_id: state.values.clientId, scope: SCOPE,
         }, signal, assertCurrent);
-        if (!response.ok || !text(data.device_code, 10000) || !/^[A-Z0-9-]{4,30}$/.test(data.user_code || '')
+        if (!response.ok) fail(signInFailure(data));
+        if (!text(data.device_code, 10000) || !/^[A-Z0-9-]{4,30}$/.test(data.user_code || '')
             || !Number.isInteger(data.expires_in) || data.expires_in < 1 || data.expires_in > 1800
             || !Number.isInteger(data.interval ?? 5) || (data.interval ?? 5) < 1 || (data.interval ?? 5) > 60) fail('microsoft-sign-in-failed');
         const uri = new URL(data.verification_uri);
@@ -226,7 +239,7 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
         return { ...status(state), pending: true, interval: pending.interval };
       }
       pending = null;
-      if (!response.ok) fail('microsoft-sign-in-failed');
+      if (!response.ok) fail(signInFailure(data));
       await tokens(state, data, assertCurrent);
       return status(state);
     }, assertCurrent);
@@ -264,11 +277,21 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
       }
       async function collection(url, project) {
         const initial = new URL(url);
+        const segments = pathname => {
+          try { return pathname.split('/').map(decodeURIComponent); }
+          catch (error) {
+            if (error instanceof URIError) fail('invalid-graph-pagination');
+            throw error;
+          }
+        };
+        const initialPath = segments(initial.pathname);
         const items = [];
         const seenPages = new Set();
         while (url) {
           const parsed = new URL(url);
-          if (parsed.origin !== initial.origin || parsed.pathname !== initial.pathname || parsed.username || parsed.password
+          const currentPath = segments(parsed.pathname);
+          if (parsed.origin !== initial.origin || currentPath.length !== initialPath.length
+              || currentPath.some((part, index) => part !== initialPath[index]) || parsed.username || parsed.password
               || parsed.hash || seenPages.has(url) || seenPages.size >= 100) fail('invalid-graph-pagination');
           seenPages.add(url);
           const raw = await graph(url);
@@ -289,15 +312,36 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
       const selected = lists.find(list => list.id === listId);
       if (!selected) fail('todo-list-unavailable');
       const tasksUrl = GRAPH + '/' + encodeURIComponent(listId) + '/tasks';
+      async function completeTask(raw) {
+        if (!object(raw) || !id(raw.id)) fail('invalid-graph-task');
+        if (raw.checklistItems === undefined || raw['checklistItems@odata.nextLink'] !== undefined) {
+          // Personal-account Graph responses can omit this relationship despite $expand.
+          const checklist = await collection(tasksUrl + '/' + encodeURIComponent(raw.id) + '/checklistItems', step => {
+            projectChecklistItem(step);
+            return step;
+          });
+          raw = { ...raw, checklistItems: checklist };
+          delete raw['checklistItems@odata.nextLink'];
+        }
+        return projectTask(raw);
+      }
       if (input.operation === 'snapshot') {
-        const result = { ...base, lists, listId, tasks: await collection(tasksUrl + '?$expand=checklistItems', projectTask) };
+        const rawTasks = await collection(tasksUrl + '?$expand=checklistItems', raw => {
+          if (!object(raw) || !id(raw.id)) fail('invalid-graph-task');
+          return raw;
+        });
+        const tasks = [];
+        for (let offset = 0; offset < rawTasks.length; offset += 4) {
+          tasks.push(...await Promise.all(rawTasks.slice(offset, offset + 4).map(completeTask)));
+        }
+        const result = { ...base, lists, listId, tasks };
         if (Buffer.byteLength(JSON.stringify(result)) > 2 * 1024 * 1024) fail('todo-list-too-large');
         return result;
       }
       const taskUrl = tasksUrl + '/' + encodeURIComponent(input.taskId || '');
       let before;
       if (input.operation !== 'create') {
-        before = projectTask(await graph(taskUrl + '?$expand=checklistItems'));
+        before = await completeTask(await graph(taskUrl + '?$expand=checklistItems'));
         if (before.revision !== input.expectedRevision) fail('todo-conflict');
         if (input.checklistId && !before.checklist.some(step => step.id === input.checklistId)) fail('todo-checklist-unavailable');
       }
@@ -317,7 +361,7 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
         if (input.operation === 'delete') {
           if (freshRaw !== null) fail('unconfirmed-todo-delete');
         } else {
-          const fresh = projectTask(freshRaw);
+          const fresh = await completeTask(freshRaw);
           const target = checklist ? fresh.checklist.find(step => step.id === writtenId) : fresh;
           if (remove) {
             if (target) fail('unconfirmed-todo-delete');

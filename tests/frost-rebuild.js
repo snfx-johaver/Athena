@@ -339,7 +339,20 @@ check('channels, automation, integrations, delegation and execution are inactive
   assert.equal(stage.manifest.productionCutover, false);
   assert.equal(stage.manifest.integrations.activeInStage, false);
   assert.deepEqual(JSON.parse(stage.files['automation-plan.json']), AUTOMATIONS);
-  assert.equal(stage.files['workspaces/main/AUTOMATIONS.json'], stage.files['automation-plan.json']);
+});
+check('workspace output catalogues cannot misreport disabled deployment defaults as live schedules', () => {
+  for (const id of stage.manifest.retainedAgents) {
+    const catalogue = JSON.parse(stage.files[`workspaces/${id}/AUTOMATIONS.json`]);
+    assert.deepEqual(catalogue.map(entry => entry.id), AUTOMATIONS.map(entry => entry.id));
+    for (const [index, entry] of catalogue.entries()) {
+      assert.deepEqual(entry.boards, AUTOMATIONS[index].boards);
+      assert.equal(entry.persona, AUTOMATIONS[index].persona);
+      assert.equal(entry.actingAgent, AUTOMATIONS[index].actingAgent);
+      assert.deepEqual(entry.deferredWorkBoards, AUTOMATIONS[index].deferredWorkBoards);
+      assert(!Object.hasOwn(entry, 'enabled'), `${id} leaks deployment activation state`);
+      assert(!Object.hasOwn(entry, 'schedule'), `${id} leaks deployment cadence`);
+    }
+  }
 });
 check('no production credentials appear in active staging files', () => {
   const active = JSON.stringify(stage.files);

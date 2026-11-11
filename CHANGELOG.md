@@ -3,6 +3,98 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.14](https://github.com/snfx-johaver/Athena/compare/v5.52.13...v5.52.14) (2026-11-11)
+
+
+### Fixed
+
+* **boards:** separate output catalogues from scheduler state 70d75c8
+
+## [5.52.13](https://github.com/snfx-johaver/Athena/compare/v5.52.12...v5.52.13) (2026-11-11)
+
+
+### Fixed
+
+* **media:** use theme-aware separator poster surfaces edb82cb
+
+## [5.52.12](https://github.com/snfx-johaver/Athena/compare/v5.52.11...v5.52.12) (2026-11-11)
+
+
+### Fixed
+
+* **insights:** cancel queued carousel snaps during initial navigation 45eefc2
+
+## [5.52.11](https://github.com/snfx-johaver/Athena/compare/v5.52.10...v5.52.11) (2026-11-11)
+
+
+### Fixed
+
+* **insights:** retain deep-link alignment through layout refreshes 9536a92
+
+## [5.52.10](https://github.com/snfx-johaver/Athena/compare/v5.52.9...v5.52.10) (2026-11-11)
+
+
+### Fixed
+
+* **linkedin:** clarify setup and restore Insights navigation a48dc4a
+
+## [5.52.9](https://github.com/snfx-johaver/Athena/compare/v5.52.8...v5.52.9) (2026-11-11)
+
+
+### Fixed
+
+* **analytics:** add Google setup links and restore Insights deep links 59ed436
+
+## [5.52.8](https://github.com/snfx-johaver/Athena/compare/v5.52.7...v5.52.8) (2026-11-11)
+
+
+### Fixed
+
+* **media:** reduce overview text by one point 2d909fe
+
+## [5.52.7](https://github.com/snfx-johaver/Athena/compare/v5.52.6...v5.52.7) (2026-11-11)
+
+
+### Fixed
+
+* **media:** improve overview content readability ae3cb48
+
+## [5.52.6](https://github.com/snfx-johaver/Athena/compare/v5.52.5...v5.52.6) (2026-11-11)
+
+
+### Fixed
+
+* **media:** compact playback control buttons 34339e0
+
+## [5.52.5](https://github.com/snfx-johaver/Athena/compare/v5.52.4...v5.52.5) (2026-11-11)
+
+
+### Fixed
+
+* **todo:** compact list picker and task titles e311b34
+
+## [5.52.4](https://github.com/snfx-johaver/Athena/compare/v5.52.3...v5.52.4) (2026-11-11)
+
+
+### Fixed
+
+* **frost:** apply user-facing relevance across replies 1276d3f
+* **todo:** accept equivalent Graph pagination escaping a93419a
+* **todo:** explain registration errors and refresh setup csrf 99da313
+* **todo:** read omitted Graph checklist relationships a488fe1
+
+
+### Documentation
+
+* **frost:** consolidate native guidance ownership 1cf4ca6
+
+## [5.52.3](https://github.com/snfx-johaver/Athena/compare/v5.52.2...v5.52.3) (2026-11-11)
+
+
+### Fixed
+
+* **widgets:** live cameras and detached Markdown resizing ([#341](https://github.com/snfx-johaver/Athena/issues/341)) ([bca89eb](https://github.com/snfx-johaver/Athena/commit/bca89eb96848909db250ab6f39fbb849315297b4))
+
 ## [5.52.2](https://github.com/snfx-johaver/Athena/compare/v5.52.1...v5.52.2) (2026-11-10)
 
 ## [5.52.1](https://github.com/snfx-johaver/Athena/compare/v5.52.0...v5.52.1) (2026-11-10)
