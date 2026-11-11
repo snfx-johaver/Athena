@@ -1797,7 +1797,8 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     }
   }
   if (!Object.prototype.hasOwnProperty.call(metadata, 'action_items')) {
-    const catalogItems = catalogActionItems({ slug, agent_key: agentKey, metadata });
+    const catalogItems = catalogActionItems({ slug, agent_key: agentKey, metadata,
+      visibility: raw.visibility || (raw.public === true ? 'public' : 'private') });
     if (catalogItems.length) metadata = { ...metadata, action_items: catalogItems };
   }
   if (JSON.stringify(metadata).length > 65536) {

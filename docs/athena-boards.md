@@ -113,7 +113,9 @@ assumed. Read failures return 503, not fabricated empty data.
 
 Canonical GRID, HEARTH Communication, KEEPER Knowledge Source Browser, PULSE and
 ENVOY Social Engagement boards reuse only existing strict operational actions,
-with exact role and OpenClaw runtime checks. CURATOR's existing action remains.
+with exact private visibility, role and OpenClaw runtime checks at catalogue and
+preparation boundaries, including previously stored action items. Owner feedback
+remains available without granting execution. CURATOR's existing action remains.
 Other boards do not gain unsupported executable controls. Wealth boards do not
 inherit the historical fixed MSFT example as an assumed holding. Producer-owned
 action lists remain authoritative; no report republishing or action replay is

@@ -212,6 +212,17 @@ check('canonical catalogues preserve strict role/runtime ownership and operation
     assert.deepStrictEqual(catalogActionItems({ ...source, agent_key: 'sentinel' }), [], slug);
     assert.deepStrictEqual(catalogActionItems({ ...source, agent_key: '' }), [], slug);
     assert.deepStrictEqual(catalogActionItems({ ...source, metadata: { action_runtime: 'scout' } }), [], slug);
+    for (const visibility of ['public', 'authenticated', undefined]) {
+      const nonPrivate = { ...source, visibility };
+      assert.deepStrictEqual(catalogActionItems(nonPrivate), [], `${slug}:${visibility}`);
+      const refused = actions.prepareActionRequest({ board: nonPrivate, item: catalogue[0],
+        actionType: catalogue[0].immediate ? 'do_now' : 'send',
+        owner: 'canonical-fixture', idempotencyKey: 'canonical-visibility-control' });
+      assert.match(refused.error, /matching private OpenClaw board identity/);
+      const feedback = actions.prepareActionRequest({ board: nonPrivate, item: catalogue[0],
+        actionType: 'dismiss', owner: 'canonical-fixture', idempotencyKey: 'canonical-feedback-control' });
+      assert.ifError(feedback.error);
+    }
     for (const actionItem of catalogue) {
       assert.strictEqual(actions.hasStrictActionSchema(actionItem), true, slug);
       const prepared = actions.prepareActionRequest({ board: source, item: actionItem,

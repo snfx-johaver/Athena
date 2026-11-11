@@ -474,6 +474,15 @@ check('a board with no visibility field is PRIVATE', () => {
   assert.strictEqual(norm(fixtureBoard('nexus-daily-brief')).visibility, 'private');
 });
 
+check('ingest passes effective publication visibility into canonical operational catalogue', () => {
+  const raw = { slug: 'openclaw-grid-presentation-infrastructure-pulse', agent_key: 'grid',
+    metadata: { producer: 'openclaw', action_runtime: 'openclaw' } };
+  assert.strictEqual(norm(raw).metadata.action_items.length, 1);
+  for (const fields of [{ public: true }, { visibility: 'public' }, { visibility: 'authenticated' }]) {
+    assert.strictEqual(norm({ ...raw, ...fields }).metadata.action_items, undefined);
+  }
+});
+
 check('only a literal boolean true makes a board public', () => {
   // Default deny has to survive the near misses, which is where it usually
   // fails: JSON from a shell pipeline arrives as strings remarkably often.

@@ -67,7 +67,7 @@ async function main() {
     assert.deepEqual(pulse.visibleBoards(rows).map(row => row.slug), [pulse.SLUG, 'custom-user-board', pulse.RETIRED[0]]);
     assert.deepEqual(rows, before);
     assert.equal(pulse.visibleBoards(rows.filter(row => row.slug !== pulse.SLUG)).length, 5);
-    assert.equal(catalogActionItems({ slug: pulse.SLUG, agent_key: 'curator',
+    assert.equal(catalogActionItems({ slug: pulse.SLUG, agent_key: 'curator', visibility: 'private',
       metadata: { action_runtime: 'openclaw' } })[0].capability, 'media.read');
   });
   await check('retired identities cannot be recreated through either ingest contract', () => {
