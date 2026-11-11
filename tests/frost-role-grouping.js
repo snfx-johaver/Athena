@@ -93,7 +93,7 @@ const exportedFunctions = [
 // eslint-disable-next-line no-new-func
 const F = new Function('document', 'window',
   `${escapeHtml}\n${state}\n${poll}\n${region}\nreturn {${exportedFunctions.join(',')}};`
-)(fakeDocument(), {});
+)(fakeDocument(), { SNFXExecutiveBoards: require('../public/js/executive-boards') });
 
 const agents = [
   ['nexus', ['scout', 'openclaw']],

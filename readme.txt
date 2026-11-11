@@ -788,6 +788,19 @@ The two older presentation identities and legacy runtime-library board remain
 accessible through History but no longer appear as additional active boards
 when the canonical board exists; publishers cannot revive those retired IDs.
 Existing Curator inspection uses the normal frozen-action authorization flow.
+
+All other Board Executive views use executive-boards.js with scoped,
+theme-aware executive-boards.css: short attention cards, measured KPI tiles,
+explicit percentage gauges and the same ring/legend language as Media.
+Charts describe disjoint published item/source populations, never invented
+historical trends or estate-wide health. Overdue and high-priority items stay
+visible; additional findings and measurements expand without losing content.
+KEEPER's complete grouped boundaries register stays expanded. Full Markdown,
+History, work/private attribution and Board identities are unchanged.
+Supported actions also appear on the Executive view, with accessible named
+icons for owner feedback and visible submission/receipt/error status.
+Pending requests cannot be double-clicked; an unmatched receipt is unconfirmed,
+not success. Explicit retries retain their existing idempotency key.
 Board-action approval is an operation-specific minimum, shared by the website
 and native consumer: observe < prepare < execute. Immediate read-only actions
 are queued as observe; prepared read requests and older stronger requests run
@@ -1624,6 +1637,7 @@ snfx-online/
       admin.css               Admin panel styles
       social-insights.css     Responsive, theme-aware social analytics dashboard
       media-executive.css     Strictly scoped main Media surfaces, charts and responsive controls
+      executive-boards.css    Shared Council executive cards, charts and accessible action icons
     ui/styles/
       chat-mode-bar.css       Frost-styled segmented mode bar and reduced-motion behavior
       code-rain.css           Transparent data-stream background and themed Code Rain toggle
@@ -1636,6 +1650,7 @@ snfx-online/
       app.js                  Public site logic
       curator-pulse.js        Executive Media Pulse charts, source coverage and confirmed job controls
       media-executive.js      Main Media overview, provider operations and named icon controls
+      executive-boards.js     Council executive renderer and separate read-only operational evidence
       social-insights.js      Social page navigation, reporting dashboard and Admin setup links
       site-analytics.js       Existing GA4 reader views and qualified engagement events
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
@@ -1905,6 +1920,7 @@ snfx-online/
     curator-services.js       Curator truth states, credentials, read-only boundaries & mobile UI
     curator-pulse.js          Media Pulse evidence, consolidation, history and action confirmation
     media-executive.js        Main Media evidence, exact-item controls and excluded-tab preservation
+    executive-boards.js       Council evidence graphics, urgent-item ordering and local action feedback
     kometa-manager.js         TMDb/Radarr, manifest YAML and isolated runner contracts
     kometa-runner.js           Runner status against real log errors, exit codes and image wiring
     kometa-separators.js      PNG decode/hash/path/backup and mount boundaries

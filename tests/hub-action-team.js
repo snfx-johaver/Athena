@@ -108,7 +108,8 @@ function renderers(state) {
   return new Function('frostState', 'escapeHtml', 'window', 'frostStatusDot',
     names.map(name => extract(name)).join('\n') +
     '\nreturn { team: frostHubTeamView, controls: frostBoardActionControls, tabs: frostBoardViewTabs };')(
-    state, escapeHtml, { location: { origin: 'https://example.test' } }, () => '');
+    state, escapeHtml, { location: { origin: 'https://example.test' },
+      SNFXExecutiveBoards: require('../public/js/executive-boards') }, () => '');
 }
 
 async function main() {
@@ -278,7 +279,7 @@ async function main() {
     assert.match(html, /data-fcc-action-board="hub-one-on-one-prep"/);
     assert.match(html, />Edited prompt<\/textarea>/);
     assert.match(html, /dismiss pending/);
-    assert.match(html, /HTTP 503 Retry the same action/);
+    assert.match(html, /HTTP 503 Check the request status before retrying/);
     assert.doesNotMatch(html, /Resolved & pending/);
   });
   check('unsupported and unconfigured work is explicit, not a pretend enabled Scout button', () => {
@@ -328,6 +329,24 @@ async function main() {
     assert.equal(actions.actionDisposition({ action_type: 'dismiss', status: 'failed' }).state, 'open');
   });
 
+  check('compact native controls retain queued feedback and disclose the bounded action count', () => {
+    const native = {
+      slug: 'openclaw-grid-presentation-infrastructure-pulse', agent_key: 'grid', visibility: 'private',
+      metadata: { action_runtime: 'openclaw', action_items: Array.from({ length: 4 }, (_, i) => ({
+        id: 'inspect-' + i, label: 'Inspect source ' + i, immediate: true,
+        capability: 'investigation.run', target: { type: 'agent-operation', operation: 'infrastructure.inspect' },
+      })) },
+    };
+    const state = { actions: [{ id: 'pending', board_slug: native.slug, item_id: 'inspect-0',
+      action_type: 'do_now', status: 'queued' }] };
+    const html = renderers(state).controls(native, null, { compact: true });
+    assert.match(html, /Showing 3 of 4 open or pending actions/);
+    assert.match(html, /data-fcc-action-item="inspect-0"/);
+    assert.match(html, /Waiting for the runtime to claim this request/);
+    assert.match(html, /data-fcc-action="do_now" disabled/);
+    assert.doesNotMatch(html, /data-fcc-action-item="inspect-3"/);
+  });
+
   const originalFetch = global.fetch;
   const browserBoard = boardFixture();
   const browserState = { activeBoard: browserBoard.slug, activeTab: 'hub', activeView: 'actions',
@@ -338,8 +357,9 @@ async function main() {
     classList: { contains: c => classes.has(c), add: c => classes.add(c), remove: c => classes.delete(c) },
     querySelector: selector => selector === '[data-fcc-action-comment]'
       ? { value: 'User edited prompt' } : null,
+    querySelectorAll: () => [button],
   };
-  const button = { dataset: { fccAction: 'send' }, disabled: false, closest: () => itemNode };
+  const button = { dataset: { fccAction: 'send' }, disabled: false, closest: () => itemNode, setAttribute() {} };
   const queue = new Function('frostState', 'window', 'frostCsrfToken', 'frostSetTab',
     'frostScheduleActionRefresh', extract('frostBoardActionItems') + '\n' +
       extract('frostQueueBoardAction') + '\nreturn frostQueueBoardAction;')(
@@ -349,7 +369,7 @@ async function main() {
     const body = JSON.parse(init.body); submitted.push(body);
     if (submitted.length === 1) throw new Error('HTTP request outcome unknown');
     return { ok: true, json: async () => ({ action: {
-      id: 'queue-1', board_slug: browserBoard.slug, item_id: 'followup-001', status: 'queued',
+      id: 'queue-1', board_slug: browserBoard.slug, item_id: 'followup-001', action_type: 'send', status: 'queued',
     } }) };
   };
   try {

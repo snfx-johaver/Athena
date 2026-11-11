@@ -1,0 +1,224 @@
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const ui = require('../public/js/executive-boards');
+const now = Date.parse('2026-11-11T12:00:00Z');
+const executive = {
+  headline: '2 decisions need attention',
+  as_of: '2026-11-11T11:00:00Z', stale_after: '2026-11-12T11:00:00Z',
+  items: [
+    { id: 'later', type: 'task', title: 'Next priority', priority: 'medium', status: 'open' },
+    { id: 'urgent', type: 'risk', title: 'Expired restore proof', priority: 'critical', status: 'blocked', detail: 'Verify recovery before changing the service.', action_id: 'inspect' },
+    { id: 'due', type: 'task', title: 'Owner commitment', due_date: '2026-11-10', priority: 'low', status: 'waiting' },
+    { id: 'done', type: 'task', title: 'Reported result', priority: 'low', status: 'done' },
+  ],
+  source_sections: [
+    { id: 'a', label: 'Database', source: 'Bounded database read', state: 'available', detail: 'Actual records returned.', observed_at: '2026-11-11T11:00:00Z' },
+    { id: 'b', label: 'Recovery', source: 'Restore receipts', state: 'unavailable', detail: 'No verified receipt was supplied.' },
+  ],
+  kpis: [{ id: 'zero', label: 'Measured failures', value: '0', measured_at: '2026-11-11T11:00:00Z' }],
+};
+const board = {
+  slug: 'openclaw-grid-presentation-infrastructure-pulse', agent_key: 'grid', visibility: 'private',
+  metadata: { action_runtime: 'openclaw' },
+};
+let checks = 0;
+async function check(label, fn) {
+  await fn();
+  checks++;
+  console.log(`  ok  ${label}`);
+}
+function render(overrides = {}) {
+  return ui.render({ board, executive, now, urls: { actions: '/?frostView=actions', markdown: '/?frostView=markdown' }, ...overrides });
+}
+function actionHarness(fetchImpl) {
+  const source = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
+  const start = source.indexOf('async function frostQueueBoardAction(');
+  const end = source.indexOf('\n  function frostScheduleActionRefresh(', start);
+  assert.ok(start > 0 && end > start);
+  const item = { id: 'inspect', label: 'Inspect source', capability: 'investigation.run',
+    target: { operation: 'infrastructure.inspect' }, immediate: true };
+  const state = { data: { boards: [{ ...board, checksum: 'a'.repeat(64), metadata: { ...board.metadata, action_items: [item] } }] }, actions: [] };
+  const classes = new Set();
+  const status = { classList: { add() {} }, innerHTML: '' };
+  const node = {
+    dataset: { fccActionBoard: board.slug, fccActionItem: item.id },
+    classList: { contains: value => classes.has(value), add: value => classes.add(value), remove: value => classes.delete(value) },
+    querySelector: selector => selector === '.fcc-action-result' ? status : null,
+    querySelectorAll: () => [button],
+  };
+  const button = { dataset: { fccAction: 'do_now' }, closest: () => node, disabled: false, setAttribute() {} };
+  let renders = 0;
+  const queue = new Function(
+    'frostState', 'window', 'frostBoardActionItems', 'frostBoardActionRuntime', 'frostBoardActionScope',
+    'frostCsrfToken', 'fetch', 'frostSetTab', 'frostScheduleActionRefresh', 'frostBoardActionStatus',
+    `${source.slice(start, end)}; return frostQueueBoardAction;`,
+  )(state, { confirm: () => true, crypto: require('node:crypto') },
+    candidate => candidate?.metadata.action_items || [], () => 'openclaw',
+    () => ({ channel: '', recipients: [], attachments: [] }), async () => 'synthetic-token',
+    fetchImpl, () => { renders++; classes.clear(); button.disabled = false; }, () => {}, () => null);
+  return { queue, button, state, status, renders: () => renders };
+}
+async function main() {
+  await check('prioritizes actual overdue/critical items without hiding urgent items behind the bounded summary', () => {
+    const data = ui.model(executive, now);
+    assert.deepEqual(data.active.map(item => item.id), ['due', 'urgent', 'later']);
+    const items = Array.from({ length: 10 }, (_, index) => ({ id: index, status: 'open', priority: index < 7 ? 'high' : 'low' }));
+    const view = ui.model({ ...executive, items }, now);
+    assert.equal(view.shown.length, 7);
+    assert.equal(view.remaining.length, 3);
+    assert.equal(data.counts.overdue, 1);
+    assert.equal(data.counts.blocked, 1);
+    assert.equal(executive.items[0].id, 'later', 'does not mutate publisher order');
+  });
+  await check('plots disjoint published populations, not invented estate health or delivery trends', () => {
+    const html = render();
+    assert.match(html, /Published item statuses: Open \/ in progress 1, Blocked \/ waiting 2, Reported done 1/);
+    assert.match(html, /Published source coverage, not service health: Available 1, Unavailable \/ disabled \/ unknown 1/);
+    assert.match(html, /not a delivery rate or historical trend/);
+    assert.match(html, /Measured failures/);
+    assert.match(html, /<strong>0<\/strong>/);
+    assert.doesNotMatch(html, /NaN|Infinity|undefined/);
+  });
+  await check('only explicit bounded percentages receive gauges; no parsing percentages out of prose or coercing unknowns', () => {
+    const html = render({ executive: { ...executive, kpis: [
+      { label: 'Actual', value: '42', unit: '%' }, { label: 'Ratio', value: '2/4' },
+      { label: 'Prose', value: 'about 90%' }, { label: 'Invalid', value: '120', unit: '%' },
+      { label: 'Unknown', value: 'Unknown' }, { label: 'Explicit', value: '0%' },
+    ] } });
+    assert.equal((html.match(/<meter /g) || []).length, 2);
+    assert.match(html, /value="42"/);
+    assert.match(html, /value="0"/);
+  });
+  await check('stale, absent and future-dated sources cannot paint as current evidence', () => {
+    const data = ui.model({ ...executive, stale_after: '2026-11-10T00:00:00Z' }, now);
+    assert.equal(data.sources[0].state, 'stale');
+    const missing = ui.model({ source_sections: executive.source_sections }, now);
+    assert.equal(missing.stale, true);
+    const future = ui.model({ ...executive, source_sections: [{ ...executive.source_sections[0], observed_at: '2999-01-01' }] }, now);
+    assert.equal(future.sources[0].state, 'unknown');
+    assert.equal(ui.model({ ...executive, as_of: '2999-01-01' }, now).stale, true);
+    assert.match(render({ executive: {} }), /not an all-clear/);
+    assert.doesNotMatch(render({ executive: {} }), /stroke-dasharray/);
+  });
+  await check('keeps the complete KEEPER boundary register open and all other report contexts accessible', () => {
+    const html = render({ board: { ...board, slug: 'openclaw-keeper-presentation-boundaries-policies', agent_key: 'keeper' } });
+    assert.match(html, /Current rules &amp; coverage/);
+    assert.equal((html.match(/class="eb-source"[^>]+ open>/g) || []).length, 2);
+    assert.match(render({ executive: { ...executive, items: [{ ...executive.items[0], detail: 'A'.repeat(1000) }] } }), /Full context &amp; next step/);
+  });
+  await check('escapes publisher text and rejects script, credential-bearing and protocol-relative navigation', () => {
+    const html = render({ executive: { ...executive, headline: '<img src=x onerror=alert(1)>', items: [{ ...executive.items[0], title: '<script>bad()</script>', url: 'javascript:alert(1)' }] } });
+    assert.doesNotMatch(html, /<img|<script|href="javascript/);
+    assert.match(html, /&lt;script&gt;/);
+    for (const value of ['javascript:alert(1)', '//evil.test', 'https://user:secret@example.test', '/\n/evil']) assert.equal(ui.safeUrl(value), '');
+    assert.equal(ui.safeUrl('/?frostView=actions'), '/?frostView=actions');
+  });
+  await check('operational evidence has its own identity/time/scope and never overwrites the published assessment', () => {
+    const data = { schema_version: 1, boardSlug: board.slug, checkedAt: new Date().toISOString(), scope: 'Existing bounded private service probes', sections: executive.source_sections, kpis: executive.kpis };
+    const html = ui.evidenceView(data, board);
+    assert.match(html, /Current operational evidence/);
+    assert.match(html, /Separate from the publisher/);
+    assert.throws(() => ui.evidenceView({ ...data, boardSlug: 'other' }, board), /did not match/);
+    assert.equal(ui.supportsEvidence(board), true);
+    assert.equal(ui.supportsEvidence({ ...board, visibility: 'public' }), false);
+    assert.equal(ui.supportsEvidence({ ...board, metadata: { action_runtime: 'scout' } }), false);
+    assert.equal(ui.supportsEvidence({ ...board, slug: 'invented-board' }), false);
+  });
+  await check('read-only evidence mounts once per cached scope, handles explicit failures and never POSTs', async () => {
+    const scope = {};
+    const element = () => ({ innerHTML: '', isConnected: true, addEventListener() {} });
+    const one = element();
+    let reads = 0;
+    const fetchImpl = async (_url, options) => {
+      reads++;
+      assert.equal(options.credentials, 'same-origin');
+      assert.equal(options.method, undefined);
+      return { ok: true, json: async () => ({ schema_version: 1, boardSlug: board.slug, checkedAt: new Date().toISOString(), scope: 'Service probe', sections: [], kpis: [] }) };
+    };
+    await ui.mount(one, { board, scope, fetchImpl });
+    const two = element();
+    await ui.mount(two, { board, scope, fetchImpl });
+    assert.equal(reads, 1);
+    assert.match(two.innerHTML, /Current operational evidence/);
+    const failed = element();
+    await ui.mount(failed, { board, scope: {}, fetchImpl: async () => ({ ok: false, status: 503 }) });
+    assert.match(failed.innerHTML, /HTTP 503/);
+    assert.match(failed.innerHTML, /No health or completion inferred/);
+  });
+  await check('a remounted board joins its pending read and receives the result even after the first element leaves', async () => {
+    let respond;
+    let reads = 0;
+    const scope = {};
+    const element = () => ({ innerHTML: '', isConnected: true, addEventListener() {} });
+    const first = element(), replacement = element();
+    const fetchImpl = async () => { reads++; return new Promise(resolve => { respond = resolve; }); };
+    const original = ui.mount(first, { board, scope, fetchImpl });
+    first.isConnected = false;
+    const remount = ui.mount(replacement, { board, scope, fetchImpl });
+    respond({ ok: true, json: async () => ({ schema_version: 1, boardSlug: board.slug,
+      checkedAt: new Date().toISOString(), scope: 'Bounded source read', sections: [], kpis: [] }) });
+    await Promise.all([original, remount]);
+    assert.equal(reads, 1);
+    assert.match(replacement.innerHTML, /Current operational evidence/);
+    assert.doesNotMatch(replacement.innerHTML, /Reading configured sources/);
+    assert.equal(ui.supportsEvidence({ ...board, agent_key: 'constructor' }), false);
+  });
+  await check('actual shared action handler paints pending before the response, blocks double clicks and stores only matching receipts', async () => {
+    let respond;
+    let posts = 0;
+    const harness = actionHarness(async () => { posts++; return new Promise(resolve => { respond = resolve; }); });
+    const pending = harness.queue(harness.button);
+    assert.match(harness.status.innerHTML, /Submitting request/);
+    assert.equal(harness.button.disabled, true);
+    assert.equal(Object.keys(harness.state.actionSubmissions).length, 1);
+    await harness.queue(harness.button);
+    await Promise.resolve();
+    assert.equal(posts, 1);
+    respond({ ok: true, json: async () => ({ action: { id: 'receipt', board_slug: board.slug, item_id: 'inspect', action_type: 'do_now', status: 'queued' } }) });
+    await pending;
+    assert.equal(harness.state.actions[0].status, 'queued');
+    assert.equal(Object.keys(harness.state.actionSubmissions).length, 0);
+    assert.equal(harness.renders(), 1);
+  });
+  await check('uncertain/incorrect receipts never become success and explicit retry reuses the saved idempotency key', async () => {
+    const requests = [];
+    const harness = actionHarness(async (_url, init) => {
+      requests.push(JSON.parse(init.body));
+      return { ok: true, json: async () => ({ action: { id: 'wrong', board_slug: 'other', item_id: 'inspect', action_type: 'do_now' } }) };
+    });
+    await harness.queue(harness.button);
+    assert.equal(harness.state.actions.length, 0);
+    assert.match(harness.state.actionErrors[`${board.slug}:inspect`], /unconfirmed/);
+    assert.equal(requests.length, 1);
+    await harness.queue(harness.button);
+    assert.equal(requests.length, 2);
+    assert.equal(requests[0].idempotency_key, requests[1].idempotency_key);
+    assert.equal(Object.keys(harness.state.actionSubmissions).length, 0);
+  });
+  await check('entrypoints load the renderer before app and preserve keyboard, theme and local feedback wiring', () => {
+    const root = path.join(__dirname, '..');
+    for (const filename of ['public/index.html', 'public/frost/index.html']) {
+      const source = fs.readFileSync(path.join(root, filename), 'utf8');
+      assert.ok(source.indexOf('/js/executive-boards.js?v=1') < source.indexOf('/js/app.js?v=263'));
+      assert.match(source, /executive-boards\.css\?v=1/);
+    }
+    const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
+    assert.match(app, /Submitting request\\u2026/);
+    const statusStart = app.indexOf('function frostActionStatusHtml(');
+    const statusEnd = app.indexOf('function frostHubActionUnavailable(', statusStart);
+    const status = new Function(app.slice(statusStart, statusEnd) + ';return frostActionStatusHtml(null);')();
+    assert.match(status, /class="fcc-action-result" role="status" aria-live="polite"/,
+      'a first request also has an adjacent live status target before any receipt exists');
+    assert.match(app, /body\.action\.board_slug !== board\.slug/);
+    assert.match(app, /body\.action\.item_id !== item\.id/);
+    assert.match(app, /aria-label="Mark complete \(owner feedback\)"/);
+    const css = fs.readFileSync(path.join(root, 'public/css/executive-boards.css'), 'utf8');
+    assert.match(css, /prefers-reduced-motion/);
+    assert.match(css, /:focus-visible/);
+    assert.doesNotMatch(css, /#[0-9a-f]{3,8}\b|transition:\s*all/);
+  });
+  console.log(`\n${checks} executive board checks passed`);
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });
