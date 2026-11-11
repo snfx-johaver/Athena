@@ -3766,6 +3766,7 @@
       if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.openclawEnabled !== 'boolean') {
         throw new Error('Invalid integration settings response');
       }
+      readOllamaConnection();
 
       // Configured local pipeline
       document.getElementById('int-tts-provider').value = data.ttsProvider || '';
@@ -3825,6 +3826,7 @@
       document.getElementById('int-sonarr-url').value = data.sonarrUrl || '';
       document.getElementById('int-sonarr-key').value = '';
       document.getElementById('int-sonarr-key').placeholder = data.sonarrApiKey || '(not set)';
+      applyAdditionalCuratorFields(data);
 
       applyMcpToForm(data);
 
@@ -3887,6 +3889,29 @@
         + `<dd class="arch-endpoint-source">${escapeHtml(item?.source || 'unknown source')}</dd></div>`;
     }).join('');
   }
+
+  async function readOllamaConnection() {
+    const output = document.getElementById('int-ollama-connection');
+    const button = document.getElementById('int-ollama-read');
+    button.disabled = true;
+    output.textContent = 'Reading saved effective connection (no model generation)...';
+    try {
+      const response = await fetch('/api/architecture/ollama', {
+        headers: headers(), cache: 'no-store', signal: AbortSignal.timeout(30000),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.connection) throw new Error(data.reason || 'HTTP ' + response.status);
+      const connection = data.connection;
+      output.textContent = connection.source + ' | ' + connection.origin + ' | Ollama ' + connection.version
+        + ' | observed ' + new Date(connection.verifiedAt).toISOString()
+        + ' | credential ' + (connection.credentialConfigured ? 'configured (not exposed)' : 'not configured')
+        + (data.state === 'partial' ? ' | model inventory or residency partially unavailable; inspect Architecture for details.' : '');
+    } catch (error) {
+      output.textContent = 'Effective Ollama connection unavailable: ' + error.message
+        + '. No settings were changed or guessed.';
+    } finally { button.disabled = false; }
+  }
+  document.getElementById('int-ollama-read').addEventListener('click', readOllamaConnection);
 
   document.getElementById('int-arch-refresh').addEventListener('click', async event => {
     const button = event.currentTarget;
@@ -4070,16 +4095,36 @@
     );
   }
 
+  function applyAdditionalCuratorFields(data) {
+    for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
+      document.getElementById(`int-${id}-url`).value = data[`${id}Url`] || '';
+      document.getElementById(`int-${id}-key`).value = '';
+      document.getElementById(`int-${id}-key`).placeholder = data[`${id}ApiKey`] || '(not set)';
+    }
+  }
+
+  function collectAdditionalCuratorFields(data) {
+    for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
+      data[`${id}Url`] = document.getElementById(`int-${id}-url`).value.trim();
+      const key = document.getElementById(`int-${id}-key`);
+      if (key.value.trim()) data[`${id}ApiKey`] = key.value.trim();
+    }
+  }
+
   function updateCuratorIntegrationStatus(data) {
     const services = [
       data.seerrUrl && data.seerrApiKey,
       data.radarrUrl && data.radarrApiKey,
       data.sonarrUrl && data.sonarrApiKey,
+      data.sabnzbdUrl && data.sabnzbdApiKey,
+      data.bazarrUrl && data.bazarrApiKey,
+      data.profilarrUrl && data.profilarrApiKey,
+      data.prowlarrUrl && data.prowlarrApiKey,
     ].filter(Boolean).length;
     updateIntegrationStatus(
       'int-curator-status',
       services ? 'configured' : 'not-configured',
-      services ? `${services} of 3 services have an effective URL and key` : 'Not configured'
+      services ? `${services} of 7 services have an effective URL and key (not a health test)` : 'Not configured'
     );
   }
 
@@ -4379,6 +4424,8 @@
         portainer: document.getElementById('int-arch-portainer').checked },
     };
 
+    collectAdditionalCuratorFields(data);
+
     // Don't send empty keys (means keep current)
     if (!data.localaiKey) delete data.localaiKey;
     if (!data.writingApiKey) delete data.writingApiKey;
@@ -4399,6 +4446,7 @@
         saveBtn.classList.add('btn-saved');
         // Refresh without full reload to maintain connection
         const refreshed = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
+        applyAdditionalCuratorFields(refreshed);
         updateSearchIntegrationStatus(refreshed);
         updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'standby', refreshed.gaId ? 'Tracking ID configured' : 'Not configured');
         updateCuratorIntegrationStatus(refreshed);

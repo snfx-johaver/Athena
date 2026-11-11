@@ -5,6 +5,9 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { PGlite } = require('@electric-sql/pglite');
 const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+const { prepareActionRequest } = require('../lib/frostActions');
+const { createFrostActionStore } = require('../lib/frostActionStore');
+const { catalogActionItems } = require('../lib/frostBoardActionCatalog');
 
 async function main() {
   const db = new PGlite({ extensions: { uuid_ossp } });
@@ -35,7 +38,38 @@ async function main() {
     await assert.rejects(db.query("INSERT INTO instance_settings(scope, setting_key, value) VALUES ('invalid scope', 'control', '{}')"));
     const credentials = await db.query("SELECT column_name FROM information_schema.columns WHERE table_name = 'admin_users'");
     for (const column of ['must_change_credentials', 'credential_version']) assert(credentials.rows.some(row => row.column_name === column));
-    console.log('Schema: four migrations applied twice in disposable PostgreSQL (PGlite); settings preservation and DDL/type rejection controls passed');
+    const board = { slug: 'openclaw-curator-presentation-media-pulse', agent_key: 'curator',
+      visibility: 'private', source_path: 'openclaw:curator', checksum: 'a'.repeat(64),
+      metadata: { action_runtime: 'openclaw', trust_domain: 'private' } };
+    await db.query('INSERT INTO frost_boards(slug,agent_key,checksum,metadata) VALUES ($1,$2,$3,$4)',
+      [board.slug, board.agent_key, board.checksum, board.metadata]);
+    const prepared = prepareActionRequest({ board, item: catalogActionItems(board)[0],
+      actionType: 'do_now', owner: 'schema-fixture', idempotencyKey: 'schema-observe-control' });
+    assert.equal(prepared.error, undefined);
+    assert.equal(prepared.action.authorizationMode, 'observe');
+    const store = createFrostActionStore(() => db);
+    await db.exec(`ALTER TABLE frost_board_actions DROP CONSTRAINT frost_board_actions_authorization_mode_check;
+      ALTER TABLE frost_board_actions ADD CONSTRAINT frost_board_actions_authorization_mode_check
+        CHECK (authorization_mode IN ('feedback','prepare','execute'));`);
+    await assert.rejects(store.create(prepared.action), error =>
+      error.code === '23514' && error.message.includes('frost_board_actions_authorization_mode_check'));
+    const historical = await store.create({ ...prepared.action, authorizationMode: 'execute',
+      idempotencyKey: 'schema-historical-control' });
+    await db.query("UPDATE frost_board_actions SET status='blocked',error='Retained historical refusal' WHERE id=$1", [historical.id]);
+    const schema = fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8');
+    const bootSql = schema.split('-- >>> FROST COMMAND CENTER BEGIN')[1].split('-- <<< FROST COMMAND CENTER END')[0];
+    await db.exec(bootSql);
+    await db.exec(bootSql);
+    const admitted = await store.create(prepared.action);
+    assert.equal(admitted.authorization_mode, 'observe');
+    assert.equal(admitted.status, 'queued');
+    assert.equal(admitted.action_payload.fingerprint, prepared.action.actionPayload.fingerprint);
+    assert.equal((await store.create(prepared.action)).id, admitted.id);
+    const retainedAction = (await db.query('SELECT status,error,authorization_mode FROM frost_board_actions WHERE id=$1', [historical.id])).rows[0];
+    assert.deepEqual(retainedAction, { status: 'blocked', error: 'Retained historical refusal', authorization_mode: 'execute' });
+    await assert.rejects(store.create({ ...prepared.action, authorizationMode: 'invalid',
+      idempotencyKey: 'schema-invalid-control' }), error => error.code === '23514');
+    console.log('Schema: repeatable migrations and boot upgrade, real observe-action persistence/deduplication, historical receipt preservation and rejecting controls passed');
   } finally {
     await db.close();
   }

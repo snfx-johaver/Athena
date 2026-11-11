@@ -2962,7 +2962,7 @@
   function kometaRenderOverview() {
     if (kometaState.overviewLoading && !kometaState.overview) {
       return '<div class="kmt-empty"><h4>Checking the media workflow…</h4>' +
-        '<p>Plex, Seerr, Kometa, Radarr, and Sonarr are being queried server-side.</p></div>';
+        '<p>Reading configured media services server-side.</p></div>';
     }
     if (kometaState.overviewError && !kometaState.overview) {
       return '<div class="kmt-empty"><h4>Curator overview unavailable</h4><p>' +
@@ -2971,74 +2971,7 @@
     }
     const data = kometaState.overview;
     if (!data) return '<div class="kmt-empty"><h4>Overview not loaded</h4></div>';
-    const plex = data.plex || {};
-    const seerr = data.seerr || {};
-    const kometa = data.kometa || {};
-    const radarr = data.radarr || {};
-    const sonarr = data.sonarr || {};
-    const latest = kometa.latestRun;
-    const definitions = kometa.definitions;
-    const config = kometa.config;
-
-    const cards =
-      kometaOverviewCard('plex', 'Plex · library truth', plex,
-        '<dl class="kmt-summary">' +
-          '<div><dt>Movie libraries</dt><dd>' + kometaDisplay(plex.movieLibraries) + '</dd></div>' +
-          '<div><dt>Owned movies</dt><dd>' + kometaDisplay(plex.movies) + '</dd></div>' +
-          '<div><dt>TV libraries</dt><dd>' + kometaDisplay(plex.tvLibraries) + '</dd></div>' +
-          '<div><dt>Owned series</dt><dd>' + kometaDisplay(plex.series) + '</dd></div>' +
-          '<div><dt>Read coverage</dt><dd>' +
-            (plex.partial === true ? 'Partial' : (plex.partial === false ? 'Complete' : 'Unavailable')) +
-          '</dd></div></dl>',
-        kometaExternalLink(plex, 'Open Plex')) +
-      kometaOverviewCard('seerr', 'Seerr · request front door', seerr,
-        '<p class="kmt-service-copy">All movie and series requests start here. Curator does not bypass it.</p>' +
-        '<dl class="kmt-summary"><div><dt>Recent requests read</dt><dd>' +
-          kometaDisplay(seerr.requestCount) + '</dd></div><div><dt>Version</dt><dd>' +
-          kometaDisplay(seerr.version) + '</dd></div></dl>',
-        kometaExternalLink(seerr, 'Request in Seerr')) +
-      kometaOverviewCard('kometa', 'Kometa · curation engine', kometa,
-        '<dl class="kmt-summary"><div><dt>Latest run</dt><dd>' +
-          kometaDisplay(latest && latest.status) + '</dd></div><div><dt>Last activity</dt><dd>' +
-          kometaDisplay(latest && latest.lastActivity) + '</dd></div><div><dt>Workit definitions</dt><dd>' +
-          kometaDisplay(definitions && definitions.count) + '</dd></div><div><dt>Syntax valid</dt><dd>' +
-          kometaDisplay(definitions && definitions.valid) + '</dd></div><div><dt>Syntax invalid</dt><dd>' +
-          kometaDisplay(definitions && definitions.invalid) + '</dd></div><div><dt>Configured libraries</dt><dd>' +
-          kometaDisplay(config && config.libraryCount) + '</dd></div></dl>' +
-          (definitions && Array.isArray(definitions.files) && definitions.files.length
-            ? '<p class="kmt-service-copy kmt-definition-list">' +
-                definitions.files.map(function (file) {
-                  const name = typeof file === 'string' ? file : file.name;
-                  const suffix = typeof file === 'object' ? (file.valid ? ' \u2713' : ' \u2717') : '';
-                  return escapeHtml(name + suffix);
-                }).join(', ') +
-                (definitions.truncated ? ' …' : '') + '</p>' : '') +
-          '<p class="kmt-service-copy">Validation is read-only here. Advanced YAML writes are manifest-gated, and fixed runs go through the isolated runner.</p>',
-        '<button class="kmt-btn" type="button" data-kmt-open-tab="configuration">Inspect configuration</button>') +
-      kometaOverviewCard('radarr', 'Radarr · movies and TMDb lists', radarr,
-        '<dl class="kmt-summary"><div><dt>Movies</dt><dd>' +
-          kometaDisplay(radarr.inventory && radarr.inventory.total) + '</dd></div><div><dt>Monitored</dt><dd>' +
-          kometaDisplay(radarr.inventory && radarr.inventory.monitored) + '</dd></div><div><dt>Missing files</dt><dd>' +
-          kometaDisplay(radarr.inventory && radarr.inventory.missing) + '</dd></div></dl>',
-        kometaExternalLink(radarr, 'Open Radarr')) +
-      kometaOverviewCard('sonarr', 'Sonarr · read-only series', sonarr,
-        '<dl class="kmt-summary"><div><dt>Series</dt><dd>' +
-          kometaDisplay(sonarr.inventory && sonarr.inventory.total) + '</dd></div><div><dt>Monitored</dt><dd>' +
-          kometaDisplay(sonarr.inventory && sonarr.inventory.monitored) + '</dd></div><div><dt>Missing episodes</dt><dd>' +
-          kometaDisplay(sonarr.inventory && sonarr.inventory.missingEpisodes) + '</dd></div></dl>',
-        kometaExternalLink(sonarr, 'Open Sonarr'));
-
-    return '<div class="kmt-workflow">' +
-        '<div><span>Discover &amp; request</span><strong>Seerr</strong></div>' +
-        '<span aria-hidden="true">\u2192</span><div><span>Acquire &amp; monitor</span><strong>Radarr / Sonarr</strong></div>' +
-        '<span aria-hidden="true">\u2192</span><div><span>Own &amp; watch</span><strong>Plex</strong></div>' +
-        '<span aria-hidden="true">\u2192</span><div><span>Curate</span><strong>Kometa</strong></div>' +
-      '</div>' +
-      '<div class="kmt-overview-bar"><p>Operational values are shown only when the upstream API returned them.</p>' +
-        '<button class="kmt-btn" type="button" data-kmt-overview-refresh="1"' +
-          (kometaState.overviewLoading ? ' disabled' : '') + '>' +
-          (kometaState.overviewLoading ? 'Checking\u2026' : 'Refresh status') + '</button></div>' +
-      '<div class="kmt-services">' + cards + '</div>';
+    return window.SNFXMediaExecutive.render(data, 'overview');
   }
 
   function kometaRequestStatus(value) {
@@ -3049,54 +2982,7 @@
   function kometaRenderOperations() {
     const data = kometaState.overview;
     if (!data) return kometaRenderOverview();
-    const seerr = data.seerr || {};
-    const requests = Array.isArray(seerr.requests) ? seerr.requests : null;
-    const requestRows = requests && requests.length
-      ? requests.map((request) => '<li class="kmt-request">' +
-          '<span><strong>' + escapeHtml(request.title) + '</strong><small>' +
-            escapeHtml(request.mediaType) + (request.requestedBy ? ' · ' + escapeHtml(request.requestedBy) : '') +
-          '</small></span><span class="kmt-request-state">' +
-            escapeHtml(kometaRequestStatus(request.status)) + '</span></li>').join('')
-      : '<li class="kmt-request kmt-request--empty">' +
-          (requests ? 'No recent requests returned by Seerr.' : 'Recent requests unavailable.') + '</li>';
-
-    const arrCard = (service, missingLabel, missingValue) => {
-      const importLists = service.importLists;
-      const listRows = importLists && Array.isArray(importLists.items) && importLists.items.length
-        ? '<ul class="kmt-import-lists">' + importLists.items.map((item) =>
-            '<li><span><strong>' + escapeHtml(item.name) + '</strong><small>' +
-              escapeHtml(item.implementation || 'Type unavailable') + '</small></span>' +
-              '<span class="kmt-import-state">' +
-                (item.enabled === true ? 'Enabled' : (item.enabled === false ? 'Paused' : 'Unavailable')) +
-              '</span></li>').join('') + '</ul>'
-        : '<p class="kmt-service-copy">' +
-            (importLists ? 'No import lists returned.' : 'Import-list visibility unavailable.') + '</p>';
-      return (
-      kometaOverviewCard(service.id || '', service.label || 'Service', service,
-        '<dl class="kmt-summary"><div><dt>Queue</dt><dd>' + kometaDisplay(service.queue) +
-        '</dd></div><div><dt>Health messages</dt><dd>' +
-        kometaDisplay(Array.isArray(service.health) ? service.health.length : null) +
-        '</dd></div><div><dt>' + escapeHtml(missingLabel) + '</dt><dd>' +
-        kometaDisplay(missingValue) + '</dd></div><div><dt>Import lists</dt><dd>' +
-        kometaDisplay(importLists && importLists.count) + '</dd></div></dl>' +
-        (Array.isArray(service.health) && service.health.length
-          ? '<ul class="kmt-health">' + service.health.map((message) =>
-              '<li>' + escapeHtml(message) + '</li>').join('') + '</ul>' : '') +
-        '<h5 class="kmt-subhead">Import lists</h5>' + listRows,
-        kometaExternalLink(service, 'Open ' + (service.label || 'service')))
-      );
-    };
-
-    return '<div class="kmt-ops-grid">' +
-      '<section class="kmt-requests"><header><div><h4>Recent Seerr requests</h4>' +
-        '<p>Visibility only. New requests always open in Seerr.</p></div>' +
-        kometaExternalLink(seerr, 'Request in Seerr') + '</header><ul>' + requestRows + '</ul></section>' +
-      '<div class="kmt-ops-services">' +
-        arrCard(data.radarr || {}, 'Missing movie files',
-          data.radarr && data.radarr.inventory && data.radarr.inventory.missing) +
-        arrCard(data.sonarr || {}, 'Missing episodes',
-          data.sonarr && data.sonarr.inventory && data.sonarr.inventory.missingEpisodes) +
-      '</div></div>';
+    return window.SNFXMediaExecutive.render(data, 'operations');
   }
 
   function kometaRenderConfiguration() {
@@ -3461,7 +3347,7 @@
           kometaState.overview.kometa.config;
         const libraries = config && Array.isArray(config.libraries) ? config.libraries : [];
         const kometaWiki = 'https:' + '//kometa.wiki/en/latest';
-        return '<div class="kmt-docs"><section class="kmt-config-section"><h4>Joris’s live Movies + TV setup</h4>' +
+        return '<div class="kmt-docs"><section class="kmt-config-section"><h4>Configured Movies + TV setup</h4>' +
             '<p>Sanitized summary only; credentials and raw config.yml never reach the browser.</p>' +
             '<ul class="kmt-definition-rows">' +
               libraries.map((library) => '<li><span><strong>' + escapeHtml(library.name) +
@@ -4636,7 +4522,24 @@
         btn.classList.toggle('is-active', active);
       });
       const panel = root.querySelector('.kmt-panel');
-      if (panel) panel.innerHTML = kometaRenderPanel();
+      if (panel) {
+        const tab = kometaState.tab;
+        const protectedTab = ['galaxy', 'people', 'separators'].includes(tab);
+        const executive = ['overview', 'operations'].includes(tab) && kometaState.overview;
+        const markup = kometaRenderPanel();
+        panel.innerHTML = protectedTab || executive ? markup
+          : '<div class="media-executive me-workspace">' + markup + '</div>';
+        if (protectedTab) return;
+        const view = panel.querySelector('.media-executive');
+        if (executive) {
+          const scope = kometaState;
+          window.SNFXCuratorPulse.mount(view, {
+            scope, csrfToken: frostCsrfToken, initialData: scope.overview,
+            renderView: data => window.SNFXMediaExecutive.render(data, tab),
+            onData: data => { if (scope === kometaState) scope.overview = data; },
+          });
+        } else window.SNFXMediaExecutive.enhance(view);
+      }
     });
   }
 
@@ -4872,6 +4775,7 @@
         if (kometaState.tab === 'activity') kometaShowActivity(true);
         if (kometaState.tab === 'configuration' && !kometaState.overview) kometaLoadOverview();
         if (kometaState.tab === 'configuration' && !kometaState.collectionIndex) kometaLoadCollectionIndex();
+        if (kometaState.tab === 'run' && !kometaState.jobs) kometaLoadJobs();
         return;
       }
       if (e.target.closest('[data-kmt-overview-refresh]')) {
@@ -5125,11 +5029,13 @@
     kometaState.overviewError = '';
     kometaPaint();
     try {
-      const res = await kometaFetch('/api/curator/overview');
+      const res = await kometaFetch('/api/curator/overview?pulse=1', { signal: AbortSignal.timeout(30000) });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || 'The Curator overview request failed.');
+      window.SNFXMediaExecutive.render(data);
       kometaState.overview = data;
     } catch (error) {
+      kometaState.overview = null;
       kometaState.overviewError = error && error.message
         ? error.message : 'The Curator overview request did not complete.';
     } finally {

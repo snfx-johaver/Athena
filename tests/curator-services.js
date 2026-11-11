@@ -5,6 +5,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const curator = require('../lib/curatorServices');
+const providers = require('../lib/curatorMediaProviders');
 const definitions = require('../lib/kometaDefinitions');
 const packageJson = require('../package.json');
 const kometaConfig = require('../lib/kometaConfig');
@@ -72,6 +73,233 @@ async function main() {
     assert.strictEqual(updated.seerrApiKey, 'kept');
     assert.strictEqual(updated.radarrApiKey, 'new');
     assert.strictEqual(updated.sonarrUrl, 'https://sonarr.test');
+  });
+
+  await check('all four new Admin integrations preserve keys, reject invalid URLs and mask credentials', () => {
+    for (const id of providers.IDS) {
+      const current = { [`${id}ApiKey`]: 'fixture-secret', unrelated: { keep: true } };
+      const next = curator.applyIntegrationUpdates(current, { [`${id}Url`]: `https://${id}.test/`,
+        [`${id}ApiKey`]: '' });
+      assert.strictEqual(next[`${id}ApiKey`], 'fixture-secret');
+      assert.strictEqual(next[`${id}Url`], `https://${id}.test`);
+      assert.deepStrictEqual(next.unrelated, current.unrelated);
+      assert.ok(!JSON.stringify(curator.maskSecrets(next)).includes('fixture-secret'));
+      assert.throws(() => curator.applyIntegrationUpdates(next, { [`${id}Url`]: 'file:///private' }), /URL must/);
+      assert.strictEqual(curator.resolveServiceConfig(id, next, {}).configured, true);
+    }
+  });
+
+  await check('provider projections reject success-shaped nulls and never project raw credentials', () => {
+    for (const value of [null, {}, { queue: { slots: [], noofslots_total: null } }]) {
+      assert.strictEqual(providers.sabQueue(value), null);
+    }
+    const queue = providers.sabQueue({ queue: { noofslots_total: 12, paused: false, status: 'Downloading',
+      kbpersec: '1024.5', mbleft: '50.0', slots: [{ nzo_id: 'SABnzbd_nzo_fixture', filename: 'One',
+        status: 'Downloading', percentage: '25.5', password: 'must-not-project' }] } });
+    assert.strictEqual(queue.total, 12);
+    assert.strictEqual(queue.truncated, true);
+    assert.strictEqual(queue.items[0].progress, 25.5);
+    assert.strictEqual(queue.kibPerSecond, 1024.5);
+    assert.ok(!JSON.stringify(queue).includes('must-not-project'));
+    assert.strictEqual(providers.sabHistory({ history: { noofslots: 1, slots: [{ status: 'Failed',
+      fail_message: 'Repair failed', completed: 1794400000 }] } }).failedSample, 1);
+    assert.strictEqual(providers.wanted({ total: null, data: [] }, 'movies'), null);
+    assert.strictEqual(providers.wanted({ total: 0, data: [] }, 'movies').total, 0);
+    assert.strictEqual(providers.databases([{ id: 1, name: 'DB', enabled: null }]), null);
+    const database = providers.databases([{ id: 1, name: 'DB', enabled: 1, last_synced_at: null,
+      personal_access_token: 'must-not-project' }]);
+    assert.strictEqual(database.items[0].lastSyncedAt, null);
+    assert.ok(!JSON.stringify(database).includes('must-not-project'));
+    assert.strictEqual(providers.indexers([{ id: 1, name: 'I', enable: true }], null).items[0].failureEvidenceKnown, false);
+  });
+
+  await check('provider evidence is bounded GET-only and errors redact credential-bearing SAB URLs', async () => {
+    const previous = global.fetch;
+    const calls = [];
+    global.fetch = async (url, options) => {
+      calls.push({ url, options });
+      if (new URL(url).hostname === 'sabnzbd.test') {
+        assert.strictEqual(new URL(url).searchParams.get('apikey'), 'private-fixture');
+        return Response.json({ error: `API Key Incorrect: ${url}` });
+      }
+      if (url.includes('/movies/wanted')) return Response.json({ total: 0, data: [] });
+      if (url.includes('/episodes/wanted')) return Response.json({ total: null, data: [] });
+      if (url.includes('/api/system/status')) return Response.json({ data: { bazarr_version: 'fixture' } });
+      throw new Error('Failure includes private-fixture');
+    };
+    try {
+      const integrations = Object.fromEntries(providers.IDS.flatMap(id => [
+        [`${id}Url`, `https://${id}.test`], [`${id}ApiKey`, 'private-fixture'],
+      ]));
+      const result = await providers.inspectMediaProviders(integrations, {});
+      assert.strictEqual(result.sabnzbd.state, 'unavailable');
+      assert.strictEqual(result.sabnzbd.queue, null);
+      assert.strictEqual(result.bazarr.state, 'degraded');
+      assert.strictEqual(result.bazarr.movies.total, 0);
+      assert.strictEqual(result.bazarr.episodes, null);
+      assert.ok(!JSON.stringify(result).includes('private-fixture'));
+      assert.ok(!JSON.stringify(result).includes('apikey='));
+      assert.ok(calls.every(call => call.options.method === 'GET' && call.options.redirect === 'error'));
+      assert.ok(calls.filter(call => new URL(call.url).hostname !== 'sabnzbd.test')
+        .every(call => call.options.headers['X-Api-Key'] === 'private-fixture'));
+      for (const mode of ['html', 'large']) {
+        global.fetch = async () => new Response(mode === 'html' ? '<html>Sign in</html>' : 'x'.repeat(1024 * 1024 + 1));
+        const invalid = await providers.inspectProvider(curator.resolveServiceConfig('sabnzbd', integrations, {}));
+        assert.strictEqual(invalid.state, 'unavailable');
+        assert.ok(invalid.gaps.length);
+      }
+    } finally { global.fetch = previous; }
+  });
+
+  await check('provider actions reject arbitrary methods, bulk scopes and missing confirmation before fetching', async () => {
+    const previous = global.fetch;
+    let calls = 0;
+    global.fetch = async () => { calls++; throw Error('Must not execute'); };
+    try {
+      for (const input of [
+        {}, { service: 'sabnzbd', operation: 'delete', id: 'SABnzbd_nzo_fixture', confirm: true },
+        { service: 'bazarr', operation: 'search-movie-subtitles', id: 0, confirm: true },
+        { service: 'profilarr', operation: 'sync-database', id: 1, confirm: false },
+        { service: 'profilarr', operation: 'sync-database', id: 1, confirm: true, url: 'https://arbitrary.test' },
+        { service: 'prowlarr', operation: 'test-indexer', id: [1, 2], confirm: true },
+        { service: 'constructor', operation: 'test-indexer', id: 1, confirm: true },
+        { service: '__proto__', operation: 'test-indexer', id: 1, confirm: true },
+        { service: ['sabnzbd'], operation: 'pause-download', id: 1, confirm: true },
+        { service: {}, operation: 'test-indexer', id: 1, confirm: true },
+      ]) await assert.rejects(() => providers.executeAction(input, {}, {}), /supported media action/);
+      assert.strictEqual(calls, 0);
+    } finally { global.fetch = previous; }
+  });
+
+  await check('fixed provider actions target one validated object and distinguish queued, acknowledged and observed', async () => {
+    const previous = global.fetch;
+    const integrations = Object.fromEntries(providers.IDS.flatMap(id => [
+      [`${id}Url`, `https://${id}.test`], [`${id}ApiKey`, 'private-fixture'],
+    ]));
+    const calls = [];
+    let paused = false;
+    let confirmPause = true;
+    global.fetch = async (url, options) => {
+      calls.push({ url, options });
+      const u = new URL(url);
+      if (u.hostname === 'sabnzbd.test') {
+        if (options.method === 'POST') {
+          const form = new URLSearchParams(options.body);
+          assert.strictEqual(form.get('mode'), 'queue');
+          assert.strictEqual(form.get('value'), 'SABnzbd_nzo_fixture');
+          assert.strictEqual(form.get('name'), 'pause');
+          if (confirmPause) paused = true;
+          return Response.json({ status: true });
+        }
+        return Response.json({ queue: { noofslots_total: 1, paused: false, status: 'Downloading',
+          slots: [{ nzo_id: 'SABnzbd_nzo_fixture', filename: 'One', status: paused ? 'Paused' : 'Downloading' }] } });
+      }
+      if (u.hostname === 'bazarr.test') {
+        if (options.method === 'GET') return Response.json({ data: [{ radarrId: 7, missing_subtitles: [{ code2: 'en' }] }] });
+        assert.strictEqual(u.searchParams.get('radarrid'), '7');
+        assert.strictEqual(u.searchParams.get('action'), 'search-missing');
+        assert.strictEqual(options.body, undefined);
+        return new Response(null, { status: 204 });
+      }
+      if (u.hostname === 'profilarr.test') {
+        if (options.method === 'GET') return Response.json([{ id: 7, name: 'DB', enabled: 1 }]);
+        assert.strictEqual(u.pathname, '/api/v1/databases/7/sync');
+        return Response.json({ jobId: 42 }, { status: 202 });
+      }
+      if (options.method === 'GET') return Response.json({ id: 7, name: 'Indexer', enable: true, fields: [{ value: 'server-only-key' }] });
+      assert.strictEqual(u.pathname, '/api/v1/indexer/test');
+      assert.strictEqual(JSON.parse(options.body).id, 7);
+      return Response.json('{}');
+    };
+    try {
+      for (const [service, operation, result] of [
+        ['sabnzbd', 'pause-download', 'observed'], ['bazarr', 'search-movie-subtitles', 'acknowledged'],
+        ['profilarr', 'sync-database', 'queued'], ['prowlarr', 'test-indexer', 'tested'],
+      ]) {
+        const receipt = await providers.executeAction({ service, operation, id: service === 'sabnzbd' ? 'SABnzbd_nzo_fixture' : 7,
+          confirm: true }, integrations, {});
+        assert.strictEqual(receipt.result, result);
+        assert.ok(!JSON.stringify(receipt).includes('server-only-key'));
+      }
+      paused = false; confirmPause = false;
+      await assert.rejects(() => providers.executeAction({ service: 'sabnzbd', operation: 'pause-download',
+        id: 'SABnzbd_nzo_fixture', confirm: true }, integrations, {}), /not confirmed/);
+      assert.strictEqual(calls.filter(call => call.options.method === 'POST' && call.url.includes('sabnzbd.test')).length, 2);
+    } finally { global.fetch = previous; }
+  });
+
+  await check('Admin retains edited media keys for failed-save retries and hydrates successful masked saves', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
+    const functions = ['collectAdditionalCuratorFields', 'applyAdditionalCuratorFields'].map(name =>
+      source.match(new RegExp(`  function ${name}\\(data\\) \\{[\\s\\S]*?\\n  \\}`))[0]).join('\n');
+    const nodes = {};
+    for (const id of providers.IDS) {
+      nodes[`int-${id}-url`] = { value: `https://${id}.test` };
+      nodes[`int-${id}-key`] = { value: 'edited-fixture-key', placeholder: '(not set)' };
+    }
+    const api = new Function('document', functions + '\nreturn {collectAdditionalCuratorFields,applyAdditionalCuratorFields};')({
+      getElementById: id => nodes[id],
+    });
+    const first = {}; api.collectAdditionalCuratorFields(first);
+    const retry = {}; api.collectAdditionalCuratorFields(retry);
+    assert.deepStrictEqual(retry, first);
+    assert.strictEqual(nodes['int-sabnzbd-key'].value, 'edited-fixture-key');
+    const refreshed = curator.maskSecrets(first);
+    api.applyAdditionalCuratorFields(refreshed);
+    for (const id of providers.IDS) {
+      assert.strictEqual(nodes[`int-${id}-key`].value, '');
+      assert.strictEqual(nodes[`int-${id}-key`].placeholder, refreshed[`${id}ApiKey`]);
+      assert.strictEqual(nodes[`int-${id}-url`].value, refreshed[`${id}Url`]);
+    }
+    const confirmedBranch = source.slice(source.indexOf("const res = await fetch('/api/admin/integrations', {"),
+      source.indexOf('// Test the configured AI provider'));
+    assert.ok(confirmedBranch.indexOf('if (res.ok)') < confirmedBranch.indexOf('applyAdditionalCuratorFields(refreshed)'));
+  });
+
+  await check('HTTP media control boundary enforces authentication, CSRF, fixed inputs and provider single-flight', async () => {
+    const express = require('express');
+    const app = express();
+    app.use(express.json());
+    const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    const start = serverSource.indexOf('const curatorMediaActionsPending = new Set();');
+    const end = serverSource.indexOf("app.get('/api/curator/overview'", start);
+    assert.ok(start >= 0 && end > start);
+    let runs = 0;
+    let release;
+    const waiting = new Promise(resolve => { release = resolve; });
+    const load = new Function('app', 'require', 'requireAuth', 'verifyCsrf', 'frostIngestLimiter',
+      'normalizeSettingsStore', 'readJSON', 'defaultIntegrations', 'dal', 'logger', serverSource.slice(start, end));
+    load(app, () => ({ ...providers, executeAction: async input => {
+      runs++; await waiting; return { ...input, result: 'queued' };
+    } }), (req, res, next) => {
+      if (req.headers['x-fixture-user'] !== 'operator') return res.sendStatus(401);
+      req.session = { username: 'operator' }; next();
+    }, (req, res, next) => req.headers['x-csrf-token'] === 'fixture' ? next() : res.sendStatus(403),
+    (_req, _res, next) => next(), () => ({ settings: {} }), () => ({}), () => ({}),
+    { audit: { log() {} } }, { warn() {} });
+    const server = await new Promise(resolve => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    const url = `http://127.0.0.1:${server.address().port}/api/curator/media/action`;
+    const input = { service: 'profilarr', operation: 'sync-database', id: 1, confirm: true };
+    const post = headers => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+      body: JSON.stringify(input) });
+    const headers = { 'x-fixture-user': 'operator', 'x-csrf-token': 'fixture' };
+    try {
+      assert.strictEqual((await post({})).status, 401);
+      assert.strictEqual((await post({ 'x-fixture-user': 'operator' })).status, 403);
+      assert.strictEqual(runs, 0);
+      const first = post(headers);
+      for (let attempt = 0; runs === 0 && attempt < 100; attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+      assert.strictEqual(runs, 1);
+      assert.strictEqual((await post(headers)).status, 409);
+      assert.strictEqual((await post(headers)).status, 409);
+      assert.strictEqual(runs, 1);
+      release();
+      assert.strictEqual((await first).status, 200);
+      const bad = await fetch(url, { method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...input, pathname: '/api/v1/arbitrary' }) });
+      assert.strictEqual(bad.status, 400);
+      assert.strictEqual(runs, 1);
+    } finally { release(); await new Promise(resolve => server.close(resolve)); }
   });
 
   await check('Seerr and arr calls use header credentials and read-only GET routes', async () => {
@@ -329,7 +557,7 @@ async function main() {
   await check('the browser boundary exposes only validated Radarr mutations and keeps Sonarr read-only', () => {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-    assert.match(app, /kometaFetch\('\/api\/curator\/overview'/);
+    assert.match(app, /kometaFetch\('\/api\/curator\/overview\?pulse=1'/);
     assert.match(app, /kometaFetch\('\/api\/kometa\/people-metrics'/);
     assert.match(app, /^  async function kometaLoadPeopleMetrics\(force\)/m);
     assert.match(app, /await Promise\.all\(\[kometaLoadPeople\(\), kometaLoadOverview\(\)\]\);[\s\S]{0,120}kometaLoadPeopleMetrics\(false\)/);

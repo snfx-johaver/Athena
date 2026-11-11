@@ -105,6 +105,7 @@ const {
   PRE_LISTENER_SOURCE,
 } = require('./lib/preListener');
 const { createModelWarmer, resolveOpenclawWarmupTarget } = require('./lib/modelWarmer');
+const { createOllamaExplorer, nativeConnection: nativeOllamaConnection } = require('./lib/ollamaExplorer');
 const { resolveAiProviderName } = require('./lib/aiProvider');
 const {
   isOpenclawExclusive,
@@ -749,6 +750,14 @@ function defaultIntegrations(settings = {}) {
     radarrApiKey: process.env.RADARR_API_KEY || '',
     sonarrUrl: process.env.SONARR_URL || '',
     sonarrApiKey: process.env.SONARR_API_KEY || '',
+    sabnzbdUrl: process.env.SABNZBD_URL || '',
+    sabnzbdApiKey: process.env.SABNZBD_API_KEY || '',
+    bazarrUrl: process.env.BAZARR_URL || '',
+    bazarrApiKey: process.env.BAZARR_API_KEY || '',
+    profilarrUrl: process.env.PROFILARR_URL || '',
+    profilarrApiKey: process.env.PROFILARR_API_KEY || '',
+    prowlarrUrl: process.env.PROWLARR_URL || '',
+    prowlarrApiKey: process.env.PROWLARR_API_KEY || '',
     msClientId: DEFAULT_MS_CLIENT_ID,
     msAllowedEmail: DEFAULT_MS_ALLOWED_EMAIL,
     gaId: settings.gaId || '',
@@ -3147,6 +3156,45 @@ app.post('/api/architecture/status/refresh', requireAuth, architectureRefreshLim
   }
 });
 
+const ollamaExplorer = createOllamaExplorer({
+  resolveConnection: async () => {
+    const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+    const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+    if (integrations.openclawEnabled === true) {
+      const connection = await connectGateway({
+        env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+        scopes: ['operator.read'], clientDisplayName: 'SNFX Ollama explorer (read only)',
+      });
+      try {
+        return nativeOllamaConnection(await connection.request('config.get', {}, 4000));
+      } finally { connection.stop(); }
+    }
+    return { baseUrl: getLocalAIBase(), apiKey: getLocalAIKey(),
+      source: 'Existing local service settings / deployment environment',
+      assignments: settings.integrations?.localaiChatModel
+        ? [{ owner: 'Website local model (declared)', model: settings.integrations.localaiChatModel }] : [] };
+  },
+});
+
+app.get('/api/architecture/ollama', requireAuth, async (req, res) => {
+  architectureHeaders(res);
+  const result = await ollamaExplorer.getOverview();
+  if (result.state === 'unavailable') logger.warn('app', 'Ollama explorer unavailable', { reason: result.reason });
+  res.status(result.state === 'unavailable' ? 503 : 200).json(result);
+});
+
+// Ollama's show operation uses POST but is metadata-only; never return templates,
+// Modelfiles, system prompts or raw provider configuration to the browser.
+app.post('/api/architecture/ollama/details', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
+  architectureHeaders(res);
+  try {
+    res.json(await ollamaExplorer.getDetails(req.body?.model));
+  } catch (error) {
+    logger.warn('app', 'Ollama model details unavailable', { reason: error.code || 'details_failed' });
+    res.status(error.status || 503).json({ error: error.code || 'details_failed' });
+  }
+});
+
 app.get('/api/admin/architecture/config', requireAuth, async (req, res) => {
   architectureHeaders(res);
   try {
@@ -4290,6 +4338,31 @@ app.post('/api/kometa/jobs/:id/cancel', requireAuth, verifyCsrf, async (req, res
   }
 });
 
+const curatorMediaActionsPending = new Set();
+app.post('/api/curator/media/action', requireAuth, verifyCsrf, frostIngestLimiter, async (req, res) => {
+  const providers = require('./lib/curatorMediaProviders');
+  let pendingKey;
+  try {
+    const input = providers.validateAction(req.body);
+    if (curatorMediaActionsPending.has(input.service)) {
+      return res.status(409).json({ error: 'A provider action is already in progress. Refresh evidence before retrying.' });
+    }
+    pendingKey = input.service;
+    curatorMediaActionsPending.add(pendingKey);
+    const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+    const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+    const result = await providers.executeAction(input, integrations, process.env);
+    dal.audit.log(req.session.username, 'curator.media.action', {
+      service: input.service, operation: input.operation, id: input.id, result: result.result,
+    }, req.ip);
+    res.set('Cache-Control', 'no-store').json(result);
+  } catch (error) {
+    logger.warn('app', 'Curator media action not confirmed', { code: error.code || 'CURATOR_UPSTREAM' }, req.ip);
+    res.status(error.code === 'CURATOR_INVALID_INPUT' ? 400 : error.code === 'CURATOR_UNCONFIGURED' ? 503 : 502)
+      .json({ error: error.message, retry: false });
+  } finally { if (pendingKey) curatorMediaActionsPending.delete(pendingKey); }
+});
+
 app.get('/api/curator/overview', requireAuth, async (req, res) => {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
@@ -4370,6 +4443,10 @@ app.get('/api/curator/overview', requireAuth, async (req, res) => {
       seerr: media.seerr,
       radarr: media.radarr,
       sonarr: media.sonarr,
+      sabnzbd: media.sabnzbd,
+      bazarr: media.bazarr,
+      profilarr: media.profilarr,
+      prowlarr: media.prowlarr,
       kometa,
       ...(pulse ? { pulse } : {}),
       boundaries: {

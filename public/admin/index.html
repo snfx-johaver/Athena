@@ -777,6 +777,11 @@
             <p class="form-hint">GitHub Copilot inside OpenClaw is a native model provider using the subscription account below. The separate Copilot work-agent endpoint is not that provider and is outside this rebuild. Provider sign-in does not prove a model can answer. Voice synthesis and transcription remain independently configured.</p>
             <p class="form-hint">Runtime presentation uses <code>snfx-board-publisher</code> tools for the existing catalog, typed <code>widget.present</code>, source refresh (<code>widget.update</code> where supported), dismissal (<code>widget.clear</code>) and private board publication. A native request is not proof that the browser applied it. Dismissal never deletes source data or history. No arbitrary HTML, replacement dashboard or widget-layout reset.</p>
             <p id="int-frost-legacy-status" class="form-hint" role="status">Retired chat, work-agent and tool-policy editors have been removed. Existing stored values are retained; configure native models, tools and skills in OpenClaw.</p>
+            <h4>Ollama model explorer</h4>
+            <p class="block-desc">Architecture &gt; Explore views &gt; Ollama models reuses your existing service. When native OpenClaw is enabled, its Ollama provider is authoritative; otherwise the saved local service connection is used. A failed native lookup never falls back to another server.</p>
+            <p id="int-ollama-connection" role="status" aria-live="polite">Effective connection has not been checked.</p>
+            <button type="button" class="btn" id="int-ollama-read">Read effective connection</button>
+            <p class="form-hint">No additional address or credential is needed. Edit native provider settings in OpenClaw, not here. Credentials stay server-side; this summary contains only the effective origin, source and observation time. No daemon, model store, GPU sidecar or maintenance grants are installed. Load/unload, pull, copy, delete and GPU changes remain blocked without coordinated maintenance authority; native assignments and residency are not evidence of idle consumers.</p>
           </div>
 
           <!-- Voice (TTS/STT) Provider — independent of the chat/LLM provider above -->
@@ -1015,7 +1020,7 @@
           <!-- Curator media services -->
           <div class="content-block" data-integration-section="media">
             <h3>🎬 Curator media services</h3>
-            <p class="block-desc">Plex remains the owned-library source of truth. Curator can manage validated TMDb Person import lists in Radarr; Sonarr remains read-only. Credentials stay server-side.</p>
+            <p class="block-desc">One Curator Media Pulse combines library, requests, downloads, subtitles, profiles and indexers. Plex remains the owned-library source of truth; Sonarr remains read-only. Saving config does not run provider actions. Credentials stay encrypted server-side.</p>
             <div class="integration-status" id="int-curator-status"></div>
             <div class="curator-service-list">
               <div class="curator-service-row">
@@ -1061,7 +1066,41 @@
                 </div>
               </div>
             </div>
-            <small class="form-hint">Leave a URL blank to use its environment variable. Leave a key blank to keep the saved key unchanged. Keys are sent only from SNFX to the upstream API and are never returned to Curator.</small>
+            <div class="curator-service-list">
+              <div class="curator-service-row">
+                <h4>SABnzbd</h4>
+                <div class="form-group"><label for="int-sabnzbd-url">Base URL</label><input type="text" id="int-sabnzbd-url" class="input" placeholder="https://downloads.example.com" /></div>
+                <div class="form-group"><label for="int-sabnzbd-key">API key</label><div class="input-secret-wrap">
+                  <input type="password" id="int-sabnzbd-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                  <button type="button" class="btn-reveal" data-target="int-sabnzbd-key" title="Show/hide">👁️</button>
+                </div></div>
+              </div>
+              <div class="curator-service-row">
+                <h4>Bazarr</h4>
+                <div class="form-group"><label for="int-bazarr-url">Base URL</label><input type="text" id="int-bazarr-url" class="input" placeholder="https://subtitles.example.com" /></div>
+                <div class="form-group"><label for="int-bazarr-key">API key</label><div class="input-secret-wrap">
+                  <input type="password" id="int-bazarr-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                  <button type="button" class="btn-reveal" data-target="int-bazarr-key" title="Show/hide">👁️</button>
+                </div></div>
+              </div>
+              <div class="curator-service-row">
+                <h4>Profilarr</h4>
+                <div class="form-group"><label for="int-profilarr-url">Base URL</label><input type="text" id="int-profilarr-url" class="input" placeholder="https://profiles.example.com" /></div>
+                <div class="form-group"><label for="int-profilarr-key">API key</label><div class="input-secret-wrap">
+                  <input type="password" id="int-profilarr-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                  <button type="button" class="btn-reveal" data-target="int-profilarr-key" title="Show/hide">👁️</button>
+                </div></div>
+              </div>
+              <div class="curator-service-row">
+                <h4>Prowlarr</h4>
+                <div class="form-group"><label for="int-prowlarr-url">Base URL</label><input type="text" id="int-prowlarr-url" class="input" placeholder="https://indexers.example.com" /></div>
+                <div class="form-group"><label for="int-prowlarr-key">API key</label><div class="input-secret-wrap">
+                  <input type="password" id="int-prowlarr-key" class="input" placeholder="(unchanged)" autocomplete="off" />
+                  <button type="button" class="btn-reveal" data-target="int-prowlarr-key" title="Show/hide">👁️</button>
+                </div></div>
+              </div>
+            </div>
+            <small class="form-hint">Leave a URL blank to use its environment variable. Leave a key blank to keep the saved key unchanged. The configured count is not a connection test. Media Pulse refreshes read evidence only; every provider action requires separate confirmation. Profilarr requires its v2 API with appropriate read/write permissions.</small>
           </div>
 
           <!-- Architecture discovery -->
@@ -2104,7 +2143,7 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=1"></script>
-  <script src="/js/admin.js?v=117"></script>
+  <script src="/js/admin.js?v=119"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

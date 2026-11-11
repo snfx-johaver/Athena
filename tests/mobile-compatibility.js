@@ -73,7 +73,8 @@ check('scene viewport, October atmosphere, and infrastructure carousel remain mo
   assert.match(site, /\.infra-spine-wrapper\s*\{[^}]*overflow:\s*visible[^}]*height:\s*81\.25vh/);
   assert.match(site, /\.infra-cylinder\s*\{[^}]*left:\s*50%[^}]*width:\s*var\(--infra-card-width/);
   assert.match(site, /\.infra-card-face\s*\{[^}]*width:\s*var\(--infra-card-width/);
-  assert.match(site, /\.fcc-board-summary,\s*\.fcc-board-body\s*\{\s*font-size:\s*0\.85rem/);
+  assert.match(site, /\.fcc-cockpit\s*\{[^}]*--fcc-font-step:\s*2pt/);
+  assert.match(site, /\.fcc-board-summary,\s*\.fcc-board-body\s*\{\s*font-size:\s*calc\(0\.85rem \+ var\(--fcc-font-step, 0pt\)\)/);
   assert.match(site, /\.kmt-hint,\s*\.kmt-notice,[\s\S]*?font-size:\s*0\.82rem/);
   assert.match(app, /const layoutWidth = container\.getBoundingClientRect\(\)\.width \/ rootZoom/);
   assert.match(app, /trigger\.pin\.style\.setProperty\('width', layoutWidth \+ 'px', 'important'\)/);

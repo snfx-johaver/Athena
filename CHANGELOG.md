@@ -3,6 +3,47 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.25](https://github.com/snfx-johaver/Athena/compare/v5.52.24...v5.52.25) (2026-11-11)
+
+
+### Added
+
+* **media:** redesign main media as an executive workspace 5c44788
+
+
+### Maintenance
+
+* **media:** adopt qualified Ollama release baseline 4b53992
+
+## [5.52.24](https://github.com/snfx-johaver/Athena/compare/v5.52.23...v5.52.24) (2026-11-11)
+
+
+### Added
+
+* **architecture:** add native Ollama model explorer 28dc1e6
+
+## [5.52.23](https://github.com/snfx-johaver/Athena/compare/v5.52.22...v5.52.23) (2026-11-11)
+
+
+### Fixed
+
+* **curator:** persist observe actions and surface inline feedback 1a002b5
+
+## [5.52.22](https://github.com/snfx-johaver/Athena/compare/v5.52.21...v5.52.22) (2026-11-11)
+
+## [5.52.21](https://github.com/snfx-johaver/Athena/compare/v5.52.20...v5.52.21) (2026-11-11)
+
+
+### Added
+
+* **curator:** integrate download subtitle profile and indexer services f9bd0d3
+
+
+### Fixed
+
+* **curator:** enforce provider contracts and retain failed key edits 6b5d1ee
+* **ui:** enlarge boards text and repair light-mode metrics 88f19e6
+
 ## [5.52.20](https://github.com/snfx-johaver/Athena/compare/v5.52.19...v5.52.20) (2026-11-11)
 
 

@@ -300,6 +300,7 @@ async function main() {
       overviewLoading: false,
       overviewError: null,
       overview: {
+        pulse: { checkedAt: new Date().toISOString(), radarr: {}, sonarr: {} },
         plex: {},
         seerr: { requests: [] },
         kometa: {
@@ -350,7 +351,7 @@ async function main() {
       galaxyLoaded: false,
     };
     const declarations = renderers.concat(helpers).map((item) => item.source).join('\n');
-    const sandbox = { result: null };
+    const sandbox = { result: null, window: { SNFXMediaExecutive: require('../public/js/media-executive') } };
     vm.createContext(sandbox);
     vm.runInContext(`
       let kometaState = ${JSON.stringify(state)};
@@ -379,8 +380,8 @@ async function main() {
     `, sandbox);
 
     const expectations = new Map([
-      ['overview', 'kmt-workflow'],
-      ['operations', 'Recent Seerr requests'],
+      ['overview', 'Your library. The essentials.'],
+      ['operations', 'Seerr / Recent requests'],
       ['configuration', 'Live Kometa configuration'],
       ['people', 'Find a person on TMDb'],
       ['separators', 'Loading separator posters'],

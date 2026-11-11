@@ -323,7 +323,7 @@ CREATE TABLE IF NOT EXISTS frost_board_actions (
   capability         VARCHAR(80) NOT NULL,
   action_payload     JSONB NOT NULL DEFAULT '{}'::jsonb,
   authorization_mode VARCHAR(20) NOT NULL
-                     CHECK (authorization_mode IN ('feedback', 'prepare', 'execute')),
+                     CHECK (authorization_mode IN ('feedback', 'observe', 'prepare', 'execute')),
   requested_by       VARCHAR(320) NOT NULL,
   idempotency_key    VARCHAR(120) NOT NULL,
   status             VARCHAR(30) NOT NULL DEFAULT 'queued'
@@ -348,6 +348,9 @@ CREATE INDEX IF NOT EXISTS idx_frost_board_actions_owner
 CREATE INDEX IF NOT EXISTS idx_frost_board_actions_claim
   ON frost_board_actions(runtime, status, not_before, requested_at);
 
+ALTER TABLE frost_board_actions DROP CONSTRAINT IF EXISTS frost_board_actions_authorization_mode_check;
+ALTER TABLE frost_board_actions ADD CONSTRAINT frost_board_actions_authorization_mode_check
+  CHECK (authorization_mode IN ('feedback', 'observe', 'prepare', 'execute'));
 ALTER TABLE frost_board_actions DROP CONSTRAINT IF EXISTS frost_board_actions_action_type_check;
 ALTER TABLE frost_board_actions ADD CONSTRAINT frost_board_actions_action_type_check
   CHECK (action_type IN ('done', 'dismiss', 'snooze', 'reopen', 'send', 'do_now'));

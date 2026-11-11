@@ -1,6 +1,6 @@
 {
   "name": "snfx-online",
-  "version": "5.52.20",
+  "version": "5.52.25",
   "description": "",
   "main": "index.js",
   "scripts": {
@@ -12,7 +12,7 @@
     "lint": "eslint . && git diff --check && node tests/release-version-monotonic.js && node tests/release-workflow-guard.js",
     "test:fast": "node scripts/fast-unit-tests.js",
     "test:ci-controls": "node tests/ci-fast.js",
-    "test:board-framework": "node tests/board-framework.js && node tests/curator-pulse.js",
+    "test:board-framework": "node tests/board-framework.js && node tests/curator-pulse.js && node tests/media-executive.js",
     "validate:schema": "node scripts/validate-schema.js",
     "scan:secrets": "node scripts/scan-secrets.js",
     "preview": "node server.js",

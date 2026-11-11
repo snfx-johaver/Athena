@@ -84,6 +84,66 @@
   line-height: 1.45;
 }
 
+.arch-root .arch-ollama-model-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 14px;
+}
+.arch-root .arch-ollama-model {
+  min-width: 0;
+  padding: 16px;
+  border: 1px solid var(--f-edge);
+  border-radius: 12px;
+  background: var(--f-deep);
+}
+.arch-root .arch-ollama-model h3,
+.arch-root .arch-ollama-details h3 { margin: 0 0 12px; color: var(--f-ink); overflow-wrap: anywhere; }
+.arch-root .arch-ollama-model dl,
+.arch-root .arch-ollama-details dl { margin: 0 0 14px; }
+.arch-root .arch-ollama-model dl > div,
+.arch-root .arch-ollama-details dl > div { margin-bottom: 8px; }
+.arch-root .arch-ollama-model dt,
+.arch-root .arch-ollama-details dt { font-size: 13px; color: var(--f-dim); }
+.arch-root .arch-ollama-model dd,
+.arch-root .arch-ollama-details dd { margin: 0; overflow-wrap: anywhere; color: var(--f-ink); }
+.arch-root .arch-ollama-filter { display: block; margin-bottom: 16px; }
+.arch-root .arch-ollama-search {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 6px;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 1px solid var(--f-edge);
+  border-radius: 8px;
+  color: var(--f-ink);
+  background: var(--f-deep);
+  font: inherit;
+}
+.arch-root .arch-ollama-search::placeholder { color: var(--f-dim); }
+.arch-root .arch-ollama-refresh,
+.arch-root .arch-ollama-detail,
+.arch-root .arch-ollama-operation button {
+  min-height: 44px;
+  padding: 8px 12px;
+  color: var(--f-ink);
+  background: var(--f-deep);
+  border: 1px solid var(--f-edge);
+  border-radius: 8px;
+  font: inherit;
+}
+.arch-root .arch-ollama-refresh,
+.arch-root .arch-ollama-detail { cursor: pointer; }
+.arch-root .arch-ollama-operation { margin: 12px 0; }
+.arch-root .arch-ollama-operation p { margin: 6px 0; color: var(--f-dim); }
+.arch-root .arch-ollama-details:not(:empty) { margin-top: 20px; }
+.arch-root .arch-ollama-connection { margin-bottom: 12px; overflow-wrap: anywhere; }
+.arch-root .arch-ollama-metrics strong { display: block; color: var(--f-ink); }
+.arch-root .arch-ollama-metrics progress { width: 100%; accent-color: var(--f-cyan); }
+.arch-root .arch-ollama-search:focus-visible,
+.arch-root .arch-ollama-refresh:focus-visible,
+.arch-root .arch-ollama-detail:focus-visible { outline: 2px solid var(--f-cyan); outline-offset: 3px; }
+
 /* ---- light theme --------------------------------------------------------
    The same palette, re-measured for a light page rather than derived from it.
    The surfaces follow the one element on this page that was already right: the
@@ -613,7 +673,7 @@
 }
 .arch-tabstrip {
   display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
+  grid-template-columns: repeat(6, minmax(0, 1fr));
   gap: 7px;
 }
 .arch-tab {
@@ -677,7 +737,7 @@
 
 @media (max-width: 900px) {
   .arch-tabstrip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .arch-tab:last-child { grid-column: 1 / -1; }
+  .arch-tab:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 
 /* ---- focused tab content ------------------------------------------------ */
@@ -1477,7 +1537,7 @@
 .arch-root.is-viewer-first .arch-view-menu-head { display: none; }
 .arch-root.is-viewer-first .arch-view-menu { padding: 5px; margin-bottom: 6px; }
 .arch-root.is-viewer-first .arch-tab { padding: 8px; font-size: 13px; }
-.arch-root.is-viewer-first .arch-tabstrip { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+.arch-root.is-viewer-first .arch-tabstrip { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
 .arch-root.is-viewer-first .arch-tab:last-child { grid-column: auto; }
 .arch-viewer-frame {
   --au-ink: #e4f3ff;
