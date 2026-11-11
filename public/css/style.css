@@ -7762,15 +7762,16 @@ a.fcc-exec-metric:focus-visible {
   display: grid;
   gap: .75rem;
   padding: .85rem;
-  border: 1px solid rgba(125, 211, 252, .18);
+  border: 1px solid var(--border);
   border-radius: 16px;
-  background: rgba(7, 16, 32, .72);
+  color: var(--text);
+  background: var(--kmt-surface-raised);
 }
 .kmt-poster-preview {
   aspect-ratio: 2 / 3;
   overflow: hidden;
   border-radius: 12px;
-  background: rgba(255, 255, 255, .04);
+  background: var(--surface-inset);
 }
 .kmt-poster-preview img {
   display: block;

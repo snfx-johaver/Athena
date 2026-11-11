@@ -20,6 +20,7 @@ function ok(condition, name, detail) {
 }
 
 function rgb(value) {
+  if (Array.isArray(value)) return value;
   const hex = value.match(/^#([\da-f]{6})$/i);
   if (hex) {
     return [0, 2, 4].map(offset => parseInt(hex[1].slice(offset, offset + 2), 16));
@@ -51,13 +52,26 @@ function contrast(a, b) {
 }
 
 function declaration(css, selectorNeedle, property) {
-  const start = css.indexOf(selectorNeedle);
-  if (start === -1) return '';
-  const open = css.indexOf('{', start);
-  const close = css.indexOf('}', open);
-  const block = css.slice(open + 1, close);
-  const match = block.match(new RegExp(`${property.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*([^;]+)`));
-  return match ? match[1].trim() : '';
+  let value = '';
+  for (let start = css.indexOf(selectorNeedle); start !== -1;) {
+    const open = css.indexOf('{', start);
+    const close = css.indexOf('}', open);
+    const block = css.slice(open + 1, close);
+    const match = block.match(new RegExp(`${property.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*([^;]+)`));
+    if (match) value = match[1].trim();
+    start = css.indexOf(selectorNeedle, close + 1);
+  }
+  return value;
+}
+
+function themedColour(value, theme) {
+  for (let depth = 0; depth < 5; depth++) {
+    const reference = value.match(/^var\((--[\w-]+)\)$/);
+    if (!reference) return value;
+    value = declaration(siteCss, '.kmt-console {', reference[1])
+      || declaration(tokens, theme, reference[1]);
+  }
+  throw new Error('Unresolved themed colour: ' + value);
 }
 
 console.log('\ntheme surface contrast\n' + '\u2500'.repeat(52));
@@ -125,6 +139,26 @@ ok(/\.fcc-tabstrip\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss)
     && /\.kmt-tabstrip\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss)
     && /\.kmt-workflow\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss),
   'public command-centre navigation bars inherit the theme-aware inset surface');
+
+const posterCanvas = composite(glass, darkestCanvas);
+const oldPoster = composite('rgba(7, 16, 32, .72)', posterCanvas);
+ok(contrast(lightText, oldPoster) < 4.5,
+  'CONTROL: hardcoded dark poster cards fail light-mode text contrast');
+for (const theme of ['[data-theme="light"]', ':root {']) {
+  const surface = property => themedColour(declaration(siteCss, '.kmt-poster-card {', property), theme);
+  const canvas = composite(themedColour(declaration(siteCss, '.kmt-console {', 'background'), theme), darkestCanvas);
+  const card = composite(surface('background'), canvas);
+  const ratio = contrast(surface('color'), card);
+  ok(ratio >= 4.5, `${theme} poster titles meet normal-text contrast`,
+    `ratio ${ratio.toFixed(2)}:1`);
+  if (theme === '[data-theme="light"]') {
+    const metadata = themedColour(declaration(siteCss, '.kmt-poster-copy small {', 'color'), theme);
+    const label = themedColour(declaration(siteCss, '.kmt-btn {', 'color'), theme);
+    const button = composite(themedColour(declaration(siteCss, '.kmt-btn {', 'background'), theme), card);
+    ok(contrast(metadata, card) >= 4.5, 'light poster dimensions and file sizes remain readable');
+    ok(contrast(label, button) >= 4.5, 'light Replace PNG controls remain readable');
+  }
+}
 ok(/\[data-theme="light"\] \.frost-cc-active \.frost-cc-main > \.frost-panel\s*\{[^}]*background:\s*var\(--card-bg\)[^}]*border:\s*1px solid var\(--border\)/s.test(siteCss),
   'Frost light command centre separates the conversation from the page');
 ok(/\[data-theme="light"\] \.frost-msg-user\s*\{[^}]*background:\s*color-mix\([^;]*var\(--accent\)[^;]*var\(--card-bg\)[^}]*color:\s*var\(--text\)/s.test(siteCss)
