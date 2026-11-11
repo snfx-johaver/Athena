@@ -3,6 +3,19 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.21](https://github.com/snfx-johaver/Athena/compare/v5.52.20...v5.52.21) (2026-11-11)
+
+
+### Added
+
+* **curator:** integrate download subtitle profile and indexer services f9bd0d3
+
+
+### Fixed
+
+* **curator:** enforce provider contracts and retain failed key edits 6b5d1ee
+* **ui:** enlarge boards text and repair light-mode metrics 88f19e6
+
 ## [5.52.20](https://github.com/snfx-johaver/Athena/compare/v5.52.19...v5.52.20) (2026-11-11)
 
 
