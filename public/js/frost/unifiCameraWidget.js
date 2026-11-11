@@ -1,4 +1,5 @@
 import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=1';
+import { createCameraLivePlayer } from './cameraLivePlayer.js?v=1';
 
 export function defaultCameraFloatingGeometry(width, height) {
   return { x: Math.max(0, Math.round((width - 900) / 2)), y: 40,
@@ -42,8 +43,8 @@ export function createUnifiCameraWidget(options = {}) {
   gallery.setAttribute('aria-label', 'UniFi Protect camera previews');
   const shield = node('div', 'frost-camera-private');
   shield.append(widgetIcon('hidden', doc), node('strong', '', 'Camera previews hidden'));
-  const help = node('p', 'frost-native-message', 'Display privacy hides images here; it does not stop camera recording. '
-    + 'Previews refresh every 5 seconds while visible, without audio. Viewing expires after 10 minutes.');
+  const help = node('p', 'frost-native-message', 'Live HLS video starts when opened, muted. Display privacy stops viewing here, not camera recording. '
+    + 'Closing or minimizing stops streams. Viewing expires after 10 minutes.');
   content.append(toolbar, message, shield, gallery, help);
   panel.append(title, content);
   let active = false;
@@ -63,7 +64,7 @@ export function createUnifiCameraWidget(options = {}) {
     message.dataset.state = error ? 'error' : 'ready';
   }
   function clearImages() {
-    for (const tile of tiles.values()) { tile.image.removeAttribute('src'); tile.image.hidden = true; tile.updated.textContent = ''; }
+    for (const tile of tiles.values()) { tile.player.stop(); tile.updated.textContent = ''; }
   }
   function privateNow() { return localPrivate || !state || state.privacy || Date.now() >= state.expiresAt; }
   function applyPrivacy() {
@@ -123,7 +124,7 @@ export function createUnifiCameraWidget(options = {}) {
     const visible = state?.mode === 'grid' ? cameras : cameras.filter(camera => camera.id === selectedId);
     gallery.dataset.mode = state?.mode || 'single';
     const ids = new Set(visible.map(camera => camera.id));
-    for (const [id, tile] of tiles) if (!ids.has(id)) { tile.figure.remove(); tiles.delete(id); }
+    for (const [id, tile] of tiles) if (!ids.has(id)) { tile.player.stop(); tile.figure.remove(); tiles.delete(id); }
     for (const camera of visible) {
       let tile = tiles.get(camera.id);
       if (!tile) {
@@ -134,25 +135,22 @@ export function createUnifiCameraWidget(options = {}) {
           operation: 'view', mode: 'single', cameraId: camera.id,
         }), doc);
         caption.append(name, zoom);
-        const image = node('img');
-        image.alt = camera.name + ' camera preview';
+        const image = node('video');
+        image.setAttribute('aria-label', camera.name + ' live camera');
         image.hidden = true;
         image.decoding = 'async';
         image.referrerPolicy = 'no-referrer';
-        image.addEventListener('error', () => {
-          image.removeAttribute('src');
-          image.hidden = true;
-          tile.updated.textContent = 'Camera image could not be displayed.';
-        });
         const updated = node('span', 'frost-camera-time', 'Waiting for preview');
         figure.append(image, caption, updated);
-        tile = { figure, image, updated, name };
+        const player = (options.createPlayer || createCameraLivePlayer)({ video: image, document: doc, fetcher,
+          onError: error => { updated.textContent = error.message; },
+          onPlaying: () => { updated.textContent = 'Live'; } });
+        tile = { figure, image, updated, name, player };
         tiles.set(camera.id, tile);
       }
       tile.name.textContent = camera.name;
       if (!camera.connected || !camera.adopted) {
-        tile.image.removeAttribute('src');
-        tile.image.hidden = true;
+        tile.player.stop();
         tile.updated.textContent = camera.connected ? 'Camera is not adopted' : 'Camera offline';
       }
       gallery.appendChild(tile.figure);
@@ -174,35 +172,23 @@ export function createUnifiCameraWidget(options = {}) {
     const revision = state.revision;
     const visible = cameras.filter(camera => tiles.has(camera.id) && camera.connected && camera.adopted);
     await Promise.all(visible.map(async camera => {
+      if (!active || current !== generation || privateNow() || state.revision !== revision) return;
       const tile = tiles.get(camera.id);
-      try {
-        const result = await request({ operation: 'snapshot', cameraId: camera.id, expectedRevision: revision });
-        if (!active || current !== generation || privateNow() || state.revision !== revision || result.state.revision !== revision) return;
-        if (typeof result.image !== 'string' || !result.image.startsWith('data:image/jpeg;base64,')) throw new Error('Invalid camera image.');
-        tile.image.src = result.image;
-        tile.image.hidden = false;
-        tile.updated.textContent = `Updated ${new Date(result.checkedAt).toLocaleTimeString()}`;
-      } catch (error) {
-        if (active && current === generation) {
-          tile.image.removeAttribute('src');
-          tile.image.hidden = true;
-          tile.updated.textContent = error.message;
-        }
-      }
+      await tile.player.start(camera.id, revision);
     }));
   }
-  async function cycle() {
+  async function cycle(open = false) {
     if (!active || pending || changing) return;
     clearTimeout(timer);
     pending = true;
     const current = generation;
     controls();
     try {
-      const result = await request({ operation: 'status' });
+      const result = await request({ operation: open ? 'open' : 'status' });
       if (!active || current !== generation) return;
-      accept(result);
+      accept(result, open);
       notice(privateNow() ? `Display privacy is on. ${cameras.length} cameras available.`
-        : `${state.mode === 'grid' ? cameras.length + ' cameras' : cameras.find(camera => camera.id === selectedId)?.name || 'Camera'}: auto-refreshing previews.`);
+        : `${state.mode === 'grid' ? cameras.length + ' cameras' : cameras.find(camera => camera.id === selectedId)?.name || 'Camera'}: live video.`);
       await previews(current);
     } catch (error) {
       if (active && current === generation) { clearImages(); notice(error.message, true); }
@@ -223,6 +209,7 @@ export function createUnifiCameraWidget(options = {}) {
     for (const controller of controllers) controller.abort();
     pending = false;
     if (input.operation === 'privacy') { localPrivate = true; applyPrivacy(); }
+    else clearImages();
     controls();
     try {
       const result = await request(input);
@@ -248,7 +235,7 @@ export function createUnifiCameraWidget(options = {}) {
   controls();
   return {
     element: panel,
-    start() { if (active) return; active = true; generation++; applyPrivacy(); void cycle(); },
+    start() { if (active) return; active = true; generation++; applyPrivacy(); void cycle(true); },
     stop() {
       active = false;
       generation++;

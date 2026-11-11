@@ -1,5 +1,18 @@
 # Third-Party Notices
 
+## HLS.js
+
+The UniFi camera widget serves the unmodified HLS.js 1.7.4 browser player from
+the installed dependency, including its embedded license notice.
+
+- Source: https://github.com/video-dev/hls.js
+- License: Apache License 2.0
+- Copyright (c) 2017 Dailymotion (http://www.dailymotion.com)
+- MP4 generator and Exp-Golomb implementations derive from video.js HLS:
+  Copyright (c) 2013-2015 Brightcove, also Apache License 2.0.
+- License text: http://www.apache.org/licenses/LICENSE-2.0
+- The dependency's complete notices are preserved in `node_modules/hls.js/LICENSE`.
+
 ## LinkedIn Post Formatter
 
 SNFX includes a small browser/server adapter based on Unicode export logic from Mark Russinovich's LinkedIn Post Formatter.

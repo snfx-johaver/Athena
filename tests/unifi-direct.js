@@ -454,6 +454,26 @@ async function main() {
       assert.equal(checks, 2);
       assert.equal(requests, 3, 'aborted or revoked effects send no HTTP bytes');
       assert.throws(() => createPinnedAgent('bad'), /certificate_pin_required/);
+      const { createPinnedTunnel } = require('../lib/cameraLiveStreams');
+      const source = { url: `rtsps://127.0.0.1:${server.address().port}/fixture`,
+        certificateSha256: pin.replace(/:/g, '').toLowerCase() };
+      await assert.rejects(createPinnedTunnel({ ...source, certificateSha256: '0'.repeat(64) }), /does not match/);
+      assert.equal(requests, 3, 'wrong RTSPS pin sends no application bytes');
+      const tunnel = await createPinnedTunnel(source);
+      try {
+        const url = new URL(tunnel.url);
+        const bytes = await new Promise((resolve, reject) => {
+          const socket = require('node:net').connect(Number(url.port), url.hostname);
+          let text = '';
+          socket.on('error', reject);
+          socket.on('connect', () => socket.write('GET /fixture HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n'));
+          socket.on('data', chunk => { text += chunk; });
+          socket.on('end', () => resolve(text));
+        });
+        assert.match(bytes, /200 OK/);
+        assert.match(bytes, /"ok":true/);
+        assert.equal(requests, 4, 'loopback bytes reach only the pinned upstream');
+      } finally { await tunnel.close(); }
     } finally {
       if (server) await new Promise(resolve => server.close(resolve));
       fs.rmSync(key, { force: true });

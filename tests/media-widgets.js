@@ -518,9 +518,11 @@ test('shared floating controller moves, touch-resizes, keyboard-resizes, clamps 
     setPointerCapture(id) { this.captures.add(id); }
     hasPointerCapture(id) { return this.captures.has(id); }
     releasePointerCapture(id) { this.captures.delete(id); }
+    get offsetWidth() { return parseFloat(this.style.width) || 360; }
+    get offsetHeight() { return parseFloat(this.style.height) || 280; }
     getBoundingClientRect() {
       return { left: parseFloat(this.style.left) || 25, top: parseFloat(this.style.top) || 30,
-        width: parseFloat(this.style.width) || 360, height: parseFloat(this.style.height) || 280 };
+        width: this.offsetWidth * (this.visualScale || 1), height: this.offsetHeight * (this.visualScale || 1) };
     }
   }
   let observed;
@@ -576,6 +578,11 @@ test('shared floating controller moves, touch-resizes, keyboard-resizes, clamps 
   dispatch('keydown', handle, { key: 'ArrowLeft' });
   assert.equal(floating.geometry(panel).width, 304, 'disabled editing cannot resize');
   detach.disabled = false;
+  panel.visualScale = 1.25;
+  const beforeZoomedObservation = floating.geometry(panel);
+  for (let i = 0; i < 10; i++) observed.callback([{ target: panel }]);
+  assert.deepEqual(floating.geometry(panel), beforeZoomedObservation,
+    'visual dashboard zoom must not feed back into saved CSS-pixel size');
   panel.style.width = '280px';
   observed.callback([{ target: panel }]);
   assert(pending.size > 0);
