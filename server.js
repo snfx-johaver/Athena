@@ -497,7 +497,16 @@ function readJSON(file) {
   const filepath = path.join(DATA_DIR, file);
   if (!fs.existsSync(filepath)) return null;
   try {
-    const data = JSON.parse(fs.readFileSync(filepath, 'utf8'));
+    let data = JSON.parse(fs.readFileSync(filepath, 'utf8'));
+    if (file === 'content.json') {
+      const sanitized = contentSections.sanitizeStoredHtml(data);
+      data = sanitized.content;
+      if (sanitized.errors.length) {
+        logger.security('warn', 'Filtered unsafe stored site HTML', {
+          fields: sanitized.errors.map(error => error.field),
+        });
+      }
+    }
     jsonCache.set(file, data);
     return data;
   } catch (e) {
@@ -1542,11 +1551,12 @@ function publicContentView(content) {
 }
 
 app.get('/api/content', (req, res) => {
+  const authed = sessionGuard.evaluateSession(req) === sessionGuard.SESSION_OK;
   // The infra links live in this document now. Reading it is therefore also
   // the moment to notice they have not been moved yet -- migrating on read as
   // well as on startup means a container whose content.json only became
   // writable after boot still ends up migrated.
-  if (req.session && req.session.authenticated) migrateInfraLinksIntoContent();
+  if (authed) migrateInfraLinksIntoContent();
   // Never let a shared cache retain an authenticated document or a failed read.
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
@@ -1555,7 +1565,6 @@ app.get('/api/content', (req, res) => {
     console.error('[API] Site content unavailable; refusing to infer page visibility');
     return res.status(503).json({ error: 'Site content is temporarily unavailable' });
   }
-  const authed = !!(req.session && req.session.authenticated);
   // titleFallbacks tells the editor which headings survive an empty stored
   // title, so it can say so instead of leaving the author to guess whether the
   // save worked. sectionVersions is the token each per-section save sends back

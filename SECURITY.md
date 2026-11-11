@@ -109,6 +109,15 @@ absolute session cap must apply to `/social` exactly as it does to
 `/?login=required` instead of emitting `401` JSON at a browser. Run after any
 change to `lib/sessionGuard.js`, to either mount, or to the session cookie.
 
+**`tests/content-section-save.js`** also exercises the shipped public-content
+handler and JSON reader. Anonymous, expired and initial-credential sessions
+receive only public content; valid sessions retain the existing operator view.
+Rich-text saves reject executable/unsupported HTML while preserving the Quill
+editor's formatting, links and safe images. Existing stored HTML is filtered
+once into the read cache, with affected field names logged but no payloads or
+automatic disk rewrite. This does not change Frost's shared operator sessions,
+native tools, approvals or autonomy.
+
 **`tests/social-reconcile.js`** pins the scheduled-post boot reconciler. The
 rule it defends is a negative one: reconciliation must never cause a duplicate
 publish. It asserts that the reconciler never removes a job, never re-adds
