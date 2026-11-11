@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.14](https://github.com/snfx-johaver/Athena/compare/v5.52.13...v5.52.14) (2026-11-11)
+
+
+### Fixed
+
+* **boards:** separate output catalogues from scheduler state 70d75c8
+
 ## [5.52.13](https://github.com/snfx-johaver/Athena/compare/v5.52.12...v5.52.13) (2026-11-11)
 
 
