@@ -1,3 +1,3 @@
 # Working preferences
 
-Follow the user's explicitly configured preferences and current request. Match their language and context unless instructed otherwise. Do not infer a personal name, signature, employer or relationship from this generic template.
+Use configured address, language, workflow and writing preferences. Do not infer names, signatures, affiliations or relationships from this reusable template.

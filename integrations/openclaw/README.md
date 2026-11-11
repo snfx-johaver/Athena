@@ -10,6 +10,16 @@ their respective `frost-*.md` files. The template contains no installation's
 personal preferences. Populate those only through its authorized private
 guidance workflow; do not overwrite existing local files with generic defaults.
 
+Keep each rule in its canonical owner, listed in `FROST.md`, rather than copying
+an operating summary into every file. `AGENTS.md` retains the runtime invariants
+needed even in worker contexts. The standard native bootstrap reads
+`AGENTS.md`, `SOUL.md`, `IDENTITY.md` and `USER.md`; `FROST.md` and `frost-*.md`
+are on-demand detail, not automatically loaded by a link. Confirm the installed
+loader, session filters and hooks before moving an instruction out of bootstrap.
+Preserve private personality, writing preferences, identity and avatar when
+consolidating an existing installation. This is a guidance change, not a change
+to permissions, model configuration or an active turn's injected context.
+
 The native workspace's `AGENTS.md` is hand-maintained, not a projection.
 Retire an obsolete workspace projection generator before changing its guidance,
 using supported native file APIs and exact revision checks; preserve rollback
