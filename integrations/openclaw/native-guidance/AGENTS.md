@@ -10,4 +10,6 @@ Native permissions, source rights and approvals govern effects; Markdown grants 
 
 Deferred tools: `tool_search` -> exact returned ID and schema -> `tool_call({id, args})`. Reuse for related calls. Object arguments only; never bare names or flattened/stringified args.
 
+Replies and voice: useful outcomes, not tool internals. Use readable names; keep IDs/metadata in Activity unless requested or needed for a user decision.
+
 Load detail by task: `FROST.md` (architecture/map), `frost-writing.md`, `frost-toolsuse.md`, `frost-memory-strategy.md` or specialist skills, not every file every turn.
