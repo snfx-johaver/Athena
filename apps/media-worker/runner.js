@@ -261,6 +261,21 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       job.phase = 'snapshotting-source';
       await save(job);
       deadline = setTimeout(() => { void stop('Operation exceeded its eight-hour deadline'); }, 8 * 3600000);
+      monitor = setInterval(() => {
+        if (checking || current.canceled) return;
+        checking = (async () => {
+          try {
+            if (await memoryAvailable() < 2 * 1024 ** 3) await stop('Host memory reserve fell below 2 GiB; only this media job was stopped');
+            const capacity = await fs.statfs(config.scratch);
+            if (Number(capacity.bavail) * Number(capacity.bsize) < 1024 ** 3) {
+              await stop('Private scratch reserve fell below 1 GiB; only this media job was stopped');
+            }
+            if (current.containerCreated && job.profile === 'nvenc-1080-sdr' && (await gpu()).freeMiB < 768) {
+              await stop('GPU reserve fell below 768 MiB; only this media job was stopped');
+            }
+          } catch { await stop('Resource capacity could not be observed; only this media job was stopped'); }
+        })().finally(() => { checking = null; });
+      }, job.profile === 'nvenc-1080-sdr' ? 500 : 2000);
       await snapshot(job.source.local, path.join(job.directory, 'source'), current.abort.signal);
       if (job.subtitle) await snapshot(job.subtitle.local, path.join(job.directory, 'subtitle.srt'), current.abort.signal);
       current.abort.signal.throwIfAborted();
@@ -297,24 +312,6 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
           saving = saving.then(() => save(job));
         }
       });
-      {
-        monitor = setInterval(() => {
-          if (checking || current.canceled) return;
-          checking = (async () => {
-            try {
-            if (await memoryAvailable() < 2 * 1024 ** 3) await stop('Host memory reserve fell below 2 GiB; only this media job was stopped');
-            const capacity = await fs.statfs(config.scratch);
-            if (Number(capacity.bavail) * Number(capacity.bsize) < 1024 ** 3) {
-              await stop('Private scratch reserve fell below 1 GiB; only this media job was stopped');
-            }
-            if (job.profile === 'nvenc-1080-sdr' && (await gpu()).freeMiB < 768) {
-              await stop('GPU reserve fell below 768 MiB; only this media job was stopped');
-            }
-            }
-            catch { await stop('Resource capacity could not be observed; only this media job was stopped'); }
-          })().finally(() => { checking = null; });
-        }, job.profile === 'nvenc-1080-sdr' ? 500 : 2000);
-      }
       const exit = await new Promise((resolve, rejectPromise) => {
         child.once('error', rejectPromise);
         child.once('close', resolve);

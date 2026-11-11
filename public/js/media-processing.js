@@ -91,6 +91,10 @@
             }
             state.jobs = data.jobs;
             state.capabilities = data.capabilities;
+            for (const [key, id] of state.receipts) {
+              if (state.jobs.some(job => job.id === id
+                  && ['accepted', 'declined', 'canceled', 'failed'].includes(job.status))) state.receipts.delete(key);
+            }
             available = true;
             if (state.jobs.some(active)) timer = setTimeout(refresh, 2000);
           } catch (error) {

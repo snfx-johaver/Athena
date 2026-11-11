@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
 import threading
@@ -261,6 +262,22 @@ def clean_hi(cues):
     return [cue for cue in cues if cue.content]
 
 
+def transcription_cues(words):
+    """Keep actual word timings instead of turning a long model segment into one cue."""
+    pending = []
+    for word in words:
+        if pending and (word.end - pending[0].start > 6
+                        or len("".join(item.word for item in pending) + word.word) > 72):
+            yield pending[0].start, pending[-1].end, "".join(item.word for item in pending).strip()
+            pending = []
+        pending.append(word)
+        if re.search(r'[.!?]["\']?$', word.word.strip()):
+            yield pending[0].start, pending[-1].end, "".join(item.word for item in pending).strip()
+            pending = []
+    if pending:
+        yield pending[0].start, pending[-1].end, "".join(item.word for item in pending).strip()
+
+
 def translate(cues, source_language, target_language):
     import ctranslate2
     import sentencepiece
@@ -273,11 +290,11 @@ def translate(cues, source_language, target_language):
     for offset in range(0, len(cues), 16):
         selected = cues[offset:offset + 16]
         inputs = [tokenizer.encode(cue.content.replace("\n", " "), out_type=str) for cue in selected]
-        outputs = translator.translate_batch(inputs, beam_size=4, max_decoding_length=512)
+        outputs = translator.translate_batch(inputs, beam_size=4, max_decoding_length=512, replace_unknowns=True)
         if len(outputs) != len(selected):
             raise ValueError("Translation did not return every cue")
         for cue, result in zip(selected, outputs):
-            cue.content = tokenizer.decode(result.hypotheses[0])
+            cue.content = "".join(result.hypotheses[0]).replace("\u2581", " ").strip()
             if not cue.content.strip():
                 raise ValueError("Translation returned empty dialogue")
         emit("translating", percent=round(min(100, (offset + len(selected)) / len(cues) * 100), 1))
@@ -321,13 +338,18 @@ def subtitles(operation, info, target):
             emit("transcribing")
             model = WhisperModel(str(model_path), device="cpu", compute_type="int8",
                                  cpu_threads=2, num_workers=1, local_files_only=True)
-            segments, details = model.transcribe(str(audio), beam_size=3, vad_filter=True)
+            segments, details = model.transcribe(str(audio), beam_size=3, vad_filter=True, word_timestamps=True)
             source_language = details.language
+            if source_language != target and not (MODELS / f"{source_language}-{target}" / "model.bin").is_file():
+                raise ValueError("Translation pair is not installed for the detected language; no Frost fallback")
             cues = []
             from datetime import timedelta
             for segment in segments:
-                cues.append(srt.Subtitle(index=len(cues) + 1, start=timedelta(seconds=segment.start),
-                                        end=timedelta(seconds=segment.end), content=segment.text.strip()))
+                if not segment.words:
+                    raise ValueError("Transcription word timing is unavailable; no subtitle accepted")
+                for start, end, text in transcription_cues(segment.words):
+                    cues.append(srt.Subtitle(index=len(cues) + 1, start=timedelta(seconds=start),
+                                            end=timedelta(seconds=end), content=text))
                 if len(cues) > 20000:
                     raise ValueError("Transcription cue limit reached")
                 emit("transcribing", percent=min(99, round(segment.end / duration_of(info) * 100, 1)))
@@ -359,6 +381,7 @@ def subtitles(operation, info, target):
 
 
 def main():
+    signal.alarm(8 * 3600)
     if len(sys.argv) != 4 or sys.argv[1] not in (
             "transcode", "compatibility", "remux", "dv7-to-p8", "subtitle-pipeline", "extract", "clean", "sync"):
         raise ValueError("Unsupported processing request")

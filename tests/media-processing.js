@@ -147,6 +147,29 @@ async function main() {
       await assert.rejects(lowMemory.start(input, owner), /8 GiB/);
       assert.equal(launchCount, before);
     });
+    await check('resource reserves are observed during input snapshotting, before any processor can start', async () => {
+      const previous = global.setInterval;
+      let observed = 0, memoryReads = 0;
+      const guarded = createWorker({ ...config, state: path.join(root, 'snapshot-state') }, {
+        command, launch, memoryAvailable: async () => (++memoryReads === 1 ? 16 : 1) * 1024 ** 3,
+      });
+      await guarded.init();
+      const before = launchCount;
+      global.setInterval = callback => { observed++; queueMicrotask(callback); return 0; };
+      try {
+        const job = await guarded.start(input, owner);
+        let terminal;
+        for (let count = 0; count < 200; count++) {
+          terminal = await guarded.read(job.id);
+          if (['canceled', 'failed', 'review'].includes(terminal.status)) break;
+          await new Promise(resolve => setTimeout(resolve, 5));
+        }
+        assert.equal(observed, 1);
+        assert.equal(terminal.status, 'canceled');
+        assert.match(terminal.message, /memory reserve/);
+        assert.equal(launchCount, before);
+      } finally { global.setInterval = previous; }
+    });
     await check('stop addresses only the current job container and produces a persistent canceled receipt', async () => {
       keepRunning = true;
       const next = await worker.start(input, owner);
@@ -218,6 +241,28 @@ async function main() {
         assert.equal(writes, 1);
         assert.equal(scheduled, 0);
       } finally { global.setTimeout = previous; }
+    });
+    await check('a confirmed terminal receipt permits a new explicit run without clearing uncertain outcomes', async () => {
+      const key = JSON.stringify({ kind: 'movie', fileId: 1, libraryId: 2, operation: 'transcode' });
+      const control = { dataset: { mpStart: key }, disabled: true };
+      const panel = { innerHTML: '', querySelectorAll: () => [] };
+      const element = { isConnected: true, querySelector: () => panel, querySelectorAll: () => [control],
+        addEventListener() {}, removeEventListener() {} };
+      const id = 'a'.repeat(32);
+      const receipts = new Map([[key, id], ['uncertain-operation', 'unknown']]);
+      let reads = 0;
+      const controller = view.createController({ fetchImpl: async (_url, options) => {
+        assert.notEqual(options.method, 'POST', 'Refreshing a terminal receipt must never submit a job');
+        reads++;
+        return { ok: true, json: async () => ({
+          jobs: [{ id, status: 'declined' }], capabilities: { profile: 'cpu' },
+        }) };
+      } });
+      await controller.mount(element, { configured: true,
+        actionScope: { mediaProcessing: { jobs: [], receipts, pending: false, message: '' } } });
+      assert.equal(reads, 1);
+      assert.equal(control.disabled, false);
+      assert.equal(receipts.get('uncertain-operation'), 'unknown');
     });
   } finally { await fs.rm(root, { recursive: true, force: true }); }
   console.log(`Media processing: ${checks} checks passed`);

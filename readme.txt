@@ -1390,6 +1390,7 @@ snfx-online/
       README.md               Opt-in isolated worker setup, limits and review workflow
       compose.yaml            Separate private sidecar recipe; no root-compose mutation
       worker.example.json     Generic private root/digest/profile configuration shape
+      provision-models.py      Explicit checksum-pinned offline CPU model provisioning
     openclaw/
       README.md               Persistent OpenClaw Talk deployment configuration
       configure-agent-contract.js  Idempotent per-agent AGENTS.md contract merger
