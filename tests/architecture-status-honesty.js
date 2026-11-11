@@ -58,6 +58,7 @@ const vm = require('vm');
 const ROOT = path.join(__dirname, '..');
 const status = require('../lib/architectureStatus');
 const topology = require('../lib/architecture/topology');
+const { createOllamaExplorer, nativeConnection, connectionBase } = require('../lib/ollamaExplorer');
 
 let checks = 0;
 function check(label, fn) {
@@ -113,7 +114,7 @@ function rendererHarness(mutate = source => source) {
   vm.runInNewContext(mutate(source).replace(/\}\)\(\);\s*$/, `
     window.test = {
       initialState, compactArchitecturePanel, compactMetrics, routingPoint, paintRouting, paintStack, routingEvidence, wire,
-      paintExecutive, statusChip, renderTabContent,
+      paintExecutive, statusChip, renderTabContent, paintOllama,
       toggleAllSections, updateExpandControl, shell, routingShell, readOperationalData,
       setState(value) { state = value; }
     };
@@ -595,7 +596,7 @@ async function main() {
 
   check('routing is second without a redundant framework tab', () => {
     assert.deepStrictEqual(topology.TABS.map(tab => tab.id),
-      ['now', 'flow', 'agent-fabric', 'proposed', 'evidence']);
+      ['now', 'flow', 'ollama', 'agent-fabric', 'proposed', 'evidence']);
   });
 
   check('direct-first platform guidance refreshes saved fabric tabs without replacing local content', () => {
@@ -1671,14 +1672,14 @@ async function main() {
       'the tab row is not exposed as a named navigation menu');
     assert.ok(/class="arch-tab-icon"/.test(renderer),
       'the menu items do not render their icons');
-    assert.ok((topology.match(/icon:\s*'/g) || []).length === 5,
+    assert.ok((topology.match(/icon:\s*'/g) || []).length === 6,
       'not every architecture view declares an icon');
     assert.ok(/class="arch-expand-all"/.test(renderer)
       && /function toggleAllSections\(host\)/.test(renderer),
     'the menu has no shared expand/collapse control');
     assert.ok(/Collapse all sections/.test(renderer) && /Expand all sections/.test(renderer),
       'the icon control does not expose its changing action accessibly');
-    assert.ok(/grid-template-columns:\s*repeat\(5/.test(styles),
+    assert.ok(/\.arch-tabstrip\s*\{[^}]*grid-template-columns:\s*repeat\(6/.test(styles),
       'the architecture menu is not visually grouped into equal menu choices');
   });
 
@@ -1823,6 +1824,193 @@ async function main() {
   });
 
   await require('./helpers/architecture-discovery')();
+
+  check('Ollama explorer projects native assignments without guessing or exposing credentials', () => {
+    const config = { models: { providers: { ollama: {
+      baseUrl: 'http://models.invalid/prefix/v1', apiKey: 'private-test-key',
+    } } }, agents: { defaults: { model: { primary: 'ollama/main:latest',
+      fallbacks: ['cloud/other', 'ollama/backup:latest'] } },
+    entries: { main: {}, keeper: { model: 'ollama/embed:latest' } } } };
+    const original = structuredClone(config);
+    const target = nativeConnection({ valid: true, config });
+    assert.equal(target.baseUrl, 'http://models.invalid/prefix');
+    assert.ok(target.assignments.some(row => row.owner === 'keeper' && row.model === 'embed:latest'));
+    assert.ok(target.assignments.some(row => row.model === 'backup:latest'));
+    assert.deepEqual(config, original);
+    assert.throws(() => nativeConnection({ valid: false, config }), /native_config_unavailable/);
+    for (const key of ['__OPENCLAW_REDACTED__', '${PRIVATE_KEY}', { source: 'env', id: 'KEY' }]) {
+      config.models.providers.ollama.apiKey = key;
+      assert.throws(() => nativeConnection({ valid: true, config }), /credential_unavailable/);
+    }
+    assert.throws(() => connectionBase('http://user:password@models.invalid'), /invalid_ollama/);
+  });
+
+  await checkAsync('Ollama inspection is single-flight, bounded, cached and has no inference or mutation request', async () => {
+    let now = 100000;
+    let resolutions = 0;
+    const calls = [];
+    const row = { name: 'main:latest', digest: 'digest', size: 1024,
+      details: { family: 'qwen', parameter_size: '1B', quantization_level: 'Q4' } };
+    const service = createOllamaExplorer({
+      clock: () => now,
+      resolveConnection: async () => { resolutions++; return { baseUrl: 'http://models.invalid',
+        source: 'native', apiKey: 'private-test-key', assignments: [{ owner: 'main', model: row.name }] }; },
+      fetchImpl: async (url, init) => {
+        calls.push({ url, init });
+        assert.equal(init.redirect, 'error');
+        assert.equal(init.headers.Authorization, 'Bearer private-test-key');
+        if (url.endsWith('/api/version')) return new Response('{"version":"0.40.15"}');
+        return Response.json({ models: [{ ...row, ...(url.endsWith('/api/ps') ? { size_vram: 0, context_length: 4096 } : {}) }] });
+      },
+    });
+    const [first, second] = await Promise.all([service.getOverview(), service.getOverview()]);
+    assert.equal(resolutions, 1);
+    assert.equal(calls.length, 3);
+    assert.equal(first.residency.models[0].sizeVram, 0);
+    assert.equal(first.state, 'observed');
+    assert.doesNotMatch(JSON.stringify(first), /private-test-key|apiKey/);
+    assert.ok(first.operations.every(operation => operation.allowed === false && operation.reason));
+    first.inventory.models.length = 0;
+    assert.equal(second.inventory.models.length, 1);
+    await service.getOverview();
+    assert.equal(calls.length, 3);
+    now += 60000;
+    await service.getOverview();
+    assert.equal(calls.length, 6);
+    assert.ok(calls.every(call => call.init.method === 'GET'));
+    assert.deepEqual(calls.slice(0, 3).map(call => new URL(call.url).pathname).sort(),
+      ['/api/ps', '/api/tags', '/api/version']);
+  });
+
+  await checkAsync('Ollama partial and failed reads never manufacture empty inventories or change backends', async () => {
+    const service = createOllamaExplorer({
+      resolveConnection: async () => ({ baseUrl: 'http://models.invalid', source: 'native' }),
+      fetchImpl: async url => url.endsWith('/api/version') ? Response.json({ version: '0.40.15' })
+        : url.endsWith('/api/tags') ? Response.json({ models: [] }) : Response.json({ unexpected: [] }),
+    });
+    const partial = await service.getOverview();
+    assert.equal(partial.state, 'partial');
+    assert.deepEqual(partial.inventory.models, []);
+    assert.equal(partial.residency.models, null);
+    assert.equal(partial.residency.checkedAt, null);
+    assert.equal(partial.residency.reason, 'invalid_model_inventory');
+    let reads = 0;
+    const unavailable = createOllamaExplorer({
+      resolveConnection: async () => { throw new Error('secret URL and key must not leave the server'); },
+      fetchImpl: async () => { reads++; throw new Error('must not fetch'); },
+    });
+    const result = await unavailable.getOverview();
+    assert.equal(result.state, 'unavailable');
+    assert.equal(result.reason, 'connection_resolution_failed');
+    assert.equal(reads, 0);
+    assert.doesNotMatch(JSON.stringify(result), /secret URL/);
+    const wrongService = createOllamaExplorer({
+      resolveConnection: async () => ({ baseUrl: 'http://wrong.invalid' }),
+      fetchImpl: async () => { reads++; return Response.json({ data: [] }); },
+    });
+    assert.equal((await wrongService.getOverview()).reason, 'endpoint_not_verified_as_ollama');
+    assert.equal(reads, 1, 'a non-Ollama service must not receive inventory calls');
+  });
+
+  await checkAsync('Ollama details whitelist metadata, reject uninstalled models and never return model prompts', async () => {
+    const calls = [];
+    const service = createOllamaExplorer({
+      resolveConnection: async () => ({ baseUrl: 'http://models.invalid', source: 'native' }),
+      fetchImpl: async (url, init) => {
+        calls.push({ url, init });
+        if (url.endsWith('/api/version')) return Response.json({ version: '0.40.15' });
+        if (url.endsWith('/api/show')) {
+          assert.deepEqual(JSON.parse(init.body), { model: 'main:latest', verbose: false });
+          return Response.json({ details: { family: 'qwen' }, capabilities: ['completion'],
+            system: 'private-system-prompt', modelfile: 'private-modelfile', template: 'private-template',
+            model_info: { 'qwen.context_length': 131072, 'tokenizer.ggml.tokens': ['private-token'] } });
+        }
+        return Response.json({ models: [{ name: 'main:latest' }] });
+      },
+    });
+    const result = await service.getDetails('main:latest');
+    assert.deepEqual(result.contextLimits, [{ key: 'qwen.context_length', value: 131072 }]);
+    assert.doesNotMatch(JSON.stringify(result), /private-/);
+    await service.getDetails('main:latest');
+    assert.equal(calls.filter(call => call.url.endsWith('/api/show')).length, 1);
+    await assert.rejects(service.getDetails('../not-a-model'), /invalid_model_name/);
+    await assert.rejects(service.getDetails('not-installed:latest'), /model_not_installed/);
+    assert.deepEqual(calls.filter(call => call.init.method !== 'GET').map(call => new URL(call.url).pathname), ['/api/show']);
+  });
+
+  await checkAsync('Ollama response limits and body deadlines fail explicitly', async () => {
+    for (const oversized of [false, true]) {
+      const service = createOllamaExplorer({
+        timeoutMs: 10,
+        resolveConnection: async () => ({ baseUrl: 'http://models.invalid' }),
+        fetchImpl: async (_url, init) => {
+          if (oversized) return new Response('x'.repeat(1024 * 1024 + 1));
+          return { ok: true, json: () => new Promise((_resolve, reject) =>
+            init.signal.addEventListener('abort', () => reject(new Error('aborted body')))) };
+        },
+      });
+      const result = await service.getOverview();
+      assert.equal(result.state, 'unavailable');
+      assert.equal(result.reason, oversized ? 'ollama_read_failed' : 'ollama_timeout');
+    }
+  });
+
+  check('Ollama native tab is projected on existing instances without overwriting stored content', () => {
+    const base = topology.getTopology();
+    const instance = { profile: 'custom', system: base.system, routing: base.routing,
+      tabs: [{ id: 'now', label: 'Local note', html: '<p>Private note</p>' }] };
+    const before = structuredClone(instance);
+    const projected = topology.getTopology({ instance, snapshot: { revision: 'test-revision' } });
+    assert.equal(projected.tabs.filter(tab => tab.id === 'ollama').length, 1);
+    assert.equal(projected.tabs.find(tab => tab.id === 'ollama').revision, 'test-revision');
+    assert.equal(projected.tabs[0].html, '<p>Private note</p>');
+    assert.deepEqual(instance, before);
+  });
+
+  check('real Ollama renderer escapes metadata, preserves unknown residency and shows blocked operations', () => {
+    const { api, element } = rendererHarness();
+    const state = api.initialState();
+    state.ollama.data = { attemptedAt: Date.now(), ttlMs: 60000, connection: { source: 'Native',
+      origin: 'http://models.invalid', version: '0.40.15', verifiedAt: Date.now() },
+    inventory: { state: 'observed', models: [{ name: 'test:latest', family: '<img src=x>', size: 0 }] },
+    residency: { state: 'unavailable', reason: 'ollama_http_503' }, assignments: [],
+    operations: [{ id: 'load', reason: 'No coordinated maintenance authority.' }] };
+    api.setState(state);
+    const nodes = new Map();
+    const root = element('div');
+    root.querySelector = selector => {
+      if (!nodes.has(selector)) nodes.set(selector, { value: '', innerHTML: '', textContent: '' });
+      return nodes.get(selector);
+    };
+    api.paintOllama({ querySelector: () => root });
+    const html = nodes.get('.arch-ollama-models').innerHTML;
+    assert.match(html, /&lt;img src=x&gt;/);
+    assert.doesNotMatch(html, /<img src=x>/);
+    assert.match(html, /Unknown/);
+    assert.match(html, /0\.00 GiB/);
+    assert.match(nodes.get('.arch-ollama-operations').innerHTML, /disabled[^]*No coordinated maintenance/);
+    assert.match(nodes.get('.arch-ollama-metrics').innerHTML, /Unmeasured/);
+    state.ollama.query = 'missing-model';
+    api.paintOllama({ querySelector: () => root });
+    assert.match(nodes.get('.arch-ollama-models').innerHTML, /No models match this filter/);
+    state.ollama.query = '';
+    state.ollama.data.inventory = { state: 'unavailable', reason: 'failed' };
+    state.ollama.data.residency = { state: 'observed', models: [{ name: 'resident-only', size: 1024 ** 3 }] };
+    api.paintOllama({ querySelector: () => root });
+    const residentOnly = nodes.get('.arch-ollama-models').innerHTML;
+    assert.match(residentOnly, /Not observed in installed inventory/);
+    assert.match(residentOnly, /Resident memory footprint<\/dt><dd>1\.00 GiB/);
+    assert.doesNotMatch(residentOnly, /class="arch-ollama-detail"/);
+  });
+
+  check('Ollama routes enforce existing authentication, CSRF and metadata-only boundaries', () => {
+    const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+    assert.match(server, /app\.get\('\/api\/architecture\/ollama', requireAuth,/);
+    assert.match(server, /app\.post\('\/api\/architecture\/ollama\/details', requireAuth, architectureRefreshLimiter, verifyCsrf,/);
+    const explorer = fs.readFileSync(path.join(ROOT, 'lib/ollamaExplorer.js'), 'utf8');
+    assert.doesNotMatch(explorer, /\/api\/(?:generate|chat|pull|copy|delete)\b/);
+    assert.match(server, /scopes: \['operator.read'\], clientDisplayName: 'SNFX Ollama explorer/);
+  });
   console.log('\n  ' + checks + ' checks passed');
 }
 

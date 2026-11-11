@@ -777,6 +777,11 @@
             <p class="form-hint">GitHub Copilot inside OpenClaw is a native model provider using the subscription account below. The separate Copilot work-agent endpoint is not that provider and is outside this rebuild. Provider sign-in does not prove a model can answer. Voice synthesis and transcription remain independently configured.</p>
             <p class="form-hint">Runtime presentation uses <code>snfx-board-publisher</code> tools for the existing catalog, typed <code>widget.present</code>, source refresh (<code>widget.update</code> where supported), dismissal (<code>widget.clear</code>) and private board publication. A native request is not proof that the browser applied it. Dismissal never deletes source data or history. No arbitrary HTML, replacement dashboard or widget-layout reset.</p>
             <p id="int-frost-legacy-status" class="form-hint" role="status">Retired chat, work-agent and tool-policy editors have been removed. Existing stored values are retained; configure native models, tools and skills in OpenClaw.</p>
+            <h4>Ollama model explorer</h4>
+            <p class="block-desc">Architecture &gt; Explore views &gt; Ollama models reuses your existing service. When native OpenClaw is enabled, its Ollama provider is authoritative; otherwise the saved local service connection is used. A failed native lookup never falls back to another server.</p>
+            <p id="int-ollama-connection" role="status" aria-live="polite">Effective connection has not been checked.</p>
+            <button type="button" class="btn" id="int-ollama-read">Read effective connection</button>
+            <p class="form-hint">No additional address or credential is needed. Edit native provider settings in OpenClaw, not here. Credentials stay server-side; this summary contains only the effective origin, source and observation time. No daemon, model store, GPU sidecar or maintenance grants are installed. Load/unload, pull, copy, delete and GPU changes remain blocked without coordinated maintenance authority; native assignments and residency are not evidence of idle consumers.</p>
           </div>
 
           <!-- Voice (TTS/STT) Provider — independent of the chat/LLM provider above -->
@@ -2138,7 +2143,7 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=1"></script>
-  <script src="/js/admin.js?v=118"></script>
+  <script src="/js/admin.js?v=119"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

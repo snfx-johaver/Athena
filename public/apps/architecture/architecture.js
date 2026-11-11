@@ -90,6 +90,7 @@
     return {
       loaded: false, topology: null, status: null, tab: null, busy: false, deepLinkApplied: false,
       readings: {},
+      ollama: { data: null, pending: false, error: null, details: null, detailPending: false, query: '' },
       routing: { scope: 'system', mode: '3d', motion: true, angle: -20, tilt: 35, zoom: 1, fit: false, selected: null },
     };
   }
@@ -1218,6 +1219,135 @@
     return value + (state.status?.checkedAt && Date.now() - state.status.checkedAt >= SNAPSHOT_TTL_MS ? ' (stale)' : '');
   }
 
+  function modelBytes(value) {
+    return typeof value === 'number' && Number.isFinite(value)
+      ? (value / (1024 ** 3)).toFixed(2) + ' GiB' : 'Not measured';
+  }
+
+  function ollamaFacts(rows) {
+    return '<dl>' + rows.map(([label, value]) => '<div><dt>' + esc(label)
+      + '</dt><dd>' + esc(value === null || value === undefined || value === '' ? 'Not measured' : value)
+      + '</dd></div>').join('') + '</dl>';
+  }
+
+  function paintOllama(host) {
+    const root = host.querySelector('[data-arch-tab="ollama"].arch-panel');
+    if (!root) return;
+    const view = state.ollama;
+    const data = view.data;
+    const connection = data?.connection;
+    const stale = data && Date.now() - data.attemptedAt >= data.ttlMs;
+    root.querySelector('.arch-ollama-connection').textContent = view.error
+      ? 'Read unavailable: ' + view.error + (data ? '. Previous observation retained with its original timestamp.' : '')
+      : connection ? connection.source + ' / ' + connection.origin + ' / Ollama ' + connection.version
+        + ' / verified ' + new Date(connection.verifiedAt).toISOString() + (stale ? ' (stale)' : '')
+      : view.pending ? 'Reading the configured model service...' : 'No observation yet.';
+    const refresh = root.querySelector('.arch-ollama-refresh');
+    refresh.disabled = view.pending;
+    refresh.textContent = view.pending ? 'Reading...' : 'Read model inventory';
+    const inventory = data?.inventory;
+    const residency = data?.residency;
+    root.querySelector('.arch-ollama-search').value = view.query;
+    const query = view.query.toLowerCase();
+    const installed = inventory?.models || [];
+    const resident = residency?.models || [];
+    const names = new Set(installed.map(model => model.name));
+    const models = [...installed, ...resident.filter(model => !names.has(model.name))];
+    const filtered = models.filter(model =>
+      [model.name, model.family, model.quantization].some(value => value?.toLowerCase().includes(query)));
+    const warnings = [inventory, residency].map((source, i) => source?.state === 'unavailable'
+      ? '<p class="arch-error">' + (i ? 'Residency' : 'Installed inventory') + ' unavailable: ' + esc(source.reason) + '</p>' : '').join('');
+    root.querySelector('.arch-ollama-models').innerHTML = warnings
+      + '<p class="hint">' + esc(data ? 'Snapshot ' + new Date(data.attemptedAt).toISOString()
+        + (stale ? ' (stale)' : '') : 'Not checked') + '. Assignments are declared configuration, not active-use detection.</p>'
+      + '<div class="arch-ollama-model-grid">' + filtered.map(model => {
+          const loaded = resident.find(row => row.name === model.name);
+          const peers = model.digest ? installed.filter(row => row.digest === model.digest && row.name !== model.name) : [];
+          const assignments = data.assignments?.filter(row => row.model === model.name).map(row => row.owner);
+          return '<article class="arch-ollama-model"><h3>' + esc(model.name) + '</h3>'
+            + ollamaFacts([
+              ['Installed', names.has(model.name) ? 'Observed' : inventory?.state === 'observed' ? 'Not in installed snapshot' : 'Unknown'],
+              ['Residency', residency?.state !== 'observed' ? 'Unknown' : loaded ? 'Resident (not necessarily idle)' : 'Not resident at observation'],
+              ['Model file size', names.has(model.name) ? modelBytes(model.size) : 'Not observed in installed inventory'],
+              ['Resident memory footprint', modelBytes(loaded?.size)], ['Resident VRAM', modelBytes(loaded?.sizeVram)],
+              ['Family / parameters / quantization', [model.family, model.parameters, model.quantization].filter(Boolean).join(' / ')],
+              ['Resident context', loaded?.contextLength], ['Residency expiry', loaded?.expiresAt],
+              ['Declared assignments', assignments?.length ? assignments.join(', ') : 'None observed; other consumers are not ruled out'],
+              ['Digest', model.digest], ['Same digest (not proof of parentage)', peers.map(row => row.name).join(', ') || 'None observed'],
+            ])
+            + (names.has(model.name) ? '<button type="button" class="arch-ollama-detail" data-model="' + esc(model.name)
+              + '"' + (view.detailPending ? ' disabled' : '') + '>Read model details</button>' : '') + '</article>';
+        }).join('') + '</div>'
+      + (!models.length && inventory?.state === 'observed' ? '<p>No installed models in this observation.</p>' : '')
+      + (models.length && !filtered.length ? '<p>No models match this filter.</p>' : '');
+    const details = view.details;
+    root.querySelector('.arch-ollama-details').innerHTML = view.detailPending ? '<p>Reading model metadata...</p>'
+      : details?.error ? '<p class="arch-error">' + esc(details.error) + '</p>'
+      : details ? '<h3>' + esc(details.name) + ' metadata</h3>' + ollamaFacts([
+        ['Observed', new Date(details.checkedAt).toISOString()], ['Capabilities', details.capabilities?.join(', ')],
+        ['Family', details.family], ['Parameters', details.parameters], ['Quantization', details.quantization],
+        ['Model architecture context limits (not runtime settings)', details.contextLimits.map(row => row.key + ': ' + row.value).join(', ')],
+      ]) : '';
+    root.querySelector('.arch-ollama-metrics').innerHTML = '<div class="arch-ollama-model-grid">'
+      + compactMetrics().replace(/XTTS queue/g, 'XTTS queue (shared workload)') + '</div>';
+    root.querySelector('.arch-ollama-operations').innerHTML = (data?.operations || []).map(operation =>
+      '<div class="arch-ollama-operation"><button type="button" disabled>' + esc(operation.id)
+      + ' (blocked)</button><p>' + esc(operation.reason) + '</p></div>').join('')
+      || '<p>Pull, copy, load, unload, delete and GPU changes are blocked: coordinated maintenance authority is unavailable.</p>';
+  }
+
+  async function readOllamaJSON(url, options = {}) {
+    const response = await fetch(url, { cache: 'no-store', credentials: 'same-origin',
+      signal: AbortSignal.timeout(30000), ...options });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.reason || data.error || 'HTTP ' + response.status);
+    return data;
+  }
+
+  async function readOllama(host, force = false) {
+    const current = state;
+    const view = current.ollama;
+    if (view.pending || !force && view.data && Date.now() - view.data.attemptedAt < view.data.ttlMs) {
+      paintOllama(host);
+      return;
+    }
+    view.pending = true;
+    paintOllama(host);
+    try {
+      const data = await readOllamaJSON('/api/architecture/ollama');
+      if (state !== current) return;
+      if (data.attemptedAt !== view.data?.attemptedAt) view.details = null;
+      view.data = data;
+      view.error = null;
+    } catch (error) {
+      if (state !== current) return;
+      view.error = error.message;
+    } finally {
+      view.pending = false;
+      if (state === current) hosts().forEach(paintOllama);
+    }
+  }
+
+  async function readOllamaDetails(host, name) {
+    const current = state;
+    const snapshot = current.ollama.data?.attemptedAt;
+    if (current.ollama.detailPending) return;
+    current.ollama.detailPending = true;
+    paintOllama(host);
+    try {
+      const details = await readOllamaJSON('/api/architecture/ollama/details', {
+        method: 'POST', headers: await postHeaders(), body: JSON.stringify({ model: name }),
+      });
+      if (state === current) current.ollama.details = snapshot === current.ollama.data?.attemptedAt
+        ? details : { error: 'The inventory changed during this read. Read model details again.' };
+    } catch (error) {
+      if (state === current) current.ollama.details = { error: 'Model details unavailable: ' + error.message };
+    } finally {
+      current.ollama.detailPending = false;
+      if (state === current) hosts().forEach(paintOllama);
+    }
+  }
+
   function renderTabContent(panel, tab, model = state) {
     panel.innerHTML = tab.html;
     panel.dataset.archTab = tab.id;
@@ -1252,6 +1382,7 @@
     updateExpandControl(host);
     paintDots(host);
     paintStack(host);
+    if (tab.id === 'ollama') readOllama(host);
   }
 
   function updateExpandControl(host) {
@@ -1281,7 +1412,7 @@
       paintLists(host);
       const panel = host.querySelector('.arch-panel');
       if (!panel || panel.dataset.archTab !== state.tab || panel.dataset.archRevision !== (state.topology?.revision || '')) paintTab(host);
-      else { paintDots(host); paintRouting(host); paintStack(host); }
+      else { paintDots(host); paintRouting(host); paintStack(host); paintOllama(host); }
     });
   }
 
@@ -1333,6 +1464,7 @@
       if (state !== current) return;
       Object.assign(state, section, { error: null });
       await readOperationalData(current);
+      if (state === current && current.tab === 'ollama') await readOllama(host, true);
       if (state !== current) return;
     } catch (err) {
       if (state !== current) return;
@@ -1361,6 +1493,12 @@
     const currentState = () => model || state;
     let drag = null;
     let suppressClick = false;
+    host.addEventListener('input', event => {
+      if (event.target.matches('.arch-ollama-search')) {
+        state.ollama.query = event.target.value;
+        paintOllama(host);
+      }
+    });
     host.addEventListener('toggle', e => {
       if (!e.target.matches('.arch-viewer-menu') || !e.target.open) return;
       host.querySelectorAll('.arch-viewer-menu').forEach(menu => { if (menu !== e.target) menu.open = false; });
@@ -1436,6 +1574,9 @@
       node.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     });
     host.addEventListener('click', async (e) => {
+      if (e.target.closest('.arch-ollama-refresh')) { await readOllama(host, true); return; }
+      const modelDetails = e.target.closest('.arch-ollama-detail');
+      if (modelDetails) { await readOllamaDetails(host, modelDetails.dataset.model); return; }
       const state = currentState();
       const stackComponent = e.target.closest('[data-arch-component]');
       if (stackComponent) {
@@ -1624,6 +1765,7 @@
         ]);
         if (state !== current) return;
         Object.assign(state, sectionSnapshot(status), { error: null });
+        if (current.tab === 'ollama') await readOllama(Array.from(hosts())[0]);
         paintAll();
       } catch (err) {
         if (state !== current) return;

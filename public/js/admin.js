@@ -3766,6 +3766,7 @@
       if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.openclawEnabled !== 'boolean') {
         throw new Error('Invalid integration settings response');
       }
+      readOllamaConnection();
 
       // Configured local pipeline
       document.getElementById('int-tts-provider').value = data.ttsProvider || '';
@@ -3888,6 +3889,29 @@
         + `<dd class="arch-endpoint-source">${escapeHtml(item?.source || 'unknown source')}</dd></div>`;
     }).join('');
   }
+
+  async function readOllamaConnection() {
+    const output = document.getElementById('int-ollama-connection');
+    const button = document.getElementById('int-ollama-read');
+    button.disabled = true;
+    output.textContent = 'Reading saved effective connection (no model generation)...';
+    try {
+      const response = await fetch('/api/architecture/ollama', {
+        headers: headers(), cache: 'no-store', signal: AbortSignal.timeout(30000),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.connection) throw new Error(data.reason || 'HTTP ' + response.status);
+      const connection = data.connection;
+      output.textContent = connection.source + ' | ' + connection.origin + ' | Ollama ' + connection.version
+        + ' | observed ' + new Date(connection.verifiedAt).toISOString()
+        + ' | credential ' + (connection.credentialConfigured ? 'configured (not exposed)' : 'not configured')
+        + (data.state === 'partial' ? ' | model inventory or residency partially unavailable; inspect Architecture for details.' : '');
+    } catch (error) {
+      output.textContent = 'Effective Ollama connection unavailable: ' + error.message
+        + '. No settings were changed or guessed.';
+    } finally { button.disabled = false; }
+  }
+  document.getElementById('int-ollama-read').addEventListener('click', readOllamaConnection);
 
   document.getElementById('int-arch-refresh').addEventListener('click', async event => {
     const button = event.currentTarget;
