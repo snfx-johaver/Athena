@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.3](https://github.com/snfx-johaver/Athena/compare/v5.52.2...v5.52.3) (2026-11-11)
+
+
+### Fixed
+
+* **widgets:** live cameras and detached Markdown resizing ([#341](https://github.com/snfx-johaver/Athena/issues/341)) ([bca89eb](https://github.com/snfx-johaver/Athena/commit/bca89eb96848909db250ab6f39fbb849315297b4))
+
 ## [5.52.2](https://github.com/snfx-johaver/Athena/compare/v5.52.1...v5.52.2) (2026-11-10)
 
 ## [5.52.1](https://github.com/snfx-johaver/Athena/compare/v5.52.0...v5.52.1) (2026-11-10)
