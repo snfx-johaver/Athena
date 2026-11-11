@@ -12,8 +12,8 @@ The SearXNG address also remains available to the retained non-native website
 search route; relocating the field does not activate that route for native Frost.
 
 SearXNG supplies search results; it is not needed to monitor other services.
-An authorized Portainer source can report container state, UniFi network
-reachability, and Loki/Alloy log observations. Those are distinct from
+An authorized Portainer source reports container state; UniFi reports network
+health; Loki/Alloy report log observations. Those are distinct from
 application functionality: a running container or recent logs do not prove
 that search works. The existing SearXNG HTTP probe establishes reachability,
 not a successful search query.
@@ -62,9 +62,27 @@ inventory. Missing counts are null, not zero.
 | Configured HTTP endpoints | Existing verified GET paths; reachability is not inventory. OpenClaw's app shell remains a weak reachability signal. |
 | MCP hub | Identified registry members/readiness, not target health, runtime policy or caller grants. At most 16 configured candidate origins. |
 | Loki | Container labels and Docker series within the existing bounded time window; at most 512 results and 128 characters per label. Neither presence nor absence establishes running state. |
-| UniFi Network | Optional existing authorized native `unifi_network__read` binding with exactly `{operation: "devices"}`. Reuses `keeperInventorySources.unifiInventoryBatches` receipt validation. |
+| UniFi Network | Optional existing authorized native `unifi_network__read` device binding. Reuses `keeperInventorySources.unifiInventoryBatches` receipt validation. When UniFi discovery is enabled, separate native Network and Protect `health` reads report subsystem/recorder/camera connectivity, not chime health. |
 | Portainer | Optional authorized `portainer_inventory__read` receipt for Docker endpoints and container state. Application health remains unmeasured; the reader's presence and freshness come from the snapshot. |
 | NAS worker | `/metrics` exposes only `gpuPercent`, `gpuMemoryPercent` and `diskPercent`. Explicitly unsupported as an inventory source. |
+| Home Assistant API | Uses the existing configured read-only telemetry transport and `ha_get_system_health`. Requires both successful tool transport and a valid `success: true` body. Neither legacy hub membership nor native caller admission is inferred. |
+| Unraid metrics | Reads the existing authenticated metrics endpoint and validates all three resource percentages. A reporting metrics worker is not an overall host, disk-integrity or backup-health verdict. |
+
+Catalogue container tiles consume a fresh Portainer observation only when the
+exact container name is unique across authorized endpoints. Duplicate names are
+not joined by array order or inferred placement. The chip says **running** (or
+the reported stopped/transition state), not application-healthy. Endpoint and
+container identity remain in its evidence details. Log activity remains separate.
+On source failure retained container inventory is stale, never freshly running.
+
+Health reads share the demand-driven snapshot, source deadlines and existing
+authority. They never create an agent session, run inference, invoke controls or
+send a message. Source failures are explicit and cannot become positive readings.
+Never-observed/unsupported sources stay unmeasured; only an existing timestamp
+can expire. Components without a health contract say **unmeasured**, quiet
+log-only components say **quiet**, and resource-only evidence says **metrics**
+or **capacity**. Native role registration and session metadata do not certify
+task acceptance, memory integrity or canonical-guidance equality.
 
 HTTP bodies are bounded to 1 MiB while streaming and the existing HTTP deadlines
 cover body reads. UniFi adds an eight-second deadline, abort signal, 1 MiB receipt

@@ -10,6 +10,8 @@ const { createArchitectureConfig } = require('../../lib/architecture/config');
 const { discoverInfrastructure } = require('../../lib/architecture/discovery');
 const topology = require('../../lib/architecture/topology');
 const status = require('../../lib/architectureStatus');
+const { collectHealthEvidence, homeAssistantHealth } = require('../../lib/architecture/health');
+const { containerEvidence } = require('../../lib/architecture/portainer');
 
 function receipt(items, now = Date.now()) {
   return { ok: true, toolName: 'unifi_network__read', output: { structuredContent: {
@@ -189,6 +191,113 @@ module.exports = async function architectureDiscoveryContracts() {
     assert.equal(result.sources[0].state, 'unsupported');
     assert.equal(result.sources[0].count, null);
     assert.deepEqual(result.nodes, []);
+  });
+  await check('never-observed sources are not stale in a freshly published snapshot', async () => {
+    const section = await createArchitectureService(options()).getSection(true);
+    const source = section.status.discovery.sources.find(item => item.id === 'nas-metrics');
+    assert.equal(source.state, 'unsupported');
+    assert.equal(source.observedAt, null);
+    assert.equal(source.stale, false);
+  });
+  await check('native health receipts project API reachability separately from degraded target health', async () => {
+    const now = Date.now();
+    const health = (domain, data) => ({ ok: true, source: 'plugin', toolName: `unifi_${domain}__read`,
+      output: { structuredContent: { source: 'unifi-direct', domain, operation: 'health',
+        observedAt: new Date(now).toISOString(), data } } });
+    const settings = { integrations: { architectureDiscovery: { unifi: true } } };
+    const result = await collectHealthEvidence({ settings, env: {}, now,
+      readUnifiHealth: async () => health('network', { subsystems: [{ subsystem: 'lan', status: 'error' }] }),
+      readProtectHealth: async () => health('protect', { recorder: { isUpdating: false, startedAt: new Date(now - 1000).toISOString() },
+        cameras: { total: 6, connected: 5, disconnected: 1 } }),
+    });
+    assert.equal(result.nodes.unifi.state, 'degraded');
+    assert.equal(result.nodes['network-tool'].badge, 'reachable');
+    assert.equal(result.nodes['protect-cameras'].state, 'degraded');
+    assert.equal(result.nodes['protect-cameras'].connected, 5);
+    assert.equal(result.nodes.protect.state, 'live');
+    assert.equal(result.nodes['protect-tool'].state, 'live');
+    assert.equal(result.nodes['protect-chimes'], undefined);
+    const invalid = await collectHealthEvidence({ settings, env: {}, now,
+      readUnifiHealth: async () => health('network', { subsystems: [{ subsystem: 'lan', status: 'invented' }] }),
+      readProtectHealth: async () => ({ ...health('protect', {}), ok: false, secret: 'SECRET_SENTINEL' }),
+    });
+    assert.equal(invalid.nodes.unifi.state, 'unknown');
+    assert.equal(invalid.nodes['protect-cameras'].state, 'unknown');
+    assert.ok(invalid.sources.filter(source => source.enabled).every(source => source.state === 'error'));
+    assert.doesNotMatch(JSON.stringify(invalid), /SECRET_SENTINEL/);
+    const expired = health('network', { subsystems: [{ subsystem: 'lan', status: 'ok' }] });
+    expired.output.structuredContent.observedAt = new Date(now - 60001).toISOString();
+    const stale = await collectHealthEvidence({ settings, env: {}, now, readUnifiHealth: async () => expired });
+    assert.equal(stale.nodes.unifi.state, 'unknown');
+    assert.equal(stale.sources[0].reason, 'health-response-invalid');
+  });
+  await check('health collection aborts deadlines, gates disabled sources and validates authenticated metrics', async () => {
+    const now = Date.now(), settings = { integrations: { architectureDiscovery: { unifi: true } } };
+    let signal;
+    const timed = await collectHealthEvidence({ settings, env: {}, now, timeoutMs: 5,
+      readUnifiHealth: async input => { signal = input.signal; return new Promise(() => {}); } });
+    assert.equal(signal.aborted, true);
+    assert.equal(timed.sources[0].reason, 'health-deadline');
+    await collectHealthEvidence({ settings: {}, env: {}, now,
+      readUnifiHealth: async () => assert.fail('Disabled discovery must not read the console') });
+    const metrics = await collectHealthEvidence({ settings: {}, env: { UNRAID_METRICS_URL: 'http://fixture.invalid',
+      UNRAID_METRICS_TOKEN: 'SECRET_SENTINEL' }, now, fetchImpl: async (_url, input) => {
+      assert.equal(input.headers.Authorization, 'Bearer SECRET_SENTINEL');
+      assert.equal(input.redirect, 'manual');
+      return { ok: true, json: async () => ({ gpuPercent: 0, gpuMemoryPercent: 50, diskPercent: 10, secret: 'SECRET_SENTINEL' }) };
+    } });
+    assert.equal(metrics.nodes['unraid-metrics'].badge, 'reporting');
+    assert.equal(metrics.nodes['unraid-metrics'].metrics.gpuPercent, 0);
+    assert.doesNotMatch(JSON.stringify(metrics), /SECRET_SENTINEL/);
+    const invalid = await collectHealthEvidence({ settings: {}, env: { UNRAID_METRICS_URL: 'http://fixture.invalid' }, now,
+      fetchImpl: async () => ({ ok: true, json: async () => ({ gpuPercent: 101 }) }) });
+    assert.equal(invalid.nodes['unraid-metrics'].state, 'unknown');
+    assert.equal(invalid.sources.at(-1).state, 'error');
+  });
+  await check('Home Assistant health requires configured read-only schema and successful body, not hub membership', async () => {
+    const settings = { frostWidgets: { homeAssistantUrl: 'http://fixture.invalid' } };
+    const args = { settings, env: { HOME_ASSISTANT_WIDGET_MCP_URL: 'http://fixture.invalid/mcp' },
+      decrypt: () => '', resolveMcpServers: () => [],
+      listTools: async () => ({ ok: true, tools: [{ name: 'ha_get_system_health', annotations: { readOnlyHint: true },
+        inputSchema: { properties: {} } }], routes: { ha_get_system_health: { id: 'fixture' } } }),
+      callTool: async (_server, name, input) => {
+        assert.equal(name, 'ha_get_system_health'); assert.deepEqual(input, {});
+        return { ok: true, text: JSON.stringify({ success: true, health_info: {}, private: 'SECRET_SENTINEL' }) };
+      },
+    };
+    const result = await homeAssistantHealth(args);
+    assert.ok(Number.isFinite(Date.parse(result.observedAt)));
+    assert.doesNotMatch(JSON.stringify(result), /SECRET_SENTINEL/);
+    await assert.rejects(homeAssistantHealth({ ...args, callTool: async () => ({ ok: true, text: '{"success":false}' }) }),
+      /health-response-invalid/);
+    await assert.rejects(homeAssistantHealth({ ...args, listTools: async () => ({ ok: true, tools: [], routes: {} }) }),
+      /health-binding-unavailable/);
+    const observed = await collectHealthEvidence({ settings, env: {}, now: Date.now(), readHomeAssistantHealth: async () => result });
+    assert.equal(observed.nodes.homeassistant.badge, 'reachable');
+    assert.equal(observed.nodes['native-ha'], undefined, 'Widget endpoint health must not invent native tool admission');
+  });
+  await check('container projection is source-qualified, distinguishes running from health and rejects ambiguous names', async () => {
+    const item = { source: 'portainer', inventoryDiscovered: true, sourceIdentity: '1:fixture',
+      observedAt: new Date().toISOString(), label: 'fixture', facts: { endpoint: 'fixture host',
+        container_state: 'running', application_health: 'not-measured' } };
+    const node = { container: 'fixture' };
+    const result = containerEvidence(node, [item]);
+    assert.equal(result.state, 'implemented');
+    assert.equal(result.badge, 'running');
+    assert.equal(result.applicationHealth, 'not-measured');
+    assert.equal(result.sourceIdentity, '1:fixture');
+    assert.equal(containerEvidence(node, [item, { ...item, sourceIdentity: '2:fixture' }]), null);
+    assert.equal(containerEvidence({ container: 'Fixture' }, [item]), null);
+    assert.equal(containerEvidence(node, [{ ...item, stale: true }]).state, 'stale');
+    assert.equal(containerEvidence(node, [{ ...item, facts: { ...item.facts, container_state: 'exited' } }]).state, 'down');
+    const snapshot = { checkedAt: Date.now(), probes: {}, loki: { ok: true, containers: [] } };
+    const graph = { system: { nodes: [{ id: 'worker', binding: 'system-worker', container: 'fixture' }, item] },
+      routing: { nodes: [] } };
+    item.binding = 'fixture-inventory';
+    const projected = topology.describeSnapshot(snapshot, null, graph);
+    assert.equal(projected.nodes['system-worker'].badge, 'running');
+    assert.equal(projected.nodes['fixture-inventory'].badge, 'running');
+    assert.equal(projected.nodes['system-worker'].observedAt, item.observedAt);
   });
   await check('invalid, stale, duplicate and truncated inventories fail closed with no secret leakage', async () => {
     const now = Date.now();

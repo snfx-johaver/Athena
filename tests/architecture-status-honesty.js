@@ -1543,6 +1543,35 @@ async function main() {
     assert.strictEqual(api.routingEvidence(node('gateway')).state, 'unknown');
     assert.match(JSON.stringify(api.routingEvidence(node('gateway'))), /HTTP 503/);
   });
+  check('unmeasured evidence cannot expire, while actual inventory and protocol observations can', () => {
+    const { api } = rendererHarness();
+    const state = api.initialState();
+    state.topology = topology.getTopology();
+    state.status = { checkedAt: Date.now() - 100000, ttlMs: 60000, nodes: {
+      'system-vault': { state: 'unknown', source: 'none', reason: 'no-verified-health-path' },
+      'system-worker': { state: 'implemented', source: 'portainer', badge: 'running',
+        observedAt: new Date(Date.now() - 100000).toISOString(), reason: 'container-state-not-application-health' },
+    } };
+    api.setState(state);
+    const node = id => state.topology.system.nodes.find(item => item.id === id);
+    assert.strictEqual(api.routingEvidence(node('vault')).state, 'unknown');
+    assert.strictEqual(api.routingEvidence(node('vault')).badge, 'unmeasured');
+    assert.strictEqual(api.routingEvidence(node('worker')).state, 'stale');
+    assert.strictEqual(api.routingEvidence(node('worker')).badge, 'stale');
+    state.status.nodes['system-worker'].observedAt = new Date().toISOString();
+    assert.strictEqual(api.routingEvidence(node('worker')).badge, 'running',
+      'Fresh source observation must not inherit an older unrelated sweep timestamp');
+    state.readings.gateway = { checkedAt: Date.now(), data: { openclaw: {
+      reachable: true, agents: [{ id: 'main', sessionCount: 0 }, { id: 'forge', sessionCount: 1 }],
+    } } };
+    assert.strictEqual(api.routingEvidence(node('native-main')).badge, 'registered');
+    assert.strictEqual(api.routingEvidence(node('native-state')).badge, 'metadata');
+    assert.notStrictEqual(api.routingEvidence(node('native-forge')).state, 'live');
+    state.readings.widgets = { checkedAt: Date.now(), data: { infrastructure: { unraid: { diskPercent: 0 } } } };
+    assert.strictEqual(api.routingEvidence(node('unraid-storage')).badge, 'capacity');
+    assert.strictEqual(api.routingEvidence(node('unraid')).badge, 'metrics');
+    assert.notStrictEqual(api.routingEvidence(node('unraid')).state, 'live');
+  });
 
   await checkAsync('Refresh now reads PostgreSQL extension capabilities without treating missing evidence as failure', async () => {
     const { api } = rendererHarness();
