@@ -742,22 +742,34 @@ movie searches; Operations retains only the profile-backlog summary. Target
 language belongs in Admin > Integrations > Media and the instance database.
 Unknown, forced-only and HI-only tracks never count as full target coverage;
 timing remains unverified. Reads are bounded, cached and manually refreshed.
-There is no duplicate scanner, background worker, Frost model/GPU use or
-automatic media-file replacement. The package's extraction, transcription,
-cleanup, translation, sync and optimization execution remain unavailable until
-a separately admitted execution path is implemented and configured.
+There is no duplicate scanner, scheduled processing or automatic replacement.
+An optional private worker adds explicitly started encoding, remux and subtitle
+jobs. Only its one-shot processors load models or encoding resources; idle
+does not reserve processing models/GPU memory. Shared NVENC admits SDR up to
+1080p only; CPU DV7-to-P8.1 remux preserves the coded base layer but discards the
+enhancement layer, including FEL detail. 4K/HDR re-encoding and DV5 Vulkan are
+not enabled. Admission/active reserve checks are not a hard GPU partition or
+latency guarantee. Frost is never paused, unloaded or reconfigured.
+See integrations/media-worker/README.md for isolated, opt-in deployment.
 Configuration, YAML, Run, Documentation and Activity retain
 their existing workflows with readable theme-aware surfaces and named icon
 controls. Galaxy, People and Separator Posters never receive the wrapper,
 enhancer or new action controller; their markup, styling and handlers stay
-unchanged. No service configuration, native grants or new daemons are required.
+unchanged. Existing provider wiring and native grants remain unchanged.
 Receipts remain beside each selected action, survive refresh/tab changes and
 fall back to the provider when its item leaves the bounded sample. A queued
 sync or acknowledged subtitle search is not reported as completed. Refresh is
-read-only and manual; no added polling or automatic action retries.
+read-only and manual. Only an observed active media job receives bounded status
+polling; it stops at a terminal state, read failure or view disposal. Uncertain
+mutations are not retried. Shared authenticated operator authority is retained;
+job attribution does not establish a new tenant boundary.
 
 Endpoints:
   GET /api/curator/workbench    Authenticated bounded native media inventory
+  GET /api/curator/processing   Authenticated worker status and measured receipts
+  POST /api/curator/processing  Confirmed single-file processing (CSRF required)
+  POST /api/curator/processing/review Confirmed stop or hash-bound accept/decline
+  GET /api/curator/processing/:id/preview Private held-output download with ranges
   GET /api/kometa/people        { configured, actors, directors }
   PUT /api/kometa/people        Validate -> back up -> write (requires CSRF)
   GET /api/kometa/people-metrics Plex movie/TV coverage for saved people
@@ -1356,6 +1368,14 @@ snfx-online/
       release.yml             Serialized release with freshness and atomic ref push
 
   apps/
+    media-worker/
+      .dockerignore           Narrow allowlist for the optional worker build context
+      Dockerfile              Private fixed-operation runner; app never receives its socket
+      processor.Dockerfile    Disposable CPU/NVENC processor with pinned media tools
+      requirements.txt        CPU-only subtitle processing dependencies
+      runner.js               Admission, fixed jobs, resource release and reviewed acceptance
+      process.py              One-shot media/subtitle processing; no Frost fallback
+      accept.py               Pinned-directory, no-clobber commit with retained original
     kometa-runner/
       Dockerfile              Isolated Docker CLI image; web process has no socket
       runner.js               Fixed collections/overlays commands, timeout and cancel
@@ -1366,6 +1386,10 @@ snfx-online/
       Dockerfile              Sidecar image: node + docker-cli
 
   integrations/
+    media-worker/
+      README.md               Opt-in isolated worker setup, limits and review workflow
+      compose.yaml            Separate private sidecar recipe; no root-compose mutation
+      worker.example.json     Generic private root/digest/profile configuration shape
     openclaw/
       README.md               Persistent OpenClaw Talk deployment configuration
       configure-agent-contract.js  Idempotent per-agent AGENTS.md contract merger
@@ -1519,6 +1543,7 @@ snfx-online/
     councilBoardEvidence.js   Private canonical board reads with scoped measurements and explicit gaps
     curatorServices.js        Server-only Seerr/Radarr/Sonarr status and inventory clients
     mediaWorkbench.js         Bounded provider-file inventory, subtitle evidence and review candidates
+    mediaProcessing.js        Exact provider-file revalidation and private fixed-operation client
     kometaConfig.js           Sanitized read-only Kometa config and library summary
     kometaDefinitions.js      Read-only bounded YAML inventory and syntax validation
     kometaDefinitionsEditor.js Manifest-gated YAML validation, diff, history and atomic save
@@ -1668,6 +1693,7 @@ snfx-online/
       media-executive.js      Main Media overview, provider operations and named icon controls
       executive-boards.js     Council executive renderer and separate read-only operational evidence
       media-workbench.js      Native media inventory, review and subtitle evidence tabs
+      media-processing.js     Explicit starts, active-only progress, stop and reviewed output
       social-insights.js      Social page navigation, reporting dashboard and Admin setup links
       site-analytics.js       Existing GA4 reader views and qualified engagement events
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
@@ -1940,6 +1966,7 @@ snfx-online/
     executive-boards.js       Council evidence graphics, urgent-item ordering and local action feedback
     council-board-evidence.js Canonical identity, bounded real reads and cross-domain gap controls
     media-workbench.js        Offline inventory, coverage, bounded reads and renderer/controller controls
+    media-processing.js       Fixed worker authority, retained originals, admission and no-idle-poll controls
     kometa-manager.js         TMDb/Radarr, manifest YAML and isolated runner contracts
     kometa-runner.js           Runner status against real log errors, exit codes and image wiring
     kometa-separators.js      PNG decode/hash/path/backup and mount boundaries

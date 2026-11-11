@@ -4097,6 +4097,9 @@
 
   function applyAdditionalCuratorFields(data) {
     document.getElementById('int-media-subtitle-language').value = data.mediaSubtitleLanguage || '';
+    document.getElementById('int-media-worker-url').value = data.mediaWorkerUrl || '';
+    document.getElementById('int-media-worker-token').value = '';
+    document.getElementById('int-media-worker-token').placeholder = data.mediaWorkerToken || '(not set)';
     for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
       document.getElementById(`int-${id}-url`).value = data[`${id}Url`] || '';
       document.getElementById(`int-${id}-key`).value = '';
@@ -4106,6 +4109,9 @@
 
   function collectAdditionalCuratorFields(data) {
     data.mediaSubtitleLanguage = document.getElementById('int-media-subtitle-language').value.trim().toLowerCase();
+    data.mediaWorkerUrl = document.getElementById('int-media-worker-url').value.trim();
+    const token = document.getElementById('int-media-worker-token').value.trim();
+    if (token) data.mediaWorkerToken = token;
     for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
       data[`${id}Url`] = document.getElementById(`int-${id}-url`).value.trim();
       const key = document.getElementById(`int-${id}-key`);

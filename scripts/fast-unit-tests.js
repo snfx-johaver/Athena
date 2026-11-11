@@ -13,6 +13,7 @@ const suites = [
   'speech-emoji.js',
   'kometa-sort.js',
   'media-workbench.js',
+  'media-processing.js',
   'frost-simple-commands.js',
   'frost-native-entry.js',
   'openclaw-conversation.js',

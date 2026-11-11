@@ -218,7 +218,7 @@
     </div>`;
   }
 
-  async function mount(element, { board, scope, actionScope = scope, csrfToken, renderView = buildView, initialData, onData, loadEvidence,
+  async function mount(element, { board, scope, actionScope = scope, csrfToken, renderView = buildView, initialData, onData, onRender, loadEvidence,
     fetchImpl = root.fetch.bind(root),
     confirmImpl = message => root.confirm(message) }) {
     let entry = cache.get(scope);
@@ -278,6 +278,7 @@
         if (!element.isConnected) return;
         element.innerHTML = renderView(entry.data, board);
         paintMediaFeedback();
+        onRender?.(entry.data);
         if (entry.jobAttempted) {
           element.querySelectorAll('[data-cp-job]').forEach(button => { button.disabled = true; });
           element.querySelector('[data-cp-message]').textContent = entry.jobMessage;

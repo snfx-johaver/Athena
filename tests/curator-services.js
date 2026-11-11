@@ -234,6 +234,8 @@ async function main() {
       source.match(new RegExp(`  function ${name}\\(data\\) \\{[\\s\\S]*?\\n  \\}`))[0]).join('\n');
     const nodes = {};
     nodes['int-media-subtitle-language'] = { value: ' NL ' };
+    nodes['int-media-worker-url'] = { value: 'http://worker.test' };
+    nodes['int-media-worker-token'] = { value: 'a'.repeat(64) };
     for (const id of providers.IDS) {
       nodes[`int-${id}-url`] = { value: `https://${id}.test` };
       nodes[`int-${id}-key`] = { value: 'edited-fixture-key', placeholder: '(not set)' };

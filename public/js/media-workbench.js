@@ -1,6 +1,7 @@
 (function (root) {
   'use strict';
   const shared = typeof module !== 'undefined' && module.exports ? require('./media-executive') : root.SNFXMediaExecutive;
+  const processing = typeof module !== 'undefined' && module.exports ? require('./media-processing') : root.SNFXMediaProcessing;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
   const number = value => Number.isSafeInteger(value) && value >= 0 ? value.toLocaleString() : '\u2014';
@@ -63,7 +64,7 @@
         <p class="me-note">Provider metadata, not a new disk probe or playback test. ${escape(row.reportedSubtitleLanguages?.length
           ? 'Arr also reports: ' + row.reportedSubtitleLanguages.join(', ') + '. This does not distinguish forced or HI tracks.'
           : 'Arr subtitle-language metadata unavailable.')}</p></details>
-      ${tab === 'subtitles' ? searchAction(row) : ''}</article>`;
+      ${tab === 'subtitles' ? searchAction(row) : ''}${processing.controls(row, tab)}</article>`;
   }
   function render(data, tab = 'index') {
     if (!titles[tab] || !data || !Array.isArray(data.items) || !data.query
@@ -97,14 +98,11 @@
             ({ label: labels[item.label] || item.label, value: item.total })),
           tab === 'optimize' ? 'No predicted storage savings. Only measured accepted output can establish a saving.'
             : 'Bazarr reports full, HI-only, missing and unknown coverage. Forced tracks are not full coverage.')}</article></div>`}
-      ${tab === 'optimize' ? `<article class="me-card mw-execution"><h4>Execution requires an isolated worker</h4>
-        <p class="me-note">No media job is running from this view. The package uses GPU encoding, even for its CPU-labelled slots. Frost GPU and inference services are not used.</p>
-        <p class="me-note">Connect a separately admitted worker before queueing. Output must stay in private scratch until preview and explicit accept; the original stays untouched before acceptance.</p>
-        <a class="me-icon" href="/admin/#integrations/media" aria-label="Open Media configuration" title="Open Media configuration">${shared.icon('settings')}</a></article>` : ''}
+      ${tab !== 'index' ? '<section data-mp-panel aria-label="On-demand Media jobs"></section>' : ''}
       ${tab === 'subtitles' && !series ? `<nav class="mw-pipeline" aria-label="Subtitle workflow">${[
         ['1', 'Extract'], ['2', 'Transcribe'], ['3', 'HI cleanup'], ['4', 'Translate'], ['5', 'Sync'],
       ].map(([step, label]) => `<span><b>${step}</b>${label}</span>`).join('<i aria-hidden="true">&#8594;</i>')}</nav>
-        <p class="me-note">Only Bazarr provider searches are currently connected. Extraction, transcription, translation and file transformations require the isolated execution path; no Frost model fallback.</p>` : ''}
+        <p class="me-note">Reuse Bazarr searches or explicitly start the isolated CPU pipeline. Existing subtitle tracks come first; transcription and translation load only when needed. No Frost model fallback.</p>` : ''}
       <section class="mw-files" aria-label="${escape(titles[tab])} items">${series ? data.items.map(item => `<article class="mw-file"><header><div><h4>${escape(item.title)}</h4><small>${item.year || ''} / ${number(item.files)} files</small></div>
         ${button('Inspect files in ' + item.title, '&#8594;', `data-mw-series="${item.id}"`)}</header></article>`).join('')
         : items.map(row => rowMarkup(row, tab)).join('')}
@@ -120,6 +118,7 @@
 
   function createController({ fetchImpl = root.fetch.bind(root), pulse = root.SNFXCuratorPulse } = {}) {
     const scopes = new Map();
+    const jobs = processing.createController({ fetchImpl });
     return {
       async mount(element, { tab = 'index', state, actionScope, csrfToken }) {
         if (!state.query) state.query = { kind: 'movie', page: '1' };
@@ -135,6 +134,9 @@
           if (!element.isConnected) return;
           await pulse.mount(element, { scope, actionScope, csrfToken, fetchImpl,
             renderView: data => render(data, tab),
+            onRender: data => { if (tab !== 'index') void jobs.mount(element, {
+              configured: data.processingConfigured === true, actionScope, csrfToken,
+            }); },
             loadEvidence: async () => {
               const response = await fetchImpl('/api/curator/workbench?' + new URLSearchParams(state.query), {
                 credentials: 'same-origin', cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(25000),

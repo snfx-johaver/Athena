@@ -1,0 +1,13 @@
+{
+  "image": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+  "profile": "cpu",
+  "state": "/state",
+  "scratch": "/scratch",
+  "hostScratch": "/srv/athena-media/scratch",
+  "models": "/models",
+  "hostModels": "/srv/athena-media/models",
+  "roots": [
+    { "provider": "/movies", "local": "/library/movies", "host": "/srv/media/movies" },
+    { "provider": "/series", "local": "/library/series", "host": "/srv/media/series" }
+  ]
+}

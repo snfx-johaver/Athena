@@ -1,0 +1,6 @@
+faster-whisper==1.2.1
+ctranslate2==4.6.0
+sentencepiece==0.2.1
+srt==3.5.3
+ffsubsync==0.4.3
+setuptools==80.9.0

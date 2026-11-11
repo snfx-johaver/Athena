@@ -1,0 +1,98 @@
+# Optional Media worker
+
+The native Media tabs reuse Radarr, Sonarr and Bazarr. This separate worker adds
+explicit, single-file processing; it is not another library manager or AI gateway.
+It never changes Frost/OpenClaw configuration, models, grants or schedules.
+
+## Private configuration
+
+Build from the narrow, allowlisted context, then record the actual image IDs:
+
+```sh
+docker build --memory=3g --cpu-period=100000 --cpu-quota=200000 \
+  -f apps/media-worker/Dockerfile -t athena-media-runner:qualified apps/media-worker
+docker build --memory=3g --cpu-period=100000 --cpu-quota=200000 \
+  -f apps/media-worker/processor.Dockerfile -t athena-media-processor:qualified apps/media-worker
+docker image inspect --format '{{.Id}}' athena-media-runner:qualified
+docker image inspect --format '{{.Id}}' athena-media-processor:qualified
+```
+
+Qualify those exact images before enabling a processing profile. An encoder name
+in `ffmpeg -encoders` is not an execution test. Build resource flags above require
+the classic Docker builder; use equivalent explicit limits with another builder.
+
+Copy `worker.example.json` into private deployment storage. Set its processor
+`image` to the verified immutable image ID/digest, never a floating tag. Map only
+verified provider paths to their canonical host roots and the sidecar's two
+library mounts. Scratch, model and receipt directories must be separate from
+original media. Do not copy another installation's paths, credentials or devices.
+
+Create a private 32-byte hexadecimal token, restrict configuration/state/scratch
+permissions, and provide the required `MEDIA_*` variables in a private environment
+file. `ATHENA_PRIVATE_NETWORK` is the application's existing private network.
+The separate Compose file publishes no host port:
+
+```sh
+docker compose --env-file /private/media-worker.env \
+  -f integrations/media-worker/compose.yaml up -d --no-build
+```
+
+Set the verified worker URL, token and target language in **Admin > Integrations >
+Media**. The token uses the existing encrypted integration-settings store.
+The application has no Docker socket. Only the authenticated private sidecar
+accepts fixed operations, fixed argv and an operator-configured immutable image.
+Caller-selected commands, environments, images, mounts and networks are refused.
+All existing authenticated deployment operators retain shared inspect/stop/review
+authority; attribution does not create per-user tenancy.
+
+## Processing and review
+
+- One explicit operation at a time; no queue continuation, startup enqueue,
+  schedules, model downloads, background inference or media-directory scanner.
+- Originals are opened without following symlinks and copied into isolated
+  scratch. Processors mount that snapshot read-only, not a caller-controlled host
+  media path. Source changes are rechecked before acceptance.
+- Each processor has no network, a read-only root, two CPUs, 6 GiB RAM and 128 PIDs.
+  At least 8 GiB available host RAM and scratch for input/output plus a reserve
+  are required. Active memory/scratch reserve failures stop only that job.
+- `cpu` never receives a GPU. `nvenc-1080-sdr` adds only the fixed software-decode
+  NVENC profile. It requires an idle encoder and at least 1280 MiB free VRAM;
+  observation failure or free VRAM below 768 MiB stops only that job. These are
+  admission/monitoring guards, **not** a GPU-memory partition or inference-priority
+  guarantee. Active manual runs can affect other work temporarily.
+- CPU DV7-to-P8.1 conversion copies the coded HDR10 base-layer payload and remuxes
+  the metadata. It **discards the enhancement layer**, including FEL detail;
+  do not call it lossless FEL conversion. Original timestamps and non-video track
+  inventory are checked. DV5 Vulkan and 4K/HDR re-encoding are not enabled.
+- Output remains held until download/inspection and hash-bound accept or decline.
+  Accept rechecks source, destination and output. A pinned-directory helper moves
+  the previous file into a private adjacent backup before exclusive installation;
+  it never overwrites a concurrent new destination. A replacement can briefly
+  leave that filename unavailable while the moved original is verified. Both
+  competing files remain if a race or uncertain commit is detected; inspect the
+  interrupted receipt rather than retrying. The filesystem must support hard
+  links and directory fsync. No unsafe overwrite fallback is provided.
+- Completion/cancel/failure removes the exact processor and anonymous volumes,
+  plus transient input/audio/remux scratch. Models/GPU contexts die with it.
+  Held review output and explicit original backups remain on disk. Accepted
+  review copies are released. Cleanup uncertainty blocks another operation.
+
+## CPU subtitle models
+
+The complete pipeline first reuses exact-ID-matched Bazarr SRT sidecars, then
+supported embedded text tracks. Multi-episode files never reuse a different
+episode's sidecar. Only the complete pipeline may fall back to CPU transcription;
+extract/cleanup/sync do not silently start transcription.
+
+Provision reviewed model assets on disk before enabling transcription/translation:
+
+- `/models/whisper/`: local faster-whisper/CTranslate2 model, including
+  `model.bin`, tokenizer and vocabulary files.
+- `/models/<source>-<target>/`: reviewed CTranslate2 translation pair, including
+  `model.bin`, vocabulary files and `sentencepiece.model`.
+
+The model mount is read-only and processors have no network. Missing models or
+language pairs fail explicitly; there is no Frost/Ollama/voice-service fallback.
+Cleanup is conservative, translation is CPU/int8, and synchronization is an
+algorithmic result, not proof of dialogue timing or subjective translation quality.
+Always review the held subtitle output before acceptance.

@@ -1027,6 +1027,18 @@
               <input type="text" id="int-media-subtitle-language" class="input" maxlength="2" pattern="[A-Za-z]{2}" placeholder="ISO language code, e.g. nl" />
               <small class="form-hint">Stored in this instance's database. Used by Media Index and Subtitle Manager; does not change Bazarr profiles or start processing. Leave empty to keep workbench coverage unconfigured.</small>
             </div>
+            <div class="curator-service-row">
+              <h4>On-demand Media processing</h4>
+              <div class="form-group">
+                <label for="int-media-worker-url">Private worker URL</label>
+                <input id="int-media-worker-url" type="text" class="input" placeholder="http://media-worker:9084" />
+              </div>
+              <div class="form-group">
+                <label for="int-media-worker-token">Worker token</label>
+                <input id="int-media-worker-token" type="password" class="input" autocomplete="off" placeholder="(unchanged)" />
+              </div>
+            </div>
+            <small class="form-hint">Processing starts only from a confirmed Media action, one job at a time. No idle scans, GPU/model reservations or Frost fallback. CPU subtitle models stay on disk; the processing container exits after each job. Original files remain unchanged until reviewed acceptance. Worker root mappings and scratch/model storage belong in its private deployment configuration.</small>
             <div class="curator-service-list">
               <div class="curator-service-row">
                 <h4>Seerr</h4>
@@ -2148,7 +2160,7 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=1"></script>
-  <script src="/js/admin.js?v=120"></script>
+  <script src="/js/admin.js?v=121"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

@@ -1,0 +1,9 @@
+FROM docker:29.5.3-cli AS docker-client
+FROM node:24.22.1-bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends python3 \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=docker-client /usr/local/bin/docker /usr/local/bin/docker
+WORKDIR /app/apps/media-worker
+COPY runner.js accept.py ./
+ENV NODE_OPTIONS=--max-old-space-size=96
+CMD ["node", "runner.js"]

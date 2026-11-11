@@ -278,7 +278,7 @@ async function main() {
     assert.match(node.innerHTML, /Fixture refresh unavailable/);
     assert.match(node.innerHTML, /Previous evidence is not shown as current/);
   });
-  await check('native presentation escapes provider text, separates incomplete execution and exposes only existing exact-target search', async () => {
+  await check('native presentation escapes provider text and separates exact-target provider searches from explicit worker operations', async () => {
     const service = workbench.createWorkbench({ read: async config => config.id === 'radarr'
       ? [{ id: 3, title: '<img src=x onerror=alert(1)>', hasFile: true, movieFile: file(9) }]
       : { total: 1, data: [{ radarrId: 3, subtitles: [track('en')], missing_subtitles: [{ code2: 'nl' }] }] } });
@@ -291,10 +291,12 @@ async function main() {
     assert.doesNotMatch(index, /data-cp-media=/);
     const subtitles = view.render(data, 'subtitles');
     assert.match(subtitles, /search-movie-subtitles/);
-    assert.match(subtitles, /isolated execution path/);
+    assert.match(subtitles, /isolated CPU pipeline/);
+    assert.match(subtitles, /data-mp-start="[^"]*subtitle-pipeline/);
     assert.doesNotMatch(subtitles, /data-cp-media="[^"]*transcribe/);
     const optimize = view.render(data, 'optimize');
-    assert.match(optimize, /Execution requires an isolated worker/);
+    assert.match(optimize, /data-mp-panel/);
+    assert.match(optimize, /data-mp-start="[^"]*transcode[^"]*" disabled/);
     assert.match(optimize, /No predicted storage savings/);
     assert.doesNotMatch(optimize, /data-cp-media=/);
     for (const match of optimize.matchAll(/<button[^>]*>/g)) {

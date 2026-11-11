@@ -1,0 +1,7 @@
+*
+!Dockerfile
+!processor.Dockerfile
+!requirements.txt
+!runner.js
+!accept.py
+!process.py
