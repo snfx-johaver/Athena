@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.17](https://github.com/snfx-johaver/Athena/compare/v5.52.16...v5.52.17) (2026-11-11)
+
+
+### Fixed
+
+* **architecture:** isolate migrated native health bindings 7c60ee5
+
 ## [5.52.16](https://github.com/snfx-johaver/Athena/compare/v5.52.15...v5.52.16) (2026-11-11)
 
 
