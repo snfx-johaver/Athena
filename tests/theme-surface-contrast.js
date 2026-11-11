@@ -100,6 +100,26 @@ ok(oldBrokenRatio < 1.2,
   'CONTROL: prior dark-canvas/dark-text combination is convicted',
   `ratio ${oldBrokenRatio.toFixed(2)}:1`);
 
+for (const theme of ['[data-theme="light"]', ':root {']) {
+  const surface = composite(themedColour(declaration(siteCss, '.social-stat-card {', 'background'), theme), darkestCanvas);
+  const number = themedColour(declaration(siteCss, '.social-stat-number {', 'color'), theme);
+  const fill = declaration(siteCss, '.social-stat-number {', '-webkit-text-fill-color');
+  ok(fill !== 'transparent' && contrast(number, surface) >= 4.5,
+    `${theme} Social Scheduler numbers have visible, contrasting text paint`);
+  const label = themedColour(declaration(siteCss, '.social-stat-label {', 'color'), theme);
+  const opacity = Number(declaration(siteCss, '.social-stat-label {', 'opacity'));
+  ok(contrast(composite([...rgb(label).slice(0, 3), opacity], surface), surface) >= 4.5,
+    `${theme} Social Scheduler labels remain readable after their actual opacity`);
+  for (const ring of ['green', 'amber', 'red']) {
+    const colour = themedColour(declaration(siteCss, `.social-stat-ring.ring-${ring} {`, '--ring-color'), theme);
+    ok(contrast(colour, surface) >= 3, `${theme} Social Scheduler ${ring} ring contrasts with its card`);
+  }
+  if (theme === '[data-theme="light"]') {
+    ok(contrast('#ffffff', surface) < 1.5,
+      'CONTROL: the previous white-gradient numbers disappear on light cards');
+  }
+}
+
 const publicRatio = contrast(lightText, lightCanvas);
 ok(publicRatio >= 4.5,
   'public light text stays readable directly over the light scene',
