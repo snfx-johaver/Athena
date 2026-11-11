@@ -3161,6 +3161,11 @@ const ollamaExplorer = createOllamaExplorer({
   resolveConnection: async () => {
     const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
     const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+    const declared = [
+      ['Website chat', configuredModel('local', integrations)],
+      ['Website pipeline', integrations.localaiPipelineModel || 'AIpipeline'],
+      ['Website embeddings', getKeeperEmbeddingConfig()?.model],
+    ].filter(([, model]) => typeof model === 'string' && model).map(([owner, model]) => ({ owner, model }));
     if (integrations.openclawEnabled === true) {
       const connection = await connectGateway({
         env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
@@ -3168,19 +3173,13 @@ const ollamaExplorer = createOllamaExplorer({
       });
       try {
         const target = nativeOllamaConnection(await connection.request('config.get', {}, 4000));
-        for (const [owner, model] of [
-          ['Website chat', integrations.localaiChatModel],
-          ['Website pipeline', integrations.localaiPipelineModel], ['Embeddings', settings.embeddings?.model],
-        ]) {
-          if (typeof model === 'string' && model) target.assignments.push({ owner, model });
-        }
+        target.assignments.push(...declared);
         return target;
       } finally { connection.stop(); }
     }
     return { baseUrl: getLocalAIBase(), apiKey: getLocalAIKey(),
       source: 'Existing local service settings / deployment environment',
-      assignments: settings.integrations?.localaiChatModel
-        ? [{ owner: 'Website local model (declared)', model: settings.integrations.localaiChatModel }] : [] };
+      assignments: declared };
   },
 });
 
