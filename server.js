@@ -106,6 +106,7 @@ const {
 } = require('./lib/preListener');
 const { createModelWarmer, resolveOpenclawWarmupTarget } = require('./lib/modelWarmer');
 const { createOllamaExplorer, nativeConnection: nativeOllamaConnection } = require('./lib/ollamaExplorer');
+const { createOllamaModelManager } = require('./lib/ollamaModelManager');
 const { resolveAiProviderName } = require('./lib/aiProvider');
 const {
   isOpenclawExclusive,
@@ -3166,7 +3167,14 @@ const ollamaExplorer = createOllamaExplorer({
         scopes: ['operator.read'], clientDisplayName: 'SNFX Ollama explorer (read only)',
       });
       try {
-        return nativeOllamaConnection(await connection.request('config.get', {}, 4000));
+        const target = nativeOllamaConnection(await connection.request('config.get', {}, 4000));
+        for (const [owner, model] of [
+          ['Website chat', integrations.localaiChatModel],
+          ['Website pipeline', integrations.localaiPipelineModel], ['Embeddings', settings.embeddings?.model],
+        ]) {
+          if (typeof model === 'string' && model) target.assignments.push({ owner, model });
+        }
+        return target;
       } finally { connection.stop(); }
     }
     return { baseUrl: getLocalAIBase(), apiKey: getLocalAIKey(),
@@ -3174,6 +3182,11 @@ const ollamaExplorer = createOllamaExplorer({
       assignments: settings.integrations?.localaiChatModel
         ? [{ owner: 'Website local model (declared)', model: settings.integrations.localaiChatModel }] : [] };
   },
+});
+
+const ollamaModelManager = createOllamaModelManager({
+  explorer: ollamaExplorer, stateFile: path.join(DATA_DIR, 'ollama-manager', 'operation.json'),
+  onEvent: event => logger.info('app', 'Ollama model operation', event),
 });
 
 app.get('/api/architecture/ollama', requireAuth, async (req, res) => {
@@ -3192,6 +3205,40 @@ app.post('/api/architecture/ollama/details', requireAuth, architectureRefreshLim
   } catch (error) {
     logger.warn('app', 'Ollama model details unavailable', { reason: error.code || 'details_failed' });
     res.status(error.status || 503).json({ error: error.code || 'details_failed' });
+  }
+});
+
+app.get('/api/architecture/ollama/operation', requireAuth, async (req, res) => {
+  architectureHeaders(res);
+  try { res.json({ operation: await ollamaModelManager.status() }); }
+  catch (error) {
+    logger.error('app', 'Ollama operation state unavailable', { code: error.code || 'read_failed' });
+    res.status(503).json({ error: 'model_operation_state_unavailable' });
+  }
+});
+
+app.post('/api/architecture/ollama/operation', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
+  architectureHeaders(res);
+  try {
+    const operation = await ollamaModelManager.start(req.body);
+    dal.audit.log(req.session.username, 'architecture.ollama.' + operation.kind,
+      { operationId: operation.id, model: operation.model, source: operation.source }, req.ip);
+    res.status(202).json({ operation });
+  } catch (error) {
+    logger.warn('app', 'Ollama model operation rejected', { code: error.code || 'admission_failed' });
+    res.status(error.status || 503).json({ error: error.code || 'model_admission_unavailable' });
+  }
+});
+
+app.post('/api/architecture/ollama/operation/cancel', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
+  architectureHeaders(res);
+  try {
+    const operation = await ollamaModelManager.cancel(req.body?.id);
+    dal.audit.log(req.session.username, 'architecture.ollama.cancel', { operationId: operation.id }, req.ip);
+    res.json({ operation });
+  } catch (error) {
+    logger.warn('app', 'Ollama cancellation rejected', { code: error.code || 'cancel_failed' });
+    res.status(error.status || 503).json({ error: error.code || 'cancel_failed' });
   }
 });
 
@@ -10284,6 +10331,7 @@ initData().then(async () => {
       server,
       hooks: [
         { name: 'modelWarmer', fn: () => modelWarmer.stop() },
+        { name: 'ollamaModelManager', fn: () => ollamaModelManager.stop() },
         { name: 'agentDispatcher', fn: () => agentDispatcher.close() },
         { name: 'copilotAuth', fn: () => copilotAuthManager.stop() },
         { name: 'logger', fn: () => logger.shutdown() },

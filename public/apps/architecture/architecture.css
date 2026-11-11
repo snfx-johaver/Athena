@@ -84,34 +84,54 @@
   line-height: 1.45;
 }
 
-.arch-root .arch-ollama-model-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
-  gap: 14px;
+.arch-root .arch-ollama-manager { display: grid; gap: 20px; }
+.arch-root .arch-ollama-heading,
+.arch-root .arch-ollama-section-heading,
+.arch-root .arch-ollama-confirm-buttons {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
 }
-.arch-root .arch-ollama-model {
+.arch-root .arch-ollama-heading h2,
+.arch-root .arch-ollama-section-heading h3 { margin: 0; color: var(--f-ink); }
+.arch-root .arch-ollama-connection { color: var(--f-dim); font-size: 13px; overflow-wrap: anywhere; }
+.arch-root .arch-ollama-kpis,
+.arch-root .arch-ollama-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 140px), 1fr));
+  gap: 12px;
+}
+.arch-root .arch-ollama-kpi,
+.arch-root .arch-ollama-gauge,
+.arch-root .arch-ollama-download,
+.arch-root .arch-ollama-catalogue {
   min-width: 0;
-  padding: 16px;
   border: 1px solid var(--f-edge);
   border-radius: 12px;
-  background: var(--f-deep);
+  background: var(--f-panel);
 }
-.arch-root .arch-ollama-model h3,
-.arch-root .arch-ollama-details h3 { margin: 0 0 12px; color: var(--f-ink); overflow-wrap: anywhere; }
-.arch-root .arch-ollama-model dl,
-.arch-root .arch-ollama-details dl { margin: 0 0 14px; }
-.arch-root .arch-ollama-model dl > div,
-.arch-root .arch-ollama-details dl > div { margin-bottom: 8px; }
-.arch-root .arch-ollama-model dt,
-.arch-root .arch-ollama-details dt { font-size: 13px; color: var(--f-dim); }
-.arch-root .arch-ollama-model dd,
-.arch-root .arch-ollama-details dd { margin: 0; overflow-wrap: anywhere; color: var(--f-ink); }
-.arch-root .arch-ollama-filter { display: block; margin-bottom: 16px; }
-.arch-root .arch-ollama-search {
-  display: block;
+.arch-root .arch-ollama-kpi { padding: 14px 12px; display: grid; grid-template-columns: 20px 1fr; gap: 2px 8px; align-items: center; }
+.arch-root .arch-ollama-kpi > span { grid-row: span 2; color: var(--f-cyan); font-size: 24px; }
+.arch-root .arch-ollama-kpi strong { font-size: clamp(17px, 2.4vw, 22px); color: var(--f-ink); line-height: 1.2; }
+.arch-root .arch-ollama-kpi small { color: var(--f-dim); }
+.arch-root .arch-ollama-gauge { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 12px; }
+.arch-root .arch-ollama-gauge svg { width: 64px; height: 64px; flex-shrink: 0; transform: rotate(-90deg); }
+.arch-root .arch-ollama-gauge circle { fill: none; stroke-width: 7; stroke: var(--f-edge); }
+.arch-root .arch-ollama-gauge circle + circle { stroke: var(--f-cyan); stroke-linecap: round; }
+.arch-root .arch-ollama-gauge strong { display: block; color: var(--f-ink); font-size: 20px; }
+.arch-root .arch-ollama-gauge span,
+.arch-root .arch-ollama-gauge small { display: block; color: var(--f-dim); }
+.arch-root .arch-ollama-download,
+.arch-root .arch-ollama-catalogue { padding: 18px; }
+.arch-root .arch-ollama-section-heading { margin-bottom: 14px; }
+.arch-root .arch-ollama-section-heading a { color: var(--f-cyan); font-size: 13px; }
+.arch-root .arch-ollama-download-form { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+.arch-root .arch-ollama-download-form label { flex: 1; min-width: min(100%, 200px); color: var(--f-dim); font-size: 13px; }
+.arch-root .arch-ollama-manager input {
   box-sizing: border-box;
   width: 100%;
-  margin-top: 6px;
   min-height: 44px;
   padding: 10px 12px;
   border: 1px solid var(--f-edge);
@@ -120,10 +140,8 @@
   background: var(--f-deep);
   font: inherit;
 }
-.arch-root .arch-ollama-search::placeholder { color: var(--f-dim); }
-.arch-root .arch-ollama-refresh,
-.arch-root .arch-ollama-detail,
-.arch-root .arch-ollama-operation button {
+.arch-root .arch-ollama-manager input::placeholder { color: var(--f-dim); }
+.arch-root .arch-ollama-manager button {
   min-height: 44px;
   padding: 8px 12px;
   color: var(--f-ink);
@@ -131,18 +149,58 @@
   border: 1px solid var(--f-edge);
   border-radius: 8px;
   font: inherit;
+  cursor: pointer;
 }
-.arch-root .arch-ollama-refresh,
-.arch-root .arch-ollama-detail { cursor: pointer; }
-.arch-root .arch-ollama-operation { margin: 12px 0; }
-.arch-root .arch-ollama-operation p { margin: 6px 0; color: var(--f-dim); }
+.arch-root .arch-ollama-manager button.arch-ollama-primary { background: var(--f-cyan); color: var(--f-deep); border-color: var(--f-cyan); font-weight: 700; }
+.arch-root .arch-ollama-manager button:disabled { cursor: not-allowed; color: var(--f-dim); }
+.arch-root .arch-ollama-manager button.arch-ollama-primary:disabled { background: var(--f-deep); border-color: var(--f-edge); }
+.arch-root .arch-ollama-filter { width: min(100%, 240px); }
+.arch-root .arch-ollama-table-wrap { overflow-x: auto; }
+.arch-root .arch-ollama-table { width: 100%; border-collapse: collapse; text-align: left; }
+.arch-root .arch-ollama-table th { font-size: 12px; color: var(--f-dim); font-weight: 600; text-transform: uppercase; }
+.arch-root .arch-ollama-table :is(th, td) { padding: 12px 10px; border-bottom: 1px solid var(--f-edge); vertical-align: middle; }
+.arch-root .arch-ollama-table td { color: var(--f-ink); font-variant-numeric: tabular-nums; }
+.arch-root .arch-ollama-table td:first-child { min-width: 160px; max-width: 300px; overflow-wrap: anywhere; }
+.arch-root .arch-ollama-table small { display: block; color: var(--f-dim); font-size: 12px; }
+.arch-root .arch-ollama-table .arch-ollama-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.arch-root .arch-ollama-actions button { padding: 6px 10px; font-size: 13px; }
+.arch-root .arch-ollama-badge { display: inline-flex; gap: 5px; align-items: center; padding: 4px 8px; border: 1px solid var(--f-edge); border-radius: 20px; font-size: 12px; white-space: nowrap; }
+.arch-root .arch-ollama-badge.is-resident { color: var(--f-green); }
+.arch-root .arch-ollama-badge.is-protected { color: var(--f-amber); }
+.arch-root .arch-ollama-details h3 { margin: 0 0 12px; color: var(--f-ink); overflow-wrap: anywhere; }
+.arch-root .arch-ollama-details dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
+.arch-root .arch-ollama-details dt { font-size: 13px; color: var(--f-dim); }
+.arch-root .arch-ollama-details dd { margin: 0; overflow-wrap: anywhere; color: var(--f-ink); }
 .arch-root .arch-ollama-details:not(:empty) { margin-top: 20px; }
-.arch-root .arch-ollama-connection { margin-bottom: 12px; overflow-wrap: anywhere; }
-.arch-root .arch-ollama-metrics strong { display: block; color: var(--f-ink); }
-.arch-root .arch-ollama-metrics progress { width: 100%; accent-color: var(--f-cyan); }
-.arch-root .arch-ollama-search:focus-visible,
-.arch-root .arch-ollama-refresh:focus-visible,
-.arch-root .arch-ollama-detail:focus-visible { outline: 2px solid var(--f-cyan); outline-offset: 3px; }
+.arch-root .arch-ollama-policy { color: var(--f-dim); font-size: 13px; }
+.arch-root .arch-ollama-policy summary { cursor: pointer; }
+.arch-root .arch-ollama-operation { margin: 8px 0; }
+.arch-root .arch-ollama-job:not(:empty) { margin-top: 16px; }
+.arch-root .arch-ollama-job progress { width: 100%; height: 10px; accent-color: var(--f-cyan); }
+.arch-root .arch-ollama-job-line { display: flex; gap: 12px; justify-content: space-between; align-items: center; flex-wrap: wrap; }
+.arch-root .arch-ollama-job-line strong { overflow-wrap: anywhere; }
+.arch-root .arch-ollama-job small { color: var(--f-dim); }
+.arch-root .arch-ollama-confirm { width: min(440px, calc(100% - 48px)); max-height: 85dvh; overflow-y: auto; background: var(--f-panel); color: var(--f-ink); border: 1px solid var(--f-edge); border-radius: 16px; padding: 24px; }
+.arch-root .arch-ollama-confirm::backdrop { background: rgb(0 0 0 / 65%); }
+.arch-root .arch-ollama-confirm h3 { margin-top: 0; color: var(--f-ink); }
+.arch-root .arch-ollama-confirm p { overflow-wrap: anywhere; color: var(--f-dim); }
+.arch-root .arch-ollama-confirm-buttons { margin-top: 20px; }
+.arch-root .arch-ollama-confirm-note { font-size: 13px; }
+.arch-root .arch-ollama-manager :is(input, button, summary, a):focus-visible { outline: 2px solid var(--f-cyan); outline-offset: 3px; }
+@media (max-width: 600px) {
+  .arch-root .arch-ollama-table,
+  .arch-root .arch-ollama-table tbody { display: block; }
+  .arch-root .arch-ollama-table thead { display: none; }
+  .arch-root .arch-ollama-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; padding: 8px 0; border-bottom: 1px solid var(--f-edge); }
+  .arch-root .arch-ollama-table td { border: 0; }
+  .arch-root .arch-ollama-table :is(th, td) { padding: 10px 5px; }
+  .arch-root .arch-ollama-table .arch-ollama-size-col,
+  .arch-root .arch-ollama-table .arch-ollama-vram-col { display: none; }
+  .arch-root .arch-ollama-catalogue { padding: 12px; }
+  .arch-root .arch-ollama-table td:first-child { min-width: 0; max-width: none; }
+  .arch-root .arch-ollama-table td:last-child { grid-column: 1 / -1; }
+  .arch-root .arch-ollama-table .arch-ollama-actions { min-width: 68px; }
+}
 
 /* ---- light theme --------------------------------------------------------
    The same palette, re-measured for a light page rather than derived from it.

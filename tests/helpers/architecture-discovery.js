@@ -539,6 +539,8 @@ module.exports = async function architectureDiscoveryContracts() {
         routes.set(method + ' ' + route, handlers)])),
       requireAuth: auth, verifyCsrf: csrf, architectureRefreshLimiter: limiter,
       createOllamaExplorer: require('../../lib/ollamaExplorer').createOllamaExplorer,
+      createOllamaModelManager: require('../../lib/ollamaModelManager').createOllamaModelManager,
+      path, DATA_DIR: '/offline-fixture',
       createInventoryAdminHandler: require('../../lib/nativeInventoryBridge').createInventoryAdminHandler,
       nativeInventory: { manage: async () => { throw new Error('Unavailable synthetic native binding'); } },
       architecture: {

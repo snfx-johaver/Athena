@@ -1824,6 +1824,7 @@ async function main() {
   });
 
   await require('./helpers/architecture-discovery')();
+  await require('./helpers/ollama-manager')();
 
   check('Ollama explorer projects native assignments without guessing or exposing credentials', () => {
     const config = { models: { providers: { ollama: {
@@ -1988,7 +1989,7 @@ async function main() {
     assert.doesNotMatch(html, /<img src=x>/);
     assert.match(html, /Unknown/);
     assert.match(html, /0\.00 GiB/);
-    assert.match(nodes.get('.arch-ollama-operations').innerHTML, /disabled[^]*No coordinated maintenance/);
+    assert.match(nodes.get('.arch-ollama-operations').innerHTML, /No coordinated maintenance/);
     assert.match(nodes.get('.arch-ollama-metrics').innerHTML, /Unmeasured/);
     state.ollama.query = 'missing-model';
     api.paintOllama({ querySelector: () => root });
@@ -1998,8 +1999,8 @@ async function main() {
     state.ollama.data.residency = { state: 'observed', models: [{ name: 'resident-only', size: 1024 ** 3 }] };
     api.paintOllama({ querySelector: () => root });
     const residentOnly = nodes.get('.arch-ollama-models').innerHTML;
-    assert.match(residentOnly, /Not observed in installed inventory/);
-    assert.match(residentOnly, /Resident memory footprint<\/dt><dd>1\.00 GiB/);
+    assert.match(residentOnly, /Resident/);
+    assert.match(residentOnly, /class="arch-ollama-size-col">—/);
     assert.doesNotMatch(residentOnly, /class="arch-ollama-detail"/);
   });
 
@@ -2007,6 +2008,8 @@ async function main() {
     const server = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
     assert.match(server, /app\.get\('\/api\/architecture\/ollama', requireAuth,/);
     assert.match(server, /app\.post\('\/api\/architecture\/ollama\/details', requireAuth, architectureRefreshLimiter, verifyCsrf,/);
+    assert.match(server, /app\.post\('\/api\/architecture\/ollama\/operation', requireAuth, architectureRefreshLimiter, verifyCsrf,/);
+    assert.match(server, /app\.post\('\/api\/architecture\/ollama\/operation\/cancel', requireAuth, architectureRefreshLimiter, verifyCsrf,/);
     const explorer = fs.readFileSync(path.join(ROOT, 'lib/ollamaExplorer.js'), 'utf8');
     assert.doesNotMatch(explorer, /\/api\/(?:generate|chat|pull|copy|delete)\b/);
     assert.match(server, /scopes: \['operator.read'\], clientDisplayName: 'SNFX Ollama explorer/);
