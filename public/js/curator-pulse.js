@@ -17,7 +17,9 @@
     'test-indexer': 'Test this one Prowlarr indexer connection? This can make diagnostic queries to the configured indexer, but does not grab or download media.',
   };
   function mediaButton(service, operation, id, label) {
-    return `<button type="button" class="si-button" data-cp-media="${escape(JSON.stringify({ service, operation, id }))}">${escape(label)}</button>`;
+    const key = escape(JSON.stringify({ service, operation, id }));
+    return `<div class="cp-action"><button type="button" class="si-button" data-cp-media="${key}">${escape(label)}</button>
+      <p class="cp-action-feedback" data-cp-media-feedback role="status" aria-live="polite" hidden></p></div>`;
   }
   function link(url, label, path = '') {
     try {
@@ -29,7 +31,8 @@
       return `<a class="si-button" href="${escape(parsed.href)}" target="_blank" rel="noopener noreferrer">${escape(label)}</a>`;
     } catch { return ''; }
   }
-  const card = (title, body, note = '') => `<article class="si-card"><h4>${escape(title)}</h4>${body}${note ? `<p class="si-footnote">${escape(note)}</p>` : ''}</article>`;
+  const card = (title, body, note = '', service = '') => `<article class="si-card"><h4>${escape(title)}</h4>${service
+    ? `<p class="cp-action-feedback" data-cp-provider-feedback="${escape(service)}" role="status" aria-live="polite" hidden></p>` : ''}${body}${note ? `<p class="si-footnote">${escape(note)}</p>` : ''}</article>`;
   const empty = detail => `<p class="si-empty">${escape(detail)}</p>`;
   function metric(label, value, detail) {
     return `<article class="si-card"><span class="si-kpi-label">${escape(label)}</span><strong class="si-kpi-value">${number(value)}</strong><span class="si-delta">${escape(detail)}</span></article>`;
@@ -96,23 +99,23 @@
         : empty('Download history unavailable.'))
       : empty('SABnzbd queue unavailable; speed, progress and remaining work are unknown.')
         + (history ? `<p>${history.failedSample} failures observed in ${history.sampled} history records. Queue is unread.</p>` : empty('Download history unavailable.')),
-    `${observation(sab)} Independent executor queue; do not add this to Radarr/Sonarr totals. Latest ${queue?.sampled ?? '\u2014'} queue items and ${history?.sampled ?? '\u2014'} history records, not lifetime failure totals. No retry or deletion actions.`)
+    `${observation(sab)} Independent executor queue; do not add this to Radarr/Sonarr totals. Latest ${queue?.sampled ?? '\u2014'} queue items and ${history?.sampled ?? '\u2014'} history records, not lifetime failure totals. No retry or deletion actions.`, 'sabnzbd')
     + card('Bazarr \u00b7 subtitle backlog', `<div class="cp-backlog"><div><span>Movies missing subtitles</span><strong>${number(bazarr.movies?.total)}</strong></div>
       <div><span>Episodes missing subtitles</span><strong>${number(bazarr.episodes?.total)}</strong></div></div>
       ${wantedRows ? `<ul class="cp-list">${wantedRows}</ul>` : empty(bazarr.movies?.total === 0 && bazarr.episodes?.total === 0 ? 'Both subtitle backlogs are measured empty.' : 'Subtitle backlog items unavailable.')}`,
-    `${observation(bazarr)} Up to 8 per kind; required languages depend on Bazarr profiles. Movie search is bounded to one movie. Episode subtitle actions remain in Bazarr; no bulk search is performed.`)
+    `${observation(bazarr)} Up to 8 per kind; required languages depend on Bazarr profiles. Movie search is bounded to one movie. Episode subtitle actions remain in Bazarr; no bulk search is performed.`, 'bazarr')
     + card('Profilarr \u00b7 profile definitions', `<div class="cp-backlog"><div><span>Linked applications</span><strong>${number(apps?.total)}</strong></div>
       <div><span>Profile databases</span><strong>${number(profilarr.databases?.total)}</strong></div></div>
       ${apps ? `<ul class="cp-list">${apps.items.map(row => `<li><strong>${escape(row.name)}</strong><span>${escape(row.type)} \u00b7 ${row.enabled ? 'enabled' : 'disabled'} \u00b7 ${escape(row.version || 'version unknown')} \u00b7 detected ${escape(date(row.detectedAt))}</span></li>`).join('')}</ul>` : empty('Linked application evidence unavailable.')}
       ${databaseRows ? `<ul class="cp-list">${databaseRows}</ul>` : empty(profilarr.databases?.total === 0 ? 'Measured no linked profile databases.' : 'Profile database evidence unavailable.')}`,
-    `${observation(profilarr)} Up to 8 databases/applications shown. Last sync is provider evidence, not proof that Radarr/Sonarr profiles match. Sync queues a database job; no invented global profile-compliance score.`)
+    `${observation(profilarr)} Up to 8 databases/applications shown. Last sync is provider evidence, not proof that Radarr/Sonarr profiles match. Sync queues a database job; no invented global profile-compliance score.`, 'profilarr')
     + card('Prowlarr \u00b7 indexer readiness', prowlarr.indexers
       ? ring('Configured indexer enablement (not health)', [
         { label: 'Enabled', value: prowlarr.indexers.enabled },
         { label: 'Disabled', value: prowlarr.indexers.total - prowlarr.indexers.enabled },
       ]) + (indexerRows ? `<ul class="cp-list">${indexerRows}</ul>` : empty('Measured no indexers configured.'))
       : empty('Indexer configuration unavailable. No readiness inferred.'),
-    `${observation(prowlarr)} Enablement is not reachability. Up to 8 indexers shown; connection tests are explicit and one indexer at a time. No search, sync-all or grab runs during refresh.`);
+    `${observation(prowlarr)} Enablement is not reachability. Up to 8 indexers shown; connection tests are explicit and one indexer at a time. No search, sync-all or grab runs during refresh.`, 'prowlarr');
   }
   function buildView(data, board = {}) {
     const pulse = data.pulse;
@@ -219,6 +222,30 @@
     confirmImpl = message => root.confirm(message) }) {
     let entry = cache.get(scope);
     if (!entry) { entry = {}; cache.set(scope, entry); }
+    function paintMediaFeedback() {
+      const visible = new Set();
+      const paint = (node, state) => {
+        node.hidden = !state;
+        if (state) {
+          node.dataset.state = state.state;
+          node.textContent = state.message;
+        }
+      };
+      element.querySelectorAll('[data-cp-media]').forEach(control => {
+        const key = control.dataset.cpMedia;
+        visible.add(key);
+        const state = entry.mediaResults?.get(key);
+        control.disabled = Boolean(entry.mediaPending || state);
+        control.setAttribute('aria-busy', String(state?.state === 'pending'));
+        if (state) control.textContent = state.label;
+        paint(control.closest('.cp-action').querySelector('[data-cp-media-feedback]'), state);
+      });
+      element.querySelectorAll('[data-cp-provider-feedback]').forEach(node => {
+        const latest = [...(entry.mediaResults || [])].reverse()
+          .find(([, state]) => state.service === node.dataset.cpProviderFeedback);
+        paint(node, latest && !visible.has(latest[0]) ? latest[1] : null);
+      });
+    }
     async function refresh(force) {
       if (!entry.pending && (force || !entry.data || Date.now() - entry.savedAt > 60000)) {
         entry.pending = (async () => {
@@ -237,10 +264,7 @@
         if (entry.pending) await entry.pending;
         if (!element.isConnected) return;
         element.innerHTML = buildView(entry.data, board);
-        element.querySelectorAll('[data-cp-media]').forEach(button => {
-          if (entry.mediaAttempted?.has(button.dataset.cpMedia)) button.disabled = true;
-        });
-        if (entry.mediaMessage) element.querySelector('[data-cp-message]').textContent = entry.mediaMessage;
+        paintMediaFeedback();
         if (entry.jobAttempted) {
           element.querySelectorAll('[data-cp-job]').forEach(button => { button.disabled = true; });
           element.querySelector('[data-cp-message]').textContent = entry.jobMessage;
@@ -253,21 +277,22 @@
     element.addEventListener('click', async event => {
       const button = event.target.closest('[data-cp-refresh]');
       if (button) {
-        if (element.getAttribute('aria-busy') !== 'true') refresh(true);
+        if (element.getAttribute('aria-busy') !== 'true') await refresh(true);
         return;
       }
       const media = event.target.closest('[data-cp-media]');
       if (media) {
         const key = media.dataset.cpMedia;
-        if (entry.mediaPending || entry.mediaAttempted?.has(key)) return;
+        if (entry.mediaPending || entry.mediaResults?.has(key)) return;
         let input;
         try { input = JSON.parse(key); } catch { return; }
         if (!providerIds.includes(input.service) || !mediaOperations[input.operation]) return;
         if (!confirmImpl(mediaOperations[input.operation])) return;
         entry.mediaPending = true;
-        entry.mediaAttempted ||= new Set();
-        entry.mediaAttempted.add(key);
-        media.disabled = true;
+        entry.mediaResults ||= new Map();
+        entry.mediaResults.set(key, { service: input.service, state: 'pending', label: 'Submitting...',
+          message: `Submitting ${input.service} request. Waiting for the provider; do not press again.` });
+        paintMediaFeedback();
         try {
           const token = await csrfToken?.();
           if (!token) throw new Error('CSRF authorization unavailable; no action was submitted.');
@@ -281,11 +306,15 @@
           if (receipt.service !== input.service || receipt.operation !== input.operation || receipt.id !== input.id
               || !['observed', 'acknowledged', 'queued', 'tested'].includes(receipt.result)
               || typeof receipt.message !== 'string') throw new Error('Unexpected provider receipt; check its current state.');
-          entry.mediaMessage = receipt.message;
+          entry.mediaResults.set(key, { service: input.service, state: 'accepted', label: {
+            observed: input.operation === 'pause-download' ? 'Pause confirmed' : 'Resume confirmed',
+            acknowledged: 'Search acknowledged', queued: 'Sync queued', tested: 'Test passed',
+          }[receipt.result], message: `${receipt.message} Response received ${date(new Date().toISOString())}.` });
         } catch (error) {
-          entry.mediaMessage = `${error.message} No automatic retry was made. Refresh evidence and inspect the provider before another attempt.`;
+          entry.mediaResults.set(key, { service: input.service, state: 'error', label: 'Not confirmed',
+            message: `${error.message} No automatic retry was made. Inspect the provider before reloading this page to make another attempt.` });
         } finally { entry.mediaPending = false; }
-        if (element.isConnected) element.querySelector('[data-cp-message]').textContent = entry.mediaMessage;
+        if (element.isConnected) paintMediaFeedback();
         return;
       }
       const job = event.target.closest('[data-cp-job]');

@@ -34,6 +34,30 @@ async function check(name, run) {
   checks++;
   console.log('  ok ' + name);
 }
+function mediaElement(input) {
+  const feedback = { hidden: true, dataset: {}, textContent: '' };
+  const fallback = { hidden: true, dataset: { cpProviderFeedback: input.service }, textContent: '' };
+  const control = { dataset: { cpMedia: JSON.stringify(input) }, attributes: {},
+    setAttribute(key, value) { this.attributes[key] = value; },
+    closest() { return { querySelector: () => feedback }; } };
+  const node = { isConnected: true, attributes: {}, nodes: { textContent: '' }, innerHTML: '',
+    setAttribute(k, v) { this.attributes[k] = v; }, removeAttribute(k) { delete this.attributes[k]; },
+    getAttribute(k) { return this.attributes[k]; },
+    querySelectorAll(selector) {
+      if (selector === '[data-cp-provider-feedback]') return [fallback];
+      return selector === '[data-cp-media]'
+        && this.innerHTML.includes(`data-cp-media="${control.dataset.cpMedia.replace(/"/g, '&quot;')}"`) ? [control] : [];
+    },
+    querySelector() { return this.nodes; },
+    addEventListener(_name, listener) { this.listener = listener; } };
+  return { node, control, feedback, fallback,
+    event: { target: { closest: selector => selector === '[data-cp-media]' ? control : null } } };
+}
+function providerFixture() {
+  return { ...fixture(), profilarr: { state: 'available', databases: { total: 1,
+    items: [{ id: 7, name: 'DB', enabled: true }] } },
+  bazarr: { state: 'available', movies: { total: 1, items: [{ id: 7, title: 'Movie' }] } } };
+}
 async function main() {
   await check('only known obsolete Curator boards consolidate; originals and other roles remain intact', () => {
     const rows = [...pulse.RETIRED.map(slug => ({ slug, agent_key: 'curator' })),
@@ -202,16 +226,13 @@ async function main() {
   });
   await check('media provider controls confirm, require CSRF and never retry an uncertain POST', async () => {
     for (const mode of ['cancel', 'no-csrf', 'uncertain', 'queued']) {
-      const node = { isConnected: true, attributes: {}, nodes: { textContent: '' },
-        setAttribute(k, v) { this.attributes[k] = v; }, removeAttribute(k) { delete this.attributes[k]; },
-        querySelectorAll() { return []; }, querySelector() { return this.nodes; },
-        addEventListener(_name, listener) { this.listener = listener; } };
-      let writes = 0;
       const input = { service: 'profilarr', operation: 'sync-database', id: 7 };
+      const { node, event, feedback, control } = mediaElement(input);
+      let writes = 0;
       await view.mount(node, { board: {}, scope: {}, confirmImpl: () => mode !== 'cancel',
         csrfToken: async () => mode === 'no-csrf' ? '' : 'fixture',
         fetchImpl: async (url, options) => {
-          if (options.method !== 'POST') return { ok: true, json: async () => fixture() };
+          if (options.method !== 'POST') return { ok: true, json: async () => providerFixture() };
           writes++;
           assert.equal(url, '/api/curator/media/action');
           assert.equal(options.headers['X-CSRF-Token'], 'fixture');
@@ -219,13 +240,71 @@ async function main() {
           if (mode === 'uncertain') throw Error('Connection lost');
           return { ok: true, json: async () => ({ ...input, result: 'queued', message: 'Queued, not completed.' }) };
         } });
-      const control = { dataset: { cpMedia: JSON.stringify(input) } };
-      const event = { target: { closest: selector => selector === '[data-cp-media]' ? control : null } };
       await node.listener(event); await node.listener(event);
       assert.equal(writes, ['cancel', 'no-csrf'].includes(mode) ? 0 : 1);
-      if (mode === 'uncertain') assert.match(node.nodes.textContent, /No automatic retry/);
-      if (mode === 'queued') assert.match(node.nodes.textContent, /not completed/);
+      if (mode === 'uncertain') {
+        assert.match(feedback.textContent, /No automatic retry/);
+        assert.equal(feedback.dataset.state, 'error');
+        assert.equal(control.textContent, 'Not confirmed');
+      }
+      if (mode === 'queued') {
+        assert.match(feedback.textContent, /not completed/);
+        assert.equal(feedback.hidden, false);
+        assert.equal(control.textContent, 'Sync queued');
+      }
+      assert.equal(node.nodes.textContent, '');
     }
+  });
+  await check('subtitle submission shows immediate local progress and acknowledgement, never a false completed download', async () => {
+    const input = { service: 'bazarr', operation: 'search-movie-subtitles', id: 7 };
+    const { node, event, feedback, control } = mediaElement(input);
+    let finish;
+    const response = new Promise(resolve => { finish = resolve; });
+    let writes = 0;
+    await view.mount(node, { board: {}, scope: {}, csrfToken: async () => 'fixture', confirmImpl: () => true,
+      fetchImpl: async (_url, options) => {
+        if (options.method !== 'POST') return { ok: true, json: async () => providerFixture() };
+        writes++; return response;
+      } });
+    const pending = node.listener(event);
+    assert.equal(feedback.hidden, false);
+    assert.equal(feedback.dataset.state, 'pending');
+    assert.match(feedback.textContent, /Waiting for the provider/);
+    assert.equal(control.textContent, 'Submitting...');
+    assert.equal(control.attributes['aria-busy'], 'true');
+    assert.equal(control.disabled, true);
+    await node.listener(event);
+    finish({ ok: true, json: async () => ({ ...input, result: 'acknowledged',
+      message: 'Bazarr acknowledged the search. This does not confirm subtitle coverage.' }) });
+    await pending;
+    assert.equal(writes, 1);
+    assert.equal(feedback.dataset.state, 'accepted');
+    assert.match(feedback.textContent, /does not confirm subtitle coverage/);
+    assert.equal(control.textContent, 'Search acknowledged');
+    assert.equal(control.attributes['aria-busy'], 'false');
+    assert.doesNotMatch(feedback.textContent, /downloaded|completed/);
+  });
+  await check('local failure feedback survives refresh and moves to its provider when the selected item leaves the sample', async () => {
+    const input = { service: 'profilarr', operation: 'sync-database', id: 7 };
+    const { node, event, feedback, fallback, control } = mediaElement(input);
+    let data = providerFixture(); let writes = 0;
+    await view.mount(node, { board: {}, scope: {}, csrfToken: async () => 'fixture', confirmImpl: () => true,
+      fetchImpl: async (_url, options) => {
+        if (options.method !== 'POST') return { ok: true, json: async () => data };
+        writes++; return { ok: false, json: async () => ({ error: 'Provider unavailable' }) };
+      } });
+    await node.listener(event);
+    assert.match(feedback.textContent, /Provider unavailable/);
+    const refresh = { target: { closest: selector => selector === '[data-cp-refresh]' ? {} : null } };
+    await node.listener(refresh);
+    assert.equal(control.disabled, true);
+    assert.equal(feedback.dataset.state, 'error');
+    data = fixture();
+    await node.listener(refresh);
+    assert.equal(fallback.hidden, false);
+    assert.equal(fallback.dataset.state, 'error');
+    assert.match(fallback.textContent, /Provider unavailable.*No automatic retry/);
+    assert.equal(writes, 1);
   });
   await check('canonical history includes retained reports without deleting or rewriting any source row', async () => {
     const app = express();

@@ -761,6 +761,10 @@ Profilarr database sync, or test one Prowlarr indexer connection. No bulk grabs,
 deletions, automatic retries or new native execution grants are introduced.
 Queued/acknowledged actions are not completion claims. Unsupported responses
 remain unknown/degraded; configured does not mean healthy.
+Each provider control shows submission progress and its exact response/error
+beside that button, not only below the dashboard. Feedback survives evidence
+refresh; if the selected item leaves the sample, its provider card retains the
+latest receipt. Unconfirmed writes are never automatically retried.
 Its executive view reads live provider totals, request states, bounded download
 and import samples, file quality and read-only subtitle/playback signals. It uses
 the site's existing ring/bar chart styles. Missing/partial sources remain
@@ -774,6 +778,9 @@ Board-action approval is an operation-specific minimum, shared by the website
 and native consumer: observe < prepare < execute. Immediate read-only actions
 are queued as observe; prepared read requests and older stronger requests run
 at the operation's lower authority, never with extra mutation permission.
+The repeatable startup schema accepts observe authorization on both new and
+existing databases; disposable PostgreSQL validates the real producer/store
+boundary, rejecting controls and retention of historical blocked receipts.
 Insufficient approval, wrong owners/runtimes, unbounded payloads and mismatched
 message targets/content remain blocked. A blocked historical request is not
 replayed automatically; the owner can submit a fresh request after the fix.
