@@ -258,7 +258,9 @@
     if (!snapshot) { sources.textContent = 'Source inventory not measured.'; return; }
     const labels = { 'configured-endpoints': 'HTTP endpoints', 'mcp-registry': 'MCP registry',
       'loki-window': 'Container logs', 'nas-metrics': 'NAS inventory',
-      'unifi-network': 'UniFi devices', portainer: 'Portainer containers' };
+      'unifi-network': 'UniFi devices', portainer: 'Portainer containers',
+      'network-health': 'Network health', 'protect-health': 'Protect health',
+      'home-assistant-health': 'Home Assistant API', 'unraid-metrics-health': 'Unraid metrics' };
     sources.innerHTML = '<div class="arch-summary-grid">' + snapshot.sources.map(source => {
       const status = source.stale ? 'stale' : source.state === 'error' ? 'degraded'
         : source.state === 'complete' || source.state === 'partial' ? 'configured'
@@ -474,7 +476,8 @@
     const provider = config?.providers?.[({ 'openai-api': 'openai', 'anthropic-api': 'anthropic' })[node.id] || node.id];
     let evidence = snapshot?.nodes?.[node.binding]
       || { state: 'unknown', source: 'none', reason: 'not measured' };
-    let checkedAt = snapshot?.checkedAt;
+    let checkedAt = Object.hasOwn(evidence, 'observedAt') ? evidence.observedAt
+      : ['none', 'static', 'instance-overlay'].includes(evidence.source) ? null : snapshot?.checkedAt;
     if (node.inventoryDiscovered) checkedAt = Date.parse(node.observedAt);
     let ttl = snapshot?.ttlMs || SNAPSHOT_TTL_MS;
     const rows = [];
@@ -484,6 +487,14 @@
       }
     };
     add('Purpose', node.detail);
+    add('Container state', evidence.containerState);
+    add('Inventory endpoint', evidence.endpoint);
+    add('Application health', evidence.applicationHealth);
+    if (evidence.subsystems) {
+      for (const subsystem of evidence.subsystems) add('Subsystem / ' + subsystem.subsystem, subsystem.status);
+    }
+    if (Number.isInteger(evidence.total)) add('Connected cameras', evidence.connected + ' / ' + evidence.total);
+    for (const [key, value] of Object.entries(evidence.metrics || {})) add(key, value);
     add('Layer', currentGraph(model)?.layers?.find(layer => layer.id === node.layer)?.label);
     add('Container', node.container);
     if (node.container) add('Runtime (catalogue)', 'Docker; current state requires a matching inventory receipt');
@@ -586,6 +597,27 @@
     }
     if (node.id === 'xtts') add('Speakers', snapshot?.live?.speakers?.join(', '));
     const gateway = model.readings.gateway;
+    if (['native-main', 'native-forge', 'native-state'].includes(node.id)) {
+      const reading = gateway?.data?.openclaw;
+      const agentId = node.id === 'native-forge' ? 'forge' : 'main';
+      const agent = reading?.agents?.find(item => item.id === agentId);
+      const observed = reading?.reachable === true && agent
+        && (node.id !== 'native-state' || Number.isFinite(agent.sessionCount));
+      checkedAt = gateway?.checkedAt;
+      ttl = 90000;
+      evidence = { state: observed ? 'implemented' : 'unknown',
+        badge: observed ? node.id === 'native-state' ? 'metadata' : 'registered' : 'unmeasured',
+        source: 'Gateway protocol', reason: gateway?.error || (agent
+          ? 'native-registration-not-task-acceptance-or-memory-integrity' : 'native-agent-not-observed') };
+      add('Native agent', agent?.id);
+      add('Reported sessions', agent?.sessionCount);
+      add('Health scope', 'Registration and session metadata, not execution acceptance or memory integrity');
+    }
+    if (node.id === 'native-browser' && config?.providers?.openclaw?.configured === true) {
+      evidence = { state: 'implemented', badge: 'configured', source: 'configuration',
+        reason: 'native-browser-path-configured-not-an-active-browser-session' };
+      checkedAt = config.checkedAt;
+    }
     if (['gateway', 'hermes-api'].includes(node.id)) {
       const reading = gateway?.data?.[node.id === 'gateway' ? 'openclaw' : 'hermes'];
       checkedAt = gateway?.checkedAt;
@@ -662,15 +694,22 @@
       add('Peak queue since process start', pulse?.data?.queue?.xtts?.maxDepth);
       add('Queue received', pulse?.checkedAt && new Date(pulse.checkedAt).toISOString());
     }
-    if (['unraid', 'synology'].includes(node.id)) {
+    if (['unraid', 'synology', 'unraid-storage', 'synology-storage'].includes(node.id)) {
       const widgets = model.readings.widgets;
-      const metrics = widgets?.data?.infrastructure?.[node.id];
+      const hostId = node.id.replace(/-storage$/, '');
+      const metrics = widgets?.data?.infrastructure?.[hostId];
+      const storage = node.id.endsWith('-storage');
+      const measured = Object.entries(metrics || {}).some(([key, value]) =>
+        (!storage || key === 'diskPercent') && typeof value === 'number' && Number.isFinite(value));
       checkedAt = widgets?.checkedAt;
       ttl = 90000;
-      evidence = { state: 'unknown', source: 'infrastructure widget providers',
-        reason: widgets?.error || 'Resource measurements are not an overall host health probe' };
-      for (const [key, value] of Object.entries(metrics || {})) add(key, value);
-      add('Metric source', node.id === 'unraid'
+      evidence = { state: measured ? 'implemented' : 'unknown', badge: measured ? storage ? 'capacity' : 'metrics' : 'unmeasured',
+        source: 'infrastructure widget providers',
+        reason: widgets?.error || (storage ? 'Capacity is not disk, redundancy or backup health'
+          : 'Resource measurements are not an overall host health probe') };
+      for (const [key, value] of Object.entries(metrics || {})) if (!storage || key === 'diskPercent') add(key, value);
+      if (hostId === 'synology') add('Sensor freshness', 'Response receipt time; underlying sensor update time is not exposed here');
+      add('Metric source', hostId === 'unraid'
         ? 'CPU / uptime: Linux host; GPU / disk: configured external metrics endpoint'
         : 'Configured external metrics endpoint; Home Assistant sensor values take precedence');
       if (node.id === 'unraid') add('Host load (1 / 5 / 15m)',
@@ -716,14 +755,16 @@
     }
     add('Route state', node.routeState);
     add('Route boundary', node.routeReason);
-    const expired = checkedAt && Date.now() - new Date(checkedAt).getTime() >= ttl;
-    if (expired && !['static', 'self'].includes(evidence.source)) evidence = { ...evidence, state: 'stale' };
+    const measured = !['static', 'self', 'configuration', 'none', 'instance-overlay'].includes(evidence.source);
+    const expired = measured && checkedAt && Date.now() - new Date(checkedAt).getTime() >= ttl;
+    if (expired) evidence = { ...evidence, state: 'stale', badge: 'stale' };
     add('Evidence', evidence.source + ' / ' + evidence.reason);
     add('Received / checked', checkedAt ? new Date(checkedAt).toISOString() : 'not measured');
     add('Freshness', expired ? 'stale; refresh required' : checkedAt ? ago(Date.now() - new Date(checkedAt).getTime()) : 'unknown');
-    const badge = evidence.source === 'loki' && evidence.state === 'live' ? 'logging'
+    const badge = evidence.badge || (evidence.source === 'loki' && evidence.state === 'live' ? 'logging'
+      : evidence.source === 'loki' && evidence.reason === 'quiet-in-window' ? 'quiet'
       : evidence.source === 'configuration' && evidence.state === 'implemented' ? 'configured'
-        : evidence.state;
+        : evidence.state === 'unknown' && evidence.source === 'none' ? 'unmeasured' : evidence.state);
     return { ...evidence, badge, rows };
   }
 

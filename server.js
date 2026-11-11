@@ -3017,6 +3017,12 @@ const architecture = architectureService.createArchitectureService({
   readArchitectureState: () => architectureConfig.read(),
   readUnifiInventory: nativeInventory.readUnifiInventory,
   readPortainerInventory: nativeInventory.readPortainerInventory,
+  readUnifiHealth: nativeInventory.readUnifiHealth,
+  readProtectHealth: nativeInventory.readProtectHealth,
+  readHomeAssistantHealth: ({ signal }) => require('./lib/architecture/health').homeAssistantHealth({
+    settings: readJSON('settings.json'), env: process.env, decrypt, resolveMcpServers,
+    listTools: listMcpToolsCached, callTool: callMcpTool, signal,
+  }),
   configuration: architectureConfiguration,
   runtime: { appVersion: pkg.version, nodeVersion: process.version },
   resolveMcpServers,

@@ -193,6 +193,23 @@ async function main() {
     await assert.rejects(bridge.manage('other', 'get'));
     assert.equal(calls.length, 1);
   });
+  await test('health reads use only fixed native read operations with cancellation and existing admission', async () => {
+    const calls = [];
+    const bridge = createNativeInventoryBridge({ call: async (...args) => {
+      calls.push(args);
+      return { ok: true, source: 'plugin', toolName: args[1].name, output: {} };
+    } });
+    const signal = new AbortController().signal;
+    await bridge.readUnifiHealth({ signal });
+    await bridge.readProtectHealth({ signal });
+    assert.deepEqual(calls.map(call => call.slice(0, 2)), ['network', 'protect'].map(domain => [
+      'tools.invoke', { name: `unifi_${domain}__read`, args: { operation: 'health' }, conversationReadOrigin: 'direct-operator' },
+    ]));
+    assert.ok(calls.every(call => call[2].signal === signal));
+    assert.doesNotMatch(JSON.stringify(calls), /agentId|sessionKey|password|manage|configure/);
+    const rejected = createNativeInventoryBridge({ call: async () => ({ ok: false, error: 'SECRET_SENTINEL' }) });
+    await assert.rejects(rejected.readUnifiHealth({ signal }), /native-health-read-rejected/);
+  });
   await test('paired native client never creates a new device and stops on completion and caller cancellation', async () => {
     const clientOptions = [], calls = [];
     let stops = 0;
