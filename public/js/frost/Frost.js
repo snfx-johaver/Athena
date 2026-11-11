@@ -1,6 +1,6 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
-import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=7';
+import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=8';
 import { createMediaWidget } from './mediaWidgets.js?v=3';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=1';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=2';
