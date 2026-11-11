@@ -3,6 +3,25 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.15](https://github.com/snfx-johaver/Athena/compare/v5.52.14...v5.52.15) (2026-11-11)
+
+
+### Added
+
+* **curator:** consolidate live executive Media Pulse 6f114aa
+
+
+### Fixed
+
+* **widgets:** advance shared floating asset cache references f800e02
+* **widgets:** stream cameras and resize detached markdown 8734cfb
+
+
+### Maintenance
+
+* integrate immutable v5.52.14 baseline 1f187fc
+* reconcile previously merged widget branch 5f0a913
+
 ## [5.52.14](https://github.com/snfx-johaver/Athena/compare/v5.52.13...v5.52.14) (2026-11-11)
 
 
