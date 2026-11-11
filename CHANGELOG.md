@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.23](https://github.com/snfx-johaver/Athena/compare/v5.52.22...v5.52.23) (2026-11-11)
+
+
+### Fixed
+
+* **curator:** persist observe actions and surface inline feedback 1a002b5
+
 ## [5.52.22](https://github.com/snfx-johaver/Athena/compare/v5.52.21...v5.52.22) (2026-11-11)
 
 ## [5.52.21](https://github.com/snfx-johaver/Athena/compare/v5.52.20...v5.52.21) (2026-11-11)
