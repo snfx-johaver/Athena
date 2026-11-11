@@ -230,6 +230,9 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         const body = requiredText(params.body_md, 20000, "body_md");
         const data = await catalog();
         if (!data.boards.personas.includes(params.persona)) throw new Error("Unknown Council persona");
+        if (params.persona === "curator" && params.boardId !== "media-pulse") {
+          throw new Error("Curator has one durable board: persona=curator; boardId=media-pulse. Do not create a separate Plex or library board.");
+        }
         const slug = `openclaw-${params.persona}-presentation-${params.boardId}`;
         const receipt = await request("/boards", { boards: [{
           slug, agent_key: params.persona, title, summary, body_md: body,

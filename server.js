@@ -1700,6 +1700,13 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     'keeper-life': 'keeper',
   };
   const agentKeyRaw = agentAliases[legacyAgentKey] || legacyAgentKey;
+  if (agentKeyRaw === 'curator' && [
+    'openclaw-curator-presentation-curator-media-pulse',
+    'openclaw-curator-presentation-curator-plex',
+    'openclaw-curator-library',
+  ].includes(slug)) {
+    return { error: 'Curator publishes one board: use openclaw-curator-presentation-media-pulse (persona=curator; boardId=media-pulse). Older boards are retained as history.' };
+  }
   if (agentAliases[legacyAgentKey] && slug === `openclaw-${legacyAgentKey}-activity`) {
     slug = `openclaw-${agentKeyRaw}-activity`;
   }
@@ -2148,7 +2155,7 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
         ...personaTabs,
         ...staticTabs,
       ],
-      boards: cataloguedBoards,
+      boards: require('./lib/curatorPulse').visibleBoards(cataloguedBoards),
       boardSettings,
       ingestConfigured: !!frostIngestToken(),
       hubActionsConfigured: process.env.FROST_SCOUT_HUB_ACTIONS_ENABLED === 'true',
@@ -4338,9 +4345,9 @@ app.get('/api/curator/overview', requireAuth, async (req, res) => {
           unreadableSections: [],
         });
 
-    const [plexResult, media, kometa] = await Promise.all([
+    const [plexResult, media, kometa, pulse] = await Promise.all([
       plexPromise,
-      curatorServices.inspectMediaServices(integrations, process.env),
+      curatorServices.inspectMediaServices(integrations, process.env, { pulse: req.query.pulse === '1' }),
       curatorKometaStatus().catch((err) => ({
         configured: true,
         state: 'unavailable',
@@ -4348,6 +4355,7 @@ app.get('/api/curator/overview', requireAuth, async (req, res) => {
         definitions: null,
         detail: err.message || 'Kometa status failed',
       })),
+      req.query.pulse === '1' ? require('./lib/curatorPulse').inspectPulse(integrations, process.env) : null,
     ]);
 
     res.json({
@@ -4357,6 +4365,7 @@ app.get('/api/curator/overview', requireAuth, async (req, res) => {
       radarr: media.radarr,
       sonarr: media.sonarr,
       kometa,
+      ...(pulse ? { pulse } : {}),
       boundaries: {
         requestFrontDoor: 'seerr',
         radarrMode: 'tmdb-person-import-lists',

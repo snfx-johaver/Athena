@@ -65,8 +65,12 @@ function mountActualRoutes(app, store, keys, token, requireAuth) {
   const getEnd = serverSource.indexOf('\nfunction frostActionOwner', getBegin);
   assert(getBegin > 0 && getEnd > getBegin);
   new Function('app', 'requireAuth', 'dal', 'withCatalogActionItems', 'FROST_STATIC_TABS',
-    'presentationBoardTabs', 'frostIngestToken', 'logger', serverSource.slice(getBegin, getEnd))(
-    app, requireAuth, dal, board => board, staticTabs, presentationBoardTabs, () => token, logger);
+    'presentationBoardTabs', 'frostIngestToken', 'logger', 'require', serverSource.slice(getBegin, getEnd))(
+    app, requireAuth, dal, board => board, staticTabs, presentationBoardTabs, () => token, logger,
+    name => {
+      assert.equal(name, './lib/curatorPulse');
+      return require('../lib/curatorPulse');
+    });
   app.use('/api/boards', createBoardFrameworkRouter({ store, requirePublisher, requireAuth,
     verifyCsrf: writeLimiter, writeLimiter, normaliseBoard: normaliseFrostBoard,
     indexBoard: async () => {}, audit() {}, logger }));

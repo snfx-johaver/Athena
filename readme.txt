@@ -740,6 +740,7 @@ Endpoints:
   GET /api/kometa/config-summary Sanitized live config.yml/library summary
   GET /api/kometa/plex/collection-index Plex collection names, counts and sort titles
   GET /api/curator/overview     Aggregated Plex/Seerr/Kometa/Radarr/Sonarr state
+  GET /api/curator/overview?pulse=1 Live executive Media Pulse evidence
   GET/PUT /api/kometa/separators[...] Existing PNG inventory/preview/replacement
   GET/POST/PUT /api/kometa/definitions/editor[...] Manifest-gated YAML workflow
   GET/POST /api/kometa/jobs[...] Fixed runner jobs, logs and cancellation
@@ -747,7 +748,21 @@ Endpoints:
   GET /api/curator/tmdb/person/:id/filmography Plex/Radarr/Seerr comparison
   GET/POST/PUT/DELETE /api/curator/radarr/import-lists[...] Validated list management
 
-Plex collection writes remain deliberately unavailable: inventory includes both
+Curator has one Media Pulse board (persona=curator, boardId=media-pulse).
+Its executive view reads live provider totals, request states, bounded download
+and import samples, file quality and read-only subtitle/playback signals. It uses
+the site's existing ring/bar chart styles. Missing/partial sources remain
+explicitly unknown; files and completed requests are not playback guarantees.
+The daily assessment remains separate, with its own observation/freshness dates.
+The two older presentation identities and legacy runtime-library board remain
+accessible through History but no longer appear as additional active boards
+when the canonical board exists; publishers cannot revive those retired IDs.
+Existing Curator inspection uses the normal frozen-action authorization flow.
+Library maintenance buttons require confirmation and CSRF, queue fixed Kometa
+jobs, and distinguish queued receipts from completion. No media mutations run
+automatically while loading or refreshing the dashboard.
+
+Direct Plex collection writes remain deliberately unavailable: inventory includes both
 movie and TV collections and their actual sort titles, but this deployment has
 not established a conflict-safe live mutation target in either Plex or one
 specific Kometa source. Curator reports that boundary instead of inventing one.
@@ -1431,6 +1446,7 @@ snfx-online/
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
     frostCutoverFlags.js      Default-off Home Assistant and browser-worker strangler flags
     curatorManager.js         TMDb search/filmography and validated Radarr mutations
+    curatorPulse.js           Live bounded media evidence and retained Curator board identities
     curatorServices.js        Server-only Seerr/Radarr/Sonarr status and inventory clients
     kometaConfig.js           Sanitized read-only Kometa config and library summary
     kometaDefinitions.js      Read-only bounded YAML inventory and syntax validation
@@ -1574,6 +1590,7 @@ snfx-online/
     images/                   Static images
     js/
       app.js                  Public site logic
+      curator-pulse.js        Executive Media Pulse charts, source coverage and confirmed job controls
       social-insights.js      Social page navigation, reporting dashboard and Admin setup links
       site-analytics.js       Existing GA4 reader views and qualified engagement events
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
@@ -1841,6 +1858,7 @@ snfx-online/
     kometa-log.js             Kometa log stats, against real NAS log excerpts
     platform-updates.js       Release trust, role/CSRF/UI, durable updates, failures and clean schema
     curator-services.js       Curator truth states, credentials, read-only boundaries & mobile UI
+    curator-pulse.js          Media Pulse evidence, consolidation, history and action confirmation
     kometa-manager.js         TMDb/Radarr, manifest YAML and isolated runner contracts
     kometa-runner.js           Runner status against real log errors, exit codes and image wiring
     kometa-separators.js      PNG decode/hash/path/backup and mount boundaries

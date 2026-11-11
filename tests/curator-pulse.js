@@ -1,0 +1,203 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const express = require('express');
+const pulse = require('../lib/curatorPulse');
+const services = require('../lib/curatorServices');
+const view = require('../public/js/curator-pulse');
+const { catalogActionItems } = require('../lib/frostBoardActionCatalog');
+const { createBoardFrameworkRouter } = require('../lib/boardFrameworkRouter');
+const at = '2026-11-11T12:00:00Z';
+const fixture = () => ({
+  plex: { state: 'available', movies: 100, series: 20, url: 'https://plex.test' },
+  seerr: { state: 'available', url: 'https://seerr.test', requests: [
+    { title: '<script>request</script>', mediaType: 'movie', status: 5, updatedAt: at },
+  ] },
+  radarr: { state: 'available', url: 'https://radarr.test', inventory: { missing: 4 },
+    health: ['Indexer failed'], fileCoverage: { quality: [{ label: 'Bluray-1080p', total: 70 }] } },
+  sonarr: { state: 'available', url: 'https://sonarr.test', inventory: { missingEpisodes: 8 }, health: [] },
+  kometa: { configured: true },
+  pulse: { checkedAt: at,
+    requests: { total: 52, pending: 0, approved: 17, declined: 1, completed: 34 },
+    radarr: { queue: { total: 1, sampled: 1, truncated: false, items: [
+      { title: 'Blocked movie', blocked: true, progress: 100, state: 'importBlocked', detail: 'Import requires review' },
+    ] }, recent: [{ title: 'New movie', date: at }] },
+    sonarr: { queue: { total: 325, sampled: 0, truncated: true, items: [] }, recent: [] },
+    signals: { movies: 0, episodes: null, activeSessions: 1, detail: 'Fixture source scope' },
+  },
+});
+let checks = 0;
+async function check(name, run) {
+  await run();
+  checks++;
+  console.log('  ok ' + name);
+}
+async function main() {
+  await check('only known obsolete Curator boards consolidate; originals and other roles remain intact', () => {
+    const rows = [...pulse.RETIRED.map(slug => ({ slug, agent_key: 'curator' })),
+      { slug: pulse.SLUG, agent_key: 'curator' }, { slug: 'custom-user-board', agent_key: 'curator' },
+      { slug: pulse.RETIRED[0], agent_key: 'grid' }];
+    const before = structuredClone(rows);
+    assert.deepEqual(pulse.visibleBoards(rows).map(row => row.slug), [pulse.SLUG, 'custom-user-board', pulse.RETIRED[0]]);
+    assert.deepEqual(rows, before);
+    assert.equal(pulse.visibleBoards(rows.filter(row => row.slug !== pulse.SLUG)).length, 5);
+    assert.equal(catalogActionItems({ slug: pulse.SLUG, agent_key: 'curator',
+      metadata: { action_runtime: 'openclaw' } })[0].capability, 'media.read');
+  });
+  await check('retired identities cannot be recreated through either ingest contract', () => {
+    const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    const source = server.match(/function frostSlug\(value\) \{[\s\S]*?\n\}/)[0] + '\n'
+      + server.match(/function normaliseFrostBoard\(raw, knownTabKeys\) \{[\s\S]*?\n\}/)[0];
+    const normalize = new Function(source + '\nreturn normaliseFrostBoard;')();
+    for (const slug of pulse.RETIRED) assert.match(normalize({ slug, agent_key: 'curator' }, new Set(['curator'])).error, /one board/);
+    const producer = require('../integrations/openclaw/publish-runtime-boards');
+    assert.equal(producer.buildRuntimeBoards({}, at)[0].slug, pulse.SLUG);
+  });
+  await check('invalid or unknown queue counts/progress never become measured zero or a false completion', () => {
+    for (const value of [null, {}, { totalRecords: null, records: [] }, { totalRecords: '1', records: [] },
+      { totalRecords: 0, records: [{}] }, { totalRecords: 1, records: [null] }]) assert.equal(pulse.queuePage(value), null);
+    const page = pulse.queuePage({ totalRecords: 325, records: [
+      { title: 'A', size: 100, sizeleft: 25, trackedDownloadState: 'downloading' },
+      { title: 'B', size: 0, sizeleft: 0, trackedDownloadState: 'importBlocked' },
+    ] });
+    assert.equal(page.total, 325);
+    assert.equal(page.truncated, true);
+    assert.equal(page.items[0].progress, 75);
+    assert.equal(page.items[1].progress, null);
+    assert.equal(page.items[1].blocked, true);
+    assert.equal(pulse.historyPage({ totalRecords: 1, records: [{ date: null }] }), null);
+    assert.equal(pulse.requestCounts({ total: 0, pending: null }), null);
+    assert.equal(pulse.requestCounts({ total: 1, pending: 0, approved: 1, declined: 0, completed: 1 }), null);
+    assert.deepEqual(pulse.requestCounts(fixture().pulse.requests), fixture().pulse.requests);
+    assert.equal(services.fileCoverage([{ hasFile: null }], 'radarr'), null);
+    assert.equal(services.fileCoverage([{ statistics: { episodeFileCount: 1 } }], 'sonarr'), null);
+    assert.deepEqual(services.fileCoverage([{ hasFile: true, movieFile: {} }, { hasFile: false }], 'radarr'),
+      { files: 1, episodes: null, quality: [{ label: 'Unknown quality', total: 1 }] });
+  });
+  await check('media reads are bounded GETs, hydrate real titles and keep failures unknown', async () => {
+    const previous = global.fetch;
+    const calls = [];
+    global.fetch = async (url, options) => {
+      calls.push({ url, options });
+      if (url.endsWith('/api/v1/status')) return { ok: true, json: async () => ({ version: 'test' }) };
+      if (url.includes('/api/v1/request?')) return { ok: true, json: async () => ({ results: [
+        { id: 7, type: 'tv', media: { tmdbId: 99 }, status: 5 },
+      ] }) };
+      if (url.endsWith('/api/v1/tv/99')) return { ok: true, json: async () => ({ name: 'Measured title' }) };
+      return { ok: false, status: 503 };
+    };
+    try {
+      const config = { configured: true, missing: [], id: 'seerr', label: 'Seerr',
+        url: 'https://seerr.test', apiKey: 'fixture-key' };
+      const result = await services.inspectSeerr(config, { pulse: true });
+      assert.equal(result.requests[0].title, 'Measured title');
+      const all = await pulse.inspectPulse({ seerrUrl: config.url, seerrApiKey: config.apiKey,
+        radarrUrl: 'https://radarr.test', radarrApiKey: 'fixture-key' }, {}, {
+        listTools: async () => ({ ok: false }), callTool: async () => { throw Error('Must not execute'); },
+      });
+      assert.equal(all.radarr.queue, null);
+      assert.equal(all.radarr.recent, null);
+      assert.equal(all.requests, null);
+      assert(calls.every(call => call.options.method === 'GET'));
+      assert(calls.some(call => call.url.includes('pageSize=20')));
+      assert(calls.some(call => call.url.includes('pageSize=8')));
+    } finally { global.fetch = previous; }
+  });
+  await check('ambiguous, incomplete or write-capable MCP discovery never executes a media tool', async () => {
+    let executed = 0;
+    const tool = { name: 'media__get_subtitle_status', annotations: { readOnlyHint: true } };
+    for (const catalogue of [
+      { ok: false }, { ok: true, tools: [tool], errors: [], warnings: ['incomplete'] },
+      { ok: true, tools: [tool, tool], errors: [], warnings: [], routes: {} },
+      { ok: true, tools: [{ ...tool, annotations: {} }], errors: [], warnings: [], routes: {} },
+    ]) {
+      const result = await pulse.inspectSignals({}, { listTools: async () => catalogue,
+        callTool: async () => { executed++; throw Error('Control'); } });
+      assert.equal(result.movies, null);
+    }
+    assert.equal(executed, 0);
+    const result = await pulse.inspectSignals({}, {
+      listTools: async () => ({ ok: true, tools: [tool], errors: [], warnings: [], routes: { [tool.name]: {} } }),
+      callTool: async (_route, name, args) => {
+        assert.equal(name, tool.name); assert.equal(args.limit, 1);
+        return { ok: true, text: JSON.stringify({ totalMissing: args.kind === 'movies' ? 0 : null }) };
+      },
+    });
+    assert.equal(result.movies, 0);
+    assert.equal(result.episodes, null);
+    assert.equal(result.activeSessions, null);
+  });
+  await check('executive charts retain actual totals, sample bounds, unknowns and escaped source text', () => {
+    const html = view.buildView(fixture());
+    assert.match(html, /326/);
+    assert.match(html, /325/);
+    assert.match(html, /34/);
+    assert.match(html, /sampled lower bounds/);
+    assert.match(html, /&lt;script&gt;request&lt;\/script&gt;/);
+    assert.doesNotMatch(html, /<script>/);
+    assert.match(html, /Plex.*movies? and series|Plex movie and series/);
+    assert.match(html, /si-donut/);
+    assert.match(html, /si-rank-fill/);
+    assert.match(html, /data-cp-job="collections"/);
+    assert.match(view.ring('unknown', [{ value: null }]), /unavailable/);
+    assert.match(view.ring('zero', [{ value: 0 }]), /Measured total: 0/);
+    const missing = fixture(); missing.pulse.radarr.queue = null;
+    assert.match(view.buildView(missing), /One or both queues unavailable/);
+    assert.throws(() => view.buildView({}), /not returned/);
+  });
+  await check('maintenance requires confirmation and CSRF; uncertain writes are never retried', async () => {
+    function element() {
+      return { isConnected: true, attributes: {}, nodes: { textContent: '' },
+        setAttribute(key, value) { this.attributes[key] = value; }, removeAttribute(key) { delete this.attributes[key]; },
+        getAttribute(key) { return this.attributes[key]; }, querySelectorAll() { return []; },
+        querySelector() { return this.nodes; }, addEventListener(_name, listener) { this.listener = listener; } };
+    }
+    for (const mode of ['cancel', 'no-csrf', 'uncertain', 'queued']) {
+      const node = element(); let posts = 0;
+      await view.mount(node, { board: {}, scope: {}, confirmImpl: () => mode !== 'cancel',
+        csrfToken: async () => mode === 'no-csrf' ? '' : 'fixture-csrf',
+        fetchImpl: async (url, options) => {
+          if (options.method !== 'POST') return { ok: true, json: async () => fixture() };
+          posts++;
+          assert.equal(url, '/api/kometa/jobs');
+          assert.equal(options.headers['X-CSRF-Token'], 'fixture-csrf');
+          assert.deepEqual(JSON.parse(options.body), { kind: 'collections', confirm: true });
+          if (mode === 'uncertain') throw Error('Connection lost');
+          return { ok: true, json: async () => ({ id: 'test-job', kind: 'collections', status: 'queued' }) };
+        } });
+      const event = { target: { closest: selector => selector === '[data-cp-job]' ? { dataset: { cpJob: 'collections' } } : null } };
+      await node.listener(event);
+      await node.listener(event);
+      assert.equal(posts, ['cancel', 'no-csrf'].includes(mode) ? 0 : 1);
+      if (mode === 'uncertain') assert.match(node.nodes.textContent, /No automatic retry/);
+      if (mode === 'queued') assert.match(node.nodes.textContent, /Queued is not completed/);
+    }
+  });
+  await check('canonical history includes retained reports without deleting or rewriting any source row', async () => {
+    const app = express();
+    const canonical = { slug: pulse.SLUG, agent_key: 'curator' };
+    const old = { slug: pulse.RETIRED[0], agent_key: 'curator', title: 'Older library report',
+      body_md: '# Retained source', updated_at: at };
+    app.use('/api/boards', createBoardFrameworkRouter({
+      store: { getBoard: async slug => slug === pulse.SLUG ? canonical : slug === old.slug ? old : null,
+        publications: async () => [] },
+      requireAuth: (_req, _res, next) => next(), logger: { error() {} },
+      requirePublisher: (_req, _res, next) => next(), verifyCsrf: (_req, _res, next) => next(),
+      writeLimiter: (_req, _res, next) => next(),
+    }));
+    const server = await new Promise(resolve => { const http = app.listen(0, '127.0.0.1', () => resolve(http)); });
+    try {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/api/boards/${pulse.SLUG}/history`);
+      assert.equal(response.status, 200);
+      const data = await response.json();
+      assert.equal(data.publications.length, 1);
+      assert.equal(data.publications[0].origin, old.title);
+      assert.match(data.publications[0].body_html, /Retained source/);
+      assert.equal(old.body_md, '# Retained source');
+    } finally { await new Promise(resolve => server.close(resolve)); }
+  });
+  console.log(`Curator Media Pulse: ${checks} checks passed.`);
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

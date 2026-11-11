@@ -1800,6 +1800,11 @@
   }
 
   function frostExecutiveView(board, report) {
+    if (board.agent_key === 'curator' && board.slug === window.SNFXCuratorPulse?.SLUG) {
+      return '<div data-curator-pulse role="region" aria-label="Live Media Pulse"><p>Reading current media sources...</p></div>' +
+        '<section class="cp-actions" aria-label="Authorized Curator actions">' +
+        frostBoardActionControls(board) + '</section>';
+    }
     const executive = frostExecutiveData(board, report);
     const today = new Date();
     const stale = executive.stale_after && new Date(executive.stale_after).getTime() < Date.now();
@@ -1908,7 +1913,8 @@
     if (!history.items.length) return '<p class="fcc-exec-empty">No stored publication snapshots yet.</p>';
     return history.items.map((entry, index) =>
       '<details class="fcc-action-history"><summary>' +
-        (index === 0 ? 'Current publication' : 'Previous publication') + ' - ' +
+        (entry.origin ? 'Retained board: ' + escapeHtml(entry.origin)
+          : index === 0 ? 'Current publication' : 'Previous publication') + ' - ' +
         escapeHtml(new Date(entry.published_at || entry.received_at).toLocaleString()) +
         '</summary><div class="fcc-board-body">' +
         '<p>Received: ' + escapeHtml(new Date(entry.received_at).toLocaleString()) + '</p>' +
@@ -2399,6 +2405,10 @@
       const tab = tabs.find(t => t.key === key);
       panel.style.setProperty('--fcc-accent', (tab && tab.accent_color) || '#6c63ff');
       panel.innerHTML = frostRenderPanel(key, frostState.data);
+      const pulse = panel.querySelector('[data-curator-pulse]');
+      if (pulse && selectedBoard && window.SNFXCuratorPulse) {
+        window.SNFXCuratorPulse.mount(pulse, { board: selectedBoard, scope: frostState, csrfToken: frostCsrfToken });
+      }
       frostWireFilter(panel);
       frostRestorePanelState(panel, panelState);
     }

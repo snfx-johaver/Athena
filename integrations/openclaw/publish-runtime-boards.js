@@ -156,7 +156,7 @@ function buildRuntimeBoards(source, measuredAt) {
   mediaSections.push(section('sessions', 'Playback activity', 'media__get_active_sessions', sessions !== null,
     `${sessions} active playback sessions reported; zero is a valid idle reading.`,
     'Playback session count is unavailable. Check the existing Plex session source.'));
-  const boards = [board('curator', 'openclaw-curator-library',
+  const boards = [board('curator', 'openclaw-curator-presentation-media-pulse',
     blocked ? `${blocked} blocked imports need review` : 'Media library and download priorities',
     mediaItems, mediaKpis, measuredAt, mediaSections)];
 
