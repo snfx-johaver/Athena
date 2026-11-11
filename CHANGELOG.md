@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.25](https://github.com/snfx-johaver/Athena/compare/v5.52.24...v5.52.25) (2026-11-11)
+
+
+### Added
+
+* **media:** redesign main media as an executive workspace 5c44788
+
+
+### Maintenance
+
+* **media:** adopt qualified Ollama release baseline 4b53992
+
 ## [5.52.24](https://github.com/snfx-johaver/Athena/compare/v5.52.23...v5.52.24) (2026-11-11)
 
 
