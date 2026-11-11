@@ -3825,11 +3825,7 @@
       document.getElementById('int-sonarr-url').value = data.sonarrUrl || '';
       document.getElementById('int-sonarr-key').value = '';
       document.getElementById('int-sonarr-key').placeholder = data.sonarrApiKey || '(not set)';
-      for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
-        document.getElementById(`int-${id}-url`).value = data[`${id}Url`] || '';
-        document.getElementById(`int-${id}-key`).value = '';
-        document.getElementById(`int-${id}-key`).placeholder = data[`${id}ApiKey`] || '(not set)';
-      }
+      applyAdditionalCuratorFields(data);
 
       applyMcpToForm(data);
 
@@ -4073,6 +4069,22 @@
       endpoint?.origin ? 'configured' : 'unknown',
       endpoint?.origin ? `Effective origin: ${endpoint.origin} (${endpoint.source})` : 'No effective search origin'
     );
+  }
+
+  function applyAdditionalCuratorFields(data) {
+    for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
+      document.getElementById(`int-${id}-url`).value = data[`${id}Url`] || '';
+      document.getElementById(`int-${id}-key`).value = '';
+      document.getElementById(`int-${id}-key`).placeholder = data[`${id}ApiKey`] || '(not set)';
+    }
+  }
+
+  function collectAdditionalCuratorFields(data) {
+    for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
+      data[`${id}Url`] = document.getElementById(`int-${id}-url`).value.trim();
+      const key = document.getElementById(`int-${id}-key`);
+      if (key.value.trim()) data[`${id}ApiKey`] = key.value.trim();
+    }
   }
 
   function updateCuratorIntegrationStatus(data) {
@@ -4388,12 +4400,7 @@
         portainer: document.getElementById('int-arch-portainer').checked },
     };
 
-    for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
-      data[`${id}Url`] = document.getElementById(`int-${id}-url`).value.trim();
-      const key = document.getElementById(`int-${id}-key`);
-      if (key.value.trim()) data[`${id}ApiKey`] = key.value.trim();
-      key.value = '';
-    }
+    collectAdditionalCuratorFields(data);
 
     // Don't send empty keys (means keep current)
     if (!data.localaiKey) delete data.localaiKey;
@@ -4415,6 +4422,7 @@
         saveBtn.classList.add('btn-saved');
         // Refresh without full reload to maintain connection
         const refreshed = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
+        applyAdditionalCuratorFields(refreshed);
         updateSearchIntegrationStatus(refreshed);
         updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'standby', refreshed.gaId ? 'Tracking ID configured' : 'Not configured');
         updateCuratorIntegrationStatus(refreshed);

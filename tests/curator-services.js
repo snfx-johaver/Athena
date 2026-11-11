@@ -162,6 +162,10 @@ async function main() {
         { service: 'profilarr', operation: 'sync-database', id: 1, confirm: false },
         { service: 'profilarr', operation: 'sync-database', id: 1, confirm: true, url: 'https://arbitrary.test' },
         { service: 'prowlarr', operation: 'test-indexer', id: [1, 2], confirm: true },
+        { service: 'constructor', operation: 'test-indexer', id: 1, confirm: true },
+        { service: '__proto__', operation: 'test-indexer', id: 1, confirm: true },
+        { service: ['sabnzbd'], operation: 'pause-download', id: 1, confirm: true },
+        { service: {}, operation: 'test-indexer', id: 1, confirm: true },
       ]) await assert.rejects(() => providers.executeAction(input, {}, {}), /supported media action/);
       assert.strictEqual(calls, 0);
     } finally { global.fetch = previous; }
@@ -192,7 +196,9 @@ async function main() {
       }
       if (u.hostname === 'bazarr.test') {
         if (options.method === 'GET') return Response.json({ data: [{ radarrId: 7, missing_subtitles: [{ code2: 'en' }] }] });
-        assert.deepStrictEqual(JSON.parse(options.body), { radarrid: 7, action: 'search-missing' });
+        assert.strictEqual(u.searchParams.get('radarrid'), '7');
+        assert.strictEqual(u.searchParams.get('action'), 'search-missing');
+        assert.strictEqual(options.body, undefined);
         return new Response(null, { status: 204 });
       }
       if (u.hostname === 'profilarr.test') {
@@ -203,7 +209,7 @@ async function main() {
       if (options.method === 'GET') return Response.json({ id: 7, name: 'Indexer', enable: true, fields: [{ value: 'server-only-key' }] });
       assert.strictEqual(u.pathname, '/api/v1/indexer/test');
       assert.strictEqual(JSON.parse(options.body).id, 7);
-      return Response.json({});
+      return Response.json('{}');
     };
     try {
       for (const [service, operation, result] of [
@@ -220,6 +226,34 @@ async function main() {
         id: 'SABnzbd_nzo_fixture', confirm: true }, integrations, {}), /not confirmed/);
       assert.strictEqual(calls.filter(call => call.options.method === 'POST' && call.url.includes('sabnzbd.test')).length, 2);
     } finally { global.fetch = previous; }
+  });
+
+  await check('Admin retains edited media keys for failed-save retries and hydrates successful masked saves', () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
+    const functions = ['collectAdditionalCuratorFields', 'applyAdditionalCuratorFields'].map(name =>
+      source.match(new RegExp(`  function ${name}\\(data\\) \\{[\\s\\S]*?\\n  \\}`))[0]).join('\n');
+    const nodes = {};
+    for (const id of providers.IDS) {
+      nodes[`int-${id}-url`] = { value: `https://${id}.test` };
+      nodes[`int-${id}-key`] = { value: 'edited-fixture-key', placeholder: '(not set)' };
+    }
+    const api = new Function('document', functions + '\nreturn {collectAdditionalCuratorFields,applyAdditionalCuratorFields};')({
+      getElementById: id => nodes[id],
+    });
+    const first = {}; api.collectAdditionalCuratorFields(first);
+    const retry = {}; api.collectAdditionalCuratorFields(retry);
+    assert.deepStrictEqual(retry, first);
+    assert.strictEqual(nodes['int-sabnzbd-key'].value, 'edited-fixture-key');
+    const refreshed = curator.maskSecrets(first);
+    api.applyAdditionalCuratorFields(refreshed);
+    for (const id of providers.IDS) {
+      assert.strictEqual(nodes[`int-${id}-key`].value, '');
+      assert.strictEqual(nodes[`int-${id}-key`].placeholder, refreshed[`${id}ApiKey`]);
+      assert.strictEqual(nodes[`int-${id}-url`].value, refreshed[`${id}Url`]);
+    }
+    const confirmedBranch = source.slice(source.indexOf("const res = await fetch('/api/admin/integrations', {"),
+      source.indexOf('// Test the configured AI provider'));
+    assert.ok(confirmedBranch.indexOf('if (res.ok)') < confirmedBranch.indexOf('applyAdditionalCuratorFields(refreshed)'));
   });
 
   await check('HTTP media control boundary enforces authentication, CSRF, fixed inputs and provider single-flight', async () => {

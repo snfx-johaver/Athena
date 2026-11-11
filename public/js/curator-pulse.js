@@ -14,7 +14,7 @@
     'resume-download': 'Resume this one SABnzbd download? This may start downloading data. No other queue item will be changed.',
     'search-movie-subtitles': 'Search missing subtitles for this one movie? Bazarr may contact subtitle providers and write subtitle files.',
     'sync-database': 'Queue a sync of this one Profilarr database? This updates profile definitions from its configured repository and may affect configured downstream automation.',
-    'test-indexer': 'Test this one Prowlarr indexer connection? This contacts the configured indexer, but does not search, grab or download media.',
+    'test-indexer': 'Test this one Prowlarr indexer connection? This can make diagnostic queries to the configured indexer, but does not grab or download media.',
   };
   function mediaButton(service, operation, id, label) {
     return `<button type="button" class="si-button" data-cp-media="${escape(JSON.stringify({ service, operation, id }))}">${escape(label)}</button>`;
