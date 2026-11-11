@@ -413,13 +413,10 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
             || existing && await hash(job.target) !== expected) throw reject('Destination changed; acceptance refused', 409);
         job.status = 'accepting';
         await save(job);
-        const temporary = job.target + '.athena-' + job.id + '.tmp';
-        await fs.copyFile(output, temporary, require('node:fs').constants.COPYFILE_EXCL);
-        if (await hash(temporary) !== expectedSha256) throw reject('Staged output checksum mismatch');
         const backup = path.basename(job.target) + '.athena-' + job.id + '.original';
         const committed = await command('python3', [path.join(__dirname, 'accept.py'), JSON.stringify({
           directory: path.dirname(job.target), source: path.basename(job.source.local),
-          target: path.basename(job.target), temporary: path.basename(temporary), backup,
+          target: path.basename(job.target), output, backup,
           sourceSha256: job.result.sourceSha256, outputSha256: expectedSha256, targetSha256: expected,
         })], { timeout: 3600000, maxBuffer: 4096 });
         if (JSON.parse(committed.stdout).applied !== true) throw reject('Acceptance not confirmed', 409);

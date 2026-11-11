@@ -22,13 +22,55 @@ def checksum(directory, name):
         os.close(descriptor)
 
 
+def open_directory(directory):
+    if not Path(directory).is_absolute() or str(Path(directory)) != directory:
+        raise ValueError("Invalid acceptance directory")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open("/", flags)
+    try:
+        for component in Path(directory).parts[1:]:
+            child = os.open(component, flags, dir_fd=descriptor)
+            os.close(descriptor)
+            descriptor = child
+        return descriptor
+    except Exception:
+        os.close(descriptor)
+        raise
+
+
+def stage_output(directory, file):
+    descriptor = os.open(file, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError("Reviewed output must be a regular file")
+        destination = os.open("output", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
+                              0o600, dir_fd=directory)
+        with os.fdopen(destination, "wb") as target, os.fdopen(os.dup(descriptor), "rb") as source:
+            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+                target.write(chunk)
+            target.flush()
+            os.fsync(target.fileno())
+    finally:
+        os.close(descriptor)
+
+
+def verify_directory(directory, descriptor):
+    current = open_directory(directory)
+    try:
+        expected, actual = os.fstat(descriptor), os.fstat(current)
+        if (expected.st_dev, expected.st_ino) != (actual.st_dev, actual.st_ino):
+            raise ValueError("Acceptance directory changed")
+    finally:
+        os.close(current)
+
+
 def commit(value):
     directory = value["directory"]
-    names = [value[key] for key in ("source", "target", "temporary", "backup")]
+    names = [value[key] for key in ("source", "target", "backup")]
     if str(Path(directory).resolve()) != directory or any(
             not name or Path(name).name != name or name in (".", "..") for name in names):
         raise ValueError("Acceptance path identity changed")
-    parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    parent = open_directory(directory)
     backup = None
     moved = False
     try:
@@ -43,7 +85,7 @@ def commit(value):
             raise ValueError("Destination changed before acceptance")
         os.mkdir(value["backup"], mode=0o700, dir_fd=parent)
         backup = os.open(value["backup"], os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=parent)
-        os.rename(value["temporary"], "output", src_dir_fd=parent, dst_dir_fd=backup)
+        stage_output(backup, value["output"])
         output, output_info = checksum(backup, "output")
         if output != value["outputSha256"]:
             raise ValueError("Staged output changed before acceptance")
@@ -56,6 +98,7 @@ def commit(value):
             os.fsync(descriptor)
         finally:
             os.close(descriptor)
+        verify_directory(directory, parent)
         if checksum(parent, value["source"])[0] != value["sourceSha256"]:
             raise ValueError("Original changed during acceptance")
         if target_info:
@@ -64,6 +107,7 @@ def commit(value):
             moved = True
             if checksum(backup, "original")[0] != value["targetSha256"]:
                 raise ValueError("Destination changed during acceptance")
+        verify_directory(directory, parent)
         # link is exclusive: a new concurrent destination is never overwritten.
         os.link("output", value["target"], src_dir_fd=backup, dst_dir_fd=parent, follow_symlinks=False)
         os.unlink("output", dir_fd=backup)

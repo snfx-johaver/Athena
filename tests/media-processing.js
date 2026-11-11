@@ -30,11 +30,14 @@ async function main() {
       if (file === 'nvidia-smi') return { stdout: '1000, 0\n' };
       if (file === 'python3') {
         const value = JSON.parse(args[1]);
+        assert(!(await fs.readdir(value.directory)).some(name => /\.athena-[a-f0-9]{32}\.tmp$/.test(name)),
+          'Acceptance must not stage library files before its directory-pinned helper');
         const backup = path.join(value.directory, value.backup);
         await fs.mkdir(backup);
+        await fs.copyFile(value.output, path.join(backup, 'output'), require('node:fs').constants.COPYFILE_EXCL);
         if (value.targetSha256) await fs.rename(path.join(value.directory, value.target), path.join(backup, 'original'));
-        await fs.link(path.join(value.directory, value.temporary), path.join(value.directory, value.target));
-        await fs.unlink(path.join(value.directory, value.temporary));
+        await fs.link(path.join(backup, 'output'), path.join(value.directory, value.target));
+        await fs.unlink(path.join(backup, 'output'));
         return { stdout: '{"applied":true}' };
       }
       if (args[0] === 'create') {

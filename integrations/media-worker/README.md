@@ -73,8 +73,10 @@ capabilities and never receive the original library mounts or Docker socket.
   do not call it lossless FEL conversion. Original timestamps and non-video track
   inventory are checked. DV5 Vulkan and 4K/HDR re-encoding are not enabled.
 - Output remains held until download/inspection and hash-bound accept or decline.
-  Accept rechecks source, destination and output. A pinned-directory helper moves
-  the previous file into a private adjacent backup before exclusive installation;
+  Accept rechecks source, destination and output. The helper opens every
+  directory component without following symlinks, stages output through its
+  pinned directory handles and rechecks directory identity before replacement.
+  It moves the previous file into a private adjacent backup before exclusive installation;
   it never overwrites a concurrent new destination. A replacement can briefly
   leave that filename unavailable while the moved original is verified. Both
   competing files remain if a race or uncertain commit is detected; inspect the
