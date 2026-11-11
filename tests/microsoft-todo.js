@@ -119,6 +119,7 @@ function fixture(options = {}) {
   const calls = [];
   const tasks = new Map([['task-one', rawTask()], ['task-two', rawTask('task-two')]]);
   const controls = { ignoreWrite: false, failReadback: false, failWrite: false, badPage: '', omitChecklist: false,
+    pageTasks: false, listId: 'list-one',
     nextDeviceOAuth: null, nextOAuth: null, saves: 0 };
   const client = createTodoClient({
     rootDir: path.join(__dirname, 'synthetic-private-store-never-created'),
@@ -148,7 +149,7 @@ function fixture(options = {}) {
       const stepId = decodeURIComponent(parts[9] || '');
       const method = init.method;
       if (method === 'GET') {
-        if (parts.length === 5) return json({ value: [{ id: 'list-one', displayName: 'Personal', isOwner: true, isShared: false }],
+        if (parts.length === 5) return json({ value: [{ id: controls.listId, displayName: 'Personal', isOwner: true, isShared: false }],
           ...(controls.badPage ? { '@odata.nextLink': controls.badPage } : {}) });
         const wireTask = task => {
           if (!controls.omitChecklist) return task;
@@ -160,7 +161,13 @@ function fixture(options = {}) {
           }
           return raw;
         };
-        if (parts.length === 7) return json({ value: [...tasks.values()].map(wireTask) });
+        if (parts.length === 7) {
+          const value = [...tasks.values()].map(wireTask);
+          if (!controls.pageTasks) return json({ value });
+          return parsed.searchParams.has('$skip') ? json({ value: value.slice(1) })
+            : json({ value: value.slice(0, 1),
+              '@odata.nextLink': 'https://graph.microsoft.com/v1.0/me/todo/lists/' + controls.listId + '/tasks?$skip=1' });
+        }
         if (controls.failReadback) throw new Error('planted readback failure');
         if (parts[8] === 'checklistItems') return json({ value: tasks.get(taskId).checklistItems });
         return tasks.has(taskId) ? json(wireTask(tasks.get(taskId))) : json({ error: 'missing' }, 404);
@@ -281,6 +288,22 @@ test('omitted or partial expanded checklists are read explicitly, never treated 
     assert.equal(f.tasks.get(expected.id).title, 'Updated with complete checklist');
     delete f.tasks.get(expected.id).checklistItems[0].isChecked;
     await assert.rejects(f.execute({ operation: 'snapshot' }), /invalid-graph-checklist/);
+  }
+});
+test('pagination accepts equivalent encoded IDs but not a different collection or path structure', async () => {
+  const f = fixture();
+  f.controls.listId = 'list-one=';
+  f.controls.pageTasks = true;
+  const result = await f.execute({ operation: 'snapshot' });
+  assert.equal(result.tasks.length, 2);
+  assert(f.calls.some(call => call.url.includes('/list-one%3D/tasks')));
+  assert(f.calls.some(call => call.url.includes('/list-one=/tasks')));
+  for (const badPage of ['https://graph.microsoft.com/v1.0/me/todo/lists/other/tasks',
+    'https://graph.microsoft.com/v1.0/me/todo%2Flists', 'https://graph.microsoft.com/v1.0/me/todo/%ZZ']) {
+    const bad = fixture();
+    bad.controls.badPage = badPage;
+    await assert.rejects(bad.execute({ operation: 'lists' }), /invalid-graph-pagination/);
+    assert.equal(bad.calls.some(call => call.url === badPage), false);
   }
 });
 test('existing task and checklist mutations use exact IDs, reread revisions and verify changed state', async () => {

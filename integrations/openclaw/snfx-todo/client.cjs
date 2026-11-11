@@ -277,11 +277,21 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
       }
       async function collection(url, project) {
         const initial = new URL(url);
+        const segments = pathname => {
+          try { return pathname.split('/').map(decodeURIComponent); }
+          catch (error) {
+            if (error instanceof URIError) fail('invalid-graph-pagination');
+            throw error;
+          }
+        };
+        const initialPath = segments(initial.pathname);
         const items = [];
         const seenPages = new Set();
         while (url) {
           const parsed = new URL(url);
-          if (parsed.origin !== initial.origin || parsed.pathname !== initial.pathname || parsed.username || parsed.password
+          const currentPath = segments(parsed.pathname);
+          if (parsed.origin !== initial.origin || currentPath.length !== initialPath.length
+              || currentPath.some((part, index) => part !== initialPath[index]) || parsed.username || parsed.password
               || parsed.hash || seenPages.has(url) || seenPages.size >= 100) fail('invalid-graph-pagination');
           seenPages.add(url);
           const raw = await graph(url);

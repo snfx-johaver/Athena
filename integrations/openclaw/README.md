@@ -151,6 +151,8 @@ When Microsoft omits or partially expands a task's checklist relationship,
 the native client reads its checklist endpoint explicitly with bounded
 concurrency and the same deadline. Missing expansion never means no subtasks;
 revisions and write readback use the complete checklist.
+Next-page links may use equivalent ID escaping, but must retain the exact
+Graph origin and decoded path segments of the selected collection.
 
 Enable the widget separately using **Save widget catalogue**. It follows the
 [Mushroom Addition task card layout](https://github.com/snfx-johaver/mushroom-addition/blob/main/docs/TODO.md):
