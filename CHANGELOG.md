@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.24](https://github.com/snfx-johaver/Athena/compare/v5.52.23...v5.52.24) (2026-11-11)
+
+
+### Added
+
+* **architecture:** add native Ollama model explorer 28dc1e6
+
 ## [5.52.23](https://github.com/snfx-johaver/Athena/compare/v5.52.22...v5.52.23) (2026-11-11)
 
 
