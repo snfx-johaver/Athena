@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.5](https://github.com/snfx-johaver/Athena/compare/v5.52.4...v5.52.5) (2026-11-11)
+
+
+### Fixed
+
+* **todo:** compact list picker and task titles e311b34
+
 ## [5.52.4](https://github.com/snfx-johaver/Athena/compare/v5.52.3...v5.52.4) (2026-11-11)
 
 
