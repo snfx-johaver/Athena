@@ -1,5 +1,5 @@
 .media-executive {
-  --muted: color-mix(in srgb, var(--text) 76%, var(--bg));
+  --me-muted: color-mix(in srgb, var(--text) 76%, var(--bg));
   display: grid;
   gap: 20px;
   min-width: 0;
@@ -11,7 +11,7 @@
 .media-executive h3 { font: 650 calc(clamp(20px, 2.4vw, 28px) + var(--fcc-font-step, 0pt))/1.3 var(--font); letter-spacing: -.025em; }
 .media-executive h4 { font: 650 calc(15px + var(--fcc-font-step, 0pt))/1.4 var(--font); }
 .media-executive .me-eyebrow { color: var(--accent); font-size: calc(11px + var(--fcc-font-step, 0pt)); text-transform: uppercase; letter-spacing: .12em; margin-bottom: 6px; }
-.media-executive .me-note, .media-executive small, .media-executive .me-empty { color: var(--muted); font-size: calc(12px + var(--fcc-font-step, 0pt)); line-height: 1.6; }
+.media-executive .me-note, .media-executive small, .media-executive .me-empty { color: var(--me-muted); font-size: calc(12px + var(--fcc-font-step, 0pt)); line-height: 1.6; }
 .media-executive .me-note { margin-top: 12px; }
 .media-executive .me-empty { padding-block: 16px; }
 .media-executive .me-header, .media-executive .me-card > header, .media-executive .me-provider-head {
@@ -24,11 +24,11 @@
   background: var(--surface-raised); border-radius: var(--radius, 14px);
 }
 .media-executive .me-kpi { display: grid; align-content: start; gap: 6px; border-top: 3px solid var(--accent); }
-.media-executive .me-kpi > span { color: var(--muted); font-size: calc(12px + var(--fcc-font-step, 0pt)); }
+.media-executive .me-kpi > span { color: var(--me-muted); font-size: calc(12px + var(--fcc-font-step, 0pt)); }
 .media-executive .me-kpi > strong { font: 650 calc(clamp(26px, 3vw, 38px) + var(--fcc-font-step, 0pt))/1.2 var(--font); font-variant-numeric: tabular-nums; }
 .media-executive .me-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 16px; }
 .media-executive .me-card > h4 { margin-bottom: 16px; }
-.media-executive .me-badge { border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; color: var(--muted); font-size: calc(11px + var(--fcc-font-step, 0pt)); }
+.media-executive .me-badge { border: 1px solid var(--border); border-radius: 999px; padding: 4px 10px; color: var(--me-muted); font-size: calc(11px + var(--fcc-font-step, 0pt)); }
 .media-executive .me-attention { border-inline-start: 3px solid var(--accent3, var(--accent)); }
 .media-executive .me-controls { display: flex; gap: 8px; margin-top: 16px; }
 .media-executive .me-icon {
@@ -58,7 +58,7 @@
 .media-executive summary { color: var(--text); cursor: pointer; font-size: calc(12px + var(--fcc-font-step, 0pt)); padding: 6px 0; }
 .media-executive .me-facts { margin: 14px 0; display: grid; gap: 12px; }
 .media-executive .me-facts > div { display: flex; justify-content: space-between; gap: 16px; }
-.media-executive dt { color: var(--muted); }
+.media-executive dt { color: var(--me-muted); }
 .media-executive dd { margin: 0; font-weight: 600; text-align: end; font-variant-numeric: tabular-nums; }
 .media-executive .me-chart { display: flex; align-items: center; justify-content: center; gap: 20px; margin: 16px 0; }
 .media-executive .me-ring { width: 148px; flex: 0 0 148px; position: relative; }
@@ -72,7 +72,7 @@
 .media-executive .me-series-0 { stroke: var(--accent); background: var(--accent); }
 .media-executive .me-series-1 { stroke: var(--accent2); background: var(--accent2); }
 .media-executive .me-series-2 { stroke: var(--accent3); background: var(--accent3); }
-.media-executive .me-series-3 { stroke: var(--muted); background: var(--muted); }
+.media-executive .me-series-3 { stroke: var(--me-muted); background: var(--me-muted); }
 .media-executive .me-bars { display: grid; gap: 14px; margin-top: 20px; }
 .media-executive .me-bars > div { display: grid; grid-template-columns: 1fr auto; gap: 4px 16px; font-size: calc(12px + var(--fcc-font-step, 0pt)); }
 .media-executive meter { grid-column: 1 / -1; width: 100%; height: 12px; accent-color: var(--accent); }
@@ -81,7 +81,7 @@
 .media-executive .me-services > div { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 0 10px; padding: 12px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-inset); }
 .media-executive .me-services small { grid-column: 2; }
 .media-executive .me-services .me-icon { grid-column: 3; grid-row: 1 / 3; }
-.media-executive .me-dot { width: 7px; height: 7px; border: 1px solid var(--muted); border-radius: 50%; }
+.media-executive .me-dot { width: 7px; height: 7px; border: 1px solid var(--me-muted); border-radius: 50%; }
 .media-executive [data-state="available"] > .me-dot { background: var(--success); border-color: var(--success); }
 .media-executive [data-state="degraded"] > .me-dot { background: var(--accent3); border-color: var(--accent3); }
 .media-executive [data-state="unavailable"] > .me-dot { background: var(--danger); border-color: var(--danger); }
@@ -90,7 +90,7 @@
 }
 .media-executive .kmt-config-grid, .media-executive .kmt-docs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .media-executive .kmt-config-section > header h4, .media-executive .kmt-boundaries h4, .media-executive .kmt-run-actions h4 { color: var(--text); font-size: calc(15px + var(--fcc-font-step, 0pt)); }
-.media-executive .kmt-config-section p, .media-executive .kmt-boundaries p, .media-executive .kmt-overview-bar p, .media-executive .kmt-run-actions p, .media-executive .kmt-summary dt, .media-executive .kmt-summary dd { color: var(--muted); font-size: calc(12px + var(--fcc-font-step, 0pt)); line-height: 1.6; }
+.media-executive .kmt-config-section p, .media-executive .kmt-boundaries p, .media-executive .kmt-overview-bar p, .media-executive .kmt-run-actions p, .media-executive .kmt-summary dt, .media-executive .kmt-summary dd { color: var(--me-muted); font-size: calc(12px + var(--fcc-font-step, 0pt)); line-height: 1.6; }
 .media-executive .kmt-summary dd { color: var(--text); }
 .media-executive .kmt-summary--wide > div, .media-executive .kmt-library-config { background: var(--surface-inset); border-color: var(--border); }
 .media-executive .kmt-library-configs { grid-template-columns: minmax(0, 1fr); }

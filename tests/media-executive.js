@@ -211,6 +211,7 @@ async function main() {
     assert(selectors.length > 50);
     for (const selector of selectors) for (const part of selector.split(',')) assert(part.trim().startsWith('.media-executive'), part);
     assert.doesNotMatch(css, /:root|!important|kmt-galaxy|kmt-poster|kmt-person/);
+    assert.doesNotMatch(css, /(?:^|[;{])\s*--(?:muted|text|bg)\s*:/, 'Media must not shadow shared theme tokens');
     let click;
     let jobsRead = 0;
     const state = { tab: 'overview', jobs: null };
