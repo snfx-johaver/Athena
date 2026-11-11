@@ -368,6 +368,11 @@
     });
     mounted = { host, navigate, destroy() { generation++; if (request) request.abort(); listeners.abort(); } };
     navigate();
+    requestAnimationFrame(() => {
+      if (!listeners.signal.aborted && location.hash === '#social' && urlState().view === 'insights') {
+        section.scrollIntoView({ block: 'start' });
+      }
+    });
   }
   root.SNFXSocialInsights = { mount, buildView, change, lineChart };
 })(typeof window !== 'undefined' ? window : globalThis);

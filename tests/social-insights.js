@@ -154,6 +154,41 @@ async function main() {
   const missing = { ...report, website: { state: 'setup_required', message: 'Configure reports' }, linkedin: { state: 'permission_required', message: 'Reconnect' } };
   for (const tab of ['overview', 'linkedin', 'website', 'articles']) assert.ok(!view.buildView(missing, tab, false).includes('NaN'));
 
+  for (const [query, hash, expectedScroll] of [
+    ['?socialView=insights&insightTab=website', '#social', 1],
+    ['?socialView=insights&insightTab=website', '#blog', 0],
+    ['?socialView=scheduling', '#social', 0],
+  ]) {
+    const frames = [], nodes = new Map(), events = new Map();
+    const node = () => ({ dataset: {}, hidden: false, textContent: '', value: '',
+      addEventListener() {}, setAttribute() {}, removeAttribute() {}, replaceChildren() {} });
+    const host = { ...node(), querySelectorAll: () => [], querySelector(selector) {
+      if (!nodes.has(selector)) nodes.set(selector, node());
+      return nodes.get(selector);
+    } };
+    const heading = node(), scheduling = node();
+    let scrolls = 0;
+    const section = { querySelectorAll: () => [], querySelector: selector =>
+      ({ '#socialInsights': host, '.section-title': heading, '#socialScheduling': scheduling })[selector],
+    scrollIntoView(options) { assert.equal(options.block, 'start'); scrolls++; } };
+    const context = {
+      window: { addEventListener() {} },
+      document: { getElementById: () => section, addEventListener(name, fn) { events.set(name, fn); } },
+      location: { href: 'https://fixture.invalid/' + query + hash, hash },
+      URL, AbortController, AbortSignal,
+      requestAnimationFrame(fn) { frames.push(fn); },
+      fetch: async () => ({ ok: false, status: 503 }),
+    };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/social-insights.js'), 'utf8'), context);
+    context.window.SNFXSocialInsights.mount();
+    assert.equal(scrolls, 0, 'wait for the authenticated section and selected dashboard to finish mounting');
+    frames.splice(0).forEach(fn => fn());
+    assert.equal(scrolls, expectedScroll, 'restore only an Insights deep link to the auth-hidden Social section');
+    context.window.SNFXSocialInsights.mount();
+    assert.equal(frames.length, 0, 'refreshing an existing mount must not jump the page again');
+    events.get('snfx-auth')({ detail: { authenticated: false } });
+  }
+
   const listeners = new Map(), intervals = new Map(), events = [];
   let intervalId = 0;
   const dom = { visibilityState: 'visible', title: 'SNFX',

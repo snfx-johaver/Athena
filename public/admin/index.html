@@ -1201,11 +1201,17 @@
             <div class="integration-status" id="int-ga-status"></div>
             <div class="form-group">
               <label for="int-ga-id">Measurement ID</label>
-              <details class="report-field-help"><summary aria-label="Help: Google measurement ID">?</summary><div>In Google Analytics: Admin &gt; Data Streams &gt; your web stream. Copy the G- measurement ID here. This collects visits; it does not grant permission to read reports.</div></details>
+              <details class="report-field-help"><summary aria-label="Help: Google measurement ID">?</summary><div>In <a href="https://analytics.google.com/analytics/web/" target="_blank" rel="noopener noreferrer">Google Analytics</a>: Admin &gt; Data Streams &gt; your web stream. Copy the G- measurement ID here. This collects visits; it does not grant permission to read reports.</div></details>
               <input type="text" id="int-ga-id" class="input" placeholder="G-XXXXXXXXXX" />
             </div>
             <h4>Social Insights report access</h4>
             <p class="form-hint">Read-only access to the same GA4 property. These fields save separately from the tracking ID.</p>
+            <ol class="form-hint" aria-label="Google reporting setup">
+              <li>Open <a href="https://analytics.google.com/analytics/web/" target="_blank" rel="noopener noreferrer">Google Analytics</a> and select the property that owns your existing web stream.</li>
+              <li>In your chosen Google Cloud project, <a href="https://console.cloud.google.com/apis/library/analyticsdata.googleapis.com" target="_blank" rel="noopener noreferrer">enable Google Analytics Data API</a>.</li>
+              <li>Open <a href="https://console.cloud.google.com/iam-admin/serviceaccounts" target="_blank" rel="noopener noreferrer">Service Accounts</a>, create a reporting account without Google Cloud project roles, then download its JSON key under Keys &gt; Add Key &gt; Create New Key.</li>
+              <li>In GA4 Admin &gt; Property Access Management, add the key's <code>client_email</code> with Viewer access. Enter the numeric Property ID and JSON key below, save, then open Website Insights to verify real report access.</li>
+            </ol>
             <div class="form-group">
               <label for="int-ga-property">GA4 Property ID</label>
               <details class="report-field-help"><summary aria-label="Help: GA4 property ID">?</summary><div>In Google Analytics: Admin &gt; Property Settings &gt; Property Details. Copy the numeric Property ID, not the G- measurement ID. Use the property that owns your existing web stream.</div></details>
