@@ -8579,16 +8579,16 @@ button.kmt-stat:focus-visible { outline: 2px solid var(--kmt-accent); outline-of
 .kmt-person-metric,
 .kmt-film-status em { font-size: 0.68rem; }
 .kmt-service { line-height: 1.5; }
-.kmt-service-head h4 { font-size: 1.25rem; line-height: 1.35; }
+.kmt-service-head h4 { font-size: calc(1.25rem - 1pt); line-height: 1.35; }
 .kmt-service-copy,
 .kmt-summary dt,
 .kmt-summary dd,
 .kmt-overview-bar p,
-.kmt-workflow strong { font-size: 1.125rem; }
+.kmt-workflow strong { font-size: calc(1.125rem - 1pt); }
 .kmt-service-state,
 .kmt-service-actions .kmt-btn,
-.kmt-overview-bar .kmt-btn { font-size: 1rem; }
-.kmt-workflow span { font-size: 0.875rem; }
+.kmt-overview-bar .kmt-btn { font-size: calc(1rem - 1pt); }
+.kmt-workflow span { font-size: calc(0.875rem - 1pt); }
 
 /* Motion is decoration here and nothing depends on it, so it all goes. The
    camera move goes too: a jump is a perfectly good way to arrive. */
