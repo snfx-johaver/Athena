@@ -54,6 +54,7 @@ const architectureTopology = require('./lib/architecture/topology');
 const { createArchitectureConfig } = require('./lib/architecture/config');
 const curatorServices = require('./lib/curatorServices');
 const mediaWorkbench = require('./lib/mediaWorkbench').createWorkbench();
+const mediaProcessing = require('./lib/mediaProcessing');
 const {
   uploadExtension,
   sanitiseUploadFilename,
@@ -4347,13 +4348,79 @@ app.post('/api/kometa/jobs/:id/cancel', requireAuth, verifyCsrf, async (req, res
   }
 });
 
+function mediaProcessingIntegrations() {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+  return { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+}
+function mediaProcessingOwner(req) {
+  return require('node:crypto').createHash('sha256').update('media-owner:' + req.session.username).digest('hex');
+}
+function mediaProcessingError(req, res, error) {
+  logger.warn('app', 'Media processing not confirmed', { code: error.code || 'MEDIA_UPSTREAM' }, req.ip);
+  const status = error.code === 'MEDIA_INVALID_INPUT' ? 400 : error.code === 'MEDIA_UNCONFIGURED' ? 503
+    : error.code === 'MEDIA_BUSY' ? 409 : 502;
+  res.status(status).json({ error: error.message, retry: false });
+}
+app.get('/api/curator/processing', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  try { res.json(await mediaProcessing.jobs(mediaProcessingIntegrations(), mediaProcessingOwner(req))); }
+  catch (error) { mediaProcessingError(req, res, error); }
+});
+app.post('/api/curator/processing', requireAuth, verifyCsrf, frostIngestLimiter, async (req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  try {
+    const receipt = await mediaProcessing.start(req.body, mediaProcessingIntegrations(), process.env, mediaProcessingOwner(req));
+    dal.audit.log(req.session.username, 'media.processing.start', {
+      id: receipt.id, operation: receipt.operation, fileId: req.body.fileId, status: receipt.status,
+    }, req.ip);
+    res.json(receipt);
+  } catch (error) { mediaProcessingError(req, res, error); }
+});
+app.post('/api/curator/processing/review', requireAuth, verifyCsrf, frostIngestLimiter, async (req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  try {
+    const receipt = await mediaProcessing.action(req.body, mediaProcessingIntegrations(), mediaProcessingOwner(req));
+    dal.audit.log(req.session.username, 'media.processing.' + req.body.action, {
+      id: receipt.id, status: receipt.status, outputSha256: receipt.result?.outputSha256 || null,
+    }, req.ip);
+    res.json(receipt);
+  } catch (error) { mediaProcessingError(req, res, error); }
+});
+app.get('/api/curator/processing/:id/preview', requireAuth, async (req, res) => {
+  if (!mediaProcessing.ID.test(req.params.id)) return res.status(400).json({ error: 'Invalid media job identity' });
+  res.set('Cache-Control', 'no-store, private');
+  try {
+    if (req.headers.range && !/^bytes=\d*-\d*$/.test(req.headers.range)) {
+      return res.status(416).json({ error: 'Unsupported review range' });
+    }
+    const response = await mediaProcessing.request(mediaProcessingIntegrations(),
+      `/jobs/${req.params.id}/preview`, { signal: AbortSignal.timeout(3600000),
+        owner: mediaProcessingOwner(req), range: req.headers.range });
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Content-Type', response.headers.get('Content-Type') || 'application/octet-stream');
+    for (const header of ['Content-Length', 'Content-Range', 'Accept-Ranges', 'Content-Disposition']) {
+      if (response.headers.get(header)) res.set(header, response.headers.get(header));
+    }
+    res.status(response.status);
+    const reader = require('node:stream').Readable.fromWeb(response.body);
+    res.once('close', () => reader.destroy());
+    reader.once('error', () => {
+      logger.warn('app', 'Media review transfer failed', {}, req.ip);
+      if (!res.headersSent) res.status(502);
+      res.destroy();
+    });
+    reader.pipe(res);
+  } catch (error) { mediaProcessingError(req, res, error); }
+});
+
 app.get('/api/curator/workbench', requireAuth, async (req, res) => {
   res.set('Cache-Control', 'no-store, private');
   res.set('Vary', 'Cookie');
   try {
     const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
     const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
-    res.json(await mediaWorkbench.inspect(req.query, integrations, process.env));
+    res.json({ ...await mediaWorkbench.inspect(req.query, integrations, process.env),
+      processingConfigured: Boolean(integrations.mediaWorkerUrl && integrations.mediaWorkerToken) });
   } catch (error) {
     logger.warn('app', 'Media workbench evidence unavailable', { code: error.code || 'MEDIA_UPSTREAM' }, req.ip);
     const status = error.code === 'MEDIA_INVALID_INPUT' ? 400 : error.code === 'MEDIA_UNCONFIGURED' ? 503
