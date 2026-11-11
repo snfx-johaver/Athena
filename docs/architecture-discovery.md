@@ -11,6 +11,49 @@ search configuration and execution belong to OpenClaw, not this inventory.
 The SearXNG address also remains available to the retained non-native website
 search route; relocating the field does not activate that route for native Frost.
 
+## Ollama model explorer
+
+**Explore views > Ollama models** adapts the useful inspection contracts from
+the supplied Ollama Model Manager package without installing its Flask app,
+second Ollama daemon/model volume, NVML sidecar or GPU recreation script.
+The archive provides no license or upstream attribution; no bundled source is
+copied. Its registry HTML scraping and disk-size-based VRAM fit estimates are
+not runtime evidence and are not used.
+
+The authenticated `GET /api/architecture/ollama` reads the existing native
+`models.providers.ollama` through the paired Gateway with `operator.read` when
+OpenClaw is enabled. Otherwise it reuses the saved local service URL/key.
+A native lookup failure never selects a different backend. Native unresolved
+or redacted credentials fail explicitly. `GET /api/version` verifies the
+Ollama protocol before inventory is accepted. `GET /api/tags` and `GET /api/ps`
+then report installed models and residency independently; a missing/invalid
+source is unavailable, not an empty success. Shared digests are not labelled
+parent/alias relationships.
+
+`POST /api/architecture/ollama/details` is an authenticated, CSRF-protected,
+rate-limited metadata read of an installed model using Ollama `/api/show`.
+Only whitelisted metadata and architecture context limits leave the server,
+not Modelfiles, templates, system prompts or raw provider configuration.
+Context limits are not runtime context settings. Declared native model
+assignments are not active-use evidence.
+
+Reads share a demand-driven 60-second single-flight cache; there is no new
+background poller. Upstream requests reject redirects, cover body reads with
+a four-second timeout and reuse the Architecture one-MiB response limit.
+Installed/resident lists are limited to 512 entries. Host GPU metrics reuse
+the existing infrastructure reading, not NVML. Per-GPU attribution remains
+explicitly unavailable. Admin > Integrations > Assistant shows the effective
+origin, source and observation time using the same read; there are no new
+settings or secret prefills, and no DB/deployment configuration delta.
+
+All six package mutations (pull, copy, load, unload, delete, GPU allocation)
+are visibly blocked. There are deliberately no mutation endpoints. Neither
+`/api/ps`, declared assignments nor operator confirmation proves that all
+consumers are idle. Pull can replace an installed tag; loading can evict
+models serving Frost or speech; GPU changes restart the shared daemon.
+Safe controls require an established cross-consumer maintenance/admission
+contract first. The existing native model warmer remains authoritative.
+
 SearXNG supplies search results; it is not needed to monitor other services.
 An authorized Portainer source reports container state; UniFi reports network
 health; Loki/Alloy report log observations. Those are distinct from

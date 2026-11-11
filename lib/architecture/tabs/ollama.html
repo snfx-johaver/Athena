@@ -1,0 +1,24 @@
+<div class="zone cyan">
+  <h2>Ollama models</h2>
+  <p>Inspect the existing model service without changing Frost or OpenClaw. Installed models, residency and declared assignments are separate evidence; none proves a model is idle.</p>
+  <div class="arch-ollama-connection" role="status" aria-live="polite">Connection has not been checked.</div>
+  <button type="button" class="arch-ollama-refresh">Read model inventory</button>
+</div>
+<div class="zone blue">
+  <h2>Installed and resident models</h2>
+  <label class="arch-ollama-filter">Filter installed models
+    <input type="search" class="arch-ollama-search" maxlength="200" placeholder="Name, family or quantization" />
+  </label>
+  <div class="arch-ollama-models" aria-live="polite">Open this view to read the model catalogue.</div>
+  <div class="arch-ollama-details" role="status" aria-live="polite"></div>
+</div>
+<div class="zone green">
+  <h2>Shared GPU resources</h2>
+  <div class="arch-ollama-metrics"></div>
+  <p>Host metrics reuse the existing infrastructure source. Per-GPU temperature, power and process attribution are unavailable: no NVML sidecar or privileged Docker access has been added. Model VRAM residency comes from Ollama, not a prediction that another model will fit.</p>
+</div>
+<div class="zone amber">
+  <h2>Management and runtime ownership</h2>
+  <p>OpenClaw owns provider/model assignments and the existing model warmer owns residency. This explorer has no mutation endpoints. Safe maintenance needs coordinated admission across all consumers, not just a confirmation or a resident-model check.</p>
+  <div class="arch-ollama-operations"></div>
+</div>

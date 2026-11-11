@@ -105,6 +105,7 @@ const {
   PRE_LISTENER_SOURCE,
 } = require('./lib/preListener');
 const { createModelWarmer, resolveOpenclawWarmupTarget } = require('./lib/modelWarmer');
+const { createOllamaExplorer, nativeConnection: nativeOllamaConnection } = require('./lib/ollamaExplorer');
 const { resolveAiProviderName } = require('./lib/aiProvider');
 const {
   isOpenclawExclusive,
@@ -3152,6 +3153,45 @@ app.post('/api/architecture/status/refresh', requireAuth, architectureRefreshLim
   } catch (error) {
     logger.error('app', 'Architecture manual rebuild failed', { message: error.message });
     res.status(503).json({ error: 'Architecture discovery rebuild failed; previous view retained. Retry refresh.' });
+  }
+});
+
+const ollamaExplorer = createOllamaExplorer({
+  resolveConnection: async () => {
+    const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+    const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+    if (integrations.openclawEnabled === true) {
+      const connection = await connectGateway({
+        env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+        scopes: ['operator.read'], clientDisplayName: 'SNFX Ollama explorer (read only)',
+      });
+      try {
+        return nativeOllamaConnection(await connection.request('config.get', {}, 4000));
+      } finally { connection.stop(); }
+    }
+    return { baseUrl: getLocalAIBase(), apiKey: getLocalAIKey(),
+      source: 'Existing local service settings / deployment environment',
+      assignments: settings.integrations?.localaiChatModel
+        ? [{ owner: 'Website local model (declared)', model: settings.integrations.localaiChatModel }] : [] };
+  },
+});
+
+app.get('/api/architecture/ollama', requireAuth, async (req, res) => {
+  architectureHeaders(res);
+  const result = await ollamaExplorer.getOverview();
+  if (result.state === 'unavailable') logger.warn('app', 'Ollama explorer unavailable', { reason: result.reason });
+  res.status(result.state === 'unavailable' ? 503 : 200).json(result);
+});
+
+// Ollama's show operation uses POST but is metadata-only; never return templates,
+// Modelfiles, system prompts or raw provider configuration to the browser.
+app.post('/api/architecture/ollama/details', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
+  architectureHeaders(res);
+  try {
+    res.json(await ollamaExplorer.getDetails(req.body?.model));
+  } catch (error) {
+    logger.warn('app', 'Ollama model details unavailable', { reason: error.code || 'details_failed' });
+    res.status(error.status || 503).json({ error: error.code || 'details_failed' });
   }
 });
 

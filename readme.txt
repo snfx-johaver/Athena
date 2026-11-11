@@ -1482,6 +1482,7 @@ snfx-online/
     globalRateLimitPolicy.js  Shared global AI request limiter policy and provider-aware retry timing
     writingAssistant.js       Bounded local-model editorial transformations
     modelWarmer.js            Keeps the chat model resident; kills a 2.3s cold start
+    ollamaExplorer.js         Bounded native Ollama model inventory, residency and metadata; no runtime mutations or duplicate configuration
     frostActions.js           Validates and authorizes actionable board items
     frostActionStore.js       Durable queue, lease and outcome storage for board actions
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
