@@ -233,6 +233,7 @@ async function main() {
     const functions = ['collectAdditionalCuratorFields', 'applyAdditionalCuratorFields'].map(name =>
       source.match(new RegExp(`  function ${name}\\(data\\) \\{[\\s\\S]*?\\n  \\}`))[0]).join('\n');
     const nodes = {};
+    nodes['int-media-subtitle-language'] = { value: ' NL ' };
     for (const id of providers.IDS) {
       nodes[`int-${id}-url`] = { value: `https://${id}.test` };
       nodes[`int-${id}-key`] = { value: 'edited-fixture-key', placeholder: '(not set)' };
@@ -241,6 +242,7 @@ async function main() {
       getElementById: id => nodes[id],
     });
     const first = {}; api.collectAdditionalCuratorFields(first);
+    assert.strictEqual(first.mediaSubtitleLanguage, 'nl');
     const retry = {}; api.collectAdditionalCuratorFields(retry);
     assert.deepStrictEqual(retry, first);
     assert.strictEqual(nodes['int-sabnzbd-key'].value, 'edited-fixture-key');

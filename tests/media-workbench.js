@@ -3,6 +3,8 @@
 const assert = require('node:assert/strict');
 const workbench = require('../lib/mediaWorkbench');
 const view = require('../public/js/media-workbench');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const integrations = {
   mediaSubtitleLanguage: 'nl',
@@ -59,6 +61,53 @@ async function main() {
       assert.throws(() => workbench.validateQuery(input), { code: 'MEDIA_INVALID_INPUT' });
     }
     assert.equal(workbench.validateQuery({ kind: 'episode', seriesId: '14' }).seriesId, 14);
+  });
+  await check('Admin target language is instance-scoped, validated and preserved independently of existing provider credentials', () => {
+    const { applyIntegrationUpdates } = require('../lib/curatorServices');
+    assert.deepEqual(applyIntegrationUpdates({ bazarrApiKey: 'fixture' }, { mediaSubtitleLanguage: ' NL ' }),
+      { bazarrApiKey: 'fixture', mediaSubtitleLanguage: 'nl' });
+    for (const mediaSubtitleLanguage of [null, ['nl'], 'dutch', 'n1', '<>']) {
+      assert.throws(() => applyIntegrationUpdates({}, { mediaSubtitleLanguage }), { code: 'CURATOR_INVALID_INPUT' });
+    }
+    assert.equal(applyIntegrationUpdates({ mediaSubtitleLanguage: 'nl' }, {}).mediaSubtitleLanguage, 'nl');
+    assert.equal(applyIntegrationUpdates({}, { mediaSubtitleLanguage: '' }).mediaSubtitleLanguage, '');
+    const persistence = require('../lib/instanceSettingsPersistence');
+    const fakeCrypto = { encrypt: value => 'enc:' + '0'.repeat(24) + ':' + '0'.repeat(32) + ':' + Buffer.from(value).toString('hex'),
+      isEncrypted: value => value.startsWith('enc:') };
+    const saved = persistence.protectSettings({ integrations: { mediaSubtitleLanguage: 'nl' } }, fakeCrypto);
+    assert.equal(saved.settings.integrations.mediaSubtitleLanguage, 'nl');
+  });
+  await check('authenticated workbench route keeps queries bounded, returns explicit failures and never publishes cacheable evidence', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    const start = source.indexOf("app.get('/api/curator/workbench'");
+    const end = source.indexOf('const curatorMediaActionsPending', start);
+    assert(start >= 0 && end > start);
+    let handler, runs = 0;
+    const requireAuth = () => {};
+    const setup = new Function('app', 'requireAuth', 'normalizeSettingsStore', 'readJSON',
+      'defaultIntegrations', 'mediaWorkbench', 'logger', source.slice(start, end));
+    setup({ get(route, auth, run) {
+      assert.equal(route, '/api/curator/workbench');
+      assert.equal(auth, requireAuth);
+      handler = run;
+    } }, requireAuth, value => ({ settings: value }), () => ({ integrations }), () => ({}),
+    { inspect: async (query, settings) => {
+      runs++;
+      assert.equal(settings.mediaSubtitleLanguage, 'nl');
+      workbench.validateQuery(query);
+      return { marker: 'provider-evidence' };
+    } }, { warn() {} });
+    const headers = {};
+    const response = { set(key, value) { headers[key] = value; return this; },
+      json(value) { this.body = value; return this; }, status(value) { this.code = value; return this; } };
+    await handler({ query: {} }, response);
+    assert.equal(response.body.marker, 'provider-evidence');
+    assert.equal(headers['Cache-Control'], 'no-store, private');
+    assert.equal(headers.Vary, 'Cookie');
+    await handler({ query: { pathname: '/arbitrary' } }, response);
+    assert.equal(response.code, 400);
+    assert.match(response.body.error, /supported media/);
+    assert.equal(runs, 2);
   });
   await check('movie inventory joins by exact provider identity, filters/paginates and caches on demand without extra calls', async () => {
     const calls = [];
@@ -204,6 +253,30 @@ async function main() {
     await controller.mount(element, { state, tab: 'subtitles' });
     assert.equal(state.query.review, undefined);
     assert.notEqual(scopes[1], scopes[2]);
+  });
+  await check('shared controller actually uses workbench evidence and removes stale content when an explicit refresh fails', async () => {
+    const pulse = require('../public/js/curator-pulse');
+    let reads = 0, fail = false, listener;
+    const node = { isConnected: true, attributes: {}, innerHTML: '',
+      addEventListener(_name, run) { listener = run; },
+      setAttribute(key, value) { this.attributes[key] = value; },
+      getAttribute(key) { return this.attributes[key]; },
+      removeAttribute(key) { delete this.attributes[key]; },
+      querySelectorAll() { return []; } };
+    await pulse.mount(node, { scope: {}, renderView: data => `<p>${data.marker}</p>`,
+      fetchImpl: async () => { throw Error('Must not fetch unrelated Media Pulse evidence'); },
+      loadEvidence: async () => {
+        reads++;
+        if (fail) throw Error('Fixture refresh unavailable');
+        return { marker: 'workbench-owned' };
+      } });
+    assert.equal(node.innerHTML, '<p>workbench-owned</p>');
+    fail = true;
+    await listener({ target: { closest: selector => selector === '[data-cp-refresh]' ? {} : null } });
+    assert.equal(reads, 2);
+    assert.doesNotMatch(node.innerHTML, /workbench-owned/);
+    assert.match(node.innerHTML, /Fixture refresh unavailable/);
+    assert.match(node.innerHTML, /Previous evidence is not shown as current/);
   });
   await check('native presentation escapes provider text, separates incomplete execution and exposes only existing exact-target search', async () => {
     const service = workbench.createWorkbench({ read: async config => config.id === 'radarr'

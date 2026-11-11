@@ -53,6 +53,7 @@ const architectureService = require('./lib/architectureService');
 const architectureTopology = require('./lib/architecture/topology');
 const { createArchitectureConfig } = require('./lib/architecture/config');
 const curatorServices = require('./lib/curatorServices');
+const mediaWorkbench = require('./lib/mediaWorkbench').createWorkbench();
 const {
   uploadExtension,
   sanitiseUploadFilename,
@@ -4346,6 +4347,21 @@ app.post('/api/kometa/jobs/:id/cancel', requireAuth, verifyCsrf, async (req, res
   }
 });
 
+app.get('/api/curator/workbench', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  res.set('Vary', 'Cookie');
+  try {
+    const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+    const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+    res.json(await mediaWorkbench.inspect(req.query, integrations, process.env));
+  } catch (error) {
+    logger.warn('app', 'Media workbench evidence unavailable', { code: error.code || 'MEDIA_UPSTREAM' }, req.ip);
+    const status = error.code === 'MEDIA_INVALID_INPUT' ? 400 : error.code === 'MEDIA_UNCONFIGURED' ? 503
+      : error.code === 'MEDIA_BUSY' ? 429 : 502;
+    res.status(status).json({ error: error.message });
+  }
+});
+
 const curatorMediaActionsPending = new Set();
 app.post('/api/curator/media/action', requireAuth, verifyCsrf, frostIngestLimiter, async (req, res) => {
   const providers = require('./lib/curatorMediaProviders');
@@ -6165,7 +6181,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   try {
     Object.assign(updated, curatorServices.applyIntegrationUpdates(updated, body));
   } catch (err) {
-    if (err.code === 'CURATOR_INVALID_URL') return res.status(400).json({ error: err.message });
+    if (['CURATOR_INVALID_URL', 'CURATOR_INVALID_INPUT'].includes(err.code)) return res.status(400).json({ error: err.message });
     throw err;
   }
 

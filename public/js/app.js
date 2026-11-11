@@ -4447,6 +4447,9 @@
   }
 
   function kometaRenderPanel() {
+    if (['index', 'optimize', 'subtitles'].includes(kometaState.tab)) {
+      return '<div data-media-workbench role="region" aria-label="Media workbench"><p>Reading current library evidence...</p></div>';
+    }
     if (kometaState.tab === 'galaxy') return kometaRenderGalaxy();
     if (kometaState.tab === 'activity') return kometaRenderActivity();
     if (kometaState.tab === 'operations') return kometaRenderOperations();
@@ -4471,12 +4474,22 @@
       const panel = root.querySelector('.kmt-panel');
       if (panel) {
         const tab = kometaState.tab;
+        const workbench = ['index', 'optimize', 'subtitles'].includes(tab);
         const protectedTab = ['galaxy', 'people', 'separators'].includes(tab);
         const executive = ['overview', 'operations'].includes(tab) && kometaState.overview;
         const markup = kometaRenderPanel();
-        panel.innerHTML = protectedTab || executive ? markup
+        panel.innerHTML = protectedTab || executive || workbench ? markup
           : '<div class="media-executive me-workspace">' + markup + '</div>';
         if (protectedTab) return;
+        if (workbench) {
+          kometaState.workbenchController ||= window.SNFXMediaWorkbench.createController();
+          kometaState.workbenchViews ||= {};
+          const state = kometaState.workbenchViews[tab] ||= { repaint: kometaPaint };
+          kometaState.workbenchController.mount(panel.querySelector('[data-media-workbench]'), {
+            tab, state, actionScope: kometaState, csrfToken: frostCsrfToken,
+          });
+          return;
+        }
         const view = panel.querySelector('.media-executive');
         if (executive) {
           const scope = kometaState;
@@ -5388,6 +5401,9 @@
             '<button class="kmt-tab is-active" role="tab" aria-selected="true" data-kmt-tab="overview">Overview</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="galaxy">Galaxy</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="operations">Operations</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="index">Media Index</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="optimize">Media Manager</button>' +
+            '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="subtitles">Subtitle Manager</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="people">People</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="separators">Separator Posters</button>' +
             '<button class="kmt-tab" role="tab" aria-selected="false" data-kmt-tab="configuration">Configuration</button>' +

@@ -4096,6 +4096,7 @@
   }
 
   function applyAdditionalCuratorFields(data) {
+    document.getElementById('int-media-subtitle-language').value = data.mediaSubtitleLanguage || '';
     for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
       document.getElementById(`int-${id}-url`).value = data[`${id}Url`] || '';
       document.getElementById(`int-${id}-key`).value = '';
@@ -4104,6 +4105,7 @@
   }
 
   function collectAdditionalCuratorFields(data) {
+    data.mediaSubtitleLanguage = document.getElementById('int-media-subtitle-language').value.trim().toLowerCase();
     for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
       data[`${id}Url`] = document.getElementById(`int-${id}-url`).value.trim();
       const key = document.getElementById(`int-${id}-key`);

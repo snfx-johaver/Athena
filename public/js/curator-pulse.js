@@ -218,11 +218,13 @@
     </div>`;
   }
 
-  async function mount(element, { board, scope, csrfToken, renderView = buildView, initialData, onData,
+  async function mount(element, { board, scope, actionScope = scope, csrfToken, renderView = buildView, initialData, onData, loadEvidence,
     fetchImpl = root.fetch.bind(root),
     confirmImpl = message => root.confirm(message) }) {
     let entry = cache.get(scope);
     if (!entry) { entry = {}; cache.set(scope, entry); }
+    let actions = cache.get(actionScope);
+    if (!actions) { actions = {}; cache.set(actionScope, actions); }
     if (initialData) {
       renderView(initialData, board);
       entry.data = initialData;
@@ -240,14 +242,14 @@
       element.querySelectorAll('[data-cp-media]').forEach(control => {
         const key = control.dataset.cpMedia;
         visible.add(key);
-        const state = entry.mediaResults?.get(key);
-        control.disabled = Boolean(entry.mediaPending || state);
+        const state = actions.mediaResults?.get(key);
+        control.disabled = Boolean(actions.mediaPending || state);
         control.setAttribute('aria-busy', String(state?.state === 'pending'));
         if (state) control.textContent = state.label;
         paint(control.closest('.cp-action').querySelector('[data-cp-media-feedback]'), state);
       });
       element.querySelectorAll('[data-cp-provider-feedback]').forEach(node => {
-        const latest = [...(entry.mediaResults || [])].reverse()
+        const latest = [...(actions.mediaResults || [])].reverse()
           .find(([, state]) => state.service === node.dataset.cpProviderFeedback);
         paint(node, latest && !visible.has(latest[0]) ? latest[1] : null);
       });
@@ -255,11 +257,15 @@
     async function refresh(force) {
       if (!entry.pending && (force || !entry.data || Date.now() - entry.savedAt > 60000)) {
         entry.pending = (async () => {
-          const response = await fetchImpl('/api/curator/overview?pulse=1', {
-            cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(30000),
-          });
-          if (!response.ok) throw new Error(`Media evidence unavailable (HTTP ${response.status}).`);
-          const data = await response.json();
+          let data;
+          if (loadEvidence) data = await loadEvidence();
+          else {
+            const response = await fetchImpl('/api/curator/overview?pulse=1', {
+              cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(30000),
+            });
+            if (!response.ok) throw new Error(`Media evidence unavailable (HTTP ${response.status}).`);
+            data = await response.json();
+          }
           renderView(data, board);
           entry.data = data;
           entry.savedAt = Date.now();
@@ -290,14 +296,14 @@
       const media = event.target.closest('[data-cp-media]');
       if (media) {
         const key = media.dataset.cpMedia;
-        if (entry.mediaPending || entry.mediaResults?.has(key)) return;
+        if (actions.mediaPending || actions.mediaResults?.has(key)) return;
         let input;
         try { input = JSON.parse(key); } catch { return; }
         if (!providerIds.includes(input.service) || !mediaOperations[input.operation]) return;
         if (!confirmImpl(mediaOperations[input.operation])) return;
-        entry.mediaPending = true;
-        entry.mediaResults ||= new Map();
-        entry.mediaResults.set(key, { service: input.service, state: 'pending', label: 'Submitting...',
+        actions.mediaPending = true;
+        actions.mediaResults ||= new Map();
+        actions.mediaResults.set(key, { service: input.service, state: 'pending', label: 'Submitting...',
           message: `Submitting ${input.service} request. Waiting for the provider; do not press again.` });
         paintMediaFeedback();
         try {
@@ -313,14 +319,14 @@
           if (receipt.service !== input.service || receipt.operation !== input.operation || receipt.id !== input.id
               || !['observed', 'acknowledged', 'queued', 'tested'].includes(receipt.result)
               || typeof receipt.message !== 'string') throw new Error('Unexpected provider receipt; check its current state.');
-          entry.mediaResults.set(key, { service: input.service, state: 'accepted', label: {
+          actions.mediaResults.set(key, { service: input.service, state: 'accepted', label: {
             observed: input.operation === 'pause-download' ? 'Pause confirmed' : 'Resume confirmed',
             acknowledged: 'Search acknowledged', queued: 'Sync queued', tested: 'Test passed',
           }[receipt.result], message: `${receipt.message} Response received ${date(new Date().toISOString())}.` });
         } catch (error) {
-          entry.mediaResults.set(key, { service: input.service, state: 'error', label: 'Not confirmed',
+          actions.mediaResults.set(key, { service: input.service, state: 'error', label: 'Not confirmed',
             message: `${error.message} No automatic retry was made. Inspect the provider before reloading this page to make another attempt.` });
-        } finally { entry.mediaPending = false; }
+        } finally { actions.mediaPending = false; }
         if (element.isConnected) paintMediaFeedback();
         return;
       }

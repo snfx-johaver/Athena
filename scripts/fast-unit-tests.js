@@ -12,6 +12,7 @@ const suites = [
   'speech-chunker.js',
   'speech-emoji.js',
   'kometa-sort.js',
+  'media-workbench.js',
   'frost-simple-commands.js',
   'frost-native-entry.js',
   'openclaw-conversation.js',

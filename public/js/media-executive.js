@@ -178,14 +178,11 @@
   }
   function subtitles(data) {
     const bazarr = data.bazarr || {};
-    const items = ['movies', 'episodes'].flatMap(kind => (bazarr[kind]?.items || []).map(item =>
-      row(item.title, `${kind}${item.episode ? ' / ' + item.episode : ''} / ${item.languages?.join(', ') || 'Missing languages unknown'}`,
-        kind === 'movies' ? action('bazarr', 'search-movie-subtitles', item.id, `Search missing subtitles for ${item.title}`, 'search') : '')));
-    return card('Bazarr / Subtitles', `<header class="me-provider-head"><span>Language-profile backlog</span>${link(bazarr, 'Open Bazarr')}</header>
+    return card('Bazarr / Subtitles', `<header class="me-provider-head"><span>Language-profile backlog</span>
+      ${button('Open Subtitle Manager', 'open', 'data-kmt-open-tab="subtitles"')}${link(bazarr, 'Open Bazarr')}</header>
       <dl class="me-facts"><div><dt>Movies missing subtitles</dt><dd>${number(bazarr.movies?.total)}</dd></div><div><dt>Episodes missing subtitles</dt><dd>${number(bazarr.episodes?.total)}</dd></div></dl>
-      ${items.length ? rows(items) : empty(bazarr.movies?.total === 0 && bazarr.episodes?.total === 0 ? 'Both backlogs measured empty.' : 'Subtitle backlog items unavailable.')}
       ${fallbackFeedback('bazarr')}`,
-    `Bazarr snapshot ${date(bazarr.checkedAt)}. Up to 8 per kind. Movie search is exact-target and confirmed; episode actions stay in Bazarr. Acknowledgement does not prove subtitles were found or written.`);
+    `Bazarr snapshot ${date(bazarr.checkedAt)}. Open Subtitle Manager for file evidence and confirmed searches. Backlog counts follow Bazarr language profiles, not the workbench target-language coverage.`);
   }
   function profiles(data) {
     const profilarr = data.profilarr || {};
@@ -270,7 +267,7 @@
       control.innerHTML = icon(name);
     }
   }
-  const api = { render, chart, enhance };
+  const api = { render, chart, enhance, icon };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXMediaExecutive = api;
 })(typeof window !== 'undefined' ? window : globalThis);

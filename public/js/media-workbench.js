@@ -12,7 +12,8 @@
     compression: 'Review HEVC', compatibility: 'Review compatibility', 'inspect-dv': 'Inspect Dolby Vision', none: 'No specific candidate' };
   const titles = { index: 'Media Index', optimize: 'Media Manager', subtitles: 'Subtitle Manager' };
   function button(label, symbol, attributes = '') {
-    return `<button type="button" class="me-icon" aria-label="${escape(label)}" title="${escape(label)}" ${attributes}><span aria-hidden="true">${symbol}</span></button>`;
+    const name = ({ '&#128269;': 'search', '&#8635;': 'refresh', '&#8592;': 'open', '&#8594;': 'open' })[symbol] || 'info';
+    return `<button type="button" class="me-icon" aria-label="${escape(label)}" title="${escape(label)}" ${attributes}>${shared.icon(name)}</button>`;
   }
   function option(value, label, selected) {
     return `<option value="${escape(value)}"${value === selected ? ' selected' : ''}>${escape(label)}</option>`;
@@ -28,7 +29,7 @@
       <label><span>${escape(data.targetLanguage.toUpperCase())} subtitles</span><select name="subtitle">${option('', 'Any coverage', query.subtitle)}
         ${['present', 'missing', 'hi-only', 'unknown'].map(value => option(value, labels[value], query.subtitle)).join('')}</select></label>
       <label><span>Sort</span><select name="sort">${option('title', 'Title', query.sort)}${option('size', 'Largest files', query.sort)}${option('codec', 'Codec', query.sort)}</select></label>` : ''}
-      <button type="submit" class="me-icon" aria-label="Apply library filters" title="Apply library filters"><span aria-hidden="true">&#128269;</span></button>
+      <button type="submit" class="me-icon" aria-label="Apply library filters" title="Apply library filters">${shared.icon('search')}</button>
     </form>`;
   }
   function metric(label, value, detail) {
@@ -99,7 +100,7 @@
       ${tab === 'optimize' ? `<article class="me-card mw-execution"><h4>Execution requires an isolated worker</h4>
         <p class="me-note">No media job is running from this view. The package uses GPU encoding, even for its CPU-labelled slots. Frost GPU and inference services are not used.</p>
         <p class="me-note">Connect a separately admitted worker before queueing. Output must stay in private scratch until preview and explicit accept; the original stays untouched before acceptance.</p>
-        <a class="me-icon" href="/admin/#integrations/media" aria-label="Open Media configuration" title="Open Media configuration"><span aria-hidden="true">&#9881;</span></a></article>` : ''}
+        <a class="me-icon" href="/admin/#integrations/media" aria-label="Open Media configuration" title="Open Media configuration">${shared.icon('settings')}</a></article>` : ''}
       ${tab === 'subtitles' && !series ? `<nav class="mw-pipeline" aria-label="Subtitle workflow">${[
         ['1', 'Extract'], ['2', 'Transcribe'], ['3', 'HI cleanup'], ['4', 'Translate'], ['5', 'Sync'],
       ].map(([step, label]) => `<span><b>${step}</b>${label}</span>`).join('<i aria-hidden="true">&#8594;</i>')}</nav>
@@ -120,7 +121,7 @@
   function createController({ fetchImpl = root.fetch.bind(root), pulse = root.SNFXCuratorPulse } = {}) {
     const scopes = new Map();
     return {
-      async mount(element, { tab = 'index', state, csrfToken }) {
+      async mount(element, { tab = 'index', state, actionScope, csrfToken }) {
         if (!state.query) state.query = { kind: 'movie', page: '1' };
         if (tab === 'optimize') state.query.review = '1';
         else delete state.query.review;
@@ -132,7 +133,7 @@
         const scope = scopes.get(key);
         const mount = async () => {
           if (!element.isConnected) return;
-          await pulse.mount(element, { scope, csrfToken, fetchImpl,
+          await pulse.mount(element, { scope, actionScope, csrfToken, fetchImpl,
             renderView: data => render(data, tab),
             loadEvidence: async () => {
               const response = await fetchImpl('/api/curator/workbench?' + new URLSearchParams(state.query), {

@@ -734,7 +734,19 @@ no authentication of any kind. Ten tabs, all behind requireAuth:
   Galaxy    Plex-owned movie/library visualisation and Kometa collection run map.
 
 Main Media uses media-executive.js and strictly wrapper-scoped
-media-executive.css. Configuration, YAML, Run, Documentation and Activity retain
+media-executive.css. Media Index adds demand-driven Radarr movie files and
+selected-series Sonarr files, joined to Bazarr by exact identities. Media
+Manager shows metadata review candidates, not predicted savings or queued
+work. Subtitle Manager owns file-level coverage and existing confirmed Bazarr
+movie searches; Operations retains only the profile-backlog summary. Target
+language belongs in Admin > Integrations > Media and the instance database.
+Unknown, forced-only and HI-only tracks never count as full target coverage;
+timing remains unverified. Reads are bounded, cached and manually refreshed.
+There is no duplicate scanner, background worker, Frost model/GPU use or
+automatic media-file replacement. The package's extraction, transcription,
+cleanup, translation, sync and optimization execution remain unavailable until
+a separately admitted execution path is implemented and configured.
+Configuration, YAML, Run, Documentation and Activity retain
 their existing workflows with readable theme-aware surfaces and named icon
 controls. Galaxy, People and Separator Posters never receive the wrapper,
 enhancer or new action controller; their markup, styling and handlers stay
@@ -745,6 +757,7 @@ sync or acknowledged subtitle search is not reported as completed. Refresh is
 read-only and manual; no added polling or automatic action retries.
 
 Endpoints:
+  GET /api/curator/workbench    Authenticated bounded native media inventory
   GET /api/kometa/people        { configured, actors, directors }
   PUT /api/kometa/people        Validate -> back up -> write (requires CSRF)
   GET /api/kometa/people-metrics Plex movie/TV coverage for saved people
@@ -1505,6 +1518,7 @@ snfx-online/
     curatorPulse.js           Live bounded media evidence and retained Curator board identities
     councilBoardEvidence.js   Private canonical board reads with scoped measurements and explicit gaps
     curatorServices.js        Server-only Seerr/Radarr/Sonarr status and inventory clients
+    mediaWorkbench.js         Bounded provider-file inventory, subtitle evidence and review candidates
     kometaConfig.js           Sanitized read-only Kometa config and library summary
     kometaDefinitions.js      Read-only bounded YAML inventory and syntax validation
     kometaDefinitionsEditor.js Manifest-gated YAML validation, diff, history and atomic save
@@ -1639,6 +1653,7 @@ snfx-online/
       social-insights.css     Responsive, theme-aware social analytics dashboard
       media-executive.css     Strictly scoped main Media surfaces, charts and responsive controls
       executive-boards.css    Shared Council executive cards, charts and accessible action icons
+      media-workbench.css     Scoped library, review and subtitle workbench layouts
     ui/styles/
       chat-mode-bar.css       Frost-styled segmented mode bar and reduced-motion behavior
       code-rain.css           Transparent data-stream background and themed Code Rain toggle
@@ -1652,6 +1667,7 @@ snfx-online/
       curator-pulse.js        Executive Media Pulse charts, source coverage and confirmed job controls
       media-executive.js      Main Media overview, provider operations and named icon controls
       executive-boards.js     Council executive renderer and separate read-only operational evidence
+      media-workbench.js      Native media inventory, review and subtitle evidence tabs
       social-insights.js      Social page navigation, reporting dashboard and Admin setup links
       site-analytics.js       Existing GA4 reader views and qualified engagement events
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
@@ -1923,6 +1939,7 @@ snfx-online/
     media-executive.js        Main Media evidence, exact-item controls and excluded-tab preservation
     executive-boards.js       Council evidence graphics, urgent-item ordering and local action feedback
     council-board-evidence.js Canonical identity, bounded real reads and cross-domain gap controls
+    media-workbench.js        Offline inventory, coverage, bounded reads and renderer/controller controls
     kometa-manager.js         TMDb/Radarr, manifest YAML and isolated runner contracts
     kometa-runner.js           Runner status against real log errors, exit codes and image wiring
     kometa-separators.js      PNG decode/hash/path/backup and mount boundaries

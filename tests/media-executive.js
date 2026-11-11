@@ -5,6 +5,17 @@ const path = require('node:path');
 const vm = require('node:vm');
 const view = require('../public/js/media-executive');
 const controller = require('../public/js/curator-pulse');
+const workbenchView = require('../public/js/media-workbench');
+const workbench = require('../lib/mediaWorkbench');
+
+function renderControls(data, service) {
+  if (service !== 'bazarr') return view.render(data, 'operations');
+  const items = data.bazarr.movies.items.map(item => workbench.fileRow({ id: item.id, size: 0 },
+    { kind: 'movie', id: item.id, title: item.title }, { subtitles: [], missing_subtitles: [{ code2: 'nl' }] }, 'nl'));
+  return workbenchView.render({ checkedAt: data.checkedAt, kind: 'movie', targetLanguage: 'nl',
+    query: { kind: 'movie' }, items, facets: workbench.summary(items), gaps: [],
+    total: items.length, inventoryTotal: items.length, page: 1, pageSize: 50 }, 'subtitles');
+}
 
 function fixture() {
   const at = new Date().toISOString();
@@ -87,7 +98,7 @@ async function main() {
     data.plex.partial = true;
     data.pulse.radarr.queue = null;
     data.pulse.checkedAt = '2020-01-01T00:00:00Z';
-    data.bazarr.movies.items[0].title = '<img src=x onerror=alert(1)>';
+    data.sabnzbd.queue.items[0].title = '<img src=x onerror=alert(1)>';
     data.sabnzbd.url = 'javascript:alert(1)';
     assert.match(view.render(data), /Stale or undated evidence/);
     assert.match(view.render(data), /Partial read \/ lower bound/);
@@ -100,15 +111,17 @@ async function main() {
   await check('all four providers expose evidence and only supported exact-target controls, no bulk or disabled mutations', () => {
     const operations = view.render(fixture(), 'operations');
     for (const service of ['SABnzbd', 'Bazarr', 'Profilarr', 'Prowlarr', 'Radarr', 'Sonarr', 'Seerr']) assert(operations.includes(service));
-    for (const operation of ['pause-download', 'search-movie-subtitles', 'sync-database', 'test-indexer']) assert(operations.includes(operation));
-    assert.equal((operations.match(/data-cp-media=/g) || []).length, 4);
+    for (const operation of ['pause-download', 'sync-database', 'test-indexer']) assert(operations.includes(operation));
+    assert.match(operations, /data-kmt-open-tab="subtitles"/);
+    assert.doesNotMatch(operations, /search-movie-subtitles/);
+    assert.equal((operations.match(/data-cp-media=/g) || []).length, 3);
     assert.match(operations, /1,280 KiB\/s/);
     assert.match(operations, /640 MiB/);
     assert.match(operations, /65% downloaded/);
     assert.match(operations, /1 failed in latest 1/);
     assert.match(operations, /failure evidence unavailable/);
     assert.match(operations, /Enablement is not reachability/);
-    assert.match(operations, /Acknowledgement does not prove/);
+    assert.match(operations, /Backlog counts follow Bazarr language profiles/);
     assert.match(operations, /first 6 shown/);
     assert.match(operations, /Import lists \/ 1/);
     assert.doesNotMatch(operations, /search-episode|grab-indexer|delete-download|data-cp-job/);
@@ -141,7 +154,7 @@ async function main() {
         await new Promise(resolve => { release = resolve; });
         return { ok: true, json: async () => ({ ...input, result, message: 'Fixture receipt, not completion.' }) };
       };
-      const options = { scope, initialData: data, renderView: value => view.render(value, 'operations'),
+      const options = { scope, initialData: data, renderView: value => renderControls(value, service),
         csrfToken: async () => 'fixture-csrf', confirmImpl: () => true, fetchImpl };
       await controller.mount(target.node, options);
       assert.equal(reads, 0, 'Initial snapshot must not trigger duplicate reads');
@@ -161,6 +174,11 @@ async function main() {
       assert.match(remount.feedback.textContent, /not completion/);
       await remount.node.listener(remount.event);
       assert.equal(posts, 1);
+      const filtered = element(input);
+      await controller.mount(filtered.node, { ...options, scope: {}, actionScope: scope });
+      assert.equal(filtered.control.disabled, true, 'Changing evidence filters cannot authorize a duplicate write');
+      await filtered.node.listener(filtered.event);
+      assert.equal(posts, 1);
       if (service === 'bazarr') {
         data.bazarr.movies.items = [];
         await controller.mount(remount.node, options);
@@ -171,7 +189,7 @@ async function main() {
     for (const authorized of [false, true]) {
       const target = element({ service: 'bazarr', operation: 'search-movie-subtitles', id: 7 });
       let posts = 0;
-      await controller.mount(target.node, { scope: {}, initialData: fixture(), renderView: value => view.render(value, 'operations'),
+      await controller.mount(target.node, { scope: {}, initialData: fixture(), renderView: value => renderControls(value, 'bazarr'),
         csrfToken: async () => authorized ? 'fixture-csrf' : '', confirmImpl: () => true,
         fetchImpl: async () => { posts++; throw Error('Fixture uncertain write'); } });
       await target.node.listener(target.event);
@@ -181,7 +199,7 @@ async function main() {
       assert.match(target.feedback.textContent, /No automatic retry/);
     }
     const target = element({ service: 'bazarr', operation: 'search-movie-subtitles', id: 7 });
-    await controller.mount(target.node, { scope: {}, initialData: fixture(), renderView: value => view.render(value, 'operations'),
+    await controller.mount(target.node, { scope: {}, initialData: fixture(), renderView: value => renderControls(value, 'bazarr'),
       confirmImpl: () => false, fetchImpl: async () => { throw Error('Declined action must not fetch'); } });
     await target.node.listener(target.event);
     assert.equal(target.feedback.hidden, true);

@@ -1022,6 +1022,11 @@
             <h3>🎬 Curator media services</h3>
             <p class="block-desc">One Curator Media Pulse combines library, requests, downloads, subtitles, profiles and indexers. Plex remains the owned-library source of truth; Sonarr remains read-only. Saving config does not run provider actions. Credentials stay encrypted server-side.</p>
             <div class="integration-status" id="int-curator-status"></div>
+            <div class="form-group">
+              <label for="int-media-subtitle-language">Subtitle target language</label>
+              <input type="text" id="int-media-subtitle-language" class="input" maxlength="2" pattern="[A-Za-z]{2}" placeholder="ISO language code, e.g. nl" />
+              <small class="form-hint">Stored in this instance's database. Used by Media Index and Subtitle Manager; does not change Bazarr profiles or start processing. Leave empty to keep workbench coverage unconfigured.</small>
+            </div>
             <div class="curator-service-list">
               <div class="curator-service-row">
                 <h4>Seerr</h4>
@@ -2143,7 +2148,7 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=1"></script>
-  <script src="/js/admin.js?v=119"></script>
+  <script src="/js/admin.js?v=120"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
