@@ -601,6 +601,32 @@ check('targeted widget commands reuse panels, expand and focus them, and leave p
   assert.equal(heading.focusCalls, 2);
   assert.equal(persisted, 2);
 });
+check('Cameras shortcut reuses the targeted reopen path and waits for account layout readiness', () => {
+  const start = frost.indexOf("    const cameraLauncher = document.createElement('button');");
+  const end = frost.indexOf('    registerWidget(agentTasksPanel', start);
+  assert(start > 0 && end > start);
+  let click, ready = false;
+  const button = { setAttribute() {}, addEventListener(_name, handler) { click = handler; } };
+  const notice = {}, calls = [];
+  new Function('document', 'catalogButton', 'contextNotice', 'isReady', 'applyTargetedWidgetCommand', `
+    const widgetPreferencesReady = isReady();
+    ${frost.slice(start, end)}
+  `)({ createElement: () => button }, { parentElement: { appendChild(element) { assert.equal(element, button); } } },
+    notice, () => ready, command => { calls.push(command); return { message: 'Opened UniFi cameras.' }; });
+  click();
+  assert.equal(calls.length, 0);
+  assert.match(notice.textContent, /Wait/);
+  ready = true;
+  new Function('document', 'catalogButton', 'contextNotice', 'applyTargetedWidgetCommand', `
+    const widgetPreferencesReady = true;
+    ${frost.slice(start, end)}
+  `)({ createElement: () => button }, { parentElement: { appendChild() {} } }, notice,
+    command => { calls.push(command); return { message: 'Opened UniFi cameras.' }; });
+  click();
+  assert.deepEqual(calls, [{ action: 'open', ids: ['unifi-cameras'] }]);
+  assert.equal(notice.textContent, 'Opened UniFi cameras.');
+  assert.match(frost, /cameraLauncher\.hidden = !enabledWidgetIds\.has\('unifi-cameras'\)/);
+});
 
 check('targeted minimize never reopens a removed widget', () => {
   const start = frost.indexOf('    function applyTargetedWidgetCommand(command, text)');

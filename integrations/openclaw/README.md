@@ -159,7 +159,7 @@ These are capabilities, not authorization for an agent to invent task changes.
 
 ## UniFi Protect camera widget
 
-Update the complete `snfx-unifi/` native extension to version 1.3.0 and reload
+Update the complete `snfx-unifi/` native extension to version 1.4.0 and reload
 the gateway. The camera viewer reuses its private Protect credentials
 (`credentialFiles.protect` or the supported `UNIFI_PROTECT_USERNAME`/
 `UNIFI_PROTECT_PASSWORD` deployment variables), configured console origin, and
@@ -175,30 +175,48 @@ camera selection, previous/next, grid/single, privacy, refresh and full-screen
 icon buttons. Standard widget controls dock, undock, resize, minimize and close
 it, with account-persisted placement. It discovers all authorized cameras
 (bounded to 32), rather than shipping six instance-specific IDs.
+The **Cameras** shortcut beside **Widgets** reopens the viewer even after its
+saved layout marks it closed; it does not reset other widgets or saved docking.
 
-These are **640x360 JPEG previews refreshed every five seconds**, not continuous
-video, recordings, two-way audio or RTSP exposure. Native Protect authentication
-and snapshot fetching stay server-side; the website receives only bounded,
-validated image bytes. The browser never receives console addresses, cookies
-or stream credentials. Frames do not enter model context or durable storage.
-Unavailable cameras and failed snapshots are shown explicitly, not as fresh
-frames. Verify compatibility read-only against the installed Protect release:
-the viewer uses its authenticated `/proxy/protect/api/bootstrap` and
-`/proxy/protect/api/cameras/{id}/snapshot` endpoints.
+The viewer uses **live HLS video**, the HLS streaming route also supported by
+Home Assistant's standard camera card. It is not a Home Assistant iframe and
+does not need a Home Assistant token. Native Protect authentication resolves an
+already-enabled RTSPS channel from `/proxy/protect/api/bootstrap`; it never
+enables channels or changes camera configuration. The application uses its
+existing FFmpeg binary to convert video to browser-compatible H.264 in short
+fragmented-MP4 HLS segments, without audio. Single view is capped at 1280x720
+and 12 fps; grid tiles at 640x360 and 6 fps, preserving aspect ratio without
+upscaling. Decoder, encoder and filter threading are bounded. This consumes
+application CPU, not camera recording quality. HLS.js is pinned and served locally;
+Safari can use native HLS. Startup latency depends on camera keyframes.
+Grid mode prefers the lowest already-enabled main channel.
 
-**Display privacy is not physical camera privacy.** It hides/clears previews and
-prevents native image requests; it does not stop camera recording or change
-device privacy settings. Native viewing starts private after a gateway restart.
-An explicit privacy-off request grants a ten-minute viewing lease. Re-enabling
-privacy invalidates in-flight image responses. Hiding/minimizing the widget,
-leaving Frost, going offline, hiding the page or signing out clears local images.
-The viewing state is shared by authenticated operators; each stopped/new local
-viewer stays hidden until explicitly permitted or a subsequent native view
-command changes its state.
+The browser receives only same-origin, session-bound viewing URLs, never
+console addresses, cookies, RTSP aliases or credentials. The console's
+administrator-provisioned SHA-256 certificate pin is checked before streaming,
+on every RTSPS connection. FFmpeg reads only a single-use loopback TCP tunnel
+whose upstream TLS connection is leaf-pinned; it never disables TLS verification
+or trusts an unrelated console certificate. Each playlist/segment
+request requires login and native revision/privacy authorization before and
+after reading. Stream sources and images never enter model context. Segments
+live only in private temporary directories, not durable recording storage.
+Limits are six concurrent streams per browser session and 24 application-wide.
+Hidden/closed viewers stop their FFmpeg process, with a 20-second idle deadline
+as a fallback for disconnected clients and a ten-minute viewing lease.
+Failures are visible; there is no silent snapshot fallback.
+
+**Display privacy is not physical camera privacy.** It stops viewing here, not
+camera recording. Opening the widget grants a ten-minute viewing lease unless
+privacy was explicitly locked on. That explicit lock is saved privately by the
+native plugin and survives reopening and gateway restart. Disabling privacy
+explicitly clears the lock. Re-enabling privacy invalidates in-flight media
+responses. Minimizing, closing, leaving Frost, going offline, hiding the page
+or signing out destroys local players and releases their streams.
+Viewing mode and display privacy are shared by authenticated operators;
+viewing URLs remain browser-session scoped.
 
 By voice, say “Open cameras,” “Show the front door camera,” “Show all cameras
-in a grid,” or “Turn camera privacy on.” Opening alone does not grant permission
-to display images. Specific camera/grid/privacy requests reach the native tool
+in a grid,” or “Turn camera privacy on.” Specific camera/grid/privacy requests reach the native tool
 rather than being swallowed as local widget-open commands. For a viewing
 request, resolve exact IDs with `status`, choose `view`, and explicitly set
 `privacy enabled=false` only when the user requested camera viewing.

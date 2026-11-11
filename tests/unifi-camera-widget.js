@@ -11,6 +11,12 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const jpeg = Buffer.from([255, 216, 255, 224, 0, 0, 255, 217]);
 const ids = Array.from({ length: 6 }, (_value, index) => String(index + 1).padStart(24, '0'));
 const cameras = ids.map((id, index) => ({ id, name: 'Camera ' + (index + 1), isConnected: true, isAdopted: true }));
+function fakePlayer({ video, onPlaying }) {
+  return {
+    async start(id) { video.src = 'fixture-live-' + id; video.hidden = false; onPlaying(); },
+    stop() { video.removeAttribute('src'); video.hidden = true; },
+  };
+}
 async function fixture() {
   const { createCameraWidgetControl } = await import('../integrations/openclaw/snfx-unifi/camera-widget.mjs');
   let clock = Date.now();
@@ -31,11 +37,85 @@ async function fixture() {
       assertCurrent();
       return jpeg;
     },
+    async streamSource(cameraId, { assertCurrent }) {
+      assertCurrent();
+      await controls.delay?.();
+      assertCurrent();
+      return { url: 'rtsps://console.invalid:7441/' + cameraId, certificateSha256: 'a'.repeat(64) };
+    },
   };
   const camera = createCameraWidgetControl({ client: () => client, now: () => clock });
-  return { camera, calls, controls, advance: ms => { clock += ms; },
+  return { camera, client, calls, controls, advance: ms => { clock += ms; },
     execute: input => camera.execute(input, undefined, () => {}) };
 }
+test('explicit privacy locks are confirmed in private native storage and survive gateway recreation', async () => {
+  const { registerCameraWidget } = await import('../integrations/openclaw/snfx-unifi/camera-widget.mjs');
+  const f = await fixture();
+  let saved, ignoreWrite = false;
+  const store = {
+    readFile() { if (saved === undefined) throw Object.assign(new Error('missing'), { code: 'not-found' }); return saved; },
+    async writeFile(input) { assert.equal(input.durable, true); if (!ignoreWrite) saved = input.content; },
+  };
+  function restart() {
+    let callback;
+    registerCameraWidget({ registerTool() {}, logger: { warn() {} },
+      registerGatewayMethod(_method, handler) { callback = handler; } }, () => f.client, store);
+    return async params => {
+      let output;
+      await callback({ params, client: { connect: { role: 'operator', scopes: ['operator.write'] } },
+        hasCurrentClientAuthority: () => true, respond: (ok, result, error) => { output = { ok, result, error }; } });
+      return output;
+    };
+  }
+  let execute = restart();
+  assert.equal((await execute({ operation: 'open' })).result.state.privacy, false);
+  assert.equal((await execute({ operation: 'privacy', enabled: true })).ok, true);
+  execute = restart();
+  assert.equal((await execute({ operation: 'open' })).result.state.privacy, true);
+  ignoreWrite = true;
+  assert.equal((await execute({ operation: 'privacy', enabled: false })).ok, false, 'ignored save is not confirmed');
+  assert.equal((await execute({ operation: 'open' })).result.state.privacy, true);
+  ignoreWrite = false;
+  assert.equal((await execute({ operation: 'privacy', enabled: false })).ok, true);
+  execute = restart();
+  assert.equal((await execute({ operation: 'open' })).result.state.privacy, false);
+  saved = '{"version":1,"locked":"invalid"}';
+  assert.throws(restart, /invalid-camera-privacy-store/);
+});
+test('RTSPS sources use only exact ready cameras and existing quality channels without configuration writes', async () => {
+  const { createUnifiClient } = await import('../integrations/openclaw/snfx-unifi/client.mjs');
+  const camera = { ...cameras[0], channels: [
+    { id: 0, isRtspEnabled: true, rtspAlias: 'fixture-high' },
+    { id: 1, isRtspEnabled: false, rtspAlias: 'disabled-medium' },
+    { id: 2, isRtspEnabled: true, rtspAlias: 'fixture-low' },
+  ] };
+  let bootstrap = { cameras: [camera], nvr: { ports: { rtsps: 7441 } } };
+  const calls = [];
+  const client = createUnifiClient({ domain: 'protect', origin: 'https://console.invalid',
+    username: 'fixture', password: 'fixture', fingerprint: 'a'.repeat(64), request: async (method, pathname) => {
+      calls.push([method, pathname]);
+      return method === 'POST' ? { data: { id: 'fixture' }, cookies: ['TOKEN=fixture'] } : { data: bootstrap };
+    } });
+  const options = { assertCurrent() {} };
+  assert.equal((await client.streamSource(ids[0], options)).url, 'rtsps://console.invalid:7441/fixture-high');
+  assert.equal((await client.streamSource(ids[0], { ...options, grid: true })).url, 'rtsps://console.invalid:7441/fixture-low');
+  for (const invalid of [
+    { ...camera, isConnected: false }, { ...camera, isAdopted: false }, { ...camera, isUpdating: true },
+    { ...camera, channels: [{ id: 0, isRtspEnabled: true, rtspAlias: '../secret?token=fixture' }] },
+    { ...camera, channels: [{ id: 3, isRtspEnabled: true, rtspAlias: 'package-channel' }] },
+    { ...camera, channels: [{ id: 0, isRtspEnabled: false, rtspAlias: 'disabled' }] },
+  ]) {
+    bootstrap = { ...bootstrap, cameras: [invalid] };
+    await assert.rejects(client.streamSource(ids[0], options), /camera_not_ready|camera_stream_unavailable/);
+  }
+  bootstrap = { cameras: [camera], nvr: { ports: { rtsps: 65536 } } };
+  await assert.rejects(client.streamSource(ids[0], options), /camera_stream_unavailable/);
+  const count = calls.length;
+  await assert.rejects(client.streamSource(ids[0], { assertCurrent() { throw new Error('revoked'); } }), /revoked/);
+  assert.equal(calls.length, count, 'revoked ownership sends no network request');
+  assert(calls.every(([method, pathname]) => method === 'POST' && pathname === '/api/auth/login'
+    || method === 'GET' && pathname === '/proxy/protect/api/bootstrap'));
+});
 test('native camera viewer starts private and never fetches frames without an explicit viewing lease', async () => {
   const f = await fixture();
   const status = await f.execute({ operation: 'status' });
@@ -184,7 +264,7 @@ test('actual camera widget has all six selections, grid, icon controls and clear
   const { createUnifiCameraWidget, defaultCameraFloatingGeometry } = dom.load('unifiCameraWidget.js',
     ['createUnifiCameraWidget', 'defaultCameraFloatingGeometry']);
   const calls = [];
-  const widget = createUnifiCameraWidget({ document: dom.document, fetch: async (_url, init) => {
+  const widget = createUnifiCameraWidget({ document: dom.document, createPlayer: fakePlayer, fetch: async (_url, init) => {
     const input = JSON.parse(init.body); calls.push(input);
     return new Response(JSON.stringify(await f.execute(input)), { headers: { 'Content-Type': 'application/json' } });
   } });
@@ -192,7 +272,7 @@ test('actual camera widget has all six selections, grid, icon controls and clear
   widget.start(); await settle();
   assert.equal(widget.element.querySelectorAll('option').length, 6);
   assert.equal(calls.filter(input => input.operation === 'snapshot').length, 0);
-  assert.equal(widget.element.dataset.privacy, 'true');
+  assert.equal(widget.element.dataset.privacy, 'false');
   assert.deepEqual(defaultCameraFloatingGeometry(1400, 900), { x: 250, y: 40, width: 900, height: 720 });
   const runCycle = async () => {
     const timer = [...dom.timers.values()].find(timer => timer.delay === 0 || timer.delay === 5000);
@@ -200,19 +280,18 @@ test('actual camera widget has all six selections, grid, icon controls and clear
     timer.callback(); await settle();
   };
   dom.button(widget.element, 'Show all cameras in a grid').fire('click'); await settle();
-  dom.button(widget.element, 'Show camera previews: turn display privacy off').fire('click'); await settle();
   await runCycle();
   assert.equal(widget.element.querySelectorAll('.frost-camera-tile').length, 6);
-  assert.equal(widget.element.querySelectorAll('img').filter(image => image.src).length, 6);
-  assert.equal(calls.filter(input => input.operation === 'snapshot').length, 6);
+  assert.equal(widget.element.querySelectorAll('video').filter(image => image.src).length, 6);
+  assert.equal(calls.filter(input => input.operation === 'snapshot').length, 0, 'Live playback never polls JPEG snapshots');
   dom.button(widget.element, 'Hide camera previews: turn display privacy on').fire('click');
-  assert.equal(widget.element.querySelectorAll('img').some(image => image.src), false, 'privacy clears immediately, before acknowledgment');
+  assert.equal(widget.element.querySelectorAll('video').some(image => image.src), false, 'privacy clears immediately, before acknowledgment');
   await settle();
   widget.stop();
-  assert.equal(widget.element.querySelectorAll('img').some(image => image.src), false);
+  assert.equal(widget.element.querySelectorAll('video').some(image => image.src), false);
   widget.clear();
   assert.equal(widget.element.querySelectorAll('option').length, 0);
-  assert.equal(widget.element.querySelectorAll('img').length, 0);
+  assert.equal(widget.element.querySelectorAll('video').length, 0);
   assert.equal(dom.timers.size, 0);
   const source = read('public/js/frost/Frost.js');
   assert.match(source, /savedWidgetLayout\['unifi-cameras'\] = \{ rail: 'right', column: 0, order: 0, minimized: false, removed: false,\s*floating: defaultCameraFloatingGeometry/);
@@ -228,21 +307,42 @@ test('voice opens both widget targets while camera selection, grid and privacy r
     assert(contextualWidgetIds(text).includes('unifi-cameras'), text);
   }
 });
-test('a voice-granted viewing lease reaches a newly opened camera widget but lifecycle pauses stay private', async () => {
+test('opening starts live playback, lifecycle pauses stop it, and explicit privacy survives reopening', async () => {
   const f = await fixture();
   await f.execute({ operation: 'view', mode: 'grid' });
   await f.execute({ operation: 'privacy', enabled: false });
   const dom = fixtureDom();
   const { createUnifiCameraWidget } = dom.load('unifiCameraWidget.js', ['createUnifiCameraWidget']);
-  const widget = createUnifiCameraWidget({ document: dom.document, fetch: async (_url, init) =>
+  const widget = createUnifiCameraWidget({ document: dom.document, createPlayer: fakePlayer, fetch: async (_url, init) =>
     new Response(JSON.stringify(await f.execute(JSON.parse(init.body))), { headers: { 'Content-Type': 'application/json' } }) });
   dom.document.body.appendChild(widget.element);
   widget.start();
   await settle();
-  assert.equal(widget.element.querySelectorAll('img').filter(image => image.src).length, 6);
+  assert.equal(widget.element.querySelectorAll('video').filter(image => image.src).length, 6);
+  widget.stop();
+  assert.equal(widget.element.querySelectorAll('video').some(image => image.src), false);
+  widget.start();
+  await settle();
+  assert.equal(widget.element.querySelectorAll('video').filter(image => image.src).length, 6);
+  await f.execute({ operation: 'privacy', enabled: true });
   widget.stop();
   widget.start();
   await settle();
-  assert.equal(widget.element.querySelectorAll('img').some(image => image.src), false);
+  assert.equal(widget.element.querySelectorAll('video').some(image => image.src), false);
   widget.clear();
+});
+test('internal stream authority is revision-bound, expires and never reaches the AI camera tool', async () => {
+  const f = await fixture();
+  const open = await f.execute({ operation: 'open' });
+  assert.equal(projectCameraReceipt(open, { operation: 'open' }).state.privacy, false);
+  const input = { operation: 'stream', cameraId: ids[0], expectedRevision: open.state.revision };
+  const source = await f.execute(input);
+  assert.equal(source.stream.url, 'rtsps://console.invalid:7441/' + ids[0]);
+  await f.execute({ ...input, operation: 'stream-authorize' });
+  f.controls.delay = () => f.execute({ operation: 'privacy', enabled: true });
+  await assert.rejects(f.execute(input), /camera-preview-private/);
+  const reopened = await f.execute({ operation: 'open' });
+  assert.equal(reopened.state.privacy, true, 'explicit privacy cannot be undone by reopening');
+  assert.match(read('integrations/openclaw/snfx-unifi/camera-widget.mjs'),
+    /if \(!\['status', 'view', 'privacy'\]\.includes\(input.operation\)\) fail/);
 });

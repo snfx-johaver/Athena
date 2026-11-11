@@ -229,6 +229,13 @@ test('editor keyboard positioning, unload warning and microphone SVG alignment a
   assert(warned);
   const css = fs.readFileSync(path.join(__dirname, '../public/ui/styles/frost-markdown-editor.css'), 'utf8');
   assert.match(css, /z-index: 12010/);
+  assert.match(css, /\.frost-markdown-files \{[^}]*align-content: start/);
+  assert.match(css, /\.frost-markdown-widget\.frost-media-float:not\(\.is-minimized\) \{[^}]*display: flex;[^}]*flex-direction: column;[^}]*overflow: hidden/);
+  assert.match(css, /\.frost-markdown-widget\.frost-media-float > \.frost-markdown-files \{[^}]*flex: 1 1 0;[^}]*min-height: 0;[^}]*max-height: none/);
+  assert.match(css, /\.frost-markdown-files \{[^}]*max-height: 24rem/, 'docked browsing stays bounded');
+  for (const entry of ['public/index.html', 'public/frost/index.html']) {
+    assert.match(fs.readFileSync(path.join(__dirname, '..', entry), 'utf8'), /frost-markdown-editor\.css\?v=3/);
+  }
   const app = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
   assert.match(app, /muteBtn\.innerHTML = voiceMuteBtn\.innerHTML = microphoneIcon/);
   assert.match(app, /<rect x="9" y="3" width="6" height="12" rx="3">/);

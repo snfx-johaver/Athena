@@ -267,6 +267,38 @@ export function createUnifiClient({ domain, origin, username, password, fingerpr
     return authenticating;
   }
   return {
+    async streamSource(cameraId, { signal, assertCurrent, grid = false } = {}) {
+      if (domain !== 'protect' || !/^[a-f0-9]{24}$/.test(cameraId || '')
+          || typeof assertCurrent !== 'function') throw failure('invalid_camera_request');
+      assertCurrent();
+      const cookie = await authenticate(signal, assertCurrent);
+      let result;
+      try {
+        result = await request('GET', '/proxy/protect/api/bootstrap', {
+          headers: { cookie }, signal, beforeSend: assertCurrent,
+        });
+      } catch (error) { session = null; throw error; }
+      assertCurrent();
+      const cameras = result.data?.cameras;
+      if (!Array.isArray(cameras) || cameras.length > 200) throw failure('invalid_camera_inventory');
+      const matches = cameras.filter(camera => camera.id === cameraId);
+      if (matches.length !== 1 || matches[0].isConnected !== true || matches[0].isAdopted !== true
+          || matches[0].isUpdating === true) throw failure('camera_not_ready');
+      const channels = matches[0].channels;
+      if (!Array.isArray(channels)) throw failure('camera_stream_unavailable');
+      const available = channels.filter(channel => Number.isInteger(channel.id) && channel.id >= 0 && channel.id <= 2
+        && channel.isRtspEnabled === true && /^[A-Za-z0-9_-]{1,160}$/.test(channel.rtspAlias || ''))
+        .sort((a, b) => a.id - b.id);
+      const channel = grid ? available.at(-1) : available[0];
+      const port = result.data.nvr?.ports?.rtsps;
+      if (!channel || !Number.isInteger(port) || port < 1 || port > 65535
+          || !/^[a-f0-9]{64}$/i.test((fingerprint || '').replace(/:/g, ''))) throw failure('camera_stream_unavailable');
+      const url = new URL(origin);
+      url.protocol = 'https:';
+      url.port = String(port);
+      return { url: 'rtsps://' + url.host + '/' + channel.rtspAlias,
+        certificateSha256: fingerprint.replace(/:/g, '').toLowerCase(), grid };
+    },
     async snapshot(cameraId, { signal, assertCurrent } = {}) {
       if (domain !== 'protect' || !/^[a-f0-9]{24}$/.test(cameraId || '')
           || typeof assertCurrent !== 'function') throw failure('invalid_camera_request');

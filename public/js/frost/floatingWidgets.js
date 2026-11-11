@@ -29,8 +29,8 @@ export function createFloatingWidgets({ onChange, document: doc = document, wind
     for (const { target: panel } of entries) {
       if (!host.contains(panel) || panel.classList.contains('is-minimized') || host.hidden) continue;
       const previous = remembered.get(panel);
-      const width = Math.round(panel.getBoundingClientRect().width);
-      const height = Math.round(panel.getBoundingClientRect().height);
+      const width = panel.offsetWidth;
+      const height = panel.offsetHeight;
       if (!previous || width === previous.width && height === previous.height) continue;
       apply(panel, { ...previous, width, height });
       clearTimeout(timer);

@@ -49,7 +49,7 @@ export default definePluginEntry({
         request: createCameraTransport(config),
       });
       return previewClient;
-    });
+    }, { readFile: readSecretFileSync, writeFile: writePrivateSecretFileAtomic });
     let networkReader;
     const client = domain => {
       if (!clients.has(domain)) clients.set(domain, createUnifiClient({

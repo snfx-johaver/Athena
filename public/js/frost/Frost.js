@@ -3,8 +3,8 @@ import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2'
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=7';
 import { createMediaWidget } from './mediaWidgets.js?v=3';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=1';
-import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=1';
-import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=2';
+import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=2';
+import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=3';
 import { createVisualWidgets } from './visualWidgets.js?v=9';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=33';
 import './widgetCoordinator.js?v=33';
@@ -3751,6 +3751,22 @@ async function setupVoice() {
     registerWidget(mediaWidgets[0].element, 'spotify', 'right');
     registerWidget(microsoftTodoWidget.element, 'microsoft-todo', 'right');
     registerWidget(unifiCameraWidget.element, 'unifi-cameras', 'right');
+    const cameraLauncher = document.createElement('button');
+    cameraLauncher.type = 'button';
+    cameraLauncher.className = 'frost-cc-catalog-button';
+    cameraLauncher.textContent = 'Cameras';
+    cameraLauncher.setAttribute('aria-label', 'Open UniFi cameras');
+    cameraLauncher.title = 'Open UniFi cameras, including a previously closed widget';
+    cameraLauncher.hidden = true;
+    cameraLauncher.addEventListener('click', () => {
+      if (!widgetPreferencesReady) {
+        contextNotice.textContent = 'Wait for your widget layout to load, then open Cameras again.';
+        return;
+      }
+      const result = applyTargetedWidgetCommand({ action: 'open', ids: ['unifi-cameras'] }, 'Open UniFi cameras');
+      if (result?.message) contextNotice.textContent = result.message;
+    });
+    catalogButton.parentElement.appendChild(cameraLauncher);
     registerWidget(agentTasksPanel, 'agent-tasks', 'right');
     registerWidget(securityPanel, 'system-security', 'right');
     widgetManager.reconcile();
@@ -3943,6 +3959,7 @@ async function setupVoice() {
         }
         catalog = Array.isArray(data.catalog) ? data.catalog : [];
         enabledWidgetIds = new Set(Array.isArray(data.enabled) ? data.enabled : []);
+        cameraLauncher.hidden = !enabledWidgetIds.has('unifi-cameras');
         if (nativeActivityEnabled) {
           if (data.enabled.some(id => activityWidgetId(id, true) === 'agent-tasks')) {
             enabledWidgetIds.add('agent-tasks');
