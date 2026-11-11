@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.18](https://github.com/snfx-johaver/Athena/compare/v5.52.17...v5.52.18) (2026-11-11)
+
+
+### Fixed
+
+* **actions:** align operation approval across board consumers f83d78c
+
+
+### Maintenance
+
+* integrate immutable v5.52.17 baseline 6568d62
+
 ## [5.52.17](https://github.com/snfx-johaver/Athena/compare/v5.52.16...v5.52.17) (2026-11-11)
 
 
