@@ -7592,7 +7592,7 @@ a.fcc-exec-metric:focus-visible {
 .kmt-overview-bar p { margin: 0; color: var(--muted); font-size: 0.74rem; }
 .kmt-services {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(205px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
   gap: 10px;
 }
 .kmt-service {
@@ -8554,19 +8554,12 @@ button.kmt-stat:focus-visible { outline: 2px solid var(--kmt-accent); outline-of
 .kmt-item-name,
 .kmt-radarr-create label,
 .kmt-import-card label { font-size: 0.82rem; }
-.kmt-service-head h4,
 .kmt-requests h4,
 .kmt-config-section > header h4,
 .kmt-boundaries h4 { font-size: 0.82rem; }
-.kmt-service-copy,
-.kmt-summary dd,
 .kmt-request strong,
 .kmt-request--empty,
-.kmt-overview-bar p,
-.kmt-workflow strong,
 .kmt-galaxy-kv dd { font-size: 0.76rem; }
-.kmt-service-state,
-.kmt-summary dt,
 .kmt-requests p,
 .kmt-request-state,
 .kmt-health li,
@@ -8583,9 +8576,19 @@ button.kmt-stat:focus-visible { outline: 2px solid var(--kmt-accent); outline-of
 .kmt-definition-rows small,
 .kmt-import-state,
 .kmt-definition-state,
-.kmt-workflow span,
 .kmt-person-metric,
 .kmt-film-status em { font-size: 0.68rem; }
+.kmt-service { line-height: 1.5; }
+.kmt-service-head h4 { font-size: 1.25rem; line-height: 1.35; }
+.kmt-service-copy,
+.kmt-summary dt,
+.kmt-summary dd,
+.kmt-overview-bar p,
+.kmt-workflow strong { font-size: 1.125rem; }
+.kmt-service-state,
+.kmt-service-actions .kmt-btn,
+.kmt-overview-bar .kmt-btn { font-size: 1rem; }
+.kmt-workflow span { font-size: 0.875rem; }
 
 /* Motion is decoration here and nothing depends on it, so it all goes. The
    camera move goes too: a jump is a perfectly good way to arrive. */
