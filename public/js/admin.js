@@ -3825,6 +3825,11 @@
       document.getElementById('int-sonarr-url').value = data.sonarrUrl || '';
       document.getElementById('int-sonarr-key').value = '';
       document.getElementById('int-sonarr-key').placeholder = data.sonarrApiKey || '(not set)';
+      for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
+        document.getElementById(`int-${id}-url`).value = data[`${id}Url`] || '';
+        document.getElementById(`int-${id}-key`).value = '';
+        document.getElementById(`int-${id}-key`).placeholder = data[`${id}ApiKey`] || '(not set)';
+      }
 
       applyMcpToForm(data);
 
@@ -4075,11 +4080,15 @@
       data.seerrUrl && data.seerrApiKey,
       data.radarrUrl && data.radarrApiKey,
       data.sonarrUrl && data.sonarrApiKey,
+      data.sabnzbdUrl && data.sabnzbdApiKey,
+      data.bazarrUrl && data.bazarrApiKey,
+      data.profilarrUrl && data.profilarrApiKey,
+      data.prowlarrUrl && data.prowlarrApiKey,
     ].filter(Boolean).length;
     updateIntegrationStatus(
       'int-curator-status',
       services ? 'configured' : 'not-configured',
-      services ? `${services} of 3 services have an effective URL and key` : 'Not configured'
+      services ? `${services} of 7 services have an effective URL and key (not a health test)` : 'Not configured'
     );
   }
 
@@ -4378,6 +4387,13 @@
       architectureDiscovery: { unifi: document.getElementById('int-arch-unifi').checked,
         portainer: document.getElementById('int-arch-portainer').checked },
     };
+
+    for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
+      data[`${id}Url`] = document.getElementById(`int-${id}-url`).value.trim();
+      const key = document.getElementById(`int-${id}-key`);
+      if (key.value.trim()) data[`${id}ApiKey`] = key.value.trim();
+      key.value = '';
+    }
 
     // Don't send empty keys (means keep current)
     if (!data.localaiKey) delete data.localaiKey;

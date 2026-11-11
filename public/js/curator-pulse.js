@@ -7,6 +7,18 @@
   const number = value => known(value) ? new Intl.NumberFormat().format(value) : '\u2014';
   const colors = ['var(--accent)', 'var(--accent2, #38bdf8)', 'var(--frost-status-issue, #f59e0b)', 'var(--muted)'];
   const cache = new WeakMap();
+  const providerIds = ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr'];
+  const sourceIds = ['plex', 'seerr', 'radarr', 'sonarr', ...providerIds];
+  const mediaOperations = {
+    'pause-download': 'Pause this one SABnzbd download? No other queue item will be changed.',
+    'resume-download': 'Resume this one SABnzbd download? This may start downloading data. No other queue item will be changed.',
+    'search-movie-subtitles': 'Search missing subtitles for this one movie? Bazarr may contact subtitle providers and write subtitle files.',
+    'sync-database': 'Queue a sync of this one Profilarr database? This updates profile definitions from its configured repository and may affect configured downstream automation.',
+    'test-indexer': 'Test this one Prowlarr indexer connection? This contacts the configured indexer, but does not search, grab or download media.',
+  };
+  function mediaButton(service, operation, id, label) {
+    return `<button type="button" class="si-button" data-cp-media="${escape(JSON.stringify({ service, operation, id }))}">${escape(label)}</button>`;
+  }
   function link(url, label, path = '') {
     try {
       const parsed = new URL(url);
@@ -44,6 +56,64 @@
   function date(value) {
     return Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Unknown observation time';
   }
+  function providerCards(data) {
+    const sab = data.sabnzbd || {};
+    const bazarr = data.bazarr || {};
+    const profilarr = data.profilarr || {};
+    const prowlarr = data.prowlarr || {};
+    const observation = provider => provider.checkedAt ? `Checked ${date(provider.checkedAt)}.` : 'No successful observation.';
+    const queue = sab.queue;
+    const sabRows = queue?.items.map(row => `<li><strong>${escape(row.title)}</strong><span>${escape(row.state)}${typeof row.progress === 'number'
+      ? ` \u00b7 ${escape(row.progress)}%` : ' \u00b7 progress unknown'}</span>${typeof row.progress === 'number'
+      ? `<progress max="100" value="${row.progress}" aria-label="${escape(row.title)} downloaded">${row.progress}%</progress>` : ''}
+      ${['Paused', 'Queued', 'Downloading'].includes(row.state) ? mediaButton('sabnzbd', row.state === 'Paused' ? 'resume-download' : 'pause-download',
+        row.id, row.state === 'Paused' ? 'Resume download' : 'Pause download') : ''}</li>`).join('');
+    const history = sab.history;
+    const wantedRows = ['movies', 'episodes'].flatMap(kind => (bazarr[kind]?.items || []).map(row =>
+      `<li><strong>${escape(row.title)}</strong><span>${escape(kind)} ${escape(row.episode || '')} \u00b7 ${escape(row.languages?.join(', ') || 'Missing languages unknown')}</span>
+      ${kind === 'movies' ? mediaButton('bazarr', 'search-movie-subtitles', row.id, 'Search this movie\u2019s subtitles') : ''}</li>`)).join('');
+    const databaseRows = profilarr.databases?.items.map(row => `<li><strong>${escape(row.name)}</strong>
+      <span>${row.enabled ? 'Enabled' : 'Disabled'} \u00b7 last sync ${escape(date(row.lastSyncedAt))} \u00b7 auto-pull ${row.autoPull === null ? 'unknown' : row.autoPull ? 'on' : 'off'}</span>
+      ${row.enabled ? mediaButton('profilarr', 'sync-database', row.id, 'Sync this database') : ''}</li>`).join('');
+    const apps = profilarr.applications;
+    const indexerRows = prowlarr.indexers?.items.map(row => `<li><strong>${escape(row.name)}</strong>
+      <span>${row.enabled ? 'Enabled' : 'Disabled'} \u00b7 ${!row.failureEvidenceKnown ? 'failure evidence unavailable'
+        : row.disabledUntil && Date.parse(row.disabledUntil) > Date.now() ? `backoff until ${escape(date(row.disabledUntil))}`
+          : row.lastFailureAt ? `last failure ${escape(date(row.lastFailureAt))}` : 'no recorded failure in returned status'}</span>
+      ${row.enabled ? mediaButton('prowlarr', 'test-indexer', row.id, 'Test this indexer') : ''}</li>`).join('');
+    return card('SABnzbd \u00b7 download execution', queue
+      ? `<div class="cp-backlog"><div><span>Queue \u00b7 ${escape(queue.state)}${queue.paused ? ' (globally paused)' : ''}</span><strong>${number(queue.total)}</strong></div>
+        <div><span>Download speed</span><strong>${typeof queue.kibPerSecond === 'number' ? escape(queue.kibPerSecond.toLocaleString()) + ' KiB/s' : '\u2014'}</strong></div>
+        <div><span>Remaining</span><strong>${typeof queue.remainingMiB === 'number' ? escape(queue.remainingMiB.toLocaleString()) + ' MiB' : '\u2014'}</strong></div>
+        <div><span>ETA reported by SABnzbd</span><strong>${escape(queue.timeLeft || 'Unknown')}</strong></div></div>
+        ${sabRows ? `<ul class="cp-list">${sabRows}</ul>` : empty(queue.total === 0 ? 'Measured empty SABnzbd queue.' : 'No queue items in sample.')}`
+      + (history ? `<h5>Download history \u00b7 ${history.failedSample} failures in latest ${history.sampled}</h5>
+        ${ring('SABnzbd history sample outcomes', [
+          { label: 'Completed', value: history.items.filter(row => row.state === 'Completed').length },
+          { label: 'Failed', value: history.failedSample },
+          { label: 'Other states', value: history.items.filter(row => !['Completed', 'Failed'].includes(row.state)).length },
+        ])}<ul class="cp-list">${history.items.map(row => `<li><strong>${escape(row.title)}</strong><span>${escape(row.state)} \u00b7 ${escape(date(row.completedAt))}${row.detail ? ` \u00b7 ${escape(row.detail)}` : ''}</span></li>`).join('')}</ul>`
+        : empty('Download history unavailable.'))
+      : empty('SABnzbd queue unavailable; speed, progress and remaining work are unknown.')
+        + (history ? `<p>${history.failedSample} failures observed in ${history.sampled} history records. Queue is unread.</p>` : empty('Download history unavailable.')),
+    `${observation(sab)} Independent executor queue; do not add this to Radarr/Sonarr totals. Latest ${queue?.sampled ?? '\u2014'} queue items and ${history?.sampled ?? '\u2014'} history records, not lifetime failure totals. No retry or deletion actions.`)
+    + card('Bazarr \u00b7 subtitle backlog', `<div class="cp-backlog"><div><span>Movies missing subtitles</span><strong>${number(bazarr.movies?.total)}</strong></div>
+      <div><span>Episodes missing subtitles</span><strong>${number(bazarr.episodes?.total)}</strong></div></div>
+      ${wantedRows ? `<ul class="cp-list">${wantedRows}</ul>` : empty(bazarr.movies?.total === 0 && bazarr.episodes?.total === 0 ? 'Both subtitle backlogs are measured empty.' : 'Subtitle backlog items unavailable.')}`,
+    `${observation(bazarr)} Up to 8 per kind; required languages depend on Bazarr profiles. Movie search is bounded to one movie. Episode subtitle actions remain in Bazarr; no bulk search is performed.`)
+    + card('Profilarr \u00b7 profile definitions', `<div class="cp-backlog"><div><span>Linked applications</span><strong>${number(apps?.total)}</strong></div>
+      <div><span>Profile databases</span><strong>${number(profilarr.databases?.total)}</strong></div></div>
+      ${apps ? `<ul class="cp-list">${apps.items.map(row => `<li><strong>${escape(row.name)}</strong><span>${escape(row.type)} \u00b7 ${row.enabled ? 'enabled' : 'disabled'} \u00b7 ${escape(row.version || 'version unknown')} \u00b7 detected ${escape(date(row.detectedAt))}</span></li>`).join('')}</ul>` : empty('Linked application evidence unavailable.')}
+      ${databaseRows ? `<ul class="cp-list">${databaseRows}</ul>` : empty(profilarr.databases?.total === 0 ? 'Measured no linked profile databases.' : 'Profile database evidence unavailable.')}`,
+    `${observation(profilarr)} Up to 8 databases/applications shown. Last sync is provider evidence, not proof that Radarr/Sonarr profiles match. Sync queues a database job; no invented global profile-compliance score.`)
+    + card('Prowlarr \u00b7 indexer readiness', prowlarr.indexers
+      ? ring('Configured indexer enablement (not health)', [
+        { label: 'Enabled', value: prowlarr.indexers.enabled },
+        { label: 'Disabled', value: prowlarr.indexers.total - prowlarr.indexers.enabled },
+      ]) + (indexerRows ? `<ul class="cp-list">${indexerRows}</ul>` : empty('Measured no indexers configured.'))
+      : empty('Indexer configuration unavailable. No readiness inferred.'),
+    `${observation(prowlarr)} Enablement is not reachability. Up to 8 indexers shown; connection tests are explicit and one indexer at a time. No search, sync-all or grab runs during refresh.`);
+  }
   function buildView(data, board = {}) {
     const pulse = data.pulse;
     if (!pulse || !Number.isFinite(Date.parse(pulse.checkedAt))) throw new Error('Current media evidence was not returned.');
@@ -53,18 +123,21 @@
     const blocked = entries.filter(item => item.blocked);
     const completeQueues = queues.every(queue => queue.queue !== null);
     const queueTotal = completeQueues ? queues.reduce((sum, queue) => sum + queue.queue.total, 0) : null;
-    const gaps = ['plex', 'seerr', 'radarr', 'sonarr'].filter(key => data[key]?.state !== 'available');
-    const health = ['radarr', 'sonarr'].flatMap(key => (data[key]?.health || []).map(message => ({ key, message })));
+    const gaps = sourceIds.filter(key => data[key]?.state !== 'available');
+    const health = ['radarr', 'sonarr', 'prowlarr'].flatMap(key => (data[key]?.health || []).map(message => ({ key, message })));
     const sampled = queues.some(queue => queue.queue?.truncated);
-    const issues = health.length + blocked.length;
+    const issues = health.length + blocked.length + (data.sabnzbd?.history?.failedSample || 0);
     const title = issues ? `${number(issues)} observed issues need attention`
       : gaps.length || !completeQueues ? 'Some media evidence is unavailable' : 'Your media at a glance';
-    const serviceLinks = ['plex', 'seerr', 'radarr', 'sonarr'].map(key => link(data[key]?.url, {
+    const serviceLinks = sourceIds.map(key => link(data[key]?.url, {
       plex: 'Open Plex', seerr: 'Requests & discovery', radarr: 'Movie queue', sonarr: 'Episode queue',
+      sabnzbd: 'Open SABnzbd', bazarr: 'Open Bazarr', profilarr: 'Open Profilarr', prowlarr: 'Open Prowlarr',
     }[key], ['radarr', 'sonarr'].includes(key) ? '/activity/queue' : '')).join('');
-    const sourceStates = ['plex', 'seerr', 'radarr', 'sonarr'].map(key =>
+    const sourceStates = sourceIds.map(key =>
       `<span class="si-source" data-state="${data[key]?.state === 'available' ? 'ready' : 'error'}">${escape(key)}: ${escape(data[key]?.state || 'unknown')}</span>`).join('');
     const attention = health.map(row => `<li><strong>${escape(row.key)}</strong><span>${escape(row.message)}</span>${link(data[row.key]?.url, 'Review health', '/system/status')}</li>`).join('')
+      + (data.sabnzbd?.history?.items || []).filter(row => row.state === 'Failed').slice(0, 4)
+        .map(row => `<li><strong>SABnzbd \u00b7 ${escape(row.title)}</strong><span>${escape(row.detail || 'Failed download; inspect provider history before any retry.')}</span>${link(data.sabnzbd?.url, 'Review download history')}</li>`).join('')
       + blocked.slice(0, 4).map(row => `<li><strong>${escape(row.title)}</strong><span>${escape(row.detail || row.state)}</span>${link(data[row.service]?.url, 'Review blocked import', '/activity/queue')}</li>`).join('');
     const queueRows = entries.slice().sort((a, b) => Number(b.blocked) - Number(a.blocked)).slice(0, 6).map(row =>
       `<div class="cp-queue-row"><div><strong>${escape(row.title)}</strong><small>${escape(row.service)} \u00b7 ${escape(row.state)}</small></div><div>${known(row.progress)
@@ -78,7 +151,11 @@
     const rec = board.metadata?.executive;
     const findings = Array.isArray(rec?.items) ? rec.items.filter(item => !['done', 'dismissed'].includes(item.status)).slice(0, 4) : [];
     const stale = !rec?.stale_after || Date.parse(rec.stale_after) <= Date.now();
-    const subtitles = pulse.signals || {};
+    const subtitles = { ...(pulse.signals || {}) };
+    if (data.bazarr?.configured) {
+      subtitles.movies = data.bazarr.movies?.total;
+      subtitles.episodes = data.bazarr.episodes?.total;
+    }
     const missingMovies = data.radarr?.inventory?.missing;
     const missingEpisodes = data.sonarr?.inventory?.missingEpisodes;
     const fulfilment = requests ? [
@@ -104,6 +181,7 @@
         ${data.kometa?.configured ? '<details class="cp-maintenance"><summary>Library maintenance</summary><p class="si-footnote">These queue real Kometa jobs and can change Plex collections or artwork. Review the confirmation before proceeding.</p><div class="si-controls"><button type="button" class="si-button" data-cp-job="collections">Rebuild collections</button><button type="button" class="si-button" data-cp-job="overlays">Refresh artwork overlays</button></div></details>' : ''}
       </section>
       <div class="si-grid">
+        ${providerCards(data)}
         ${card('Library composition', ring('Plex movie and series library items', [
           { label: 'Movies', value: data.plex?.movies }, { label: 'Series', value: data.plex?.series },
         ]), 'Movies and series are different item types, not episode totals.')}
@@ -130,6 +208,7 @@
         'Recommendations are proposals, not executed changes. Full evidence and retained older boards are available in Markdown and History.')}
       </div>
       <details class="si-footnote"><summary>Coverage & unknowns</summary><p>${escape(subtitles.detail || 'Subtitle and playback sources unavailable.')}</p>
+        ${providerIds.map(id => `<p>${escape(id)}: ${escape(data[id]?.state || 'unknown')}. ${escape((data[id]?.gaps || []).join(' '))}${data[id]?.missing?.length ? ' Missing settings: ' + escape(data[id].missing.join(', ')) : ''}</p>`).join('')}
         <p>Request totals: ${requests ? 'read from Seerr request/count' : 'unavailable'}. ${queues.flatMap(queue => (queue.gaps || []).map(gap => `${queue.key}: ${gap}`)).map(escape).join('. ')}</p>
         <p>No fabricated trend, health percentage, recommendation score or playable total is shown. Current live evidence does not overwrite your stored daily reports.</p>
       </details><p data-cp-message role="status" aria-live="polite"></p>
@@ -158,6 +237,10 @@
         if (entry.pending) await entry.pending;
         if (!element.isConnected) return;
         element.innerHTML = buildView(entry.data, board);
+        element.querySelectorAll('[data-cp-media]').forEach(button => {
+          if (entry.mediaAttempted?.has(button.dataset.cpMedia)) button.disabled = true;
+        });
+        if (entry.mediaMessage) element.querySelector('[data-cp-message]').textContent = entry.mediaMessage;
         if (entry.jobAttempted) {
           element.querySelectorAll('[data-cp-job]').forEach(button => { button.disabled = true; });
           element.querySelector('[data-cp-message]').textContent = entry.jobMessage;
@@ -171,6 +254,38 @@
       const button = event.target.closest('[data-cp-refresh]');
       if (button) {
         if (element.getAttribute('aria-busy') !== 'true') refresh(true);
+        return;
+      }
+      const media = event.target.closest('[data-cp-media]');
+      if (media) {
+        const key = media.dataset.cpMedia;
+        if (entry.mediaPending || entry.mediaAttempted?.has(key)) return;
+        let input;
+        try { input = JSON.parse(key); } catch { return; }
+        if (!providerIds.includes(input.service) || !mediaOperations[input.operation]) return;
+        if (!confirmImpl(mediaOperations[input.operation])) return;
+        entry.mediaPending = true;
+        entry.mediaAttempted ||= new Set();
+        entry.mediaAttempted.add(key);
+        media.disabled = true;
+        try {
+          const token = await csrfToken?.();
+          if (!token) throw new Error('CSRF authorization unavailable; no action was submitted.');
+          const response = await fetchImpl('/api/curator/media/action', {
+            method: 'POST', credentials: 'same-origin', redirect: 'error',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+            body: JSON.stringify({ ...input, confirm: true }), signal: AbortSignal.timeout(25000),
+          });
+          const receipt = await response.json();
+          if (!response.ok) throw new Error(receipt.error || `Provider action not confirmed (HTTP ${response.status}).`);
+          if (receipt.service !== input.service || receipt.operation !== input.operation || receipt.id !== input.id
+              || !['observed', 'acknowledged', 'queued', 'tested'].includes(receipt.result)
+              || typeof receipt.message !== 'string') throw new Error('Unexpected provider receipt; check its current state.');
+          entry.mediaMessage = receipt.message;
+        } catch (error) {
+          entry.mediaMessage = `${error.message} No automatic retry was made. Refresh evidence and inspect the provider before another attempt.`;
+        } finally { entry.mediaPending = false; }
+        if (element.isConnected) element.querySelector('[data-cp-message]').textContent = entry.mediaMessage;
         return;
       }
       const job = event.target.closest('[data-cp-job]');

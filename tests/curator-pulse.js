@@ -175,6 +175,58 @@ async function main() {
       if (mode === 'queued') assert.match(node.nodes.textContent, /Queued is not completed/);
     }
   });
+  await check('provider cards show genuine scoped evidence, unknowns, bounded controls and escaped failures', () => {
+    const data = fixture();
+    data.sabnzbd = { state: 'available', queue: { total: 1, sampled: 1, state: 'Paused', paused: true,
+      kibPerSecond: 0, remainingMiB: 12, items: [{ id: 'SABnzbd_nzo_fixture', title: 'Download', state: 'Paused', progress: 5 }] },
+    history: { sampled: 1, failedSample: 1, items: [{ title: 'Failure', state: 'Failed', detail: '<secret-script>' }] } };
+    data.bazarr = { configured: true, state: 'available', movies: { total: 44, items: [{ id: 7,
+      title: 'Movie', languages: ['English'] }] }, episodes: null };
+    data.profilarr = { state: 'available', databases: { total: 1, items: [{ id: 7, name: 'DB', enabled: true,
+      lastSyncedAt: null, autoPull: null }] } };
+    data.prowlarr = { state: 'available', health: [], indexers: { total: 2, enabled: 1,
+      items: [{ id: 7, name: 'Indexer', enabled: true, failureEvidenceKnown: false }] } };
+    const html = view.buildView(data);
+    assert.match(html, /SABnzbd.*download execution/);
+    assert.match(html, /0 KiB\/s/);
+    assert.match(html, /5%/);
+    assert.match(html, /&lt;secret-script&gt;/);
+    assert.match(html, /resume-download/);
+    assert.match(html, /search-movie-subtitles/);
+    assert.match(html, /sync-database/);
+    assert.match(html, /test-indexer/);
+    assert.match(html, /failure evidence unavailable/);
+    assert.match(html, /Enablement is not reachability/);
+    assert.doesNotMatch(html, /<secret-script>/);
+    assert.match(view.buildView(fixture()), /SABnzbd queue unavailable/);
+  });
+  await check('media provider controls confirm, require CSRF and never retry an uncertain POST', async () => {
+    for (const mode of ['cancel', 'no-csrf', 'uncertain', 'queued']) {
+      const node = { isConnected: true, attributes: {}, nodes: { textContent: '' },
+        setAttribute(k, v) { this.attributes[k] = v; }, removeAttribute(k) { delete this.attributes[k]; },
+        querySelectorAll() { return []; }, querySelector() { return this.nodes; },
+        addEventListener(_name, listener) { this.listener = listener; } };
+      let writes = 0;
+      const input = { service: 'profilarr', operation: 'sync-database', id: 7 };
+      await view.mount(node, { board: {}, scope: {}, confirmImpl: () => mode !== 'cancel',
+        csrfToken: async () => mode === 'no-csrf' ? '' : 'fixture',
+        fetchImpl: async (url, options) => {
+          if (options.method !== 'POST') return { ok: true, json: async () => fixture() };
+          writes++;
+          assert.equal(url, '/api/curator/media/action');
+          assert.equal(options.headers['X-CSRF-Token'], 'fixture');
+          assert.deepEqual(JSON.parse(options.body), { ...input, confirm: true });
+          if (mode === 'uncertain') throw Error('Connection lost');
+          return { ok: true, json: async () => ({ ...input, result: 'queued', message: 'Queued, not completed.' }) };
+        } });
+      const control = { dataset: { cpMedia: JSON.stringify(input) } };
+      const event = { target: { closest: selector => selector === '[data-cp-media]' ? control : null } };
+      await node.listener(event); await node.listener(event);
+      assert.equal(writes, ['cancel', 'no-csrf'].includes(mode) ? 0 : 1);
+      if (mode === 'uncertain') assert.match(node.nodes.textContent, /No automatic retry/);
+      if (mode === 'queued') assert.match(node.nodes.textContent, /not completed/);
+    }
+  });
   await check('canonical history includes retained reports without deleting or rewriting any source row', async () => {
     const app = express();
     const canonical = { slug: pulse.SLUG, agent_key: 'curator' };

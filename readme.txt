@@ -741,6 +741,7 @@ Endpoints:
   GET /api/kometa/plex/collection-index Plex collection names, counts and sort titles
   GET /api/curator/overview     Aggregated Plex/Seerr/Kometa/Radarr/Sonarr state
   GET /api/curator/overview?pulse=1 Live executive Media Pulse evidence
+  POST /api/curator/media/action Confirmed single-object media provider controls
   GET/PUT /api/kometa/separators[...] Existing PNG inventory/preview/replacement
   GET/POST/PUT /api/kometa/definitions/editor[...] Manifest-gated YAML workflow
   GET/POST /api/kometa/jobs[...] Fixed runner jobs, logs and cancellation
@@ -749,6 +750,17 @@ Endpoints:
   GET/POST/PUT/DELETE /api/curator/radarr/import-lists[...] Validated list management
 
 Curator has one Media Pulse board (persona=curator, boardId=media-pulse).
+Admin > Integrations > Media stores seven service URL/key pairs; all API keys
+are encrypted in instance secrets and blank/masked saves preserve existing keys.
+SABnzbd adds queue speed/progress and bounded history/failures; Bazarr adds
+movie/episode subtitle backlogs; Profilarr v2 adds linked applications and
+database sync timestamps; Prowlarr adds indexer enablement/backoff and health.
+Loading/refresh is read-only. Confirmed, authenticated, CSRF-checked controls
+pause/resume one SABnzbd item, search subtitles for one Bazarr movie, queue one
+Profilarr database sync, or test one Prowlarr indexer connection. No bulk grabs,
+deletions, automatic retries or new native execution grants are introduced.
+Queued/acknowledged actions are not completion claims. Unsupported responses
+remain unknown/degraded; configured does not mean healthy.
 Its executive view reads live provider totals, request states, bounded download
 and import samples, file quality and read-only subtitle/playback signals. It uses
 the site's existing ring/bar chart styles. Missing/partial sources remain
@@ -1454,6 +1466,7 @@ snfx-online/
     frostCommandCenter.js     FROST_COMMAND_CENTER_ENABLED flag; defaults OFF
     frostCutoverFlags.js      Default-off Home Assistant and browser-worker strangler flags
     curatorManager.js         TMDb search/filmography and validated Radarr mutations
+    curatorMediaProviders.js  Bounded SABnzbd/Bazarr/Profilarr/Prowlarr evidence and confirmed controls
     curatorPulse.js           Live bounded media evidence and retained Curator board identities
     curatorServices.js        Server-only Seerr/Radarr/Sonarr status and inventory clients
     kometaConfig.js           Sanitized read-only Kometa config and library summary

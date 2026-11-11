@@ -97,6 +97,10 @@ async function main() {
     unknownFutureField: { retained: true },
     integrations: {
       localaiKey: 'local-secret-for-test',
+      sabnzbdApiKey: 'sab-secret-for-test',
+      bazarrApiKey: 'baz-secret-for-test',
+      profilarrApiKey: 'profile-secret-for-test',
+      prowlarrApiKey: 'index-secret-for-test',
       openaiApiKey: existingApiKeyCiphertext,
       weatherLocation: 'Existing location',
     },
@@ -113,6 +117,11 @@ async function main() {
   assert.deepStrictEqual(storedNormal.unknownFutureField, { retained: true });
   assert.strictEqual(storedNormal.integrations.localaiKey, undefined);
   assert.strictEqual(storedNormal.integrations.openaiApiKey, undefined);
+  for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
+    assert.strictEqual(storedNormal.integrations[`${id}ApiKey`], undefined);
+    assert.ok(storedSecrets[`${id}ApiKey`].startsWith('enc:'));
+    assert.strictEqual(persistence.read().integrations[`${id}ApiKey`], legacySettings.integrations[`${id}ApiKey`]);
+  }
   assert.strictEqual(storedNormal.frostWidgets.githubToken, undefined);
   assert.strictEqual(storedNormal.frostWidgets.githubTokenEncrypted, existingWidgetCiphertext);
   assert.ok(storedSecrets.localaiKey.startsWith('enc:'));
