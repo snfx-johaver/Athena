@@ -218,10 +218,16 @@
     </div>`;
   }
 
-  async function mount(element, { board, scope, csrfToken, fetchImpl = root.fetch.bind(root),
+  async function mount(element, { board, scope, csrfToken, renderView = buildView, initialData, onData,
+    fetchImpl = root.fetch.bind(root),
     confirmImpl = message => root.confirm(message) }) {
     let entry = cache.get(scope);
     if (!entry) { entry = {}; cache.set(scope, entry); }
+    if (initialData) {
+      renderView(initialData, board);
+      entry.data = initialData;
+      entry.savedAt = Date.now();
+    }
     function paintMediaFeedback() {
       const visible = new Set();
       const paint = (node, state) => {
@@ -254,16 +260,17 @@
           });
           if (!response.ok) throw new Error(`Media evidence unavailable (HTTP ${response.status}).`);
           const data = await response.json();
-          buildView(data, board);
+          renderView(data, board);
           entry.data = data;
           entry.savedAt = Date.now();
+          onData?.(data);
         })().finally(() => { entry.pending = null; });
       }
       if (element.isConnected) element.setAttribute('aria-busy', 'true');
       try {
         if (entry.pending) await entry.pending;
         if (!element.isConnected) return;
-        element.innerHTML = buildView(entry.data, board);
+        element.innerHTML = renderView(entry.data, board);
         paintMediaFeedback();
         if (entry.jobAttempted) {
           element.querySelectorAll('[data-cp-job]').forEach(button => { button.disabled = true; });

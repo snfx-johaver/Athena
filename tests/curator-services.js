@@ -557,7 +557,7 @@ async function main() {
   await check('the browser boundary exposes only validated Radarr mutations and keeps Sonarr read-only', () => {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-    assert.match(app, /kometaFetch\('\/api\/curator\/overview'/);
+    assert.match(app, /kometaFetch\('\/api\/curator\/overview\?pulse=1'/);
     assert.match(app, /kometaFetch\('\/api\/kometa\/people-metrics'/);
     assert.match(app, /^  async function kometaLoadPeopleMetrics\(force\)/m);
     assert.match(app, /await Promise\.all\(\[kometaLoadPeople\(\), kometaLoadOverview\(\)\]\);[\s\S]{0,120}kometaLoadPeopleMetrics\(false\)/);

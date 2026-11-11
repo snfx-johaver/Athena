@@ -695,13 +695,16 @@ G. CURATOR (authOnly section, internal template key "kometa")
 Replaces the standalone `kometa-web` container, which ran on NAS port 8008 with
 no authentication of any kind. Ten tabs, all behind requireAuth:
 
-  Overview  Truthful health and inventory summary across Plex, Seerr, Kometa,
-            Radarr and Sonarr. Null/unavailable values stay labelled unavailable.
-            The workflow is explicit: request in Seerr, acquire in Radarr/Sonarr,
-            own/watch movies and series in Plex, curate in Kometa. Top-level
-            workit YAML files are syntax-checked without exposing their contents.
-  Operations Recent Seerr requests plus Radarr/Sonarr queue, health, monitored,
-            missing-media and import-list summaries.
+  Overview  Executive inventory, request-state and file-quality graphics,
+            sampled attention summary and nine source-readiness tiles. Uses
+            bounded Media Pulse reads, not a second board or invented trends.
+            Null, partial and stale readings stay explicit. Files/requests
+            are not playback guarantees. Kometa run/syntax evidence remains.
+  Operations Radarr/Sonarr acquisition, Seerr requests, SABnzbd queue/history,
+            Bazarr subtitle backlogs, Profilarr databases/linked apps and
+            Prowlarr indexer enablement/backoff. Confirmed exact-item controls
+            reuse the Media Pulse controller and existing authenticated APIs.
+            Queue/history/import-list samples and units are labelled.
   People    Edit the Favourite Actors / Favourite Directors lists. Each list is
             mirrored into two YAML blocks on save — the favourites go into
             "<Kind>" include AND into "Top <Kind>" exclude, so the generic Top
@@ -729,6 +732,17 @@ no authentication of any kind. Ten tabs, all behind requireAuth:
   Activity  Stat cards (last run status, last activity, errors, warnings,
             collections touched) plus a tailed log viewer.
   Galaxy    Plex-owned movie/library visualisation and Kometa collection run map.
+
+Main Media uses media-executive.js and strictly wrapper-scoped
+media-executive.css. Configuration, YAML, Run, Documentation and Activity retain
+their existing workflows with readable theme-aware surfaces and named icon
+controls. Galaxy, People and Separator Posters never receive the wrapper,
+enhancer or new action controller; their markup, styling and handlers stay
+unchanged. No service configuration, native grants or new daemons are required.
+Receipts remain beside each selected action, survive refresh/tab changes and
+fall back to the provider when its item leaves the bounded sample. A queued
+sync or acknowledged subtitle search is not reported as completed. Refresh is
+read-only and manual; no added polling or automatic action retries.
 
 Endpoints:
   GET /api/kometa/people        { configured, actors, directors }
@@ -1608,6 +1622,7 @@ snfx-online/
       style.css               Main site styles
       admin.css               Admin panel styles
       social-insights.css     Responsive, theme-aware social analytics dashboard
+      media-executive.css     Strictly scoped main Media surfaces, charts and responsive controls
     ui/styles/
       chat-mode-bar.css       Frost-styled segmented mode bar and reduced-motion behavior
       code-rain.css           Transparent data-stream background and themed Code Rain toggle
@@ -1619,6 +1634,7 @@ snfx-online/
     js/
       app.js                  Public site logic
       curator-pulse.js        Executive Media Pulse charts, source coverage and confirmed job controls
+      media-executive.js      Main Media overview, provider operations and named icon controls
       social-insights.js      Social page navigation, reporting dashboard and Admin setup links
       site-analytics.js       Existing GA4 reader views and qualified engagement events
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
@@ -1887,6 +1903,7 @@ snfx-online/
     platform-updates.js       Release trust, role/CSRF/UI, durable updates, failures and clean schema
     curator-services.js       Curator truth states, credentials, read-only boundaries & mobile UI
     curator-pulse.js          Media Pulse evidence, consolidation, history and action confirmation
+    media-executive.js        Main Media evidence, exact-item controls and excluded-tab preservation
     kometa-manager.js         TMDb/Radarr, manifest YAML and isolated runner contracts
     kometa-runner.js           Runner status against real log errors, exit codes and image wiring
     kometa-separators.js      PNG decode/hash/path/backup and mount boundaries
