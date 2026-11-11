@@ -2834,7 +2834,7 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
   });
 });
 
-function homeAssistantWidgetSnapshot() {
+function homeAssistantWidgetSnapshot({ environmentOnly = false } = {}) {
   const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
   const homeAssistant = resolveHomeAssistantTelemetryConfig({
     settings,
@@ -2844,6 +2844,7 @@ function homeAssistantWidgetSnapshot() {
   });
   return loadHomeAssistantSnapshot({
     ...homeAssistant,
+    ...(environmentOnly ? { mapping: { temperatureEntity: homeAssistant.mapping.temperatureEntity || '' } } : {}),
     listTools: listMcpToolsCached,
     callTool: callMcpTool,
     onError: message => logger.warn('app', message),
@@ -3043,6 +3044,12 @@ const architecture = architectureService.createArchitectureService({
   }),
   logError: (message, meta) => logger.error('app', message, meta),
 });
+
+app.use('/api/boards', require('./lib/councilBoardEvidence').createCouncilBoardEvidenceRouter({
+  store: dal.frost, architecture, keeper: createKeeperRepository(dal.getPool()),
+  actionStore: dal.frostActions, readHome: homeAssistantWidgetSnapshot,
+  keeperEnabled: process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true', requireAuth, logger,
+}));
 
 // Every response here is per-session private data. No shared cache may hold it
 // and no proxy may serve one user's copy to the next caller.

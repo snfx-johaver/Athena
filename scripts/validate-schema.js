@@ -7,7 +7,7 @@ const { PGlite } = require('@electric-sql/pglite');
 const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
 const { prepareActionRequest } = require('../lib/frostActions');
 const { createFrostActionStore } = require('../lib/frostActionStore');
-const { catalogActionItems } = require('../lib/frostBoardActionCatalog');
+const { CANONICAL_ACTIONS, catalogActionItems } = require('../lib/frostBoardActionCatalog');
 
 async function main() {
   const db = new PGlite({ extensions: { uuid_ossp } });
@@ -69,6 +69,21 @@ async function main() {
     assert.deepEqual(retainedAction, { status: 'blocked', error: 'Retained historical refusal', authorization_mode: 'execute' });
     await assert.rejects(store.create({ ...prepared.action, authorizationMode: 'invalid',
       idempotencyKey: 'schema-invalid-control' }), error => error.code === '23514');
+    for (const [slug, [agentKey]] of Object.entries(CANONICAL_ACTIONS)) {
+      const canonical = { ...board, slug, agent_key: agentKey };
+      await db.query('INSERT INTO frost_boards(slug,agent_key,checksum,metadata) VALUES ($1,$2,$3,$4) ON CONFLICT (slug) DO NOTHING',
+        [slug, agentKey, canonical.checksum, canonical.metadata]);
+      const item = catalogActionItems(canonical)[0];
+      const requested = prepareActionRequest({ board: canonical, item,
+        actionType: item.immediate ? 'do_now' : 'send',
+        owner: 'schema-fixture', idempotencyKey: `canonical-schema-${slug}` });
+      assert.equal(requested.error, undefined);
+      const stored = await store.create(requested.action);
+      assert.equal(stored.board_slug, slug);
+      assert.equal(stored.authorization_mode, item.immediate ? 'observe' : 'prepare');
+      assert.equal(stored.action_payload.target.operation, item.target.operation);
+      assert.equal((await store.create(requested.action)).id, stored.id);
+    }
     console.log('Schema: repeatable migrations and boot upgrade, real observe-action persistence/deduplication, historical receipt preservation and rejecting controls passed');
   } finally {
     await db.close();

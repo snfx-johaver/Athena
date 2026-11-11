@@ -305,6 +305,23 @@ check('Keeper daily policy overview actively inventories controls without adding
     /For Boundries and policies/);
 });
 
+check('all private board jobs require concise source-backed domain findings without fictional charts', () => {
+  const { DOMAIN_SOURCE_GUIDANCE } = require('../integrations/openclaw/frost-core/automations.cjs');
+  for (const [persona, guidance] of Object.entries(DOMAIN_SOURCE_GUIDANCE)) {
+    const message = buildNativeAutomation(persona, { cron: '0 8 * * *', timeZone: 'Europe/Amsterdam' }).nativeArguments.at(-1);
+    assert(message.includes(guidance), persona);
+    assert.match(message, /actually read bounded source records/);
+    assert.match(message, /Numeric graphics require explicit units/);
+    assert.match(message, /never invent zeros, scores, percentages/);
+    assert.match(message, /full boundary register remains mandatory/);
+    assert.match(message, /report the refresh as blocked/);
+  }
+  assert.match(DOMAIN_SOURCE_GUIDANCE.forge, /explicit refs/);
+  assert.match(DOMAIN_SOURCE_GUIDANCE.aureus, /A quote is not a position/);
+  assert.match(DOMAIN_SOURCE_GUIDANCE.keeper, /not yesterday's source labels/);
+  assert.match(DOMAIN_SOURCE_GUIDANCE.atlas, /Corporate sources remain Scout-only/);
+});
+
 const before = structuredClone(fixture);
 const stage = createStage(fixture, { token });
 check('staging does not mutate integrations, identities or the source configuration', () => {

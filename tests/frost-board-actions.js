@@ -8,7 +8,7 @@ const express = require('express');
 const root = path.join(__dirname, '..');
 const actions = require('../lib/frostActions');
 const { createAgentRouter } = require('../lib/agentRouter');
-const { catalogActionItems } = require('../lib/frostBoardActionCatalog');
+const { ACTIONS, CANONICAL_ACTIONS, catalogActionItems } = require('../lib/frostBoardActionCatalog');
 const { createFrostActionStore } = require('../lib/frostActionStore');
 const {
   FLAG_ENV,
@@ -189,6 +189,7 @@ check('normalises bounded producer action items without dropping the scheduler c
 check('catalogue adds only bounded OpenClaw actions for measured board capabilities', () => {
   const items = catalogActionItems({
     slug: 'openclaw-grid-runtime',
+    agent_key: 'grid',
     metadata: { action_runtime: 'openclaw' },
   });
   assert.strictEqual(items.length, 1);
@@ -196,13 +197,62 @@ check('catalogue adds only bounded OpenClaw actions for measured board capabilit
   assert.strictEqual(items[0].immediate, true);
   assert.deepStrictEqual(catalogActionItems({
     slug: 'openclaw-grid-runtime',
+    agent_key: 'grid',
     metadata: { action_runtime: 'scout' },
   }), []);
+});
+
+check('canonical catalogues preserve strict role/runtime ownership and operation authorization', async () => {
+  const { testing: consumer } = await import('../integrations/openclaw/snfx-board-publisher/action-consumer.mjs');
+  for (const [slug, [agentKey, legacy]] of Object.entries(CANONICAL_ACTIONS)) {
+    const source = board({ slug, agent_key: agentKey, visibility: 'private',
+      metadata: { action_runtime: 'openclaw' } });
+    const catalogue = catalogActionItems(source);
+    assert.deepStrictEqual(catalogue, ACTIONS[legacy], slug);
+    assert.deepStrictEqual(catalogActionItems({ ...source, agent_key: 'sentinel' }), [], slug);
+    assert.deepStrictEqual(catalogActionItems({ ...source, agent_key: '' }), [], slug);
+    assert.deepStrictEqual(catalogActionItems({ ...source, metadata: { action_runtime: 'scout' } }), [], slug);
+    for (const actionItem of catalogue) {
+      assert.strictEqual(actions.hasStrictActionSchema(actionItem), true, slug);
+      const prepared = actions.prepareActionRequest({ board: source, item: actionItem,
+        actionType: actionItem.immediate ? 'do_now' : 'send',
+        owner: 'canonical-fixture', idempotencyKey: `canonical-control-${agentKey}` });
+      assert.ifError(prepared.error);
+      assert.strictEqual(prepared.action.authorizationMode, actionItem.immediate ? 'observe' : 'prepare', slug);
+      let params;
+      const store = createFrostActionStore(() => ({ async query(_sql, values) {
+        params = values;
+        return { rows: [{ authorization_mode: values[9], action_payload: JSON.parse(values[8]) }] };
+      } }));
+      const stored = await store.create(prepared.action);
+      assert.strictEqual(params[0], slug);
+      assert.strictEqual(stored.authorization_mode, prepared.action.authorizationMode);
+      assert.strictEqual(stored.action_payload.target.operation, actionItem.target.operation);
+      const envelope = { agent_key: agentKey, capability: actionItem.capability,
+        authorization_mode: prepared.action.authorizationMode, action_payload: stored.action_payload };
+      assert.strictEqual(consumer.strictAgentOperation(envelope), actionItem.target.operation);
+      assert.strictEqual(consumer.executionPermission(envelope).ok, true);
+      const escalation = actions.prepareActionRequest({ board: source,
+        item: { ...actionItem, target: { type: 'agent-operation', operation: 'service.change' } },
+        actionType: 'send', owner: 'canonical-fixture', idempotencyKey: 'canonical-reject-control' });
+      assert(escalation.error, slug);
+    }
+  }
+  for (const [slug, agentKey] of [
+    ['openclaw-atlas-presentation-cto-pulse', 'atlas'],
+    ['openclaw-sentinel-presentation-boundary-watch', 'sentinel'],
+    ['openclaw-forge-presentation-repository-status', 'forge'],
+    ['openclaw-aureus-presentation-wealth-risk', 'aureus'],
+  ]) {
+    assert.deepStrictEqual(catalogActionItems({ slug, agent_key: agentKey,
+      metadata: { action_runtime: 'openclaw' } }), []);
+  }
 });
 
 check('catalogue read actions execute only through their strict operation schema', () => {
   const actionItem = catalogActionItems({
     slug: 'pulse-mandate',
+    agent_key: 'pulse',
     metadata: { action_runtime: 'openclaw' },
   })[0];
   const prepared = actions.prepareActionRequest({
@@ -430,6 +480,7 @@ check('an action cannot substitute another operation that shares its broad capab
   const actionItem = {
     ...catalogActionItems({
       slug: 'openclaw-hearth-channels',
+      agent_key: 'hearth',
       metadata: { action_runtime: 'openclaw' },
     })[0],
     target: { type: 'agent-operation', operation: 'home.control' },
@@ -457,6 +508,7 @@ check('channel status remains an automatic observe-only action', () => {
     }),
     item: catalogActionItems({
       slug: 'openclaw-hearth-channels',
+      agent_key: 'hearth',
       metadata: { action_runtime: 'openclaw' },
     })[0],
     actionType: 'do_now',
