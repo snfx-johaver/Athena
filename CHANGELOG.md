@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.11](https://github.com/snfx-johaver/Athena/compare/v5.52.10...v5.52.11) (2026-11-11)
+
+
+### Fixed
+
+* **insights:** retain deep-link alignment through layout refreshes 9536a92
+
 ## [5.52.10](https://github.com/snfx-johaver/Athena/compare/v5.52.9...v5.52.10) (2026-11-11)
 
 
