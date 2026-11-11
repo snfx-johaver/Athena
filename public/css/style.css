@@ -4970,9 +4970,9 @@ body.blog-reader-open .blog-card {
   height: 44px;
   flex-shrink: 0;
 }
-.social-stat-ring.ring-amber { --ring-color: #f59e0b; }
-.social-stat-ring.ring-green { --ring-color: #4ade80; }
-.social-stat-ring.ring-red { --ring-color: #f87171; }
+.social-stat-ring.ring-amber { --ring-color: var(--warning); }
+.social-stat-ring.ring-green { --ring-color: var(--success); }
+.social-stat-ring.ring-red { --ring-color: var(--danger); }
 .social-stat-ring svg {
   width: 100%;
   height: 100%;
@@ -4981,7 +4981,7 @@ body.blog-reader-open .blog-card {
 }
 .social-ring-bg {
   fill: none;
-  stroke: rgba(255, 255, 255, 0.06);
+  stroke: var(--border);
   stroke-width: 3;
 }
 .social-ring-fill {
@@ -4995,6 +4995,7 @@ body.blog-reader-open .blog-card {
   animation: metricGlow 3.6s ease-in-out infinite;
   transition: stroke-dashoffset 0.8s cubic-bezier(0.4, 0, 0.2, 1);
 }
+[data-theme="light"] .social-ring-fill { filter: none; }
 
 @keyframes metricShimmer {
   0% { transform: translateX(-110%); }
@@ -5023,15 +5024,15 @@ body.blog-reader-open .blog-card {
   font-size: 28px;
   font-weight: 700;
   line-height: 1;
-  background: linear-gradient(135deg, #fff, rgba(255,255,255,0.7));
-  -webkit-background-clip: text;
-  -webkit-text-fill-color: transparent;
+  color: var(--text);
+  -webkit-text-fill-color: currentColor;
 }
 .social-stat-label {
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.5px;
-  opacity: 0.5;
+  color: var(--text);
+  opacity: 0.75;
   margin-top: 4px;
 }
 
@@ -5910,6 +5911,8 @@ body.blog-reader-open .blog-card {
   flex-direction: column;
 }
 .fcc-cockpit {
+  --fcc-font-step: 2pt;
+  font-size: calc(1em + var(--fcc-font-step));
   --fcc-accent: var(--accent);
   /* The section floats over an animated WebGL backdrop, so the cockpit needs its
      own opaque surface or every panel reads as unreadable glass. */
@@ -5927,6 +5930,17 @@ body.blog-reader-open .blog-card {
   border-radius: var(--radius-lg);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
+}
+
+/* Keep browser-relative small text and minor headings on the same absolute step. */
+:where(.fcc-cockpit) small {
+  font-size: calc(0.833333em + var(--fcc-font-step, 0pt) * 0.166667);
+}
+:where(.fcc-cockpit) h5 {
+  font-size: calc(0.83em + var(--fcc-font-step, 0pt) * 0.17);
+}
+:where(.fcc-cockpit) h6 {
+  font-size: calc(0.67em + var(--fcc-font-step, 0pt) * 0.33);
 }
 
 /* ---- Tab strip ---- */
@@ -5951,7 +5965,7 @@ body.blog-reader-open .blog-card {
   background: transparent;
   color: var(--muted);
   font-family: var(--font);
-  font-size: 0.72rem;
+  font-size: calc(0.72rem + var(--fcc-font-step, 0pt));
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -6030,12 +6044,12 @@ body.blog-reader-open .blog-card {
 }
 .fcc-stat-num {
   font-family: var(--font);
-  font-size: 1.2rem;
+  font-size: calc(1.2rem + var(--fcc-font-step, 0pt));
   font-weight: 700;
   color: var(--fcc-accent, var(--accent));
 }
 .fcc-stat-label {
-  font-size: 0.68rem;
+  font-size: calc(0.68rem + var(--fcc-font-step, 0pt));
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--muted);
@@ -6081,13 +6095,13 @@ body.blog-reader-open .blog-card {
 }
 .fcc-agent-name {
   font-family: var(--font);
-  font-size: 0.8rem;
+  font-size: calc(0.8rem + var(--fcc-font-step, 0pt));
   font-weight: 700;
   letter-spacing: 0.1em;
   color: var(--fcc-accent);
 }
 .fcc-agent-count {
-  font-size: 0.62rem;
+  font-size: calc(0.62rem + var(--fcc-font-step, 0pt));
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--muted);
@@ -6113,7 +6127,7 @@ body.blog-reader-open .blog-card {
 }
 .fcc-board-title {
   font-family: var(--font);
-  font-size: 0.98rem;
+  font-size: calc(0.98rem + var(--fcc-font-step, 0pt));
   font-weight: 700;
   color: var(--text);
   margin: 0;
@@ -6124,11 +6138,11 @@ body.blog-reader-open .blog-card {
   gap: 8px;
 }
 .fcc-board-time {
-  font-size: 0.7rem;
+  font-size: calc(0.7rem + var(--fcc-font-step, 0pt));
   color: var(--muted);
 }
 .fcc-badge {
-  font-size: 0.62rem;
+  font-size: calc(0.62rem + var(--fcc-font-step, 0pt));
   font-weight: 700;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -6139,7 +6153,7 @@ body.blog-reader-open .blog-card {
 .fcc-badge--private { color: var(--accent3); }
 .fcc-badge--public { color: var(--accent2); }
 .fcc-board-summary {
-  font-size: 0.8rem;
+  font-size: calc(0.8rem + var(--fcc-font-step, 0pt));
   line-height: 1.5;
   color: var(--text);
   opacity: 0.72;
@@ -6159,7 +6173,7 @@ body.blog-reader-open .blog-card {
 .fcc-board-view {
   min-height: 36px;
   padding: 7px 12px;
-  font: 700 0.68rem/1 var(--font);
+  font: 700 calc(0.68rem + var(--fcc-font-step, 0pt))/1 var(--font);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
@@ -6202,21 +6216,21 @@ body.blog-reader-open .blog-card {
 .fcc-actions-head h4,
 .fcc-action-item h5 {
   margin: 0;
-  font: 700 0.7rem/1.3 var(--font);
+  font: 700 calc(0.7rem + var(--fcc-font-step, 0pt))/1.3 var(--font);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--text);
 }
 .fcc-actions-head p {
   margin: 3px 0 0;
-  font-size: 0.72rem;
+  font-size: calc(0.72rem + var(--fcc-font-step, 0pt));
   color: var(--muted);
 }
 .fcc-actions-head > span {
   min-width: 24px;
   padding: 3px 7px;
   text-align: center;
-  font: 700 0.68rem/1.2 var(--font);
+  font: 700 calc(0.68rem + var(--fcc-font-step, 0pt))/1.2 var(--font);
   color: var(--fcc-accent, var(--accent));
   border: 1px solid currentColor;
   border-radius: 999px;
@@ -6237,25 +6251,25 @@ body.blog-reader-open .blog-card {
 .fcc-action-item.is-submitting { opacity: 0.68; }
 .fcc-action-copy { min-width: 0; }
 .fcc-action-item h5 {
-  font-size: 0.72rem;
+  font-size: calc(0.72rem + var(--fcc-font-step, 0pt));
   letter-spacing: 0.02em;
   text-transform: none;
 }
 .fcc-action-item p {
   margin: 4px 0 0;
-  font-size: 0.74rem;
+  font-size: calc(0.74rem + var(--fcc-font-step, 0pt));
   line-height: 1.4;
   color: var(--muted);
 }
 .fcc-action-preview {
   margin-top: 7px;
-  font-size: 0.72rem;
+  font-size: calc(0.72rem + var(--fcc-font-step, 0pt));
   line-height: 1.4;
   color: var(--text);
 }
 .fcc-action-preview > span {
   margin-right: 6px;
-  font-size: 0.6rem;
+  font-size: calc(0.6rem + var(--fcc-font-step, 0pt));
   font-weight: 700;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -6267,7 +6281,7 @@ body.blog-reader-open .blog-card {
   margin-top: 8px;
 }
 .fcc-action-comment > span {
-  font: 700 0.6rem/1.2 var(--font);
+  font: 700 calc(0.6rem + var(--fcc-font-step, 0pt))/1.2 var(--font);
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: var(--muted);
@@ -6277,7 +6291,7 @@ body.blog-reader-open .blog-card {
   min-height: 54px;
   resize: vertical;
   padding: 7px 8px;
-  font: 0.72rem/1.4 var(--font);
+  font: calc(0.72rem + var(--fcc-font-step, 0pt))/1.4 var(--font);
   color: var(--text);
   background: var(--surface-inset);
   border: 1px solid var(--border);
@@ -6291,7 +6305,7 @@ body.blog-reader-open .blog-card {
   display: inline-flex;
   margin-top: 7px;
   padding: 3px 7px;
-  font: 700 0.6rem/1 var(--font);
+  font: 700 calc(0.6rem + var(--fcc-font-step, 0pt))/1 var(--font);
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: var(--accent2);
@@ -6313,7 +6327,7 @@ body.blog-reader-open .blog-card {
   display: inline-flex;
   margin-top: 8px;
   color: var(--accent2);
-  font-size: 0.72rem;
+  font-size: calc(0.72rem + var(--fcc-font-step, 0pt));
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -6347,7 +6361,7 @@ body.blog-reader-open .blog-card {
 .fcc-action-buttons button {
   min-height: 34px;
   padding: 6px 9px;
-  font: 700 0.62rem/1 var(--font);
+  font: 700 calc(0.62rem + var(--fcc-font-step, 0pt))/1 var(--font);
   letter-spacing: 0.04em;
   color: var(--text);
   background: var(--surface-inset);
@@ -6384,7 +6398,7 @@ body.blog-reader-open .blog-card {
   align-items: center;
   cursor: pointer;
   color: var(--muted);
-  font: 700 0.68rem/1.2 var(--font);
+  font: 700 calc(0.68rem + var(--fcc-font-step, 0pt))/1.2 var(--font);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -6401,7 +6415,7 @@ body.blog-reader-open .blog-card {
   min-height: 44px;
   max-width: 100%;
   padding: 8px 12px;
-  font: 600 0.78rem/1.3 var(--font);
+  font: 600 calc(0.78rem + var(--fcc-font-step, 0pt))/1.3 var(--font);
   overflow-wrap: anywhere;
   color: var(--muted);
   background: var(--surface-inset);
@@ -6552,7 +6566,7 @@ body.blog-reader-open .blog-card {
 }
 .curator-pulse { display: grid; gap: 20px; }
 .curator-pulse .si-kpis, .curator-pulse .si-sources { margin: 0; }
-.curator-pulse .si-toolbar h3 { font-size: clamp(20px, 2.4vw, 30px); }
+.curator-pulse .si-toolbar h3 { font-size: calc(clamp(20px, 2.4vw, 30px) + var(--fcc-font-step, 0pt)); }
 .curator-pulse .si-card { padding: clamp(16px, 2vw, 24px); }
 .curator-pulse .si-grid { align-items: start; grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr)); }
 .curator-pulse .si-kpis { grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr)); }
@@ -6561,11 +6575,11 @@ body.blog-reader-open .blog-card {
 .curator-pulse .cp-list { display: grid; gap: 12px; list-style: none; margin: 20px 0; padding: 0; }
 .curator-pulse .cp-list li { display: grid; gap: 6px; padding-block: 10px; border-bottom: 1px solid var(--border); }
 .curator-pulse .cp-list li:last-child { border-bottom: 0; }
-.curator-pulse .cp-list strong, .curator-pulse .cp-queue-row strong { font-size: 13px; overflow-wrap: anywhere; }
-.curator-pulse .cp-list span, .curator-pulse small { color: var(--muted); font-size: 12px; line-height: 1.5; }
-.curator-pulse .cp-list .si-button { justify-self: start; font-size: 12px; }
+.curator-pulse .cp-list strong, .curator-pulse .cp-queue-row strong { font-size: calc(13px + var(--fcc-font-step, 0pt)); overflow-wrap: anywhere; }
+.curator-pulse .cp-list span, .curator-pulse small { color: var(--muted); font-size: calc(12px + var(--fcc-font-step, 0pt)); line-height: 1.5; }
+.curator-pulse .cp-list .si-button { justify-self: start; font-size: calc(12px + var(--fcc-font-step, 0pt)); }
 .curator-pulse .cp-backlog { display: grid; gap: 14px; margin-top: 24px; }
-.curator-pulse .cp-backlog > div { display: flex; justify-content: space-between; gap: 16px; font-size: 13px; }
+.curator-pulse .cp-backlog > div { display: flex; justify-content: space-between; gap: 16px; font-size: calc(13px + var(--fcc-font-step, 0pt)); }
 .curator-pulse .cp-backlog strong { font-variant-numeric: tabular-nums; }
 .curator-pulse .cp-queue-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(90px, 30%); gap: 14px; padding-block: 12px; border-bottom: 1px solid var(--border); }
 .curator-pulse .cp-queue-row > div { display: grid; gap: 6px; align-content: center; min-width: 0; }
@@ -6592,21 +6606,21 @@ body.blog-reader-open .blog-card {
 .fcc-exec-header h4 {
   margin: 2px 0 0;
   max-width: 34ch;
-  font: 750 clamp(1.05rem, 2vw, 1.45rem)/1.15 var(--font);
+  font: 750 calc(clamp(1.05rem, 2vw, 1.45rem) + var(--fcc-font-step, 0pt))/1.15 var(--font);
   color: var(--text);
   text-wrap: balance;
 }
 .fcc-exec-eyebrow {
   margin: 0;
   color: var(--fcc-accent, var(--accent));
-  font: 700 0.62rem/1.2 var(--font);
+  font: 700 calc(0.62rem + var(--fcc-font-step, 0pt))/1.2 var(--font);
   letter-spacing: 0.12em;
   text-transform: uppercase;
 }
 .fcc-exec-freshness {
   flex: 0 0 auto;
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: calc(0.7rem + var(--fcc-font-step, 0pt));
   font-variant-numeric: tabular-nums;
 }
 .fcc-exec-freshness.is-stale { color: var(--frost-status-issue); }
@@ -6625,14 +6639,14 @@ body.blog-reader-open .blog-card {
 .fcc-exec-count strong {
   display: block;
   color: var(--text);
-  font: 750 1.45rem/1 var(--font);
+  font: 750 calc(1.45rem + var(--fcc-font-step, 0pt))/1 var(--font);
   font-variant-numeric: tabular-nums;
 }
 .fcc-exec-count span {
   display: block;
   margin-top: 5px;
   color: var(--muted);
-  font: 700 0.62rem/1.2 var(--font);
+  font: 700 calc(0.62rem + var(--fcc-font-step, 0pt))/1.2 var(--font);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -6645,7 +6659,7 @@ body.blog-reader-open .blog-card {
 .fcc-exec-section-head h4 {
   margin: 0;
   color: var(--text);
-  font: 700 0.72rem/1.2 var(--font);
+  font: 700 calc(0.72rem + var(--fcc-font-step, 0pt))/1.2 var(--font);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -6674,21 +6688,21 @@ body.blog-reader-open .blog-card {
 .fcc-exec-item-main { min-width: 0; }
 .fcc-exec-kind {
   color: var(--muted);
-  font: 700 0.58rem/1.2 var(--font);
+  font: 700 calc(0.58rem + var(--fcc-font-step, 0pt))/1.2 var(--font);
   letter-spacing: 0.09em;
   text-transform: uppercase;
 }
 .fcc-exec-item h5 {
   margin: 3px 0 0;
   color: var(--text);
-  font: 700 0.83rem/1.3 var(--font);
+  font: 700 calc(0.83rem + var(--fcc-font-step, 0pt))/1.3 var(--font);
   overflow-wrap: anywhere;
 }
 .fcc-exec-item p {
   max-width: 68ch;
   margin: 5px 0 0;
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: calc(0.74rem + var(--fcc-font-step, 0pt));
   line-height: 1.45;
   text-wrap: pretty;
 }
@@ -6696,7 +6710,7 @@ body.blog-reader-open .blog-card {
 .fcc-exec-links a {
   align-self: end;
   color: var(--accent2);
-  font-size: 0.7rem;
+  font-size: calc(0.7rem + var(--fcc-font-step, 0pt));
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -6709,13 +6723,13 @@ body.blog-reader-open .blog-card {
 .fcc-exec-meta div { display: grid; grid-template-columns: auto auto; gap: 7px; }
 .fcc-exec-meta dt {
   color: var(--muted);
-  font-size: 0.6rem;
+  font-size: calc(0.6rem + var(--fcc-font-step, 0pt));
   text-transform: uppercase;
 }
 .fcc-exec-meta dd {
   margin: 0;
   color: var(--text);
-  font-size: 0.68rem;
+  font-size: calc(0.68rem + var(--fcc-font-step, 0pt));
   text-align: right;
 }
 .fcc-exec-status {
@@ -6725,7 +6739,7 @@ body.blog-reader-open .blog-card {
   justify-self: start;
   gap: 7px;
   padding: 5px 10px;
-  font: 700 0.68rem/1 var(--font);
+  font: 700 calc(0.68rem + var(--fcc-font-step, 0pt))/1 var(--font);
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--fcc-status);
@@ -6751,13 +6765,13 @@ body.blog-reader-open .blog-card {
 .fcc-exec-priorities > h4,
 .fcc-exec-action h4 {
   margin: 0 0 8px;
-  font: 700 0.68rem/1.2 var(--font);
+  font: 700 calc(0.68rem + var(--fcc-font-step, 0pt))/1.2 var(--font);
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--muted);
 }
 .fcc-exec-priorities .fcc-syn-headline {
-  font-size: 0.84rem;
+  font-size: calc(0.84rem + var(--fcc-font-step, 0pt));
   letter-spacing: 0.035em;
 }
 .fcc-exec-priorities .fcc-syn-items {
@@ -6768,7 +6782,7 @@ body.blog-reader-open .blog-card {
 }
 .fcc-exec-priorities .fcc-syn-items li {
   padding: 8px 9px 8px 20px;
-  font-size: 0.78rem;
+  font-size: calc(0.78rem + var(--fcc-font-step, 0pt));
   line-height: 1.35;
   white-space: normal;
   background: var(--surface-inset);
@@ -6794,7 +6808,7 @@ body.blog-reader-open .blog-card {
 .fcc-exec-metric span {
   display: block;
   margin-bottom: 5px;
-  font: 700 0.62rem/1.2 var(--font);
+  font: 700 calc(0.62rem + var(--fcc-font-step, 0pt))/1.2 var(--font);
   letter-spacing: 0.09em;
   text-transform: uppercase;
   color: var(--muted);
@@ -6802,7 +6816,7 @@ body.blog-reader-open .blog-card {
 .fcc-exec-metric strong {
   display: -webkit-box;
   overflow: hidden;
-  font-size: 0.8rem;
+  font-size: calc(0.8rem + var(--fcc-font-step, 0pt));
   line-height: 1.35;
   color: var(--text);
   -webkit-box-orient: vertical;
@@ -6814,7 +6828,7 @@ body.blog-reader-open .blog-card {
   display: block;
   margin-top: 5px;
   color: var(--muted);
-  font-size: 0.62rem;
+  font-size: calc(0.62rem + var(--fcc-font-step, 0pt));
   font-variant-numeric: tabular-nums;
 }
 a.fcc-exec-metric {
@@ -6850,7 +6864,7 @@ a.fcc-exec-metric:focus-visible {
 .fcc-exec-empty {
   margin: 0;
   color: var(--text);
-  font-size: 0.82rem;
+  font-size: calc(0.82rem + var(--fcc-font-step, 0pt));
   line-height: 1.5;
   text-wrap: pretty;
 }
@@ -6865,7 +6879,7 @@ a.fcc-exec-metric:focus-visible {
 /* Scope server-rendered Markdown typography; prose uses the full report card. */
 .fcc-board-body {
   font-family: var(--font-body);
-  font-size: 0.8rem;
+  font-size: calc(0.8rem + var(--fcc-font-step, 0pt));
   line-height: 1.55;
   color: var(--text);
   overflow-wrap: anywhere;
@@ -6901,10 +6915,10 @@ a.fcc-exec-metric:focus-visible {
   margin: 14px 0 6px;
   line-height: 1.3;
 }
-.fcc-board-body h1 { font-size: 1.05rem; }
-.fcc-board-body h2 { font-size: 0.94rem; }
-.fcc-board-body h3 { font-size: 0.85rem; }
-.fcc-board-body h4 { font-size: 0.78rem; }
+.fcc-board-body h1 { font-size: calc(1.05rem + var(--fcc-font-step, 0pt)); }
+.fcc-board-body h2 { font-size: calc(0.94rem + var(--fcc-font-step, 0pt)); }
+.fcc-board-body h3 { font-size: calc(0.85rem + var(--fcc-font-step, 0pt)); }
+.fcc-board-body h4 { font-size: calc(0.78rem + var(--fcc-font-step, 0pt)); }
 .fcc-board-body p { margin: 0 0 8px; }
 .fcc-board-body > p,
 .fcc-board-body > ul,
@@ -6919,7 +6933,8 @@ a.fcc-exec-metric:focus-visible {
 .fcc-board-body a:hover { color: var(--accent); }
 .fcc-board-body code {
   font-family: 'SF Mono', 'Fira Code', Consolas, monospace;
-  font-size: 0.85em;
+  /* Compensate for the enlarged parent so code also grows by exactly 2pt. */
+  font-size: calc(0.85em + var(--fcc-font-step, 0pt) * 0.15);
   padding: 2px 6px;
   border-radius: 4px;
   background: rgba(108, 99, 255, 0.12);
@@ -6949,7 +6964,7 @@ a.fcc-exec-metric:focus-visible {
   width: 100%;
   margin: 0 0 10px;
   border-collapse: collapse;
-  font-size: 0.74rem;
+  font-size: calc(0.74rem + var(--fcc-font-step, 0pt));
   line-height: 1.4;
   font-variant-numeric: tabular-nums;
 }
@@ -6962,7 +6977,7 @@ a.fcc-exec-metric:focus-visible {
 }
 .fcc-board-body th {
   font-family: var(--font);
-  font-size: 0.65rem;
+  font-size: calc(0.65rem + var(--fcc-font-step, 0pt));
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
@@ -6977,7 +6992,7 @@ a.fcc-exec-metric:focus-visible {
 /* ---- Recent activity ---- */
 .fcc-subhead {
   font-family: var(--font);
-  font-size: 0.75rem;
+  font-size: calc(0.75rem + var(--fcc-font-step, 0pt));
   font-weight: 700;
   letter-spacing: 0.14em;
   text-transform: uppercase;
@@ -7013,7 +7028,7 @@ a.fcc-exec-metric:focus-visible {
 }
 .fcc-recent-title {
   flex: 1;
-  font-size: 0.78rem;
+  font-size: calc(0.78rem + var(--fcc-font-step, 0pt));
   color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -7021,13 +7036,13 @@ a.fcc-exec-metric:focus-visible {
 }
 .fcc-recent-agent {
   font-family: var(--font);
-  font-size: 0.64rem;
+  font-size: calc(0.64rem + var(--fcc-font-step, 0pt));
   font-weight: 700;
   letter-spacing: 0.1em;
   color: var(--accent);
 }
 .fcc-recent-time {
-  font-size: 0.68rem;
+  font-size: calc(0.68rem + var(--fcc-font-step, 0pt));
   color: var(--muted);
   white-space: nowrap;
 }
@@ -7043,14 +7058,14 @@ a.fcc-exec-metric:focus-visible {
 }
 .fcc-empty h3 {
   font-family: var(--font);
-  font-size: 0.95rem;
+  font-size: calc(0.95rem + var(--fcc-font-step, 0pt));
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--fcc-accent, var(--accent));
   margin: 0 0 8px;
 }
-.fcc-empty p { color: var(--muted); font-size: 0.8rem; margin: 0; }
-.fcc-empty-hint { margin-top: 6px !important; opacity: 0.7; font-size: 0.74rem !important; }
+.fcc-empty p { color: var(--muted); font-size: calc(0.8rem + var(--fcc-font-step, 0pt)); margin: 0; }
+.fcc-empty-hint { margin-top: 6px !important; opacity: 0.7; font-size: calc(0.74rem + var(--fcc-font-step, 0pt)) !important; }
 
 /* ---- BOARD INDEX ----
    An agent tab lists its boards as cards and opens one on click, so a tab with
@@ -7064,7 +7079,7 @@ a.fcc-exec-metric:focus-visible {
 }
 .fcc-index-title {
   font-family: var(--font);
-  font-size: 0.95rem;
+  font-size: calc(0.95rem + var(--fcc-font-step, 0pt));
   letter-spacing: 0.12em;
   text-transform: uppercase;
   color: var(--fcc-accent, var(--accent));
@@ -7072,12 +7087,12 @@ a.fcc-exec-metric:focus-visible {
 }
 .fcc-index-tagline {
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: calc(0.76rem + var(--fcc-font-step, 0pt));
   margin: 3px 0 0;
 }
 .fcc-index-count {
   flex: 0 0 auto;
-  font-size: 0.72rem;
+  font-size: calc(0.72rem + var(--fcc-font-step, 0pt));
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
@@ -7093,7 +7108,7 @@ a.fcc-exec-metric:focus-visible {
   margin-bottom: 11px;
   padding: 7px 10px;
   font-family: var(--font-body);
-  font-size: 0.8rem;
+  font-size: calc(0.8rem + var(--fcc-font-step, 0pt));
   color: var(--text);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.12);
@@ -7137,7 +7152,7 @@ a.fcc-exec-metric:focus-visible {
 }
 .fcc-role-label {
   font-family: var(--font);
-  font-size: 0.74rem;
+  font-size: calc(0.74rem + var(--fcc-font-step, 0pt));
   letter-spacing: 0.16em;
   text-transform: uppercase;
   color: var(--text);
@@ -7145,7 +7160,7 @@ a.fcc-exec-metric:focus-visible {
 }
 .fcc-role-count {
   flex: 0 0 auto;
-  font-size: 0.68rem;
+  font-size: calc(0.68rem + var(--fcc-font-step, 0pt));
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
@@ -7153,7 +7168,7 @@ a.fcc-exec-metric:focus-visible {
 }
 .fcc-role-agent {
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: calc(0.74rem + var(--fcc-font-step, 0pt));
   margin: 0 0 9px;
 }
 /* An explicit "published nothing yet", never an absent section. A half that
@@ -7162,7 +7177,7 @@ a.fcc-exec-metric:focus-visible {
    exists to remove. Dashed, so it does not read as a broken card. */
 .fcc-role-empty {
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: calc(0.76rem + var(--fcc-font-step, 0pt));
   font-style: italic;
   margin: 0;
   padding: 10px 12px;
@@ -7172,7 +7187,7 @@ a.fcc-exec-metric:focus-visible {
 
 .fcc-group-title {
   font-family: var(--font);
-  font-size: 0.72rem;
+  font-size: calc(0.72rem + var(--fcc-font-step, 0pt));
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--muted);
@@ -7217,14 +7232,14 @@ a.fcc-exec-metric:focus-visible {
 .fcc-pin { color: var(--fcc-accent, var(--accent)); font-size: 0.75rem; flex: 0 0 auto; }
 .fcc-card-title {
   font-family: var(--font);
-  font-size: 0.85rem;
+  font-size: calc(0.85rem + var(--fcc-font-step, 0pt));
   font-weight: 600;
   color: var(--text);
   line-height: 1.3;
 }
 .fcc-card-summary {
   font-family: var(--font-body);
-  font-size: 0.75rem;
+  font-size: calc(0.75rem + var(--fcc-font-step, 0pt));
   line-height: 1.45;
   color: var(--muted);
   /* Keep every card the same shape regardless of how much the producer wrote. */
@@ -7241,7 +7256,7 @@ a.fcc-exec-metric:focus-visible {
   margin-top: auto;
   padding-top: 4px;
 }
-.fcc-card-time { font-size: 0.68rem; color: var(--muted); }
+.fcc-card-time { font-size: calc(0.68rem + var(--fcc-font-step, 0pt)); color: var(--muted); }
 
 /* ---- STALENESS ----
    Age was already printed on every card; what was missing was any CONSEQUENCE
@@ -7273,7 +7288,7 @@ a.fcc-exec-metric:focus-visible {
 .fcc-agent-tile.is-stale { border-color: color-mix(in srgb, var(--danger, #ff5c5c) 55%, transparent); }
 .fcc-agent-stale {
   display: block;
-  font-size: 0.62rem;
+  font-size: calc(0.62rem + var(--fcc-font-step, 0pt));
   line-height: 1.2;
   margin-top: 2px;
   opacity: 0.85;
@@ -7299,7 +7314,7 @@ a.fcc-exec-metric:focus-visible {
 }
 .fcc-syn-headline {
   font-family: var(--font);
-  font-size: 0.72rem;
+  font-size: calc(0.72rem + var(--fcc-font-step, 0pt));
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
@@ -7320,7 +7335,7 @@ a.fcc-exec-metric:focus-visible {
   position: relative;
   padding-left: 10px;
   font-family: var(--font-body);
-  font-size: 0.73rem;
+  font-size: calc(0.73rem + var(--fcc-font-step, 0pt));
   line-height: 1.4;
   color: var(--muted);
   /* Titles vary wildly in length; one line each keeps every card the same
@@ -7372,7 +7387,7 @@ a.fcc-exec-metric:focus-visible {
 
 .fcc-no-match {
   color: var(--muted);
-  font-size: 0.85rem;
+  font-size: calc(0.85rem + var(--fcc-font-step, 0pt));
   text-align: center;
   padding: 20px 0;
   margin: 0;
@@ -7386,7 +7401,7 @@ a.fcc-exec-metric:focus-visible {
   margin-bottom: 10px;
   padding: 5px 11px;
   font-family: var(--font);
-  font-size: 0.7rem;
+  font-size: calc(0.7rem + var(--fcc-font-step, 0pt));
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
@@ -7404,7 +7419,7 @@ a.fcc-exec-metric:focus-visible {
 }
 .fcc-detail-cat {
   font-family: var(--font);
-  font-size: 0.7rem;
+  font-size: calc(0.7rem + var(--fcc-font-step, 0pt));
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--fcc-accent, var(--accent));
@@ -7420,7 +7435,7 @@ a.fcc-exec-metric:focus-visible {
   max-width: 46%;
   padding: 7px 11px;
   font-family: var(--font-body);
-  font-size: 0.74rem;
+  font-size: calc(0.74rem + var(--fcc-font-step, 0pt));
   color: var(--muted);
   cursor: pointer;
   background: rgba(255, 255, 255, 0.03);
@@ -7441,7 +7456,7 @@ a.fcc-exec-metric:focus-visible {
 @media (max-width: 768px) {
   .section-custom--command .section-content { height: calc(100dvh - 160px); }
   .fcc-tabstrip { gap: 6px; padding: 8px; }
-  .fcc-tab { padding: 8px 12px; font-size: 0.7rem; }
+  .fcc-tab { padding: 8px 12px; font-size: calc(0.7rem + var(--fcc-font-step, 0pt)); }
   .fcc-tab-img { width: 38px; height: 38px; }
   .fcc-board { padding: 16px 18px; }
   .fcc-agent-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
@@ -8555,31 +8570,31 @@ button.kmt-stat:focus-visible { outline: 2px solid var(--kmt-accent); outline-of
 
 /* The global 80% density is right for the site shell, but these data-heavy
    workspaces need one larger text step to remain comfortably readable. */
-.fcc-tab,
+.fcc-tab { font-size: calc(0.76rem + var(--fcc-font-step, 0pt)); }
 .kmt-tab { font-size: 0.76rem; }
-.fcc-board-title { font-size: 1.03rem; }
+.fcc-board-title { font-size: calc(1.03rem + var(--fcc-font-step, 0pt)); }
 .fcc-board-summary,
-.fcc-board-body { font-size: 0.85rem; }
-.fcc-board-body h1 { font-size: 1.1rem; }
-.fcc-board-body h2 { font-size: 0.99rem; }
+.fcc-board-body { font-size: calc(0.85rem + var(--fcc-font-step, 0pt)); }
+.fcc-board-body h1 { font-size: calc(1.1rem + var(--fcc-font-step, 0pt)); }
+.fcc-board-body h2 { font-size: calc(0.99rem + var(--fcc-font-step, 0pt)); }
 .fcc-board-body h3,
-.fcc-card-title { font-size: 0.9rem; }
+.fcc-card-title { font-size: calc(0.9rem + var(--fcc-font-step, 0pt)); }
 .fcc-board-body h4,
 .fcc-card-summary,
 .fcc-index-tagline,
 .fcc-role-agent,
 .fcc-role-empty,
-.fcc-recent-title { font-size: 0.8rem; }
+.fcc-recent-title { font-size: calc(0.8rem + var(--fcc-font-step, 0pt)); }
 .fcc-stat-label,
 .fcc-board-time,
 .fcc-index-count,
 .fcc-role-count,
 .fcc-group-title,
 .fcc-card-time,
-.fcc-recent-time { font-size: 0.72rem; }
+.fcc-recent-time { font-size: calc(0.72rem + var(--fcc-font-step, 0pt)); }
 .fcc-agent-count,
 .fcc-badge,
-.fcc-recent-agent { font-size: 0.68rem; }
+.fcc-recent-agent { font-size: calc(0.68rem + var(--fcc-font-step, 0pt)); }
 .kmt-hint,
 .kmt-notice,
 .kmt-empty p,
