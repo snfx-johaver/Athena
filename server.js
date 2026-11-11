@@ -108,6 +108,7 @@ const {
 } = require('./lib/preListener');
 const { createModelWarmer, resolveOpenclawWarmupTarget } = require('./lib/modelWarmer');
 const { createOllamaExplorer, nativeConnection: nativeOllamaConnection } = require('./lib/ollamaExplorer');
+const { createOllamaModelManager } = require('./lib/ollamaModelManager');
 const { resolveAiProviderName } = require('./lib/aiProvider');
 const {
   isOpenclawExclusive,
@@ -499,7 +500,16 @@ function readJSON(file) {
   const filepath = path.join(DATA_DIR, file);
   if (!fs.existsSync(filepath)) return null;
   try {
-    const data = JSON.parse(fs.readFileSync(filepath, 'utf8'));
+    let data = JSON.parse(fs.readFileSync(filepath, 'utf8'));
+    if (file === 'content.json') {
+      const sanitized = contentSections.sanitizeStoredHtml(data);
+      data = sanitized.content;
+      if (sanitized.errors.length) {
+        logger.security('warn', 'Filtered unsafe stored site HTML', {
+          fields: sanitized.errors.map(error => error.field),
+        });
+      }
+    }
     jsonCache.set(file, data);
     return data;
   } catch (e) {
@@ -1544,11 +1554,12 @@ function publicContentView(content) {
 }
 
 app.get('/api/content', (req, res) => {
+  const authed = sessionGuard.evaluateSession(req) === sessionGuard.SESSION_OK;
   // The infra links live in this document now. Reading it is therefore also
   // the moment to notice they have not been moved yet -- migrating on read as
   // well as on startup means a container whose content.json only became
   // writable after boot still ends up migrated.
-  if (req.session && req.session.authenticated) migrateInfraLinksIntoContent();
+  if (authed) migrateInfraLinksIntoContent();
   // Never let a shared cache retain an authenticated document or a failed read.
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
@@ -1557,7 +1568,6 @@ app.get('/api/content', (req, res) => {
     console.error('[API] Site content unavailable; refusing to infer page visibility');
     return res.status(503).json({ error: 'Site content is temporarily unavailable' });
   }
-  const authed = !!(req.session && req.session.authenticated);
   // titleFallbacks tells the editor which headings survive an empty stored
   // title, so it can say so instead of leaving the author to guess whether the
   // save worked. sectionVersions is the token each per-section save sends back
@@ -3170,20 +3180,31 @@ const ollamaExplorer = createOllamaExplorer({
   resolveConnection: async () => {
     const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
     const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
+    const declared = [
+      ['Website chat', configuredModel('local', integrations)],
+      ['Website pipeline', integrations.localaiPipelineModel || 'AIpipeline'],
+      ['Website embeddings', getKeeperEmbeddingConfig()?.model],
+    ].filter(([, model]) => typeof model === 'string' && model).map(([owner, model]) => ({ owner, model }));
     if (integrations.openclawEnabled === true) {
       const connection = await connectGateway({
         env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
         scopes: ['operator.read'], clientDisplayName: 'SNFX Ollama explorer (read only)',
       });
       try {
-        return nativeOllamaConnection(await connection.request('config.get', {}, 4000));
+        const target = nativeOllamaConnection(await connection.request('config.get', {}, 4000));
+        target.assignments.push(...declared);
+        return target;
       } finally { connection.stop(); }
     }
     return { baseUrl: getLocalAIBase(), apiKey: getLocalAIKey(),
       source: 'Existing local service settings / deployment environment',
-      assignments: settings.integrations?.localaiChatModel
-        ? [{ owner: 'Website local model (declared)', model: settings.integrations.localaiChatModel }] : [] };
+      assignments: declared };
   },
+});
+
+const ollamaModelManager = createOllamaModelManager({
+  explorer: ollamaExplorer, stateFile: path.join(DATA_DIR, 'ollama-manager', 'operation.json'),
+  onEvent: event => logger.info('app', 'Ollama model operation', event),
 });
 
 app.get('/api/architecture/ollama', requireAuth, async (req, res) => {
@@ -3202,6 +3223,40 @@ app.post('/api/architecture/ollama/details', requireAuth, architectureRefreshLim
   } catch (error) {
     logger.warn('app', 'Ollama model details unavailable', { reason: error.code || 'details_failed' });
     res.status(error.status || 503).json({ error: error.code || 'details_failed' });
+  }
+});
+
+app.get('/api/architecture/ollama/operation', requireAuth, async (req, res) => {
+  architectureHeaders(res);
+  try { res.json({ operation: await ollamaModelManager.status() }); }
+  catch (error) {
+    logger.error('app', 'Ollama operation state unavailable', { code: error.code || 'read_failed' });
+    res.status(503).json({ error: 'model_operation_state_unavailable' });
+  }
+});
+
+app.post('/api/architecture/ollama/operation', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
+  architectureHeaders(res);
+  try {
+    const operation = await ollamaModelManager.start(req.body);
+    dal.audit.log(req.session.username, 'architecture.ollama.' + operation.kind,
+      { operationId: operation.id, model: operation.model, source: operation.source }, req.ip);
+    res.status(202).json({ operation });
+  } catch (error) {
+    logger.warn('app', 'Ollama model operation rejected', { code: error.code || 'admission_failed' });
+    res.status(error.status || 503).json({ error: error.code || 'model_admission_unavailable' });
+  }
+});
+
+app.post('/api/architecture/ollama/operation/cancel', requireAuth, architectureRefreshLimiter, verifyCsrf, async (req, res) => {
+  architectureHeaders(res);
+  try {
+    const operation = await ollamaModelManager.cancel(req.body?.id);
+    dal.audit.log(req.session.username, 'architecture.ollama.cancel', { operationId: operation.id }, req.ip);
+    res.json({ operation });
+  } catch (error) {
+    logger.warn('app', 'Ollama cancellation rejected', { code: error.code || 'cancel_failed' });
+    res.status(error.status || 503).json({ error: error.code || 'cancel_failed' });
   }
 });
 
@@ -10375,6 +10430,7 @@ initData().then(async () => {
       server,
       hooks: [
         { name: 'modelWarmer', fn: () => modelWarmer.stop() },
+        { name: 'ollamaModelManager', fn: () => ollamaModelManager.stop() },
         { name: 'agentDispatcher', fn: () => agentDispatcher.close() },
         { name: 'copilotAuth', fn: () => copilotAuthManager.stop() },
         { name: 'logger', fn: () => logger.shutdown() },

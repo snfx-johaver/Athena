@@ -623,6 +623,7 @@ async function checkVisibilityFailures() {
   const serverContext = {
     app: { get: (route, handler) => { routes[route] = handler; } },
     readJSON: () => savedContent, migrateInfraLinksIntoContent() {},
+    sessionGuard: require('../lib/sessionGuard'),
     publicContentView: value => value, getSectionTitleFallbacks: () => ({}),
     contentSections: { sectionVersions: () => ({}) },
     sanitizeSiteMetadata: value => value, require: () => ({ CANONICAL_ORIGIN: 'https://example.test' }),

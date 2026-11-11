@@ -78,19 +78,19 @@ function fullSection() {
  * is the code that ships, and its collaborators (readJSON/writeJSON/dal) are
  * supplied by the caller so the effects are observable.
  */
-function extractHandler(routeLiteral, deps) {
-  const at = SERVER_SRC.indexOf(routeLiteral);
+function extractHandler(routeLiteral, deps, source = SERVER_SRC) {
+  const at = source.indexOf(routeLiteral);
   if (at === -1) return null;
-  const argStart = SERVER_SRC.indexOf('(req, res) =>', at);
+  const argStart = source.indexOf('(req, res) =>', at);
   if (argStart === -1) return null;
-  let i = SERVER_SRC.indexOf('{', argStart);
+  let i = source.indexOf('{', argStart);
   let depth = 0;
-  for (let j = i; j < SERVER_SRC.length; j++) {
-    if (SERVER_SRC[j] === '{') depth++;
-    else if (SERVER_SRC[j] === '}') {
+  for (let j = i; j < source.length; j++) {
+    if (source[j] === '{') depth++;
+    else if (source[j] === '}') {
       depth--;
       if (depth === 0) {
-        const src = SERVER_SRC.slice(argStart, j + 1);
+        const src = source.slice(argStart, j + 1);
         const names = Object.keys(deps);
         // eslint-disable-next-line no-new-func
         const make = new Function(...names, `return ${src};`);
@@ -527,6 +527,156 @@ function fakeRes() {
   }
   assert.equal(calls.length, 2, 'Invalid files never reach the upload endpoint');
   ok(true, 'preview, input safety, upload, failure preservation and size/type controls passed');
+
+  console.log('\n10. rich content stays formatted without executing stored HTML');
+  const rich = '<h2 class="ql-align-center"><span class="text-gradient" '
+    + 'style=\'font-family: "Space Grotesk"; font-size: 96px; color: rgb(10, 20, 30); '
+    + 'background-color: #ffee00\'>Executive &amp; readable</span></h2>'
+    + '<p><strong>Bold</strong> <em>Italic</em> <u>Underline</u> <s>Strike</s></p>'
+    + '<ol><li class="ql-indent-1">Ordered</li></ol><ul><li>Bullet</li></ul>'
+    + '<p title=""><a href="https://example.test/" target="_blank" rel="noopener noreferrer">Link</a>'
+    + '<a href="mailto:operator@example.test">Mail</a><a href="tel:+123456">Phone</a></p>';
+  const richResult = contentSections.sanitizeSection({ ...fullSection(), body: rich }, 0);
+  assert.deepEqual(richResult.errors, []);
+  for (const fragment of ['text-gradient', 'ql-align-center', 'ql-indent-1', 'font-family:',
+    'font-size:96px', 'color:rgb(10, 20, 30)', 'background-color:#ffee00',
+    '<strong>', '<em>', '<u>', '<s>', '<ol>', '<ul>', 'https://example.test/', 'mailto:', 'tel:']) {
+    assert.ok(richResult.section.body.includes(fragment), `Preserve ${fragment}`);
+  }
+  assert.equal(contentSections.sanitizeSection(richResult.section, 0).section.body, richResult.section.body);
+  const hostileHtml = [
+    '<script>alert(1)</script><p>Keep</p>',
+    '<img src="/uploads/fixture.png" onerror="alert(1)">',
+    '<a href="jav&#x61;script:alert(1)">Click</a>',
+    '<a href="java&#10;script:alert(1)">Click</a>',
+    '<svg onload="alert(1)"><circle /></svg>',
+    '<iframe src="https://example.test"></iframe>',
+    '<p style="color:red; background-image:url(https://example.test/track)">Text</p>',
+    '<span style="font-size:expression(alert(1))">Text</span>',
+    '<img src="data:image/svg+xml,test">',
+  ];
+  for (const html of hostileHtml) {
+    const section = contentSections.sanitizeSection({ ...fullSection(), title: html, body: html }, 0);
+    assert.ok(section.errors.some(error => error.field === 'title'), 'Reject unsafe title');
+    assert.ok(section.errors.some(error => error.field === 'body'), 'Reject unsafe body');
+    const document = contentSections.sanitizeContent({
+      hero: { mainTitle: html, title: html, subtitle: html }, sections: [],
+    });
+    for (const key of ['mainTitle', 'title', 'subtitle']) {
+      assert.ok(document.errors.some(error => error.field === `hero.${key}`), `Reject unsafe hero.${key}`);
+    }
+    assert.doesNotMatch(section.section.body, /<script|onerror|onload|javascript:|<svg|<iframe|background-image|expression\(|data:image/i);
+  }
+  const safeImage = contentSections.sanitizeSection({
+    body: '<p>Photo<img src="/uploads/fixture.png" alt="Example" width="100"></p>',
+  }, 0);
+  assert.deepEqual(safeImage.errors, []);
+  assert.match(safeImage.section.body, /src="\/uploads\/fixture.png"/);
+  const hostileSave = call('about', {
+    baseVersion: contentSections.sectionVersion(DISK.sections[0], 0),
+    body: '<img src="/uploads/fixture.png" onerror="alert(1)">',
+  });
+  assert.equal(hostileSave.statusCode, 400, 'The real save route rejects active HTML');
+  assert.equal(written, null, 'Rejected HTML is not written');
+  ok(true, 'Quill formatting survives; unsafe section/hero HTML and real saves are rejected');
+
+  console.log('\n11. legacy content is safe on first read without rewriting the source');
+  const legacyDocument = {
+    hero: { mainTitle: '<p onmouseover="alert(1)">Welcome</p>', title: rich, subtitle: 'Hello' },
+    extra: { preserve: true },
+    sections: [
+      { id: 'public', title: '<script>alert(1)</script>Public', body: '<p>Keep</p>',
+        visible: true, links: [{ name: 'Private service', url: 'http://fixture.invalid' }] },
+      { id: 'private', title: 'Private', body: '<img src="javascript:alert(1)">', authOnly: true },
+    ],
+  };
+  const storedBytes = JSON.stringify(legacyDocument);
+  let reads = 0;
+  const warnings = [];
+  const readContext = {
+    jsonCache: new Map(), instanceSettingsPersistence: null, DATA_DIR: 'fixture', path, contentSections,
+    fs: { existsSync: () => true, readFileSync: () => { reads++; return storedBytes; } },
+    logger: { security: (...args) => warnings.push(args) },
+    console: { error: (...args) => assert.fail(JSON.stringify(args)) },
+  };
+  const actualRead = SERVER_SRC.match(/^function readJSON\(file\) \{[^]*?^\}/m)?.[0];
+  assert.ok(actualRead);
+  vm.runInNewContext(actualRead, readContext);
+  const safeDocument = readContext.readJSON('content.json');
+  assert.equal(readContext.readJSON('content.json'), safeDocument, 'Sanitize only the initial cached read');
+  assert.equal(reads, 1);
+  assert.equal(warnings.length, 1, 'Filtering is explicitly logged once');
+  assert.doesNotMatch(JSON.stringify(safeDocument), /onmouseover|<script|javascript:/i);
+  assert.equal(JSON.stringify(legacyDocument), storedBytes, 'The stored source is not mutated');
+  assert.notEqual(safeDocument.extra, legacyDocument.extra);
+  assert.deepEqual(JSON.parse(JSON.stringify(safeDocument.extra)), legacyDocument.extra);
+  assert.equal(safeDocument.sections[0].links[0].url, 'http://fixture.invalid');
+  assert.match(safeDocument.hero.title, /text-gradient/);
+  assert.doesNotMatch(JSON.stringify(warnings), /alert\(1\)|fixture\.invalid/);
+  ok(true, 'Actual readJSON filters and caches legacy HTML, logs field names, preserves metadata and never writes');
+
+  console.log('\n12. public content uses the existing absolute session policy');
+  const sessionGuard = require('../lib/sessionGuard');
+  const publicViewSource = SERVER_SRC.match(/^function publicContentView\(content\) \{[^]*?^\}/m)?.[0];
+  const publicContext = {};
+  vm.runInNewContext(publicViewSource, publicContext);
+  let migrations = 0;
+  const contentDeps = {
+    sessionGuard, contentSections, publicContentView: publicContext.publicContentView,
+    readJSON: () => safeDocument,
+    migrateInfraLinksIntoContent: () => { migrations++; },
+    getSectionTitleFallbacks: () => ({ public: 'Public' }), console,
+  };
+  const route = extractHandler("app.get('/api/content',", contentDeps);
+  assert.ok(route);
+  function contentResponse(handler, session) {
+    const res = fakeRes();
+    res.headers = {};
+    res.set = (key, value) => { res.headers[key] = value; };
+    handler({ session }, res);
+    assert.equal(res.statusCode, 200);
+    assert.match(res.headers['Cache-Control'], /no-store/);
+    assert.equal(res.headers.Vary, 'Cookie');
+    return res.body;
+  }
+  function assertPublic(handler, session) {
+    const body = contentResponse(handler, session);
+    assert.equal(body.authenticated, false, 'Invalid sessions must receive the public representation');
+    assert.deepEqual(Array.from(body.sections, section => section.id), ['public']);
+    assert.equal(body.sections[0].links, undefined);
+    assert.equal(body.sectionVersions, undefined);
+    assert.equal(body.titleFallbacks, undefined);
+  }
+  let destroyed = 0;
+  const staleSession = () => ({
+    authenticated: true, createdAt: Date.now() - sessionGuard.MAX_SESSION_AGE_MS - 60000,
+    destroy(callback) { destroyed++; callback(); },
+  });
+  assertPublic(route.fn, undefined);
+  assertPublic(route.fn, { authenticated: false });
+  assertPublic(route.fn, staleSession());
+  assertPublic(route.fn, { authenticated: true, createdAt: Date.now(), mustChangeCredentials: true });
+  assert.equal(destroyed, 1, 'Expired sessions are destroyed through the shared guard');
+  assert.equal(migrations, 0, 'Invalid sessions cannot cause migration writes');
+  for (const session of [
+    { authenticated: true, createdAt: Date.now() },
+    { authenticated: true },
+  ]) {
+    const body = contentResponse(route.fn, session);
+    assert.equal(body.authenticated, true);
+    assert.equal(body.sections.length, 2);
+    assert.equal(body.sections[0].links.length, 1);
+    assert.equal(body.sectionVersions.public, contentSections.sectionVersion(safeDocument.sections[0], 0));
+  }
+  assert.equal(migrations, 2, 'Valid operator reads retain existing migration behavior');
+  const oldAuthSource = SERVER_SRC.replace(
+    'const authed = sessionGuard.evaluateSession(req) === sessionGuard.SESSION_OK;',
+    'const authed = !!(req.session && req.session.authenticated);',
+  );
+  assert.notEqual(oldAuthSource, SERVER_SRC, 'The negative control must land');
+  const oldAuthRoute = extractHandler("app.get('/api/content',", contentDeps, oldAuthSource);
+  assert.throws(() => assertPublic(oldAuthRoute.fn, staleSession()), /public representation/);
+  ok(true, 'Actual handler protects expired/anonymous/initial sessions; valid and legacy sessions keep private access');
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail === 0 ? 0 : 1);

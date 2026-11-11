@@ -24,7 +24,8 @@ if (!fs.existsSync(DOWNLOAD_TEMP)) fs.mkdirSync(DOWNLOAD_TEMP, { recursive: true
 // yt-dlp binary: prefer local exe (Windows), fall back to system PATH (Linux/Docker)
 const isWindows = process.platform === 'win32';
 const YTDLP_LOCAL = path.join(BIN_DIR, 'yt-dlp.exe');
-const YTDLP_PATH = (isWindows && fs.existsSync(YTDLP_LOCAL)) ? YTDLP_LOCAL : 'yt-dlp';
+const YTDLP_PATH = process.env.YTDLP_BINARY_PATH
+  || ((isWindows && fs.existsSync(YTDLP_LOCAL)) ? YTDLP_LOCAL : 'yt-dlp');
 const FFMPEG_LOCAL = path.join(BIN_DIR, 'ffmpeg.exe');
 const FFPROBE_LOCAL = path.join(BIN_DIR, 'ffprobe.exe');
 
@@ -61,7 +62,8 @@ const YTDLP_JS_RUNTIME = process.env.YTDLP_JS_RUNTIME || `node:${process.execPat
 
 let ytdlp;
 try {
-  const opts = (isWindows && fs.existsSync(YTDLP_LOCAL)) ? { binaryPath: YTDLP_LOCAL } : {};
+  const opts = process.env.YTDLP_BINARY_PATH || (isWindows && fs.existsSync(YTDLP_LOCAL))
+    ? { binaryPath: YTDLP_PATH } : {};
   ytdlp = new YtDlp(opts);
 } catch (err) {
   console.warn('[TubeQR] yt-dlp not available:', err.message);

@@ -28,6 +28,9 @@
 
 const fs = require('fs');
 const path = require('path');
+const os = require('node:os');
+const vm = require('node:vm');
+const { spawnSync } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
 let passed = 0;
@@ -200,6 +203,93 @@ check(
   /process\.exitCode/.test(installer) && !/process\.exit\(/.test(installer),
   'process.exit would truncate pending stdout during npm ci'
 );
+
+section('5. production hooks exclude only the redundant yt-dlp downloader');
+
+const installLine = lines[installIndex].replace(/^\s*RUN\s+/, '');
+const installCommands = installLine.split(/\s+&&\s+/).map(command => command.split(/\s+/));
+check('locked dependency installation skips automatic hooks',
+  installCommands[0].join(' ') === 'npm ci --omit=dev --ignore-scripts');
+check('required native hooks are explicitly rebuilt',
+  installCommands[1]?.join(' ') === 'npm rebuild --omit=dev bcrypt msgpackr-extract');
+check('root prepare remains explicit', installCommands[2]?.join(' ') === 'npm run prepare');
+const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'utf8'));
+const hooks = packages => Object.entries(packages)
+  .filter(([, entry]) => entry.hasInstallScript && !entry.dev)
+  .map(([name]) => name.replace(/^node_modules\//, '')).sort();
+const expectedHooks = ['bcrypt', 'msgpackr-extract', 'ytdlp-nodejs'];
+const reviewedHooks = packages => JSON.stringify(hooks(packages)) === JSON.stringify(expectedHooks);
+check('every production install hook is covered by the explicit Docker policy', reviewedHooks(lock.packages));
+check('new production hooks cannot be silently omitted', !reviewedHooks({
+  ...lock.packages, 'node_modules/planted-native-addon': { hasInstallScript: true },
+}));
+check('Docker wrapper uses the pinned system executable',
+  /YTDLP_BINARY_PATH=\/usr\/local\/bin\/yt-dlp/.test(dockerfile));
+
+const router = fs.readFileSync(path.join(ROOT, 'apps', 'tubeqr', 'router.js'), 'utf8');
+const binarySource = router.slice(router.indexOf('const isWindows ='), router.indexOf('const FFMPEG_LOCAL ='));
+const wrapperSource = router.slice(router.indexOf('let ytdlp;'), router.indexOf('// Set env for child processes'));
+check('actual wrapper initializer is present', binarySource.length > 100 && wrapperSource.length > 100);
+for (const [platform, env, localExists, expected] of [
+  ['linux', { YTDLP_BINARY_PATH: '/usr/local/bin/yt-dlp' }, false, '/usr/local/bin/yt-dlp'],
+  ['win32', {}, true, path.join('fixture-bin', 'yt-dlp.exe')],
+  ['linux', {}, false, undefined],
+]) {
+  let selected;
+  const context = {
+    process: { platform, env }, path, fs: { existsSync: () => localExists }, BIN_DIR: 'fixture-bin',
+    YtDlp: class { constructor(options) { selected = options.binaryPath; } },
+    console: { warn() { throw new Error('Unexpected wrapper initialization failure'); } },
+  };
+  vm.runInNewContext(`${binarySource}\n${wrapperSource}`, context);
+  check(`wrapper binary selection preserves ${platform} ${expected || 'package default'}`, selected === expected);
+}
+
+const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-install-hooks-'));
+try {
+  const dependencies = {};
+  for (const name of expectedHooks) {
+    const directory = path.join(fixture, 'deps', name);
+    fs.mkdirSync(directory, { recursive: true });
+    const script = name === 'ytdlp-nodejs'
+      ? 'throw new Error("planted-unverified-download-hook")'
+      : 'require("node:fs").writeFileSync("hook-ran", "yes")';
+    fs.writeFileSync(path.join(directory, 'hook.js'), script);
+    fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({
+      name, version: '1.0.0', scripts: { [name === 'ytdlp-nodejs' ? 'postinstall' : 'install']: 'node hook.js' },
+    }));
+    dependencies[name] = `file:deps/${name}`;
+  }
+  fs.writeFileSync(path.join(fixture, 'prepare.js'), 'require("node:fs").writeFileSync("prepare-ran", "yes")');
+  fs.writeFileSync(path.join(fixture, '.npmrc'), 'install-links=true\n');
+  fs.writeFileSync(path.join(fixture, 'package.json'), JSON.stringify({
+    name: 'offline-hook-fixture', version: '1.0.0', private: true, dependencies,
+    scripts: { prepare: 'node prepare.js' },
+  }));
+  const npmCli = process.env.npm_execpath
+    || path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  function npm(args) {
+    return spawnSync(process.execPath, [npmCli, ...args], { cwd: fixture, encoding: 'utf8', timeout: 30000,
+      env: { ...process.env, npm_config_offline: 'true', npm_config_audit: 'false',
+        npm_config_fund: 'false', npm_config_cache: path.join(fixture, 'cache') } });
+  }
+  const locked = npm(['install', '--package-lock-only', '--ignore-scripts']);
+  check('synthetic offline dependency lock is generated', locked.status === 0, locked.stderr);
+  for (const command of installCommands) {
+    const result = npm(command.slice(1));
+    check(`actual Docker lifecycle command succeeds offline: ${command.join(' ')}`,
+      result.status === 0, result.stderr);
+  }
+  for (const name of ['bcrypt', 'msgpackr-extract']) {
+    check(`${name} lifecycle really executed`, fs.existsSync(path.join(fixture, 'node_modules', name, 'hook-ran')));
+  }
+  check('root prepare really executed', fs.existsSync(path.join(fixture, 'prepare-ran')));
+  const rejected = npm(['rebuild', 'ytdlp-nodejs']);
+  check('planted downloader hook would fail if invoked',
+    rejected.status !== 0 && rejected.stderr.includes('planted-unverified-download-hook'));
+} finally {
+  fs.rmSync(fixture, { recursive: true, force: true });
+}
 
 // ---------------------------------------------------------------------------
 console.log(`\n${passed} passed, ${failed} failed`);
