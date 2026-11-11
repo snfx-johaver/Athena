@@ -160,6 +160,7 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   eq(isExcluded('data/users.json', rules), true, 'live data/ is excluded from the build context');
   eq(isExcluded('data/social-settings.json', rules), true, 'live settings are excluded from the build context');
   for (const file of ['state/secrets/runtime.env', 'database/PG_VERSION',
+    'native/state/openclaw.json', 'native/state/credentials/provider.json', 'native/build/Dockerfile',
     'requests/pending.json', 'status/operation.json', 'status/deployment-readiness.json',
     'recovery/checkpoint/database.dump']) {
     eq(isExcluded(file, rules), true, `portable installation state is excluded: ${file}`);
@@ -616,6 +617,26 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
     'the LAST rule matching public/uploads/.gitkeep is its negation (a rule '
     + 'added below it would silently drop the directory)');
 
+}
+
+{
+  const { runtimeSources, buildIgnore, GUIDANCE } = require('../scripts/frost-install.cjs');
+  const inputs = [...runtimeSources().keys(), 'bundle/extensions/snfx-board-publisher/index.mjs'];
+  const rules = parseDockerignore(buildIgnore(inputs));
+  for (const file of inputs) eq(isExcluded(file, rules), false, `native staged build input survives: ${file}`);
+  for (const file of ['.env', 'openclaw.json', 'credentials/provider.json',
+    'bundle/openclaw.json', 'bundle/guidance/PRIVATE.md',
+    'bundle/extensions/snfx-todo/credentials.json',
+    'bundle/extensions/snfx-board-publisher/.env']) {
+    eq(isExcluded(file, rules), true, `unlisted native build input stays private: ${file}`);
+  }
+  const appRules = parseDockerignore(fs.readFileSync(DOCKERIGNORE_PATH, 'utf8'));
+  for (const file of GUIDANCE) eq(isExcluded(`integrations/openclaw/native-guidance/${file}`, appRules),
+    false, `canonical native guidance survives app context: ${file}`);
+  for (const file of ['private.json', 'PRIVATE.md', 'credentials/provider.json', 'scripts/local-secret.json']) {
+    eq(isExcluded(`integrations/openclaw/native-guidance/${file}`, appRules),
+      true, `unreviewed native workspace content stays out of app image: ${file}`);
+  }
 }
 
 console.log('\u2500'.repeat(52));

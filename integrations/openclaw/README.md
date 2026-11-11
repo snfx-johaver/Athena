@@ -1,5 +1,12 @@
 # OpenClaw deployment integration
 
+For a fresh portable native installation, the existing ATHENA source installer
+can explicitly include the pinned Gateway recipe, safe plugin packages and
+generic guidance with `--with-frost`. See
+[`docs/athena-lifecycle.md`](../../docs/athena-lifecycle.md#optional-native-frost-source-installation).
+Default app-only and existing native installations are unchanged; this is not
+an automatic migration or authorization to replace private configuration.
+
 ## Native Frost guidance
 
 `native-guidance/` is the reusable ownership template for native workspace

@@ -8,18 +8,16 @@ FROM node:24.22.1-alpine AS deps
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package*.json ./
-# The `prepare` lifecycle script runs during `npm ci`, even with --omit=dev, so
-# scripts/install-git-hooks.js must exist in this stage or the build dies with
-# MODULE_NOT_FOUND. It is copied before the install for exactly that reason.
-# The script then takes its intended silent-skip path here: husky is a
-# devDependency and .git is not in the build context, so there is nothing to
-# install and it exits 0. See tests/dockerfile-prepare-script.js.
+# Skip ytdlp-nodejs's unverified "latest" binary download, not required native
+# module setup or our prepare lifecycle. The production hook inventory is
+# guarded by tests/dockerfile-prepare-script.js; review it when dependencies change.
 COPY scripts/ ./scripts/
-RUN if [ -f package-lock.json ]; then npm ci --omit=dev; else npm install --omit=dev; fi
+RUN npm ci --omit=dev --ignore-scripts && npm rebuild --omit=dev bcrypt msgpackr-extract && npm run prepare
 
 # Stage 2: Production image
 FROM node:24.22.1-alpine
-ENV NODE_ENV=production
+ENV NODE_ENV=production \
+    YTDLP_BINARY_PATH=/usr/local/bin/yt-dlp
 
 # Install system dependencies (python3 for yt-dlp, ffmpeg for media processing)
 #
