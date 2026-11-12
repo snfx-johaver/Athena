@@ -1039,6 +1039,52 @@
               </div>
             </div>
             <small class="form-hint">Processing starts only from a confirmed Media action, one job at a time. No idle scans, GPU/model reservations or Frost fallback. CPU subtitle models stay on disk; the processing container exits after each job. Original files remain unchanged until reviewed acceptance. Worker root mappings and scratch/model storage belong in its private deployment configuration.</small>
+            <div class="curator-service-row">
+              <h4>Media batch policy</h4>
+              <div class="form-group">
+                <label for="int-media-keep-languages">Track cleanup: languages to retain</label>
+                <input id="int-media-keep-languages" class="input" type="text" maxlength="120" placeholder="Comma-separated ISO codes; blank keeps every track" />
+                <small class="form-hint">Original and undetermined audio always stay. If original audio cannot be verified, all audio stays. Exact removed/renamed tracks are previewed; provider language profiles never change.</small>
+              </div>
+              <div class="form-group">
+                <label for="int-media-index-options">Read-only inventory filters</label>
+                <textarea id="int-media-index-options" class="input" rows="4" maxlength="8192"></textarea>
+                <small class="form-hint">JSON extensions and ignoreDirectories (basenames only). Existing private worker mount mappings remain authoritative. Saving never starts a scan.</small>
+              </div>
+              <div class="form-group">
+                <label for="int-media-device-profiles">Player capability assumptions</label>
+                <textarea id="int-media-device-profiles" class="input" rows="4" maxlength="8192"></textarea>
+                <small class="form-hint">Optional JSON profiles (see Media worker documentation). Empty [] means unknown, not universal direct play. Profiles predict compatibility; they do not measure Plex playback or start conversions.</small>
+              </div>
+              <div class="form-group">
+                <label for="int-media-daily-limit">Maximum starts per local day</label>
+                <input id="int-media-daily-limit" class="input" type="number" min="0" max="500" step="1" value="20" />
+              </div>
+              <div class="form-group">
+                <label for="int-media-concurrency">Parallel processors</label>
+                <select id="int-media-concurrency" class="input"><option value="1">1 (qualified resource limit)</option></select>
+              </div>
+              <div class="form-group">
+                <label for="int-media-time-zone">Scheduling time zone</label>
+                <input id="int-media-time-zone" class="input" type="text" maxlength="80" value="UTC" />
+              </div>
+              <div class="form-group">
+                <label for="int-media-weekday-start">Weekdays: start</label>
+                <input id="int-media-weekday-start" class="input" type="time" value="01:00" />
+                <label for="int-media-weekday-end">Weekdays: end</label>
+                <input id="int-media-weekday-end" class="input" type="time" value="07:00" />
+              </div>
+              <div class="form-group">
+                <label for="int-media-weekend-start">Weekends: start</label>
+                <input id="int-media-weekend-start" class="input" type="time" value="01:00" />
+                <label for="int-media-weekend-end">Weekends: end</label>
+                <input id="int-media-weekend-end" class="input" type="time" value="07:00" />
+              </div>
+              <div class="form-group">
+                <label><input id="int-media-automatic" type="checkbox" /> Enable scheduled batches</label>
+              </div>
+            </div>
+            <small class="form-hint">Save here, then explicitly apply the saved policy in Media Manager or Subtitle Manager. Scheduled batches process only explicitly selected files; this never discovers or adds new work. Manual batches and 2h/8h overrides still obey the daily cap and resource admission. Zero disables new starts; equal start/end means all day. No output is accepted automatically.</small>
             <div class="curator-service-list">
               <div class="curator-service-row">
                 <h4>Seerr</h4>
@@ -2160,7 +2206,7 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=1"></script>
-  <script src="/js/admin.js?v=121"></script>
+  <script src="/js/admin.js?v=122"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

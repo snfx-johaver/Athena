@@ -1,8 +1,88 @@
 # Optional Media worker
 
 The native Media tabs reuse Radarr, Sonarr and Bazarr. This separate worker adds
-explicit, single-file processing; it is not another library manager or AI gateway.
+explicit processing and durable, manually selected batches; it is not another
+library manager or AI gateway.
 It never changes Frost/OpenClaw configuration, models, grants or schedules.
+
+## Supplied-package coverage
+
+The supplied service's routes are integrated as native capabilities, not exposed
+as a second app or a second set of provider queues.
+
+| Original capability | Native equivalent and intentional limits |
+| --- | --- |
+| Inventory, facets, item, totals | Provider inventory plus opaque filesystem census; full filtered totals and advanced filters |
+| Series/season groups | Exact Sonarr series drilldown/season filter; exact filesystem folder grouping without guessed provider identities |
+| Incremental/full scan, progress, missing purge | Explicit isolated census; empty-mount control, cancel, failed-probe retry, bounded persisted scan history |
+| Device direct-play matrix | Optional Admin-backed capability assumptions, reasons and aggregate charts; no invented physical devices or observed playback (original ADR-8 also deferred observation) |
+| Manager recommendations and additional passes | Metadata HEVC/compatibility/DV candidates plus probe-backed cleanup and separately labelled additional cleanup; estimates remain assumptions |
+| Manager preview, bulk queue, jobs | Source/sidecar/track-bound preview, paused durable one-operation batches, dedupe, explicit starts and current-job stop |
+| Review stream, playlist, accept, decline | Authenticated HEAD/range download, expiring receipt-bound VLC playlist, hash-bound review and original backup |
+| Subtitle media/groups/route | Exact-ID Bazarr coverage, shared route planner, source-language/stage filters and separate actual queue/job phases |
+| Subtitle bulk/batches, pause/delete/retry | One tool across selected files; durable queue, cancel unstarted, fresh preview of unsuccessful items; never replay an uncertain submission |
+| Subtitle history/delete | Filtered/paginated retained job receipts; clearing terminal batch summaries deliberately does not erase review/acceptance evidence |
+| Subtitle settings, cap, window, overrides | Database-backed Admin policy, manual and batch start budget, weekday/weekend windows, explicit two/eight-hour overrides |
+| Text extraction, HI cleanup, translation, sync | Existing Bazarr sources first, then isolated local tools; installed translation pairs only, no Frost/API fallback |
+| Transcription | Warned single-file CPU/int8 audio-to-English using preinstalled models; deliberately not batchable (original FR-S3) |
+| External subtitle-provider search | Existing supported Bazarr actions for exact managed IDs; unmanaged disk files use verified local sidecars/embedded tracks, never title-guessed provider searches |
+
+This is **not full processing-profile parity**. Qualified SDR encoding, remux,
+conservative cleanup, compatibility and CPU DV7-to-P8.1 paths do not stand in
+for the supplied Byte engine's DV4/5 Vulkan/HDR conversions. Those profiles remain
+explicitly unavailable until their toolchain and resource isolation are separately
+implemented and execution-qualified. No extra inference runtime, API translator,
+Subarr/Subgen/Lingarr deployment or continuously running Byte node is added just
+to duplicate capabilities already provided by the isolated local processor.
+
+## Inventory and player assumptions
+
+Provider inventory remains the default. **Filesystem census** is an explicit,
+read-only alternative for files outside Radarr/Sonarr. It uses the same mounted
+roots and isolated processor image: one networkless, GPU-free ffprobe at a time,
+0.5 CPU, 256 MiB and 64 PIDs. Opening a tab or restarting the worker never starts
+a scan. Incremental scans skip unchanged successful probes; failed probes retry.
+Full scans re-probe. Empty or incomplete roots never mass-mark files missing.
+Stop cancels only the scan; purge removes only previously missing inventory rows.
+Neither changes media, starts processing or updates provider queues.
+
+The private SQLite catalogue uses WAL/full synchronization and a versioned,
+root-mapping-bound schema. A changed mapping or newer schema refuses startup.
+Preserve the database before an explicitly coordinated inventory rebuild; do not
+silently reuse file identities against different roots. Catalogue capacity is
+20,000 files; the latest 100 scan receipts are retained. Filters, totals and charts cover the complete filtered population,
+not just the visible page. Physical paths remain private; the browser selects
+opaque catalogue identities.
+
+Optional **Admin > Integrations > Media > Player capability assumptions** accepts
+up to 12 bounded profiles. Empty `[]` is intentionally unconfigured: no device
+capability is inferred from another installation or a client name. For example,
+this is a generic planning target, **not** a claim about an installed player:
+
+```json
+[{
+  "name": "Generic 1080p SDR planning target",
+  "containers": ["mkv", "mp4"],
+  "videoCodecs": ["h264"],
+  "audioCodecs": ["aac"],
+  "dynamicRanges": ["SDR"],
+  "dvProfiles": [],
+  "maxWidth": 1920,
+  "maxHeight": 1080,
+  "maxBitDepth": 8,
+  "maxChannels": 2,
+  "maxFps": 60,
+  "maxBitrate": null,
+  "bitmapSubtitles": false
+}]
+```
+
+Predictions distinguish direct candidates, remux, audio/video conversion and
+unknown evidence. Required conversions do not establish worker eligibility.
+Missing metadata is not direct play; average bitrate is not network peak
+bandwidth; bitmap-subtitle selection is a separate condition. Actual selected
+tracks and observed playback are not measured. Profiles never alter player,
+Plex, provider or transcoder configuration.
 
 ## Private configuration
 
@@ -65,8 +145,31 @@ starts no probe or sample encode and does not establish worker eligibility.
 Quality-based encoding may produce a larger file; only the held output reports
 measured savings.
 
-- One explicit operation at a time; no queue continuation, startup enqueue,
-  schedules, model downloads, background inference or media-directory scanner.
+- One processor at a time. Bulk selections are limited to 500 physical files,
+  deduplicated against unfinished work and bound to a ten-minute source-stamp
+  preview. Queueing alone never starts a processor: explicitly start or arm the
+  paused batch. Every output remains held for its own reviewed acceptance.
+- Queue, history and policy live beside the private worker receipts. Reloading
+  the page does not lose them. Restart interrupts running/uncertain submissions
+  rather than replaying them; unstarted work remains persisted. Pause/cancel
+  never implicitly stop a running processor. Use its separate stop control.
+  Complete batches are paginated one at a time to keep evidence below transport
+  limits; the separate receipt history retains full job messages.
+  A persistence fault stops scheduling. Explicit recovery reconciles receipts,
+  verifies durable readback, clears temporary overrides and leaves every batch
+  paused. It never replays an uncertain submission or removes its receipt.
+- Admin's database-backed batch policy defaults to automatic scheduling off,
+  one processor and 20 starts per local day. Explicitly apply a saved policy
+  from the Media policy view. Weekday/weekend windows support midnight crossing;
+  equal endpoints mean all day. Two/eight-hour overrides expire and never bypass
+  the daily cap, a paused batch or resource admission. Zero cap stops new starts.
+  Scheduled mode processes only explicitly selected and armed work, not new
+  library discoveries. Manual mode permits starts outside the window. Single-file
+  starts, including warned transcription, share the same durably reserved daily
+  budget. Only definite pre-start refusals refund a reservation; unconfirmed
+  outcomes retain it. Unresolved receipts prevent duplicate file/operation starts.
+- No startup enqueue, unattended output acceptance, automatic model downloads,
+  background inference or automatic media-directory scan is enabled.
 - Originals are opened without following symlinks and copied into isolated
   scratch. Processors mount that snapshot read-only, not a caller-controlled host
   media path. Source changes are rechecked before acceptance.
@@ -84,6 +187,21 @@ measured savings.
   the metadata. It **discards the enhancement layer**, including FEL detail;
   do not call it lossless FEL conversion. Original timestamps and non-video track
   inventory are checked. DV5 Vulkan and 4K/HDR re-encoding are not enabled.
+- Compatibility conversion can move legacy containers into Matroska. Explicitly
+  tagged SDR Hi10P/chroma inputs can become H.264 High/yuv420p; unknown high-bit
+  dynamic range, HDR and Dolby Vision remain refused, never silently flattened.
+- Track/name cleanup has a probe-backed exact removal/rename preview, pinned
+  again before execution. Original and unknown-language audio always stays.
+  When neither original-track disposition nor verified provider original-language
+  codes identify original audio, every audio track stays. Empty retention policy
+  keeps every track. Ordinary Unicode titles are not advertising names. Copied
+  stream inventories/codecs/languages and HDR/Dolby Vision metadata are checked;
+  video, attachments and data are never removed. Removed-audio size is estimated
+  only from known stream bitrates and duration.
+  Filesystem recommendations reuse that conservative policy against cached probe
+  evidence, including separately labelled additional cleanup passes. Exact batch
+  preview still re-probes and pins execution. Provider-only rows do not invent
+  stream inventories or cleanup savings.
 - Output remains held until download/inspection and hash-bound accept or decline.
   Accept rechecks source, destination and output. The helper opens every
   directory component without following symlinks, stages output through its
@@ -94,6 +212,12 @@ measured savings.
   competing files remain if a race or uncertain commit is detected; inspect the
   interrupted receipt rather than retrying. The filesystem must support hard
   links and directory fsync. No unsafe overwrite fallback is provided.
+- Review supports authenticated download, HEAD and byte ranges. VLC playlists
+  export a 15-minute, receipt-pinned read capability, never the operator's login
+  session or worker token. A configured canonical origin is required. Treat the
+  playlist as a temporary private link; expiration prevents new requests, not
+  completion of a stream already authorized. Acceptance/decline prevents new
+  review requests, and worker-token rotation invalidates outstanding grants.
 - Completion/cancel/failure removes the exact processor and anonymous volumes,
   plus transient input/audio/remux scratch. Models/GPU contexts die with it.
   Held review output and explicit original backups remain on disk. Accepted
@@ -103,8 +227,13 @@ measured savings.
 
 The complete pipeline first reuses exact-ID-matched Bazarr SRT sidecars, then
 supported embedded text tracks. Multi-episode files never reuse a different
-episode's sidecar. Only the complete pipeline may fall back to CPU transcription;
-extract/cleanup/sync do not silently start transcription.
+episode's sidecar. Only the selected single-file pipeline or the separately warned Audio to English
+action may start CPU transcription; extraction, cleanup, translation and sync do
+not silently start it. A subtitle batch runs one tool only, never transcription.
+Select the source language explicitly when extracting/cleaning English before
+translation. The per-file pipeline honors its selected stages; disabling a
+necessary stage fails instead of secretly running it. Translation may use an
+installed direct pair or two installed pairs through English.
 
 Provision reviewed model assets on disk before enabling transcription/translation:
 
@@ -135,8 +264,10 @@ installed SHA-256. If the public translation endpoint refuses the download, moun
 an already downloaded archive read-only and add
 `--translation-archive /path/in/container/translate-en_nl-1_8.argosmodel`.
 The same pinned size and SHA-256 are required; verification is never disabled.
-Other translation pairs require separately reviewed model
-assets; an unavailable detected-language pair is refused before full transcription.
+Other translation pairs require separately reviewed model assets. Audio
+transcription produces English using the local model's translation task; any
+required English-to-target pair and enabled translation stage are checked before
+audio extraction or model loading.
 The model parent must support Linux exclusive directory rename (`renameat2` with
 `RENAME_NOREPLACE`); unsupported virtual/share layers fail explicitly. Use a
 verified underlying filesystem rather than an unsafe overwrite fallback.
@@ -146,3 +277,13 @@ language pairs fail explicitly; there is no Frost/Ollama/voice-service fallback.
 Cleanup is conservative, translation is CPU/int8, and synchronization is an
 algorithmic result, not proof of dialogue timing or subjective translation quality.
 Always review the held subtitle output before acceptance.
+
+## Qualification
+
+`node tests/media-processing.js` is the pure, offline fast-CI subset.
+`node tests/media-processing.js --integration` also exercises real loopback
+HEAD/range/VLC authorization and ten offline Python processor controls; it is
+enrolled in the full unit suite. Those controls are not substitutes for exact
+image execution with synthetic media, Browser acceptance, resource qualification
+or lifecycle admission. Advanced HDR/DV conversion must not be enabled merely
+because the supplied package offered it on different hardware.

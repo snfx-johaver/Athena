@@ -4421,6 +4421,44 @@ app.get('/api/curator/processing', requireAuth, async (req, res) => {
   try { res.json(await mediaProcessing.jobs(mediaProcessingIntegrations(), mediaProcessingOwner(req))); }
   catch (error) { mediaProcessingError(req, res, error); }
 });
+app.get('/api/curator/processing/batches', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  try {
+    const integrations = mediaProcessingIntegrations();
+    res.json({ ...await mediaProcessing.batches(integrations, mediaProcessingOwner(req), req.query),
+      savedPolicy: integrations.mediaBatchPolicy || require('./apps/media-worker/policy').DEFAULT_POLICY });
+  } catch (error) { mediaProcessingError(req, res, error); }
+});
+app.get('/api/curator/processing/history', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  try { res.json(await mediaProcessing.history(req.query, mediaProcessingIntegrations(), mediaProcessingOwner(req))); }
+  catch (error) { mediaProcessingError(req, res, error); }
+});
+app.post('/api/curator/catalogue', requireAuth, verifyCsrf, frostIngestLimiter, async (req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  try {
+    const receipt = await mediaProcessing.catalogueAction(req.body, mediaProcessingIntegrations(), mediaProcessingOwner(req));
+    dal.audit.log(req.session.username, 'media.catalogue.' + req.body.action, { id: receipt.id || null }, req.ip);
+    res.json(receipt);
+  } catch (error) { mediaProcessingError(req, res, error); }
+});
+app.post('/api/curator/processing/batches', requireAuth, verifyCsrf, frostIngestLimiter, async (req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  try {
+    const receipt = await mediaProcessing.batch(req.body, mediaProcessingIntegrations(), process.env, mediaProcessingOwner(req));
+    dal.audit.log(req.session.username, req.body.preview ? 'media.batch.preview' : 'media.batch.submit',
+      { id: receipt.id || null, files: receipt.files || receipt.items.length }, req.ip);
+    res.json(receipt);
+  } catch (error) { mediaProcessingError(req, res, error); }
+});
+app.post('/api/curator/processing/batches/action', requireAuth, verifyCsrf, frostIngestLimiter, async (req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  try {
+    const receipt = await mediaProcessing.batchAction(req.body, mediaProcessingIntegrations(), mediaProcessingOwner(req));
+    dal.audit.log(req.session.username, 'media.batch.' + req.body.action, { id: req.body.id || null }, req.ip);
+    res.json(receipt);
+  } catch (error) { mediaProcessingError(req, res, error); }
+});
 app.post('/api/curator/processing', requireAuth, verifyCsrf, frostIngestLimiter, async (req, res) => {
   res.set('Cache-Control', 'no-store, private');
   try {
@@ -4441,22 +4479,57 @@ app.post('/api/curator/processing/review', requireAuth, verifyCsrf, frostIngestL
     res.json(receipt);
   } catch (error) { mediaProcessingError(req, res, error); }
 });
-app.get('/api/curator/processing/:id/preview', requireAuth, async (req, res) => {
+app.get('/api/curator/processing/:id/playlist', requireAuth, async (req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  res.set('Referrer-Policy', 'no-referrer');
+  try {
+    const integrations = mediaProcessingIntegrations(), owner = mediaProcessingOwner(req);
+    const grant = mediaProcessing.createReviewGrant({ id: req.params.id, sha256: req.query.sha256, owner }, integrations);
+    const origin = require('./lib/canonicalHost').CANONICAL_ORIGIN;
+    if (!origin) return res.status(503).json({ error: 'Configure the canonical site origin before exporting a VLC review link' });
+    await mediaProcessing.request(integrations, `/jobs/${req.params.id}/preview`,
+      { method: 'HEAD', owner, sha256: req.query.sha256 });
+    const url = new URL(`/api/curator/processing/${req.params.id}/preview`, origin);
+    url.searchParams.set('grant', grant);
+    res.set('Content-Type', 'audio/x-mpegurl');
+    res.set('Content-Disposition', 'attachment; filename="media-review.m3u"');
+    res.send('#EXTM3U\n#EXTINF:-1,Held Media review - link expires in 15 minutes\n' + url.href + '\n');
+  } catch (error) { mediaProcessingError(req, res, error); }
+});
+function authorizeMediaPreview(req, res, next) {
+  if (!req.query.grant) return requireAuth(req, res, () => {
+    res.locals.mediaReviewOwner = mediaProcessingOwner(req); next();
+  });
+  try {
+    const grant = mediaProcessing.verifyReviewGrant(req.query.grant, mediaProcessingIntegrations());
+    if (grant.id !== req.params.id) return res.status(403).json({ error: 'Review link does not match this output' });
+    res.locals.mediaReviewOwner = grant.owner;
+    res.locals.mediaReviewSha256 = grant.sha256;
+    next();
+  } catch (error) {
+    logger.warn('app', 'Media review link rejected', { code: error.code || 'MEDIA_UPSTREAM' }, req.ip);
+    res.status(403).json({ error: 'Review link is invalid or expired; open a fresh link from Media' });
+  }
+}
+app.get('/api/curator/processing/:id/preview', authorizeMediaPreview, async (req, res) => {
   if (!mediaProcessing.ID.test(req.params.id)) return res.status(400).json({ error: 'Invalid media job identity' });
   res.set('Cache-Control', 'no-store, private');
+  res.set('Referrer-Policy', 'no-referrer');
   try {
     if (req.headers.range && !/^bytes=\d*-\d*$/.test(req.headers.range)) {
       return res.status(416).json({ error: 'Unsupported review range' });
     }
     const response = await mediaProcessing.request(mediaProcessingIntegrations(),
       `/jobs/${req.params.id}/preview`, { signal: AbortSignal.timeout(3600000),
-        owner: mediaProcessingOwner(req), range: req.headers.range });
+        method: req.method === 'HEAD' ? 'HEAD' : 'GET',
+        owner: res.locals.mediaReviewOwner, sha256: res.locals.mediaReviewSha256, range: req.headers.range });
     res.set('X-Content-Type-Options', 'nosniff');
     res.set('Content-Type', response.headers.get('Content-Type') || 'application/octet-stream');
     for (const header of ['Content-Length', 'Content-Range', 'Accept-Ranges', 'Content-Disposition']) {
       if (response.headers.get(header)) res.set(header, response.headers.get(header));
     }
     res.status(response.status);
+    if (req.method === 'HEAD') return res.end();
     const reader = require('node:stream').Readable.fromWeb(response.body);
     res.once('close', () => reader.destroy());
     reader.once('error', () => {
@@ -4474,7 +4547,10 @@ app.get('/api/curator/workbench', requireAuth, async (req, res) => {
   try {
     const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
     const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
-    res.json({ ...await mediaWorkbench.inspect(req.query, integrations, process.env),
+    const evidence = req.query.source === 'disk'
+      ? await mediaProcessing.catalogue(req.query, integrations, mediaProcessingOwner(req))
+      : await mediaWorkbench.inspect(req.query, integrations, process.env);
+    res.json({ ...evidence,
       processingConfigured: Boolean(integrations.mediaWorkerUrl && integrations.mediaWorkerToken) });
   } catch (error) {
     logger.warn('app', 'Media workbench evidence unavailable', { code: error.code || 'MEDIA_UPSTREAM' }, req.ip);

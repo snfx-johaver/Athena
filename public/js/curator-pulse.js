@@ -218,7 +218,7 @@
     </div>`;
   }
 
-  async function mount(element, { board, scope, actionScope = scope, csrfToken, renderView = buildView, initialData, onData, onRender, loadEvidence,
+  async function mount(element, { board, scope, actionScope = scope, csrfToken, renderView = buildView, initialData, onData, onRender, loadEvidence, listenerSignal,
     fetchImpl = root.fetch.bind(root),
     confirmImpl = message => root.confirm(message) }) {
     let entry = cache.get(scope);
@@ -359,7 +359,7 @@
         entry.jobMessage = `${error.message} No automatic retry was made.`;
       }
       if (element.isConnected) element.querySelector('[data-cp-message]').textContent = entry.jobMessage;
-    });
+    }, { signal: listenerSignal });
     await refresh(false);
   }
   const api = { SLUG, buildView, mount, ring };

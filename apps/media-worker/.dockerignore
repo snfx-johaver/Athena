@@ -3,5 +3,11 @@
 !processor.Dockerfile
 !requirements.txt
 !runner.js
+!batches.js
+!policy.js
+!tracks.js
+!catalogue.js
+!metadata.js
+!devices.js
 !accept.py
 !process.py

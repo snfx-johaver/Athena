@@ -6,13 +6,21 @@ const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { PassThrough } = require('node:stream');
 const processing = require('../lib/mediaProcessing');
-const { createWorker, configuration, hash, bind } = require('../apps/media-worker/runner');
+const { createWorker: newWorker, configuration, hash, bind, serve } = require('../apps/media-worker/runner');
 const view = require('../public/js/media-processing');
+const { createBatches, inWindow } = require('../apps/media-worker/batches');
+const { DEFAULT_POLICY, validatePolicy } = require('../apps/media-worker/policy');
+const batchView = require('../public/js/media-batches');
+const { planTracks } = require('../apps/media-worker/tracks');
+const { createCatalogue, facts } = require('../apps/media-worker/catalogue');
 
 async function main() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-media-worker-'));
+  const workers = [];
+  const createWorker = (...args) => { const worker = newWorker(...args); workers.push(worker); return worker; };
   let checks = 0;
   const check = async (label, run) => { await run(); checks++; console.log('  ok ' + label); };
+  const integrationCheck = process.argv.includes('--integration') ? check : async () => {};
   try {
     const library = path.join(root, 'library'), state = path.join(root, 'state'), scratch = path.join(root, 'scratch');
     await fs.mkdir(library); await fs.mkdir(scratch);
@@ -99,14 +107,284 @@ async function main() {
       assert.equal(bind('/host/a,b".mkv', '/input/source', true),
         'type=bind,"src=/host/a,b"".mkv",dst=/input/source,readonly');
     });
+    await check('real durable filesystem inventory skips unchanged files, retries probe errors and never mass-marks an empty mount missing or starts media work', async () => {
+      const local = path.join(root, 'catalogue-library'), directory = path.join(root, 'catalogue-state');
+      await fs.mkdir(local); await fs.mkdir(directory);
+      await fs.writeFile(path.join(local, 'first.mkv'), 'first fixture');
+      await fs.writeFile(path.join(local, 'second.mp4'), 'second fixture');
+      await fs.writeFile(path.join(local, 'first.nl.srt'), 'subtitle fixture');
+      await fs.mkdir(path.join(local, '_downloads'));
+      await fs.writeFile(path.join(local, '_downloads', 'not-indexed.mkv'), 'excluded fixture');
+      let probes = 0, broken = true, busy = true;
+      const catalogue = createCatalogue({ directory, roots: [{ provider: '/fixture', local }], isBusy: () => busy,
+        probe: async (provider, settings) => {
+          probes++;
+          assert.equal(typeof settings.refresh, 'boolean');
+          if (broken && provider.endsWith('second.mp4')) throw Error('Planted probe failure');
+          const stat = await fs.stat(path.join(local, path.posix.basename(provider)));
+          return { sourcePin: { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs },
+            info: { format: { duration: '5' }, streams: [{ index: 0, codec_type: 'video', codec_name: 'h264',
+              width: 1920, height: 1080, pix_fmt: 'yuv420p', color_transfer: 'bt709' }] } };
+        } });
+      await catalogue.init();
+      const settle = async () => {
+        for (let count = 0; count < 200; count++) {
+          if (!catalogue.running()) return catalogue.status();
+          await new Promise(resolve => setTimeout(resolve, 5));
+        }
+        throw Error('Inventory scan did not settle');
+      };
+      try {
+        assert.equal(catalogue.status().requiresScan, true);
+        assert.equal(probes, 0);
+        await assert.rejects(catalogue.scan({ full: false }), /Pause queued work/);
+        busy = false;
+        await catalogue.scan({ full: false });
+        const first = await settle();
+        assert.equal(first.total, 2); assert.equal(first.errors, 1);
+        assert.equal(first.scan.status, 'degraded');
+        const rows = catalogue.list({ target: 'nl' }).items;
+        assert.equal(catalogue.list({ target: 'nl', codec: 'h264', sort: 'size' }).count, 1, 'Unknown probe results cannot match a known codec');
+        assert.equal(catalogue.list({ target: 'nl', subtitleLanguage: 'nl', trackSource: 'sidecar' }).count, 1);
+        assert.throws(() => catalogue.list({ target: 'nl', source: 'arbitrary-root' }), /supported media/);
+        assert(rows.some(row => row.sidecars.some(track => track.language === 'nl')));
+        assert(!JSON.stringify(rows).includes(local), 'Public catalogue rows contain no host paths');
+        broken = false;
+        await catalogue.scan({ full: false });
+        const repaired = await settle();
+        assert.equal(probes, 3, 'Unchanged success skipped; unchanged failure retried');
+        assert.equal(repaired.errors, 0); assert.equal(repaired.scan.unchanged, 1);
+        await fs.unlink(path.join(local, 'second.mp4'));
+        await catalogue.scan({ full: false });
+        assert.equal((await settle()).missing, 1);
+        await fs.rename(local, local + '-offline'); await fs.mkdir(local);
+        await catalogue.scan({ full: false });
+        const outage = await settle();
+        assert.equal(outage.missing, 1, 'Empty mount must not mark the remaining file missing');
+        assert.match(outage.scan.warnings.join(' '), /no files/);
+        assert.equal(catalogue.purge().removed, 1, 'Only previously missing metadata is removed');
+        await fs.rmdir(local); await fs.rename(local + '-offline', local);
+        await catalogue.scan({ full: true });
+        assert.equal((await settle()).scan.probed, 1, 'Full scan must not reuse unchanged probe evidence');
+        assert.equal(launchCount, 0);
+        assert.equal(facts({ streams: [{ codec_type: 'video', tags: { BPS: '6000000' } }] }).bitrate, 6000000);
+        assert.equal(facts({ streams: [{ codec_type: 'video', tags: { BPS: 'bad' } }] }).bitrate, null);
+        catalogue.close();
+        const remapped = createCatalogue({ directory, roots: [{ provider: '/other', local }], isBusy: () => false });
+        await assert.rejects(remapped.init(), /root mappings changed/);
+        const { DatabaseSync } = require('node:sqlite');
+        const future = new DatabaseSync(path.join(directory, 'catalogue.sqlite'));
+        future.exec('PRAGMA user_version=2'); future.close();
+        const newer = createCatalogue({ directory, roots: [{ provider: '/fixture', local }], isBusy: () => false });
+        await assert.rejects(newer.init(), /Unsupported catalogue schema/);
+      } finally { catalogue.close(); }
+    });
     const input = { source: '/movies/Title, with comma.mkv', title: 'Fixture', operation: 'transcode',
       language: 'nl', confirm: true };
+    const batchState = path.join(root, 'batch-state');
+    const receipts = new Map(), submitted = [];
+    let clock = Date.parse('2026-11-16T12:00:00Z'), generation = 1;
+    const fakeWorker = {
+      validateInput: worker.validateInput,
+      pin: async () => ({ dev: 1, ino: generation, size: 20, mtimeMs: 1, ctimeMs: 1 }),
+      start: async (value, _owner, expected) => {
+        assert.deepEqual(expected, { dev: 1, ino: generation, size: 20, mtimeMs: 1, ctimeMs: 1 });
+        const receipt = { id: String(submitted.length + 1).padStart(32, 'a'), status: 'running' };
+        receipts.set(receipt.id, receipt); submitted.push(value); return receipt;
+      },
+      read: async id => { assert(receipts.has(id)); return receipts.get(id); },
+    };
+    let batches = createBatches(batchState, { worker: fakeWorker, now: () => clock, timers: false });
+    const selection = suffix => ({ ...input, source: '/movies/' + suffix + '.mkv' });
+    const preview = inputs => batches.preview(inputs, owner, 'f'.repeat(32));
+    const enqueue = async (requestId, inputs, mode = 'manual') => {
+      await batches.preview(inputs, owner, requestId.repeat(32));
+      const batch = await batches.submit({ requestId: requestId.repeat(32), inputs, mode, confirm: true }, owner);
+      await batches.action({ id: batch.id, action: 'resume', confirm: true }, owner);
+      return batch;
+    };
+    await check('durable batches require explicit identities, one fixed operation and bounded deduplicated files without starting during preview', async () => {
+      await batches.init();
+      const prepared = await preview([selection('one'), selection('two')]);
+      assert.equal(prepared.length, 2);
+      assert.equal(submitted.length, 0);
+      await assert.rejects(preview([input, input]), /Duplicate/);
+      await assert.rejects(preview(Array(501).fill(input)), /1-500/);
+      await assert.rejects(preview([input, { ...selection('three'), operation: 'clean' }]), /one operation/);
+      await assert.rejects(preview([{ ...input, command: 'arbitrary' }]), /Invalid/);
+      const first = await enqueue('1', [selection('one'), selection('two')]);
+      assert.equal(submitted.length, 0);
+      assert.equal((await enqueue('1', [selection('one'), selection('two')])).id, first.id);
+      await assert.rejects(enqueue('1', [selection('different')]), /reused/);
+      await assert.rejects(enqueue('2', [selection('one')]), /overlaps/);
+      assert.equal((await batches.list('c'.repeat(64))).batches.length, 1, 'Operators share batch authority');
+      await assert.rejects(batches.list(''), { status: 403 });
+      await assert.rejects(preview([{ ...input, operation: 'subtitle-pipeline' }]), /single-file only/);
+      await assert.rejects(preview([{ ...input, operation: 'transcribe' }]), /single-file only/);
+    });
+    await check('batch preview expires and source changes between preview and queue are rejected before creating work', async () => {
+      const requestId = 'e'.repeat(32), inputs = [selection('preview-control')];
+      await batches.preview(inputs, owner, requestId);
+      generation++;
+      await assert.rejects(batches.submit({ requestId, inputs, mode: 'manual', confirm: true }, owner), /changed after preview/);
+      await batches.preview(inputs, owner, requestId);
+      clock += 10 * 60000;
+      await assert.rejects(batches.submit({ requestId, inputs, mode: 'manual', confirm: true }, owner), /expired/);
+      assert.equal(submitted.length, 0);
+      generation--;
+    });
+    await check('one processor advances a persisted queue only within the daily cap and preserves held review instead of autoaccepting', async () => {
+      await batches.setPolicy({ ...DEFAULT_POLICY, dailyLimit: 1 }, owner);
+      await batches.tick();
+      assert.equal(submitted.length, 1);
+      await batches.tick();
+      assert.equal(submitted.length, 1, 'Running item must not be submitted twice');
+      receipts.get([...receipts.keys()][0]).status = 'review';
+      await batches.tick();
+      assert.equal(submitted.length, 1, 'Daily cap must stop the next file');
+      assert.equal((await batches.list(owner)).usedToday, 1);
+      clock += 24 * 3600000;
+      await batches.tick();
+      assert.equal(submitted.length, 2);
+      assert.equal((await batches.list(owner)).batches[0].counts.review, 1);
+      receipts.get([...receipts.keys()][0]).status = 'accepted';
+      await batches.tick();
+      assert.equal((await batches.list(owner)).batches[0].counts.accepted, 1);
+    });
+    await check('restart never replays running or uncertain submissions and retains exact job attribution', async () => {
+      batches.close();
+      batches = createBatches(batchState, { worker: fakeWorker, now: () => clock, timers: false });
+      await batches.init(); await batches.tick();
+      const restored = (await batches.list(owner)).batches[0];
+      assert.equal(restored.counts.interrupted, 1);
+      assert.equal(restored.paused, true);
+      assert.equal(submitted.length, 2);
+      assert(restored.items.find(item => item.status === 'interrupted').jobId);
+      await batches.action({ id: restored.id, action: 'cancel', confirm: true }, owner);
+    });
+    await check('scheduled queues obey disabled automation, weekday/weekend and overnight windows; overrides expire without bypassing daily limits', async () => {
+      const policy = { ...DEFAULT_POLICY, dailyLimit: 20, weekdays: { start: '22:00', end: '06:00' },
+        weekend: { start: '10:00', end: '13:00' } };
+      assert.equal(inWindow(policy, Date.parse('2026-11-16T23:00:00Z')), true);
+      assert.equal(inWindow(policy, Date.parse('2026-11-17T05:59:00Z')), true);
+      assert.equal(inWindow(policy, Date.parse('2026-11-17T06:00:00Z')), false);
+      assert.equal(inWindow(policy, Date.parse('2026-11-21T11:00:00Z')), true);
+      assert.equal(inWindow(policy, Date.parse('2026-11-21T23:00:00Z')), false);
+      await batches.setPolicy(policy, owner);
+      const next = await enqueue('2', [selection('scheduled')], 'scheduled');
+      const before = submitted.length;
+      await batches.tick(); assert.equal(submitted.length, before);
+      await batches.action({ action: 'override', hours: 2, confirm: true }, owner);
+      clock += 2 * 3600000;
+      await batches.tick(); assert.equal(submitted.length, before, 'Expired override is not authorization');
+      await batches.action({ action: 'override', hours: 8, confirm: true }, owner);
+      await batches.setPolicy({ ...policy, dailyLimit: 0 }, owner);
+      await batches.tick(); assert.equal(submitted.length, before, 'Override cannot bypass daily cap');
+      await batches.action({ action: 'override-off', confirm: true }, owner);
+      await batches.setPolicy({ ...policy, automatic: true }, owner);
+      clock = Date.parse('2026-11-17T23:00:00Z');
+      await batches.tick(); assert.equal(submitted.length, before + 1);
+      await batches.action({ id: next.id, action: 'pause', confirm: true }, owner);
+      receipts.get([...receipts.keys()].at(-1)).status = 'review';
+      await batches.tick();
+    });
+    await check('changed queued sources block and pause atomically; cancel removes only unstarted work and never touches originals or processors', async () => {
+      const next = await enqueue('3', [selection('changed'), selection('untouched')]);
+      generation++;
+      const before = submitted.length;
+      await batches.tick();
+      const blocked = (await batches.list(owner)).batches.find(batch => batch.id === next.id);
+      assert.equal(blocked.paused, true); assert.equal(blocked.counts.blocked, 1);
+      await assert.rejects(batches.action({ id: next.id, action: 'resume', confirm: true }, owner), /inspection/);
+      assert.equal((await batches.list(owner)).batches.find(batch => batch.id === next.id).paused, true);
+      await batches.action({ id: next.id, action: 'cancel', confirm: true }, owner);
+      assert.equal((await batches.list(owner)).batches.find(batch => batch.id === next.id).counts.canceled, 2);
+      assert.equal(submitted.length, before);
+      assert.throws(() => validatePolicy({ ...DEFAULT_POLICY, concurrency: 2 }), /single-processor/);
+      assert.throws(() => validatePolicy({ ...DEFAULT_POLICY, timeZone: 'not/a/timezone' }), /time zone/);
+      assert.throws(() => validatePolicy({ ...DEFAULT_POLICY, weekdays: { start: '25:00', end: '06:00' } }), /HH:MM/);
+      assert.throws(() => validatePolicy({ ...DEFAULT_POLICY, automatic: 'true' }), /daily cap/);
+      batches.close();
+    });
+    await check('single-file manual starts share the durable daily budget, reject queued duplicates and refund only definite pre-start rejection', async () => {
+      let outcome = 'ok', started = 0;
+      const directory = path.join(root, 'manual-budget');
+      let queue = createBatches(directory, { now: () => clock, timers: false, worker: {
+        ...fakeWorker, start: async () => {
+          if (outcome === 'denied') throw Object.assign(Error('Known pre-start refusal'), { status: 409 });
+          if (outcome === 'unknown') throw Error('Unconfirmed outcome');
+          started++; return { id: 'a'.repeat(32), status: 'running' };
+        },
+      } });
+      await queue.init();
+      await queue.setPolicy({ ...DEFAULT_POLICY, dailyLimit: 1 }, owner);
+      await queue.start(selection('manual'), owner);
+      assert.equal((await queue.list(owner)).usedToday, 1);
+      await assert.rejects(queue.start(selection('manual-two'), owner), /Daily media start limit/);
+      assert.equal(started, 1);
+      queue.close();
+      queue = createBatches(directory, { worker: fakeWorker, now: () => clock, timers: false });
+      await queue.init();
+      assert.equal((await queue.list(owner)).usedToday, 1, 'Manual budget survives restart');
+      await queue.setPolicy({ ...DEFAULT_POLICY, dailyLimit: 20 }, owner);
+      const inputs = [selection('manual-duplicate')], requestId = 'c'.repeat(32);
+      await queue.preview(inputs, owner, requestId);
+      await queue.submit({ requestId, inputs, mode: 'manual', confirm: true }, owner);
+      await assert.rejects(queue.start(inputs[0], owner), /unresolved batch/);
+      queue.close();
+      const second = createBatches(path.join(root, 'manual-refunds'), { now: () => clock, timers: false, worker: {
+        ...fakeWorker, start: async () => {
+          throw outcome === 'denied' ? Object.assign(Error('Known pre-start refusal'), { status: 409 })
+            : Error('Unconfirmed outcome');
+        },
+      } });
+      await second.init();
+      outcome = 'denied';
+      await assert.rejects(second.start(input, owner), /pre-start refusal/);
+      assert.equal((await second.list(owner)).usedToday, 0);
+      outcome = 'unknown';
+      await assert.rejects(second.start(input, owner), /Unconfirmed/);
+      assert.equal((await second.list(owner)).usedToday, 1, 'An unknown result retains its durable reservation');
+      second.close();
+    });
+    await check('failed persistence stops scheduling; explicit recovery confirms durable readback, pauses every batch and never replays or clears receipts', async () => {
+      const directory = path.join(root, 'batch-recovery'), file = path.join(directory, 'batches.json');
+      const queue = createBatches(directory, { worker: fakeWorker, now: () => clock, timers: false });
+      await queue.init();
+      const requestId = '9'.repeat(32), inputs = [selection('recovery')];
+      await queue.preview(inputs, owner, requestId);
+      const batch = await queue.submit({ requestId, inputs, mode: 'manual', confirm: true }, owner);
+      await fs.rename(file, file + '.before'); await fs.mkdir(file);
+      try {
+        await assert.rejects(queue.action({ action: 'override', hours: 2, confirm: true }, owner));
+        assert.match((await queue.list(owner)).schedulerError, /persistence/);
+        await assert.rejects(queue.action({ action: 'resume', id: batch.id, confirm: true }, owner), /recovery required/);
+        await assert.rejects(queue.start(input, owner), /recovery required/);
+        const before = submitted.length;
+        await queue.tick(); assert.equal(submitted.length, before);
+      } finally { await fs.rmdir(file); await fs.rename(file + '.before', file); }
+      const recovered = await queue.action({ action: 'recover', confirm: true }, owner);
+      assert.equal(recovered.schedulerError, null);
+      assert.equal(recovered.overrideUntil, 0);
+      assert(recovered.batches.every(batch => batch.paused));
+      const durable = JSON.parse(await fs.readFile(file, 'utf8'));
+      assert(durable.batches.every(batch => batch.paused));
+      queue.close();
+      delete durable.batches[0].items[0].sourcePin.ino;
+      await fs.writeFile(file, JSON.stringify(durable));
+      const corrupted = createBatches(directory, { worker: fakeWorker, now: () => clock, timers: false });
+      await assert.rejects(corrupted.init(), /Stored batch item is invalid/);
+      corrupted.close();
+    });
     let job;
     await check('one explicit processing job preserves source and yields held hash-verified review output; no queued automatic follow-up', async () => {
       await assert.rejects(worker.start({ ...input, confirm: false }, owner));
       job = await worker.start(input, owner);
       await assert.rejects(worker.start(input, owner), /already active/);
       const held = await wait(job.id, 'review');
+      await assert.rejects(worker.start(input, owner), /unresolved receipt/);
+      assert.deepEqual((await worker.list(owner, { q: job.id })).jobs.map(value => value.id), [job.id]);
+      assert.equal((await worker.list(owner, { q: 'f'.repeat(32) })).total, 0);
       assert.equal(await fs.readFile(source, 'utf8'), 'original fixture bytes');
       assert.equal(held.result.sourceSha256, await hash(source));
       assert(calls.some(call => call.file === 'docker' && call.args[0] === 'rm'
@@ -115,6 +393,58 @@ async function main() {
       const projected = (await worker.list(owner))[0];
       assert(!JSON.stringify(projected).includes(root));
       assert.equal(projected.status, 'review');
+    });
+    await integrationCheck('actual review HTTP supports HEAD/ranges and scoped expiring VLC links without exporting sessions or worker credentials', async () => {
+      const express = require('express');
+      const token = 'd'.repeat(64), privateConfig = path.join(root, 'http-config.json');
+      await fs.writeFile(privateConfig, JSON.stringify(config));
+      const workerServer = await serve(privateConfig, token, { port: 0, host: '127.0.0.1' });
+      if (!workerServer.listening) await new Promise(resolve => workerServer.once('listening', resolve));
+      const integrations = { mediaWorkerUrl: 'http://127.0.0.1:' + workerServer.address().port, mediaWorkerToken: token };
+      const app = express(), canonical = {};
+      const requireAuth = (req, res, next) => req.headers['x-fixture-user'] === 'operator'
+        ? next() : res.status(401).end();
+      const source = await fs.readFile(path.join(__dirname, '..', 'server.js'), 'utf8');
+      const routes = source.slice(source.indexOf("app.get('/api/curator/processing/:id/playlist'"),
+        source.indexOf("app.get('/api/curator/workbench'"));
+      new Function('app', 'requireAuth', 'mediaProcessing', 'mediaProcessingIntegrations', 'mediaProcessingOwner',
+        'mediaProcessingError', 'logger', 'require', routes)(app, requireAuth, processing, () => integrations, () => owner,
+        (_req, res, error) => res.status(error.code === 'MEDIA_BUSY' ? 409 : 400).json({ error: error.message }),
+        { warn() {} }, name => name === './lib/canonicalHost' ? canonical : require(name));
+      const server = app.listen(0, '127.0.0.1');
+      if (!server.listening) await new Promise(resolve => server.once('listening', resolve));
+      canonical.CANONICAL_ORIGIN = 'http://127.0.0.1:' + server.address().port;
+      const base = canonical.CANONICAL_ORIGIN + '/api/curator/processing/' + job.id;
+      const sha256 = (await worker.read(job.id)).result.outputSha256, headers = { 'x-fixture-user': 'operator' };
+      try {
+        assert.equal((await fetch(base + '/preview')).status, 401);
+        assert.equal((await fetch(base + '/playlist?sha256=' + sha256)).status, 401);
+        const head = await fetch(base + '/preview', { method: 'HEAD', headers });
+        assert.equal(head.status, 200); assert.equal(await head.text(), '');
+        assert(Number(head.headers.get('Content-Length')) > 0);
+        assert.equal((await fetch(base + '/playlist?sha256=' + '0'.repeat(64), { headers })).status, 409);
+        const playlist = await fetch(base + '/playlist?sha256=' + sha256, { headers });
+        assert.equal(playlist.status, 200);
+        const text = await playlist.text();
+        assert.match(text, /^#EXTM3U\n/);
+        assert(!text.includes(token) && !text.includes('cookie'), 'Playlist exports no worker or session credential');
+        const link = text.trim().split('\n').at(-1), url = new URL(link), grant = url.searchParams.get('grant');
+        const range = await fetch(link, { headers: { Range: 'bytes=0-7' } });
+        assert.equal(range.status, 206); assert.equal(await range.text(), 'reviewed');
+        assert.match(range.headers.get('Content-Range'), /^bytes 0-7\//);
+        assert.equal((await fetch(link, { method: 'HEAD' })).status, 200);
+        assert.equal((await fetch(link.replace(job.id, 'b'.repeat(32)))).status, 403);
+        url.searchParams.set('grant', grant.slice(0, -1) + (grant.endsWith('0') ? '1' : '0'));
+        assert.equal((await fetch(url)).status, 403);
+        const pinned = processing.verifyReviewGrant(grant, integrations);
+        assert.throws(() => processing.verifyReviewGrant(grant, integrations, pinned.expires), /expired/);
+        assert.throws(() => processing.verifyReviewGrant(grant, { ...integrations, mediaWorkerToken: 'e'.repeat(64) }), /invalid/);
+        const other = processing.createReviewGrant({ id: job.id, sha256: '0'.repeat(64), owner }, integrations);
+        url.searchParams.set('grant', other);
+        assert.equal((await fetch(url)).status, 409, 'A signed link cannot select bytes from a different receipt');
+      } finally {
+        await Promise.all([new Promise(resolve => server.close(resolve)), new Promise(resolve => workerServer.close(resolve))]);
+      }
     });
     await check('acceptance requires the reviewed output hash, retains original backup and never accepts a changed original', async () => {
       const held = await worker.read(job.id);
@@ -202,6 +532,72 @@ async function main() {
         { subtitle: '/movies/Dutch.srt', subtitleLanguage: 'nl' });
       assert.deepEqual(processing.chooseSidecar([row, { subtitles: [track('nl', '/movies/Other.srt')] }], 'nl', 'sync'), {});
       assert.deepEqual(processing.chooseSidecar([{ subtitles: [track('en', '/movies/English.srt')] }], 'nl', 'clean'), {});
+      assert.deepEqual(processing.chooseSidecar([{ subtitles: [track('de', '/movies/German.srt')] }], 'nl', 'translate', 'de'),
+        { subtitle: '/movies/German.srt', subtitleLanguage: 'de' });
+      assert.throws(() => processing.validateStart({ kind: 'movie', fileId: 1, libraryId: 1,
+        operation: 'clean', stages: ['extract'], confirm: true }), { code: 'MEDIA_INVALID_INPUT' });
+      assert.throws(() => processing.validateStart({ kind: 'movie', fileId: 1, libraryId: 1,
+        operation: 'subtitle-pipeline', stages: ['extract', 'extract'], confirm: true }), { code: 'MEDIA_INVALID_INPUT' });
+    });
+    await check('bulk presentation keeps Index read-only, one-tool subtitle batches, escaped rows and explicit policy/window controls', () => {
+      const index = batchView.selection('index');
+      assert.match(index, /data-mb-select-page/);
+      assert.doesNotMatch(index, /data-mb-preview|data-mb-operation/);
+      const subtitle = batchView.selection('subtitles');
+      assert.match(subtitle, /value="translate"/);
+      assert.doesNotMatch(subtitle, /value="transcribe"|value="subtitle-pipeline"/);
+      assert.match(subtitle, /data-mb-stage="transcribe"/);
+      const queue = batchView.queueView({ batches: [{ id: 'a'.repeat(32), operation: 'transcode',
+        paused: true, mode: 'manual', counts: { queued: 1 }, items: [{ title: '<script>', status: 'queued' }] }] });
+      assert.match(queue, /data-mb-action="resume"/);
+      assert.doesNotMatch(queue, /<script>/);
+      const running = batchView.queueView({ batches: [{ id: 'a'.repeat(32), operation: 'transcode',
+        paused: false, mode: 'manual', counts: { running: 1 },
+        items: [{ title: 'Running fixture', status: 'running', jobId: 'b'.repeat(32) }] }] });
+      assert.match(running, /data-mp-action="cancel"/);
+      assert.match(running, /data-mb-inspect="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"/);
+      const policy = batchView.policyView({ policy: DEFAULT_POLICY, savedPolicy: DEFAULT_POLICY,
+        usedToday: 0, inWindow: false, overrideUntil: 0 });
+      assert.match(policy, /data-mb-hours="2"/);
+      assert.match(policy, /data-mb-hours="8"/);
+      assert.match(policy, /data-mb-action="apply-policy"/);
+      assert.match(policy, /Saved and active policies match/);
+    });
+    await check('track cleanup previews keep undefined languages and fallback audio, preserve ordinary Unicode names and estimate only known removed audio payload', () => {
+      const stream = (index, type, language, title = '') => ({ index, codec_type: type,
+        codec_name: type === 'video' ? 'hevc' : type === 'audio' ? 'aac' : 'subrip',
+        tags: { language, title }, bit_rate: '128000' });
+      const info = { format: { duration: '100' }, streams: [
+        stream(0, 'video', 'und'), stream(1, 'audio', 'fra', 'Original fran\u00e7ais'),
+        stream(2, 'audio', 'und'), stream(3, 'subtitle', 'eng', 'Downloaded by fixture'),
+        stream(4, 'subtitle', 'fra'), stream(5, 'subtitle', 'und'),
+      ] };
+      info.streams[2].disposition = { original: 1 };
+      const planned = planTracks(info, ['en', 'nl']);
+      assert.deepEqual(planned.drop.map(track => track.index), [1, 4]);
+      assert.deepEqual(planned.rename.map(track => track.index), [3]);
+      assert.equal(planned.knownAudioBytes, 1600000);
+      assert.equal(planTracks({ streams: info.streams.slice(0, 2) }, ['nl']).drop.length, 0,
+        'The first audio track stays when none match');
+      const conservative = planTracks(info, []);
+      assert.equal(conservative.drop.length, 0, 'Empty policy never removes tracks');
+      assert(!conservative.rename.some(track => track.index === 1), 'Unicode alone is not an advertising name');
+      assert.throws(() => planTracks(info, ['EN']), /unique two-letter/);
+      assert.throws(() => planTracks({ streams: [info.streams[0], info.streams[0]] }, []), /inventory required/);
+      assert.match(planned.sha256, /^[a-f0-9]{64}$/);
+      assert(!planTracks(info, ['en', 'nl'], 'fr').drop.some(track => track.index === 1),
+        'Verified original-language audio stays outside preferred languages');
+      const unknownOriginal = { ...info, streams: info.streams.map(({ disposition, ...track }) => track) };
+      assert(!planTracks(unknownOriginal, ['en', 'nl']).drop.some(track => track.type === 'audio'),
+        'All audio stays when original audio cannot be verified');
+    });
+    await integrationCheck('actual Python stage controls execute offline without models, subprocess media tools or language fallbacks', () => {
+      const { spawnSync } = require('node:child_process');
+      const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
+        [path.join(__dirname, 'media-processor.py')], { encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024 });
+      assert.ifError(result.error);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+      assert.match(result.stderr, /Ran 10 tests/);
     });
     await check('review presentation escapes provider text, reports measured output and distinguishes DV remux from HDR encoding', async () => {
       const controls = view.controls({ kind: 'movie', fileId: 1, libraryId: 2, title: '<script>', dynamicRange: 'Dolby Vision HDR' }, 'optimize');
@@ -267,7 +663,10 @@ async function main() {
       assert.equal(control.disabled, false);
       assert.equal(receipts.get('uncertain-operation'), 'unknown');
     });
-  } finally { await fs.rm(root, { recursive: true, force: true }); }
+  } finally {
+    for (const worker of workers) worker.catalogue.close();
+    await fs.rm(root, { recursive: true, force: true });
+  }
   console.log(`Media processing: ${checks} checks passed`);
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -77,7 +77,7 @@ def duration_of(value):
     return result
 
 
-def safe_sdr(video):
+def safe_sdr(video, compatibility=False):
     """Never silently flatten HDR or discard Dolby Vision metadata."""
     if video.get("color_transfer") in ("smpte2084", "arib-std-b67"):
         return False
@@ -85,7 +85,37 @@ def safe_sdr(video):
         if any(term in str(data.get("side_data_type", "")).lower()
                for term in ("dovi", "dolby", "mastering", "content light", "hdr")):
             return False
-    return video.get("pix_fmt") in ("yuv420p", "yuvj420p", "nv12")
+    if video.get("pix_fmt") in ("yuv420p", "yuvj420p", "nv12"):
+        return True
+    return (compatibility and video.get("color_transfer") in ("bt709", "gamma22", "gamma28", "smpte170m", "smpte240m")
+            and video.get("pix_fmt") in ("yuv420p10le", "yuv422p10le", "yuv444p10le", "yuv422p", "yuv444p"))
+
+
+def cleanup_tracks(info, plan):
+    proposed = plan.get("streams")
+    streams = info.get("streams", [])
+    if not isinstance(proposed, list) or len(proposed) != len(streams):
+        raise ValueError("Track preview inventory changed")
+    kept = []
+    for source, choice in zip(streams, proposed):
+        expected = (source.get("index"), source.get("codec_type"), source.get("codec_name"),
+                    source.get("tags", {}).get("language", ""), source.get("tags", {}).get("title", ""))
+        actual = (choice.get("index"), choice.get("type"), choice.get("codec"),
+                  choice.get("rawLanguage"), choice.get("title"))
+        if expected != actual or not isinstance(choice.get("keep"), bool) or not isinstance(choice.get("rename"), bool):
+            raise ValueError("Track preview changed; no cleanup performed")
+        if not choice["keep"] and source["codec_type"] not in ("audio", "subtitle"):
+            raise ValueError("Track cleanup cannot remove video, attachment or data streams")
+        if not choice["keep"] and source["codec_type"] == "audio" and source.get("disposition", {}).get("original") == 1:
+            raise ValueError("Track cleanup cannot remove original audio")
+        if choice["rename"] and source["codec_type"] not in ("audio", "subtitle"):
+            raise ValueError("Track cleanup cannot rename video, attachment or data streams")
+        if choice["keep"]:
+            kept.append(source)
+    if any(stream["codec_type"] == "audio" for stream in streams) and not any(
+            stream["codec_type"] == "audio" for stream in kept):
+        raise ValueError("Track cleanup must retain at least one audio stream")
+    return kept
 
 
 def encode(operation, info, gpu):
@@ -98,15 +128,28 @@ def encode(operation, info, gpu):
         output = WORK / "output.mkv"
     elif "mp4" in formats or "mov" in formats:
         output = WORK / "output.mp4"
+    elif operation == "compatibility":
+        output = WORK / "output.mkv"
     else:
         raise ValueError("This profile preserves Matroska or MP4 containers only")
     args = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "warning", "-threads", "2",
             "-filter_threads", "1", "-readrate", "2", "-i", str(SOURCE),
             "-map", "0", "-map_metadata", "0", "-map_chapters", "0", "-c", "copy"]
-    if operation == "remux":
+    cleanup_plan = None
+    expected_streams = info["streams"]
+    if operation == "remuxclean":
+        cleanup_plan = json.loads((WORK / "track-plan.json").read_text(encoding="utf-8"))
+        expected_streams = cleanup_tracks(info, cleanup_plan)
+        for choice in cleanup_plan["streams"]:
+            if not choice["keep"]:
+                args += ["-map", f"-0:{choice['index']}"]
+        for index, choice in enumerate(choice for choice in cleanup_plan["streams"] if choice["keep"]):
+            if choice["rename"]:
+                args += [f"-metadata:s:{index}", "title="]
+    if operation in ("remux", "remuxclean"):
         args += ["-c", "copy"]
     else:
-        if not safe_sdr(video):
+        if not safe_sdr(video, compatibility=operation == "compatibility"):
             raise ValueError("HDR, Dolby Vision and unknown pixel formats require a separately qualified profile")
         if gpu:
             if video.get("width", 0) > 1920 or video.get("height", 0) > 1080:
@@ -120,17 +163,19 @@ def encode(operation, info, gpu):
                      "-preset", "medium", "-crf", "23"]
             if operation != "compatibility":
                 args += ["-x265-params", "pools=2:frame-threads=1"]
+        if operation == "compatibility":
+            args += ["-pix_fmt", "yuv420p", "-profile:v", "high"]
         args += ["-c:a", "copy", "-c:s", "copy"]
     args += ["-progress", "pipe:1", "-nostats", "-n", str(output)]
-    run(args, "encoding" if operation != "remux" else "remuxing", duration_of(info))
+    run(args, "remuxing" if operation in ("remux", "remuxclean") else "encoding", duration_of(info))
     result = probe(output)
     if abs(duration_of(result) - duration_of(info)) > 2:
         raise ValueError("Output duration differs from source; output not ready for acceptance")
-    source_streams = [stream.get("codec_type") for stream in info["streams"]]
+    source_streams = [stream.get("codec_type") for stream in expected_streams]
     output_streams = [stream.get("codec_type") for stream in result["streams"]]
     if source_streams != output_streams:
         raise ValueError("Output stream inventory changed; output not ready for acceptance")
-    if operation == "remux":
+    if operation in ("remux", "remuxclean"):
         final_video = next(stream for stream in result["streams"] if stream.get("codec_type") == "video")
         for key in ("codec_name", "width", "height", "pix_fmt", "color_transfer", "color_primaries", "color_space"):
             if final_video.get(key) != video.get(key):
@@ -139,7 +184,20 @@ def encode(operation, info, gpu):
                                for item in stream.get("side_data_list", []) if "dv_profile" in item]
         if dovi(video) != dovi(final_video):
             raise ValueError("Remux changed Dolby Vision configuration; output refused")
+        for source, final in zip(expected_streams, result["streams"]):
+            if source.get("codec_name") != final.get("codec_name"):
+                raise ValueError("Remux changed a copied stream codec")
+        if cleanup_plan:
+            choices = [choice for choice in cleanup_plan["streams"] if choice["keep"]]
+            for choice, final in zip(choices, result["streams"]):
+                final_tags = final.get("tags", {})
+                if choice["rawLanguage"] != final_tags.get("language", ""):
+                    raise ValueError("Cleanup changed a retained stream language")
+                if final_tags.get("title", "") != ("" if choice["rename"] else choice["title"]):
+                    raise ValueError("Cleanup changed an unplanned stream name")
     return output, {"durationSeconds": duration_of(result),
+                    **({"trackPlanSha256": cleanup_plan["sha256"],
+                        "droppedTracks": len(cleanup_plan["drop"]), "renamedTracks": len(cleanup_plan["rename"])} if cleanup_plan else {}),
                     "codec": next(stream["codec_name"] for stream in result["streams"]
                                   if stream.get("codec_type") == "video")}
 
@@ -278,12 +336,25 @@ def transcription_cues(words):
         yield pending[0].start, pending[-1].end, "".join(item.word for item in pending).strip()
 
 
+def translation_pairs(source_language, target_language):
+    def installed(pair):
+        return all((MODELS / pair / name).is_file() for name in ("model.bin", "sentencepiece.model"))
+    direct = f"{source_language}-{target_language}"
+    if installed(direct):
+        return [direct]
+    pivot = [f"{source_language}-en", f"en-{target_language}"]
+    if source_language != "en" and target_language != "en" and all(installed(pair) for pair in pivot):
+        return pivot
+    raise ValueError("This translation pair is not installed; no Frost fallback")
+
+
 def translate(cues, source_language, target_language):
+    pairs = translation_pairs(source_language, target_language)
+    model = MODELS / f"{source_language}-{target_language}"
+    if len(pairs) == 2:
+        return translate(translate(cues, source_language, "en"), "en", target_language)
     import ctranslate2
     import sentencepiece
-    model = MODELS / f"{source_language}-{target_language}"
-    if not (model / "model.bin").is_file() or not (model / "sentencepiece.model").is_file():
-        raise ValueError("This translation pair is not installed; no Frost fallback")
     tokenizer = sentencepiece.SentencePieceProcessor(model_file=str(model / "sentencepiece.model"))
     translator = ctranslate2.Translator(str(model), device="cpu", compute_type="int8",
                                        inter_threads=1, intra_threads=2)
@@ -304,10 +375,18 @@ def translate(cues, source_language, target_language):
 def subtitles(operation, info, target):
     import srt
     initial = WORK / "initial.srt"
+    allowed = {"extract", "transcribe", "clean", "translate", "sync"}
+    stages = set(json.loads(os.environ.get("MEDIA_SUBTITLE_STAGES", json.dumps(sorted(allowed)))))
+    if not stages or not stages.issubset(allowed):
+        raise ValueError("Unsupported subtitle pipeline stages")
+    requested_source = os.environ.get("MEDIA_SUBTITLE_SOURCE_LANGUAGE", "")
+    if requested_source and not re.fullmatch("[a-z]{2}", requested_source):
+        raise ValueError("Unsupported source language")
+    enabled = lambda stage: stage in stages if operation == "subtitle-pipeline" else operation == stage
     source_language = target
-    if Path("/input/subtitle.srt").is_file():
+    if operation != "transcribe" and Path("/input/subtitle.srt").is_file():
         initial.write_bytes(Path("/input/subtitle.srt").read_bytes())
-        source_language = os.environ.get("MEDIA_SUBTITLE_SOURCE_LANGUAGE", "")
+        source_language = requested_source
         if not re.fullmatch("[a-z]{2}", source_language):
             raise ValueError("Sidecar subtitle language is unknown")
     else:
@@ -318,30 +397,50 @@ def subtitles(operation, info, target):
                    "fra": "fr", "fre": "fr", "spa": "es"}
         candidates = [(aliases.get(stream.get("tags", {}).get("language"),
                                    stream.get("tags", {}).get("language")), stream) for stream in streams]
-        selected = next(((language, stream) for language, stream in candidates if language == target), None)
-        selected = selected or next(((language, stream) for language, stream in candidates if language == "en"), None)
+        priority = [requested_source] if requested_source else [target, "en"] + [
+            language for language, _stream in candidates if language not in (target, "en")]
+        selected = next(((language, stream) for preferred in priority for language, stream in candidates
+                         if language == preferred and re.fullmatch("[a-z]{2}", language or "")), None)
+        if operation == "transcribe":
+            selected = None
         if selected:
+            if operation == "subtitle-pipeline" and not enabled("extract"):
+                raise ValueError("An embedded subtitle needs the selected extract stage")
+            if operation not in ("subtitle-pipeline", "extract"):
+                raise ValueError("Extract embedded text first; this tool does not silently run another stage")
             source_language, stream = selected
             run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "warning", "-i", str(SOURCE),
                  "-map", f"0:{stream['index']}", "-c:s", "srt", "-n", str(initial)], "extracting")
-        elif operation != "subtitle-pipeline":
-            raise ValueError("No supported full text subtitle track; choose the complete pipeline for transcription")
+        elif not enabled("transcribe"):
+            raise ValueError("No supported full text subtitle source; transcription was not selected")
         else:
+            if target != "en":
+                if not enabled("translate"):
+                    raise ValueError("Source and output languages differ; select translation before transcription")
+                translation_pairs("en", target)
             from faster_whisper import WhisperModel
             model_path = MODELS / "whisper"
             if not (model_path / "model.bin").is_file():
                 raise ValueError("CPU transcription model is not installed; no Frost fallback")
             audio = WORK / "audio.wav"
+            audio_tracks = [stream for stream in info["streams"] if stream.get("codec_type") == "audio"]
+            audio_source = requested_source or "en"
+            selected_audio = next((stream for stream in audio_tracks
+                                   if stream.get("tags", {}).get("language") in (audio_source, {"en": "eng", "nl": "nld"}.get(audio_source))), None)
+            if requested_source and not selected_audio:
+                raise ValueError("Requested audio language is not verified in the file")
+            selected_audio = selected_audio or next(iter(audio_tracks), None)
+            if selected_audio is None:
+                raise ValueError("No audio source is available")
             run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "warning", "-threads", "2",
-                 "-i", str(SOURCE), "-map", "0:a:0", "-ac", "1", "-ar", "16000",
+                 "-i", str(SOURCE), "-map", f"0:{selected_audio['index']}", "-ac", "1", "-ar", "16000",
                  "-n", str(audio)], "extracting-audio")
             emit("transcribing")
             model = WhisperModel(str(model_path), device="cpu", compute_type="int8",
                                  cpu_threads=2, num_workers=1, local_files_only=True)
-            segments, details = model.transcribe(str(audio), beam_size=3, vad_filter=True, word_timestamps=True)
-            source_language = details.language
-            if source_language != target and not (MODELS / f"{source_language}-{target}" / "model.bin").is_file():
-                raise ValueError("Translation pair is not installed for the detected language; no Frost fallback")
+            segments, _details = model.transcribe(str(audio), task="translate", beam_size=3,
+                                                 vad_filter=True, word_timestamps=True)
+            source_language = "en"
             cues = []
             from datetime import timedelta
             for segment in segments:
@@ -356,20 +455,20 @@ def subtitles(operation, info, target):
             initial.write_text(srt.compose(cues), encoding="utf-8")
             del model
     cues = read_subtitles(initial)
-    if operation != "extract":
+    if enabled("clean"):
         emit("cleaning-hi")
         cues = clean_hi(cues)
         if not cues:
             raise ValueError("Cleanup removed all cues; no output accepted")
     if source_language != target:
-        if operation in ("clean", "extract", "sync"):
-            raise ValueError("Selected track is not the target language; choose the complete subtitle pipeline")
+        if not enabled("translate"):
+            raise ValueError("Source and output languages differ; select translation or the matching source/output language")
         emit("translating")
         cues = translate(cues, source_language, target)
     prepared = WORK / "prepared.srt"
     prepared.write_text(srt.compose(cues, reindex=True), encoding="utf-8")
     output = WORK / "output.srt"
-    if operation in ("subtitle-pipeline", "sync"):
+    if enabled("sync"):
         run(["ffsubsync", str(SOURCE), "-i", str(prepared), "-o", str(output)], "synchronizing")
     else:
         output.write_bytes(prepared.read_bytes())
@@ -377,13 +476,14 @@ def subtitles(operation, info, target):
     if final[-1].end.total_seconds() > duration_of(info) + 60:
         raise ValueError("Subtitle timing extends beyond the source; manual inspection required")
     return output, {"cues": len(final), "language": target,
-                    "synchronization": "algorithm-completed" if operation in ("subtitle-pipeline", "sync") else "unverified"}
+                    "stages": sorted(stages) if operation == "subtitle-pipeline" else [operation],
+                    "synchronization": "algorithm-completed" if enabled("sync") else "unverified"}
 
 
 def main():
     signal.alarm(8 * 3600)
     if len(sys.argv) != 4 or sys.argv[1] not in (
-            "transcode", "compatibility", "remux", "dv7-to-p8", "subtitle-pipeline", "extract", "clean", "sync"):
+            "transcode", "compatibility", "remux", "remuxclean", "dv7-to-p8", "subtitle-pipeline", "extract", "transcribe", "clean", "translate", "sync"):
         raise ValueError("Unsupported processing request")
     operation, target, gpu_mode = sys.argv[1:]
     if not re.fullmatch("[a-z]{2}", target) or gpu_mode not in ("cpu", "nvenc-1080-sdr"):
@@ -395,7 +495,7 @@ def main():
     duration_of(info)
     if operation == "dv7-to-p8":
         output, metrics = dv7_to_p8(info)
-    elif operation in ("transcode", "compatibility", "remux"):
+    elif operation in ("transcode", "compatibility", "remux", "remuxclean"):
         output, metrics = encode(operation, info, gpu_mode == "nvenc-1080-sdr")
     else:
         output, metrics = subtitles(operation, info, target)

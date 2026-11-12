@@ -8,9 +8,12 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
 const { promisify } = require('node:util');
+const { createBatches, previewEvidence } = require('./batches');
+const tracks = require('./tracks');
+const { createCatalogue } = require('./catalogue');
 const execute = promisify(execFile);
 const ID = /^[a-f0-9]{32}$/;
-const OPERATIONS = new Set(['transcode', 'compatibility', 'remux', 'dv7-to-p8', 'subtitle-pipeline', 'extract', 'clean', 'sync']);
+const OPERATIONS = new Set(['transcode', 'compatibility', 'remux', 'remuxclean', 'dv7-to-p8', 'subtitle-pipeline', 'extract', 'transcribe', 'clean', 'translate', 'sync']);
 const ENCODERS = new Set(['transcode', 'compatibility']);
 
 function reject(message, status = 400) { return Object.assign(new Error(message), { status }); }
@@ -37,6 +40,10 @@ async function atomic(file, value) {
     catch (error) {
       if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= 5) throw error;
       await new Promise(resolve => setTimeout(resolve, 20 * (attempt + 1)));
+    }
+    if (process.platform !== 'win32') {
+      const directory = await fs.open(path.dirname(file), 'r');
+      try { await directory.sync(); } finally { await directory.close(); }
     }
   }
 }
@@ -90,7 +97,10 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     if (records.size >= 128 && !records.has(job.id)) records.delete(records.keys().next().value);
     records.set(job.id, JSON.stringify(job));
   };
-  let active = null;
+  let active = null, batchPending = () => false;
+  const inspectionMarker = path.join(config.state, 'inspection.json');
+  const catalogue = createCatalogue({ directory: config.state, roots: config.roots,
+    probe: inspect, isBusy: () => Boolean(active) || batchPending() });
   const recordPath = id => path.join(config.state, id + '.json');
   async function save(job) { await atomic(recordPath(job.id), job); remember(job); }
   async function read(id) {
@@ -132,6 +142,14 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     await fs.mkdir(config.state, { recursive: true, mode: 0o700 });
     await fs.mkdir(config.scratch, { recursive: true, mode: 0o700 });
     if (await fs.realpath(config.scratch) !== config.scratch) throw reject('Scratch cannot be a symbolic link');
+    try {
+      const marker = JSON.parse(await fs.readFile(inspectionMarker, 'utf8'));
+      if (!ID.test(marker.id || '')) throw reject('Stored inspection identity changed', 409);
+      await command('docker', ['rm', '-f', '-v', 'athena-media-inspect-' + marker.id], { timeout: 20000, maxBuffer: 4096 })
+        .catch(error => { if (!String(error.stderr).includes('No such container')) throw error; });
+      await fs.unlink(inspectionMarker);
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    await catalogue.init();
     for (const name of await fs.readdir(config.state)) {
       if (!/^[a-f0-9]{32}\.json$/.test(name)) continue;
       const job = await read(name.slice(0, -5));
@@ -147,21 +165,98 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       }
     }
   }
-  async function list(owner) {
+  async function list(owner, query) {
     if (!/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Authenticated job owner required', 403);
     const names = (await fs.readdir(config.state)).filter(name => /^[a-f0-9]{32}\.json$/.test(name));
-    const jobs = await Promise.all(names.map(name => read(name.slice(0, -5))));
-    return jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 30).map(project);
+    if (names.length > 20000) throw reject('Job receipt inventory exceeds its supported bound; inspect private history', 409);
+    const jobs = [];
+    for (const name of names) jobs.push(project(await read(name.slice(0, -5))));
+    jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+    if (!query) return jobs.slice(0, 30);
+    if (Object.keys(query).some(key => !['page', 'q', 'status', 'operation'].includes(key))
+        || query.q && (typeof query.q !== 'string' || query.q.length > 120)
+        || query.status && !['starting', 'running', 'review', 'accepted', 'declined', 'failed', 'canceled', 'interrupted', 'accepting'].includes(query.status)
+        || query.operation && !OPERATIONS.has(query.operation) || !/^[1-9]\d{0,2}$/.test(query.page || '1')) {
+      throw reject('Choose valid job history filters');
+    }
+    const selected = jobs.filter(job => (!query.status || job.status === query.status)
+      && (!query.operation || job.operation === query.operation)
+      && (!query.q || job.id === query.q || job.title.toLowerCase().includes(query.q.toLowerCase())));
+    const page = Number(query.page || 1);
+    return { jobs: selected.slice((page - 1) * 30, page * 30), total: selected.length, page, pageSize: 30 };
   }
   async function authorized(id, owner) {
     if (!/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Authenticated operator required', 403);
     return read(id);
   }
-  async function snapshot(file, destination, signal) {
+  async function pin(providerPath) {
+    const source = await resolveSource(providerPath);
+    const stat = await regular(source.local);
+    return { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
+  }
+  async function inspect(providerPath, { signal, refresh = false } = {}) {
+    const source = await resolveSource(providerPath);
+    const sourcePin = await pin(providerPath);
+    const cacheDirectory = path.join(config.state, 'probes');
+    const cacheFile = path.join(cacheDirectory, crypto.createHash('sha256').update(providerPath).digest('hex') + '.json');
+    try {
+      const size = (await fs.stat(cacheFile)).size;
+      if (size > 1024 * 1024) throw reject('Stored probe exceeds its evidence bound', 409);
+      const cached = JSON.parse(await fs.readFile(cacheFile, 'utf8'));
+      if (!refresh && JSON.stringify(cached.sourcePin) === JSON.stringify(sourcePin)) return cached;
+    } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    if (active) throw reject('A media operation is active; inspect after it completes', 409);
+    const current = { id: crypto.randomBytes(16).toString('hex') };
+    active = current;
+    let cleaned = false, attempted = false;
+    try {
+      if (await memoryAvailable() < 8 * 1024 ** 3) throw reject('Insufficient memory headroom for media inspection; Frost unchanged', 409);
+      await atomic(inspectionMarker, { id: current.id });
+      attempted = true;
+      const result = await command('docker', ['run', '--rm', '--pull', 'never',
+        '--name', 'athena-media-inspect-' + current.id, '--network', 'none', '--read-only',
+        '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--cpus', '0.5', '--memory', '256m',
+        '--pids-limit', '64', '--mount', bind(source.host, '/input/source', true),
+        '--entrypoint', 'ffprobe', config.image, '-v', 'error', '-threads', '1', '-show_format', '-show_streams', '-of', 'json', '/input/source'],
+      { timeout: 65000, maxBuffer: 1024 * 1024, signal });
+      const info = JSON.parse(result.stdout);
+      if (!info || !Array.isArray(info.streams) || info.streams.length > 200 || !info.format
+          || JSON.stringify(await pin(providerPath)) !== JSON.stringify(sourcePin)) {
+        throw reject('File changed or probe evidence is incomplete; no cache was accepted', 409);
+      }
+      delete info.format.filename;
+      const evidence = { sourcePin, checkedAt: now(), info };
+      await fs.mkdir(cacheDirectory, { recursive: true, mode: 0o700 });
+      await atomic(cacheFile, evidence);
+      return evidence;
+    } finally {
+      if (!attempted) {
+        if (active === current) active = null;
+      } else try {
+        await command('docker', ['rm', '-f', '-v', 'athena-media-inspect-' + current.id], { timeout: 15000, maxBuffer: 4096 });
+        cleaned = true;
+      } catch (error) {
+        if (String(error.stderr).includes('No such container')) cleaned = true;
+        else { console.error('Media inspection cleanup failed:', error.message); throw reject('Inspection cleanup not confirmed; further processing is blocked', 503); }
+      }
+      if (cleaned) {
+        await fs.unlink(inspectionMarker);
+        if (active === current) active = null;
+      }
+    }
+  }
+  async function trackPlan(providerPath, keepLanguages, originalLanguage) {
+    const evidence = await inspect(providerPath);
+    return { ...tracks.planTracks(evidence.info, keepLanguages, originalLanguage), sourcePin: evidence.sourcePin };
+  }
+  async function snapshot(file, destination, signal, expected) {
     const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       const before = await handle.stat();
       const current = await regular(file);
+      if (expected && Object.keys(expected).some(key => before[key] !== expected[key])) {
+        throw reject('Source changed after batch selection; no processing started', 409);
+      }
       if (!before.isFile() || await fs.realpath(file) !== file || before.ino !== current.ino) {
         throw reject('Source path changed before snapshot', 409);
       }
@@ -173,16 +268,46 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       }
     } finally { await handle.close(); }
   }
-  async function start(input, owner) {
-    if (active) throw reject('One media operation is already active; no second job started', 409);
-    if (!/^[a-f0-9]{64}$/.test(owner || '') || !input || Object.keys(input).some(key => !['source', 'subtitle', 'subtitleLanguage', 'title', 'operation', 'language', 'confirm'].includes(key))
+  function validateInput(input, owner) {
+    if (!/^[a-f0-9]{64}$/.test(owner || '') || !input || Object.keys(input).some(key => !['source', 'identity', 'subtitle', 'subtitleLanguage', 'sourceLanguage', 'stages', 'keepLanguages', 'originalLanguage', 'title', 'operation', 'language', 'confirm'].includes(key))
         || input.confirm !== true || !OPERATIONS.has(input.operation)
         || !/^[a-z]{2}$/.test(input.language || '') || typeof input.title !== 'string' || input.title.length > 300) {
       throw reject('Invalid confirmed media request');
     }
+    require('./policy').validateStages(input.stages, input.operation);
+    if (input.operation === 'remuxclean') tracks.keepLanguages(input.keepLanguages);
+    else if (input.keepLanguages !== undefined) throw reject('Track policy is only supported for track cleanup');
+    if (input.originalLanguage !== undefined && (input.operation !== 'remuxclean' || !/^[a-z]{2}$/.test(input.originalLanguage))) {
+      throw reject('Verified original audio policy is only supported for track cleanup');
+    }
+    if (input.sourceLanguage !== undefined && !/^[a-z]{2}$/.test(input.sourceLanguage)) throw reject('Invalid source language');
+    if (input.identity && (!['movie', 'episode', 'file'].includes(input.identity.kind)
+        || (input.identity.kind === 'file' ? !/^[a-f0-9]{64}$/.test(input.identity.fileId)
+          : !Number.isSafeInteger(input.identity.fileId) || input.identity.fileId <= 0)
+        || !Number.isSafeInteger(input.identity.libraryId) || input.identity.libraryId <= 0
+        || Object.keys(input.identity).some(key => !['kind', 'fileId', 'libraryId'].includes(key)))) {
+      throw reject('Invalid provider file identity');
+    }
+  }
+  async function start(input, owner, expectedSource, expectedTrackPlan, expectedSubtitle) {
+    if (catalogue.running()) throw reject('A read-only inventory scan is active; stop it or wait before processing', 409);
+    if (active) throw reject('One media operation is already active; no second job started', 409);
+    validateInput(input, owner);
+    const cleanupPlan = input.operation === 'remuxclean' ? await trackPlan(input.source, input.keepLanguages, input.originalLanguage) : null;
+    if (expectedTrackPlan && cleanupPlan?.sha256 !== expectedTrackPlan) throw reject('Track preview changed; no processing started', 409);
+    if (active) throw reject('One media operation is already active; no second job started', 409);
     active = { id: crypto.randomBytes(16).toString('hex'), canceled: false, abort: new AbortController() };
     const current = active;
     try {
+      const receipts = (await fs.readdir(config.state)).filter(name => /^[a-f0-9]{32}\.json$/.test(name));
+      if (receipts.length > 20000) throw reject('Job receipt inventory exceeds its supported bound; inspect private history', 409);
+      for (const name of receipts) {
+        const previous = await read(name.slice(0, -5));
+        if (previous.source.provider === input.source && previous.operation === input.operation
+            && ['starting', 'running', 'review', 'accepting'].includes(previous.status)) {
+          throw reject('This file and operation already have an unresolved receipt; review it before starting again', 409);
+        }
+      }
       const source = await resolveSource(input.source);
       if (await memoryAvailable() < 8 * 1024 ** 3) {
         throw reject('Media not started: less than 8 GiB host memory available. Frost was not changed.', 409);
@@ -205,7 +330,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       if (Number(capacity.bavail) * Number(capacity.bsize) < sourceInfo.size * 3 + 2 * 1024 ** 3) {
         throw reject('Insufficient isolated scratch for input, output and safety reserve; original unchanged', 409);
       }
-      const target = ENCODERS.has(input.operation) || ['remux', 'dv7-to-p8'].includes(input.operation)
+      const target = ENCODERS.has(input.operation) || ['remux', 'remuxclean', 'dv7-to-p8'].includes(input.operation)
         ? source.local : source.local.replace(/\.[^.]+$/, '') + '.' + input.language + '.srt';
       const existing = target === source.local ? null : await fs.lstat(target).catch(error => {
         if (error.code === 'ENOENT') return null;
@@ -214,7 +339,9 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       if (existing) await regular(target);
       const job = { id: current.id, owner, title: input.title, operation: input.operation, language: input.language,
         profile: encoding ? 'nvenc-1080-sdr' : 'cpu', createdAt: now(), status: 'starting', phase: 'preparing',
-        source, subtitle, subtitleLanguage: input.subtitleLanguage, directory, target,
+        source, expectedSource: expectedSource || cleanupPlan?.sourcePin, trackPlan: cleanupPlan,
+        subtitle, expectedSubtitle, subtitleLanguage: input.subtitleLanguage,
+        sourceLanguage: input.sourceLanguage, stages: input.stages, directory, target,
         expectedTargetSha256: existing ? await hash(target) : null };
       await save(job);
       current.job = job;
@@ -232,6 +359,8 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       '--mount', bind(config.hostModels, '/models', true)];
     if (job.subtitle) args.push('--mount', bind(path.posix.join(config.hostScratch, job.id, 'subtitle.srt'), '/input/subtitle.srt', true),
       '-e', 'MEDIA_SUBTITLE_SOURCE_LANGUAGE=' + job.subtitleLanguage);
+    else if (job.sourceLanguage) args.push('-e', 'MEDIA_SUBTITLE_SOURCE_LANGUAGE=' + job.sourceLanguage);
+    if (job.stages) args.push('-e', 'MEDIA_SUBTITLE_STAGES=' + JSON.stringify(job.stages));
     if (job.profile === 'nvenc-1080-sdr') {
       args.push('--gpus', 'device=0', '-e', 'NVIDIA_DRIVER_CAPABILITIES=compute,video,utility');
     }
@@ -276,8 +405,9 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
           } catch { await stop('Resource capacity could not be observed; only this media job was stopped'); }
         })().finally(() => { checking = null; });
       }, job.profile === 'nvenc-1080-sdr' ? 500 : 2000);
-      await snapshot(job.source.local, path.join(job.directory, 'source'), current.abort.signal);
-      if (job.subtitle) await snapshot(job.subtitle.local, path.join(job.directory, 'subtitle.srt'), current.abort.signal);
+      await snapshot(job.source.local, path.join(job.directory, 'source'), current.abort.signal, job.expectedSource);
+      if (job.trackPlan) await atomic(path.join(job.directory, 'track-plan.json'), job.trackPlan);
+      if (job.subtitle) await snapshot(job.subtitle.local, path.join(job.directory, 'subtitle.srt'), current.abort.signal, job.expectedSubtitle);
       current.abort.signal.throwIfAborted();
       if (await memoryAvailable() < 8 * 1024 ** 3) throw reject('Host memory headroom changed; no processor started', 409);
       if (job.profile === 'nvenc-1080-sdr') {
@@ -353,7 +483,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
           console.error('Media container cleanup failed:', error.message);
         }
       }
-      if (!cleanupFailed) for (const name of ['source', 'subtitle.srt', 'audio.wav', 'initial.srt', 'prepared.srt', 'dv7.hevc', 'dv81.hevc', 'timestamps.txt']) {
+      if (!cleanupFailed) for (const name of ['source', 'subtitle.srt', 'audio.wav', 'initial.srt', 'prepared.srt', 'track-plan.json', 'dv7.hevc', 'dv81.hevc', 'timestamps.txt']) {
         try { await fs.unlink(path.join(job.directory, name)); }
         catch (error) {
           if (error.code !== 'ENOENT') {
@@ -397,7 +527,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         if (source.local !== job.source.local || await hash(source.local) !== job.result.sourceSha256) {
           throw reject('Original changed since processing; acceptance refused', 409);
         }
-        const target = ENCODERS.has(job.operation) || ['remux', 'dv7-to-p8'].includes(job.operation) ? source.local
+        const target = ENCODERS.has(job.operation) || ['remux', 'remuxclean', 'dv7-to-p8'].includes(job.operation) ? source.local
           : source.local.replace(/\.[^.]+$/, '') + '.' + job.language + '.srt';
         if (job.target !== target || job.directory !== path.join(config.scratch, job.id)) {
           throw reject('Stored destination identity changed', 409);
@@ -439,9 +569,10 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       throw error;
     } finally { if (active === lock) active = null; }
   }
-  async function preview(id, owner) {
+  async function preview(id, owner, expectedSha256) {
     const job = await authorized(id, owner);
     if (job.status !== 'review' || !job.result) throw reject('No retained review output', 409);
+    if (expectedSha256 && job.result.outputSha256 !== expectedSha256) throw reject('Review receipt changed', 409);
     if (job.directory !== path.join(config.scratch, job.id)) throw reject('Stored output identity changed', 409);
     const file = path.join(job.directory, job.result.output);
     await regular(file);
@@ -456,13 +587,22 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     return { profile: config.profile, operations: [...OPERATIONS],
       cpuTranscription: await installed(path.join(config.models, 'whisper', 'model.bin')) };
   }
-  return { init, start, list, read, cancel, review, preview, gpu, dockerArgs, resolveSource, capabilities };
+  return { init, start, list, read, cancel, review, preview, gpu, dockerArgs, resolveSource, capabilities,
+    validateInput, pin, inspect, trackPlan, catalogue,
+    inspectionBusy: () => catalogue.running(), setBatchGuard: guard => { batchPending = guard; } };
 }
 
-async function serve(configFile, token) {
+async function serve(configFile, token, { port = 9084, host = '0.0.0.0' } = {}) {
   if (!/^[a-f0-9]{64}$/.test(token || '')) throw reject('Media worker needs a private 32-byte token');
-  const worker = createWorker(JSON.parse(await fs.readFile(configFile, 'utf8')));
-  await worker.init();
+  const privateConfig = JSON.parse(await fs.readFile(configFile, 'utf8'));
+  const worker = createWorker(privateConfig);
+  const batches = createBatches(privateConfig.state, { worker });
+  try { await worker.init(); await batches.init(); }
+  catch (error) {
+    batches.close();
+    worker.catalogue.close();
+    throw error;
+  }
   const server = http.createServer(async (req, res) => {
     res.setHeader('Cache-Control', 'no-store');
     const authorization = req.headers.authorization || '';
@@ -475,8 +615,61 @@ async function serve(configFile, token) {
       const url = new URL(req.url, 'http://worker');
       let result;
       const owner = req.headers['x-media-owner'];
-      if (req.method === 'GET' && url.pathname === '/jobs') {
+      if (url.pathname.startsWith('/catalogue')) {
+        if (!/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Authenticated operator required', 403);
+        if (req.method === 'GET') {
+          if (url.pathname === '/catalogue/status') result = worker.catalogue.status();
+          else if (url.pathname === '/catalogue') result = worker.catalogue.list(Object.fromEntries(url.searchParams));
+          else {
+            const match = url.pathname.match(/^\/catalogue\/file\/([a-f0-9]{64})$/);
+            if (!match) throw reject('Unknown catalogue read', 404);
+            result = worker.catalogue.get(match[1]);
+          }
+        } else {
+          if (req.method !== 'POST' || req.headers['x-media-confirm'] !== 'true') throw reject('Confirm the inventory action');
+          let body = '';
+          for await (const chunk of req) {
+            body += chunk;
+            if (Buffer.byteLength(body) > 8192) throw reject('Inventory request exceeds its bound', 413);
+          }
+          const input = JSON.parse(body);
+          if (!input || input.confirm !== true || Object.keys(input).some(key => !['action', 'full', 'options', 'confirm'].includes(key))) throw reject('Confirm a fixed inventory action');
+          if (input.action === 'scan') result = await worker.catalogue.scan(input);
+          else if (input.action === 'stop') result = worker.catalogue.stop();
+          else if (input.action === 'purge-missing') result = worker.catalogue.purge();
+          else throw reject('Unknown inventory action');
+        }
+      }
+      else if (url.pathname === '/batches' || url.pathname === '/batches/preview'
+          || url.pathname === '/batches/action' || url.pathname === '/batches/policy') {
+        if (req.method === 'GET' && url.pathname === '/batches') {
+          if ([...url.searchParams.keys()].some(key => key !== 'page')
+              || !/^[1-9]\d{0,2}$/.test(url.searchParams.get('page') || '1')) throw reject('Invalid batch history query');
+          result = await batches.list(owner, Number(url.searchParams.get('page') || 1));
+        }
+        else {
+          if (req.method !== 'POST' || req.headers['x-media-confirm'] !== 'true') throw reject('Explicit batch confirmation required');
+          let body = '', bytes = 0;
+          for await (const chunk of req) {
+            bytes += chunk.length;
+            if (bytes > 2 * 1024 * 1024) throw reject('Batch request exceeds its bound', 413);
+            body += chunk;
+          }
+          const input = JSON.parse(body);
+          if (url.pathname === '/batches') result = await batches.submit(input, owner);
+          else if (url.pathname === '/batches/action') result = await batches.action(input, owner);
+          else if (url.pathname === '/batches/policy') result = await batches.setPolicy(input, owner);
+          else {
+            const items = await batches.preview(input.inputs, owner, input.requestId);
+            result = previewEvidence(items);
+          }
+        }
+      }
+      else if (req.method === 'GET' && url.pathname === '/jobs') {
         result = { jobs: await worker.list(owner), capabilities: await worker.capabilities() };
+      }
+      else if (req.method === 'GET' && url.pathname === '/history') {
+        result = await worker.list(owner, Object.fromEntries(url.searchParams));
       }
       else if (req.method === 'POST' && url.pathname === '/jobs') {
         let body = '';
@@ -484,12 +677,12 @@ async function serve(configFile, token) {
           body += chunk;
           if (Buffer.byteLength(body) > 8192) throw reject('Media request too large', 413);
         }
-        result = await worker.start(JSON.parse(body), owner);
+        result = await batches.start(JSON.parse(body), owner);
       } else {
         const match = url.pathname.match(/^\/jobs\/([a-f0-9]{32})\/(cancel|accept|decline|preview)$/);
         if (!match) throw reject('Unknown worker operation', 404);
-        if (req.method === 'GET' && match[2] === 'preview') {
-          const output = await worker.preview(match[1], owner);
+        if (['GET', 'HEAD'].includes(req.method) && match[2] === 'preview') {
+          const output = await worker.preview(match[1], owner, req.headers['x-media-output-sha256']);
           const stat = await fs.stat(output.file);
           let start = 0, end = stat.size - 1;
           if (req.headers.range) {
@@ -506,6 +699,7 @@ async function serve(configFile, token) {
             ...(req.headers.range ? { 'Content-Range': `bytes ${start}-${end}/${stat.size}` } : {}),
             'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'attachment; filename="media-review.'
               + (output.type.startsWith('text/') ? 'srt' : output.type === 'video/mp4' ? 'mp4' : 'mkv') + '"' });
+          if (req.method === 'HEAD') return res.end();
           const stream = createReadStream(output.file, { start, end });
           res.once('close', () => stream.destroy());
           stream.once('error', error => { console.error('Media review read failed:', error.message); res.destroy(); });
@@ -522,7 +716,8 @@ async function serve(configFile, token) {
       res.end(JSON.stringify({ error: error.status ? error.message : 'Media worker operation failed; inspect private diagnostics' }));
     }
   });
-  server.listen(9084, '0.0.0.0');
+  server.listen(port, host);
+  server.once('close', () => { batches.close(); if (!worker.catalogue.running()) worker.catalogue.close(); });
   return server;
 }
 

@@ -4100,6 +4100,21 @@
     document.getElementById('int-media-worker-url').value = data.mediaWorkerUrl || '';
     document.getElementById('int-media-worker-token').value = '';
     document.getElementById('int-media-worker-token').placeholder = data.mediaWorkerToken || '(not set)';
+    document.getElementById('int-media-keep-languages').value = (data.mediaKeepLanguages || []).join(', ');
+    document.getElementById('int-media-device-profiles').value = JSON.stringify(data.mediaDeviceProfiles || [], null, 2);
+    document.getElementById('int-media-index-options').value = JSON.stringify(data.mediaIndexOptions || {
+      extensions: ['mkv', 'mp4', 'm4v', 'avi', 'mov', 'wmv', 'flv', 'webm', 'ts', 'm2ts', 'mpg', 'mpeg'],
+      ignoreDirectories: ['@eaDir', '@Recently-Snapshot', '#recycle', '_downloads', '_plextemp'],
+    }, null, 2);
+    const policy = data.mediaBatchPolicy || { dailyLimit: 20, concurrency: 1, timeZone: 'UTC',
+      automatic: false, weekdays: { start: '01:00', end: '07:00' }, weekend: { start: '01:00', end: '07:00' } };
+    document.getElementById('int-media-daily-limit').value = policy.dailyLimit;
+    document.getElementById('int-media-concurrency').value = policy.concurrency;
+    document.getElementById('int-media-time-zone').value = policy.timeZone;
+    document.getElementById('int-media-automatic').checked = policy.automatic;
+    for (const [prefix, key] of [['weekday', 'weekdays'], ['weekend', 'weekend']]) {
+      for (const field of ['start', 'end']) document.getElementById(`int-media-${prefix}-${field}`).value = policy[key][field];
+    }
     for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
       document.getElementById(`int-${id}-url`).value = data[`${id}Url`] || '';
       document.getElementById(`int-${id}-key`).value = '';
@@ -4112,6 +4127,22 @@
     data.mediaWorkerUrl = document.getElementById('int-media-worker-url').value.trim();
     const token = document.getElementById('int-media-worker-token').value.trim();
     if (token) data.mediaWorkerToken = token;
+    data.mediaKeepLanguages = document.getElementById('int-media-keep-languages').value
+      .split(',').map(value => value.trim().toLowerCase()).filter(Boolean);
+    try { data.mediaIndexOptions = JSON.parse(document.getElementById('int-media-index-options').value); }
+    catch { throw Object.assign(new Error('Invalid JSON in Media inventory filters'), { code: 'MEDIA_ADMIN_JSON' }); }
+    try { data.mediaDeviceProfiles = JSON.parse(document.getElementById('int-media-device-profiles').value); }
+    catch { throw Object.assign(new Error('Invalid JSON in Media player assumptions'), { code: 'MEDIA_ADMIN_JSON' }); }
+    data.mediaBatchPolicy = {
+      dailyLimit: Number(document.getElementById('int-media-daily-limit').value),
+      concurrency: Number(document.getElementById('int-media-concurrency').value),
+      timeZone: document.getElementById('int-media-time-zone').value.trim(),
+      automatic: document.getElementById('int-media-automatic').checked,
+      weekdays: { start: document.getElementById('int-media-weekday-start').value,
+        end: document.getElementById('int-media-weekday-end').value },
+      weekend: { start: document.getElementById('int-media-weekend-start').value,
+        end: document.getElementById('int-media-weekend-end').value },
+    };
     for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
       data[`${id}Url`] = document.getElementById(`int-${id}-url`).value.trim();
       const key = document.getElementById(`int-${id}-key`);
@@ -4432,8 +4463,6 @@
         portainer: document.getElementById('int-arch-portainer').checked },
     };
 
-    collectAdditionalCuratorFields(data);
-
     // Don't send empty keys (means keep current)
     if (!data.localaiKey) delete data.localaiKey;
     if (!data.writingApiKey) delete data.writingApiKey;
@@ -4444,6 +4473,7 @@
     if (!data.sonarrApiKey) delete data.sonarrApiKey;
 
     try {
+      collectAdditionalCuratorFields(data);
       const res = await fetch('/api/admin/integrations', {
         method: 'PUT', headers: headers(), body: JSON.stringify(filterFrostIntegrationPayload(data, frostNativeMode)),
       });
@@ -4472,7 +4502,7 @@
         saveBtn.textContent = '✕ Error';
       }
     } catch (e) {
-      statusEl.textContent = '✕ Connection error';
+      statusEl.textContent = '✕ ' + (e.code === 'MEDIA_ADMIN_JSON' ? e.message : 'Connection error');
       statusEl.className = 'status-msg error';
       saveBtn.textContent = '✕ Error';
     }

@@ -410,9 +410,9 @@ test('Frost microphone default is exposed and persisted by Site Defaults', () =>
 test('Curator services use one compact row per service', () => {
   const block = html.match(/<!-- Curator media services -->([\s\S]*?)<!-- Architecture discovery -->/);
   assert(block, 'Curator media services block is missing');
-  assert.strictEqual((block[1].match(/class="curator-service-row"/g) || []).length, 3);
   for (const service of ['Seerr', 'Radarr', 'Sonarr']) {
-    assert.match(block[1], new RegExp(`<h4>${service}</h4>`));
+    const row = new RegExp(`<div class="curator-service-row">\\s*<h4>${service}</h4>`, 'g');
+    assert.strictEqual([...block[1].matchAll(row)].length, 1, `${service} has exactly one compact service row`);
   }
   assert.match(css, /\.curator-service-row\s*\{[^}]*grid-template-columns:\s*72px minmax\(180px, 1fr\) minmax\(180px, 1fr\)/);
 });

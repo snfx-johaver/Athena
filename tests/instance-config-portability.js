@@ -204,26 +204,29 @@ async function widgetAdminContract() {
   };
   const ui = vm.createContext({
     document: { getElementById: byId, createElement: node, querySelectorAll: () => [{ dataset: { widgetId: 'home-assistant' } }] },
-    widgetsLoaded: false, headers: () => ({ 'X-CSRF-Token': 'fixture' }), setTimeout() {},
+    widgetsLoaded: false, csrfToken: 'fixture', headers: () => ({ 'X-CSRF-Token': ui.csrfToken }), setTimeout() {},
+    fetchCsrf: async () => { ui.csrfToken = 'refreshed-fixture'; },
     fetch: async (url, options) => {
       if (url === '/api/frost/widgets') return { ok: true, json: async () => ({
         enabled: settings.frostWidgets.enabled, catalog: [{ id: 'home-assistant' }],
         settings: { ...settings.frostWidgets, homeAssistantMcpUrlConfigured: true, homeAssistantMcpTokenConfigured: true },
       }) };
       assert.equal(url, '/api/admin/frost/widgets');
-      assert.equal(options.headers['X-CSRF-Token'], 'fixture');
+      assert.equal(options.headers['X-CSRF-Token'], ui.csrfToken);
       const res = response();
       await handler({ body: JSON.parse(options.body), session: { username: 'fixture' } }, res);
       return { ok: res.statusCode === 200, json: async () => res.payload };
     },
   });
   const loadWidgets = shippedFunction(admin, 'loadWidgets');
-  const todoImport = "await import('/js/frost/microsoftTodoAdmin.js?v=1')";
-  assert.equal(loadWidgets.split(todoImport).length, 2, 'Inject only the browser module-loader boundary');
+  const todoImports = loadWidgets.match(/await import\('\/js\/frost\/microsoftTodoAdmin\.js\?v=\d+'\)/g) || [];
+  assert.equal(todoImports.length, 1, 'Inject only the versioned browser module-loader boundary');
+  const [todoImport] = todoImports;
   let todoMounts = 0;
+  let todoHeaders;
   ui.todoAdminModule = { mountMicrosoftTodoAdmin(root, headers) {
     assert.equal(root, byId('widgets-list'));
-    assert.equal(headers()['X-CSRF-Token'], 'fixture');
+    todoHeaders = headers;
     todoMounts++;
   } };
   vm.runInContext(loadWidgets.replace(todoImport, 'todoAdminModule'), ui);
@@ -234,6 +237,8 @@ async function widgetAdminContract() {
   await ui.loadWidgets();
   assert.equal(ui.widgetsLoaded, true);
   assert.equal(todoMounts, 1, 'Existing widget setup also mounts Microsoft account setup');
+  assert.equal((await todoHeaders())['X-CSRF-Token'], 'fixture');
+  assert.equal((await todoHeaders(true))['X-CSRF-Token'], 'refreshed-fixture');
   assert.equal(byId('widget-home-assistant-mcp-url').value, '');
   assert.deepEqual(JSON.parse(byId('widget-home-assistant-mapping').value), { shoppingListEntity: 'todo.local' });
   byId('widget-home-assistant-mapping').value = JSON.stringify({ badges: [{ entity: 'light.local', name: 'Local lights' }] });

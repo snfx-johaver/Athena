@@ -206,7 +206,10 @@ async function main() {
     const root = path.join(__dirname, '..');
     for (const filename of ['public/index.html', 'public/frost/index.html']) {
       const source = fs.readFileSync(path.join(root, filename), 'utf8');
-      assert.ok(source.indexOf('/js/executive-boards.js?v=1') < source.indexOf('/js/app.js?v=263'));
+      const renderer = source.match(/<script src="\/js\/executive-boards\.js\?v=\d+"><\/script>/);
+      const application = source.match(/<script src="\/js\/app\.js\?v=\d+"><\/script>/);
+      assert.ok(renderer && application, 'Both versioned scripts must actually be loaded');
+      assert.ok(renderer.index < application.index, 'The renderer must load before the application');
       assert.match(source, /executive-boards\.css\?v=1/);
     }
     const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');

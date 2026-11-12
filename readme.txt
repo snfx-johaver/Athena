@@ -1374,6 +1374,12 @@ snfx-online/
       processor.Dockerfile    Disposable CPU/NVENC processor with pinned media tools
       requirements.txt        CPU-only subtitle processing dependencies
       runner.js               Admission, fixed jobs, resource release and reviewed acceptance
+      batches.js              Durable preview-bound batches, pause/cancel and scheduling
+      policy.js               Validated instance scheduling policy shared with Admin
+      tracks.js               Probe-backed language retention and exact cleanup previews
+      catalogue.js            Explicit incremental filesystem inventory with mount-outage protection
+      metadata.js             Shared provider/disk filters, subtitle planning and savings scenarios
+      devices.js              Explicit player assumptions and unknown-aware compatibility predictions
       process.py              One-shot media/subtitle processing; no Frost fallback
       accept.py               Pinned-directory, no-clobber commit with retained original
     kometa-runner/
@@ -1696,6 +1702,7 @@ snfx-online/
       executive-boards.js     Council executive renderer and separate read-only operational evidence
       media-workbench.js      Native media inventory, review and subtitle evidence tabs
       media-processing.js     Explicit starts, active-only progress, stop and reviewed output
+      media-batches.js        Shared bulk selection, queue/history and saved-policy controls
       social-insights.js      Social page navigation, reporting dashboard and Admin setup links
       site-analytics.js       Existing GA4 reader views and qualified engagement events
       agent-task-recovery.js  Agent SSE reconciliation and bounded terminal recovery
@@ -1969,6 +1976,7 @@ snfx-online/
     council-board-evidence.js Canonical identity, bounded real reads and cross-domain gap controls
     media-workbench.js        Offline inventory, coverage, bounded reads and renderer/controller controls
     media-processing.js       Fixed worker authority, retained originals, admission and no-idle-poll controls
+    media-processor.py        Offline subtitle-stage and track-plan execution controls
     kometa-manager.js         TMDb/Radarr, manifest YAML and isolated runner contracts
     kometa-runner.js           Runner status against real log errors, exit codes and image wiring
     kometa-separators.js      PNG decode/hash/path/backup and mount boundaries

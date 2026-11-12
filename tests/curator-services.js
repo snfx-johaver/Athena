@@ -236,6 +236,16 @@ async function main() {
     nodes['int-media-subtitle-language'] = { value: ' NL ' };
     nodes['int-media-worker-url'] = { value: 'http://worker.test' };
     nodes['int-media-worker-token'] = { value: 'a'.repeat(64) };
+    nodes['int-media-keep-languages'] = { value: 'en, nl' };
+    nodes['int-media-device-profiles'] = { value: '[]' };
+    nodes['int-media-index-options'] = { value: '{"extensions":["mkv"],"ignoreDirectories":[]}' };
+    nodes['int-media-daily-limit'] = { value: '20' };
+    nodes['int-media-concurrency'] = { value: '1' };
+    nodes['int-media-time-zone'] = { value: 'Europe/Amsterdam' };
+    nodes['int-media-automatic'] = { checked: false };
+    for (const prefix of ['weekday', 'weekend']) for (const field of ['start', 'end']) {
+      nodes[`int-media-${prefix}-${field}`] = { value: field === 'start' ? '01:00' : '07:00' };
+    }
     for (const id of providers.IDS) {
       nodes[`int-${id}-url`] = { value: `https://${id}.test` };
       nodes[`int-${id}-key`] = { value: 'edited-fixture-key', placeholder: '(not set)' };
@@ -245,9 +255,19 @@ async function main() {
     });
     const first = {}; api.collectAdditionalCuratorFields(first);
     assert.strictEqual(first.mediaSubtitleLanguage, 'nl');
+    assert.deepStrictEqual(first.mediaBatchPolicy, { dailyLimit: 20, concurrency: 1, timeZone: 'Europe/Amsterdam',
+      automatic: false, weekdays: { start: '01:00', end: '07:00' }, weekend: { start: '01:00', end: '07:00' } });
     const retry = {}; api.collectAdditionalCuratorFields(retry);
     assert.deepStrictEqual(retry, first);
     assert.strictEqual(nodes['int-sabnzbd-key'].value, 'edited-fixture-key');
+    nodes['int-media-index-options'].value = '{invalid';
+    assert.throws(() => api.collectAdditionalCuratorFields({}), { code: 'MEDIA_ADMIN_JSON' });
+    assert.strictEqual(nodes['int-media-index-options'].value, '{invalid', 'Invalid edits remain available for correction');
+    assert.strictEqual(nodes['int-sabnzbd-key'].value, 'edited-fixture-key');
+    const saveHandler = source.slice(source.indexOf("// Save integrations"), source.indexOf('// Test the configured AI provider'));
+    assert(saveHandler.indexOf('try {') < saveHandler.indexOf('collectAdditionalCuratorFields(data)'),
+      'Field parsing must execute inside the save error boundary');
+    assert.match(saveHandler, /e\.code === 'MEDIA_ADMIN_JSON' \? e\.message/);
     const refreshed = curator.maskSecrets(first);
     api.applyAdditionalCuratorFields(refreshed);
     for (const id of providers.IDS) {

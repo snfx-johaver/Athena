@@ -2804,7 +2804,8 @@
   const KOMETA_LINE_CLASS = { s: 'section', e: 'error', w: 'warning', o: 'ok', i: 'info' };
 
   const kometaInitial = () => ({
-    loaded: false, tab: 'overview', configured: null,
+    loaded: false, tab: ['index', 'optimize', 'subtitles'].includes(new URLSearchParams(window.location.search).get('mediaView'))
+      ? new URLSearchParams(window.location.search).get('mediaView') : 'overview', configured: null,
     overview: null, overviewLoading: false, overviewError: '',
     actors: [], directors: [], peopleSha: '', dirty: false, saving: false, notice: null,
     peopleMetrics: null, peopleMetricsLoading: false, peopleMetricsError: '',

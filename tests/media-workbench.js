@@ -5,6 +5,7 @@ const workbench = require('../lib/mediaWorkbench');
 const view = require('../public/js/media-workbench');
 const fs = require('node:fs');
 const path = require('node:path');
+const devices = require('../apps/media-worker/devices');
 
 const integrations = {
   mediaSubtitleLanguage: 'nl',
@@ -53,6 +54,62 @@ async function main() {
     assert.equal(workbench.advice({ codec: 'h264', bitDepth: 10 }).operation, 'compatibility');
     assert.equal(workbench.advice({ codec: 'vc1' }).operation, 'compatibility');
     assert.equal(workbench.advice({ codec: null }).operation, 'inspect');
+  });
+  await check('configured player assumptions distinguish direct/audio/video/remux, retain unknowns and never pretend to observe playback', () => {
+    const profile = { name: 'Synthetic player', containers: ['mkv', 'mp4'], videoCodecs: ['h264'],
+      audioCodecs: ['aac'], dynamicRanges: ['SDR'], dvProfiles: [], maxWidth: 1920, maxHeight: 1080,
+      maxBitDepth: 8, maxChannels: 2, maxFps: 60, maxBitrate: null, bitmapSubtitles: false };
+    const targets = devices.profiles([profile]);
+    const row = { codec: 'h264', resolution: '1920x1080', bitDepth: 8, fps: 24, dynamicRange: 'SDR',
+      container: 'matroska,webm', audioCodec: 'aac', audioChannels: 2, subtitles: { tracks: [] } };
+    const predict = extra => devices.predict({ ...row, ...extra }, targets)[0];
+    assert.equal(predict({}).verdict, 'direct');
+    assert.equal(predict({ audioCodec: 'flac' }).verdict, 'audio');
+    assert.equal(predict({ codec: 'hevc' }).verdict, 'video');
+    assert.equal(predict({ container: 'asf' }).verdict, 'remux');
+    assert.equal(predict({ dynamicRange: null }).verdict, 'unknown');
+    assert.equal(predict({ audioChannels: null }).verdict, 'unknown');
+    assert.equal(predict({ dynamicRange: null, audioCodec: 'flac' }).verdict, 'unknown');
+    assert.equal(predict({ subtitles: { tracks: [{ text: false }] } }).conditions.length, 1);
+    assert.deepEqual(devices.predict(row, devices.profiles()), [], 'No profile never becomes universal direct play');
+    for (const invalid of [null, [{}], [{ ...profile, maxHeight: 0 }], [{ ...profile, maxBitrate: 'unlimited' }],
+      [{ ...profile, name: {} }], [profile, { ...profile, name: profile.name + ' ' }],
+      [{ ...profile, audioCodecs: ['aac', 'aac'] }], [{ ...profile, endpoint: 'arbitrary' }]]) {
+      assert.throws(() => devices.profiles(invalid), /capability profiles/);
+    }
+    const rows = Array.from({ length: 60 }, (_, index) => ({ ...workbench.fileRow(file(index + 1),
+      { kind: 'movie', id: index + 1, title: 'Synthetic ' + index }, null, 'nl'),
+    devicePredictions: [predict(index === 59 ? { codec: 'hevc' } : {})] }));
+    const result = workbench.pageSnapshot({ items: rows }, workbench.validateQuery({}));
+    assert.equal(result.items.length, 50);
+    assert.deepEqual(result.facets.devices[0].counts, { direct: 59, video: 1 }, 'Graph covers the complete filtered population');
+    assert.deepEqual(require('../lib/curatorServices').applyIntegrationUpdates({}, { mediaDeviceProfiles: [profile] }).mediaDeviceProfiles, targets);
+  });
+  await check('filesystem recommendations reuse conservative cleanup plans, expose additional passes and never infer original audio', () => {
+    const metadata = require('../apps/media-worker/metadata');
+    const item = { id: 'a'.repeat(64), root: 1, title: 'Synthetic probe', sizeBytes: 5 * 1024 ** 3, sidecars: [],
+      facts: { codec: 'hevc', width: 1920, height: 1080, bitDepth: 8, dynamicRange: 'SDR', durationSeconds: 100,
+        audio: [{ index: 1, codec: 'aac', language: 'en', original: true, bitrate: 128000 },
+          { index: 2, codec: 'aac', language: 'fr', bitrate: 128000 }],
+        subtitles: [{ index: 3, codec: 'subrip', language: 'en', source: 'embedded', text: true,
+          title: 'Downloaded by fixture' }] } };
+    const row = metadata.catalogueRow(item, 'nl', [], ['en', 'nl']);
+    assert.equal(row.advice.operation, 'remuxclean');
+    assert.equal(row.cleanup.dropAudio, 1);
+    assert.equal(row.cleanup.rename, 1);
+    assert.equal(row.cleanup.knownAudioBytes, 1600000);
+    const additional = metadata.catalogueRow({ ...item, facts: { ...item.facts, codec: 'h264' } }, 'nl', [], ['en', 'nl']);
+    assert.equal(additional.advice.operation, 'compression');
+    assert.deepEqual(additional.advice.also, ['remuxclean']);
+    const unknown = metadata.catalogueRow({ ...item, facts: { ...item.facts,
+      audio: item.facts.audio.map(({ original, ...track }) => track) } }, 'nl', [], ['en']);
+    assert.equal(unknown.cleanup.dropAudio, 0);
+    assert.equal(unknown.cleanup.audioRetention, 'all-original-unknown');
+    const markup = view.render({ kind: 'movie', query: workbench.validateQuery({}),
+      checkedAt: new Date().toISOString(), targetLanguage: 'nl', facets: workbench.summary([row]),
+      items: [row], total: 1, inventoryTotal: 1, page: 1, pageSize: 50 }, 'optimize');
+    assert.match(markup, /Removed audio payload/);
+    assert.equal(metadata.matches(row, workbench.validateQuery({ candidate: 'remuxclean' })), true);
   });
   await check('HEVC planning estimates reduce only the metadata-derived video portion, not copied tracks', () => {
     const row = workbench.fileRow({ ...file(4, { runTime: '1:00:00', videoBitrate: 8000000, videoDynamicRange: 'SDR' }), size: 5000000000 },
@@ -105,6 +162,35 @@ async function main() {
       assert.throws(() => workbench.validateQuery(input), { code: 'MEDIA_INVALID_INPUT' });
     }
     assert.equal(workbench.validateQuery({ kind: 'episode', seriesId: '14' }).seriesId, 14);
+  });
+  await check('advanced metadata filters, route stages, facets and ascending numeric sorts preserve unknowns and reject invalid bounds', () => {
+    const make = (id, info, subtitles) => workbench.fileRow(file(id, {
+      runTime: '01:00:00', videoBitrate: 5000000, audioCodec: 'aac', audioChannels: 5.1,
+      videoFps: 23.976, videoDynamicRange: 'SDR', ...info,
+    }), { kind: 'episode', id, libraryId: 7, seasons: [2], title: 'Fixture ' + id }, { subtitles }, 'nl');
+    const first = make(1, {}, [track('en', { path: null, embedded_track_id: 0 })]);
+    const second = make(2, { videoCodec: 'hevc', videoBitrate: 7000000 }, [track('nl')]);
+    const snapshot = { items: [first, second] };
+    const selection = workbench.pageSnapshot(snapshot, workbench.validateQuery({
+      resolution: '1920x1080', hdr: 'SDR', container: 'mkv', audioLanguage: 'en',
+      audioCodec: 'aac', audioChannels: '5.1', subtitleLanguage: 'en', trackSource: 'embedded',
+      stage: 'extract', season: '2', sizeMin: '2', sizeMax: '4', bitrateMin: '4', bitrateMax: '6',
+      durationMin: '50', savingMin: '0.1',
+    }));
+    assert.deepEqual(selection.items.map(row => row.fileId), [1]);
+    assert.equal(first.subtitlePlan.sourceLanguage, 'en');
+    assert.deepEqual(first.subtitlePlan.steps, ['extract', 'translate', 'sync']);
+    assert.equal(selection.facets.dimensions.audioChannels[0].label, '5.1');
+    assert.equal(workbench.pageSnapshot(snapshot, workbench.validateQuery({ sort: 'bitrate', direction: 'asc' })).items[0].fileId, 1);
+    assert.equal(workbench.pageSnapshot(snapshot, workbench.validateQuery({ sort: 'bitrate' })).items[0].fileId, 2);
+    const bitmap = make(3, {}, [track('nl', { path: null, embedded_track_id: 0, bitmap: true })]);
+    assert.equal(bitmap.subtitlePlan.tool, 'none', 'Target-language audio must not become an automatic transcription suggestion');
+    const englishAudio = { ...bitmap, audio: ['en'] };
+    assert.equal(workbench.subtitlePlan(englishAudio.subtitles, englishAudio.audio, 'nl').tool, 'transcribe');
+    for (const invalid of [{ sizeMin: '5', sizeMax: '2' }, { bitrateMin: '-1' },
+      { audioChannels: '33' }, { stage: 'shell' }, { group: '../directory' }, { source: 'arbitrary-root' }, { hdr: ['SDR'] }]) {
+      assert.throws(() => workbench.validateQuery(invalid), { code: 'MEDIA_INVALID_INPUT' });
+    }
   });
   await check('Admin target language is instance-scoped, validated and preserved independently of existing provider credentials', () => {
     const { applyIntegrationUpdates } = require('../lib/curatorServices');
