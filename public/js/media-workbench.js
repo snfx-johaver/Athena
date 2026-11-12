@@ -55,7 +55,7 @@
     const estimate = row.estimate;
     return `<div class="mw-estimate" data-label="Est. saving">${estimate?.available
       ? `<strong>${escape(size(estimate.minBytes))} &ndash; ${escape(size(estimate.maxBytes))}</strong>
-        <small>${escape(estimate.minPercent.toFixed(0))}&ndash;${escape(estimate.maxPercent.toFixed(0))}% / HEVC scenario</small>`
+        <small>${escape(estimate.minPercent.toFixed(0))}&ndash;${escape(estimate.maxPercent.toFixed(0))}% / ${estimate.conditionalOnSdr ? 'SDR unverified' : 'HEVC scenario'}</small>`
       : `<span>&mdash;</span><small>${escape(estimate?.reason || 'Estimate unavailable')}</small>`}</div>`;
   }
   function rowMarkup(row, tab) {
@@ -84,7 +84,7 @@
         <p class="me-note">${escape(row.reportedSubtitleLanguages?.length
           ? 'Arr also reports: ' + row.reportedSubtitleLanguages.join(', ') + '. This does not distinguish forced or HI tracks.'
           : 'Arr subtitle-language metadata unavailable.')}</p>
-        ${tab === 'optimize' && row.estimate?.available ? `<p class="me-note">Estimated output: ${escape(size(row.estimate.outputMinBytes))} &ndash; ${escape(size(row.estimate.outputMaxBytes))}. Assumes 20&ndash;40% smaller video with other tracks unchanged. Not a quality or output-size prediction; actual output can grow.</p>` : ''}
+        ${tab === 'optimize' && row.estimate?.available ? `<p class="me-note">Estimated output: ${escape(size(row.estimate.outputMinBytes))} &ndash; ${escape(size(row.estimate.outputMaxBytes))}. Assumes 20&ndash;40% smaller video with other tracks unchanged. ${row.estimate.conditionalOnSdr ? 'Conditional on SDR: the provider has not reported dynamic range. The worker must independently verify the source before encoding. ' : ''}Not a quality or output-size prediction; actual output can grow.</p>` : ''}
       </div></article>`;
   }
   function render(data, tab = 'index') {
@@ -112,7 +112,7 @@
         ${metric(data.targetLanguage.toUpperCase() + ' subtitles available', number(fullSubtitles), 'Non-forced, non-HI tracks; sync unverified')}
         ${tab === 'optimize' ? metric('Estimated saving', facets.estimates?.files
           ? size(facets.estimates.minBytes) + ' - ' + size(facets.estimates.maxBytes) : '\u2014',
-        `${number(facets.estimates?.files || 0)} files with sufficient metadata; HEVC scenario, not measured`)
+        `${number(facets.estimates?.files || 0)} files; ${number(facets.estimates?.conditionalFiles || 0)} SDR unverified; HEVC scenario, not measured`)
           : metric('Review candidates', number(candidates), 'Metadata flags, not queued work')}</div>
         <div class="me-grid"><article class="me-card"><h4>Codec mix</h4>${shared.chart('Codec distribution',
           facets.codecs.map(item => ({ label: item.label, value: item.total })), 'Selected provider file population; unknown metadata stays separate.')}</article>
@@ -120,7 +120,7 @@
           tab === 'optimize' ? 'Candidate categories' : 'Subtitle coverage',
           (tab === 'optimize' ? facets.candidates : facets.subtitles).map(item =>
             ({ label: labels[item.label] || item.label, value: item.total })),
-          tab === 'optimize' ? 'Savings scenario: 20\u201340% smaller video, other tracks unchanged. Uses reported bitrate and duration; no extra scans or sample encodes. Actual output can grow.'
+          tab === 'optimize' ? 'Savings scenario: 20\u201340% smaller video, other tracks unchanged. SDR assumed when unreported; verify before conversion. Actual output can grow.'
             : 'Bazarr reports full, HI-only, missing and unknown coverage. Forced tracks are not full coverage.')}</article></div>`}
       ${tab !== 'index' ? '<section data-mp-panel aria-label="On-demand Media jobs"></section>' : ''}
       ${tab === 'subtitles' && !series ? `<nav class="mw-pipeline" aria-label="Subtitle workflow">${[
@@ -138,7 +138,7 @@
         ${button('Next inventory page', '&#8594;', `data-mw-page="${data.page + 1}"${data.page * data.pageSize >= data.total ? ' disabled' : ''}`)}</nav>
       <p class="me-feedback" data-cp-provider-feedback="bazarr" role="status" aria-live="polite" hidden></p>
       <details class="me-details"><summary>Sources &amp; limitations</summary><p class="me-note">${escape((data.gaps || []).join(' ') || 'Configured provider reads returned successfully.')}</p>
-        <p class="me-note">Movies: Radarr files plus Bazarr, joined by movie ID. Television: one selected Sonarr series, joined through episode-file IDs to Bazarr episode IDs. No duplicate scanner, background polling, device assumptions or invented savings.</p></details>
+        <p class="me-note">Movies: Radarr files plus Bazarr, joined by movie ID. Television: one selected Sonarr series, joined through episode-file IDs to Bazarr episode IDs. Savings scenarios use reported bitrate and duration, without extra probes, sample encodes or background polling.</p></details>
       <p data-cp-message role="status" aria-live="polite"></p></div>`;
   }
 

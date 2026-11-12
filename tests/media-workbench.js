@@ -58,20 +58,20 @@ async function main() {
     const row = workbench.fileRow({ ...file(4, { runTime: '1:00:00', videoBitrate: 8000000, videoDynamicRange: 'SDR' }), size: 5000000000 },
       { kind: 'movie', id: 2, title: 'Estimate' }, null, 'nl');
     const { minPercent, maxPercent, ...bytes } = row.estimate;
-    assert.deepEqual(bytes, { available: true, minBytes: 720000000, maxBytes: 1440000000,
+    assert.deepEqual(bytes, { available: true, conditionalOnSdr: false, minBytes: 720000000, maxBytes: 1440000000,
       outputMinBytes: 3560000000, outputMaxBytes: 4280000000 });
     assert(Math.abs(minPercent - 14.4) < 0.000001);
     assert(Math.abs(maxPercent - 28.8) < 0.000001);
     const facets = workbench.summary([row, { ...row, estimate: { available: false, reason: 'Bitrate unavailable' } }]);
-    assert.deepEqual(facets.estimates, { files: 1, minBytes: 720000000, maxBytes: 1440000000 });
-    assert.deepEqual(workbench.summary([]).estimates, { files: 0, minBytes: null, maxBytes: null });
+    assert.deepEqual(facets.estimates, { files: 1, conditionalFiles: 0, minBytes: 720000000, maxBytes: 1440000000 });
+    assert.deepEqual(workbench.summary([]).estimates, { files: 0, conditionalFiles: 0, minBytes: null, maxBytes: null });
   });
   await check('unsupported, incomplete and inconsistent metadata never becomes a zero or guessed saving', () => {
     const estimate = (info, size = 5000000000) => workbench.fileRow({
       ...file(4, { runTime: '1:00:00', videoBitrate: 8000000, videoDynamicRange: 'SDR', ...info }), size,
     }, { kind: 'movie', id: 2 }, null, 'nl').estimate;
     for (const info of [{ videoCodec: 'hevc' }, { resolution: '3840x2160' },
-      { videoDynamicRangeType: 'DV HDR10' }, { videoDynamicRange: '' }, { videoBitDepth: 10 }, { videoBitDepth: 0 },
+      { videoDynamicRangeType: 'DV HDR10' }, { videoDynamicRange: 'HDR' }, { videoBitDepth: 10 }, { videoBitDepth: 0 },
       { videoBitrate: 0 }, { videoBitrate: 100000000 }, { runTime: '' }, { runTime: '0:00:00' },
       { runTime: '1:99:00' }, { runTime: '49:00:00' }, { resolution: '1080p' }, { resolution: '0x0' }]) {
       const value = estimate(info);
@@ -81,6 +81,22 @@ async function main() {
     }
     assert.equal(estimate({}, 0).available, false);
     assert.equal(estimate({ runTime: '01:00:00.500' }).available, true);
+  });
+  await check('unreported SDR metadata produces a conditional scenario, never an inferred SDR fact', () => {
+    const row = workbench.fileRow({ ...file(4, { runTime: '1:00:00', videoBitrate: 8000000 }), size: 5000000000 },
+      { kind: 'movie', id: 2, title: 'Unreported dynamic range' }, null, 'nl');
+    assert.equal(row.dynamicRange, null);
+    assert.equal(row.estimate.available, true);
+    assert.equal(row.estimate.conditionalOnSdr, true);
+    const facets = workbench.summary([row]);
+    assert.equal(facets.estimates.conditionalFiles, 1);
+    const markup = view.render({ kind: 'movie', query: workbench.validateQuery({}),
+      checkedAt: new Date().toISOString(), targetLanguage: 'nl', facets,
+      items: [row], total: 1, inventoryTotal: 1, page: 1, pageSize: 50 }, 'optimize');
+    assert.match(markup, /14&ndash;29% \/ SDR unverified/);
+    assert.match(markup, /1 files; 1 SDR unverified/);
+    assert.match(markup, /Conditional on SDR: the provider has not reported dynamic range/);
+    assert.match(markup, /worker must independently verify the source before encoding/);
   });
   await check('query allowlist rejects array injection, invalid identities, excessive pages and arbitrary paths', () => {
     for (const input of [{ kind: ['movie'] }, { path: '/private' }, { kind: 'episode' },
