@@ -597,7 +597,7 @@ async function main() {
         [path.join(__dirname, 'media-processor.py')], { encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024 });
       assert.ifError(result.error);
       assert.equal(result.status, 0, result.stdout + result.stderr);
-      assert.match(result.stderr, /Ran 10 tests/);
+      assert.match(result.stderr, /Ran 11 tests/);
     });
     await check('review presentation escapes provider text, reports measured output and distinguishes DV remux from HDR encoding', async () => {
       const controls = view.controls({ kind: 'movie', fileId: 1, libraryId: 2, title: '<script>', dynamicRange: 'Dolby Vision HDR' }, 'optimize');
