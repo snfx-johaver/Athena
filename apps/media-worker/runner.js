@@ -11,6 +11,7 @@ const { promisify } = require('node:util');
 const { createBatches, previewEvidence } = require('./batches');
 const tracks = require('./tracks');
 const { createCatalogue } = require('./catalogue');
+const { fileStamp } = require('./metadata');
 const execute = promisify(execFile);
 const ID = /^[a-f0-9]{32}$/;
 const OPERATIONS = new Set(['transcode', 'compatibility', 'remux', 'remuxclean', 'dv7-to-p8', 'subtitle-pipeline', 'extract', 'transcribe', 'clean', 'translate', 'sync']);
@@ -191,7 +192,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
   }
   async function pin(providerPath) {
     const source = await resolveSource(providerPath);
-    return require('./metadata').fileStamp(await fs.lstat(source.local, { bigint: true }));
+    return fileStamp(await fs.lstat(source.local, { bigint: true }));
   }
   async function inspect(providerPath, { signal, refresh = false } = {}) {
     const source = await resolveSource(providerPath);
@@ -251,18 +252,18 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
   async function snapshot(file, destination, signal, expected) {
     const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
-      const before = await handle.stat();
-      const current = await regular(file);
-      if (expected && Object.keys(expected).some(key => before[key] !== expected[key])) {
+      const before = fileStamp(await handle.stat({ bigint: true }));
+      const current = fileStamp(await fs.lstat(file, { bigint: true }));
+      if (expected && JSON.stringify(before) !== JSON.stringify(expected)) {
         throw reject('Source changed after batch selection; no processing started', 409);
       }
-      if (!before.isFile() || await fs.realpath(file) !== file || before.ino !== current.ino) {
+      if (await fs.realpath(file) !== file || before.dev !== current.dev || before.ino !== current.ino) {
         throw reject('Source path changed before snapshot', 409);
       }
       await pipeline(handle.createReadStream({ autoClose: false }),
         createWriteStream(destination, { flags: 'wx', mode: 0o600 }), { signal });
-      const after = await handle.stat();
-      if (before.size !== after.size || before.mtimeMs !== after.mtimeMs || before.ino !== after.ino) {
+      const after = fileStamp(await handle.stat({ bigint: true }));
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
         throw reject('Source changed during snapshot; no processing started', 409);
       }
     } finally { await handle.close(); }

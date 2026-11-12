@@ -389,7 +389,7 @@ async function main() {
     let job;
     await check('one explicit processing job preserves source and yields held hash-verified review output; no queued automatic follow-up', async () => {
       await assert.rejects(worker.start({ ...input, confirm: false }, owner));
-      job = await worker.start(input, owner);
+      job = await worker.start(input, owner, await worker.pin(input.source));
       await assert.rejects(worker.start(input, owner), /already active/);
       const held = await wait(job.id, 'review');
       await assert.rejects(worker.start(input, owner), /unresolved receipt/);
