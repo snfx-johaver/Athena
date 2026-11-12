@@ -39,7 +39,7 @@ async function main() {
     assert.throws(() => coverage([{ code2: 'nl' }]), /invalid subtitle tracks/);
     assert(!JSON.stringify(coverage([track('nl')])).includes('/private'));
   });
-  await check('technical metadata preserves unknown and zero without estimated savings or device assumptions', () => {
+  await check('technical metadata preserves unknown and zero without inventing estimates or device assumptions', () => {
     const row = workbench.fileRow(file(4, { videoCodec: 'h265', videoDynamicRangeType: 'DV HDR10' }),
       { kind: 'movie', id: 2, title: '<title>', year: 2020 }, null, 'nl');
     assert.equal(row.codec, 'hevc');
@@ -53,6 +53,34 @@ async function main() {
     assert.equal(workbench.advice({ codec: 'h264', bitDepth: 10 }).operation, 'compatibility');
     assert.equal(workbench.advice({ codec: 'vc1' }).operation, 'compatibility');
     assert.equal(workbench.advice({ codec: null }).operation, 'inspect');
+  });
+  await check('HEVC planning estimates reduce only the metadata-derived video portion, not copied tracks', () => {
+    const row = workbench.fileRow({ ...file(4, { runTime: '1:00:00', videoBitrate: 8000000, videoDynamicRange: 'SDR' }), size: 5000000000 },
+      { kind: 'movie', id: 2, title: 'Estimate' }, null, 'nl');
+    const { minPercent, maxPercent, ...bytes } = row.estimate;
+    assert.deepEqual(bytes, { available: true, minBytes: 720000000, maxBytes: 1440000000,
+      outputMinBytes: 3560000000, outputMaxBytes: 4280000000 });
+    assert(Math.abs(minPercent - 14.4) < 0.000001);
+    assert(Math.abs(maxPercent - 28.8) < 0.000001);
+    const facets = workbench.summary([row, { ...row, estimate: { available: false, reason: 'Bitrate unavailable' } }]);
+    assert.deepEqual(facets.estimates, { files: 1, minBytes: 720000000, maxBytes: 1440000000 });
+    assert.deepEqual(workbench.summary([]).estimates, { files: 0, minBytes: null, maxBytes: null });
+  });
+  await check('unsupported, incomplete and inconsistent metadata never becomes a zero or guessed saving', () => {
+    const estimate = (info, size = 5000000000) => workbench.fileRow({
+      ...file(4, { runTime: '1:00:00', videoBitrate: 8000000, videoDynamicRange: 'SDR', ...info }), size,
+    }, { kind: 'movie', id: 2 }, null, 'nl').estimate;
+    for (const info of [{ videoCodec: 'hevc' }, { resolution: '3840x2160' },
+      { videoDynamicRangeType: 'DV HDR10' }, { videoDynamicRange: '' }, { videoBitDepth: 10 }, { videoBitDepth: 0 },
+      { videoBitrate: 0 }, { videoBitrate: 100000000 }, { runTime: '' }, { runTime: '0:00:00' },
+      { runTime: '1:99:00' }, { runTime: '49:00:00' }, { resolution: '1080p' }, { resolution: '0x0' }]) {
+      const value = estimate(info);
+      assert.equal(value.available, false);
+      assert.equal(value.minBytes, undefined);
+      assert.equal(typeof value.reason, 'string');
+    }
+    assert.equal(estimate({}, 0).available, false);
+    assert.equal(estimate({ runTime: '01:00:00.500' }).available, true);
   });
   await check('query allowlist rejects array injection, invalid identities, excessive pages and arbitrary paths', () => {
     for (const input of [{ kind: ['movie'] }, { path: '/private' }, { kind: 'episode' },
@@ -253,6 +281,19 @@ async function main() {
     await controller.mount(element, { state, tab: 'subtitles' });
     assert.equal(state.query.review, undefined);
     assert.notEqual(scopes[1], scopes[2]);
+    const evidence = { hidden: true };
+    const attributes = { 'aria-label': 'Show details: Fixture' };
+    const toggle = { closest: () => ({ querySelector: () => evidence }),
+      getAttribute: name => attributes[name], setAttribute: (name, value) => { attributes[name] = value; } };
+    const event = { target: { closest: selector => selector === '[data-mw-details]' ? toggle : null } };
+    handlers.click(event);
+    assert.equal(evidence.hidden, false);
+    assert.equal(attributes['aria-expanded'], 'true');
+    assert.equal(attributes['aria-label'], 'Hide details: Fixture');
+    handlers.click(event);
+    assert.equal(evidence.hidden, true);
+    assert.equal(attributes['aria-expanded'], 'false');
+    assert.equal(state.paints, 1, 'Detail toggles must not refresh providers or submit work');
   });
   await check('shared controller actually uses workbench evidence and removes stale content when an explicit refresh fails', async () => {
     const pulse = require('../public/js/curator-pulse');
@@ -297,13 +338,32 @@ async function main() {
     const optimize = view.render(data, 'optimize');
     assert.match(optimize, /data-mp-panel/);
     assert.match(optimize, /data-mp-start="[^"]*transcode[^"]*" disabled/);
-    assert.match(optimize, /No predicted storage savings/);
+    assert.match(optimize, /Savings scenario: 20/);
+    assert.match(optimize, /Actual output can grow/);
+    assert.match(optimize, /mw-columns/);
+    assert.match(optimize, /mw-evidence" hidden/);
+    assert.match(optimize, /data-mw-details aria-expanded="false"/);
     assert.doesNotMatch(optimize, /data-cp-media=/);
     for (const match of optimize.matchAll(/<button[^>]*>/g)) {
       assert.match(match[0], /aria-label="[^"]+"/);
       assert.match(match[0], /title="[^"]+"/);
     }
     assert.throws(() => view.render({}), /Current workbench evidence/);
+  });
+  await check('row and aggregate estimates remain labelled scenarios rather than measured reductions', async () => {
+    const service = workbench.createWorkbench({ read: async config => config.id === 'radarr'
+      ? [{ id: 3, title: 'Savings fixture', hasFile: true,
+        movieFile: { ...file(9, { runTime: '1:00:00', videoBitrate: 8000000, videoDynamicRange: 'SDR' }), size: 5000000000 } }]
+      : { total: 0, data: [] } });
+    const data = await service.inspect({}, integrations, {});
+    const markup = view.render(data, 'optimize');
+    assert.match(markup, /Estimated saving/);
+    assert.match(markup, /HEVC scenario, not measured/);
+    assert.match(markup, /14&ndash;29% \/ HEVC scenario/);
+    assert.match(markup, /Estimated output:/);
+    assert.match(markup, /Assumes 20&ndash;40% smaller video with other tracks unchanged/);
+    assert.doesNotMatch(view.render(data, 'index'), /class="mw-estimate"/);
+    assert.doesNotMatch(view.render(data, 'subtitles'), /class="mw-estimate"/);
   });
   await check('upstream reader bounds bodies, rejects HTML/redirects and redacts credential-bearing errors', async () => {
     const previous = global.fetch;

@@ -51,20 +51,41 @@
     return `<div class="cp-action">${button(`Search configured missing subtitles for ${row.title}`, '&#128269;', `data-cp-media="${input}"`)}
       <p class="me-feedback" data-cp-media-feedback role="status" aria-live="polite" hidden></p></div>`;
   }
+  function estimateMarkup(row) {
+    const estimate = row.estimate;
+    return `<div class="mw-estimate" data-label="Est. saving">${estimate?.available
+      ? `<strong>${escape(size(estimate.minBytes))} &ndash; ${escape(size(estimate.maxBytes))}</strong>
+        <small>${escape(estimate.minPercent.toFixed(0))}&ndash;${escape(estimate.maxPercent.toFixed(0))}% / HEVC scenario</small>`
+      : `<span>&mdash;</span><small>${escape(estimate?.reason || 'Estimate unavailable')}</small>`}</div>`;
+  }
   function rowMarkup(row, tab) {
     const route = labels[row.subtitles.route] || 'Unknown route';
     const advice = labels[row.advice.operation] || 'Inspect';
-    return `<article class="mw-file">
-      <header><div><h4>${escape(row.title)}</h4><small>${row.year || ''}${row.quality ? ' / ' + escape(row.quality) : ''}</small></div><strong>${escape(size(row.sizeBytes))}</strong></header>
-      <div class="mw-file-facts"><span class="me-badge">${escape(row.codec || 'Codec unknown')}</span><span class="me-badge">${escape(row.resolution || 'Resolution unknown')}</span>
-        <span class="me-badge">${escape(row.dynamicRange || 'Dynamic range unknown')}</span><span class="me-badge">${row.bitrate !== null ? escape((row.bitrate / 1000000).toFixed(1)) + ' Mbps' : 'Bitrate unknown'}</span>
-        <span class="me-badge">${escape(row.audio?.map(value => value.toUpperCase()).join(' / ') || 'Audio unknown')}</span></div>
-      ${tab === 'optimize' ? `<div class="mw-route"><strong>${escape(advice)}</strong><small>${escape(row.advice.reason)}</small></div>` : `<div class="mw-route" data-coverage="${escape(row.subtitles.state)}"><strong>${escape(route)}</strong><small>${escape(labels[row.subtitles.state])} ${escape(row.observedSource)} evidence; not verified subtitle timing.</small></div>`}
-      <details class="me-details"><summary>Tracks &amp; evidence</summary><div class="mw-tracks">${subtitleTags(row)}</div>
-        <p class="me-note">Provider metadata, not a new disk probe or playback test. ${escape(row.reportedSubtitleLanguages?.length
+    return `<article class="mw-file" role="listitem">
+      <div class="mw-row">
+        <header class="mw-title"><h4 title="${escape(row.title)}">${escape(row.title)}</h4><small>${row.year || ''}${row.quality ? ' / ' + escape(row.quality) : ''}</small></header>
+        <div class="mw-format" data-label="Format"><strong>${escape(row.codec || 'Unknown')}</strong><small>${escape(row.resolution || 'Resolution unknown')}</small></div>
+        <div class="mw-size" data-label="Size"><strong>${escape(size(row.sizeBytes))}</strong></div>
+        <div class="mw-status" data-label="${tab === 'optimize' ? 'Review' : 'Subtitles'}" data-coverage="${escape(row.subtitles.state)}">
+          <strong>${escape(tab === 'optimize' ? advice : tab === 'subtitles' ? route : labels[row.subtitles.state])}</strong>
+          <small>${escape(tab === 'optimize' ? row.dynamicRange || 'Dynamic range unknown'
+            : tab === 'subtitles' ? labels[row.subtitles.state] : row.subtitles.tracks
+              ? row.subtitles.tracks.length + (row.subtitles.tracks.length === 1 ? ' track' : ' tracks') : 'Tracks unknown')}</small></div>
+        ${tab === 'optimize' ? estimateMarkup(row) : ''}
+        <div class="mw-actions">${tab === 'subtitles' ? searchAction(row) : ''}${processing.controls(row, tab)}
+          ${button('Show details: ' + row.title, 'info', 'data-mw-details aria-expanded="false"')}</div>
+      </div>
+      <div class="mw-evidence" hidden>
+        <p class="me-note">${escape(tab === 'optimize' ? row.advice.reason : 'Subtitle timing is not verified.')} ${escape(row.observedSource)} metadata, not a new disk probe or playback test.</p>
+        <div class="mw-file-facts"><span class="me-badge">${escape(row.dynamicRange || 'Dynamic range unknown')}</span>
+          <span class="me-badge">${row.bitrate !== null ? escape((row.bitrate / 1000000).toFixed(1)) + ' Mbps' : 'Bitrate unknown'}</span>
+          <span class="me-badge">${escape(row.audio?.map(value => value.toUpperCase()).join(' / ') || 'Audio unknown')}</span></div>
+        <div class="mw-tracks">${subtitleTags(row)}</div>
+        <p class="me-note">${escape(row.reportedSubtitleLanguages?.length
           ? 'Arr also reports: ' + row.reportedSubtitleLanguages.join(', ') + '. This does not distinguish forced or HI tracks.'
-          : 'Arr subtitle-language metadata unavailable.')}</p></details>
-      ${tab === 'subtitles' ? searchAction(row) : ''}${processing.controls(row, tab)}</article>`;
+          : 'Arr subtitle-language metadata unavailable.')}</p>
+        ${tab === 'optimize' && row.estimate?.available ? `<p class="me-note">Estimated output: ${escape(size(row.estimate.outputMinBytes))} &ndash; ${escape(size(row.estimate.outputMaxBytes))}. Assumes 20&ndash;40% smaller video with other tracks unchanged. Not a quality or output-size prediction; actual output can grow.</p>` : ''}
+      </div></article>`;
   }
   function render(data, tab = 'index') {
     if (!titles[tab] || !data || !Array.isArray(data.items) || !data.query
@@ -79,7 +100,7 @@
     const series = data.kind === 'series';
     const items = tab === 'optimize' && !series
       ? data.items.filter(row => row.advice.operation !== 'none') : data.items;
-    return `<div class="media-executive media-workbench">
+    return `<div class="media-executive media-workbench" data-mw-view="${tab}">
       <header class="me-header"><div><p class="me-eyebrow">Media / ${escape(titles[tab])}</p><h3>${{
         index: 'Know every file.', optimize: 'Review before you replace.', subtitles: 'A clear route to subtitles.',
       }[tab]}</h3><p class="me-note">${stale ? 'Stale evidence. ' : ''}Observed ${escape(new Date(data.checkedAt).toLocaleString())}. ${series ? 'Choose a series for file-level detail.' : 'Existing provider metadata; refresh never starts media work.'}</p></div>
@@ -89,22 +110,27 @@
       ${series ? '' : `<div class="me-kpis">${metric('Files in selection', number(data.total), `${number(data.inventoryTotal)} in this inventory scope`)}
         ${metric('Measured storage', size(facets.measuredBytes), `${number(facets.knownSizes)} files with known sizes`)}
         ${metric(data.targetLanguage.toUpperCase() + ' subtitles available', number(fullSubtitles), 'Non-forced, non-HI tracks; sync unverified')}
-        ${metric('Review candidates', number(candidates), 'Metadata flags, not queued work')}</div>
+        ${tab === 'optimize' ? metric('Estimated saving', facets.estimates?.files
+          ? size(facets.estimates.minBytes) + ' - ' + size(facets.estimates.maxBytes) : '\u2014',
+        `${number(facets.estimates?.files || 0)} files with sufficient metadata; HEVC scenario, not measured`)
+          : metric('Review candidates', number(candidates), 'Metadata flags, not queued work')}</div>
         <div class="me-grid"><article class="me-card"><h4>Codec mix</h4>${shared.chart('Codec distribution',
           facets.codecs.map(item => ({ label: item.label, value: item.total })), 'Selected provider file population; unknown metadata stays separate.')}</article>
         <article class="me-card"><h4>${tab === 'optimize' ? 'Optimization review' : 'Subtitle coverage'}</h4>${shared.chart(
           tab === 'optimize' ? 'Candidate categories' : 'Subtitle coverage',
           (tab === 'optimize' ? facets.candidates : facets.subtitles).map(item =>
             ({ label: labels[item.label] || item.label, value: item.total })),
-          tab === 'optimize' ? 'No predicted storage savings. Only measured accepted output can establish a saving.'
+          tab === 'optimize' ? 'Savings scenario: 20\u201340% smaller video, other tracks unchanged. Uses reported bitrate and duration; no extra scans or sample encodes. Actual output can grow.'
             : 'Bazarr reports full, HI-only, missing and unknown coverage. Forced tracks are not full coverage.')}</article></div>`}
       ${tab !== 'index' ? '<section data-mp-panel aria-label="On-demand Media jobs"></section>' : ''}
       ${tab === 'subtitles' && !series ? `<nav class="mw-pipeline" aria-label="Subtitle workflow">${[
         ['1', 'Extract'], ['2', 'Transcribe'], ['3', 'HI cleanup'], ['4', 'Translate'], ['5', 'Sync'],
       ].map(([step, label]) => `<span><b>${step}</b>${label}</span>`).join('<i aria-hidden="true">&#8594;</i>')}</nav>
         <p class="me-note">Reuse Bazarr searches or explicitly start the isolated CPU pipeline. Existing subtitle tracks come first; transcription and translation load only when needed. No Frost model fallback.</p>` : ''}
-      <section class="mw-files" aria-label="${escape(titles[tab])} items">${series ? data.items.map(item => `<article class="mw-file"><header><div><h4>${escape(item.title)}</h4><small>${item.year || ''} / ${number(item.files)} files</small></div>
-        ${button('Inspect files in ' + item.title, '&#8594;', `data-mw-series="${item.id}"`)}</header></article>`).join('')
+      <section class="mw-files" role="list" aria-label="${escape(titles[tab])} items">
+        ${series ? '' : `<div class="mw-columns" aria-hidden="true"><span>Title</span><span>Format</span><span>Size</span><span>${tab === 'optimize' ? 'Review' : data.targetLanguage.toUpperCase() + ' subtitles'}</span>${tab === 'optimize' ? '<span>Est. saving</span>' : ''}<span>Actions</span></div>`}
+        ${series ? data.items.map(item => `<article class="mw-file mw-series" role="listitem"><div class="mw-row"><header class="mw-title"><h4 title="${escape(item.title)}">${escape(item.title)}</h4><small>${item.year || ''}</small></header>
+        <strong>${number(item.files)} files</strong><div class="mw-actions">${button('Inspect files in ' + item.title, '&#8594;', `data-mw-series="${item.id}"`)}</div></div></article>`).join('')
         : items.map(row => rowMarkup(row, tab)).join('')}
         ${!items.length ? `<p class="me-empty">${tab === 'optimize' && data.total ? 'No candidates on this page. Other pages may contain candidates.' : 'No items in the returned selection.'}</p>` : ''}</section>
       <nav class="mw-pages" aria-label="Inventory pages">${button('Previous inventory page', '&#8592;', `data-mw-page="${data.page - 1}"${data.page <= 1 ? ' disabled' : ''}`)}
@@ -161,6 +187,16 @@
           state.repaint();
         });
         element.addEventListener('click', event => {
+          const details = event.target.closest('[data-mw-details]');
+          if (details) {
+            const evidence = details.closest('.mw-file').querySelector('.mw-evidence');
+            evidence.hidden = !evidence.hidden;
+            details.setAttribute('aria-expanded', String(!evidence.hidden));
+            const label = details.getAttribute('aria-label').replace(/^(Show|Hide) details:/, evidence.hidden ? 'Show details:' : 'Hide details:');
+            details.setAttribute('aria-label', label);
+            details.setAttribute('title', label);
+            return;
+          }
           const series = event.target.closest('[data-mw-series]');
           const back = event.target.closest('[data-mw-back]');
           const page = event.target.closest('[data-mw-page]');

@@ -53,6 +53,15 @@ capabilities and never receive the original library mounts or Docker socket.
 
 ## Processing and review
 
+Media Manager presents an **HEVC planning scenario**, not an encoder forecast:
+20-40% reduction of the reported video bitrate times duration, with audio,
+subtitles and other file bytes unchanged. Per-file and selection totals include
+only H.264, explicitly reported 8-bit SDR files up to 1920x1080 with consistent
+size, duration and video-bitrate metadata. Unknown or unsupported inputs show a
+reason instead of a zero saving. This calculation starts no probe or sample
+encode and does not establish worker eligibility. Quality-based encoding may
+produce a larger file; only the held output reports measured savings.
+
 - One explicit operation at a time; no queue continuation, startup enqueue,
   schedules, model downloads, background inference or media-directory scanner.
 - Originals are opened without following symlinks and copied into isolated
