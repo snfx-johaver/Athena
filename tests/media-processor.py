@@ -1,5 +1,6 @@
 """Offline processor controls: standard library only, no models, containers or media."""
 import importlib.util
+import io
 import os
 from pathlib import Path
 import sys
@@ -102,15 +103,102 @@ class SubtitleStages(unittest.TestCase):
                        {**video, "side_data_list": [{"side_data_type": "DOVI configuration record"}]}):
             self.assertFalse(processor.safe_sdr(unsafe, compatibility=True))
 
-    def test_cpu_and_gpu_cannot_bypass_the_qualified_encoding_resolution(self):
+    def test_cpu_4k_does_not_relax_gpu_or_oversize_encoding_bounds(self):
         info = {"format": {"format_name": "matroska", "duration": "2"}, "streams": [
-            {"codec_type": "video", "pix_fmt": "yuv420p", "width": 3840, "height": 2160}]}
-        with patch.object(processor, "run") as run:
+            {"codec_type": "video", "codec_name": "hevc", "pix_fmt": "yuv420p",
+             "width": 3840, "height": 2160, "avg_frame_rate": "24/1"}]}
+        with patch.object(processor, "run") as run, patch.object(processor, "probe", return_value=info):
             for operation in ("transcode", "compatibility"):
-                for gpu in (False, True):
-                    with self.assertRaisesRegex(ValueError, "qualified 1080p"):
-                        processor.encode(operation, info, gpu)
+                processor.encode(operation, info, False)
+            self.assertEqual(run.call_count, 2)
+            run.reset_mock()
+            for operation in ("transcode", "compatibility"):
+                with self.assertRaisesRegex(ValueError, "CPU 4K bounds"):
+                    processor.encode(operation, info, True)
+                oversized = {**info, "streams": [{**info["streams"][0], "width": 7680}]}
+                with self.assertRaisesRegex(ValueError, "CPU 4K bounds"):
+                    processor.encode(operation, oversized, False)
+            fast = {**info, "streams": [{**info["streams"][0], "avg_frame_rate": "120/1"}]}
+            with self.assertRaisesRegex(ValueError, "at most 60 fps"):
+                processor.encode("transcode", fast, False)
             run.assert_not_called()
+
+    def hdr_info(self):
+        return {"format": {"format_name": "matroska", "duration": "2"}, "streams": [
+            {"codec_type": "video", "codec_name": "hevc", "pix_fmt": "yuv420p10le",
+             "width": 3840, "height": 2160, "avg_frame_rate": "24/1",
+             "color_transfer": "smpte2084", "color_primaries": "bt2020",
+             "color_space": "bt2020nc", "color_range": "tv"}]}
+
+    def test_hdr_preservation_keeps_exact_static_metadata_and_never_uses_gpu(self):
+        metadata = [{"side_data_type": "Mastering display metadata",
+                     "red_x": "34000/50000", "red_y": "16000/50000",
+                     "green_x": "13250/50000", "green_y": "34500/50000",
+                     "blue_x": "7500/50000", "blue_y": "3000/50000",
+                     "white_point_x": "15635/50000", "white_point_y": "16450/50000",
+                     "max_luminance": "10000000/10000", "min_luminance": "50/10000"},
+                    {"side_data_type": "Content light level metadata", "max_content": 1000, "max_average": 400}]
+        info = self.hdr_info()
+        with patch.object(processor, "frame_metadata", return_value=metadata), patch.object(processor, "verify_static_hdr"), \
+                patch.object(processor, "probe", return_value=info), patch.object(processor, "run") as run:
+            _output, metrics = processor.encode("hdr-transcode", info, False)
+        params = run.call_args.args[0]
+        self.assertIn("yuv420p10le", params)
+        self.assertIn("master-display=G(13250,34500)B(7500,3000)R(34000,16000)WP(15635,16450)L(10000000,50)",
+                      params[params.index("-x265-params") + 1])
+        self.assertIn("max-cll=1000,400", params[params.index("-x265-params") + 1])
+        self.assertEqual(metrics["outputDynamicRange"], "HDR10")
+
+    def test_hdr_operations_refuse_gpu_unknown_color_and_dynamic_metadata(self):
+        info = self.hdr_info()
+        with patch.object(processor, "run") as run:
+            for operation in ("hdr-transcode", "hdr-to-sdr"):
+                with self.assertRaisesRegex(ValueError, "not Frost's GPU"):
+                    processor.encode(operation, info, True)
+            unknown = {**info, "streams": [{**info["streams"][0], "color_primaries": "unknown"}]}
+            with self.assertRaisesRegex(ValueError, "explicit BT.2020"):
+                processor.encode("hdr-transcode", unknown, False)
+            with patch.object(processor, "frame_metadata", return_value=[
+                    {"side_data_type": "HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"}]):
+                with self.assertRaisesRegex(ValueError, "never silently discard"):
+                    processor.encode("hdr-transcode", info, False)
+            run.assert_not_called()
+
+    def test_tone_mapping_is_explicit_cpu_and_validates_actual_sdr_output(self):
+        info = self.hdr_info()
+        info["streams"][0]["side_data_list"] = [{"dv_profile": 5}]
+        sdr = {**info, "streams": [{**info["streams"][0], "pix_fmt": "yuv420p",
+                                  "color_transfer": "bt709", "color_primaries": "bt709",
+                                  "color_space": "bt709", "side_data_list": []}]}
+        with patch.object(processor, "frame_metadata", side_effect=[
+                [{"side_data_type": "Dolby Vision Metadata"}], []]), \
+                patch.object(processor, "probe", return_value=sdr), patch.object(processor, "run") as run:
+            _output, metrics = processor.encode("hdr-to-sdr", info, False)
+            args = run.call_args.args[0]
+            self.assertIn("vulkan=media:0", args)
+            self.assertIn("apply_dolbyvision=true", args[args.index("-vf") + 1])
+            self.assertIn("type=DOVI_METADATA", args[args.index("-vf") + 1])
+            self.assertEqual(metrics["sourceDynamicRange"], "Dolby Vision")
+            self.assertEqual(metrics["outputDynamicRange"], "SDR")
+        with patch.object(processor, "probe", return_value=info), patch.object(processor, "run"), \
+                patch.object(processor, "frame_metadata", return_value=[{"side_data_type": "Dolby Vision Metadata"}]):
+            with self.assertRaisesRegex(ValueError, "did not become SDR"):
+                processor.encode("hdr-to-sdr", info, False)
+        with patch.object(processor, "frame_metadata", return_value=[]), patch.object(processor, "run") as run:
+            with self.assertRaisesRegex(ValueError, "profile tag alone"):
+                processor.encode("hdr-to-sdr", info, False)
+            run.assert_not_called()
+
+    def test_later_dynamic_hdr_cannot_hide_behind_a_static_first_frame(self):
+        xml = b'''<ffprobe><frames><frame media_type="video"/>
+          <frame media_type="video"><side_data_list><side_data
+            side_data_type="HDR Dynamic Metadata SMPTE2094-40 (HDR10+)"/>
+          </side_data_list></frame></frames></ffprobe>'''
+        process = SimpleNamespace(stdout=io.BytesIO(xml), stderr=io.BytesIO(),
+                                  poll=lambda: 0, wait=lambda **_kwargs: 0)
+        with patch.object(processor.subprocess, "Popen", return_value=process):
+            with self.assertRaisesRegex(ValueError, "never silently discard"):
+                processor.verify_static_hdr({})
 
     def test_one_tool_batches_require_embedded_extraction_first(self):
         self.sidecar.unlink()

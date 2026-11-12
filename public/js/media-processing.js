@@ -4,10 +4,13 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const active = job => ['starting', 'running', 'accepting'].includes(job.status);
-  const labels = { transcode: 'HEVC', compatibility: 'H.264', remux: 'Remux', remuxclean: 'Track cleanup', 'dv7-to-p8': 'DV7 to P8.1',
+  const labels = { transcode: 'HEVC', compatibility: 'H.264', 'hdr-transcode': 'HEVC HDR', 'hdr-to-sdr': 'HDR to SDR',
+    remux: 'Remux', remuxclean: 'Track cleanup', 'dv7-to-p8': 'DV7 to P8.1',
     'subtitle-pipeline': 'Selected pipeline', extract: 'Extract', transcribe: 'Audio to EN',
     translate: 'Translate', clean: 'HI cleanup', sync: 'Sync' };
   const confirmations = {
+    'hdr-transcode': 'Create a CPU-only HEVC HDR review copy up to 4K? HDR10/HLG color and static mastering metadata must be preserved. Dolby Vision and dynamic HDR are refused, never silently stripped. The original remains unchanged until reviewed acceptance.',
+    'hdr-to-sdr': 'Create a CPU-only BT.709 SDR review copy up to 4K? This intentionally tone-maps HDR/Dolby Vision. HDR metadata and Dolby Vision enhancement layers are NOT retained. The source stays unchanged until you explicitly accept the reviewed output.',
     'dv7-to-p8': 'Create a CPU-only Dolby Vision profile 8.1 review copy? The HDR10 base-layer coded video stays unchanged, but the enhancement layer is discarded (including FEL detail). This is not a lossless FEL conversion. The original is unchanged until explicit acceptance.',
     start: 'Start one on-demand media job? Active processing may temporarily compete for resources. Frost will not be paused or reconfigured. The original remains unchanged until you review and explicitly accept the output.',
     transcribe: 'Transcribe this single file to English using the isolated CPU model? This bypasses provider subtitle coverage and can be slow. It does not use or change Frost. The result remains held for review; no batch transcription is enabled.',
@@ -25,7 +28,8 @@
       ? !/^[a-f0-9]{64}$/.test(row.fileId) : !Number.isSafeInteger(row.fileId))) return '';
     const hdr = /hdr|dolby|dv|hlg/i.test(row.dynamicRange || '');
     const operations = tab === 'subtitles' ? ['subtitle-pipeline', 'extract', 'transcribe', 'clean', 'translate', 'sync']
-      : tab === 'optimize' ? [...(hdr ? [] : ['transcode', 'compatibility']),
+      : tab === 'optimize' ? [...(hdr ? [...(/dolby|dv/i.test(row.dynamicRange || '') ? [] : ['hdr-transcode']), 'hdr-to-sdr']
+        : ['transcode', 'compatibility']),
         ...(/dolby|dv/i.test(row.dynamicRange || '') ? ['dv7-to-p8'] : []), 'remux'] : [];
     if (tab === 'subtitles') {
       const input = JSON.stringify({ kind: row.kind, fileId: row.fileId, libraryId: row.libraryId, operation: operations[0] });
@@ -42,7 +46,7 @@
   function renderJobs(jobs) {
     return jobs.length ? jobs.map(job => {
       const result = job.result;
-      const video = ['transcode', 'compatibility', 'remux', 'remuxclean', 'dv7-to-p8'].includes(job.operation);
+      const video = ['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr', 'remux', 'remuxclean', 'dv7-to-p8'].includes(job.operation);
       const actions = active(job) && job.status !== 'accepting'
         ? button('Stop this media job', 'stop', `data-mp-action="cancel" data-mp-id="${escape(job.id)}"`)
         : job.status === 'review' && result ? `<a class="me-icon" href="/api/curator/processing/${escape(job.id)}/preview"
@@ -59,7 +63,8 @@
           <strong>${escape(bytes(result.outputBytes))}</strong>
           ${video && result.sourceBytes > 0 ? `<small>${escape((Math.abs(1 - result.outputBytes / result.sourceBytes) * 100).toFixed(1))}% measured size ${result.outputBytes <= result.sourceBytes ? 'reduction' : 'increase'}</small>`
             : !video ? `<small>Subtitle sidecar${Number.isSafeInteger(result.metrics?.cues) ? ' / ' + result.metrics.cues + ' cues' : ''}</small>` : ''}</div>
-          ${result.metrics?.enhancementLayerDiscarded ? '<p class="me-note">DV8.1: base-layer payload preserved; enhancement layer discarded. Not lossless FEL.</p>' : ''}
+          ${job.operation === 'dv7-to-p8' && result.metrics?.enhancementLayerDiscarded ? '<p class="me-note">DV8.1: base-layer payload preserved; enhancement layer discarded. Not lossless FEL.</p>' : ''}
+          ${result.metrics?.colorTreatment ? `<p class="me-note">${escape(result.metrics.colorTreatment)}</p>` : ''}
           ${result.metrics?.synchronization ? `<p class="me-note">Sync: ${escape(result.metrics.synchronization)}. Check the dialogue timing.</p>` : ''}
           <details class="me-details"><summary>Output receipt</summary><code class="mp-hash">${escape(result.outputSha256)}</code></details>` : ''}
         <p class="me-note">${escape(job.message || 'Waiting for current job evidence.')}</p></article>`;
@@ -82,12 +87,13 @@
               : configured ? 'Worker evidence unavailable' : 'Configure the private worker in Admin / Integrations / Media'}</p></div>
             ${configured ? button('Refresh processing jobs', 'refresh', 'data-mp-refresh') : `<a class="me-icon" href="/admin/#integrations/media" aria-label="Configure Media worker">${shared.icon('settings')}</a>`}</header>
             <p class="me-note">Idle: no encoding, loaded processing models or scanning jobs. Frost stays unchanged. Active runs may compete for resources.</p>
-            <p class="me-note">4K/HDR re-encoding and DV5 Vulkan conversion are not enabled. CPU DV7 to P8.1 drops the enhancement layer; review before accepting.</p>
+            <p class="me-note">CPU: up to 4K/60. Keep HDR10/HLG with HEVC HDR, or explicitly tone-map HDR/Dolby Vision to SDR. No GPU is used for HDR. DV7 to P8.1 copies the base layer and drops the enhancement layer.</p>
             <p class="me-feedback" role="status" aria-live="polite">${escape(state.message)}</p>
             <div class="mp-jobs">${renderJobs(state.jobs)}</div></article>`;
           const running = state.jobs.some(active);
           element.querySelectorAll('[data-mp-start]').forEach(control => {
-            control.disabled = !available || running || state.pending || state.receipts.has(control.dataset.mpStart);
+            control.disabled = !available || running || state.pending || state.receipts.has(control.dataset.mpStart)
+              || !state.capabilities.operations?.includes(JSON.parse(control.dataset.mpStart).operation);
           });
           container.querySelectorAll('[data-mp-action]').forEach(control => {
             control.disabled = !available || state.pending || state.receipts.has(control.dataset.mpId + ':' + control.dataset.mpAction);

@@ -127,7 +127,7 @@ async function main() {
     const estimate = (info, size = 5000000000) => workbench.fileRow({
       ...file(4, { runTime: '1:00:00', videoBitrate: 8000000, videoDynamicRange: 'SDR', ...info }), size,
     }, { kind: 'movie', id: 2 }, null, 'nl').estimate;
-    for (const info of [{ videoCodec: 'hevc' }, { resolution: '3840x2160' },
+    for (const info of [{ videoCodec: 'hevc' }, { resolution: '7680x4320' },
       { videoDynamicRangeType: 'DV HDR10' }, { videoDynamicRange: 'HDR' }, { videoBitDepth: 10 }, { videoBitDepth: 0 },
       { videoBitrate: 0 }, { videoBitrate: 100000000 }, { runTime: '' }, { runTime: '0:00:00' },
       { runTime: '1:99:00' }, { runTime: '49:00:00' }, { resolution: '1080p' }, { resolution: '0x0' }]) {
@@ -138,6 +138,7 @@ async function main() {
     }
     assert.equal(estimate({}, 0).available, false);
     assert.equal(estimate({ runTime: '01:00:00.500' }).available, true);
+    assert.equal(estimate({ resolution: '3840x2160' }).available, true);
   });
   await check('unreported SDR metadata produces a conditional scenario, never an inferred SDR fact', () => {
     const row = workbench.fileRow({ ...file(4, { runTime: '1:00:00', videoBitrate: 8000000 }), size: 5000000000 },

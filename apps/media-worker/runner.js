@@ -14,8 +14,8 @@ const { createCatalogue } = require('./catalogue');
 const { fileStamp } = require('./metadata');
 const execute = promisify(execFile);
 const ID = /^[a-f0-9]{32}$/;
-const OPERATIONS = new Set(['transcode', 'compatibility', 'remux', 'remuxclean', 'dv7-to-p8', 'subtitle-pipeline', 'extract', 'transcribe', 'clean', 'translate', 'sync']);
-const ENCODERS = new Set(['transcode', 'compatibility']);
+const OPERATIONS = new Set(['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr', 'remux', 'remuxclean', 'dv7-to-p8', 'subtitle-pipeline', 'extract', 'transcribe', 'clean', 'translate', 'sync']);
+const ENCODERS = new Set(['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr']);
 
 function reject(message, status = 400) { return Object.assign(new Error(message), { status }); }
 function inside(root, file) {
@@ -316,7 +316,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       if (subtitle && (!/\.srt$/i.test(subtitle.local) || !/^[a-z]{2}$/.test(input.subtitleLanguage || ''))) {
         throw reject('Subtitle sidecar must be a configured-language SRT file');
       }
-      const encoding = ENCODERS.has(input.operation) && config.profile === 'nvenc-1080-sdr';
+      const encoding = ['transcode', 'compatibility'].includes(input.operation) && config.profile === 'nvenc-1080-sdr';
       if (encoding) {
         const capacity = await gpu();
         if (capacity.freeMiB < 1280 || capacity.encoderPercent > 0) {

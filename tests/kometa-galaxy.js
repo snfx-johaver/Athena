@@ -1384,7 +1384,7 @@ ok(!/plex/i.test(cspBlock),
         '/identity': { body: { MediaContainer: {
           machineIdentifier: '0123456789abcdef',
         } } },
-        '/library/sections/1/all?type=1&includeCollections=1': { body: { MediaContainer: { totalSize: 2, Metadata: [
+        '/library/sections/1/all?type=1&includeCollections=0': { body: { MediaContainer: { totalSize: 2, Metadata: [
           { ratingKey: '3613', title: 'Alien', type: 'movie', year: 1979,
             summary: 'A commercial crew encounters an unknown lifeform.',
             duration: 7000000, contentRating: '16', audienceRating: 8.5,
@@ -1396,7 +1396,7 @@ ok(!/plex/i.test(cspBlock),
             thumb: '/library/metadata/3614/thumb/1788317700',
             Collection: [{ tag: 'Alien Collection' }] },
         ] } } },
-        '/library/sections/3/all?type=1&includeCollections=1': { body: { MediaContainer: { totalSize: 1, Metadata: [
+        '/library/sections/3/all?type=1&includeCollections=0': { body: { MediaContainer: { totalSize: 1, Metadata: [
           { ratingKey: '9001', title: 'Borgman', type: 'movie', year: 2013,
             thumb: '/library/metadata/9001/thumb/1788317799' },
         ] } } },
@@ -1429,15 +1429,19 @@ ok(!/plex/i.test(cspBlock),
       ok(!calls.some((call) => call.includes('/sections/5/all')),
         'music libraries are not requested for the movie galaxy');
       eq(out.partial, false, 'two readable movie libraries produce a complete galaxy');
+      eq(out.libraries[0].itemCount, 2, 'library totals count movies, not collection entries');
+      eq(out.libraries[0].truncated, false, 'complete movie inventory is not falsely marked truncated');
+      ok(calls.filter(call => call.includes('/all?')).every(call => call.includes('includeCollections=0')),
+        'exclude collection rows while retaining per-movie collection membership tags');
     }
     {
       stub({
         '/library/sections': SECTIONS,
-        '/library/sections/1/all?type=1&includeCollections=1': { body: { MediaContainer: { totalSize: 27, Metadata: [
+        '/library/sections/1/all?type=1&includeCollections=0': { body: { MediaContainer: { totalSize: 27, Metadata: [
           { ratingKey: '3613', title: 'Alien', type: 'movie',
             thumb: '/library/metadata/3613/thumb/1788317699' },
         ] } } },
-        '/library/sections/3/all?type=1&includeCollections=1': { status: 500 },
+        '/library/sections/3/all?type=1&includeCollections=0': { status: 500 },
       });
       const out = await plexLib.plexMovieLibraries(PLEX_ENV);
       eq(out.libraries.length, 1,
@@ -1452,7 +1456,7 @@ ok(!/plex/i.test(cspBlock),
     {
       const calls = stub({
         '/library/sections': SECTIONS,
-        '/library/sections/4/all?type=2&includeCollections=1': { body: { MediaContainer: { totalSize: 2, Metadata: [
+        '/library/sections/4/all?type=2&includeCollections=0': { body: { MediaContainer: { totalSize: 2, Metadata: [
           { ratingKey: '7001', title: 'Andor', type: 'show', year: 2022 },
           { ratingKey: '7002', title: 'Severance', type: 'show', year: 2022 },
         ] } } },

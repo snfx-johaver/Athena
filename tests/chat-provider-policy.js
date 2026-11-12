@@ -75,8 +75,17 @@ for (const stored of ['local', 'hermes', 'copilot']) {
   assert.equal(state.interactionMode, 'agent');
   assert.equal(state.currentProvider, 'openclaw');
 }
-const graph = require('../lib/architecture/system').projectConfiguration({
-  nodes: [{ id: 'direct' }, { id: 'local' }, { id: 'hermes-api' }], edges: [],
-}, { openclawExclusive: true, providers: { local: { configured: false }, hermes: { configured: false } } });
-assert.ok(graph.nodes.every(node => node.routeState === 'disabled'));
+const graphFixture = {
+  nodes: [{ id: 'direct', layer: 'athena-backend' }, { id: 'local' }, { id: 'hermes-api' }],
+  edges: [{ from: 'direct', to: 'local' }, { from: 'direct', to: 'hermes-api' }],
+};
+const configuration = { providers: { local: { configured: false }, hermes: { configured: false } } };
+const { projectConfiguration } = require('../lib/architecture/system');
+const graph = projectConfiguration(graphFixture, { ...configuration, openclawExclusive: true });
+assert.deepStrictEqual(graph.nodes.map(node => node.id), ['direct']);
+assert.equal(graph.nodes[0].routeState, 'implemented', 'Native conversation transport remains available');
+assert.deepStrictEqual(graph.edges, [], 'Omitted compatibility providers leave no dangling routes');
+const ordinaryGraph = projectConfiguration(graphFixture, { ...configuration, openclawExclusive: false });
+assert.deepStrictEqual(ordinaryGraph.nodes.map(node => node.id), ['direct', 'local', 'hermes-api']);
+assert.ok(ordinaryGraph.nodes.slice(1).every(node => node.routeState === 'disabled'));
 console.log('OpenClaw-exclusive chat provider policy: ok');

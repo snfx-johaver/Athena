@@ -27,11 +27,12 @@ as a second app or a second set of provider queues.
 | Transcription | Warned single-file CPU/int8 audio-to-English using preinstalled models; deliberately not batchable (original FR-S3) |
 | External subtitle-provider search | Existing supported Bazarr actions for exact managed IDs; unmanaged disk files use verified local sidecars/embedded tracks, never title-guessed provider searches |
 
-This is **not full processing-profile parity**. Qualified SDR encoding, remux,
-conservative cleanup, compatibility and CPU DV7-to-P8.1 paths do not stand in
-for the supplied Byte engine's DV4/5 Vulkan/HDR conversions. Those profiles remain
-explicitly unavailable until their toolchain and resource isolation are separately
-implemented and execution-qualified. No extra inference runtime, API translator,
+CPU processing includes SDR encoding up to 3840x2160/60, static HDR10/HLG
+preservation and explicit HDR-to-SDR tone mapping. Dolby Vision profiles 5, 7
+and 8 use decoded Dolby Vision metadata for the SDR path; a profile tag alone
+is insufficient. This is **not Dolby-preserving re-encoding or full profile parity**:
+profile 4 is refused and enhancement layers are not reconstructed.
+No extra inference runtime, API translator,
 Subarr/Subgen/Lingarr deployment or continuously running Byte node is added just
 to duplicate capabilities already provided by the isolated local processor.
 
@@ -138,7 +139,7 @@ capabilities and never receive the original library mounts or Docker socket.
 Media Manager presents an **HEVC planning scenario**, not an encoder forecast:
 20-40% reduction of the reported video bitrate times duration, with audio,
 subtitles and other file bytes unchanged. Per-file and selection totals include
-only H.264, reported 8-bit files up to 1920x1080 with consistent size, duration
+only H.264, reported 8-bit files up to 3840x2160 with consistent size, duration
 and video-bitrate metadata. Missing dynamic-range metadata produces an explicitly
 conditional **SDR unverified** scenario, counted separately in the selection;
 known HDR and unsupported or incomplete inputs show a reason instead of a zero
@@ -180,7 +181,10 @@ measured savings.
   are required. Active memory/scratch reserve failures stop only that job.
   An independent eight-hour processor deadline also applies if its controller
   disconnects. Restarting the controller interrupts, rather than resumes, its jobs.
-- `cpu` never receives a GPU. `nvenc-1080-sdr` adds only the fixed software-decode
+- `cpu` never receives a GPU. HDR operations always use CPU, even if the
+  configured SDR profile is NVENC. Mesa Lavapipe supplies software Vulkan;
+  its fixed ICD and two-thread limit do not expose a physical GPU.
+  `nvenc-1080-sdr` adds only the fixed software-decode
   NVENC profile. It requires an idle encoder and at least 1280 MiB free VRAM;
   observation failure or free VRAM below 768 MiB stops only that job. These are
   admission/monitoring guards, **not** a GPU-memory partition or inference-priority
@@ -188,7 +192,20 @@ measured savings.
 - CPU DV7-to-P8.1 conversion copies the coded HDR10 base-layer payload and remuxes
   the metadata. It **discards the enhancement layer**, including FEL detail;
   do not call it lossless FEL conversion. Original timestamps and non-video track
-  inventory are checked. DV5 Vulkan and 4K/HDR re-encoding are not enabled.
+  inventory are checked.
+- **HEVC HDR** preserves BT.2020 10-bit HDR10/HLG color and exact static
+  mastering/content-light metadata. Every source frame is checked before
+  encoding: dynamic or changing HDR metadata is refused rather than silently
+  discarded. This verification is explicit job work, not an idle background scan.
+- **HDR to SDR** intentionally tone-maps through libplacebo/BT.2390 to
+  8-bit BT.709. Dolby Vision metadata is applied before incompatible HDR metadata
+  is removed; enhancement layers are not retained. The selected operation and
+  review receipt disclose that loss. Both single-file and batch actions require
+  confirmation; the original is unchanged until reviewed acceptance.
+  HDR and sources above 1080p require a measured frame rate of at most 60 fps.
+  Output dimensions, color evidence, durations and stream inventory are checked.
+  CPU 4K can be slow; the existing resource reserves and eight-hour deadline
+  remain in force, with no inference-priority guarantee during an active run.
 - Compatibility conversion can move legacy containers into Matroska. Explicitly
   tagged SDR Hi10P/chroma inputs can become H.264 High/yuv420p; unknown high-bit
   dynamic range, HDR and Dolby Vision remain refused, never silently flattened.

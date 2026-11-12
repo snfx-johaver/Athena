@@ -9,6 +9,8 @@ import subprocess
 import sys
 import threading
 import time
+from fractions import Fraction
+import xml.etree.ElementTree as ET
 
 SOURCE = Path("/input/source")
 WORK = Path("/work")
@@ -27,21 +29,23 @@ def digest(path):
     return result.hexdigest()
 
 
+def drain_errors(stream, errors):
+    saved = 0
+    for line in stream:
+        data = line.encode("utf-8", errors="replace") if isinstance(line, str) else line
+        if saved < 1024 * 1024:
+            value = data[:1024 * 1024 - saved]
+            errors.write(value)
+            saved += len(value)
+    stream.close()
+
+
 def run(args, phase, duration=None):
     """Keep stderr private and bounded; progress contains no filenames."""
     emit(phase)
     with (WORK / "diagnostic.log").open("ab") as errors:
         process = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-        def drain_errors():
-            saved = 0
-            for line in process.stderr:
-                data = line.encode("utf-8", errors="replace")
-                if saved < 1024 * 1024:
-                    value = data[:1024 * 1024 - saved]
-                    errors.write(value)
-                    saved += len(value)
-            process.stderr.close()
-        reader = threading.Thread(target=drain_errors)
+        reader = threading.Thread(target=drain_errors, args=(process.stderr, errors))
         reader.start()
         try:
             for line in process.stdout:
@@ -118,6 +122,101 @@ def cleanup_tracks(info, plan):
     return kept
 
 
+def hdr_kind(video):
+    if any("dv_profile" in item for item in video.get("side_data_list", [])):
+        return "Dolby Vision"
+    return {"smpte2084": "HDR10", "arib-std-b67": "HLG"}.get(video.get("color_transfer"))
+
+
+def frame_metadata(file):
+    result = subprocess.run(
+        ["ffprobe", "-v", "error", "-threads", "2", "-select_streams", "v:0",
+         "-read_intervals", "%+#1", "-show_frames", "-of", "json", str(file)],
+        capture_output=True, timeout=60, check=True,
+    )
+    if len(result.stdout) > 1024 * 1024:
+        raise ValueError("HDR frame evidence exceeded its bound")
+    frames = json.loads(result.stdout).get("frames", [])
+    if not frames:
+        raise ValueError("HDR frame evidence unavailable")
+    return frames[0].get("side_data_list", [])
+
+
+def static_hdr_metadata(metadata):
+    fields = ("red_x", "red_y", "green_x", "green_y", "blue_x", "blue_y",
+              "white_point_x", "white_point_y", "max_luminance", "min_luminance")
+    result = {}
+    for item in metadata:
+        if item.get("side_data_type") == "Mastering display metadata":
+            result["mastering"] = tuple(Fraction(str(item[key])) for key in fields)
+        elif item.get("side_data_type") == "Content light level metadata":
+            values = tuple(item[key] for key in ("max_content", "max_average"))
+            if any(type(value) is not int or not 0 <= value <= 65535 for value in values):
+                raise ValueError("Invalid HDR content-light evidence")
+            result["light"] = values
+        elif any(term in item.get("side_data_type", "").lower() for term in ("2094", "hdr", "dolby", "dovi", "ambient")):
+            raise ValueError("Dynamic HDR requires the explicit HDR-to-SDR operation; never silently discard it")
+    return result
+
+
+def hdr_parameters(metadata):
+    params = []
+    if "mastering" in metadata:
+        values = [value * (50000 if index < 8 else 10000)
+                  for index, value in enumerate(metadata["mastering"])]
+        if any(value.denominator != 1 or value < 0 for value in values):
+            raise ValueError("HDR mastering evidence cannot be represented exactly")
+        values = [int(value) for value in values]
+        if any(value > 50000 for value in values[:8]) or not 0 <= values[9] < values[8] <= 100000000:
+            raise ValueError("HDR mastering evidence is outside its supported range")
+        r_x, r_y, g_x, g_y, b_x, b_y, w_x, w_y, maximum, minimum = values
+        params.append(f"master-display=G({g_x},{g_y})B({b_x},{b_y})R({r_x},{r_y})WP({w_x},{w_y})L({maximum},{minimum})")
+    if "light" in metadata:
+        params.append("max-cll=" + ",".join(str(value) for value in metadata["light"]))
+    return params
+
+
+def verify_static_hdr(expected):
+    """A first-frame sample cannot exclude later dynamic or changing HDR metadata."""
+    fields = ("side_data_type,red_x,red_y,green_x,green_y,blue_x,blue_y,"
+              "white_point_x,white_point_y,max_luminance,min_luminance,max_content,max_average")
+    emit("verifying-hdr")
+    with (WORK / "diagnostic.log").open("ab") as errors:
+        process = subprocess.Popen(
+            ["ffprobe", "-v", "error", "-threads", "2", "-select_streams", "v:0", "-show_frames",
+             "-show_entries", "frame=media_type:frame_side_data=" + fields, "-of", "xml", str(SOURCE)],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        reader = threading.Thread(target=drain_errors, args=(process.stderr, errors))
+        reader.start()
+        try:
+            count, frames = 0, None
+            for event, node in ET.iterparse(process.stdout, events=("start", "end")):
+                if event == "start" and node.tag == "frames":
+                    frames = node
+                if event != "end" or node.tag != "frame":
+                    continue
+                count += 1
+                metadata = [dict(item.attrib) for item in node.findall("./side_data_list/side_data")]
+                for item in metadata:
+                    if item.get("side_data_type") == "Content light level metadata":
+                        for key in ("max_content", "max_average"):
+                            item[key] = int(item[key])
+                actual = static_hdr_metadata(metadata)
+                if any(expected.get(key) != value for key, value in actual.items()):
+                    raise ValueError("HDR metadata changes within the source; static HDR encoding would discard evidence")
+                if frames is not None:
+                    frames.clear()
+            if process.wait(timeout=60) != 0 or count == 0:
+                raise ValueError("Complete HDR frame evidence unavailable; private diagnostic retained")
+        finally:
+            process.stdout.close()
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=10)
+            reader.join()
+
+
 def encode(operation, info, gpu):
     videos = [stream for stream in info["streams"] if stream.get("codec_type") == "video"]
     if len(videos) != 1:
@@ -132,10 +231,30 @@ def encode(operation, info, gpu):
         output = WORK / "output.mkv"
     else:
         raise ValueError("This profile preserves Matroska or MP4 containers only")
-    args = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "warning", "-threads", "2",
-            "-filter_threads", "1", "-readrate", "2", "-i", str(SOURCE),
+    hdr_operation = operation in ("hdr-transcode", "hdr-to-sdr")
+    source_hdr = hdr_kind(video)
+    if hdr_operation and gpu:
+        raise ValueError("HDR processing requires the isolated CPU profile, not Frost's GPU")
+    if hdr_operation and not source_hdr:
+        raise ValueError("HDR processing requires verified HDR or Dolby Vision evidence")
+    if operation == "hdr-to-sdr":
+        if source_hdr == "Dolby Vision":
+            record = next(item for item in video["side_data_list"] if "dv_profile" in item)
+            if record["dv_profile"] not in (5, 7, 8):
+                raise ValueError("HDR-to-SDR supports verified Dolby Vision profiles 5, 7 and 8 only")
+            if not any(any(term in item.get("side_data_type", "").lower() for term in ("dolby", "dovi"))
+                       for item in frame_metadata(SOURCE)):
+                raise ValueError("Decoded Dolby Vision metadata unavailable; a profile tag alone is insufficient")
+        elif (video.get("color_primaries") != "bt2020" or video.get("color_space") != "bt2020nc"
+              or video.get("pix_fmt") != "yuv420p10le" or video.get("color_range") not in ("tv", "pc")):
+            raise ValueError("HDR-to-SDR requires explicit BT.2020 10-bit color evidence")
+    args = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "warning", "-threads", "2", "-filter_threads", "1"]
+    if operation == "hdr-to-sdr":
+        args += ["-init_hw_device", "vulkan=media:0", "-filter_hw_device", "media"]
+    args += ["-readrate", "2", "-i", str(SOURCE),
             "-map", "0", "-map_metadata", "0", "-map_chapters", "0", "-c", "copy"]
     cleanup_plan = None
+    hdr_metadata = None
     expected_streams = info["streams"]
     if operation == "remuxclean":
         cleanup_plan = json.loads((WORK / "track-plan.json").read_text(encoding="utf-8"))
@@ -149,10 +268,15 @@ def encode(operation, info, gpu):
     if operation in ("remux", "remuxclean"):
         args += ["-c", "copy"]
     else:
-        if not safe_sdr(video, compatibility=operation == "compatibility"):
-            raise ValueError("HDR, Dolby Vision and unknown pixel formats require a separately qualified profile")
-        if video.get("width", 0) > 1920 or video.get("height", 0) > 1080:
-            raise ValueError("Only the qualified 1080p SDR encoding profiles are enabled")
+        if not hdr_operation and not safe_sdr(video, compatibility=operation == "compatibility" or not gpu):
+            raise ValueError("Choose explicit HDR preservation or HDR-to-SDR; unknown dynamic range is never flattened")
+        maximum_width, maximum_height = (1920, 1080) if gpu else (3840, 2160)
+        if not (0 < video.get("width", 0) <= maximum_width and 0 < video.get("height", 0) <= maximum_height):
+            raise ValueError("Encoding exceeds the qualified GPU 1080p / CPU 4K bounds")
+        if hdr_operation or video.get("width", 0) > 1920 or video.get("height", 0) > 1080:
+            rate = Fraction(video.get("avg_frame_rate") or video.get("r_frame_rate") or "0")
+            if not 0 < rate <= 60:
+                raise ValueError("4K/HDR encoding requires a measured frame rate of at most 60 fps")
         if gpu:
             args += ["-c:v", "h264_nvenc" if operation == "compatibility" else "hevc_nvenc",
                      "-preset", "p4", "-cq", "23", "-surfaces", "4", "-bf", "0",
@@ -160,9 +284,33 @@ def encode(operation, info, gpu):
                      "-multipass", "disabled", "-refs", "1"]
         else:
             args += ["-c:v", "libx264" if operation == "compatibility" else "libx265",
-                     "-preset", "medium", "-crf", "23"]
+                     "-preset", "veryfast" if hdr_operation or video.get("width", 0) > 1920 else "medium", "-crf", "23"]
             if operation != "compatibility":
-                args += ["-x265-params", "pools=2:frame-threads=1"]
+                params = ["pools=2", "frame-threads=1", "lookahead-threads=1", "rc-lookahead=8", "ref=2"]
+                if operation == "hdr-transcode":
+                    if source_hdr == "Dolby Vision":
+                        raise ValueError("Use HDR-to-SDR or the DV7 bitstream conversion; Dolby Vision is not silently stripped")
+                    if (video.get("color_primaries") != "bt2020" or video.get("color_space") != "bt2020nc"
+                            or video.get("pix_fmt") != "yuv420p10le" or video.get("color_range") not in ("tv", "pc")):
+                        raise ValueError("HDR preservation requires explicit BT.2020 10-bit color evidence")
+                    hdr_metadata = static_hdr_metadata(frame_metadata(SOURCE))
+                    verify_static_hdr(hdr_metadata)
+                    params += ["colorprim=bt2020", "transfer=" + video["color_transfer"], "colormatrix=bt2020nc",
+                               "range=" + ("full" if video["color_range"] == "pc" else "limited")]
+                    params += hdr_parameters(hdr_metadata)
+                    args += ["-pix_fmt", "yuv420p10le", "-color_primaries", "bt2020",
+                             "-color_trc", video["color_transfer"], "-colorspace", "bt2020nc",
+                             "-color_range", video["color_range"]]
+                args += ["-x265-params", ":".join(params)]
+        if operation == "hdr-to-sdr":
+            args += ["-vf", "format=yuv420p10le,hwupload,libplacebo=apply_dolbyvision=true:"
+                     "color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=limited:"
+                     "format=yuv420p:tonemapping=bt.2390,hwdownload,format=yuv420p,"
+                     + ",".join("sidedata=mode=delete:type=" + kind for kind in (
+                         "MASTERING_DISPLAY_METADATA", "CONTENT_LIGHT_LEVEL", "DYNAMIC_HDR_PLUS",
+                         "DOVI_RPU_BUFFER", "DOVI_METADATA", "DYNAMIC_HDR_VIVID", "AMBIENT_VIEWING_ENVIRONMENT")),
+                     "-pix_fmt", "yuv420p", "-color_primaries", "bt709", "-color_trc", "bt709",
+                     "-colorspace", "bt709", "-color_range", "tv"]
         if operation == "compatibility":
             args += ["-pix_fmt", "yuv420p", "-profile:v", "high"]
         args += ["-c:a", "copy", "-c:s", "copy"]
@@ -175,6 +323,25 @@ def encode(operation, info, gpu):
     output_streams = [stream.get("codec_type") for stream in result["streams"]]
     if source_streams != output_streams:
         raise ValueError("Output stream inventory changed; output not ready for acceptance")
+    final_video = next(stream for stream in result["streams"] if stream.get("codec_type") == "video")
+    if operation not in ("remux", "remuxclean"):
+        if (final_video.get("width"), final_video.get("height")) != (video.get("width"), video.get("height")):
+            raise ValueError("Encoding changed the source dimensions")
+    if hdr_metadata is not None:
+        for key in ("pix_fmt", "color_transfer", "color_primaries", "color_space", "color_range"):
+            if final_video.get(key) != video.get(key):
+                raise ValueError("Output changed HDR color evidence")
+        if static_hdr_metadata(frame_metadata(output)) != hdr_metadata:
+            raise ValueError("Output changed HDR mastering or content-light evidence")
+        if hdr_kind(final_video) != source_hdr:
+            raise ValueError("Output dynamic range differs from the selected HDR preservation")
+    if operation == "hdr-to-sdr":
+        if hdr_kind(final_video) or final_video.get("pix_fmt") != "yuv420p":
+            raise ValueError("Tone-mapped output did not become SDR")
+        if any(final_video.get(key) != "bt709" for key in ("color_transfer", "color_primaries", "color_space")):
+            raise ValueError("Tone-mapped output is not explicitly BT.709")
+        if static_hdr_metadata(frame_metadata(output)):
+            raise ValueError("Tone-mapped output retained incompatible HDR metadata")
     if operation in ("remux", "remuxclean"):
         final_video = next(stream for stream in result["streams"] if stream.get("codec_type") == "video")
         for key in ("codec_name", "width", "height", "pix_fmt", "color_transfer", "color_primaries", "color_space"):
@@ -196,6 +363,9 @@ def encode(operation, info, gpu):
                 if final_tags.get("title", "") != ("" if choice["rename"] else choice["title"]):
                     raise ValueError("Cleanup changed an unplanned stream name")
     return output, {"durationSeconds": duration_of(result),
+                    **({"sourceDynamicRange": source_hdr, "outputDynamicRange": "SDR" if operation == "hdr-to-sdr" else source_hdr,
+                        "colorTreatment": "CPU tone-mapped BT.709 SDR; HDR/Dolby Vision metadata and enhancement layers are not retained"
+                        if operation == "hdr-to-sdr" else "BT.2020 10-bit HDR and static mastering metadata preserved"} if hdr_operation else {}),
                     **({"trackPlanSha256": cleanup_plan["sha256"],
                         "droppedTracks": len(cleanup_plan["drop"]), "renamedTracks": len(cleanup_plan["rename"])} if cleanup_plan else {}),
                     "codec": next(stream["codec_name"] for stream in result["streams"]
@@ -483,7 +653,7 @@ def subtitles(operation, info, target):
 def main():
     signal.alarm(8 * 3600)
     if len(sys.argv) != 4 or sys.argv[1] not in (
-            "transcode", "compatibility", "remux", "remuxclean", "dv7-to-p8", "subtitle-pipeline", "extract", "transcribe", "clean", "translate", "sync"):
+            "transcode", "compatibility", "hdr-transcode", "hdr-to-sdr", "remux", "remuxclean", "dv7-to-p8", "subtitle-pipeline", "extract", "transcribe", "clean", "translate", "sync"):
         raise ValueError("Unsupported processing request")
     operation, target, gpu_mode = sys.argv[1:]
     if not re.fullmatch("[a-z]{2}", target) or gpu_mode not in ("cpu", "nvenc-1080-sdr"):
@@ -495,7 +665,7 @@ def main():
     duration_of(info)
     if operation == "dv7-to-p8":
         output, metrics = dv7_to_p8(info)
-    elif operation in ("transcode", "compatibility", "remux", "remuxclean"):
+    elif operation in ("transcode", "compatibility", "hdr-transcode", "hdr-to-sdr", "remux", "remuxclean"):
         output, metrics = encode(operation, info, gpu_mode == "nvenc-1080-sdr")
     else:
         output, metrics = subtitles(operation, info, target)

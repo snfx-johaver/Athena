@@ -83,9 +83,9 @@ async function main() {
     };
     const memoryAvailable = async () => 16 * 1024 ** 3;
     const worker = createWorker(config, { command, launch, memoryAvailable });
-    const wait = async (id, status) => {
+    const wait = async (id, status, current = worker) => {
       for (let count = 0; count < 200; count++) {
-        const job = await worker.read(id);
+        const job = await current.read(id);
         if (job.status === status) return job;
         if (job.status === 'failed') throw Error(job.message);
         await new Promise(resolve => setTimeout(resolve, 5));
@@ -490,6 +490,21 @@ async function main() {
       await assert.rejects(lowMemory.start(input, owner), /8 GiB/);
       assert.equal(launchCount, before);
     });
+    await check('HDR jobs stay CPU-only even under an NVENC setting and retain video review destinations', async () => {
+      const gpu = createWorker({ ...config, profile: 'nvenc-1080-sdr' }, { command, launch, memoryAvailable });
+      for (const operation of ['hdr-transcode', 'hdr-to-sdr']) {
+        const before = calls.length;
+        const job = await gpu.start({ ...input, operation }, owner);
+        const held = await wait(job.id, 'review', gpu);
+        assert.equal(held.profile, 'cpu');
+        assert.equal((await gpu.read(job.id)).target, source);
+        const created = calls.slice(before).find(call => call.file === 'docker' && call.args[0] === 'create');
+        assert(created);
+        assert(!created.args.includes('--gpus'));
+        assert(!calls.slice(before).some(call => call.file === 'nvidia-smi'));
+        await gpu.review(job.id, 'decline', held.result.outputSha256, owner);
+      }
+    });
     await check('resource reserves are observed during input snapshotting, before any processor can start', async () => {
       const previous = global.setInterval;
       let observed = 0, memoryReads = 0;
@@ -515,9 +530,10 @@ async function main() {
     });
     await check('stop addresses only the current job container and produces a persistent canceled receipt', async () => {
       keepRunning = true;
+      const before = launchCount;
       const next = await worker.start(input, owner);
       await wait(next.id, 'running');
-      for (let count = 0; count < 200 && launchCount < 3; count++) await new Promise(resolve => setTimeout(resolve, 5));
+      for (let count = 0; count < 200 && launchCount === before; count++) await new Promise(resolve => setTimeout(resolve, 5));
       const result = await worker.cancel(next.id, 'c'.repeat(64));
       assert.equal(result.status, 'canceled');
       assert(calls.some(call => call.args[0] === 'rm' && call.args.at(-1) === 'athena-media-' + next.id));
@@ -607,12 +623,15 @@ async function main() {
         [path.join(__dirname, 'media-processor.py')], { encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024 });
       assert.ifError(result.error);
       assert.equal(result.status, 0, result.stdout + result.stderr);
-      assert.match(result.stderr, /Ran 11 tests/);
+      assert.match(result.stderr, /Ran 15 tests/);
     });
     await check('review presentation escapes provider text, reports measured output and distinguishes DV remux from HDR encoding', async () => {
       const controls = view.controls({ kind: 'movie', fileId: 1, libraryId: 2, title: '<script>', dynamicRange: 'Dolby Vision HDR' }, 'optimize');
       assert.match(controls, /dv7-to-p8/);
+      assert.match(controls, /hdr-to-sdr/);
       assert.doesNotMatch(controls, /transcode|<script>/);
+      const hdrControls = view.controls({ kind: 'movie', fileId: 1, libraryId: 2, title: 'HDR', dynamicRange: 'HDR10' }, 'optimize');
+      assert.match(hdrControls, /hdr-transcode/);
       const html = view.renderJobs([{ id: 'a'.repeat(32), operation: 'dv7-to-p8', title: '<script>',
         status: 'review', result: { sourceBytes: 200, outputBytes: 100, outputSha256: 'b'.repeat(64),
           metrics: { enhancementLayerDiscarded: true } } }]);
@@ -664,7 +683,7 @@ async function main() {
         assert.notEqual(options.method, 'POST', 'Refreshing a terminal receipt must never submit a job');
         reads++;
         return { ok: true, json: async () => ({
-          jobs: [{ id, status: 'declined' }], capabilities: { profile: 'cpu' },
+          jobs: [{ id, status: 'declined' }], capabilities: { profile: 'cpu', operations: ['transcode'] },
         }) };
       } });
       await controller.mount(element, { configured: true,

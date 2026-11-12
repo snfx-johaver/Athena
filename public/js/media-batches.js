@@ -3,7 +3,9 @@
   const executive = typeof module !== 'undefined' && module.exports ? require('./media-executive') : root.SNFXMediaExecutive;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-  const labels = { transcode: 'HEVC conversion', compatibility: 'Compatibility copy', remux: 'Remux (keep all tracks)',
+  const labels = { transcode: 'HEVC conversion', compatibility: 'Compatibility copy',
+    'hdr-transcode': 'HEVC HDR (retain HDR10/HLG)', 'hdr-to-sdr': 'HDR to SDR (tone-map)',
+    remux: 'Remux (keep all tracks)',
     remuxclean: 'Clean tracks / names',
     'dv7-to-p8': 'DV7 to P8.1', 'subtitle-pipeline': 'Subtitle pipeline', extract: 'Extract subtitles',
     transcribe: 'Audio to English', translate: 'Translate to target', clean: 'HI cleanup', sync: 'Synchronize' };
@@ -12,7 +14,7 @@
     aria-label="${escape(label)}" ${attributes}>${executive.icon(icon)}</button>`;
   function selection(tab) {
     const operations = tab === 'subtitles' ? ['extract', 'clean', 'translate', 'sync']
-      : ['transcode', 'compatibility', 'remux', 'remuxclean', 'dv7-to-p8'];
+      : ['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr', 'remux', 'remuxclean', 'dv7-to-p8'];
     return `<section class="mb-selection" aria-label="Bulk file selection">
       <label class="mb-check"><input type="checkbox" data-mb-select-page> Select page</label>
       <strong data-mb-count aria-live="polite">0 selected</strong>
@@ -69,7 +71,7 @@
       <strong>${escape(job.status)}</strong><small>${escape(labels[job.operation] || job.operation)}</small>
       ${job.status === 'review' && job.result ? `<div class="mp-controls"><a class="me-icon" target="_blank" rel="noopener"
         aria-label="Download retained review output" href="/api/curator/processing/${escape(job.id)}/preview">${executive.icon('open')}</a>
-        ${['transcode', 'compatibility', 'remux', 'remuxclean', 'dv7-to-p8'].includes(job.operation)
+        ${['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr', 'remux', 'remuxclean', 'dv7-to-p8'].includes(job.operation)
           ? `<a class="me-icon" href="/api/curator/processing/${escape(job.id)}/playlist?sha256=${escape(job.result.outputSha256)}"
             aria-label="VLC review playlist: scoped link expires in 15 minutes" title="VLC review / 15-minute link">VLC</a>` : ''}
         ${control('Accept exact reviewed output', 'test', `data-mp-action="accept" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(job.result.outputSha256)}"`)}
@@ -242,7 +244,11 @@
           if ((!preview && !submit && !input.dataset.mbAction) || state.pending) return;
           if (submit && (!plan || state.uncertain.has(plan.requestId))) return;
           if (!preview && !confirmImpl(submit
-            ? 'Queue only this previewed selection, paused? No processor starts until you explicitly start or arm the batch. Every output still requires separate reviewed acceptance.'
+            ? (plan.items[0].operation === 'hdr-to-sdr'
+              ? 'Intentionally tone-map HDR/Dolby Vision to BT.709 SDR? HDR metadata and Dolby Vision enhancement layers are NOT retained. '
+              : plan.items[0].operation === 'hdr-transcode'
+                ? 'Preserve static HDR10/HLG using CPU HEVC? Dolby Vision, dynamic or changing HDR metadata are refused. ' : '')
+              + 'Queue only this previewed selection, paused? No processor starts until you explicitly start or arm the batch. Every output still requires separate reviewed acceptance.'
             : 'Apply this exact batch control? Pause/cancel affect only unstarted items; the current processor needs its separate stop control. Overrides never bypass resource or daily limits.')) return;
           state.pending = true; paint();
           try {

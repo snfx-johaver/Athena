@@ -39,7 +39,7 @@ function conversionEstimate(row, info) {
   if (row.dynamicRange && row.dynamicRange.toUpperCase() !== 'SDR' || row.bitDepth !== 8) return unavailable('Requires 8-bit SDR');
   const resolution = /^(\d+)x(\d+)$/i.exec(row.resolution || '');
   if (!resolution || Number(resolution[1]) <= 0 || Number(resolution[2]) <= 0) return unavailable('Resolution unavailable');
-  if (Number(resolution[1]) > 1920 || Number(resolution[2]) > 1080) return unavailable('Outside 1080p profile');
+  if (Number(resolution[1]) > 3840 || Number(resolution[2]) > 2160) return unavailable('Outside CPU 4K profile');
   if (!positive(row.sizeBytes)) return unavailable('File size unavailable');
   if (!(row.bitrate > 0)) return unavailable('Video bitrate unavailable');
   const time = typeof info.runTime === 'string' && /^(\d{1,2}):([0-5]\d):([0-5]\d(?:\.\d+)?)$/.exec(info.runTime);
