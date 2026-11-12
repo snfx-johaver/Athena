@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.29](https://github.com/snfx-johaver/Athena/compare/v5.52.28...v5.52.29) (2026-11-12)
+
+
+### Fixed
+
+* **media:** label conditional savings when SDR metadata is absent b471752
+
 ## [5.52.28](https://github.com/snfx-johaver/Athena/compare/v5.52.27...v5.52.28) (2026-11-12)
 
 
