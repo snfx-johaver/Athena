@@ -119,7 +119,11 @@ docker rm -v media-model-provision
 ```
 
 Set the worker's model root to that new directory. Its manifest records every
-installed SHA-256. Other translation pairs require separately reviewed model
+installed SHA-256. If the public translation endpoint refuses the download, mount
+an already downloaded archive read-only and add
+`--translation-archive /path/in/container/translate-en_nl-1_8.argosmodel`.
+The same pinned size and SHA-256 are required; verification is never disabled.
+Other translation pairs require separately reviewed model
 assets; an unavailable detected-language pair is refused before full transcription.
 The model parent must support Linux exclusive directory rename (`renameat2` with
 `RENAME_NOREPLACE`); unsupported virtual/share layers fail explicitly. Use a
