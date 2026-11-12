@@ -67,7 +67,21 @@ assert.equal(meter.read().level, 0);
 assert.doesNotMatch(source, /getUserMedia|\.play\(|\.pause\(|\.stop\(|\.destination|setInterval/);
 const controller = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
 assert.match(controller, /this\._visualRecordingAnalyser = analyser/);
-assert.match(controller, /_cleanupRecording\(\) \{\s*this\._visualRecordingAnalyser = null/);
+const cleanupMethod = controller.match(/^  _cleanupRecording\(\) \{[\s\S]*?^  \}/m);
+assert.ok(cleanupMethod, 'Execute the shipped recording cleanup, not its statement order');
+const recording = {
+  _visualRecordingAnalyser: input, _bargeInNode: { port: { onmessage() {} } },
+  _httpBargeInMonitor: true, _setState() {}, _stopSttStream() {},
+  _audioHub: { release: id => releasedClaims.push(id) },
+};
+const releasedClaims = [], bargePort = recording._bargeInNode.port;
+vm.runInNewContext('({' + cleanupMethod[0] + '})',
+  { RECORDER_CONSUMER_ID: 'fixture-recorder' })._cleanupRecording.call(recording);
+assert.equal(recording._visualRecordingAnalyser, null);
+assert.equal(recording._bargeInNode, null);
+assert.equal(bargePort.onmessage, null);
+assert.equal(recording._httpBargeInMonitor, false);
+assert.deepEqual(releasedClaims, ['fixture-recorder']);
 assert.match(controller, /getVisualAudioSources\(\)/);
 const frost = fs.readFileSync(path.join(__dirname, '../public/js/frost/Frost.js'), 'utf8');
 const wiringStart = frost.indexOf('  const readVisualAudio =');

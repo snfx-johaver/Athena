@@ -170,14 +170,19 @@ async function main() {
       clock: { rail: 'left', column: 2, order: 3, minimized: false, removed: false },
       github: { rail: 'right', column: 4, order: 8, minimized: true, removed: false },
     };
-    async function dismissWith(source) {
+    async function dismissWith(source, detached = false) {
       let recomputations = 0;
       const saved = [];
+      const released = [];
       const node = { dataset: { widgetId: 'clock' }, remove() { this.removed = true; } };
       const context = vm.createContext({
         savedWidgetLayout: structuredClone(original), widgetPreferencesReady: true,
         widgetRegistry: new Map([['clock', node]]), activityWidgetId: id => id,
         nativeActivityEnabled: true, cancelWidgetPresentation() {}, refreshWidgetColumns() {},
+        floatingWidgets: {
+          contains: panel => detached && panel === node,
+          release: panel => { released.push(panel); },
+        },
         persistWidgetLayout() { recomputations++; },
         queueWidgetPreferences() {
           saved.push(JSON.parse(JSON.stringify(context.savedWidgetLayout)));
@@ -187,11 +192,14 @@ async function main() {
       const result = await context.applyNativeWidgetAction({ type: 'widget.clear', widgetId: 'clock' }, () => true);
       assert.equal(result.status, 'dismissed');
       assert.equal(node.removed, true);
+      assert.equal(released.length, Number(detached));
+      if (detached) assert.equal(released[0], node);
       assert.equal(recomputations, 0, 'Dismiss only must not recompute columns or reorder other widgets');
       assert.deepEqual(saved, [{ ...original, clock: { ...original.clock, removed: true } }]);
     }
     const shippedAction = frost.slice(mutationStart, start);
     await dismissWith(shippedAction);
+    await dismissWith(shippedAction, true);
     const legacyDismiss = shippedAction.replace('removeWidget(panel, false);', 'removeWidget(panel);');
     assert.notEqual(legacyDismiss, shippedAction);
     await assert.rejects(dismissWith(legacyDismiss), /must not recompute columns/,

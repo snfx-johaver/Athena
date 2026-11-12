@@ -63,6 +63,8 @@ function taskWidgetHarness(source, storage = new Map()) {
     get childElementCount() { return this.children.length; }
   }
   const requests = [];
+  const widgetClears = [];
+  const dataWidget = name => ({ clear() { widgetClears.push(name); } });
   const sandbox = {
     document: { createElement: tag => new TaskElement(tag),
       createElementNS: (_ns, tag) => new TaskElement(tag) },
@@ -76,13 +78,14 @@ function taskWidgetHarness(source, storage = new Map()) {
     approvalEnvelopeFromTask: () => ({ summary: 'Approval', actions: [], preview: {} }),
     appendApprovalPreview() {},
     window: { _frostCreateAgentTaskCancelControl: () => new TaskElement('button') },
-    tasks: [], requests, storage,
+    tasks: [], requests, storage, widgetClears,
     fetch: async (url, options) => {
       requests.push({ url, options });
       return { ok: true, json: async () => ({ tasks: sandbox.tasks }) };
     },
     agentWidgets: { stop() {} }, visualWidgets: { stop() {} },
-    mediaWidgets: [{ clear() {} }, { clear() {} }],
+    mediaWidgets: [dataWidget('media-1'), dataWidget('media-2')],
+    microsoftTodoWidget: dataWidget('todo'), unifiCameraWidget: dataWidget('cameras'),
     setWidgetEditing() {}, applyWidgetPreferences() {},
     setTimeout: () => 1, clearTimeout() {},
   };
@@ -91,12 +94,13 @@ function taskWidgetHarness(source, storage = new Map()) {
   const refresh = source.match(/    async function refreshAgentTasks\(\) \{[\s\S]*?\n    \}/);
   const render = source.match(/    function renderAgentTasks\(allTasks, scope\) \{[\s\S]*?\n    \}/);
   const reset = source.match(/    function clearAccountWidgets\(\) \{[\s\S]*?\n    \}/);
-  assert(start >= 0 && end > start && refresh && reset, 'actual task widget functions must be extracted');
+  const dataWidgets = source.match(/^    const nativeDataWidgets = \[[^\n]+\];$/m);
+  assert(start >= 0 && end > start && refresh && reset && dataWidgets, 'actual task widget functions and data widgets must be extracted');
   vm.createContext(sandbox);
   vm.runInContext(read('public/js/frost/nativeActivity.js').replace(/^export /gm, ''), sandbox);
   vm.runInContext(read('public/js/frost/agentTaskFlow.js').replace(/^export /gm, ''), sandbox);
   sandbox.agentTaskFlow = sandbox.createAgentTaskFlow({ document: sandbox.document });
-  vm.runInContext(source.slice(start, end) + (render ? render[0] : '') + refresh[0] + reset[0], sandbox);
+  vm.runInContext(dataWidgets[0] + source.slice(start, end) + (render ? render[0] : '') + refresh[0] + reset[0], sandbox);
   return sandbox;
 }
 
@@ -1103,6 +1107,7 @@ const snapshot = {
       const oldRefresh = widget.refreshAgentTasks();
       widget.layoutStore.accountScope = null;
       widget.clearAccountWidgets();
+      assert.deepEqual(widget.widgetClears, ['media-1', 'media-2', 'todo', 'cameras']);
       resolveFetch({ ok: true, json: async () => ({ tasks: widget.tasks }) });
       await oldRefresh;
       assert.equal(widget.agentTasksList.children.length, 0);

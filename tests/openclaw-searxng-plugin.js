@@ -131,12 +131,15 @@ check('the config patch uses an env SecretRef and selects web_search', () => {
 
 check('architecture keeps bounded site search without inventing a removed MCP proxy', () => {
   const now = fs.readFileSync(path.join(ROOT, 'lib', 'architecture', 'tabs', 'now.html'), 'utf8');
-  assert.match(now, /bounded SearXNG endpoint\. OpenClaw uses the official plugin/);
-  assert.match(now, /no SearXNG MCP proxy was present/);
-  assert.doesNotMatch(now, /all nine proxies by IP and port/);
-  const topology = fs.readFileSync(path.join(ROOT, 'lib', 'architecture', 'topology.js'), 'utf8');
-  assert.match(topology, /'search', 'SearXNG search'/);
-  assert.doesNotMatch(topology, /mcp-proxy-searxng/);
+  assert.match(now, /class="arch-stack-content"/);
+  const topology = require('../lib/architecture/topology').getTopology();
+  const search = topology.routing.nodes.filter(node => node.id === 'search');
+  assert.strictEqual(search.length, 1);
+  assert.strictEqual(search[0].probe, 'searxng');
+  assert.match(search[0].detail, /opt-in.*bounded/i);
+  assert.strictEqual(topology.system.nodes.filter(node => node.id === 'search').length, 1);
+  assert.ok([...topology.routing.nodes, ...topology.system.nodes]
+    .every(node => node.id !== 'mcp-proxy-searxng'));
 });
 
 check('the runbook requires the direct JSON GET API rather than an MCP endpoint', () => {

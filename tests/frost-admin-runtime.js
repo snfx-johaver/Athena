@@ -14,7 +14,7 @@ async function main() {
   const body = source.slice(start, end);
   const html = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
   for (const id of ['int-frost-runtime-status', 'int-frost-runtime-refresh']) assert.ok(html.includes(`id="${id}"`));
-  assert.match(source, /async function loadIntegrations\(\) \{(?:\s+void loadSocialReportAccess\('google'\);)?\s+integrationsLoaded = false;\s+await refreshFrostRuntime\(\)/);
+  assert.match(source, /async function loadIntegrations\(\) \{(?:\s+void loadSocialReportAccess\('google'\);)?(?:\s+void loadNativeInventorySettings\(\);)?\s+integrationsLoaded = false;\s+await refreshFrostRuntime\(\)/);
   assert.match(source, /updateArchIntegrationStatus\(refreshed\);\s+void refreshFrostRuntime\(\)/);
   for (const secret of ['openclawPassword', 'localaiKey', 'openaiApiKey']) {
     assert.ok(source.includes(`if (!data.${secret}) delete data.${secret};`), 'Blank secrets must remain unchanged');
@@ -155,6 +155,9 @@ async function main() {
     },
     refreshFrostRuntime: async () => {},
     loadSocialReportAccess: provider => { reportLoads.push(provider); },
+    loadNativeInventorySettings: async () => {},
+    readOllamaConnection: () => {},
+    applyAdditionalCuratorFields: () => {}, collectAdditionalCuratorFields: () => {},
     fetch: async () => ({ ok: true, json: async () => loadData }), headers: () => ({}),
     document: { getElementById: id => {
       if (retiredFieldIds.has(id)) throw new Error('Retired field was loaded: ' + id);
