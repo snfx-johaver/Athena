@@ -404,7 +404,7 @@ manual diagnostics, not a successful scheduled batch.
 PostgreSQL readback in a read-only transaction confirms all four requested
 Keeper presentation boards persisted at 10:16:39 Amsterdam. Their native
 session provenance matches the 10:13:17 Cloud diagnostic (`claude-sonnet-5`);
-their acting agent is main. The earlier 10:08:37 Nemotron run has scheduler
+their acting agent is main. The earlier 10:08:37 local-model run has scheduler
 status `ok`, but its summary claims a different Nexus/job-name board, which is
 absent from current board storage. That status is not evidence of the four
 required publications. The history also contains malformed-tool-call,
@@ -482,7 +482,7 @@ conversation, nor prove that the earlier light requests operated a device.
 The 2026-10-23 investigation found actual prompt corruption at the vLLM
 template boundary, not at SNFX's display boundary. Captured OpenClaw requests
 send assistant text as strings. vLLM's multimodal content normalization turns
-those strings into text-part arrays before rendering the Nemotron template.
+those strings into text-part arrays before rendering the then-configured model template.
 The deployed template flattened user parts, but stringified the initial system
 message and assistant history as literal `[{'type': 'text', 'text': ...}]`
 structures. Both the behavioral instructions and earlier replies were affected.
@@ -507,7 +507,7 @@ The change was hot-applied without restarting the Gateway. With the same
 specific read-only lookup prompt, directory mode produced unsuccessful argument
 validation attempts, whereas tools mode completed an actual Home Assistant
 floors-and-areas read. That run
-`6ef5b7e5-0679-4b7c-8cbc-aa02bddf9417` settled on `vllm/nemotron`, with
+`6ef5b7e5-0679-4b7c-8cbc-aa02bddf9417` settled on the then-configured local model, with
 `homeassistant__ha_list_floors_areas` in its successful native tool receipt.
 
 Broader Local planning is **not qualified** by that result. The same
@@ -555,7 +555,7 @@ Real native comparison after deployment used fresh sessions with the identical
 read-only prompt. Off run `9e4303a1-c8fe-4f69-88aa-ebffd1b1f3f0`
 completed in about 50 seconds with no reasoning blocks; default/on run
 `5a9f38fd-97b4-402b-83b9-492489e3b116` completed in about 76 seconds with
-six reasoning blocks. Both terminal receipts identify `vllm/nemotron`,
+six reasoning blocks. Both terminal receipts identify the then-configured local model,
 `rerouted: false`, and successful `agents_list` plus
 `homeassistant__ha_list_floors_areas` calls, returning 5 floors and 28 areas
 as visible prose without tool errors. Reasoning text was not published.
@@ -841,7 +841,7 @@ metadata were retained privately before migration.
 
 Authenticated production health has no plugin errors/unavailable entries.
 Read-only native run `e0f9ec5f-3967-47c9-9061-da36c65ed9b1` completed
-with effective `vllm/nemotron`, `rerouted: false`, two reasoning blocks
+with the then-configured local model, `rerouted: false`, two reasoning blocks
 and a successful `agents_list` receipt. This establishes the upgraded
 Local reasoning/tool path, not delegation or all integrations. Earlier
 v1/v2 diagnostics rerouted to Cloud and are not Local success evidence.
@@ -1515,7 +1515,7 @@ without activating its configuration: twelve fresh workspaces and twenty-seven
 hash-verified plugin files, with no private target-config copy in that tree.
 
 The existing paired SNFX operator device has read, write, administrator and
-approval scopes. The native catalogue reports the local Nemotron route
+approval scopes. The native catalogue reported the then-configured local route
 available and eighteen Copilot routes. Existing read/presentation service
 tokens match, and a neutral call to the configured embedding provider returned
 768 finite values. These are readiness measurements, not proof of successful
@@ -1584,7 +1584,7 @@ Post-cutover measurements:
   the installed integration state and no degraded plugins. Signal reports
   configured; this is not proof of message delivery.
 - Harmless no-tool turns through the deployed app's real native client returned
-  `READY` in Auto, explicitly pinned Local (`vllm/nemotron`) and explicitly
+  `READY` in Auto, explicitly pinned Local and explicitly
   pinned Cloud (`github-copilot/claude-sonnet-5`). This establishes working
   transport and preserved native account auth. It is not model-quality
   benchmarking or independently measured actual-used-model attribution.

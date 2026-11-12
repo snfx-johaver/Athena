@@ -535,7 +535,7 @@ This project follows [Semantic Versioning](https://semver.org/) and [Conventiona
 
 ### Fixed
 
-* patch body-parser and retire Nemotron support ([#306](https://github.com/snfx-johaver/Athena/issues/306)) ([d4982db](https://github.com/snfx-johaver/Athena/commit/d4982db073d5feb64205dab43a4e5f9a4414d749))
+* patch body-parser ([#306](https://github.com/snfx-johaver/Athena/issues/306)) ([d4982db](https://github.com/snfx-johaver/Athena/commit/d4982db073d5feb64205dab43a4e5f9a4414d749))
 
 ## [5.39.1](https://github.com/snfx-johaver/Athena/compare/v5.39.0...v5.39.1) (2026-10-29)
 
@@ -613,7 +613,6 @@ This project follows [Semantic Versioning](https://semver.org/) and [Conventiona
 * **agents:** mount lease-bound native envoy source route ([76ec844](https://github.com/snfx-johaver/Athena/commit/76ec844accd9f0c46bfcc432b0c3651f56945669))
 * **agents:** package supported native envoy cutover ([c316c0b](https://github.com/snfx-johaver/Athena/commit/c316c0b30513b07e609a023b831a6892e331ab37))
 * **agents:** stage bounded native envoy action source ([53c0f7e](https://github.com/snfx-johaver/Athena/commit/53c0f7ea206246ffd689270fb19925aae8fb4639))
-* **ai:** add selectable Nemotron routing to Frost ([11d5b89](https://github.com/snfx-johaver/Athena/commit/11d5b8933f07035f26a57a888b0e83409c32b417))
 * **ai:** wire authenticated Copilot subscription model selection ([5092df2](https://github.com/snfx-johaver/Athena/commit/5092df23eb5c5118ac5461286448c5c8c078d628))
 * **architecture:** rebuild instance views from shared discovery snapshot ([3f25058](https://github.com/snfx-johaver/Athena/commit/3f250587e9f63c45df4d1093f9247163fe076b92))
 * **athena:** isolate personal runtime defaults from fresh instances ([a576988](https://github.com/snfx-johaver/Athena/commit/a576988cc0705eac30a658f3238f0a48d2511b71))
@@ -734,7 +733,6 @@ This project follows [Semantic Versioning](https://semver.org/) and [Conventiona
 * **browser:** reconcile integrated navigation cache and controls ([19457fa](https://github.com/snfx-johaver/Athena/commit/19457fab49d46c9fa5002108918d87b431ccd287))
 * **browser:** restore DNS navigation and bound task planning ([e1c7491](https://github.com/snfx-johaver/Athena/commit/e1c74910310ad0e87ef08e34c020b5aadf6a9a66))
 * **browser:** retain visible consent targets through approval ([70a199c](https://github.com/snfx-johaver/Athena/commit/70a199cb6d2a31d7d1a4a232e0419001a0ccfab4))
-* **browser:** support an independent Nemotron planner endpoint ([92d6ec4](https://github.com/snfx-johaver/Athena/commit/92d6ec41e1cc327c73cc2346f357dc356d9f54ec))
 * **cache:** deliver task visibility and WhatsApp failure controls ([bba704d](https://github.com/snfx-johaver/Athena/commit/bba704dfde22d509fc8ba6e50c33d4d4d64017bc))
 * **cache:** deliver the agent handoff flow module and styles ([1cb9ed1](https://github.com/snfx-johaver/Athena/commit/1cb9ed18ddc43b2abb0181102404b9f73c8e5aa9))
 * **cache:** prevent immutable caching of HTML entrypoints ([fcc6b06](https://github.com/snfx-johaver/Athena/commit/fcc6b069eb385ea9c317c2685df83469208e0845))
@@ -762,7 +760,6 @@ This project follows [Semantic Versioning](https://semver.org/) and [Conventiona
 * **copilot:** install native login trust certificates ([293f82c](https://github.com/snfx-johaver/Athena/commit/293f82cc31680a5317a413c6c2718a5aba6ecd6b))
 * **deploy:** preserve workers during app-only cutovers ([9232231](https://github.com/snfx-johaver/Athena/commit/92322310d12cd308fdb3af41953051a5c33c35da))
 * **editor:** restore browser globals and share avatar microphone control ([a8d973f](https://github.com/snfx-johaver/Athena/commit/a8d973f4ceef8ceca908b88b02177e3d331cca99))
-* **envoy:** align isolated drafts with current Nemotron model ([c153e92](https://github.com/snfx-johaver/Athena/commit/c153e920c51cfea67250f5be4eb72237a377c4e5))
 * **envoy:** bind native agent entries and terminal draft outcomes ([8a5e296](https://github.com/snfx-johaver/Athena/commit/8a5e2960101343f2a6df4c9acbf134304717421a))
 * **envoy:** bound original preview and reject body numbering ([b5361dd](https://github.com/snfx-johaver/Athena/commit/b5361dd88192bb1ad2a10aec5664b2e4b747d1d3))
 * **envoy:** keep bounded draft preparation alive over HTTPS ([4ef9e2d](https://github.com/snfx-johaver/Athena/commit/4ef9e2d495399873c89ae13cc2b29c2e083891fd))
@@ -787,7 +784,6 @@ This project follows [Semantic Versioning](https://semver.org/) and [Conventiona
 * **frost:** clamp GPU spectrum powers against precision overflow ([a81bf25](https://github.com/snfx-johaver/Athena/commit/a81bf25e8ee666abf740ab2ffe4944a98f05112a))
 * **frost:** compact repeated handoff scope and report context overflow ([a47dd30](https://github.com/snfx-johaver/Athena/commit/a47dd30756c8c89b7ac4888a4341358fef895f6b))
 * **frost:** constrain routing receipts with opt-in JSON schema ([6d8c866](https://github.com/snfx-johaver/Athena/commit/6d8c8665aca56d56cac954dd293ede612368fcf3))
-* **frost:** default local chat to Nemotron and retire Qwen picks ([e8f0b76](https://github.com/snfx-johaver/Athena/commit/e8f0b7659a7d058bc41f176dcc5e27c9f5beaa22))
 * **frost:** default native conversation device storage ([d98ebe1](https://github.com/snfx-johaver/Athena/commit/d98ebe1b371780081dfa7e6e927d3e14b45892cc))
 * **frost:** deliver and enroll history intent repair ([9da975e](https://github.com/snfx-johaver/Athena/commit/9da975ede98ee17c3d7a95dbed305fa482db216b))
 * **frost:** deliver native widget task events to the browser ([7405324](https://github.com/snfx-johaver/Athena/commit/74053243f9b9235e16f8a7e2ef0f448255c3ba31))
@@ -879,7 +875,6 @@ This project follows [Semantic Versioning](https://semver.org/) and [Conventiona
 * **openclaw:** declare plugin-approvals cap on native runs ([59778e7](https://github.com/snfx-johaver/Athena/commit/59778e717fa72b86d075c7595269b7135e059649))
 * **openclaw:** deduplicate identical deferred result projections ([15862a3](https://github.com/snfx-johaver/Athena/commit/15862a34cc71a256f860a4f500f7d67558b30228))
 * **openclaw:** drop default markers from native candidate and record SDK acceptance ([a428994](https://github.com/snfx-johaver/Athena/commit/a428994b18daa2d0e3077a0fab29d6c92949c4bc))
-* **openclaw:** enable native Nemotron reasoning with exact budgets ([f1620cc](https://github.com/snfx-johaver/Athena/commit/f1620cc6e9d08081182563424c34e9dbeb8d1697))
 * **openclaw:** enforce native deferred tool envelopes ([45925f4](https://github.com/snfx-johaver/Athena/commit/45925f4f519c1518ad765e7048e2dcc4384d37b9))
 * **openclaw:** explain deferred recovery on unknown direct calls ([55dd0f2](https://github.com/snfx-johaver/Athena/commit/55dd0f2d7507b2893345f5cd6355f63ee90cd0ff))
 * **openclaw:** expose bounded tool audit status and identity ([27cfc40](https://github.com/snfx-johaver/Athena/commit/27cfc40cea0f08be4e9ab1a7aa34df8b977c63e5))
@@ -887,10 +882,8 @@ This project follows [Semantic Versioning](https://semver.org/) and [Conventiona
 * **openclaw:** ignore item-stream presentation under exact surface policy ([c825d1d](https://github.com/snfx-johaver/Athena/commit/c825d1dbdc986289650c3d3a26ae904088d5151b))
 * **openclaw:** keep a single tool-event dedupe initializer ([57c4dcb](https://github.com/snfx-johaver/Athena/commit/57c4dcbb86302641187c3415b9df9408ff72db98))
 * **openclaw:** migrate specialist search permissions to native provider ([9f5b1fe](https://github.com/snfx-johaver/Athena/commit/9f5b1fe801fa8dc202b1da7dc1b8f1d046085419))
-* **openclaw:** normalize Nemotron prompts and native tool discovery ([574be67](https://github.com/snfx-johaver/Athena/commit/574be67f84e71a1996d3a1621d6a62c28a57c399))
 * **openclaw:** persist admitted agent authority in pinned build ([c16a59f](https://github.com/snfx-johaver/Athena/commit/c16a59fca2ac59a07176b58694069b9081794303))
 * **openclaw:** prepare pinned native WhatsApp distribution ([9e3dbb5](https://github.com/snfx-johaver/Athena/commit/9e3dbb5787acbe6d8b6b919d55efd568a8298de9))
-* **openclaw:** preserve exact managed Nemotron output budget ([28a58d9](https://github.com/snfx-johaver/Athena/commit/28a58d940a372a57206d28a1c48d23e76d95f017))
 * **openclaw:** preserve exact WhatsApp replies and bounded search ([812f4ce](https://github.com/snfx-johaver/Athena/commit/812f4ce0f77ee2c795a435d021b7f6d007b09df3))
 * **openclaw:** preserve explicit compaction thinking off ([ef88589](https://github.com/snfx-johaver/Athena/commit/ef88589656e5d880a705d45e96ce3e8b550e7bb3))
 * **openclaw:** preserve legacy events on invalid audit metadata ([afca67d](https://github.com/snfx-johaver/Athena/commit/afca67d67baabc2971c36df5bea7a9d2f7813d0a))
@@ -900,7 +893,6 @@ This project follows [Semantic Versioning](https://semver.org/) and [Conventiona
 * **openclaw:** prevent direct deferred publisher calls ([43c90d9](https://github.com/snfx-johaver/Athena/commit/43c90d9efed0c2fa02a79c0415b927cf4bbf6ad9))
 * **openclaw:** prioritize exact deferred MCP operation searches ([6b9cc68](https://github.com/snfx-johaver/Athena/commit/6b9cc6876d1899510d3dabd750207b65428cae3e))
 * **openclaw:** provision native Chromium image prerequisite ([d60bd03](https://github.com/snfx-johaver/Athena/commit/d60bd03812a7759248f67bb3f637764ce2b117fc))
-* **openclaw:** qualify pinned Nemotron budget builder ([2fbb1b4](https://github.com/snfx-johaver/Athena/commit/2fbb1b4121f36ff8be147c0607cf2a3637f2a662))
 * **openclaw:** qualify private native backup recovery ([cee46b7](https://github.com/snfx-johaver/Athena/commit/cee46b7916438aa5e105197b27d3f1028c6818d9))
 * **openclaw:** receive authoritative tool events and bind hashed audit IDs ([d5fdfce](https://github.com/snfx-johaver/Athena/commit/d5fdfce3f3dd2a4f5030fd8051ae6b01ab030d84))
 * **openclaw:** recover reviewed unpublished native candidates ([0631062](https://github.com/snfx-johaver/Athena/commit/063106218b5303104326b819aa87b29b064ca821))

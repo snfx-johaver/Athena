@@ -291,7 +291,7 @@ wrappers. The Frost conversation Thinking control uses native session
 settings for both typed and voice turns; binary providers show Off/On rather
 than invented reasoning levels.
 
-An earlier isolated real-native qualification with a local Nemotron model and copied
+An earlier isolated real-native qualification with a then-configured local model and copied
 Frost guidance passed all twelve repeated direct-answer, nested-tool and
 source-unavailable cases with thinking off. Three explicit-On cases also
 passed with the actual inference flag enabled. In the repeated off runs,
@@ -1205,11 +1205,11 @@ or establish an end-to-end speedup for every question.
 
 #### Historical native deployment (2026-10-23)
 
-The deployed native OpenClaw default was `vllm/nemotron` for every configured
+The deployed native OpenClaw default was the then-configured local model for every configured
 agent, with no automatic model fallback. Qwen was removed from OpenClaw's
 configured provider catalogue; this does not delete Ollama model files or
 change the separate SNFX Direct/local and Scout/work-agent configurations.
-Explicit native Copilot selections remain available. The Nemotron deployment
+Explicit native Copilot selections remain available. That local model deployment
 was measured on 2026-10-23 with a 32768-token context and an 8192-token output
 ceiling, with reasoning enabled; changing defaults does not make oversized
 canonical agent prompts fit or install experimental compaction repairs.
