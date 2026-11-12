@@ -151,9 +151,9 @@ def encode(operation, info, gpu):
     else:
         if not safe_sdr(video, compatibility=operation == "compatibility"):
             raise ValueError("HDR, Dolby Vision and unknown pixel formats require a separately qualified profile")
+        if video.get("width", 0) > 1920 or video.get("height", 0) > 1080:
+            raise ValueError("Only the qualified 1080p SDR encoding profiles are enabled")
         if gpu:
-            if video.get("width", 0) > 1920 or video.get("height", 0) > 1080:
-                raise ValueError("Only the admitted 1080p SDR NVENC profile is enabled")
             args += ["-c:v", "h264_nvenc" if operation == "compatibility" else "hevc_nvenc",
                      "-preset", "p4", "-cq", "23", "-surfaces", "4", "-bf", "0",
                      "-rc-lookahead", "0", "-spatial-aq", "0", "-temporal-aq", "0",

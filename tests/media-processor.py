@@ -102,6 +102,16 @@ class SubtitleStages(unittest.TestCase):
                        {**video, "side_data_list": [{"side_data_type": "DOVI configuration record"}]}):
             self.assertFalse(processor.safe_sdr(unsafe, compatibility=True))
 
+    def test_cpu_and_gpu_cannot_bypass_the_qualified_encoding_resolution(self):
+        info = {"format": {"format_name": "matroska", "duration": "2"}, "streams": [
+            {"codec_type": "video", "pix_fmt": "yuv420p", "width": 3840, "height": 2160}]}
+        with patch.object(processor, "run") as run:
+            for operation in ("transcode", "compatibility"):
+                for gpu in (False, True):
+                    with self.assertRaisesRegex(ValueError, "qualified 1080p"):
+                        processor.encode(operation, info, gpu)
+            run.assert_not_called()
+
     def test_one_tool_batches_require_embedded_extraction_first(self):
         self.sidecar.unlink()
         info = {**self.info, "streams": [{"codec_type": "subtitle", "codec_name": "subrip",
