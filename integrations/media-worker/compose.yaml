@@ -21,6 +21,7 @@ services:
         limits:
           cpus: '0.5'
           memory: 192M
+          pids: 64
         reservations:
           devices:
             - driver: nvidia
