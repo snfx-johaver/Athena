@@ -1465,6 +1465,7 @@ snfx-online/
 
   lib/                        Shared modules (COPYed into the image)
     boardFramework.js         Board framework
+    cameraLiveStreams.js      Certificate-pinned native camera stream transport
     chatProviderPolicy.js     Chat provider policy
     socialInsights.js         Read-only GA4/LinkedIn reporting, validation and owner-scoped cache
     nativeCancellationDiagnostic.js Native cancellation diagnostics
@@ -1502,6 +1503,7 @@ snfx-online/
     canonicalHost.js          Apex -> www redirect (301 GET/HEAD, 308 other)
     shortLinks.js             Short-link slug/URL validation, 302 redirect; reserved list is derived once at module load, so a route or public/ file added later is not reserved until restart
     microsoftAuth.js          Microsoft OIDC settings and claim validation
+    microsoftTodo.js          Native Microsoft To Do settings and validated receipts
     sessionGuard.js           Shared auth gate & 24h absolute session cap
     adminAccounts.js          First-login credential validation and database-backed restricted-session gate
     clientAbandonment.js      True request-abort and premature-response-close detection
@@ -1579,6 +1581,7 @@ snfx-online/
     openclawCapabilityScope.js Exact native applied-scope receipt correlation (dormant)
     homeAssistantOpenclaw.js  Fail-closed HEARTH routing, structured HA receipts and follow-up entity context
     unifiOpenclaw.js          GRID-only direct UniFi routing and audited execution receipts
+    unifiCameraWidget.js      Validated native Protect camera widget and snapshot receipts
     openclawRealtime.js       Authenticated browser audio relay through Whisper, OpenClaw and XTTS
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
     runtimeRegistry.js        Typed, sanitized runtime inventory and support flags
@@ -1809,6 +1812,7 @@ snfx-online/
 
   tests/
     board-framework.js       Board persistence and HTTP controls
+    camera-live-streams.js    Pinned camera transport, cancellation and stream cleanup
     agent-cancellation-contract.js Agent cancellation contract
     chat-provider-policy.js  Chat provider policy
     frost-presentation-boards.js Native presentation boards
@@ -1826,6 +1830,7 @@ snfx-online/
     envoy-scheduler-draft.js ENVOY scheduler drafts
     exec-policy-rebuild.js   Native execution policy rebuild
     frost-admin-runtime.js   Admin runtime load/save controls
+    frost-install.js         Opt-in native installer packaging and private lifecycle isolation
     frost-hologram.js        Shared hologram rendering
     frost-native-entry.js   Native chat and voice admission
     frost-rebuild.js        Native guidance and staging
@@ -1940,6 +1945,8 @@ snfx-online/
     openclaw-grid-tools.js   Exact read-only Network/Protect grants from the safe catalogue
     openclaw-readonly-health.js Fixed health reads, schema drift, mutation denial and additive migration
     unifi-direct.js          Direct API projections, pinned TLS, GRID grants and read/write evidence boundaries
+    unifi-camera-widget.js   Native camera privacy, exact revision and snapshot receipt controls
+    whisper-clean-source.js Whisper runtime source integrity and executable-payload rejection
     grid-operational-prompts.js Fifty-prompt Network/Protect routing and receipt-grounding streak
     runtime-registry.js       Runtime sanitization, Scout aliases and capability bounds
     agent-fabric.js           Durable lifecycle, queue failure and adapter failure
@@ -2733,6 +2740,7 @@ snfx-online/
     linkedin-token-expiry.js  Expired tokens refuse, never fake a refresh; schedule risk
     metric-visuals.js         Shared chart, ring, and progress animation language
     microsoft-auth.js         Microsoft sign-in boundary
+    microsoft-todo.js         Native To Do receipts, account setup and Graph checklist compatibility
     music-logged-in.js        Music panel state for a signed-in visitor
     oauth-token-error.js      Token-exchange failures name a cause, safely
     section-heading-binding.js  Headings stay bound to their sections

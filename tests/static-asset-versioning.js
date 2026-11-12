@@ -114,6 +114,14 @@ function resolveRef(fromFile, spec) {
   return path.posix.normalize(path.posix.join(path.posix.dirname(fromFile), spec));
 }
 
+function shippedReference(reference, tracked) {
+  if (tracked.has(reference.target)) return true;
+  // This authenticated vendor bundle is served by a router, not express.static.
+  // Its actual bytes, authentication and cache contract are exercised by unifi-camera-widget.js.
+  return reference.spec === '/api/frost/cameras/player.js'
+    && ['lib/unifiCameraWidget.js', 'server.js', 'package.json', 'package-lock.json'].every(file => tracked.has(file));
+}
+
 function collectRefs(rev) {
   const run = git(['grep', '-I', '-n', '-o', '-E', REF_PATTERN, rev, '--', ...REF_PATHSPEC]);
   // git grep exits 1 for "no matches", which is a legitimate empty result.
@@ -665,10 +673,16 @@ for (const [target, from] of [
 // typo here is a 404 that no amount of version bumping will fix.
 const tracked = git(['ls-tree', '-r', '--name-only', HEAD_REV]);
 const trackedSet = new Set(tracked.ok ? tracked.stdout.split(/\r?\n/).filter(Boolean) : []);
+const routedFixture = new Set(['lib/unifiCameraWidget.js', 'server.js', 'package.json', 'package-lock.json']);
+ok(shippedReference({ spec: '/api/frost/cameras/player.js', target: 'public/api/frost/cameras/player.js' }, routedFixture),
+  'the registered camera vendor bundle is recognized without inventing a public file');
+ok(!shippedReference({ spec: '/api/frost/cameras/missing.js', target: 'public/api/frost/cameras/missing.js' }, routedFixture)
+  && !shippedReference({ spec: '/api/frost/cameras/player.js', target: 'public/api/frost/cameras/player.js' }, new Set()),
+  'unknown API assets and missing route/dependency sources still fail');
 const dangling = headRefs.ok
-  ? headRefs.refs.filter(r => !trackedSet.has(r.target)).map(r => `${r.from}:${r.line} -> ${r.spec}`)
+  ? headRefs.refs.filter(r => !shippedReference(r, trackedSet)).map(r => `${r.from}:${r.line} -> ${r.spec}`)
   : [];
-ok(tracked.ok && dangling.length === 0, 'every versioned reference points at a tracked file',
+ok(tracked.ok && dangling.length === 0, 'every versioned reference has a tracked file or registered server bundle',
   dangling.join('\n      '));
 
 const divergent = findDivergent(headIndex);

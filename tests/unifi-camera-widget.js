@@ -234,8 +234,21 @@ test('snapshot transport failures invalidate cached authentication for the next 
 });
 test('camera HTTP bridge is authenticated, bounded, private and routes all controls through OpenClaw', async () => {
   const f = await fixture();
+  const vendor = require.resolve('hls.js/dist/hls.min.js');
+  const temporary = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-camera-player-'));
+  const fixturePlayer = path.join(temporary, 'player.js');
+  fs.copyFileSync(vendor, fixturePlayer);
   const app = express(); app.use(express.json());
   app.use((req, _res, next) => { req.session = req.headers['x-fixture-auth'] ? { authenticated: true } : {}; next(); });
+  app.use((_req, res, next) => {
+    const send = res.sendFile;
+    res.sendFile = function (file) {
+      assert.equal(file, vendor);
+      // Express otherwise hides the payload when this checkout lives under .copilot.
+      return send.call(this, fixturePlayer);
+    };
+    next();
+  });
   let connected = 0, stopped = 0;
   app.use('/cameras', requireAuth, createUnifiCameraRouter({
     connect: async () => { connected++; return { methods: ['snfx.cameras.execute'], stop() { stopped++; },
@@ -244,6 +257,16 @@ test('camera HTTP bridge is authenticated, bounded, private and routes all contr
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   try {
+    const playerUrl = 'http://127.0.0.1:' + server.address().port + '/cameras/player.js?v=1';
+    const deniedPlayer = await fetch(playerUrl);
+    assert.equal(deniedPlayer.status, 401);
+    await deniedPlayer.arrayBuffer();
+    const player = await fetch(playerUrl, { headers: { 'X-Fixture-Auth': '1' } });
+    assert.equal(player.status, 200);
+    assert.equal(player.headers.get('cache-control'), 'private, max-age=86400');
+    assert.match(player.headers.get('content-type'), /javascript/);
+    assert(Buffer.from(await player.arrayBuffer()).equals(fs.readFileSync(require.resolve('hls.js/dist/hls.min.js'))));
+    assert.equal(connected, 0, 'Loading the vendor player must not start native camera work');
     const request = (body, auth = true) => fetch('http://127.0.0.1:' + server.address().port + '/cameras', {
       method: 'POST', headers: { 'Content-Type': 'application/json', ...(auth ? { 'X-Fixture-Auth': '1' } : {}) },
       body: JSON.stringify(body),
@@ -256,7 +279,10 @@ test('camera HTTP bridge is authenticated, bounded, private and routes all contr
     assert.equal((await response.json()).cameras.length, 6);
     assert.equal(connected, 1); assert.equal(stopped, 1);
     assert.match(read('server.js'), /'\/api\/frost\/cameras', requireAuth, verifyCsrfUnsafe/);
-  } finally { await new Promise(resolve => server.close(resolve)); }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    fs.unlinkSync(fixturePlayer); fs.rmdirSync(temporary);
+  }
 });
 test('actual camera widget has all six selections, grid, icon controls and clears images on privacy and lifecycle changes', async () => {
   const f = await fixture();

@@ -303,9 +303,11 @@ def encode(operation, info, gpu):
                              "-color_range", video["color_range"]]
                 args += ["-x265-params", ":".join(params)]
         if operation == "hdr-to-sdr":
+            # Lavapipe planar readback corrupts chroma; read packed RGB and convert explicitly on CPU.
             args += ["-vf", "format=yuv420p10le,hwupload,libplacebo=apply_dolbyvision=true:"
-                     "color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=limited:"
-                     "format=yuv420p:tonemapping=bt.2390,hwdownload,format=yuv420p,"
+                     "color_primaries=bt709:color_trc=bt709:colorspace=gbr:range=full:"
+                     "format=rgba:tonemapping=bt.2390,hwdownload,format=rgba,"
+                     "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,"
                      + ",".join("sidedata=mode=delete:type=" + kind for kind in (
                          "MASTERING_DISPLAY_METADATA", "CONTENT_LIGHT_LEVEL", "DYNAMIC_HDR_PLUS",
                          "DOVI_RPU_BUFFER", "DOVI_METADATA", "DYNAMIC_HDR_VIVID", "AMBIENT_VIEWING_ENVIRONMENT")),
@@ -313,7 +315,7 @@ def encode(operation, info, gpu):
                      "-colorspace", "bt709", "-color_range", "tv"]
         if operation == "compatibility":
             args += ["-pix_fmt", "yuv420p", "-profile:v", "high"]
-        args += ["-c:a", "copy", "-c:s", "copy"]
+        args += ["-threads:v", "2", "-c:a", "copy", "-c:s", "copy"]
     args += ["-progress", "pipe:1", "-nostats", "-n", str(output)]
     run(args, "remuxing" if operation in ("remux", "remuxclean") else "encoding", duration_of(info))
     result = probe(output)

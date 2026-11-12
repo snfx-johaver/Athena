@@ -177,6 +177,7 @@ class SubtitleStages(unittest.TestCase):
             args = run.call_args.args[0]
             self.assertIn("vulkan=media:0", args)
             self.assertIn("apply_dolbyvision=true", args[args.index("-vf") + 1])
+            self.assertIn("hwdownload,format=rgba,scale=out_color_matrix=bt709", args[args.index("-vf") + 1])
             self.assertIn("type=DOVI_METADATA", args[args.index("-vf") + 1])
             self.assertEqual(metrics["sourceDynamicRange"], "Dolby Vision")
             self.assertEqual(metrics["outputDynamicRange"], "SDR")
