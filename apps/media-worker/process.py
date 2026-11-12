@@ -315,6 +315,11 @@ def encode(operation, info, gpu):
                      "-colorspace", "bt709", "-color_range", "tv"]
         if operation == "compatibility":
             args += ["-pix_fmt", "yuv420p", "-profile:v", "high"]
+        if not hdr_operation:
+            for key, option in (("color_primaries", "-color_primaries"), ("color_transfer", "-color_trc"),
+                                ("color_space", "-colorspace"), ("color_range", "-color_range")):
+                if video.get(key) and video[key] not in ("unknown", "unspecified"):
+                    args += [option, video[key]]
         args += ["-threads:v", "2", "-c:a", "copy", "-c:s", "copy"]
     args += ["-progress", "pipe:1", "-nostats", "-n", str(output)]
     run(args, "remuxing" if operation in ("remux", "remuxclean") else "encoding", duration_of(info))
@@ -329,6 +334,10 @@ def encode(operation, info, gpu):
     if operation not in ("remux", "remuxclean"):
         if (final_video.get("width"), final_video.get("height")) != (video.get("width"), video.get("height")):
             raise ValueError("Encoding changed the source dimensions")
+        if not hdr_operation:
+            for key in ("color_primaries", "color_transfer", "color_space", "color_range"):
+                if video.get(key) and video[key] not in ("unknown", "unspecified") and final_video.get(key) != video[key]:
+                    raise ValueError("Encoding changed explicit SDR color evidence")
     if hdr_metadata is not None:
         for key in ("pix_fmt", "color_transfer", "color_primaries", "color_space", "color_range"):
             if final_video.get(key) != video.get(key):

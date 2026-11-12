@@ -106,11 +106,17 @@ class SubtitleStages(unittest.TestCase):
     def test_cpu_4k_does_not_relax_gpu_or_oversize_encoding_bounds(self):
         info = {"format": {"format_name": "matroska", "duration": "2"}, "streams": [
             {"codec_type": "video", "codec_name": "hevc", "pix_fmt": "yuv420p",
-             "width": 3840, "height": 2160, "avg_frame_rate": "24/1"}]}
+             "width": 3840, "height": 2160, "avg_frame_rate": "24/1", "color_transfer": "bt709",
+             "color_primaries": "bt709", "color_space": "bt709", "color_range": "tv"}]}
         with patch.object(processor, "run") as run, patch.object(processor, "probe", return_value=info):
             for operation in ("transcode", "compatibility"):
                 processor.encode(operation, info, False)
             self.assertEqual(run.call_count, 2)
+            self.assertEqual(run.call_args.args[0][run.call_args.args[0].index("-color_trc") + 1], "bt709")
+            changed = {**info, "streams": [{**info["streams"][0], "color_primaries": "unknown"}]}
+            with patch.object(processor, "probe", return_value=changed):
+                with self.assertRaisesRegex(ValueError, "SDR color evidence"):
+                    processor.encode("transcode", info, False)
             run.reset_mock()
             for operation in ("transcode", "compatibility"):
                 with self.assertRaisesRegex(ValueError, "CPU 4K bounds"):
