@@ -3,6 +3,43 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.27](https://github.com/snfx-johaver/Athena/compare/v5.52.26...v5.52.27) (2026-11-12)
+
+
+### Added
+
+* **architecture:** add guarded downloads and compact model manager 50a1089
+* **infra:** package portable native Frost installations 93c60af
+* integrate portable Frost installation packaging 7af16c7
+* integrate protected on-demand Ollama model manager 392e976
+* **media:** add demand-driven workbench foundation bb6c031
+* **media:** add isolated on-demand processing and reviewed outputs 293a426
+* **media:** expose authenticated processing and review endpoints b40f28b
+* **media:** integrate native library and subtitle workbench tabs 40e1c0d
+
+
+### Fixed
+
+* **architecture:** protect effective website model assignments 2d25c7c
+* **media:** abort failed snapshots and reject ambiguous episode evidence 134ea64
+* **media:** align worker PID limits for Compose validation 2b7edc4
+* **media:** pin acceptance staging before library writes bd54969
+* **media:** qualify offline models and resource-safe processing af899d8
+* sanitize site content and enforce session expiry 5f9499e
+* **ui:** enlarge boards text and repair light-mode metrics d356220
+
+
+### Documentation
+
+* **media:** document verified offline translation archives a769b75
+
+
+### Maintenance
+
+* align integration source with sealed Council release bf876ae
+* align security work with deployed baseline 8603c92
+* integrate protected platform updates into Media candidate c29b9c4
+
 ## [5.52.26](https://github.com/snfx-johaver/Athena/compare/v5.52.25...v5.52.26) (2026-11-11)
 
 
