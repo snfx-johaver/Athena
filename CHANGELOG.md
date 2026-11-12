@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.28](https://github.com/snfx-johaver/Athena/compare/v5.52.27...v5.52.28) (2026-11-12)
+
+
+### Fixed
+
+* **media:** compact library rows and show HEVC savings scenarios 06b69e3
+
 ## [5.52.27](https://github.com/snfx-johaver/Athena/compare/v5.52.26...v5.52.27) (2026-11-12)
 
 
