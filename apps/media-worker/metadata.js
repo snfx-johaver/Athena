@@ -1,6 +1,14 @@
 'use strict';
 const positive = value => Number.isSafeInteger(value) && value > 0;
 const devices = require('./devices');
+function fileStamp(stat) {
+  if (!stat.isFile() || !['dev', 'ino', 'size', 'mtimeNs', 'ctimeNs'].every(key => typeof stat[key] === 'bigint')
+      || stat.size < 0n || stat.size > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw Object.assign(new Error('Media file identity is unavailable or exceeds the supported byte range'), { status: 409 });
+  }
+  return { dev: stat.dev.toString(), ino: stat.ino.toString(), size: Number(stat.size),
+    mtimeNs: stat.mtimeNs.toString(), ctimeNs: stat.ctimeNs.toString() };
+}
 function primaryAdvice(row) {
   if (!row.codec) return { operation: 'inspect', reason: 'Technical metadata unavailable', executable: false };
   if (['vc1', 'vc-1', 'mpeg2video', 'mpeg-2', 'mpeg4', 'xvid'].includes(row.codec)) {
@@ -220,4 +228,4 @@ function validateQuery(input = {}) {
     q: input.q || '', codec: input.codec || '', subtitle: input.subtitle || '',
     sort: input.sort || 'title', page: input.page ? Number(input.page) : 1, review: input.review === '1' };
 }
-module.exports = { advice, conversionEstimate, subtitleState, subtitlePlan, matches, sortValue, catalogueRow, summary, validateQuery };
+module.exports = { advice, conversionEstimate, subtitleState, subtitlePlan, matches, sortValue, catalogueRow, summary, validateQuery, fileStamp };

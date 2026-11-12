@@ -13,6 +13,7 @@ const { DEFAULT_POLICY, validatePolicy } = require('../apps/media-worker/policy'
 const batchView = require('../public/js/media-batches');
 const { planTracks } = require('../apps/media-worker/tracks');
 const { createCatalogue, facts } = require('../apps/media-worker/catalogue');
+const { fileStamp } = require('../apps/media-worker/metadata');
 
 async function main() {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-media-worker-'));
@@ -106,6 +107,13 @@ async function main() {
       }
       assert.equal(bind('/host/a,b".mkv', '/input/source', true),
         'type=bind,"src=/host/a,b"".mkv",dst=/input/source,readonly');
+      const stamp = { isFile: () => true, dev: 47n, ino: 12947848953279537n, size: 20n,
+        mtimeNs: 1794501623731281001n, ctimeNs: 1794501623742062301n };
+      assert.equal(fileStamp(stamp).ino, '12947848953279537');
+      assert.equal(fileStamp(stamp).mtimeNs, '1794501623731281001');
+      assert.notDeepEqual(fileStamp(stamp), fileStamp({ ...stamp, ino: stamp.ino + 1n }));
+      assert.notDeepEqual(fileStamp(stamp), fileStamp({ ...stamp, mtimeNs: stamp.mtimeNs + 1n }));
+      assert.throws(() => fileStamp({ ...stamp, ino: Number(stamp.ino) }), /identity/);
     });
     await check('real durable filesystem inventory skips unchanged files, retries probe errors and never mass-marks an empty mount missing or starts media work', async () => {
       const local = path.join(root, 'catalogue-library'), directory = path.join(root, 'catalogue-state');
@@ -121,8 +129,8 @@ async function main() {
           probes++;
           assert.equal(typeof settings.refresh, 'boolean');
           if (broken && provider.endsWith('second.mp4')) throw Error('Planted probe failure');
-          const stat = await fs.stat(path.join(local, path.posix.basename(provider)));
-          return { sourcePin: { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs },
+          const stat = await fs.stat(path.join(local, path.posix.basename(provider)), { bigint: true });
+          return { sourcePin: fileStamp(stat),
             info: { format: { duration: '5' }, streams: [{ index: 0, codec_type: 'video', codec_name: 'h264',
               width: 1920, height: 1080, pix_fmt: 'yuv420p', color_transfer: 'bt709' }] } };
         } });
@@ -184,11 +192,13 @@ async function main() {
     const batchState = path.join(root, 'batch-state');
     const receipts = new Map(), submitted = [];
     let clock = Date.parse('2026-11-16T12:00:00Z'), generation = 1;
+    const fixturePin = () => fileStamp({ isFile: () => true, dev: 47n, ino: 12947848953279537n + BigInt(generation),
+      size: 20n, mtimeNs: 1794501623731281001n, ctimeNs: 1794501623742062301n });
     const fakeWorker = {
       validateInput: worker.validateInput,
-      pin: async () => ({ dev: 1, ino: generation, size: 20, mtimeMs: 1, ctimeMs: 1 }),
+      pin: async () => fixturePin(),
       start: async (value, _owner, expected) => {
-        assert.deepEqual(expected, { dev: 1, ino: generation, size: 20, mtimeMs: 1, ctimeMs: 1 });
+        assert.deepEqual(expected, fixturePin());
         const receipt = { id: String(submitted.length + 1).padStart(32, 'a'), status: 'running' };
         receipts.set(receipt.id, receipt); submitted.push(value); return receipt;
       },

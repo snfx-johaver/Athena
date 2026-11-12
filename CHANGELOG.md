@@ -14,6 +14,7 @@ This project follows [Semantic Versioning](https://semver.org/) and [Conventiona
 ### Fixed
 
 * **media:** enforce qualified encoding bounds for CPU jobs 9f3bc08
+* **media:** preserve full-width NAS inode identities and nanosecond timestamps through batch restarts and incremental scans
 
 ## [5.52.29](https://github.com/snfx-johaver/Athena/compare/v5.52.28...v5.52.29) (2026-11-12)
 

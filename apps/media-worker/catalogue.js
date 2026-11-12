@@ -135,21 +135,21 @@ function createCatalogue({ directory, roots, probe, isBusy, now = Date.now }) {
           for (const relative of seen) {
             if (running.abort.signal.aborted) throw reject('Scan canceled; incomplete roots retain previous missing flags', 409);
             const id = hash(rootId + '\0' + relative), local = path.join(root.local, relative);
-            const stat = await fs.lstat(local);
+            const stat = await fs.lstat(local, { bigint: true });
             if (!stat.isFile() || stat.isSymbolicLink() || await fs.realpath(local) !== local) throw reject('Media path changed during the scan', 409);
-            const current = JSON.stringify({ dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs });
+            const current = JSON.stringify(metadata.fileStamp(stat));
             const previous = database.prepare('SELECT stamp,facts,problem FROM files WHERE id=?').get(id);
-            let metadata, problem = null;
+            let fileFacts, problem = null;
             if (!input.full && previous?.stamp === current && !previous.problem) {
-              metadata = JSON.parse(previous.facts); state.unchanged++;
+              fileFacts = JSON.parse(previous.facts); state.unchanged++;
             } else {
               try {
                 const evidence = await probe(path.posix.join(root.provider, relative), { signal: running.abort.signal, refresh: input.full });
                 if (JSON.stringify(evidence.sourcePin) !== current) throw reject('Source changed during probe', 409);
-                metadata = facts(evidence.info); state.probed++;
+                fileFacts = facts(evidence.info); state.probed++;
               } catch (error) {
                 if (running.abort.signal.aborted) throw error;
-                metadata = {}; problem = 'Probe failed; no technical verdict available'; state.errors++;
+                fileFacts = {}; problem = 'Probe failed; no technical verdict available'; state.errors++;
                 console.error('Media catalogue probe failed:', error.message);
               }
             }
@@ -159,7 +159,7 @@ function createCatalogue({ directory, roots, probe, isBusy, now = Date.now }) {
               VALUES(?,?,?,?,?,?,?,?,?,0,?) ON CONFLICT(id) DO UPDATE SET stamp=excluded.stamp,facts=excluded.facts,
               sidecars=excluded.sidecars,seen=excluded.seen,missing=0,problem=excluded.problem`).run(
               id, rootId, relative, path.basename(relative, path.extname(relative)).slice(0, 300),
-              hash(rootId + '\0' + path.posix.dirname(relative)), current, JSON.stringify(metadata), JSON.stringify(siblings), stamp, problem);
+              hash(rootId + '\0' + path.posix.dirname(relative)), current, JSON.stringify(fileFacts), JSON.stringify(siblings), stamp, problem);
             state.processed++;
             persist(state);
             await new Promise(resolve => setImmediate(resolve));

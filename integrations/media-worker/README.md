@@ -42,6 +42,8 @@ read-only alternative for files outside Radarr/Sonarr. It uses the same mounted
 roots and isolated processor image: one networkless, GPU-free ffprobe at a time,
 0.5 CPU, 256 MiB and 64 PIDs. Opening a tab or restarting the worker never starts
 a scan. Incremental scans skip unchanged successful probes; failed probes retry.
+File pins preserve full-width device/inode identities and nanosecond timestamps
+as decimal strings, including NAS/FUSE values beyond JavaScript's safe integers.
 Full scans re-probe. Empty or incomplete roots never mass-mark files missing.
 Stop cancels only the scan; purge removes only previously missing inventory rows.
 Neither changes media, starts processing or updates provider queues.

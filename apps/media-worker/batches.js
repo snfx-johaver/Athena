@@ -169,8 +169,9 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
       state.policy = validatePolicy(state.policy);
       const batchIds = new Set(), requestIds = new Set(), itemIds = new Set();
       const validPin = pin => pin && Object.keys(pin).length === 5
-        && ['dev', 'ino', 'size'].every(key => Number.isSafeInteger(pin[key]) && pin[key] >= 0)
-        && ['mtimeMs', 'ctimeMs'].every(key => Number.isFinite(pin[key]));
+        && Number.isSafeInteger(pin.size) && pin.size >= 0
+        && ['dev', 'ino'].every(key => typeof pin[key] === 'string' && /^(?:0|[1-9]\d{0,29})$/.test(pin[key]))
+        && ['mtimeNs', 'ctimeNs'].every(key => typeof pin[key] === 'string' && /^-?(?:0|[1-9]\d{0,29})$/.test(pin[key]));
       for (const batch of state.batches) {
         if (!ID.test(batch.id || '') || !ID.test(batch.requestId || '') || !OWNER.test(batch.owner || '')
             || !['manual', 'scheduled'].includes(batch.mode) || typeof batch.paused !== 'boolean'

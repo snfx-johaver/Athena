@@ -191,8 +191,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
   }
   async function pin(providerPath) {
     const source = await resolveSource(providerPath);
-    const stat = await regular(source.local);
-    return { dev: stat.dev, ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, ctimeMs: stat.ctimeMs };
+    return require('./metadata').fileStamp(await fs.lstat(source.local, { bigint: true }));
   }
   async function inspect(providerPath, { signal, refresh = false } = {}) {
     const source = await resolveSource(providerPath);
