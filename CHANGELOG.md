@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.30](https://github.com/snfx-johaver/Athena/compare/v5.52.29...v5.52.30) (2026-11-12)
+
+
+### Added
+
+* **media:** restore durable bulk workflows and filesystem inventory ee6da96
+
+
+### Fixed
+
+* **media:** enforce qualified encoding bounds for CPU jobs 9f3bc08
+
 ## [5.52.29](https://github.com/snfx-johaver/Athena/compare/v5.52.28...v5.52.29) (2026-11-12)
 
 
