@@ -691,9 +691,10 @@ check('control: the real Dockerfile passes tree verification', () => {
 // justification was presence -- and presence is one `docker build --push` line
 // away from being wrong while isBuildInput() still says false.
 // ---------------------------------------------------------------------------
-check('every workflow in this repo is measurably incapable of building or deploying', () => {
+check('repository workflows retain their measured build/deploy classification', () => {
   const dir = path.join(__dirname, '..', '.github', 'workflows');
   const files = fs.readdirSync(dir).filter(f => /\.ya?ml$/.test(f));
+  const imageBuilders = new Set(['image-build-v5.48.0.yml']);
   // NON-VACUITY. The loop below proves nothing if it iterates an empty list, so
   // the read is pinned first. This used to be `files.length >= 3`, which was a
   // bare count and rotted the moment the workflow set changed: commit-lint.yml
@@ -706,13 +707,24 @@ check('every workflow in this repo is measurably incapable of building or deploy
   // files were read"; this says the two workflows whose capability is actually
   // being judged were the ones read. A rename or a deletion now fails HERE, by
   // name, instead of silently shrinking the set this assertion walks.
-  for (const required of ['ci.yml', 'release.yml']) {
+  for (const required of ['ci.yml', 'release.yml', ...imageBuilders]) {
     assert.ok(files.includes(required),
       `control: expected to read ${required}, found ${JSON.stringify(files)}`);
   }
   for (const f of files) {
-    const hits = workflowDeployCapability(fs.readFileSync(path.join(dir, f), 'utf8'));
-    assert.deepStrictEqual(hits, [], `${f} can now build or deploy -- it is a build input, update the rule`);
+    const text = fs.readFileSync(path.join(dir, f), 'utf8');
+    const hits = workflowDeployCapability(text);
+    if (imageBuilders.has(f)) {
+      assert.ok(hits.length > 0, `${f} must be recognized as an image builder`);
+      const result = classifyDrift(
+        [{ path: `.github/workflows/${f}`, added: 1, deleted: 0,
+          before: 'jobs:\n', after: text, changedLines: ['+image build'] }],
+        { runtime: parseRuntimeTargets(DF2('COPY server.js ./')) });
+      assert.strictEqual(result.executable.length, 1, `${f} changes must force a deploy`);
+      assert.strictEqual(result.inert.length, 0, `${f} cannot be classified as inert`);
+    } else {
+      assert.deepStrictEqual(hits, [], `${f} can now build or deploy -- it is a build input, update the rule`);
+    }
   }
 });
 
