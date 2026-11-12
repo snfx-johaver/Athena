@@ -32,7 +32,16 @@
 .frost-todo-row { display: flex; align-items: start; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
 .frost-todo-row-actions { display: flex; gap: 4px; flex-shrink: 0; }
 .frost-todo-row .frost-todo-task-copy { background: none; border: 0; border-radius: 0; padding: 5px 0; flex: 1; min-width: 0; text-align: left; }
-.frost-todo-task-title { display: block; }
+.frost-todo-task-title {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .frost-todo-task-copy small { display: block; font-size: .72rem; color: var(--text-muted, var(--text)); margin-top: 3px; }
 .frost-todo-steps { padding-left: 32px; }
 .frost-todo-step { display: flex; align-items: center; gap: 5px; margin: 7px 0; font-size: .8rem; }

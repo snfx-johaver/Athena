@@ -2149,8 +2149,7 @@
   background: color-mix(in srgb, var(--card-bg) 82%, var(--accent) 3%);
 }
 
-.frost-cc-github-repo-link,
-.frost-todo-task-title {
+.frost-cc-github-repo-link {
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-mono);
