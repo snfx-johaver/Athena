@@ -179,7 +179,7 @@
       },
       "tools": {
         "scout": ["github", "coding", "microsoft365.files", "searxng.search"],
-        "openclaw": ["github", "postgres.read", "web_search", "ollama__*", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["repository_inspect", "github", "postgres.read", "web_search", "ollama__*", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "scout": ["pptx", "docx", "web-artifacts-builder", "execution-contract"],
@@ -249,7 +249,7 @@
         "service.change": { "capability": "infrastructure.write", "approval": "execute" }
       },
       "tools": {
-        "openclaw": ["postgres__*", "media__*", "unifi_network__read", "unifi_protect__read", "ollama__*", "web_search", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["infrastructure_inspect", "postgres__*", "media__*", "unifi_network__read", "unifi_protect__read", "ollama__*", "web_search", "knowledge_search", "knowledge_get_document"]
       },
       "skills": { "openclaw": ["healthcheck", "visualize", "diagram-maker", "execution-contract"] },
       "handoffs": [
@@ -328,10 +328,11 @@
         "linkedin.draft": {
           "capability": "linkedin.scheduler.draft",
           "approval": "prepare",
-          "runtimes": ["openclaw"],
+          "runtimes": ["scout", "openclaw"],
           "constraints": [
-            "Only the strict ENVOY OpenClaw consumer may create private unscheduled scheduler drafts",
-            "Use bounded host public search and isolated zero-tool inference; never import protected work context",
+            "ENVOY keeps separate source-bound Scout work and OpenClaw private draft queues; save only unscheduled final previews",
+            "Private OpenClaw uses bounded host public search and isolated zero-tool inference; never import protected work context",
+            "Scout may use WorkIQ insights internally; only its reviewed public-safe final preview is saved to the scheduler",
             "Completion requires current source binding and atomic scheduler persistence/readback; no publication, scheduling or sending"
           ]
         },

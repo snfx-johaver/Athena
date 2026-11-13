@@ -32,13 +32,13 @@ function actualStore(db) {
 
 function actualNormalizer() {
   return new Function('frostMarkdown', 'frostSynopsis', 'frostActions', 'catalogActionItems',
-    'frostExecutiveMetadata', 'frostHubTeam',
+    'frostExecutiveMetadata', 'frostHubTeam', 'frostBoardProducts',
     extract(/function frostSlug\(value\) \{[\s\S]*?\n\}/) + '\n'
       + extract(/function normaliseFrostBoard\(raw, knownTabKeys\) \{[\s\S]*?\n\}/)
       + '\nreturn normaliseFrostBoard;')(
     require('../lib/frostMarkdown'), require('../lib/frostSynopsis'), require('../lib/frostActions'),
     require('../lib/frostBoardActionCatalog').catalogActionItems,
-    require('../lib/frostExecutiveMetadata'), require('../lib/frostHubTeam'));
+    require('../lib/frostExecutiveMetadata'), require('../lib/frostHubTeam'), require('../public/js/frost/boardProducts'));
 }
 
 function mountActualRoutes(app, store, keys, token, requireAuth) {
@@ -123,53 +123,58 @@ async function main() {
       }
       return response;
     } });
-    const args = boardId => ({ persona: 'nexus', boardId, title: 'Static contract note',
-      summary: 'No external actions.', body_md: 'Disposable database only.' });
+    const canonical = ['nexus', 'daily-brief'];
+    const invalidReceipt = ['keeper', 'knowledge-browser'];
+    const corruptReceipt = ['forge', 'build-delivery'];
+    const args = ([persona, boardId]) => ({ persona, boardId, title: 'Static contract note',
+      summary: 'No external actions.', body_md: 'Disposable database only.',
+      executive: { schema_version: 1, headline: 'Offline contract fixture', as_of: new Date(Date.now() - 1000).toISOString(),
+        stale_after: new Date(Date.now() + 3600000).toISOString(), source_sections: [] } });
     const publish = id => tools.presentation_publish_board.execute('offline-tool-call', args(id));
-    const slug = id => 'openclaw-nexus-presentation-' + id;
+    const slug = ([persona, id]) => `openclaw-${persona}-presentation-${id}`;
 
-    assert.equal((await publish('registered-catalog-persona')).details.status, 'persisted');
-    assert.deepEqual(receipts.at(-1).results, [{ slug: slug('registered-catalog-persona'),
+    assert.equal((await publish(canonical)).details.status, 'persisted');
+    assert.deepEqual(receipts.at(-1).results, [{ slug: slug(canonical),
       agent_key: 'nexus', visibility: 'private', action: 'created' }]);
     assert.equal(receipts.at(-1).accepted, 1); assert.equal(receipts.at(-1).rejected, 0);
-    assert.equal((await readBoard(slug('registered-catalog-persona'))).agent_key, 'nexus');
+    assert.equal((await readBoard(slug(canonical))).agent_key, 'nexus');
     assert.equal((await store.agents({ includeHidden: true })).length, 0, 'Persona lenses must not create worker/role rows');
-    assert.equal((await fetch(origin + '/api/boards/' + slug('registered-catalog-persona'))).status, 401);
+    assert.equal((await fetch(origin + '/api/boards/' + slug(canonical))).status, 401);
     const absent = await fetch(origin + '/api/boards/definitely-absent', { headers: { 'x-test-owner': 'fixture-owner' } });
     assert.equal(absent.status, 404); assert.equal((await absent.json()).error, 'Board not found');
 
     // Reproduce the original committed-effect failure by removing only the Council key contribution.
     keys.splice(0);
     const beforeLegacy = posts;
-    await assert.rejects(publish('committed-invalid-receipt'), /did not confirm/);
+    await assert.rejects(publish(invalidReceipt), /did not confirm/);
     assert.equal(posts, beforeLegacy + 1, 'An invalid receipt must not trigger an automatic replay');
     const legacyReceipt = receipts.at(-1);
     assert.equal(legacyReceipt.accepted, 1); assert.equal(legacyReceipt.rejected, 0);
     assert.equal(legacyReceipt.results[0].agent_key, null);
-    assert.equal((await readBoard(slug('committed-invalid-receipt'))).agent_key, null);
-    assert(!(await store.listBoards({ agentKey: 'nexus' })).some(board => board.slug === slug('committed-invalid-receipt')),
+    assert.equal((await readBoard(slug(invalidReceipt))).agent_key, null);
+    assert(!(await store.listBoards({ agentKey: 'keeper' })).some(board => board.slug === slug(invalidReceipt)),
       'Persona-filtered absence is the false-zero instrument, not proof of no committed effect');
-    assert.equal((await store.publications(slug('committed-invalid-receipt'))).length, 1);
+    assert.equal((await store.publications(slug(invalidReceipt))).length, 1);
     keys.push(...COUNCIL_PERSONA_KEYS);
-    assert.equal((await readBoard(slug('committed-invalid-receipt'))).agent_key, null,
+    assert.equal((await readBoard(slug(invalidReceipt))).agent_key, null,
       'Restoring source correctness must not silently repair or replay an existing publication');
 
     corruptCount = true;
     const beforeCorruption = posts;
-    await assert.rejects(publish('committed-wrong-count-type'), /did not confirm/);
+    await assert.rejects(publish(corruptReceipt), /did not confirm/);
     assert.equal(posts, beforeCorruption + 1);
-    assert.equal((await readBoard(slug('committed-wrong-count-type'))).agent_key, 'nexus');
+    assert.equal((await readBoard(slug(corruptReceipt))).agent_key, 'forge');
     corruptCount = false;
 
     await db.exec(`INSERT INTO frost_boards(slug, agent_key, title, pinned)
       SELECT 'bounded-list-' || n::text, 'grid', 'Capped-list control', TRUE FROM generate_series(1,201) AS n`);
-    assert(!(await store.listBoards()).some(board => board.slug === slug('registered-catalog-persona')));
-    assert.equal((await readBoard(slug('registered-catalog-persona'))).agent_key, 'nexus',
+    assert(!(await store.listBoards()).some(board => board.slug === slug(canonical)));
+    assert.equal((await readBoard(slug(canonical))).agent_key, 'nexus',
       'An exact read must not inherit the catalogue pagination ceiling');
     const exactLookup = store.getBoard;
     try {
       store.getBoard = async id => (await store.listBoards()).find(board => board.slug === id) || null;
-      await assert.rejects(readBoard(slug('registered-catalog-persona')),
+      await assert.rejects(readBoard(slug(canonical)),
         error => error instanceof assert.AssertionError && error.actual === 404 && error.expected === 200,
         'The exact-read measurement must reject a planted capped-list substitution');
     } finally {
@@ -193,7 +198,7 @@ async function main() {
     assert.equal(configured[0].image_url, '/uploads/offline-avatar.png');
     assert.equal(configured[0].accent_color, '#123456');
     assert.equal(configured[0].static, false);
-    assert.equal((await readBoard(slug('committed-invalid-receipt'))).agent_key, null);
+    assert.equal((await readBoard(slug(invalidReceipt))).agent_key, null);
     console.log('Frost presentation boards: real HTTP ingest/PostgreSQL/publisher receipts, exact authenticated reads, committed-error controls and persona tabs passed.');
   } finally {
     if (server) await new Promise(resolve => server.close(resolve));

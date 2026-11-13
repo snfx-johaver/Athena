@@ -3,7 +3,15 @@
 Boards are persistent reports and decision dashboards. Roles/personas organize
 them; a role is not evidence that an agent or runtime is running. The current
 Boards UI, Council configuration, Executive / Actions / Markdown / History
-views and Recent Activity remain in place.
+views remain available. Roles appear once, in architecture order; producer
+categories and the duplicate Recent Activity list are not separate products.
+Shared roles retain WORK (Scout) and PRIVATE (OpenClaw) lists. CURATOR is a link
+to Media, not another media dashboard.
+
+Use the [Scout alignment prompt](scout-board-alignment-prompt.md) for work
+publishing, WorkIQ insights/learnings and the separate work ENVOY queue.
+See [deployment and verification](#deployment-and-verification) before claiming
+the running sources or automation jobs have been repaired.
 
 ## Publishing contract
 
@@ -15,6 +23,29 @@ authority are introduced. Possession of this existing credential already permits
 publishing reports; treat it as an instance-wide publishing credential. Publisher
 IDs/names are declared attribution, not separately authenticated principals.
 Do not give this credential to untrusted publishers.
+
+In native mode this same **trusted instance credential now also reads bounded
+configured infrastructure/repository evidence** through
+`POST /api/frost/presentation/infrastructure` and `/repository`, with `{}` only.
+This is an explicit read-scope expansion, not a publication receipt or mutation
+grant. Keep the token confined to the trusted private publisher. The endpoints
+accept no host/repository overrides, raw credentials, shell or write operations;
+GitHub credentials stay app-side in existing Admin/private configuration.
+
+The same trusted credential also reads the bounded configured environment
+projection at `POST /api/frost/presentation/pulse` with `{}` only. It accepts no
+entity, history, target or fact overrides. Native `pulse_boards_refresh` publishes
+both PULSE products from those code-generated facts, with exact paired receipts
+and source-hash provenance. It does not infer wellbeing from room temperature or
+turn missing weekly history/goals into completed reviews. The generic native
+publisher rejects model-authored PULSE reports; operator correction APIs are
+unchanged. This optional tool requires qualified native final-effect/run
+authority, app-adapter deployment and explicit tool admission before its
+source-backed job message is activated.
+PULSE's dated daily report expires after 24 hours, independently of the live
+source cache. Its temperature KPI is explicitly a state read at the actual
+observation time. Home Assistant `last_updated` is retained as state/attribute
+change time, not treated as a sampling clock or proof a constant value is stale.
 
 Register or update a role with `POST /api/boards/roles`:
 
@@ -107,9 +138,28 @@ inventory; returned record counts are not database totals. Database performance,
 restore readiness and unread upstream sources remain explicit gaps. Other
 domains return a precise unavailable adapter statement, not substitute generic
 infrastructure health. In particular, the existing To Do snapshot does not
-attest its connected account's private/work trust boundary; GitHub access
-remains native-tool-owned, and no portfolio or configured market symbol is
-assumed. Read failures return 503, not fabricated empty data.
+attest its connected account's private/work trust boundary. FORGE reads the
+Admin-selected GitHub repository/default ref/SHA, up to 20 open changes and
+five workflow runs, without exposing its credential to native `gh`. Missing
+configuration and upstream errors remain failures. No portfolio or configured
+market symbol is assumed. Read failures return 503, not fabricated empty data.
+The GitHub token needs read-only Metadata, Contents (for the observed commit),
+Issues, Pull requests and Actions. Configure the repository's current canonical
+name in Admin; redirect rejection deliberately does not follow renamed repositories.
+
+Native presentation publication accepts only exact canonical persona/product
+pairs, with an executive headline, observation/freshness times and source coverage.
+Future observations are rejected against the publisher clock with explicit UTC
+correction guidance; planned event dates are not observation timestamps.
+A wrong product receipt cannot complete a requested refresh. The shared
+`public/js/frost/boardProducts.js` catalogue fixes Council titles, product IDs
+and trust domains for ingestion, native producers and navigation. Retired or
+invented Council products from Scout/OpenClaw are rejected rather than recreated.
+Generic registered custom roles remain supported.
+
+Attention and result lists use compact one- or two-line rows with inline status,
+source/action links and follow-up controls. Repeated title/description text is
+shown once; expanding a follow-up retains the complete context and reviewed prompt.
 
 Canonical GRID, HEARTH Communication, KEEPER Knowledge Source Browser, PULSE and
 ENVOY Social Engagement boards reuse only existing strict operational actions,
@@ -152,12 +202,152 @@ upsert. Concurrent publications serialize on the stable Board row. Deleting a
 Board cascades only its snapshots/actions; an explicit subsequent publisher push
 may recreate it, but application restarts do not.
 
-Recent Activity continues to list the latest persisted publication per Board
-using the existing presentation; it does not invent runtime activity. Role
-grouping and the saved Board IDs do not depend on OpenClaw. Use the
+There is no second Recent Activity board list. Categories remain stored metadata,
+not extra navigation sections. Role grouping and saved Board IDs do not depend
+on OpenClaw. Use the
 [OpenClaw publisher skill](../integrations/openclaw/skills/athena-board-publisher/SKILL.md)
 and [payload fixture](../tests/fixtures/athena-board-publication.json) as templates.
 The fixture is explicitly illustrative, not a live health report.
+
+## Architecture products
+
+| Role | Work / Scout | Private / OpenClaw |
+|---|---|---|
+| SENTINEL | Risk & Assurance; Boundary Watch | Risk & Assurance; Boundary Watch |
+| CURATOR | - | Media Pulse (link to existing Media) |
+| GRID | - | Infra Pulse; Topology, trends & causal insights |
+| HEARTH | - | Household Pulse; Communication |
+| ATLAS | CTO Pulse; Learning & readiness | - |
+| NEXUS | Daily Brief + Open Loops | Daily Brief + Open Loops |
+| HUB | Team Pulse; Hub Progress; Personal goals & insights | - |
+| FORGE | Repository status | Build & Delivery; Repository status |
+| KEEPER | Data, Models & Governance; Knowledge Source Browser | Data, Models & Governance; Knowledge Source Browser |
+| AUREUS | AI Spend | Wealth & Risk; AI Spend |
+| PULSE | - | Wellbeing Trends; Quiet weekly review |
+| ENVOY | Draft queue; Social Engagement | Draft queue; Social Engagement |
+
+Stable IDs and exact titles are shared with `frost-core/automations.cjs` through
+the product catalogue. HUB Team Pulse keeps `hub-one-on-one-prep`, including its
+team roster, source binding and existing actions. NEXUS `daily-brief`
+now includes open loops; KEEPER `source-coverage` includes models, connections,
+schema evidence and the complete boundaries/policy register. ENVOY
+`social-engagement` includes relationship follow-ups, events/appearances and
+measured performance. Private ATLAS and standalone CURATOR jobs have no
+canonical outputs. This does not seed personal roles or schedules.
+
+Consolidated native publications carry `metadata.board_structure_version: 2`.
+Navigation lists each catalogue product once per trust domain, independently of
+whether an obsolete duplicate is still stored. The legacy `agent_end`
+activity-board producer is retired. Obsolete board deletion is a separate,
+explicit Admin operation: first review unique content and actions, preserve
+exact rows/history/receipts in a private verified backup, then delete only the
+approved obsolete IDs. Do not delete maintained Scout source documents or the
+HUB team binding. Work content must never be copied into private native boards.
+
+Each executive finding offers its source **and** approved bound action where
+supplied. Follow-up prepares a reviewable prompt with board/item/checksum and
+source context. Private follow-ups can open a fresh native Frost composer;
+they never auto-send. Work prompts are copied for Scout, never routed to private
+OpenClaw. An arbitrary finding is not silently converted into an executable
+command. Existing action buttons still use the claim/receipt lifecycle.
+
+Media keeps its layout and places the service-at-a-glance list first. Active
+Plex sessions live in its library-coverage card; SABnzbd's history-outcome chart
+lives in Operations. The retained Curator assessment is a dated, collapsible
+proposal, separate from current provider facts. Unknown readings stay unknown.
+
+## Two ENVOY draft lifecycles
+
+The work queue is `scout-envoy-draft-queue`, with `producer: scout`,
+`action_runtime: scout`, `trust_domain: work` and private visibility. ATLAS
+articles can originate approval; ENVOY inside Scout develops the final preview
+using work-context insights, including authorized WorkIQ learnings. Current
+source/checksum/lease, exact item scope, attributed ENVOY receipt and a declared
+public-safe final preview are required. The preview, not underlying WorkIQ
+material, is saved atomically to the scheduler. Posts retain runtime/domain
+provenance and stay `draft` with `scheduled_at: null`. Unrelated retired Scout
+direct-prompt actions are not revived by the claim queue.
+
+The private queue is `openclaw-envoy-presentation-draft-queue`. It retains the
+isolated local-model, public-search, trusted-device and current-source checks.
+The native publisher optionally accepts up to five exact public-safe
+`draft_previews` on this queue only, projecting bounded proposal actions; it
+does not queue or persist a scheduler draft on publication. Arbitrary executive
+action bindings remain rejected. The existing direct ENVOY prompt lifecycle
+also remains available. Private draft evidence excludes Scout/work posts.
+
+Both paths require explicit operator verification of their actual deployed
+transport. `FROST_SCOUT_ENVOY_DRAFTS_ENABLED` plus the existing separate
+`FROST_SCOUT_ACTION_TOKEN` gates work admission.
+`FROST_ENVOY_DRAFT_TRANSPORT_READY` gates private admission independently.
+Neither switch proves a working consumer; never flip it merely to hide an
+unavailable warning. Source drift, cancellation, invalid receipts or failed
+readback must not create a post. Terminal acknowledgements are idempotent.
+
+## Deployment and verification
+
+These are repository changes, **not evidence of a repaired live installation**.
+No live source, job, credential or schedule is altered by editing this repo.
+
+1. Back up the instance database, private deployment configuration and current
+   native job definitions/revisions. Deploy the Athena server and versioned
+   browser assets together through the existing deployment process. Build and
+   install the updated standalone `snfx-board-publisher` package using the
+   repository's existing packaging/install procedure; server-only deployment
+   does not add native tools. Preserve local settings, secret files and native
+   authentication. Do not apply a full Frost rehearsal/target to update board
+   jobs: that is a different cutover and can disable unrelated integrations.
+2. Verify `presentation_catalog`, `infrastructure_inspect` and
+   `repository_inspect` are discoverable from the actual scheduled **main**
+   execution context. Discover their real IDs, then invoke the inspectors via
+   native `tool_call` with object args `{}`. Verify the configured inventory,
+   original observation times, stale/missing coverage and actual repository,
+   ref/SHA and CI links. Configure GitHub's selected repository/read credential
+   in Admin > Frost widgets if absent. Do not copy that credential to `gh`,
+   grant arbitrary shell execution or substitute a fictional inspection skill.
+3. Inventory the actual installed native publishing jobs, including their
+   scope, job IDs, revisions, enabled state, cron and time zone. The checked-in
+   `AUTOMATIONS` `enabled:false`/`schedule:null` values are catalogue defaults,
+   not a live inventory. Regenerate each matching job's message with
+   `buildNativeAutomation(persona, {cron: existingCron, timeZone: existingZone})`
+   and use `nativeArguments.at(-1)` as its message. Preserve actual cadence,
+   time zone, delivery and enabled state. Use the existing revision-guarded
+   `guidance-sync.cjs` `cronMessagePatch(job, message)` when applying native
+   `cron.update`, then read back the exact new message and unchanged scheduling
+   fields. Never overwrite a concurrent revision or create duplicate jobs.
+4. Explicitly retire redundant **board refresh** schedules: standalone CURATOR
+   media publication, private ATLAS work reporting, and any old deterministic
+   publisher overlapping the same canonical products. Do not disable other
+   CURATOR media maintenance or unrelated ATLAS work jobs. Consolidate output
+   targets, not source history. A scoped one-job listing is not proof of the
+   complete Gateway inventory; report uninspected schedules as unknown.
+5. Run each intended refresh once in its real scheduled execution context.
+   Read back every exact persona/boardId, checksum, observation times, sources,
+   meaningful findings and publication receipt. Native main remains the
+   executor. A persisted missing-source report is **blocked source coverage**,
+   not a working connector or a successful substantive refresh. Fix actual
+   failed credentials/connectors in private deployment/Admin configuration;
+   never manufacture fresh dates or use work data to fill private gaps.
+6. Give Scout the linked alignment prompt and deploy its source-bound consumer
+   with the real `developLinkedinDraft` adapter and durable private receipt
+   directory. Keep both ENVOY readiness switches false until their respective
+   authenticated source/prepare/receipt paths are verified; then enable only
+   that verified path in the deployment's private runtime configuration.
+   For private ENVOY verify its paired trusted device, exact RPC scope,
+   canonical voice and admitted local model as documented in the OpenClaw
+   integration. No token, account, model or instance identity belongs in code.
+7. Approve one bounded public-safe candidate per domain and verify two separate
+   owner-visible scheduler draft receipts/rows, runtime/domain provenance,
+   exact final content, draft status and null schedule. Repeat an
+   acknowledgement to confirm one row, not duplicate posts. Check source drift
+   and cancellation cannot produce a new draft. Do not publish, schedule or
+   send anything as an acceptance test.
+8. In the authenticated UI, verify the architecture products once, WORK versus
+   PRIVATE ENVOY, source links/follow-ups, GRID's measured inspection receipt,
+   FORGE's actual ref/SHA/checks, and CURATOR's Media destination. Check both
+   Media overview and operations, including the service list and migrated
+   signals. Keep a per-job/source list of verified, stale, blocked and unknown;
+   do not declare all automations working from a green local suite.
 
 ## Upgrade, preservation and rollback
 

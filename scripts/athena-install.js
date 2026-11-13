@@ -45,6 +45,7 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
   const secret = () => crypto.randomBytes(32).toString('hex');
   const password = secret();
   const frostPassword = withFrost ? secret() : undefined;
+  const presentationToken = withFrost ? secret() : undefined;
   const adminPassword = initialAdminPassword
     ? JSON.stringify(initialAdminPassword).replace(/\$/g, '$$$$') : secret();
   const runtimeEnv = [
@@ -57,7 +58,8 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
       'ATHENA_RELEASE_PUBLIC_KEY_FILE=/etc/athena/release-public.pem',
     ] : []),
     'ATHENA_UPDATE_REQUEST_DIR=/run/athena/requests', 'ATHENA_UPDATE_STATUS_DIR=/run/athena/status',
-    ...(withFrost ? ['OPENCLAW_GATEWAY_URL=ws://frost:18789/', `OPENCLAW_GATEWAY_PASSWORD=${frostPassword}`] : []),
+    ...(withFrost ? ['OPENCLAW_GATEWAY_URL=ws://frost:18789/', `OPENCLAW_GATEWAY_PASSWORD=${frostPassword}`,
+      'SNFX_NATIVE_AGENT_MODE_ENABLED=true', `FROST_INGEST_TOKEN=${presentationToken}`] : []),
     `ALLOWED_ORIGINS=http://localhost:${port}`, '',
   ].join('\n');
   fs.writeFileSync(path.join(root, 'state', 'secrets', 'runtime.env'), runtimeEnv, { flag: 'wx', mode: 0o600 });
@@ -84,6 +86,8 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
     compose.services.app.volumes.push('./release-public.pem:/etc/athena/release-public.pem:ro');
   }
   if (withFrost) {
+    fs.writeFileSync(path.join(root, 'state', 'secrets', 'native.env'),
+      `SNFX_FROST_INGEST_TOKEN=${presentationToken}\n`, { flag: 'wx', mode: 0o600 });
     compose.services.frost = require('./frost-install.cjs').prepareFrost(root, { model: frostModel, password: frostPassword });
     compose.services.app.depends_on.frost = { condition: 'service_healthy' };
   }
@@ -155,7 +159,7 @@ async function main() {
   driver.preflight();
   await driver.health(expectedVersion);
   console.log('Installation running and verified. Read the generated admin credential locally in state/secrets/runtime.env; change it after sign-in.');
-  if (withFrost) console.log('Frost Gateway health verified, not provider/tool readiness. Configure native provider authentication and authorized plugins privately; select OpenClaw in Administration.');
+  if (withFrost) console.log('Frost Gateway health verified; private presentation wiring generated, not provider/browser admission. Complete provider authentication and device pairing, run scripts/frost-onboarding.cjs browser, and select OpenClaw in Administration. Board jobs require explicit selection and activation.');
 }
 if (require.main === module) main().catch(e => {
   console.error(`Installation failed: ${e.message}`);

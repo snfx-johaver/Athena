@@ -19,6 +19,7 @@ const suites = [
   'openclaw-conversation.js',
   'app-deployment-readiness.js',
   'keeper-inventory-sources.js',
+  'keeper-source-boards.js',
   'social-insights.js',
   'social-insights-admin.js',
   'whisper-clean-source.js',

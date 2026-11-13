@@ -392,6 +392,7 @@ export function createActionConsumer({
   agentIds,
   execute,
   inspectChannels,
+  inspectInfrastructure,
   prepareLinkedinDraft,
   logger = console,
 }) {
@@ -575,6 +576,24 @@ export function createActionConsumer({
             activeDrafts.delete(controller);
             controller.abort();
           }
+        }
+      } else if (permission.operation === "infrastructure.inspect") {
+        if (typeof inspectInfrastructure !== "function") {
+          result = { status: "blocked", operation: permission.operation,
+            summary: "Configured infrastructure evidence adapter is unavailable.",
+            errors: ["infrastructure_evidence_unavailable"] };
+        } else {
+          const evidence = await inspectInfrastructure();
+          if (!Number.isFinite(Date.parse(evidence?.checkedAt))
+              || !Array.isArray(evidence.sections) || !Array.isArray(evidence.kpis)) {
+            throw new Error("Invalid infrastructure observation receipt");
+          }
+          const available = evidence.sections.filter(section => section.state === "available").length;
+          result = { status: available ? "completed" : "blocked", schemaVersion: 1,
+            operation: permission.operation,
+            summary: `${available}/${evidence.sections.length} configured sources returned usable observations. Checked ${evidence.checkedAt}. Missing/stale coverage remains explicit; no changes were performed.`,
+            evidence: [evidence], changes: [], validation: [], handoffs: [],
+            errors: available ? [] : ["infrastructure_evidence_unavailable"] };
         }
       } else if (permission.operation === "channels.inspect") {
         if (typeof inspectChannels !== "function") {

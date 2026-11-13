@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
+import { createPulseRefreshTool } from "./pulse-refresh.mjs";
 
 const require = createRequire(import.meta.url);
 const { validateWidgetPresentation, UPDATE_TYPE, CLEAR_TYPE } = require("../../../public/js/frost/widgetCoordinator");
 const { normaliseExecutiveMetadata } = require("../../../lib/frostExecutiveMetadata");
+const { publicPreviewAction } = require("../../../lib/envoyDraftContract");
+const { AUTOMATIONS } = require("../frost-core/automations.cjs");
+const products = new Map(AUTOMATIONS.map(automation =>
+  [automation.persona, automation.boards.map(board => board.id)]));
 
 const objectSchema = properties => ({ type: "object", additionalProperties: false, properties });
 const text = maxLength => ({ type: "string", minLength: 1, maxLength });
@@ -26,7 +31,7 @@ const executiveSchema = {
           title: text(300), detail: text(1000), owner: text(120),
           status: { type: "string", enum: ["open", "in_progress", "blocked", "waiting", "overdue", "done", "dismissed"] },
           priority: { type: "string", enum: ["critical", "high", "medium", "low"] },
-          due_date: { type: "string", format: "date" }, url: text(1000),
+          due_date: { type: "string", format: "date" }, url: text(1000), action_id: text(120),
         }),
         required: ["id", "type", "title"],
       },
@@ -64,7 +69,7 @@ const executiveSchema = {
       },
     },
   }),
-  required: ["schema_version"],
+  required: ["schema_version", "headline", "as_of", "stale_after", "source_sections"],
   description: "Executive overview v1. Use source_sections for current rules and guidelines, items only for actionable exceptions. available/stale sections require observed_at. Omit optional fields rather than sending empty values. Observations must not be later than as_of.",
 };
 
@@ -83,7 +88,8 @@ function requiredText(value, limit, name) {
 }
 
 export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10000, fetchImpl = fetch }) {
-  async function request(path, body, assertCurrent) {
+  const pulseStore = new Map();
+  async function request(path, body, assertCurrent, signal) {
     if (!endpoint || token.length < 32) throw new Error("SNFX presentation access is not configured");
     const url = new URL(endpoint);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
@@ -96,7 +102,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       method: "POST", redirect: "error",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) throw new Error(`SNFX presentation request failed: HTTP ${response.status}`);
     return response.json();
@@ -113,13 +119,43 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     return data;
   }
 
+  async function inspect(domain) {
+    const data = await request(`/presentation/${domain}`, {});
+    if (data?.schema_version !== 1 || !Number.isFinite(Date.parse(data.checkedAt))
+        || !Array.isArray(data.sections) || !Array.isArray(data.kpis)) {
+      throw new Error(`SNFX returned invalid ${domain} evidence`);
+    }
+    return data;
+  }
+  for (const [name, domain, description] of [
+    ["infrastructure_inspect", "infrastructure", "Read configured Athena service, container, network and NAS observations with original times and missing/stale coverage. Read-only; no shell, restarts or configuration changes."],
+    ["repository_inspect", "repository", "Read the Admin-configured GitHub repository default ref/SHA, up to 20 open changes and 5 workflow runs. No arbitrary repository, credentials, writes, publication or deployment."],
+  ]) {
+    api.registerTool({
+      name, description, parameters: objectSchema({}),
+      async execute(_id, params) {
+        exactObject(params, []);
+        return result(await inspect(domain));
+      },
+    });
+  }
+
   api.registerTool({
     name: "presentation_catalog",
-    description: "Read the existing SNFX widget IDs, enabled state and private board personas. Does not read widget data or change layouts.",
-    parameters: objectSchema({}),
+    description: "Read the existing SNFX widget IDs, enabled state and private board personas. Optional persona returns only that persona's canonical board targets and evidence adapters, without unrelated widgets. Does not read widget data or change layouts.",
+    parameters: objectSchema({ persona: text(64) }),
     async execute(_id, params) {
-      exactObject(params, []);
-      return result(await catalog());
+      exactObject(params, ["persona"]);
+      if (params.persona !== undefined && !products.has(params.persona)) throw new Error("Unknown Council persona");
+      const data = await catalog();
+      if (params.persona === undefined) return result(data);
+      if (!data.boards.personas.includes(params.persona)) throw new Error("Council persona is unavailable");
+      return result({
+        version: data.version,
+        boards: { ...data.boards, personas: [params.persona],
+          targets: AUTOMATIONS.find(entry => entry.persona === params.persona).boards },
+        evidence: data.evidence,
+      });
     },
   });
 
@@ -193,18 +229,27 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     }, { names: [name] });
   }
 
-  api.registerTool({
-    contextVersion: 2,
-    create: context => ({
+  const boardPublisher = (context, sourceBoundPulse = false) => ({
       name: "presentation_publish_board",
-      description: "Persist a private SNFX board under a Council persona lens using the existing board publisher contract. Stable boardId updates the same board. Only measured executive facts; no HTML, external actions, work/Scout boards or new action buttons.",
+      description: "Persist a canonical private Council board with executive metadata. Use the exact persona/boardId pair from AUTOMATIONS.json, never a slug, source path or persona name as boardId. PULSE requires pulse_boards_refresh instead. No work/Scout or standalone CURATOR boards. ENVOY draft-queue may propose strict public-safe preview actions.",
       parameters: {
         ...objectSchema({
-          persona: text(40), boardId: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,59}$" },
+          persona: { ...text(40), enum: [...products].filter(([persona, ids]) => ids.length
+            && (sourceBoundPulse || persona !== "pulse")).map(([persona]) => persona) },
+          boardId: { type: "string", enum: [...new Set([...products.values()].flat())] },
           title: text(200), summary: text(500), body_md: text(20000),
           executive: executiveSchema,
+          draft_previews: { type: "array", maxItems: 5, minItems: 1,
+            description: "Only ENVOY draft-queue: public-safe preview candidates. Each is the exact eight-field ENVOY public preview object; this proposes a button, never queues/saves a draft.",
+            items: { ...objectSchema({
+              agent: { const: "envoy" }, status: { const: "preview" },
+              title: text(160), body: text(2500),
+              sources: { type: "array", minItems: 1, maxItems: 3, uniqueItems: true, items: text(1000) },
+              approval_required: { const: true }, scheduled_at: { type: "null" }, published: { const: false },
+            }), required: ["agent", "status", "title", "body", "sources", "approval_required", "scheduled_at", "published"] },
+          },
         }),
-        required: ["persona", "boardId", "title", "summary", "body_md"],
+        required: ["persona", "boardId", "title", "summary", "body_md", "executive"],
       },
       async execute(_id, params) {
         const assertCurrent = () => {
@@ -216,31 +261,68 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
           context.assertInvocationCurrent();
         };
         assertCurrent();
-        exactObject(params, ["persona", "boardId", "title", "summary", "body_md", "executive"]);
+        exactObject(params, ["persona", "boardId", "title", "summary", "body_md", "executive", "draft_previews"]);
+        if (params.persona === "pulse" && !sourceBoundPulse) {
+          throw new Error("PULSE requires pulse_boards_refresh; model-authored wellbeing facts are not accepted");
+        }
         if (typeof params.boardId !== "string" || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(params.boardId)) {
           throw new Error("boardId requires a stable lowercase identifier");
         }
-        const normalized = normaliseExecutiveMetadata(params.executive);
+        const draftActions = [];
+        if (params.draft_previews !== undefined) {
+          if (params.persona !== "envoy" || params.boardId !== "draft-queue"
+              || !Array.isArray(params.draft_previews) || !params.draft_previews.length
+              || params.draft_previews.length > 5) throw new Error("Draft previews require the private ENVOY draft queue");
+          for (const preview of params.draft_previews) {
+            const action = publicPreviewAction(JSON.stringify(preview));
+            if (!action || draftActions.some(candidate => candidate.id === action.id)) {
+              throw new Error("Invalid or duplicate public-safe draft preview");
+            }
+            draftActions.push(action);
+          }
+        }
+        const executive = params.executive ? { ...params.executive } : undefined;
+        const normalized = normaliseExecutiveMetadata(executive);
         if (normalized.error) throw new Error(normalized.error);
-        if (normalized.executive?.items.some(item => item.action_id)) {
+        if (normalized.executive?.items.some(item => item.action_id
+            && !draftActions.some(action => action.id === item.action_id))) {
           throw new Error("Presentation boards cannot create action bindings");
         }
-        const title = requiredText(params.title, 200, "title");
+        if (!normalized.executive?.headline || !normalized.executive.as_of
+            || !normalized.executive.stale_after || !Array.isArray(executive?.source_sections)) {
+          throw new Error("Executive headline, as_of, stale_after and source_sections are required; omit unknown optional owner/url values, not the executive overview");
+        }
+        const now = Date.now();
+        const observations = [normalized.executive.as_of,
+          ...normalized.executive.source_sections.map(section => section.observed_at),
+          ...normalized.executive.kpis.map(kpi => kpi.measured_at)];
+        if (observations.some(value => Date.parse(value) > now)) {
+          throw new Error(`Observation timestamps cannot be in the future. Current UTC: ${new Date(now).toISOString()}. Z means UTC, not local time; preserve the actual source time zone.`);
+        }
+        requiredText(params.title, 200, "title");
         const summary = requiredText(params.summary, 500, "summary");
         const body = requiredText(params.body_md, 20000, "body_md");
         const data = await catalog();
         if (!data.boards.personas.includes(params.persona)) throw new Error("Unknown Council persona");
-        if (params.persona === "curator" && params.boardId !== "media-pulse") {
-          throw new Error("Curator has one durable board: persona=curator; boardId=media-pulse. Do not create a separate Plex or library board.");
+        const allowed = products.get(params.persona) || [];
+        if (!allowed.includes(params.boardId)) {
+          throw new Error(allowed.length
+            ? `Canonical ${params.persona} boardId must be exactly one of: ${allowed.join(", ")}`
+            : `${params.persona} has no private board publication targets; use its existing Media or Scout destination`);
         }
+        const title = AUTOMATIONS.find(automation => automation.persona === params.persona)
+          .boards.find(board => board.id === params.boardId).title;
         const slug = `openclaw-${params.persona}-presentation-${params.boardId}`;
         const receipt = await request("/boards", { boards: [{
           slug, agent_key: params.persona, title, summary, body_md: body,
           visibility: "private", source_path: `openclaw:presentation:${params.persona}:${params.boardId}`,
-          category: "Runtime presentation",
+          category: "Boards",
           metadata: { producer: "openclaw", action_runtime: "openclaw", trust_domain: "private",
+            board_structure_version: 2,
             persona: params.persona, agentId: context.agentId, acting_agent_id: context.agentId,
             sessionKey: context.sessionKey, runId: context.runId || null,
+            ...(sourceBoundPulse ? { pulse_source_facts: context.pulseSourceFacts, physical_session_id: context.sessionId } : {}),
+            ...(draftActions.length ? { action_items: draftActions } : {}),
             ...(normalized.executive ? { executive: normalized.executive } : {}) },
         }] }, assertCurrent);
         if (receipt?.accepted !== 1 || receipt.rejected !== 0 || receipt.results?.length !== 1
@@ -250,6 +332,20 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         }
         return result({ status: "persisted", ...receipt.results[0] });
       },
-    }),
+    });
+  api.registerTool({
+    contextVersion: 2,
+    create: context => boardPublisher(context),
   }, { names: ["presentation_publish_board"] });
+  api.registerTool({
+    contextVersion: 2,
+    create: context => createPulseRefreshTool({
+      context, store: pulseStore, publisher: acting => boardPublisher(acting, true),
+      readFacts: (assertCurrent, signal) => request("/presentation/pulse", {}, () => {
+        signal?.throwIfAborted();
+        assertCurrent();
+      }, signal),
+    }),
+  }, { optional: true, names: ["pulse_boards_refresh"] });
+  return { inspectInfrastructure: () => inspect("infrastructure") };
 }

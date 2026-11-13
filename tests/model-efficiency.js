@@ -94,8 +94,21 @@ const authoredPrecheck = structuredClone(source);
 authoredPrecheck.agents.defaults.compaction.midTurnPrecheck = { enabled: true };
 assert.deepEqual(configureExecutionEfficiency(authoredPrecheck).agents.defaults.compaction,
   authoredPrecheck.agents.defaults.compaction, 'Do not change an explicitly authored precheck');
+const precheckCandidate = configureExecutionEfficiency(source, { midTurnPrecheck: true });
+assert.deepEqual(precheckCandidate, {
+  ...executionExpected,
+  agents: { ...executionExpected.agents, defaults: { ...executionExpected.agents.defaults,
+    compaction: { ...executionExpected.agents.defaults.compaction, midTurnPrecheck: { enabled: true } } } },
+}, 'Opt-in pressure safety must change only the supported flag in addition to existing execution bounds');
+assert.deepEqual(source, before, 'Pressure safety must not mutate authored settings');
+assert.deepEqual(configureExecutionEfficiency(precheckCandidate, { midTurnPrecheck: true }), precheckCandidate);
+assert.equal(configureExecutionEfficiency(precheckCandidate, { midTurnPrecheck: false })
+  .agents.defaults.compaction.midTurnPrecheck.enabled, false, 'Explicit rollback must remain possible');
+const disabledCompaction = structuredClone(source);
+disabledCompaction.agents.defaults.compaction.enabled = false;
+assert.throws(() => configureExecutionEfficiency(disabledCompaction, { midTurnPrecheck: true }), /enabled native compaction/);
 for (const options of [{ searchMaxResults: 0 }, { searchMaxResults: 11 },
-  { fetchMaxChars: 0 }, { fetchMaxChars: 6000.5 }]) {
+  { fetchMaxChars: 0 }, { fetchMaxChars: 6000.5 }, { midTurnPrecheck: 'true' }]) {
   assert.throws(() => configureExecutionEfficiency(source, options));
 }
 for (const mutate of [
@@ -103,6 +116,7 @@ for (const mutate of [
   c => { c.tools.web = { fetch: false }; },
   c => { c.tools.loopDetection = false; },
   c => { c.agents.defaults.compaction = { midTurnPrecheck: 'invalid' }; },
+  c => { c.agents.defaults.compaction = { midTurnPrecheck: { enabled: 'true' } }; },
   c => { c.agents.defaults.$include = '/private'; },
   c => { c.tools.web = { search: { maxResults: -1 } }; },
   c => { c.tools.web = { search: { maxResults: 4.5 } }; },

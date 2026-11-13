@@ -175,7 +175,9 @@ The generated configuration deliberately uses these native contracts:
 | `tools.profile` | `full`; native restrictions and approvals remain authoritative |
 | `tools.toolSearch` | `{ "enabled": true, "mode": "tools" }`; discover deferred tools, inspect schema, invoke exact returned IDs |
 | `skills.workshop.autonomous.mode` | `auto`; not a grant to external accounts or devices |
-| Optional plugins | Not enabled by bundling; add selected load paths, enable entries, and grant selected optional tools through native policy |
+| Presentation transport | Bundled `browser` and `snfx-board-publisher` selected; publisher in native-primary mode at private `http://app:3000/api/frost/boards`, no legacy knowledge sync or automatic specialist publishing |
+| Optional tools | `browser` and source-generated `pulse_boards_refresh` selected; current-invocation permission checks remain required |
+| Other plugins | Not enabled by bundling; add selected load paths, enable entries, and grant selected optional tools through native policy |
 
 From the installation directory, use the installed CLI, not an unrelated host
 version. These commands do not print the full credential-bearing config:
@@ -197,6 +199,10 @@ image, guidance or model-visible arguments. Local model servers need their
 actual installed model and a URL reachable **from the Gateway**; app-side model
 settings alone do not configure OpenClaw. `localhost` inside either container
 does not name the host or another service.
+If the selected provider requires a native plugin, include its exact ID through
+that supported onboarding workflow while preserving the explicit Browser and
+publisher allowlist entries. Do not remove the allowlist or enable unrelated
+providers to silence an unavailable-tool error.
 
 In Athena Admin, configure/enable the OpenClaw integration and select OpenClaw as
 the conversation provider. The generated private app environment already has
@@ -215,11 +221,23 @@ not anonymous access. Preserve the app's private
 `state/data/openclaw-device.json` and `openclaw-device-auth.json` across rebuilds.
 Never replace device identity files to bypass a pairing/scope error.
 
-For the native conversations, Markdown editor and Browser surfaces, explicitly
-set `SNFX_NATIVE_AGENT_MODE_ENABLED=true` in the **app's** private runtime
-environment and recreate the app after qualifying the connection. The installer
-does not set this flag. It also exposes the optional Keeper routes, but does
-not create their schema/extensions; unconfigured Keeper is not ready.
+Fresh `--with-frost` installations set `SNFX_NATIVE_AGENT_MODE_ENABLED=true`
+for the native conversations, Markdown editor and Browser surfaces. Separate
+or older installations must set it in the **app's** private environment and
+recreate the app after qualifying the connection. This also exposes optional
+Keeper routes, but does not create their schema/extensions; unconfigured Keeper
+is not ready.
+
+The fresh installer generates a dedicated private presentation token:
+`FROST_INGEST_TOKEN` in the app's `state/secrets/runtime.env` matches
+`SNFX_FROST_INGEST_TOKEN` in `state/secrets/native.env`. Only the latter file is
+passed to the native container; database, bootstrap-admin and session secrets
+are not. Tokens never enter image build inputs. Preserve this binding when
+rotating/restoring credentials; recreate the corresponding services to reload
+their environments. The internal HTTP endpoint is confined to the private
+application network, not an instruction to expose an unauthenticated public API.
+External action execution requires separate action credentials and native
+approval/policy setup; no action consumer credential is provisioned here.
 
 Selected bundled plugins live at `/opt/athena/extensions/<plugin-id>`:
 `snfx-board-publisher`, `snfx-media`, `snfx-todo`, `snfx-unifi`,
@@ -231,6 +249,95 @@ See [native integration setup](../integrations/openclaw/README.md) for individua
 prerequisites. Additional integrations are not implied by this bundle.
 Apply changes through the native configuration/lifecycle owner, validate them,
 and verify runtime registration; do not hot-edit its internal databases.
+
+### Board automations and AI Browser acceptance
+
+The canonical product catalogue is `public/js/frost/boardProducts.js`.
+Reusable native job definitions are in
+`integrations/openclaw/frost-core/automations.cjs`; they contain generic prompts
+and exact product identities, not somebody else's schedules or source data.
+Keeper and PULSE construct their factual publications in code rather than
+asking a model to reconstruct source records. Other producers still require
+individual source/factual acceptance; publication alone proves storage.
+
+From the trusted checkout, inspect the available private products and prepare
+only the personas you selected:
+
+```sh
+node scripts/frost-onboarding.cjs list
+node scripts/frost-onboarding.cjs boards \
+  --personas grid,forge,pulse --cron '0 8 * * *' --time-zone UTC
+```
+
+The second command is a JSON dry run and changes nothing. Cadence and time
+zone are required; the helper accepts five-field **numeric** cron, including
+ranges, lists and steps. For a different cadence, prepare another explicit
+selection. Work-only HUB/ATLAS and standalone CURATOR are rejected: work stays
+with Scout, and Media is maintained in its existing section.
+
+First configure the selected sources privately in Admin/native settings and
+qualify their read tools. GRID uses configured infrastructure evidence; FORGE
+uses the Admin-configured repository and app-held credential. PULSE's bounded
+environment adapter is not wearable/health/history/goal coverage.
+Keeper additionally requires its separately provisioned schema/extensions,
+HTTPS native endpoint, distinct private read/write credentials, and selected
+`keeper_board_snapshot`/`keeper_board_publish` tools; see
+[native Keeper setup](../integrations/openclaw/README.md).
+Missing sources must remain explicit unavailable/partial coverage.
+
+Once the Gateway, provider authentication, pairing and selected tools are ready,
+create the selected **disabled** jobs in the separate fresh installation:
+
+```sh
+sudo node scripts/frost-onboarding.cjs boards --root /srv/athena \
+  --personas grid,forge,pulse --cron '0 8 * * *' --time-zone UTC --apply
+```
+
+This uses the installed native CLI, isolated `main` sessions and no channel
+delivery. It shares the updater's exclusive `recovery/host.lock`, refuses
+pending maintenance/requests, and refuses reviewed existing-deployment drivers.
+The lock is removed on normal completion, not bypassed if already present.
+Per-job private `native/*.onboarding.json` receipts prevent automatic replay
+after a confirmed or uncertain creation. On failure inspect the receipt and
+actual native jobs with the lifecycle owner before any manual recovery; jobs
+confirmed before a later failure remain disabled. This is not a migration or
+an updater for existing job definitions.
+
+Preparation is not acceptance and does not enable a schedule. Review each
+returned native ID, run one explicitly chosen bounded acceptance through the
+native CLI/UI, check exact source-backed publication receipts and both executive
+and Markdown rendering, then enable only the accepted IDs with the installed
+`cron enable <id>` command. Do not copy production schedules, native databases,
+grants, old boards or a full historical Frost workspace.
+
+For Browser, check the actual installed native executable and render under
+the container's intended sandbox settings:
+
+```sh
+sudo node scripts/frost-onboarding.cjs browser --root /srv/athena
+```
+
+This reuses the native executable qualifier with `--require-sandbox`, a unique
+render witness and a missing-executable rejecting control. It does not change
+seccomp, capabilities, device grants or `browser.noSandbox`. Docker's default
+sandbox can fail on some hosts; treat that as a blocked prerequisite and use
+the separately reviewed [sandbox provisioning guidance](frost-rebuild.md),
+never an automatic `--no-sandbox` fallback. The build-time disposable smoke
+is not sandbox admission.
+
+The pinned native image build also runs the actual installed authority-module
+and native SQLite positive/rejecting controls for current invocation,
+permission ceilings, revocation and missing sessions. Merely declaring plugins
+or `tools.alsoAllow` does not supply these callbacks. Those build controls do
+not exercise Gateway/model transport.
+
+Finally, in an authenticated Athena native conversation, ask the agent to
+discover **Browser** with `tool_search`, inspect the returned schema and invoke
+that exact tool ID through `tool_call`. Open an operator-approved harmless page;
+verify its current content and the actual Browser widget in Athena. Desktop
+`computer` pairing is independent. A successful binary check, HTTP 200 or
+presentation-tool return does not prove this authenticated AI-to-widget path;
+the helper deliberately reports `agentWidget: "not-verified"`.
 
 ## 5. FROST.md and the workspace file structure
 

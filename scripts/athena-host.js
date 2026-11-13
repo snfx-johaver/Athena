@@ -196,6 +196,13 @@ function createHostDriver(config) {
     ? require('./athena-existing-driver').createExistingDriver(config, command, digest, base, waitForHealth) : base;
 }
 
+function withHostLock(root, fn) {
+  const lock = path.join(root, 'recovery', 'host.lock');
+  const fd = fs.openSync(lock, 'wx', 0o600);
+  fs.writeFileSync(fd, String(process.pid)); fs.fsyncSync(fd); fs.closeSync(fd);
+  return Promise.resolve().then(fn).finally(() => fs.unlinkSync(lock));
+}
+
 function createHostUpdater(config, driver = createHostDriver(config), getRelease = fetchRelease) {
   const root = config.root, statusDir = path.join(root, 'status'), requestDir = path.join(root, 'requests');
   const journalFile = path.join(statusDir, 'operation.json');
@@ -208,10 +215,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
     atomicJson(path.join(statusDir, 'executor.json'), { ready, checkedAt: new Date().toISOString() }, 0o644);
   }
   function withLock(fn) {
-    const lock = path.join(root, 'recovery', 'host.lock');
-    const fd = fs.openSync(lock, 'wx', 0o600);
-    fs.writeFileSync(fd, String(process.pid)); fs.fsyncSync(fd); fs.closeSync(fd);
-    return Promise.resolve().then(fn).finally(() => fs.unlinkSync(lock));
+    return withHostLock(root, fn);
   }
   function validateCheckpoint(name) {
     if (!CHECKPOINT.test(name)) throw new Error('Explicit valid checkpoint name required');
@@ -386,4 +390,4 @@ async function main() {
   console.log(`Host ${action} completed`);
 }
 if (require.main === module) main().catch(e => { console.error(e.message); process.exitCode = 1; });
-module.exports = { command, digest, loadConfig, healthOrigin, createDockerDriver, createHostDriver, createHostUpdater, waitForHealth, CHECKPOINT };
+module.exports = { command, digest, loadConfig, healthOrigin, createDockerDriver, createHostDriver, createHostUpdater, withHostLock, waitForHealth, CHECKPOINT };

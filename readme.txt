@@ -851,7 +851,8 @@ Endpoints:
   GET /api/curator/tmdb/person/:id/filmography Plex/Radarr/Seerr comparison
   GET/POST/PUT/DELETE /api/curator/radarr/import-lists[...] Validated list management
 
-Curator has one Media Pulse board (persona=curator, boardId=media-pulse).
+Curator's Media Pulse now links to the existing Media section; standalone
+CURATOR producer boards are retired rather than new canonical products.
 Admin > Integrations > Media stores seven service URL/key pairs; all API keys
 are encrypted in instance secrets and blank/masked saves preserve existing keys.
 SABnzbd adds queue speed/progress and bounded history/failures; Bazarr adds
@@ -1575,6 +1576,8 @@ snfx-online/
     accessTokenRouter.js      Scoped board/knowledge HTTP API and stateless Copilot MCP endpoint
     clientAbandonment.js      True request-abort and premature-response-close detection
     redisDefaults.js          Redis connection defaults
+    pulseBoardFacts.js        Bounded source-generated PULSE facts, actual read clocks and paired canonical boards
+    repositoryBoardEvidence.js Admin-configured repository evidence with actual source refs and bounded coverage
     logger.js                 Structured logging
     globalRateLimitPolicy.js  Public page and safe asset bypass policy for the global limiter
     gracefulShutdown.js       Clean SIGTERM drain. node is PID 1 in the container, and Linux discards a signal to PID 1 that has no handler, so every deploy took a SIGKILL and exited 137 instead of 143
@@ -1827,6 +1830,7 @@ snfx-online/
     athena-existing-driver.js Explicit reviewed external-DB deployment driver; no automatic adoption
     athena-host.js            Host-only named checkpoints, updates and full-state recovery
     athena-install.js         Generic opt-in installation artifacts and verified bootstrap
+    frost-onboarding.cjs      Selected disabled board jobs and sandbox-preserving native browser checks
     audit-exceptions.js       Time-boxed npm audit exceptions for unpublished fixes
     validate-athena-lifecycle.js Explicit disposable Linux Docker lifecycle acceptance
     check-server-js.js         Compile server/tool syntax without executing services
@@ -1900,6 +1904,7 @@ snfx-online/
     exec-policy-rebuild.js   Native execution policy rebuild
     frost-admin-runtime.js   Admin runtime load/save controls
     frost-install.js         Opt-in native installer packaging and private lifecycle isolation
+    frost-onboarding.js      Selected-job receipts, no-replay, shared locks and browser rejecting controls
     frost-hologram.js        Shared hologram rendering
     frost-native-entry.js   Native chat and voice admission
     frost-rebuild.js        Native guidance and staging
@@ -1917,6 +1922,7 @@ snfx-online/
     keeper-inventory.js     Keeper inventory contracts
     keeper-native-unifi-refresh-postgres.js Disposable native UniFi refresh
     keeper-native.js        Native Keeper integration
+    keeper-source-boards.js Exact source-generated Keeper facts, immutable snapshots, authority and receipts
     keeper-ontology.js      Keeper ontology controls
     keeper-real-gateway-acceptance.js Isolated real Gateway Keeper integration
     keeper-structured-knowledge.js Structured Keeper knowledge
@@ -1934,6 +1940,8 @@ snfx-online/
     openclaw-native-candidate.js Native runtime candidate controls
     openclaw-native-cli.cjs   Authoritative settings and fail-closed native operator transport
     pre-listener-lifecycle.js Voice pre-listener lifecycle
+    pulse-source-boards.js   Exact paired PULSE publication, source clocks, native authority and no replay
+    context-pressure-runtime.cjs Foreground context-pressure boundary and pinned runtime transformation controls
     stale-actions.js        Stale action controls
     static-html-cache.js   HTML cache policy
     transcription-language.js Transcription language controls

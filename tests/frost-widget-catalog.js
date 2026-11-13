@@ -806,7 +806,7 @@ check('admin Widgets navigation round-trips the exact backend contract', () => {
   assert.match(adminJs, /document\.getElementById\(`widget-\$\{item\.id\}-settings-template`\)/);
   assert.match(adminJs, /checkbox\.setAttribute\('aria-labelledby', title\.id\)/);
   assert.match(adminHtml, /github\.com\/settings\/personal-access-tokens\/new/);
-  assert.match(adminHtml, /read-only Metadata, Issues, Pull requests, and Actions permissions/);
+  assert.match(adminHtml, /read-only Metadata, Contents, Issues, Pull requests, and Actions permissions/);
   assert.match(adminHtml, /saved token is encrypted server-side/);
   assert.match(server, /githubTokenEncrypted:\s*githubToken \? encrypt\(githubToken\) : ''/);
   assert.match(server, /decrypt\(String\(widgetSettings\.githubTokenEncrypted \|\| ''\)\)/);

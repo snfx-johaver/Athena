@@ -2,6 +2,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const vm = require('node:vm');
 const ui = require('../public/js/executive-boards');
 const now = Date.parse('2026-11-11T12:00:00Z');
 const executive = {
@@ -21,7 +22,7 @@ const executive = {
 };
 const board = {
   slug: 'openclaw-grid-presentation-infrastructure-pulse', agent_key: 'grid', visibility: 'private',
-  metadata: { action_runtime: 'openclaw' },
+  metadata: { action_runtime: 'openclaw', trust_domain: 'private' },
 };
 let checks = 0;
 async function check(label, fn) {
@@ -61,6 +62,125 @@ function actionHarness(fetchImpl) {
   return { queue, button, state, status, renders: () => renders };
 }
 async function main() {
+  await check('only architecture products appear, with one backing board per product and trust domain', () => {
+    const old = { ...board, slug: 'openclaw-grid-runtime' };
+    const current = { ...board, metadata: { ...board.metadata, trust_domain: 'private', board_structure_version: 2 } };
+    assert.deepEqual(ui.visibleBoards([old]), []);
+    assert.deepEqual(ui.visibleBoards([old, current]), [current]);
+    assert.equal(old.slug, 'openclaw-grid-runtime');
+    const work = { ...current, slug: 'scout-forge-repository-status', agent_key: 'forge',
+      metadata: { producer: 'scout', action_runtime: 'scout',
+      trust_domain: 'work', board_structure_version: 2 } };
+    assert.deepEqual(ui.visibleBoards([old, work]), [work]);
+    const activity = { ...old, slug: 'openclaw-grid-activity',
+      metadata: { producer: 'openclaw', action_runtime: 'openclaw' } };
+    assert.deepEqual(ui.visibleBoards([activity, current]), [current]);
+    assert.deepEqual(ui.visibleBoards([activity, work]), [work]);
+    const malformed = { ...current, slug: 'openclaw-grid-presentation-grid',
+      metadata: { ...current.metadata, producer: 'openclaw' } };
+    assert.deepEqual(ui.visibleBoards([activity, malformed]), [],
+      'A wrong-product publication must never create another catalogue product');
+    assert.deepEqual(ui.visibleBoards([malformed, current, work]), [current, work],
+      'Keep malformed products off navigation without hiding real work products');
+    assert.equal(malformed.slug, 'openclaw-grid-presentation-grid');
+    const retiredAtlas = { ...activity, agent_key: 'atlas', slug: 'openclaw-atlas-presentation-cto-pulse' };
+    const workAtlas = { ...retiredAtlas, slug: 'atlas-cto-radar',
+      metadata: { producer: 'scout', action_runtime: 'scout', trust_domain: 'work' } };
+    assert.deepEqual(ui.visibleBoards([retiredAtlas, workAtlas]), [workAtlas],
+      'the architecture assigns ATLAS to work; retain old private data without advertising an unsupported product');
+    assert.equal(retiredAtlas.slug, 'openclaw-atlas-presentation-cto-pulse');
+    const team = { ...work, agent_key: 'hub', slug: 'hub-one-on-one-prep' };
+    const duplicate = { ...team, slug: 'hub-team-pulse' };
+    assert.deepEqual(ui.visibleBoards([duplicate, team]), [team], 'Keep the source-bound HUB team identity');
+    const products = require('../public/js/frost/boardProducts');
+    assert.equal(products.title({ ...team, title: 'One-on-One Prep Board' }), 'Team Pulse');
+    assert.equal(products.title({ ...current, title: 'Infrastructure status - date' }), 'Infra Pulse');
+    assert.equal(products.find({ ...current, agent_key: 'constructor' }), null);
+  });
+  await check('compact rows remove duplicate descriptions while full context and follow-up stay accessible', () => {
+    const duplicate = render({ executive: { ...executive, items: [{
+      id: 'one', type: 'issue', title: 'A real finding', detail: ' A  real finding ',
+    }] } });
+    const copy = duplicate.match(/<div class="eb-item-copy">([\s\S]*?)<\/div>/)[1];
+    assert.doesNotMatch(copy, /<p>/);
+    const full = 'Distinct evidence and next step. '.repeat(30);
+    const html = render({ executive: { ...executive, items: [{
+      id: 'two', type: 'issue', title: 'A real finding', detail: full, owner: 'Verified owner',
+    }] } });
+    assert.match(html, /eb-item-copy has-context/);
+    assert(html.includes(full.trim()), 'Keep complete evidence in the expandable review');
+    assert.match(html, /<div class="eb-followup-body">/);
+    assert.match(html, /<textarea readonly/);
+    assert.match(html, /class="eb-evidence-layout"><section/);
+    assert.match(html, /<\/section><div data-eb-live/);
+    const work = { ...board, slug: 'atlas-cto-radar', agent_key: 'atlas',
+      metadata: { action_runtime: 'scout', trust_domain: 'work' } };
+    assert.doesNotMatch(render({ board: work }), /data-eb-live/);
+  });
+  await check('each finding keeps its source and action, with a review-only runtime-specific follow-up', () => {
+    const item = { id: 'linked', type: 'issue', title: 'Source finding', detail: 'Check the source first',
+      url: 'https://example.org/article', action_id: 'inspect', status: 'open' };
+    const html = render({ executive: { ...executive, items: [item] } });
+    assert.match(html, /href="https:\/\/example.org\/article"/);
+    assert.match(html, /data-eb-action="inspect"/);
+    assert.match(html, /boardFollowup=openclaw-grid-presentation-infrastructure-pulse/);
+    assert.match(html, /<textarea readonly/);
+    const work = render({ board: { ...board, metadata: { action_runtime: 'scout', trust_domain: 'work' } },
+      executive: { ...executive, items: [item] } });
+    assert.match(work, /Follow up with Scout/);
+    assert.doesNotMatch(work, /href="\/frost\?boardFollowup/);
+    assert.match(ui.followupPrompt({ ...board, checksum: 'a'.repeat(64) }, item), /reviewed checksum: a{64}/);
+  });
+  await check('the actual follow-up route rereads private context, preserves busy drafts and only prefills, never sends', async () => {
+    const source = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
+    const start = source.indexOf('      const boardFollowupParams = ');
+    const end = source.indexOf('\n      // The homepage owns', start);
+    assert(start > 0 && end > start);
+    const fresh = { ...board, checksum: 'b'.repeat(64), title: 'Freshly read board' };
+    async function run({ candidate = fresh, text = '', busy = false, clearing = false,
+      native = true, items = [{ id: 'urgent', title: 'Current finding' }] } = {}) {
+      let completed, started = 0, opened = 0;
+      const errors = [];
+      const input = { value: text, dispatchEvent: event => assert.equal(event.type, 'input') };
+      vm.runInNewContext(source.slice(start, end), {
+        URLSearchParams, Event, frostStandalonePage: true,
+        window: { location: { search: `?boardFollowup=${board.slug}&boardItem=urgent` },
+          SNFXNativeAgentModeEnabled: native, SNFXExecutiveBoards: ui },
+        historyReady: { then(fn) {
+          completed = Promise.resolve().then(fn);
+          return { catch(fn) { completed = completed.catch(fn); } };
+        } },
+        fetch: async (url, options) => {
+          assert.equal(url, `/api/boards/${board.slug}`);
+          assert.equal(options.cache, 'no-store');
+          return { ok: true, json: async () => ({ board: candidate }) };
+        },
+        frostExecutiveData: value => { assert.equal(value, candidate); return { items }; },
+        inputEl: input, chatInFlight: busy, historyClearing: clearing, nativeFrostAgentId: 'main',
+        startNativeConversation: async id => { assert.equal(id, 'main'); started++; },
+        openFrostPanel: () => { opened++; }, reportNativeHistoryError: error => errors.push(error.message),
+      });
+      await completed;
+      return { input, started, opened, errors };
+    }
+    const result = await run();
+    assert.match(result.input.value, /Infra Pulse: Current finding/);
+    assert.match(result.input.value, /reviewed checksum: b{64}/);
+    assert.equal(result.started, 1);
+    assert.equal(result.opened, 1);
+    assert.deepEqual(result.errors, []);
+    for (const options of [
+      { candidate: { ...fresh, metadata: { action_runtime: 'scout', trust_domain: 'work' } } },
+      { candidate: { ...fresh, metadata: { action_runtime: 'openclaw', trust_domain: 'work' } } },
+      { text: 'My existing draft' }, { busy: true }, { clearing: true }, { native: false }, { items: [] },
+    ]) {
+      const blocked = await run(options);
+      assert.equal(blocked.started, 0);
+      assert.equal(blocked.opened, 0);
+      assert.equal(blocked.input.value, options.text || '');
+      assert.equal(blocked.errors.length, 1);
+    }
+  });
   await check('prioritizes actual overdue/critical items without hiding urgent items behind the bounded summary', () => {
     const data = ui.model(executive, now);
     assert.deepEqual(data.active.map(item => item.id), ['due', 'urgent', 'later']);
@@ -210,7 +330,9 @@ async function main() {
       const application = source.match(/<script src="\/js\/app\.js\?v=\d+"><\/script>/);
       assert.ok(renderer && application, 'Both versioned scripts must actually be loaded');
       assert.ok(renderer.index < application.index, 'The renderer must load before the application');
-      assert.match(source, /executive-boards\.css\?v=1/);
+      assert.match(source, /executive-boards\.css\?v=3/);
+      const products = source.match(/<script src="\/js\/frost\/boardProducts\.js\?v=\d+"><\/script>/);
+      assert.ok(products && products.index < renderer.index, 'Load the shared catalogue before its consumers');
     }
     const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
     assert.match(app, /Submitting request\\u2026/);

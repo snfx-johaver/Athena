@@ -38,11 +38,24 @@ try {
   assert.equal(config.tools.profile, 'full');
   assert.deepEqual(config.tools.toolSearch, { enabled: true, mode: 'tools' });
   assert.equal(config.skills.workshop.autonomous.mode, 'auto');
-  assert.equal(config.plugins, undefined, 'bundling optional sources grants no integration authority');
+  assert.deepEqual(config.plugins.allow, ['browser', 'snfx-board-publisher']);
+  assert.deepEqual(config.plugins.entries.browser, { enabled: true });
+  assert.deepEqual(config.plugins.load.paths, ['/opt/athena/extensions/snfx-board-publisher']);
+  assert.deepEqual(config.plugins.entries['snfx-board-publisher'], {
+    enabled: true, config: { nativePrimary: true, endpoint: 'http://app:3000/api/frost/boards' },
+  });
+  assert.deepEqual(config.tools.alsoAllow, ['browser', 'pulse_boards_refresh']);
+  assert.equal(config.plugins.entries['snfx-keeper-native'], undefined, 'optional account/source plugins remain unconfigured');
   assert.equal(config.gateway.auth.mode, 'password');
   const runtime = fs.readFileSync(path.join(root, 'state', 'secrets', 'runtime.env'), 'utf8');
   assert(runtime.includes(`OPENCLAW_GATEWAY_PASSWORD=${config.gateway.auth.password}\n`));
   assert(runtime.includes('OPENCLAW_GATEWAY_URL=ws://frost:18789/\n'));
+  assert(runtime.includes('SNFX_NATIVE_AGENT_MODE_ENABLED=true\n'));
+  const presentationToken = /^FROST_INGEST_TOKEN=([a-f0-9]{64})$/m.exec(runtime)?.[1];
+  assert(presentationToken);
+  assert.deepEqual(native.env_file, ['./state/secrets/native.env']);
+  assert.equal(fs.readFileSync(path.join(root, 'state', 'secrets', 'native.env'), 'utf8'),
+    `SNFX_FROST_INGEST_TOKEN=${presentationToken}\n`, 'native receives only its own publisher token, not database/admin/session secrets');
   assert.match(config.gateway.auth.password, /^[a-f0-9]{64}$/);
 
   const buildRoot = path.join(root, 'native', 'build');
@@ -64,6 +77,14 @@ try {
   assert.match(fs.readFileSync(path.join(publisher, 'index.mjs'), 'utf8'), /require\("\.\/safe-mcp-catalogue\.cjs"\)/);
   assert(fs.existsSync(path.join(publisher, 'safe-mcp-catalogue.cjs')));
   assert(fs.existsSync(path.join(publisher, 'agent-authorization.cjs')));
+  const loadBoardTools = spawnSync(process.execPath, ['--input-type=module', '-e',
+    'const {pathToFileURL}=await import("node:url");'
+      + 'const tools=await import(pathToFileURL(process.argv[1]));'
+      + 'if(typeof tools.createKeeperBoardTools!=="function")throw Error("Missing packaged Keeper board factory");',
+    path.join(buildRoot, 'bundle', 'extensions', 'snfx-keeper-native', 'board-tools.mjs')],
+  { encoding: 'utf8', timeout: 10000 });
+  assert.equal(loadBoardTools.status, 0,
+    `Keeper board tools and sibling canonical publisher must load from the actual fresh bundle: ${loadBoardTools.stderr}`);
   const workspace = path.join(root, 'native', 'state', 'workspace');
   assert.deepEqual(fs.readdirSync(workspace).sort(), [...GUIDANCE].sort(), 'no legacy projections or automatic detail loading');
   for (const name of GUIDANCE) assert.deepEqual(fs.readFileSync(path.join(workspace, name)),
@@ -75,10 +96,11 @@ try {
     assert.equal(entry.bytes, bytes.length);
     assert.equal(entry.sha256, sha256(bytes));
     assert(!bytes.includes(Buffer.from(config.gateway.auth.password)), 'generated credentials never enter the build');
+    assert(!bytes.includes(Buffer.from(presentationToken)), 'publisher credentials never enter the build');
     assert(!bytes.includes(Buffer.from(config.agents.defaults.model.primary)), 'private model selection never enters the build');
   }
   if (process.platform !== 'win32') {
-    for (const file of [configPath, path.join(workspace, 'USER.md')]) {
+    for (const file of [configPath, path.join(workspace, 'USER.md'), path.join(root, 'state', 'secrets', 'native.env')]) {
       assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     }
   }
@@ -120,6 +142,7 @@ try {
   generateInstall({ root: defaultRoot, source: true });
   assert.deepEqual(Object.keys(json(path.join(defaultRoot, 'compose.yaml')).services).sort(), ['app', 'db', 'redis']);
   assert(!fs.existsSync(path.join(defaultRoot, 'native')));
+  assert(!fs.existsSync(path.join(defaultRoot, 'state', 'secrets', 'native.env')));
   assert(!fs.readFileSync(path.join(defaultRoot, 'state', 'secrets', 'runtime.env'), 'utf8').includes('OPENCLAW'));
 
   const cliRoot = path.join(temp, 'cli');
