@@ -12,6 +12,11 @@ integrations; the original SNFX/FROST installation is one configured instance.
 
 Environment: Node.js on Alpine Linux (Docker), behind an operator-owned proxy.
 Installation, signed updates and recovery: docs/athena-lifecycle.md.
+Fresh full-stack build and AI-assisted setup: docs/full-stack-setup.md.
+That guide covers selectable services, container/infrastructure prerequisites,
+critical OpenClaw configuration and the native FROST.md workspace structure.
+It is the new-deployment entry point; historical NAS examples below are not
+portable installation defaults and must not supply another instance's values.
 Platform/instance classification: docs/athena-instance-boundaries.md.
 Stable snfx/Frost storage and API identifiers remain for compatibility.
 

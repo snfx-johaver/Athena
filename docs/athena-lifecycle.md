@@ -1,5 +1,10 @@
 # ATHENA OS installation and updates
 
+For a new deployment's service choices, full-stack prerequisites, OpenClaw
+configuration and native workspace layout, start with the
+[full-stack setup guide](full-stack-setup.md). This document owns the installer,
+update and recovery lifecycle; optional services are not implicitly provisioned.
+
 ATHENA OS means **AI Tool-enabled Human-centric Network Architecture OS**.
 It is the platform, not the configured instance name. `package.json.version`
 is the single authoritative semantic product version.

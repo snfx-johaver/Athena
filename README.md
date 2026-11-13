@@ -17,10 +17,15 @@ than "New installation (3)".
 | **Whisper / XTTS** | Optional, separately deployed speech-to-text / text-to-speech |
 
 Athena is the cockpit, not another AI engine hiding behind the dashboard.
-Deploy and configure your AI services separately, then connect them in Admin.
-No GPU? No voice services? Start without them.
+The installer can include OpenClaw; choose additional AI services separately
+and connect them in Admin. No GPU? No voice services? Start without them.
 
 ## Get started
+
+**For a full-stack or AI-assisted deployment, start with the
+[full-stack setup guide](docs/full-stack-setup.md).** It covers service selection,
+containers and infrastructure, critical OpenClaw configuration, the native
+`FROST.md` workspace structure, private configuration and readiness checks.
 
 You need a Linux host with **Docker Compose v2** and **Node.js 24.20 or newer**
 for the installation tools.
@@ -37,6 +42,20 @@ Open **http://127.0.0.1:9900** on the host when it finishes; use an HTTPS revers
 proxy for remote access. The
 [installation guide](docs/athena-lifecycle.md) also covers signed releases
 and updates; no public release feed is required for a local build.
+
+**Include native AI:** choose your exact OpenClaw provider/model and add
+`--with-frost` on a fresh source installation:
+
+```sh
+sudo env FROST_MODEL='provider/model' node scripts/athena-install.js \
+  --local /srv/athena 9900 --start --with-frost
+```
+
+Replace `provider/model` before running. This adds the pinned Gateway,
+persistent native state and eight generic guidance files. Provider login,
+device pairing, optional plugins and native UI enablement still require the
+[configuration steps](docs/full-stack-setup.md#4-critical-openclaw-configuration).
+It does not deploy speech, search, model servers or household integrations.
 
 After installation:
 
@@ -74,6 +93,7 @@ Use Node.js **24.20 or newer**. Fast CI runs offline; do not point tests at a
 live installation.
 
 For the longer version:
+[full-stack setup and optional services](docs/full-stack-setup.md),
 [installation and updates](docs/athena-lifecycle.md),
 [platform versus instance](docs/athena-instance-boundaries.md),
 and [technical reference](readme.txt).

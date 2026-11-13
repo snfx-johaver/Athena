@@ -1,0 +1,423 @@
+# Athena full-stack build and setup guide
+
+**Start here for a new deployment, including AI-assisted setup.** Athena is the
+application; OpenClaw is the native AI runtime. A working application container
+alone does not provide models, voice, search, memory or access to your services.
+This guide maps those dependencies and lets you choose them without inheriting
+the original installation's accounts, infrastructure or personal guidance.
+
+The commands below target the supported **Linux deployment host**, run from a
+trusted source checkout unless a different directory is stated. They are not
+Windows PowerShell commands. For installation, updates and recovery details,
+use [the lifecycle guide](athena-lifecycle.md).
+
+## 1. Choose the installation before running anything
+
+An AI helping with deployment must establish:
+
+- Is this a new, empty installation or an existing deployment? Never apply the
+  fresh installer to existing state, attach an existing database, or replace a
+  running Gateway to make setup easier.
+- Which optional services does the operator want, and which already exist?
+  Connect existing authorized services rather than duplicating them.
+- Which model/provider, host resources, storage roots and public HTTPS origin
+  will this instance use? Ask for missing choices; never infer private values
+  from historical reports, fixtures, legacy Compose or another installation.
+
+Choose **core only**, **core + native AI**, or **core + native AI + selected
+capabilities**. The last is the full-stack route: work through every selected
+row below. Selection is a deployment checklist, **not an implemented Compose
+profile or an all-services installer flag**.
+
+| Selection | Required services / infrastructure | Provisioning and configuration owner |
+| --- | --- | --- |
+| Core (always) | Athena app, dedicated PostgreSQL 16, Redis | Source installer includes all three; no external DB/cache required |
+| Native AI (recommended for the AI interface) | OpenClaw Gateway, persistent native state, authenticated model provider or separately hosted model server | `--with-frost` includes the pinned Gateway; operator supplies provider authentication/model |
+| Voice input | Transcription service, microphone, HTTPS or browser localhost secure context | Optional Whisper recipe below, or your compatible service; endpoint in Athena Admin |
+| Voice output | XTTS and/or compatible TTS service such as Kokoro/LocalAI, installed voices/models | Separately deploy chosen upstream runtime; endpoint/voice in Admin |
+| Web search | SearXNG with JSON search; official OpenClaw SearXNG plugin | Separately deploy SearXNG; configure native plugin and, if used, Athena's direct search |
+| Native Browser / GitHub tools | Gateway Chromium and `gh`, private provider/account authorization | Included binaries in the native image; native configuration and account authorization still required |
+| Knowledge / semantic retrieval | Keeper schema, compatible PostgreSQL extensions, embedding provider | Explicit staged qualification/migrations; **not** part of the default database bootstrap |
+| Home / infrastructure widgets | Your Home Assistant, UniFi, Portainer or other supported services; selected native plugins/MCP servers | Operator-owned services and private native configuration; enable relevant widgets in Admin |
+| Music / tasks | Spotify/Sonos/Cast or Microsoft To Do accounts, native plugins and optional CLIs | Private account authorization; no new model server required |
+| Media processing | Radarr/Sonarr/Bazarr as needed, optional isolated media worker and processor, explicit library/scratch mounts | Separate worker Compose recipe and Admin integration |
+| Isolated browser tasks (alternative path) | Separate browser-worker and planner model | Not needed for native Browser; existing isolated-worker deployment contract only |
+| NAS metrics / Kometa | Optional metrics helper or Kometa runner, explicit host paths and source services | Operator-managed sidecars, not core requirements |
+| Observability / remote access / updates | Optional Loki/Grafana/Alloy, operator-owned DNS/TLS reverse proxy, backups; signed release source and host executor for managed updates | External infrastructure; not automatically deployed by Athena |
+
+Omitted capabilities must remain disabled or visibly unconfigured. Bundled
+plugin code, an enabled widget, or a configured URL does not provision its
+service or authorize an account. Do not start schedules, imports, playback,
+publishing, device actions or media processing merely to demonstrate setup.
+
+## 2. Host and storage prerequisites
+
+Use Linux, **Node.js >=24.20.0**, Docker Engine and **Docker Compose v2**.
+The installer needs root/appropriate host permissions for Docker and bind-mount
+ownership. Image builds need internet access to their pinned base images and
+package/browser downloads. Reserve disk for images, PostgreSQL, uploads, native
+state and any selected model caches; size RAM/CPU/VRAM for the actual models
+and concurrency. There is no single verified minimum for every optional stack.
+The core and a cloud-backed Gateway require no GPU.
+
+Use an empty installation directory **outside the checkout**, for example
+`/srv/athena`. Keep private runtime files, model caches, account credentials and
+backups outside source/build contexts. Do not use `docker-compose.legacy.yml`
+as a new-install template: it is an existing NAS topology with additional host
+mount requirements, not the portable full stack.
+
+## 3. Install core and, optionally, the native Gateway
+
+From the trusted checkout, choose **one** command. Core only:
+
+```sh
+sudo node scripts/athena-install.js --local /srv/athena 9900 --start
+```
+
+Core + native AI: replace `provider/model` with the exact native provider/model
+you intend to authorize. Keep `--with-frost` last:
+
+```sh
+sudo env FROST_MODEL='provider/model' node scripts/athena-install.js \
+  --local /srv/athena 9900 --start --with-frost
+```
+
+The installer generates distinct private database/session/admin credentials,
+prepares persistent storage ownership, builds images, applies the app schema
+and checks service health. The native option also generates a private Gateway
+password, native configuration and generic workspace guidance. It does **not**
+authenticate your model, activate optional plugins or deploy the other rows in
+the selection table. It is source-only; signed app updates do not upgrade the
+Gateway. An existing independently managed Gateway should stay with its owner;
+install core only and connect that Gateway in Admin instead.
+
+Use `--generate-only` instead of `--start` only for artifact review. It builds
+and starts nothing, and is **not resumable by rerunning the installer**: a
+nonempty target is rejected. Manual completion then requires the ownership,
+config validation, schema and health sequence in `scripts/athena-install.js`;
+bare `compose up` is not a substitute. Prefer `--start` for a normal bootstrap.
+On failure, preserve the generated private state and diagnose the actual error;
+do not delete data or choose another target just to bypass the failure.
+
+The generated layout is:
+
+```text
+/srv/athena/
+  compose.yaml                   generated service topology
+  active-image.json              app image selection overlay
+  host.json                      host lifecycle metadata
+  database/                      dedicated app PostgreSQL data
+  state/
+    data/                        content, device pairing and app runtime files
+    uploads/                     persistent user uploads
+    config/                      instance configuration files
+    custom/                      instance custom resources
+    secrets/
+      runtime.env                private app/bootstrap/Gateway environment
+      database.env               private PostgreSQL bootstrap environment
+  requests/                      app-to-host update requests
+  status/                        host-owned, read-only to the app
+  recovery/                      private app checkpoints
+  native/                        only with --with-frost
+    build/                       allowlisted native image inputs; no secrets
+    build-manifest.json          input byte counts and SHA-256 hashes
+    state/                       private native sessions/config/credentials
+      openclaw.json
+      workspace/                 guidance files described below
+```
+
+The native state mount is `/home/node/.openclaw` inside `frost`; the workspace
+is `/home/node/.openclaw/workspace`. The app never mounts that state. Back it up
+separately: the app lifecycle's `state/` checkpoints do not include `native/`.
+
+### First sign-in and remote access
+
+Open the loopback app at port 9900. Read the generated admin credential **locally**
+from `state/secrets/runtime.env`; do not paste it into AI chat, logs or an issue.
+First sign-in requires changing both username and password. Remove the initial
+bootstrap password from runtime configuration after setup; changing it does not
+reset an existing account.
+
+In the private runtime environment, set `ALLOWED_ORIGINS` to every exact browser
+origin you actually use (scheme, host and port; no path or trailing slash).
+The installer initially permits `http://localhost:9900`; using
+`http://127.0.0.1:9900` also requires that distinct origin. For remote use, provide
+your own DNS/TLS reverse proxy, preserve WebSocket upgrades and streaming, and
+set `SESSION_COOKIE_SECURE=true` once serving HTTPS. Keep app access behind the
+trusted proxy; the server trusts one proxy hop. Do not expose DB, Redis, Gateway,
+model or worker ports publicly. A containerized proxy needs an explicitly
+configured private network route; its loopback is not the Docker host's.
+
+After editing runtime environment files, recreate the app (a restart alone does
+not reload Compose `env_file` values). From the installation directory:
+
+```sh
+sudo docker compose -f compose.yaml -f active-image.json up -d --wait app
+```
+
+## 4. Critical OpenClaw configuration
+
+Use the **generated pinned image/configuration**, not a random latest upstream
+image or a copied household config. The source recipe is
+`integrations/openclaw/upgrade-runtime.Dockerfile`; it pins the upstream digest
+and applies repository compatibility patches. The native image also contains
+Chromium and GitHub CLI. Installed binaries are not account or sandbox readiness.
+
+The generated configuration deliberately uses these native contracts:
+
+| Setting | Fresh native value / requirement |
+| --- | --- |
+| `gateway.mode`, `bind`, `port` | `local`, `lan`, `18789`; reachable on the private Compose application network, no published host port |
+| `gateway.auth` | Password mode with a generated private password, shared only with app runtime configuration |
+| `agents.ownership` / `agents.entries.main` | `explicit` / native primary agent; use `agents.entries`, not legacy `agents.list` |
+| `agents.defaults.workspace` | `/home/node/.openclaw/workspace` |
+| `agents.defaults.model.primary` | Your explicit `FROST_MODEL`; credentials are configured separately through native onboarding |
+| `tools.profile` | `full`; native restrictions and approvals remain authoritative |
+| `tools.toolSearch` | `{ "enabled": true, "mode": "tools" }`; discover deferred tools, inspect schema, invoke exact returned IDs |
+| `skills.workshop.autonomous.mode` | `auto`; not a grant to external accounts or devices |
+| Optional plugins | Not enabled by bundling; add selected load paths, enable entries, and grant selected optional tools through native policy |
+
+From the installation directory, use the installed CLI, not an unrelated host
+version. These commands do not print the full credential-bearing config:
+
+```sh
+sudo docker compose -f compose.yaml -f active-image.json exec frost \
+  node /app/openclaw.mjs config validate
+sudo docker compose -f compose.yaml -f active-image.json exec frost \
+  node /app/openclaw.mjs models status
+sudo docker compose -f compose.yaml -f active-image.json exec frost \
+  node /app/openclaw.mjs health --json
+```
+
+Configure provider authentication using that runtime's supported onboarding/auth
+workflow; inspect its `--help` for provider-specific options. A subscription
+login, API key and local model endpoint are different setups. Keep credentials
+under persistent native state or its supported secret provider, never in the
+image, guidance or model-visible arguments. Local model servers need their
+actual installed model and a URL reachable **from the Gateway**; app-side model
+settings alone do not configure OpenClaw. `localhost` inside either container
+does not name the host or another service.
+
+In Athena Admin, configure/enable the OpenClaw integration and select OpenClaw as
+the conversation provider. The generated private app environment already has
+`OPENCLAW_GATEWAY_URL=ws://frost:18789/` and its matching
+`OPENCLAW_GATEWAY_PASSWORD`. For a separate Gateway use its authorized
+`ws://`/`wss://` address and password, not `/v1/chat/completions` or a token
+substituted for a password. Saved Admin values take precedence over environment
+fallbacks; check both when diagnosing a mismatch.
+
+Trigger the app's native connection, then review and approve **that exact app
+device** through native pairing. Password authentication alone is not device
+pairing. Agent execution requires `operator.read`, `operator.write` and
+`operator.approvals`; account/configuration editors additionally require
+`operator.admin`. Grant only the intended device/features through native policy,
+not anonymous access. Preserve the app's private
+`state/data/openclaw-device.json` and `openclaw-device-auth.json` across rebuilds.
+Never replace device identity files to bypass a pairing/scope error.
+
+For the native conversations, Markdown editor and Browser surfaces, explicitly
+set `SNFX_NATIVE_AGENT_MODE_ENABLED=true` in the **app's** private runtime
+environment and recreate the app after qualifying the connection. The installer
+does not set this flag. It also exposes the optional Keeper routes, but does
+not create their schema/extensions; unconfigured Keeper is not ready.
+
+Selected bundled plugins live at `/opt/athena/extensions/<plugin-id>`:
+`snfx-board-publisher`, `snfx-media`, `snfx-todo`, `snfx-unifi`,
+`snfx-portainer`, `snfx-keeper-native`, and `snfx-market-data`.
+Use `plugins.load.paths`, include selected IDs in an explicit `plugins.allow`
+list if present, set `plugins.entries.<id>.enabled`, configure required private
+settings, and grant the relevant optional tools. Preserve unrelated policy.
+See [native integration setup](../integrations/openclaw/README.md) for individual
+prerequisites. Additional integrations are not implied by this bundle.
+Apply changes through the native configuration/lifecycle owner, validate them,
+and verify runtime registration; do not hot-edit its internal databases.
+
+## 5. FROST.md and the workspace file structure
+
+Use `integrations/openclaw/native-guidance/` as the **fresh-install template**.
+The installer copies these eight files byte-for-byte into the private workspace:
+
+| File (case-sensitive on Linux) | Canonical purpose |
+| --- | --- |
+| `AGENTS.md` | Minimal runtime invariants, evidence, authority and deferred-tool invocation |
+| `IDENTITY.md` | Assistant name, role and avatar metadata |
+| `SOUL.md` | Local personality, voice and language style |
+| `USER.md` | This installation's working preferences; never another owner's profile |
+| `FROST.md` | Architecture and navigation map, not a second policy engine |
+| `frost-writing.md` | Writing and attribution methods |
+| `frost-toolsuse.md` | Tool schemas, Browser and execution/presentation methods |
+| `frost-memory-strategy.md` | Selective recall, Keeper, grounding and learning |
+
+The requested `frost.md` is **`FROST.md`** in this repository. Do not create a
+lowercase duplicate. Native bootstrap reads `AGENTS.md`, `SOUL.md`,
+`IDENTITY.md` and `USER.md`; `FROST.md` and the three method files are on-demand
+detail. A link does not load a file. Confirm installed loader/hooks and worker
+filters before moving required guidance out of bootstrap.
+
+Athena owns authentication, transport, UX and presentation. OpenClaw owns
+reasoning, sessions, tools, skills, memory, delegation and execution. Markdown
+does not grant permissions. Keep each rule in its canonical owner rather than
+adding routers, legacy persona boundaries or copies in every file.
+
+Personalize only the private workspace through supported native file APIs,
+preserving revisions and readback. Do not edit committed generic templates to
+encode a deployment. Existing private identity/personality/preferences must not
+be overwritten. `native-guidance/scripts/frost-guidance.py` is retired and
+inert; the historical `frost-core/` staged-rebuild generator is not the live
+workspace owner. File edits do not replace guidance already injected into an
+active turn; verify a fresh session's loaded guidance.
+
+## 6. Complete the selected optional services
+
+Deploy these privately, with persistent state/model storage where required.
+Use upstream deployment instructions for services without a portable production
+recipe here; do not invent an image, download URL, shared credential or claim
+that a configuration key deploys a container. Additional services on this
+Compose project's application network can use service DNS. Independently managed
+services need explicit private routing/TLS and authentication. Never attach a
+new service to the internal database network just to give it internet access.
+
+### Speech and local models
+
+The optional [Whisper recipe](../integrations/whisper/README.md) builds from the
+narrow `integrations/whisper` context. It requires NVIDIA CUDA/container GPU
+support and the pinned model snapshots in a Hugging Face cache mounted at
+`/home/whisper/.cache/huggingface`, readable by UID/GID 10001. A fresh empty
+cache is insufficient: this service loads local-only and deliberately has no
+CPU fallback. Its container port is 8000, health path `/health`, and batch/WS
+transcription path `/v1/audio/transcriptions`. Provision the documented snapshots
+before startup, not by copying another installation's private cache wholesale.
+Without that GPU/cache, choose another supported transcription service or omit
+voice input.
+
+Configure transcription, TTS, voice and optional writing/embedding models in
+Admin's AI/voice/integration settings. XTTS uses the configured `coquiTtsUrl`
+(or private `COQUI_TTS_URL` fallback); the health probe is `/speakers`, **not**
+`/health`. Supply your own licensed voice resources; the original custom voice
+is not provisioned by this repository. Kokoro fallback needs its own
+`KOKORO_TTS_URL` and an actually installed `TTS_FALLBACK_VOICE`.
+`FROST_ENABLED` controls custom XTTS routing, not whether the native Gateway is
+enabled. Inspect the reported TTS provider/fallback rather than treating any
+audio as proof that the selected engine ran. Writing and embeddings are
+separate capabilities, not automatically supplied by a chat model.
+
+### Search and external integrations
+
+Deploy SearXNG with JSON in `search.formats` and `server.method: "GET"`.
+Follow [the official-plugin configuration guide](openclaw-searxng-plugin.md):
+provide `SEARXNG_BASE_URL` to the **Gateway** and install/configure the official
+`searxng` plugin. The repository helper changes native configuration and may
+migrate a legacy route; review its steps before using it on an existing Gateway.
+Athena's optional direct search also needs its own configured endpoint.
+Neither SearXNG nor the Gateway implies an MCP hub: deploy/configure MCP servers
+only for integrations you actually select.
+
+Home Assistant needs your authorized native/MCP integration and explicit Admin
+widget entity mapping. UniFi/Portainer need their own endpoints, certificate
+trust and private credentials; no LAN discovery from another instance is
+inherited. Microsoft To Do requires its own Entra public-client/device-code
+authorization, not the website login or a client secret. Music requires the
+documented CLI/account/device setup. Use the per-plugin instructions in
+[the native integration reference](../integrations/openclaw/README.md) and
+[UniFi guide](unifi-direct-integration.md), then enable selected widgets in Admin.
+GitHub Copilot provider login and GitHub CLI repository access are also separate
+authorizations; qualify the one you selected.
+
+### Keeper and vector/graph storage
+
+Do **not** swap the core PostgreSQL 16 image for the Keeper PostgreSQL 17 image
+against its existing data directory. Major-version database changes require an
+explicit migration/restore plan. The
+[Keeper image](../integrations/keeper-postgres/README.md) is a **qualification
+recipe, not a production replacement instruction**.
+
+[Structured Keeper setup](keeper-structured-knowledge.md) requires explicit
+core Keeper migrations, approved compatible AGE/pgvector installation and the
+extensions migration against the intended disposable/staging pool. The normal
+app schema bootstrap does not apply these. The integrated routes use the app
+pool; a second unused PostgreSQL container alone does not wire Keeper into the
+app. Qualify an approved compatible database topology before a production
+cutover; do not silently repoint the whole app or use superuser credentials.
+
+Configure the exact embedding provider/model/dimensions, selected
+`snfx-keeper-native` plugin HTTPS endpoint, and distinct native knowledge
+read/write credentials as described in
+[native Keeper integration](keeper-native-integration.md). Verify schema,
+graph and semantic capabilities separately. No automatic private knowledge
+import, source scan or background schedule is authorized by selecting Keeper.
+[Site RAG](site-rag.md) is a separate opt-in retrieval path and also needs
+compatible vector storage and embeddings.
+
+### Workers and operator infrastructure
+
+Use the [media-worker guide](../integrations/media-worker/README.md) and its
+separate `compose.yaml` for the optional runner/processor pair. Configure an
+immutable processor image, dedicated token, persistent receipts/catalogue,
+scratch storage and exact media roots. Only that explicitly selected host-owned
+sidecar has the documented Docker access; never mount the Docker socket into
+Athena or OpenClaw. Provider/library access and processing start remain explicit.
+
+Native Browser is the default native capability, not a reason to deploy the
+separate `browser-worker`. That alternative requires a planner model, dedicated
+token and the existing network-isolation contract, plus app
+`FROST_BROWSER_WORKER_CUTOVER_ENABLED=true`. Do not enable the flag without the
+worker. The legacy Compose's worker/metrics/Kometa definitions explain their
+existing contracts but are not a safe full-stack template to copy wholesale.
+
+Monitoring backends, home automation, media managers, reverse proxies and
+release publishing are operator infrastructure, not hidden core dependencies.
+Keep them optional and independently maintained. Managed app updates require a
+real signed release source and provisioned host executor; there is no default
+release feed and the app must never acquire Docker control.
+
+## 7. Acceptance, persistence and safe handoff
+
+From the installation directory, inspect selected service health:
+
+```sh
+sudo docker compose -f compose.yaml -f active-image.json ps
+curl --fail --silent --show-error http://127.0.0.1:9900/api/health
+```
+
+Check command exit codes and the response body (`status: "ok"`), not only HTTP
+200. Do not share full `docker compose config`, container inspection, native
+configuration dumps or environment output: they can contain resolved secrets.
+
+Before calling a selected capability ready, verify its actual outcome:
+
+| Capability | Required evidence |
+| --- | --- |
+| Core | Healthy app/DB/Redis, completed first-login rotation; saved setting/upload survives app recreation |
+| Native AI | Config validates, authenticated/paired handshake has required scopes, selected model returns a harmless reply and saved conversation reopens |
+| Guidance | Eight files present in native workspace with matching intended content; fresh session loads bootstrap correctly |
+| Native tools | Selected plugin registered, exact tool discoverable/invocable within policy; harmless read succeeds; missing permission fails explicitly |
+| Browser | Native sandbox starts and a harmless public page can be inspected; do not solve startup by disabling the sandbox |
+| Voice | Authorized microphone in secure context, known sample transcribed, selected TTS provider/voice confirmed; not merely a green health indicator |
+| Search | A deliberate public query yields source results through the chosen route |
+| Keeper / RAG | Actual schema/extension capability checks and bounded fixture read/index/retrieval, not plugin presence or keyword fallback |
+| Optional services | Authorized read-only status from the selected account/source, with omitted sources visibly unavailable; no fabricated zero/healthy values |
+
+Recheck persistence after recreating only the intended containers. Back up
+PostgreSQL and app files/secrets together, retain encryption keys and device
+pairing, and separately back up native state, selected worker state and any
+non-reproducible model/voice resources. Qualify restoration in an isolated target.
+Never use `down --volumes`, delete state, or restore over live services as a
+normal update or acceptance test.
+
+Keep all reusable examples generic. Store ordinary instance settings in Admin
+(persisted by the application), and deployment secrets/endpoints/native policy
+in private local configuration with restricted permissions. Do not reuse tokens
+between services, publish OAuth caches, include private workspace files in build
+contexts, or paste credentials into AI prompts. `.env.example` is a variable
+reference, **not** a ready-to-load full-stack config; it also describes legacy
+deployment paths. Do not bulk-copy it over generated runtime configuration.
+
+Before sharing changes, inspect the actual diff and run `npm run scan:secrets`
+after dependencies are available. The scan is an offline credential check, not
+a guarantee that prose contains no personal information; manually review names,
+addresses, account identifiers, LAN topology and screenshots too. This guide
+does not certify or erase private information in historical Git commits.
+Hand off a **redacted** service inventory showing selected, omitted and blocked
+capabilities, image/version identifiers, configuration ownership, backup
+locations without credentials, and the actual acceptance outcomes. Never
+describe health-only or unconfigured integrations as a complete working stack.

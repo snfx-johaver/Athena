@@ -1,5 +1,9 @@
 # OpenClaw deployment integration
 
+New deployers and AI setup assistants should start with the
+[full-stack setup guide](../../docs/full-stack-setup.md) for service selection,
+critical native configuration, pairing and the `FROST.md` workspace structure.
+
 For a fresh portable native installation, the existing ATHENA source installer
 can explicitly include the pinned Gateway recipe, safe plugin packages and
 generic guidance with `--with-frost`. See
