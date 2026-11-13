@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.39](https://github.com/snfx-johaver/Athena/compare/v5.52.37...v5.52.39) (2026-11-13)
+
+
+### Added
+
+* **boards:** align canonical products and source-bound actions a8eca00
+
+
+### Fixed
+
+* **boards:** enforce canonical publication products 25187e5
+
+
+### Maintenance
+
+* **release:** 5.52.38 da9fe9d
+
 ## [5.52.38](https://github.com/snfx-johaver/Athena/compare/v5.52.37...v5.52.38) (2026-11-13)
 
 
