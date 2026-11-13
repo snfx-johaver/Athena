@@ -3,6 +3,29 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.40](https://github.com/snfx-johaver/Athena/compare/v5.52.37...v5.52.40) (2026-11-13)
+
+
+### Added
+
+* **boards:** align canonical products and source-bound actions a8eca00
+
+
+### Fixed
+
+* **boards:** compact and enforce architecture products aa409b1
+* **boards:** enforce canonical publication products 25187e5
+* **boards:** reject future observation timestamps 8e48271
+* **models:** remove retired Qwen selections and references 8ec8347
+* **openclaw:** bound knowledge evidence and support mid-turn context checks 6837e5b
+* **updates:** qualify reviewed browser model transitions 4d68cef
+
+
+### Maintenance
+
+* **release:** 5.52.38 da9fe9d
+* **release:** 5.52.39 8fe24c3
+
 ## [5.52.39](https://github.com/snfx-johaver/Athena/compare/v5.52.37...v5.52.39) (2026-11-13)
 
 
