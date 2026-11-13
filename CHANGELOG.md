@@ -3,11 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
-## [5.52.35] (2026-11-13)
+## [5.52.36] (2026-11-13)
 
 ### Fixed
 
 * **media:** Compare saved and active policies by their values, not JSON object key order, including database-reordered schedule fields.
+
+## [5.52.35](https://github.com/snfx-johaver/Athena/compare/v5.52.34...v5.52.35) (2026-11-13)
 
 ## [5.52.34] (2026-11-13)
 
