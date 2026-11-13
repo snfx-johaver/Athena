@@ -30,9 +30,13 @@ async function main() {
   const oldState = buildPulseBoardFacts({ ...snapshot, measurements: [{
     ...snapshot.measurements[0], source_updated_at: oldUpdate,
   }] }, now);
-  assert.equal(oldState.boards[0].executive.source_sections[0].state, 'stale');
-  assert.equal(oldState.boards[0].executive.kpis[0].measured_at, oldUpdate,
-    'Reading a stale source state now must not freshen its measurement');
+  assert.equal(oldState.boards[0].executive.source_sections[0].state, 'available',
+    'An unchanged Home Assistant state is not a failed or stale current read');
+  assert.equal(oldState.boards[0].executive.kpis[0].measured_at, measured);
+  assert.match(oldState.boards[0].executive.kpis[0].label, /state read/);
+  assert(oldState.boards[0].body_md.includes(oldUpdate), 'Retain state-change time separately');
+  assert(Date.parse(oldState.boards[0].executive.stale_after) >= now + 24 * 60 * 60 * 1000,
+    'The daily report must not expire with the one-minute live-source cache');
   const actualUnavailable = buildHomeSnapshot(new Map(), { connected: false, mapping: {} });
   assert.equal(buildPulseBoardFacts(actualUnavailable, now).source_status, 'blocked');
   const actualMapped = buildHomeSnapshot(new Map([['sensor.fixture_temperature', {

@@ -42,6 +42,10 @@ publisher rejects model-authored PULSE reports; operator correction APIs are
 unchanged. This optional tool requires qualified native final-effect/run
 authority, app-adapter deployment and explicit tool admission before its
 source-backed job message is activated.
+PULSE's dated daily report expires after 24 hours, independently of the live
+source cache. Its temperature KPI is explicitly a state read at the actual
+observation time. Home Assistant `last_updated` is retained as state/attribute
+change time, not treated as a sampling clock or proof a constant value is stale.
 
 Register or update a role with `POST /api/boards/roles`:
 
