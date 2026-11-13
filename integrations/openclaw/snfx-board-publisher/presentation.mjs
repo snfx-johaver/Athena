@@ -286,7 +286,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         if (observations.some(value => Date.parse(value) > now)) {
           throw new Error(`Observation timestamps cannot be in the future. Current UTC: ${new Date(now).toISOString()}. Z means UTC, not local time; preserve the actual source time zone.`);
         }
-        const title = requiredText(params.title, 200, "title");
+        requiredText(params.title, 200, "title");
         const summary = requiredText(params.summary, 500, "summary");
         const body = requiredText(params.body_md, 20000, "body_md");
         const data = await catalog();
@@ -297,6 +297,8 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
             ? `Canonical ${params.persona} boardId must be exactly one of: ${allowed.join(", ")}`
             : `${params.persona} has no private board publication targets; use its existing Media or Scout destination`);
         }
+        const title = AUTOMATIONS.find(automation => automation.persona === params.persona)
+          .boards.find(board => board.id === params.boardId).title;
         const slug = `openclaw-${params.persona}-presentation-${params.boardId}`;
         const receipt = await request("/boards", { boards: [{
           slug, agent_key: params.persona, title, summary, body_md: body,

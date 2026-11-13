@@ -131,50 +131,6 @@ export default definePluginEntry({
       logger: api.logger,
     }));
 
-    if (config.nativePrimary !== true) api.on("agent_end", async (event, context) => {
-      const agentId = resolveAgentId(context);
-      if (!allowedAgents.has(agentId)) return;
-      const board = boardPayload({ agentId, event, context });
-      if (!board) {
-        api.logger.info?.(`snfx-board-publisher: skipped ${agentId}; no user-facing result`);
-        return;
-      }
-      if (!endpoint) {
-        api.logger.error?.("snfx-board-publisher: endpoint is not configured");
-        return;
-      }
-      if (token.length < 32) {
-        api.logger.error?.("snfx-board-publisher: SNFX_FROST_INGEST_TOKEN is missing or too short");
-        return;
-      }
-
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
-      try {
-        const response = await fetch(endpoint, {
-          method: "POST",
-          headers: {
-            "authorization": `Bearer ${token}`,
-            "content-type": "application/json",
-          },
-          body: JSON.stringify({ boards: [board] }),
-          signal: controller.signal,
-        });
-        if (!response.ok) {
-          const detail = (await response.text()).slice(0, 500);
-          throw new Error(`SNFX returned HTTP ${response.status}: ${detail}`);
-        }
-        const result = await response.json();
-        if (!result || result.accepted !== 1 || result.rejected !== 0) {
-          throw new Error(`SNFX did not confirm one board upsert: ${JSON.stringify(result).slice(0, 500)}`);
-        }
-        api.logger.info?.(`snfx-board-publisher: published ${agentId}`);
-      } catch (error) {
-        api.logger.error?.(`snfx-board-publisher: publish failed for ${agentId}: ${error.message}`);
-      } finally {
-        clearTimeout(timer);
-      }
-    });
   },
 });
 

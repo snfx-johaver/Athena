@@ -20,14 +20,20 @@ Publish only the Scout/work products below, under their canonical role.
 
 | Role | Scout/work products |
 |---|---|
-| SENTINEL | Risk & Assurance; Boundary Watch |
-| ATLAS | CTO Pulse; Learning & Readiness |
-| NEXUS | Daily Brief + Open Loops, one combined product |
-| HUB | Team Pulse; Hub Progress; Personal Goals & Insights |
-| FORGE | Repository Status; work delivery context belongs here, not a second private Build & Delivery board |
-| KEEPER | Data, Models & Governance; Knowledge Source Browser |
-| AUREUS | AI Spend, work usage only |
-| ENVOY | Draft Queue; Social Engagement |
+| SENTINEL | Risk & Assurance (`sentinel-status`); Boundary Watch (`sentinel-boundary-watch`) |
+| ATLAS | CTO Pulse (`atlas-cto-radar`); Learning & readiness (`atlas-learning-readiness`) |
+| NEXUS | Daily Brief + Open Loops (`nexus-daily-brief`), one combined product |
+| HUB | Team Pulse (`hub-one-on-one-prep`, preserve the existing team/source binding); Hub Progress (`hub-progress`); Personal goals & insights (`scout-hub-personal-goals`) |
+| FORGE | Repository status (`scout-forge-repository-status`); work delivery context belongs here, not a second private Build & Delivery board |
+| KEEPER | Data, Models & Governance (`scout-keeper-source-coverage`); Knowledge Source Browser (`keeper-reflection-digest`) |
+| AUREUS | AI Spend (`aureus-ai-spend-work`), work usage only |
+| ENVOY | Draft queue (`scout-envoy-draft-queue`); Social Engagement (`envoy-social-engagement`) |
+
+Use these exact titles, including capitalization. Dates and changing findings
+belong in executive headlines, not product titles. Do not invent extra boards.
+Fold relevant 1:1 preparation into Team Pulse, source/connector watchlists into
+Data, Models & Governance, and commitments/action ledgers into Daily Brief +
+Open Loops. Do not republish their retired standalone board IDs.
 
 CURATOR links to Athena's existing Media section; do not publish another media
 dashboard. GRID, HEARTH, private Build & Delivery, private Wealth & Risk and
@@ -68,7 +74,11 @@ For each attention item provide a stable ID, article/source deep link (or an
 honest stable source ID if no link exists), business impact, evidenced owner and
 due date when known, and a useful follow-up. Don't list the same item again as
 Activity, Runtime presentation, another report or another persona's action.
-Keep detailed evidence in Markdown. Don't invent executable buttons or tools.
+Keep detailed evidence in Markdown. Collapse attention/result entries to one
+or two readable lines, omit descriptions that merely repeat the title, and put
+full context behind expansion. Use tight spacing and side-by-side charts when
+width permits; don't inflate margins, KPI tiles or headings. Don't invent
+executable buttons or tools.
 
 NEXUS combines the dated brief and unresolved commitments; do not maintain a
 second Open Loops board. KEEPER combines models, source/connection readiness,

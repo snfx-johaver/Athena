@@ -1605,6 +1605,7 @@ const frostSynopsis = require('./lib/frostSynopsis');
 const frostActions = require('./lib/frostActions');
 const { catalogActionItems } = require('./lib/frostBoardActionCatalog');
 const frostExecutiveMetadata = require('./lib/frostExecutiveMetadata');
+const frostBoardProducts = require('./public/js/frost/boardProducts');
 const frostHubTeam = require('./lib/frostHubTeam');
 
 // Static tabs owned by the site. Agent tabs come from the frost_agents table.
@@ -1734,7 +1735,7 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     'openclaw-curator-presentation-curator-plex',
     'openclaw-curator-library',
   ].includes(slug)) {
-    return { error: 'Curator publishes one board: use openclaw-curator-presentation-media-pulse (persona=curator; boardId=media-pulse). Older boards are retained as history.' };
+    return { error: 'Media Pulse links to the existing Media section; standalone CURATOR boards are retired.' };
   }
   if (agentAliases[legacyAgentKey] && slug === `openclaw-${legacyAgentKey}-activity`) {
     slug = `openclaw-${agentKeyRaw}-activity`;
@@ -1816,6 +1817,17 @@ function normaliseFrostBoard(raw, knownTabKeys) {
       return { error: 'Board metadata exceeds 65536 characters' };
     }
   }
+  let product;
+  if (['openclaw', 'scout'].includes(metadata.producer)
+      && (Object.hasOwn(frostBoardProducts.definitions, agentKey) || frostBoardProducts.retiredRoles.includes(agentKey))) {
+    product = frostBoardProducts.find({ slug, agent_key: agentKey, metadata });
+    if (!product) {
+      return { error: 'Only the architecture catalogue products may be published for this Council role and trust domain. Do not create extra boards.' };
+    }
+    const target = frostBoardProducts.slug(agentKey, product.id, metadata.trust_domain);
+    if (slug !== target) return { error: `Use the existing canonical board ID ${target}; do not create a duplicate product` };
+    metadata.product_id = product.id;
+  }
   if (!Object.prototype.hasOwnProperty.call(metadata, 'action_items')) {
     const catalogItems = catalogActionItems({ slug, agent_key: agentKey, metadata,
       visibility: raw.visibility || (raw.public === true ? 'public' : 'private') });
@@ -1843,7 +1855,7 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     board: {
       slug,
       agentKey,
-      title: String(raw.title || '').slice(0, 300),
+      title: product ? product.title : String(raw.title || '').slice(0, 300),
       summary: String(raw.summary || frostMarkdown.excerpt(bodyMd)).slice(0, 1000),
       bodyMd,
       bodyHtml: frostMarkdown.render(bodyMd),

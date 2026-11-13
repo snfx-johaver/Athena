@@ -1045,7 +1045,7 @@
   // Compact card for the index — synopsis and summary only, never the body.
   // This is what keeps an agent tab an overview instead of one enormous scroll.
   function frostIndexCard(board) {
-    const title = board.title || board.slug;
+    const title = window.SNFXBoardProducts.title(board);
     const syn = window.SNFXExecutiveBoards.preview(board) || frostSynopsis(board, true);
     const synText = board.synopsis
       ? ((board.synopsis.headline || '') + ' ' +
@@ -1893,7 +1893,7 @@
     // body_html is rendered and sanitised server-side by lib/frostMarkdown.js.
     return '<article class="fcc-board">' +
       '<header class="fcc-board-head">' +
-        '<h3 class="fcc-board-title">' + escapeHtml(board.title || board.slug) + '</h3>' +
+        '<h3 class="fcc-board-title">' + escapeHtml(window.SNFXBoardProducts.title(board)) + '</h3>' +
         '<div class="fcc-board-meta">' + frostBadge(board) +
           (board.status ? '<span>' + escapeHtml(board.status) + '</span>' : '') +
           (when ? '<span class="fcc-board-time" title="Publication age, not proof of source freshness">' + escapeHtml(when) + '</span>' : '') +

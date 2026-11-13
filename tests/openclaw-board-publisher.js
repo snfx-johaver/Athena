@@ -13,7 +13,7 @@ async function main() {
   try {
     const extension = path.join(packageRoot, 'snfx-board-publisher');
     const staged = packageBoardPublisher(extension);
-    assert.strictEqual(staged.files.length, 24);
+    assert.strictEqual(staged.files.length, 25);
     for (const file of staged.files) {
       const bytes = fs.readFileSync(path.join(extension, file.path));
       assert.strictEqual(bytes.length, file.bytes);
@@ -72,7 +72,7 @@ async function main() {
           assert.ok(tools.includes('presentation_present_widget'));
           assert.equal(tools.includes('knowledge_search'), !nativePrimary);
           assert.equal(tools.includes('knowledge_get_document'), !nativePrimary);
-          assert.equal(hooks.includes('agent_end'), !nativePrimary);
+          assert.equal(hooks.includes('agent_end'), false, 'Retired activity boards must not be recreated');
           assert.equal(hooks.includes('before_tool_call'), true);
           assert.equal(services.length, nativePrimary ? 2 : 3);
           assert.equal(methods.length, 1, 'explicit site drafting adapter is retained');
@@ -638,7 +638,7 @@ async function main() {
     .replace('"./presentation.mjs"', JSON.stringify(pathToFileURL(path.join(
       path.dirname(pluginPath), 'presentation.mjs'
     )).href))));
-  let handler;
+  const registeredHooks = [];
   const services = [];
   const tools = [];
   const logs = [];
@@ -650,7 +650,8 @@ async function main() {
     },
     on: (event, callback) => {
       assert.ok(['agent_end', 'before_tool_call'].includes(event));
-      if (event === 'agent_end') handler = callback;
+      assert.strictEqual(typeof callback, 'function');
+      registeredHooks.push(event);
     },
     registerService: (value) => { services.push(value); },
     registerGatewayMethod: (name, callback, options) => {
@@ -694,16 +695,8 @@ async function main() {
       errorCode: 'probe_failed',
     },
   });
+  assert(!registeredHooks.includes('agent_end'), 'No completed turn may recreate retired activity boards');
   const originalFetch = global.fetch;
-  let calls = 0;
-  global.fetch = async () => { calls++; throw new Error('must not publish control text'); };
-  try {
-    await handler({ success: true, messages: [{ role: 'assistant', content: 'NO_REPLY' }] }, { agentId: 'keeper' });
-    assert.strictEqual(calls, 0);
-    assert.ok(logs.some((text) => text.includes('skipped keeper; no user-facing result')));
-  } finally {
-    global.fetch = originalFetch;
-  }
 
   assert.strictEqual(actionTesting.safeWorkerId('openclaw:nas:snfx-board-publisher'),
     'openclaw:nas:snfx-board-publisher');

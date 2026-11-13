@@ -558,6 +558,7 @@ async function main() {
   assert.equal((await invoke('presentation_publish_board', board)).details.status, 'persisted');
   const payload = JSON.parse(requests.at(-1).body).boards[0];
   assert.equal(payload.slug, 'openclaw-grid-presentation-infrastructure-pulse');
+  assert.equal(payload.title, 'Infra Pulse', 'A producer headline must not rename the catalogue product');
   assert.equal(payload.visibility, 'private');
   assert.equal(payload.metadata.trust_domain, 'private');
   assert.equal(payload.agent_key, 'grid');

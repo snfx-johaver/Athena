@@ -1,5 +1,7 @@
 (function (root) {
   'use strict';
+  const boardProducts = typeof module !== 'undefined' && module.exports
+    ? require('./frost/boardProducts') : root.SNFXBoardProducts;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const number = value => new Intl.NumberFormat().format(value);
@@ -44,49 +46,26 @@
     disabled: 'Disabled', unavailable: 'Source unavailable', unknown: 'Not verified',
   };
   const cache = new WeakMap();
-  const canonical = {
-    sentinel: ['risk-assurance', 'boundary-watch'],
-    grid: ['infrastructure-pulse', 'graphs-insights'],
-    hearth: ['household-pulse', 'communication'],
-    atlas: ['cto-pulse', 'learning-readiness'],
-    nexus: ['daily-brief', 'open-loops'],
-    forge: ['build-delivery', 'repository-status'],
-    keeper: ['database-health', 'source-coverage', 'knowledge-browser', 'boundaries-policies'],
-    aureus: ['wealth-risk', 'ai-spend'],
-    pulse: ['wellbeing-trends'],
-    envoy: ['draft-queue', 'social-engagement', 'events-appearances'],
-  };
+  const canonical = Object.fromEntries(Object.entries(boardProducts.definitions).map(([role, products]) =>
+    [role, products.filter(product => product.domains.includes('private') && !product.destination).map(product => product.id)]));
   const roleOrder = ['sentinel', 'curator', 'grid', 'hearth', 'atlas', 'nexus', 'hub',
     'forge', 'keeper', 'aureus', 'pulse', 'envoy'];
-  const replacements = {
-    'openclaw-nexus-presentation-open-loops': 'openclaw-nexus-presentation-daily-brief',
-    'openclaw-keeper-presentation-database-health': 'openclaw-keeper-presentation-source-coverage',
-    'openclaw-keeper-presentation-boundaries-policies': 'openclaw-keeper-presentation-source-coverage',
-    'openclaw-envoy-presentation-events-appearances': 'openclaw-envoy-presentation-social-engagement',
-    'openclaw-grid-runtime': 'openclaw-grid-presentation-infrastructure-pulse',
-    'openclaw-hearth-channels': 'openclaw-hearth-presentation-communication',
-    'openclaw-keeper-memory': 'openclaw-keeper-presentation-knowledge-browser',
-  };
   function visibleBoards(boards) {
-    const current = boards.filter(board => board.metadata?.board_structure_version === 2
-      && board.visibility === 'private' && board.metadata?.action_runtime === 'openclaw'
-      && board.metadata?.trust_domain === 'private'
-      && canonical[board.agent_key]?.some(id => board.slug === `openclaw-${board.agent_key}-presentation-${id}`));
-    const consolidated = new Set(current.map(board => board.slug));
-    const published = new Set(current.map(board => board.agent_key));
+    const selected = new Map();
+    for (const board of boards) {
+      const product = boardProducts.find(board);
+      if (!product) continue;
+      const key = `${board.agent_key}:${board.metadata.trust_domain}:${product.id}`;
+      const previous = selected.get(key);
+      if (!previous || board.slug === boardProducts.slug(board.agent_key, product.id, board.metadata.trust_domain)) {
+        selected.set(key, board);
+      }
+    }
     return boards.filter(board => {
-      if (board.visibility !== 'private' || board.metadata?.action_runtime !== 'openclaw') return true;
-      if (board.agent_key === 'atlas' && board.metadata?.producer === 'openclaw'
-          && (['openclaw-atlas-presentation-cto-pulse', 'openclaw-atlas-presentation-learning-readiness',
-            'openclaw-atlas-activity'].includes(board.slug) || board.metadata.profile_board === true)) return false;
-      if (consolidated.has(replacements[board.slug])) return false;
-      const prefix = `openclaw-${board.agent_key}-presentation-`;
-      if (board.metadata?.producer === 'openclaw' && published.has(board.agent_key)
-          && board.slug.startsWith(prefix)
-          && !canonical[board.agent_key]?.includes(board.slug.slice(prefix.length))) return false;
-      return !(board.metadata?.producer === 'openclaw'
-        && (/^openclaw-.+-activity$/.test(board.slug) || board.metadata.profile_board === true)
-        && published.has(String(board.agent_key || '').replace(/-life$/, '')));
+      const role = String(board.agent_key || '').replace(/-life$/, '');
+      if (!Object.hasOwn(boardProducts.definitions, role)) return !boardProducts.retiredRoles.includes(role);
+      const product = boardProducts.find(board);
+      return !!product && selected.get(`${board.agent_key}:${board.metadata.trust_domain}:${product.id}`) === board;
     });
   }
   function icon(name) {
@@ -163,7 +142,7 @@
   }
   function followupPrompt(board, item) {
     return [
-      `Follow up on ${board.title || board.slug}: ${item.title}`,
+      `Follow up on ${boardProducts.title(board)}: ${item.title}`,
       item.detail || '',
       `Board: ${board.slug}; item: ${item.id}; reviewed checksum: ${board.checksum || 'not supplied'}.`,
       item.url ? `Source: ${item.url}` : '',
@@ -178,18 +157,19 @@
       && board.metadata?.action_runtime === 'openclaw' && board.metadata?.trust_domain === 'private';
     const workRuntime = board.metadata?.action_runtime === 'scout' && board.metadata?.trust_domain === 'work';
     const prompt = followupPrompt(board, item);
+    const detailText = String(item.detail || '').trim();
+    const distinctDetail = detailText.replace(/\s+/g, ' ') !== String(item.title || '').trim().replace(/\s+/g, ' ');
+    const context = `${item.owner ? `<span title="${escape(item.owner)}">${icon('people')}${escape(item.owner)}</span>` : ''}${item.due_date ? `<span>${icon('calendar')}${escape(date(item.due_date))}</span>` : ''}${detailText && distinctDetail ? `<p>${escape(detailText)}</p>` : ''}`;
     const followup = `<details class="eb-followup"><summary>${privateRuntime ? 'Follow up with Frost' : workRuntime ? 'Follow up with Scout' : 'Review follow-up'}</summary>
+      <div class="eb-followup-body"><h6>Full context &amp; next step</h6><strong>${escape(item.title)}</strong>${detailText && distinctDetail ? `<p>${escape(detailText)}</p>` : ''}
       <textarea readonly rows="4" aria-label="Follow-up prompt">${escape(prompt)}</textarea>
       <button type="button" class="eb-button" data-eb-copy>Copy prompt</button>
       ${privateRuntime ? link(`/frost?boardFollowup=${encodeURIComponent(board.slug)}&boardItem=${encodeURIComponent(item.id)}`, 'Review in Frost', 'send') : note(workRuntime
     ? 'Send this prompt to Scout in the work environment; work content is not sent to private OpenClaw.'
     : 'Verify the source and runtime ownership before sending this prompt.')}
-      <span data-eb-copy-status role="status"></span></details>`;
-    const detail = item.detail ? `<p>${escape(item.detail.slice(0, 180))}${item.detail.length > 180 ? '\u2026' : ''}</p>${item.detail.length > 180
-      ? `<details class="eb-item-detail"><summary>Full context &amp; next step</summary><p>${escape(item.detail)}</p></details>` : ''}` : '';
-    return `<article class="eb-item eb-priority-${escape(item.priority || 'medium')}"><div class="eb-item-top"><span class="eb-kind">${escape(item.type || 'issue')}</span><span>${escape((item.status || 'open').replace(/_/g, ' '))}</span></div>
-      <h5>${escape(item.title)}</h5>${detail}
-      <footer>${item.owner ? `<span>${icon('people')}${escape(item.owner)}</span>` : ''}${item.due_date ? `<span>${icon('calendar')}${escape(date(item.due_date))}</span>` : ''}${link(item.url, 'Open source')}${action}${followup}</footer></article>`;
+      <span data-eb-copy-status role="status"></span></div></details>`;
+    return `<article class="eb-item eb-priority-${escape(item.priority || 'medium')}"><div class="eb-item-copy${context ? ' has-context' : ''}"><h5 title="${escape(item.title)}">${escape(item.title)}</h5>${context ? `<div class="eb-item-context">${context}</div>` : ''}</div>
+      <div class="eb-item-tools"><div class="eb-item-top"><span class="eb-kind">${escape(item.type || 'issue')}</span><span>${escape((item.status || 'open').replace(/_/g, ' '))}</span></div>${link(item.url, 'Open source')}${action}</div>${followup}</article>`;
   }
   function kpiCard(kpi) {
     const raw = String(kpi.value ?? '').trim();
@@ -202,7 +182,7 @@
       ? `<meter min="0" max="100" value="${percent}" aria-label="${escape(kpi.label + ': ' + value)}"></meter>` : ''}
       ${tone !== 'neutral' ? `<span class="eb-kpi-status">Reported: ${escape(tone)}</span>` : ''}<small>${kpi.measured_at ? `Measured ${escape(date(kpi.measured_at))}` : 'Measurement time not supplied'}</small>${link(kpi.url, 'Evidence')}</article>`;
   }
-  function coverage(view, keeper) {
+  function coverage(view, keeper, scopeNote = 'Reported source evidence; not service health or permission to act.') {
     if (!view.sources.length) return empty('Source coverage not supplied',
       'The report does not establish which sources were checked. Missing evidence is not an all-clear.');
     const rows = [
@@ -214,7 +194,7 @@
     const sources = view.sources.map(section => `<details class="eb-source" data-state="${escape(section.state)}"${keeper ? ' open' : ''}>
       <summary><span class="eb-source-dot" aria-hidden="true"></span><strong>${escape(section.label)}</strong><span>${escape(sourceNames[section.state])}</span>${icon('chevron')}</summary>
       <p>${escape(section.detail)}</p><small>${escape(section.source)}${section.observed_at ? ` / Observed ${escape(date(section.observed_at))}` : ' / Observation time unknown'}</small></details>`).join('');
-    return ring(rows, 'Published source coverage, not service health', 'sources') + note('Declared source evidence, not service uptime or permission to act.')
+    return ring(rows, 'Published source coverage, not service health', 'sources') + note(scopeNote)
       + `<div class="eb-source-list">${sources}</div>`;
   }
   function render({ board = {}, executive = {}, urls = {}, actionsHtml = '', now = Date.now() }) {
@@ -243,11 +223,11 @@
       <aside class="eb-panel"><h4>At a glance</h4>${rows.length ? ring(rows, 'Published item statuses', 'items') + note('Current report items only; not a delivery rate or historical trend.')
         : empty('No item distribution', 'No structured items were supplied; no scores or trend inferred.')}${view.completed.length ? `<details class="eb-more"><summary>Latest results (${number(view.completed.length)})</summary><div class="eb-items">${view.completed.map(item => itemCard(item, urls, board)).join('')}</div></details>` : ''}</aside></div>
       ${actionsHtml ? `<section class="eb-panel eb-commands"><header><h4>Take action</h4>${link(urls.actions, 'All actions', 'open')}</header>${actionsHtml}</section>` : ''}
-      <section class="eb-panel eb-coverage"><h4>${board.agent_key === 'keeper' && /(?:boundaries-policies|source-coverage)$/.test(board.slug) ? 'Current rules &amp; coverage' : 'Source coverage'}</h4>${coverage(view, board.agent_key === 'keeper' && /(?:boundaries-policies|source-coverage)$/.test(board.slug))}</section>
+      <div class="eb-evidence-layout"><section class="eb-panel eb-coverage"><header><h4>${board.agent_key === 'keeper' && /(?:boundaries-policies|source-coverage)$/.test(board.slug) ? 'Current rules &amp; coverage' : 'Source coverage'}</h4></header>${coverage(view, board.agent_key === 'keeper' && /(?:boundaries-policies|source-coverage)$/.test(board.slug))}</section>${supportsEvidence(board) ? '<div data-eb-live aria-live="polite"></div>' : ''}</div>
       ${!view.active.length && !kpis.length && !view.completed.length && !view.sources.length
         ? empty('Under construction: executive summary', 'No source-backed executive findings or measured KPIs have been supplied. This is not an all-clear.', link(urls.markdown, 'Read available report', 'book')) : ''}
       ${links ? `<nav class="eb-sources" aria-label="Board sources">${links}</nav>` : ''}
-      <div data-eb-live aria-live="polite"></div></div>`;
+      </div>`;
   }
   function preview(board) {
     const executive = board.metadata?.executive;
@@ -284,9 +264,9 @@
       as_of: data.checkedAt, stale_after: new Date(Date.parse(data.checkedAt) + 5 * 60000).toISOString(),
     });
     return `<section class="eb-panel eb-operational"><header><h4>Current operational evidence</h4><button type="button" class="eb-button" data-eb-refresh aria-label="Refresh current board evidence">${icon('refresh')}<span>Refresh</span></button></header>
-      ${note(`Checked ${date(data.checkedAt)} / ${data.scope}. Separate from the publisher's assessment.`)}
+      ${coverage(view, false, `Checked ${date(data.checkedAt)}. Separate from the publisher's assessment.`)}
       ${data.kpis.length ? `<div class="eb-kpis">${data.kpis.map(kpiCard).join('')}</div>` : ''}
-      ${coverage(view, false)}</section>`;
+      <details class="eb-scope"><summary>Scope &amp; limitations</summary>${note(data.scope)}</details></section>`;
   }
   function mount(element, { board, scope, fetchImpl = root.fetch.bind(root) }) {
     if (!supportsEvidence(board)) return;

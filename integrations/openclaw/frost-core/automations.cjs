@@ -1,6 +1,7 @@
 'use strict';
 
 const { PERSONAS } = require('./personas.cjs');
+const { definitions: boardProducts } = require('../../../public/js/frost/boardProducts');
 
 const NEXUS_SOURCE_GUIDANCE = [
   'NEXUS source-backed refresh: determine the actual current date/time in the configured job schedule time zone. Date the combined Daily Brief + Open Loops board and state the checked time range. Use executive schema_version 1 with as_of, stale_after at the next daily refresh, items and source_sections, following the discovered publication contract.',
@@ -14,24 +15,9 @@ const NEXUS_SOURCE_GUIDANCE = [
   'Never publish a generic template, sample content, a title restatement or "This board provides ..." as completed content. Before publishing, check that every factual item matches an actual source result and that gaps remain visible; length, item counts, source-looking labels and publication timestamps are not evidence. A persisted publisher receipt proves storage only. Report completion only when substantive source-backed content and the exact target receipt are confirmed; otherwise report partial or blocked explicitly.',
 ].join('\n');
 
-const definitions = {
-  sentinel: [['risk-assurance', 'Risk & Assurance'], ['boundary-watch', 'Boundary Watch']],
-  curator: [],
-  grid: [['infrastructure-pulse', 'Infra Pulse'], ['graphs-insights', 'Topology, Trends & Causal Insights']],
-  hearth: [['household-pulse', 'Household Pulse'], ['communication', 'Communication']],
-  atlas: [],
-  nexus: [['daily-brief', 'Daily Brief + Open Loops']],
-  hub: [],
-  forge: [['build-delivery', 'Build & Delivery'], ['repository-status', 'Repository Status']],
-  aureus: [['wealth-risk', 'Wealth & Risk'], ['ai-spend', 'AI Spend']],
-  pulse: [['wellbeing-trends', 'Wellbeing Trends']],
-  envoy: [['draft-queue', 'Draft Queue'], ['social-engagement', 'Social Engagement']],
-  keeper: [['source-coverage', 'Data, Models & Governance'], ['knowledge-browser', 'Knowledge Source Browser']],
-};
-
 const deferredWork = {
-  hub: ['Team Pulse & 1:1 Preparation', 'Hub Progress', 'Personal Goals'],
-  atlas: ['CTO Pulse', 'Learning & Readiness'],
+  hub: ['Team Pulse', 'Hub Progress', 'Personal goals & insights'],
+  atlas: ['CTO Pulse', 'Learning & readiness'],
   aureus: ['Work AI Spend'],
 };
 
@@ -42,7 +28,7 @@ const DOMAIN_SOURCE_GUIDANCE = Object.freeze({
   atlas: 'CTO Pulse: use attributable current public/private-approved technology sources, with short strategic implications and clearly marked inference. Learning & Readiness: separate recorded learning activity and demonstrated readiness from proposed learning; never invent completion percentages. Corporate sources remain Scout-only; this private job cannot substitute a work-source report.',
   forge: 'Discover repository_inspect and invoke its exact returned tool ID with {}. It reads only the Admin-configured repository using the app-held credential, not an unavailable generic github plugin or assumed native gh login. Repository Status: preserve repository identity, observed ref/SHA, actual CI state, open changes, links and checked time; workflow results for another SHA are not validation of the current commit. Build & Delivery: distinguish a proposed plan, committed source, passing checks, merged code and deployed verified behavior. Do not read arbitrary filesystem paths, widen GitHub grants, push, deploy or infer deployment from a tag.',
   aureus: 'Wealth & Risk: distinguish current public market quotes from owner-authorized holdings, balances, exposure and cash-flow records. A quote is not a position or a portfolio. Report timestamp, currency and actual source scope; no assumed ticker, wealth total, concentration score, transaction or account connector. AI Spend: discover permitted private native/provider usage reads; preserve actual period, model, currency and billing basis. Tokens are not currency spend; report unavailable billing rather than estimate a cost or import Scout/work usage.',
-  pulse: 'Wellbeing Trends: read only configured authorized health/environment observations. Include units, actual sample times and the measured interval; trend claims require comparable multiple observations. Environment readings are not wearable measurements or diagnoses; absent records are unknown, not zero activity or healthy recovery.',
+  pulse: 'Wellbeing Trends: read only configured authorized health/environment observations. Include units, actual sample times and the measured interval; trend claims require comparable multiple observations. Quiet weekly review: a short review of the actual past seven days, chosen goals and source-backed changes, without diagnoses or clinical scoring. Environment readings are not wearable measurements or diagnoses; absent records are unknown, not zero activity or healthy recovery.',
   envoy: 'Draft Queue is the PRIVATE queue only, separate from Scout/work ENVOY and its WorkIQ context. Count and summarize only actual private draft records with stable identities and true preparation status; do not turn ideas into saved drafts. Actual reviewed public-safe preview candidates can use the publisher schema draft_previews on draft-queue only; this proposes a strict approval action, never saves a post during refresh. Social Engagement also includes relationship follow-ups, events/appearances and content performance, without extra boards: use attributable permitted public signals, not guessed impressions or engagement. Verify actual sourced dates, timezone and attendance status; suggestions are not commitments. No publication, scheduling, contacting people or work-source access.',
   keeper: 'Data, Models & Governance combines schema readiness, model availability, connection/failed-sync and stale-source coverage, plus the complete Frost boundaries/policies register required below. Inspect supported read-only evidence, separating schema readiness from performance and verified recoverability. Discover the current effective authorized source inventory and test bounded reads, not yesterday\'s labels. Knowledge Source Browser shows actual bounded retrieved records, provenance, validity and age; remembered observations are not live connector state. Do not publish extra database-health or boundaries-policies boards.',
 });
@@ -53,7 +39,8 @@ const AUTOMATIONS = Object.freeze(PERSONAS.map(persona => Object.freeze({
   actingAgent: 'main',
   enabled: false,
   schedule: null,
-  boards: Object.freeze(definitions[persona.id].map(([id, title]) => Object.freeze({ id, title }))),
+  boards: Object.freeze(boardProducts[persona.id].filter(product => product.domains.includes('private')
+    && !product.destination).map(({ id, title }) => Object.freeze({ id, title }))),
   deferredWorkBoards: Object.freeze(deferredWork[persona.id] || []),
 })));
 
@@ -90,6 +77,7 @@ function buildNativeAutomation(personaId, { cron, timeZone = 'UTC' } = {}) {
     'AUTOMATIONS.json describes intended outputs, not live scheduler state. Native automations list may be restricted to the current job or caller; total and hasMore describe that visible scope, not the whole Gateway. A one-job result does not prove other jobs are disabled or absent. Report estate-wide schedule coverage as unknown unless a current explicitly Gateway-wide read-only inventory is available; do not widen authority or change schedules to obtain it.',
     'Publish each following durable board by calling tool_call with the exact discovered publisher ID and an object-shaped args value matching its schema; do not call presentation_publish_board directly. The persona is its topical grouping; the actual acting agent remains main.',
     ...automation.boards.map(board => `persona=${personaId}; boardId=${board.id}; title=${board.title}`),
+    'These product titles are fixed. Put dates, findings and status in the executive headline/body, not the board title. Do not invent extra boards.',
     ...(personaId === 'keeper' ? [
       'Inside Data, Models & Governance, actively inspect current accessible configuration, native runtime/tool availability, integration permissions and maintained policy sources on every refresh; do not merely repeat yesterday or this prompt.',
       'Cover the whole configured estate: Frost/OpenClaw, SNFX/browser/voice, Keeper/data, models/providers, tools/MCP, workers, schedules, messaging/social, home/network/infrastructure and the Scout/work separation. Use existing read-only inventory; do not access work content to fill a coverage gap.',

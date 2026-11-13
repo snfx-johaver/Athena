@@ -136,10 +136,15 @@ Native presentation publication accepts only exact canonical persona/product
 pairs, with an executive headline, observation/freshness times and source coverage.
 Future observations are rejected against the publisher clock with explicit UTC
 correction guidance; planned event dates are not observation timestamps.
-A wrong product receipt cannot complete a requested refresh. Historical malformed
-native presentation products remain stored and accessible by deep link but leave
-navigation when a canonical replacement is published. Scout/work boards are not
-hidden by this private-product consolidation.
+A wrong product receipt cannot complete a requested refresh. The shared
+`public/js/frost/boardProducts.js` catalogue fixes Council titles, product IDs
+and trust domains for ingestion, native producers and navigation. Retired or
+invented Council products from Scout/OpenClaw are rejected rather than recreated.
+Generic registered custom roles remain supported.
+
+Attention and result lists use compact one- or two-line rows with inline status,
+source/action links and follow-up controls. Repeated title/description text is
+shown once; expanding a follow-up retains the complete context and reviewed prompt.
 
 Canonical GRID, HEARTH Communication, KEEPER Knowledge Source Browser, PULSE and
 ENVOY Social Engagement boards reuse only existing strict operational actions,
@@ -194,19 +199,21 @@ The fixture is explicitly illustrative, not a live health report.
 | Role | Work / Scout | Private / OpenClaw |
 |---|---|---|
 | SENTINEL | Risk & Assurance; Boundary Watch | Risk & Assurance; Boundary Watch |
-| CURATOR | - | Link to existing Media |
-| GRID | - | Infra Pulse; Topology, Trends & Causal Insights |
+| CURATOR | - | Media Pulse (link to existing Media) |
+| GRID | - | Infra Pulse; Topology, trends & causal insights |
 | HEARTH | - | Household Pulse; Communication |
-| ATLAS | CTO Pulse; Learning & Readiness | - |
+| ATLAS | CTO Pulse; Learning & readiness | - |
 | NEXUS | Daily Brief + Open Loops | Daily Brief + Open Loops |
-| HUB | Team Pulse; Hub Progress; Personal Goals & Insights | - |
-| FORGE | Repository Status | Build & Delivery; Repository Status |
+| HUB | Team Pulse; Hub Progress; Personal goals & insights | - |
+| FORGE | Repository status | Build & Delivery; Repository status |
 | KEEPER | Data, Models & Governance; Knowledge Source Browser | Data, Models & Governance; Knowledge Source Browser |
 | AUREUS | AI Spend | Wealth & Risk; AI Spend |
-| PULSE | - | Wellbeing Trends |
-| ENVOY | Draft Queue; Social Engagement | Draft Queue; Social Engagement |
+| PULSE | - | Wellbeing Trends; Quiet weekly review |
+| ENVOY | Draft queue; Social Engagement | Draft queue; Social Engagement |
 
-Stable native IDs remain in `frost-core/automations.cjs`. NEXUS `daily-brief`
+Stable IDs and exact titles are shared with `frost-core/automations.cjs` through
+the product catalogue. HUB Team Pulse keeps `hub-one-on-one-prep`, including its
+team roster, source binding and existing actions. NEXUS `daily-brief`
 now includes open loops; KEEPER `source-coverage` includes models, connections,
 schema evidence and the complete boundaries/policy register. ENVOY
 `social-engagement` includes relationship follow-ups, events/appearances and
@@ -214,13 +221,13 @@ measured performance. Private ATLAS and standalone CURATOR jobs have no
 canonical outputs. This does not seed personal roles or schedules.
 
 Consolidated native publications carry `metadata.board_structure_version: 2`.
-Only after the matching private replacement exists does navigation suppress its
-superseded cards and persona activity/profile cards. Work publications never
-suppress private content. Old rows, actions and history are not deleted; exact
-authenticated deep links still open their retained reports.
-The former native ATLAS CTO/Learning and activity/profile cards are explicitly
-retired from navigation because ATLAS is work-only; their history is retained
-even before Scout has republished its replacement work products.
+Navigation lists each catalogue product once per trust domain, independently of
+whether an obsolete duplicate is still stored. The legacy `agent_end`
+activity-board producer is retired. Obsolete board deletion is a separate,
+explicit Admin operation: first review unique content and actions, preserve
+exact rows/history/receipts in a private verified backup, then delete only the
+approved obsolete IDs. Do not delete maintained Scout source documents or the
+HUB team binding. Work content must never be copied into private native boards.
 
 Each executive finding offers its source **and** approved bound action where
 supplied. Follow-up prepares a reviewable prompt with board/item/checksum and

@@ -91,13 +91,14 @@ function buildNormalise(mutate) {
   // eslint-disable-next-line no-new-func
   return new Function(
     'frostSynopsis', 'frostMarkdown', 'frostActions', 'catalogActionItems',
-    'frostExecutiveMetadata', src
+    'frostExecutiveMetadata', 'frostBoardProducts', src
   )(
     require('../lib/frostSynopsis'),
     require('../lib/frostMarkdown'),
     require('../lib/frostActions'),
     require('../lib/frostBoardActionCatalog').catalogActionItems,
     require('../lib/frostExecutiveMetadata'),
+    require('../public/js/frost/boardProducts'),
   );
 }
 
@@ -218,30 +219,29 @@ check('MUST-FAIL CONTROL: an orphan key is actually detected', () => {
 });
 
 // ---------------------------------------------------------------------------
-// The current 15-board payload
+// The architecture-aligned Scout payload
 // ---------------------------------------------------------------------------
 
 const CURRENT_SLUGS = [
   'nexus-daily-brief',
-  'nexus-commitments',
-  'nexus-operations-action-ledger',
-  'nexus-myexpense-operating-model',
-  'hub-team-pulse',
   'hub-one-on-one-prep',
-  'hub-powerbi-dashboard-sources',
+  'hub-progress',
+  'scout-hub-personal-goals',
   'atlas-cto-radar',
-  'atlas-linkedin-draft-queue',
-  'atlas-source-watchlist',
+  'atlas-learning-readiness',
   'sentinel-status',
-  'forge-opportunity-backlog',
+  'sentinel-boundary-watch',
+  'scout-forge-repository-status',
+  'scout-keeper-source-coverage',
   'keeper-reflection-digest',
-  'mcp-status',
-  'governance-non-frost-utility-automations',
+  'aureus-ai-spend-work',
+  'scout-envoy-draft-queue',
+  'envoy-social-engagement',
 ];
 
 // Fixture at the CURRENT payload shape: every field the publisher sends.
 function fixtureBoard(slug) {
-  const agentKey = slug.startsWith('council-map') ? 'council-map' : slug.split('-')[0];
+  const agentKey = slug.replace(/^scout-/, '').split('-')[0];
   return {
     slug,
     agent_key: agentKey,
@@ -258,9 +258,9 @@ function fixtureBoard(slug) {
 
 const FIXTURE = CURRENT_SLUGS.map(fixtureBoard);
 
-check('all 15 current boards are accepted, and none is orphaned', async () => {
+check('all architecture work products are accepted, and none is orphaned', async () => {
   const { body } = await runIngest(FIXTURE, knownTabKeys);
-  assert.strictEqual(body.accepted, 15, `accepted ${body.accepted} of 15`);
+  assert.strictEqual(body.accepted, FIXTURE.length, `accepted ${body.accepted} of ${FIXTURE.length}`);
   assert.strictEqual(body.rejected, 0, `rejected: ${JSON.stringify(body.errors)}`);
   const orphaned = body.results.filter(r => !r.agent_key).map(r => r.slug);
   assert.deepStrictEqual(orphaned, [],
@@ -284,7 +284,8 @@ check('every contract field is STORED, not just tolerated', () => {
   assert.strictEqual(b.slug, 'nexus-daily-brief');
   assert.strictEqual(b.agentKey, 'nexus');
   assert.strictEqual(b.category, 'Operations');
-  assert.strictEqual(b.title, 'nexus daily brief');
+  assert.strictEqual(b.title, 'Daily Brief + Open Loops');
+  assert.strictEqual(b.metadata.product_id, 'daily-brief');
   assert.strictEqual(b.summary, 'Summary for nexus-daily-brief');
   assert.ok(b.bodyMd.includes('first point'), 'body_md was not stored');
   assert.strictEqual(b.sourcePath, '_meta/frost/dashboards/nexus-daily-brief.md');
@@ -313,7 +314,7 @@ check('unknown metadata does NOT fail the board', () => {
 
 check('known legacy private identities are canonicalized at ingestion', () => {
   const b = norm({
-    slug: 'openclaw-keeper-life-activity',
+    slug: 'openclaw-keeper-presentation-knowledge-browser',
     agent_key: 'keeper-life',
     metadata: {
       producer: 'openclaw',
@@ -321,12 +322,29 @@ check('known legacy private identities are canonicalized at ingestion', () => {
       sessionKey: 'agent:keeper-life:session-1',
     },
   });
-  assert.strictEqual(b.slug, 'openclaw-keeper-activity');
+  assert.strictEqual(b.slug, 'openclaw-keeper-presentation-knowledge-browser');
   assert.strictEqual(b.agentKey, 'keeper');
   assert.strictEqual(b.metadata.agentId, 'keeper');
   assert.strictEqual(b.metadata.sessionKey, 'agent:keeper:session-1');
   assert.strictEqual(b.metadata.action_runtime, 'openclaw');
   assert.strictEqual(b.metadata.trust_domain, 'private');
+});
+
+check('retired or invented Council products cannot be recreated by Scout or OpenClaw', () => {
+  for (const slug of ['nexus-commitments', 'hub-team-pulse', 'atlas-linkedin-draft-queue',
+    'atlas-source-watchlist', 'forge-opportunity-backlog', 'mcp-status',
+    'governance-non-frost-utility-automations']) {
+    assert.ok(normaliseFrostBoard(fixtureBoard(slug), knownTabKeys).error, `${slug} must be retired`);
+  }
+  for (const [agent_key, slug] of [
+    ['keeper-life', 'openclaw-keeper-life-activity'],
+    ['curator', 'openclaw-curator-presentation-media-pulse'],
+    ['atlas', 'openclaw-atlas-presentation-cto-pulse'],
+    ['grid', 'openclaw-grid-presentation-invented-product'],
+  ]) {
+    assert.ok(normaliseFrostBoard({ slug, agent_key, metadata: { producer: 'openclaw' } }, knownTabKeys).error,
+      `${slug} must not create another product`);
+  }
 });
 
 check('Scout publisher metadata is completed with the work trust domain', () => {
@@ -342,7 +360,7 @@ check('Scout publisher metadata is completed with the work trust domain', () => 
 
 check('declared runtime wins over contradictory producer trust metadata', () => {
   const b = norm({
-    slug: 'keeper-private',
+    slug: 'openclaw-keeper-presentation-knowledge-browser',
     agent_key: 'keeper',
     metadata: {
       producer: 'scout',
@@ -496,7 +514,7 @@ check('only a literal boolean true makes a board public', () => {
     'an explicit opt-in no longer works, so the flag is dead rather than strict');
 });
 
-check('all 15 current boards land private', async () => {
+check('all work products land private by default', async () => {
   const { body } = await runIngest(FIXTURE, knownTabKeys);
   const leaked = body.results.filter(r => r.visibility !== 'private').map(r => r.slug);
   assert.deepStrictEqual(leaked, [], `published publicly: ${leaked.join(', ')}`);
@@ -518,7 +536,7 @@ check('MUST-FAIL CONTROL: the default-deny check detects default-allow', () => {
 check('a partial failure names the board that failed', async () => {
   const mixed = [...FIXTURE, { slug: '', title: '', body_md: 'no slug here' }];
   const { body } = await runIngest(mixed, knownTabKeys);
-  assert.strictEqual(body.accepted, 15, 'a good board was lost to a bad neighbour');
+  assert.strictEqual(body.accepted, FIXTURE.length, 'a good board was lost to a bad neighbour');
   assert.strictEqual(body.rejected, 1, `rejected ${body.rejected}`);
   assert.strictEqual(body.errors.length, 1);
   assert.strictEqual(body.errors[0].error, 'Board requires a slug');
