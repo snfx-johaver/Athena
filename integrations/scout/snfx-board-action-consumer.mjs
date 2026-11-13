@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 
 const require = createRequire(import.meta.url);
 const { hubPreparationInput } = require("../../lib/frostHubTeam");
+const { draftInput } = require("../../lib/envoyDraftContract");
 const FINAL_STATUSES = new Set(["completed", "failed", "blocked", "needs_approval"]);
 
 function safeWorkerId(value) {
@@ -14,37 +15,20 @@ function safeWorkerId(value) {
 
 function linkedinDraftInput(action) {
   if (!action || action.capability !== "linkedin.scheduler.draft"
+      || action.runtime !== "scout"
       || action.authorization_mode !== "prepare" || action.action_type !== "send") return null;
-  // ATLAS is retained only for already-frozen legacy actions; new preparation
-  // is denied by the current execution contract and belongs to ENVOY.
+  // ATLAS is the work-article source; ENVOY owns final-preview preparation.
   if (!["atlas", "envoy"].includes(action.agent_key)) return null;
-  const target = action.action_payload?.target || {};
-  const payload = action.action_payload?.payload || {};
-  if (Object.keys(target).some(key => !["type", "mode", "operation"].includes(key))
-      || Object.keys(payload).some(key =>
-        !["source_path", "section_key", "brief", "request_id", "required_markers"].includes(key))) return null;
-  if (target.type !== "snfx-linkedin-scheduler" || target.mode !== "draft"
-      || (target.operation && target.operation !== "linkedin.draft")) return null;
-  const sourcePath = String(payload.source_path || "");
-  const sectionKey = String(payload.section_key || "");
-  const brief = payload.brief == null ? "" : String(payload.brief);
-  const requestId = payload.request_id == null ? "" : String(payload.request_id);
-  const requiredMarkers = payload.required_markers == null ? [] : payload.required_markers;
-  if (!/^[a-zA-Z0-9][a-zA-Z0-9._/-]{0,199}\.md$/.test(sourcePath)
-      || sourcePath.includes("..")
-      || !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$/.test(sectionKey)
-      || brief.length > 3000
-      || (brief && !/^[a-f0-9]{64}$/.test(requestId))
-      || !Array.isArray(requiredMarkers)
-      || requiredMarkers.length > 10
-      || requiredMarkers.some(marker =>
-        !/^[a-zA-Z0-9][a-zA-Z0-9._:-]{2,119}$/.test(String(marker)))) return null;
+  const parsed = draftInput({ capability: action.capability,
+    target: action.action_payload?.target, payload: action.action_payload?.payload });
+  if (!parsed) return null;
+  const payload = action.action_payload.payload;
   return {
-    sourcePath,
-    sectionKey,
-    brief,
-    requestId,
-    requiredMarkers: requiredMarkers.map(String),
+    sourcePath: payload.source_path,
+    sectionKey: payload.section_key,
+    brief: parsed.brief,
+    requestId: payload.request_id,
+    requiredMarkers: parsed.markers,
     comment: String(action.action_payload?.user_comment || "").slice(0, 2000),
   };
 }
@@ -55,6 +39,7 @@ async function postJson(url, token, body, timeoutMs) {
   try {
     const response = await fetch(url, {
       method: "POST",
+      redirect: "error",
       headers: {
         authorization: "Bearer " + token,
         "content-type": "application/json",
@@ -94,7 +79,7 @@ export function createScoutBoardActionConsumer({
   async function hubResult(action, execute) {
     if (typeof receiptDirectory !== "string" || !path.isAbsolute(receiptDirectory)) return {
       status: "blocked", operation: action.action_payload?.target?.operation || `board.${action.action_type}`,
-      summary: "Scout HUB durable receipt storage is unavailable.", errors: ["hub_receipt_storage_unavailable"],
+      summary: "Scout action durable receipt storage is unavailable.", errors: ["receipt_storage_unavailable"],
     };
     let cached;
     try {
@@ -135,6 +120,7 @@ export function createScoutBoardActionConsumer({
       validation: Array.isArray(result.validation) ? result.validation.slice(0, 100) : [],
       handoffs: [],
       errors: Array.isArray(result.errors) ? result.errors.slice(0, 100) : [],
+      ...(result.draftBinding ? { draft_binding: result.draftBinding } : {}),
     };
     const ack = await postJson(`${base}/${action.id}/ack`, credential, {
       worker_id: worker,
@@ -237,31 +223,48 @@ export function createScoutBoardActionConsumer({
         errors: ["invalid_linkedin_draft_action"],
       });
     }
-    let result;
-    try {
-      result = await developLinkedinDraft(input);
-    } catch (error) {
-      result = { status: "failed", summary: error.message || "LinkedIn draft development failed." };
+    async function assertCurrent() {
+      const readback = await postJson(`${base}/${action.id}/source`, credential, { worker_id: worker }, timeoutMs);
+      const source = readback.body;
+      if (!readback.response.ok || source?.sourceKind !== "scout-work-board-item"
+          || source.board?.metadata?.trust_domain !== "work"
+          || source.board?.metadata?.action_runtime !== "scout"
+          || source.action?.id !== action.id || source.board?.checksum !== action.board_checksum
+          || source.action?.action_payload?.fingerprint !== action.action_payload.fingerprint) {
+        throw new Error("Scout approved article source changed or its lease expired");
+      }
     }
-    if (!result || !FINAL_STATUSES.has(result.status)) {
-      result = { status: "failed", summary: "Scout returned an invalid LinkedIn draft receipt." };
-    }
-    if (result.status === "completed"
-        && (!String(result.finalPreview || "").trim() || String(result.finalPreview).length > 3000)) {
-      result = {
-        status: "failed",
-        summary: "Scout did not return the required 1-3000 character final preview.",
-        errors: ["final_preview_required"],
-      };
-    }
-    if (result.status === "completed"
-        && input.requiredMarkers.some(marker => !String(result.finalPreview).includes(marker))) {
-      result = {
-        status: "failed",
-        summary: "Scout final preview omitted a required request marker.",
-        errors: ["required_marker_missing"],
-      };
-    }
+    await assertCurrent();
+    const result = await hubResult(action, async () => {
+      let prepared;
+      try {
+        prepared = await developLinkedinDraft({ ...input, agent: "envoy", runtime: "scout",
+          actionId: action.id, idempotencyKey: action.id, publicationScope: "public-safe",
+          workContextAllowed: true, externalExecution: false });
+      } catch (error) {
+        return { status: "failed", summary: error.message || "LinkedIn draft development failed." };
+      }
+      if (!prepared || !FINAL_STATUSES.has(prepared.status)) {
+        return { status: "failed", summary: "Scout returned an invalid LinkedIn draft receipt." };
+      }
+      if (prepared.status !== "completed") return prepared;
+      const content = String(prepared.finalPreview || "").trim();
+      if (!content || content.length > 3000
+          || input.requiredMarkers.some(marker => !content.includes(marker))
+          || prepared.publicationScope !== "public-safe"
+          || !Array.isArray(prepared.evidence) || !prepared.evidence.some(evidence =>
+            evidence?.source_path === input.sourcePath && evidence.section_key === input.sectionKey)) {
+        return { status: "failed",
+          summary: "Scout omitted a bounded public-safe final preview, required marker or reviewed article evidence.",
+          errors: ["source_bound_final_preview_required"] };
+      }
+      return { ...prepared, finalPreview: content, title: String(prepared.title || action.item_label).slice(0, 160),
+        draftBinding: { action_id: action.id, board_checksum: action.board_checksum,
+          fingerprint: action.action_payload.fingerprint,
+          content_sha256: createHash("sha256").update(content).digest("hex"),
+          agent_id: "envoy", runtime: "scout", publication_scope: "public-safe" } };
+    });
+    await assertCurrent();
     return acknowledge(action, result);
   }
 

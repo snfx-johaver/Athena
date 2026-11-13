@@ -22,6 +22,7 @@ const { prepareMaintenanceConfigPatch, prepareMaintenanceConfigPatch2026111 } =
 const { VERSION: OPENCLAW_2026_11_2, prepareOpenClaw2026112Patch } =
   require('./openclaw-2026.11.2.cjs');
 const { prepareBrowserDashboardScopePatch } = require('./browser-dashboard-scopes.cjs');
+const { prepareContextPressurePatch } = require('./context-pressure-boundary.cjs');
 
 function prepareCandidateRelease(root) {
   const packageInfo = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -87,7 +88,8 @@ function patchRelease(root) {
   const nativeOutputs = new Map([...terminalOutputs, ...authorityOutputs,
     ...prepareNativeContinuationProducerPatch(root, authorityOutputs),
     ...prepareNativeContinuityJournalPatch(root), ...prepareNativeContinuityResetPatch(root),
-    ...prepareMaintenanceConfigPatch(root), ...prepareBrowserDashboardScopePatch(root)]);
+    ...prepareMaintenanceConfigPatch(root), ...prepareBrowserDashboardScopePatch(root),
+    ...prepareContextPressurePatch(root)]);
   const staged = [[`${deferredFile}.${process.pid}.tmp`, deferredFile, deferredPatched],
     [`${compactionFile}.${process.pid}.tmp`, compactionFile, compactionPatched],
     [`${admissionFile}.${process.pid}.tmp`, admissionFile, admissionPatched],

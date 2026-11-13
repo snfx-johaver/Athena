@@ -6,7 +6,12 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const dist = process.argv[2];
-const requireSandbox = process.argv.includes('--require-sandbox');
+const options = process.argv.slice(3);
+const nonceIndex = options.indexOf('--nonce');
+const nonce = nonceIndex === -1 ? undefined : options.splice(nonceIndex, 2)[1];
+if (nonceIndex !== -1) assert.match(nonce ?? '', /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/, 'Require a UUID render witness');
+assert.ok(options.length <= 1 && options.every(option => option === '--require-sandbox'), 'Unknown browser qualification option');
+const requireSandbox = options.includes('--require-sandbox');
 assert.ok(dist, 'Pass the installed native dist directory');
 const files = (await readdir(dist)).filter(name => /^chrome\.executables-.*\.mjs$/.test(name));
 assert.equal(files.length, 1, 'Require one installed native executable resolver');
@@ -22,7 +27,7 @@ assert.ok(browser?.path, 'Native executable discovery found no supported browser
 await access(browser.path, constants.X_OK);
 assert.throws(() => resolve({ executablePath: '/snfx-negative-control/no-such-browser' }, process.platform),
   /not found|does not exist|executable/i, 'An explicit missing executable must fail');
-const marker = 'SNFX_NATIVE_BROWSER_DISPOSABLE_OK';
+const marker = nonce ? `SNFX_NATIVE_BROWSER_${nonce}` : 'SNFX_NATIVE_BROWSER_DISPOSABLE_OK';
 // This launch is confined to a disposable build/container, not runtime policy.
 // Its no-sandbox flag does not set browser.noSandbox or change Gateway grants.
 const result = spawnSync(browser.path, [
@@ -36,4 +41,4 @@ assert.match(result.stdout, new RegExp(`<title>${marker}</title>`));
 assert.match(result.stdout, new RegExp(`<p>${marker}</p>`));
 console.log(JSON.stringify({ nativeExecutableDetected: true, executableKind: browser.kind,
   subprocessExit: result.status, syntheticDomVerified: true, missingExecutableDenied: true,
-  sandboxRelaxedForDisposableFixture: !requireSandbox }));
+  sandboxRelaxedForDisposableFixture: !requireSandbox, ...(nonce ? { nonce } : {}) }));

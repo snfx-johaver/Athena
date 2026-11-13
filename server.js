@@ -1448,6 +1448,16 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     requireToken: requireFrostToken,
     writeLimiter: frostIngestLimiter,
     readEnabledWidgets: () => frostEnabledWidgetIds(),
+    readInfrastructure: async () => {
+      const checkedAt = Date.now();
+      return { checkedAt: new Date(checkedAt).toISOString(),
+        scope: 'Configured infrastructure sources only; read-only bounded observations, not restore or deployment verification.',
+        ...await require('./lib/councilBoardEvidence').architectureEvidence(architecture, checkedAt) };
+    },
+    readRepository: () => readBoardRepositoryEvidence(),
+    readPulse: async () => require('./lib/pulseBoardFacts').buildPulseBoardFacts(
+      await homeAssistantWidgetSnapshot({ environmentOnly: true })),
+    logger,
   }));
   app.use('/api/frost/keeper', createKeeperRouter({
     pool: keeperPool,
@@ -1611,6 +1621,7 @@ const frostSynopsis = require('./lib/frostSynopsis');
 const frostActions = require('./lib/frostActions');
 const { catalogActionItems } = require('./lib/frostBoardActionCatalog');
 const frostExecutiveMetadata = require('./lib/frostExecutiveMetadata');
+const frostBoardProducts = require('./public/js/frost/boardProducts');
 const frostHubTeam = require('./lib/frostHubTeam');
 
 // Static tabs owned by the site. Agent tabs come from the frost_agents table.
@@ -1740,7 +1751,7 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     'openclaw-curator-presentation-curator-plex',
     'openclaw-curator-library',
   ].includes(slug)) {
-    return { error: 'Curator publishes one board: use openclaw-curator-presentation-media-pulse (persona=curator; boardId=media-pulse). Older boards are retained as history.' };
+    return { error: 'Media Pulse links to the existing Media section; standalone CURATOR boards are retired.' };
   }
   if (agentAliases[legacyAgentKey] && slug === `openclaw-${legacyAgentKey}-activity`) {
     slug = `openclaw-${agentKeyRaw}-activity`;
@@ -1822,6 +1833,17 @@ function normaliseFrostBoard(raw, knownTabKeys) {
       return { error: 'Board metadata exceeds 65536 characters' };
     }
   }
+  let product;
+  if (['openclaw', 'scout'].includes(metadata.producer)
+      && (Object.hasOwn(frostBoardProducts.definitions, agentKey) || frostBoardProducts.retiredRoles.includes(agentKey))) {
+    product = frostBoardProducts.find({ slug, agent_key: agentKey, metadata });
+    if (!product) {
+      return { error: 'Only the architecture catalogue products may be published for this Council role and trust domain. Do not create extra boards.' };
+    }
+    const target = frostBoardProducts.slug(agentKey, product.id, metadata.trust_domain);
+    if (slug !== target) return { error: `Use the existing canonical board ID ${target}; do not create a duplicate product` };
+    metadata.product_id = product.id;
+  }
   if (!Object.prototype.hasOwnProperty.call(metadata, 'action_items')) {
     const catalogItems = catalogActionItems({ slug, agent_key: agentKey, metadata,
       visibility: raw.visibility || (raw.public === true ? 'public' : 'private') });
@@ -1849,7 +1871,7 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     board: {
       slug,
       agentKey,
-      title: String(raw.title || '').slice(0, 300),
+      title: product ? product.title : String(raw.title || '').slice(0, 300),
       summary: String(raw.summary || frostMarkdown.excerpt(bodyMd)).slice(0, 1000),
       bodyMd,
       bodyHtml: frostMarkdown.render(bodyMd),
@@ -1869,10 +1891,13 @@ function normaliseFrostBoard(raw, knownTabKeys) {
 
 function withCatalogActionItems(board) {
   if (!board || typeof board !== 'object') return board;
-  if ((board.agent_key || board.agentKey) === 'envoy') {
-    const { draftTransportReady, DRAFT_TRANSPORT_UNAVAILABLE } = require('./lib/envoyDraftContract');
-    board = { ...board, draft_transport_ready: draftTransportReady(),
-      draft_transport_unavailable_reason: draftTransportReady() ? '' : DRAFT_TRANSPORT_UNAVAILABLE };
+  if (['atlas', 'envoy'].includes(board.agent_key || board.agentKey)) {
+    const { draftTransportReady, scoutDraftTransportReady, DRAFT_TRANSPORT_UNAVAILABLE } = require('./lib/envoyDraftContract');
+    const work = board.metadata?.action_runtime === 'scout';
+    const ready = work ? scoutDraftTransportReady() : draftTransportReady();
+    board = { ...board, draft_transport_ready: ready,
+      draft_transport_unavailable_reason: ready ? '' : work
+        ? 'Scout ENVOY draft consumer has not been verified for this deployment.' : DRAFT_TRANSPORT_UNAVAILABLE };
   }
   if (board.slug === 'hub-one-on-one-prep' && board.agent_key === 'hub'
       && board.visibility === 'private') {
@@ -2281,8 +2306,11 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
     const item = normalized.items.find(candidate => candidate.id === itemId);
     if (!item) return res.status(409).json({ error: 'Board item is stale or no longer exists' });
     if (item.capability === 'linkedin.scheduler.draft') {
-      const { draftTransportReady, DRAFT_TRANSPORT_UNAVAILABLE } = require('./lib/envoyDraftContract');
-      if (!draftTransportReady()) return res.status(503).json({ error: DRAFT_TRANSPORT_UNAVAILABLE });
+      const { draftTransportReady, scoutDraftTransportReady, DRAFT_TRANSPORT_UNAVAILABLE } = require('./lib/envoyDraftContract');
+      const work = board.metadata?.action_runtime === 'scout';
+      if (!(work ? scoutDraftTransportReady() : draftTransportReady())) return res.status(503).json({
+        error: work ? 'Scout ENVOY draft consumer has not been verified for this deployment.' : DRAFT_TRANSPORT_UNAVAILABLE,
+      });
     }
     const requestedChecksum = String(req.body && req.body.board_checksum || '').trim();
     if (!/^[a-f0-9]{64}$/.test(String(board.checksum || ''))) {
@@ -3080,9 +3108,19 @@ const architecture = architectureService.createArchitectureService({
   logError: (message, meta) => logger.error('app', message, meta),
 });
 
+function readBoardRepositoryEvidence() {
+  const settings = normalizeSettingsStore(readJSON('settings.json')).settings.frostWidgets || {};
+  const token = settings.githubTokenDisabled === true ? ''
+    : String(decrypt(String(settings.githubTokenEncrypted || '')) || process.env.GITHUB_WIDGET_TOKEN || '').trim();
+  return require('./lib/repositoryBoardEvidence').repositoryBoardEvidence({
+    repository: String(settings.githubRepository || process.env.GITHUB_WIDGET_REPOSITORY || '').trim(), token,
+  });
+}
+
 app.use('/api/boards', require('./lib/councilBoardEvidence').createCouncilBoardEvidenceRouter({
   store: dal.frost, architecture, keeper: createKeeperRepository(dal.getPool()),
   actionStore: dal.frostActions, readHome: homeAssistantWidgetSnapshot,
+  readRepository: () => readBoardRepositoryEvidence(),
   keeperEnabled: process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true', requireAuth, logger,
 }));
 
@@ -4668,7 +4706,7 @@ app.get('/api/curator/overview', requireAuth, async (req, res) => {
           unreadableSections: [],
         });
 
-    const [plexResult, media, kometa, pulse] = await Promise.all([
+    const [plexResult, media, kometa, pulse, assessment] = await Promise.all([
       plexPromise,
       curatorServices.inspectMediaServices(integrations, process.env, { pulse: req.query.pulse === '1' }),
       curatorKometaStatus().catch((err) => ({
@@ -4679,6 +4717,16 @@ app.get('/api/curator/overview', requireAuth, async (req, res) => {
         detail: err.message || 'Kometa status failed',
       })),
       req.query.pulse === '1' ? require('./lib/curatorPulse').inspectPulse(integrations, process.env) : null,
+      req.query.pulse === '1' ? dal.frost.getBoard(require('./lib/curatorPulse').SLUG).then(board => {
+        const executive = board?.metadata?.executive;
+        if (!executive) return { state: 'unavailable', detail: 'No retained Curator assessment was published.' };
+        const normalized = frostExecutiveMetadata.normaliseExecutiveMetadata(executive);
+        if (normalized.error) throw new Error('Retained Curator assessment metadata is invalid');
+        return { state: 'available', executive: normalized.executive };
+      }).catch(error => {
+        logger.error('app', 'Retained media assessment read failed', { message: error.message }, req.ip);
+        return { state: 'error', detail: 'Retained Curator assessment could not be read; current service readings remain separate.' };
+      }) : null,
     ]);
 
     res.json({
@@ -4693,6 +4741,7 @@ app.get('/api/curator/overview', requireAuth, async (req, res) => {
       prowlarr: media.prowlarr,
       kometa,
       ...(pulse ? { pulse } : {}),
+      ...(assessment ? { assessment } : {}),
       boundaries: {
         requestFrontDoor: 'seerr',
         radarrMode: 'tmdb-person-import-lists',

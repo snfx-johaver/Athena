@@ -90,6 +90,17 @@ async function main() {
     assert.match(overview, /Radarr current movie files: 160 denominator/);
     assert.match(overview, /2 observed exceptions/);
     assert.equal((overview.match(/data-me-service=/g) || []).length, 9);
+    assert(overview.indexOf('me-services') < overview.indexOf('me-kpis'));
+    data.pulse.signals = { activeSessions: 2 };
+    assert.match(view.render(data), /Active Plex sessions<\/dt><dd>2<\/dd>/);
+    assert.match(view.render(data, 'operations'), /SABnzbd history sample outcomes/);
+    data.assessment = { state: 'available', executive: { as_of: '2020-01-01T00:00:00Z',
+      stale_after: '2020-01-02T00:00:00Z', items: [{ id: 'proposal', title: 'Retained proposal',
+        detail: '<untrusted>', status: 'open' }] } };
+    const retained = view.render(data);
+    assert.match(retained, /stale or undated/);
+    assert.match(retained, /&lt;untrusted&gt;/);
+    assert.match(retained, /boardFollowup=openclaw-curator-presentation-media-pulse/);
     assert.doesNotMatch(overview, /data-cp-media=/);
     assert.match(view.chart('Population', [{ label: 'One', value: 0 }], 'Source now'), /measured total 0/);
     assert.doesNotMatch(view.chart('Population', [{ label: 'One', value: null }], ''), /<svg/);

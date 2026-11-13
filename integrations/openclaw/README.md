@@ -4,12 +4,29 @@ New deployers and AI setup assistants should start with the
 [full-stack setup guide](../../docs/full-stack-setup.md) for service selection,
 critical native configuration, pairing and the `FROST.md` workspace structure.
 
+For canonical architecture-aligned boards, configured read-only GRID/FORGE
+tools, Media consolidation and separate Scout/private ENVOY queues, follow
+[the board deployment and verification runbook](../../docs/athena-boards.md#deployment-and-verification).
+Refresh existing native job messages with revision guards; preserve their live
+schedules and do not apply a full Frost rehearsal/target as a board migration.
+The [Scout prompt](../../docs/scout-board-alignment-prompt.md) covers work
+publishing, WorkIQ insights/learnings and source-bound article preparation.
+
 For a fresh portable native installation, the existing ATHENA source installer
 can explicitly include the pinned Gateway recipe, safe plugin packages and
 generic guidance with `--with-frost`. See
 [`docs/athena-lifecycle.md`](../../docs/athena-lifecycle.md#optional-native-frost-source-installation).
 Default app-only and existing native installations are unchanged; this is not
 an automatic migration or authorization to replace private configuration.
+
+Fresh native installs wire the native-primary presentation/Browser plugin with
+a private, separately generated ingest credential. The
+[board/Browser onboarding helper](../../docs/full-stack-setup.md#board-automations-and-ai-browser-acceptance)
+lists canonical products, requires explicit cadence/time zone, creates only
+disabled selected jobs and runs the existing native executable qualifier without
+relaxing the sandbox. Provider auth, pairing, selected sources and actual
+AI-to-widget acceptance remain separate; optional plugin packaging grants none
+of those by itself.
 
 ## Native Frost guidance
 
@@ -800,6 +817,54 @@ and semantic indexing. Writes use the separate write credential and native
 invocation/permission checks; observation retraction requires native destructive
 approval. Ordinary knowledge writes do not add a blanket approval prompt.
 
+Native v2 tool factories do not receive a model `runId`. Keeper captures the
+real run identity from native per-call preparation/finalization, verifies the
+factory's agent/session binding, and retains it through each read or write.
+It never invents a run ID or relabels a model run as a direct operator. Native
+v2 model calls reject revoked, cross-session, changed-input and consumed
+bindings; writes retain their native final-effect permission and approval
+checks. Authenticated direct-operator calls retain their existing contract.
+
+Keeper board refreshes use `keeper_board_snapshot {}` followed by
+`keeper_board_publish {snapshot_id, interpretation?}`. Code, not the model,
+constructs the factual content and executive metadata for the exact
+`source-coverage` and `knowledge-browser` products. The optional interpretation
+is fenced separately as unverified interpretation/proposed next steps; it
+cannot replace source values, timestamps, coverage or metadata.
+
+The snapshot reads allowlisted native configuration declarations (never raw
+credentials/accounts), the complete current workspace `FROST.md`, Keeper
+capabilities, the latest 12 authorized observations by recorded time, and the
+existing configured infrastructure adapter. It preserves ordinary guidance,
+exact record values and returned validity/provenance, distinguishes declarations
+from effective enforcement/health, and leaves uninspected estate areas unknown.
+It does not infer a Gateway-wide schedule count, semantic similarity score,
+live connector health or changes from an old board. Failed reads are explicit;
+an unavailable record source is not an empty result.
+
+Snapshots are agent/session-bound, hash-checked and shared across factory
+contexts within the plugin generation. Concurrent collection is coalesced.
+Confirmed receipts are reused, while an uncertain write blocks automatic retry
+and identifies the unconfirmed canonical targets. Both exact persisted receipts
+are required for publication completion. Cancellation and current native
+final-effect permissions apply to each outgoing request. This adds no alternate
+ingest path, approval bypass, action binding or estate mutation.
+
+The bounded cache holds at most 32 snapshots for 24 hours; this freshness limit
+is not a claim about the configured scheduler's next run. Snapshot IDs do not
+survive process restart/plugin reload: a missing ID fails explicitly. Do not
+reconstruct or republish an interrupted snapshot automatically; reconcile its
+exact canonical rows/receipts first. Oversized factual registers fail rather
+than silently dropping rules or records. Publication proves storage, not source
+truth or rendered delivery. Historical summaries, shell discovery and legacy
+publication scripts are not fallbacks.
+
+The two tools are optional native v2 tools. Deployment must review their actual
+selection/grants and linked publisher packaging; source availability is not
+permission to activate or widen them. General semantic reads retain the
+three-record model default. Knowledge search previews remain discovery, not
+full evidence; use hash-bound pages for claims outside the code-backed refresh.
+
 Parent mount, service-auth middleware, extension dependencies, and isolated
 qualification requirements are documented in
 [`docs/keeper-native-integration.md`](../../docs/keeper-native-integration.md).
@@ -1436,6 +1501,65 @@ on/default/unsupported-provider bytes, reproduces configured-true precedence,
 and verifies summary-only off without HTTP, tokenizer or model calls. It needs
 the pinned application tree and Node's TypeScript stripping, so it is separate
 from the dependency-free unit controls.
+
+### Bounded knowledge evidence and mid-turn pressure
+
+The model-facing `knowledge_search` tool returns previews instead of copying
+entire metadata records into the prompt. Its default search limit is three
+(maximum twelve), with at most three previews per page and a 6,000-byte
+serialized response ceiling before native deferred wrapping. Escaping and
+Unicode count toward the ceiling; a byte count is not a token count.
+`next_result_offset` continues previews with the same query/limit.
+`total` counts only the returned, limit-bounded search set;
+`search_limit_reached` does not claim that the corpus contains no more matches.
+Preview identifiers and excerpts may be shortened: they are not complete
+evidence or exact document references.
+
+Each preview includes a SHA-256 `result_hash`. Passing that hash and the same
+query/limit to `knowledge_search` reads the complete search result's JSON,
+including metadata and provenance, in bounded pages. Follow `next_offset`;
+offsets and `max_chars` count Unicode code points, with at most 2,000 per page
+and further shortening to fit the byte ceiling. This recovers the complete
+search result, not content omitted by the upstream search projection.
+`knowledge_get_document` similarly pages a full knowledge document's JSON by
+its existing source system/key; continuation requires its returned hash.
+It is not a universal reader for heterogeneous Board, site or grid results.
+
+Every page reuses the existing permission-aware server read. Hashes check
+consistency, not authority. A changed, reordered-out or unavailable result
+fails explicitly; start a fresh read rather than join different versions.
+No new snapshot store, permission, persistent record mutation or server/UI API
+projection is introduced. Instrumentation logs only source/output sizes and
+counts, never queries, document keys or evidence bodies.
+
+`configureExecutionEfficiency(config, { midTurnPrecheck: true })` can explicitly
+enable the supported native
+`agents.defaults.compaction.midTurnPrecheck.enabled` flag. Omit the option to
+preserve existing behavior; `false` produces an explicit rollback candidate.
+Enabling it requires native compaction to be enabled. It changes no model,
+context allocation, output limit, reserve or retained-tail budget. The native
+guard checks newly appended tool results before the next provider submission;
+native settled-tool continuation remains responsible for preserving completed
+effects and receipts. Creating a candidate is not activation: qualify the
+installed guard, compaction packing and actual publication before claiming
+live reliability, and use the supported admission/update workflow.
+Leave mid-turn precheck absent unless a real run passes that qualification:
+the controlled 32K Qwen trial repeatedly compacted without completing its
+canonical products, so the trial flag was rolled back. Successful compaction
+or a terminal cron success is not accepted publication completion.
+
+The pinned 2026.10.6 runtime candidate includes `context-pressure-boundary.cjs`.
+Its mid-turn caller explicitly identifies the unchanged foreground as already
+included in a valid provider context measurement. The estimator then counts only
+pending input and trailing messages, not that system prompt a second time.
+Unmeasured requests, provider replay, other boundary callers, output reserves and
+context allocations retain native behavior. Both input/output module hashes are
+pinned; source drift fails before any file is written. The read-only
+`tests/context-pressure-runtime.cjs /app original|patched` qualifier runs the
+actual installed estimator and guard, including a false-pressure rejecting
+control, real pressure, disabled flag and post-compaction continuation. It does
+not prove live summarization or canonical publication; those remain required
+before enabling the repaired guard in production.
 
 Ordinary conversation in Agent mode uses the existing intent classifier's
 explicit `CONVERSATION` result, not an execution-receipt task. Text and voice

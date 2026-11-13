@@ -2,7 +2,7 @@
   "name": "@snfx/openclaw-board-publisher",
   "private": true,
   "type": "module",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "openclaw": {
     "extensions": [
       "./index.mjs"

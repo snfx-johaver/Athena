@@ -14,7 +14,7 @@ const PLUGINS = {
   'snfx-todo': ['index.mjs', 'openclaw.plugin.json', 'client.cjs'],
   'snfx-unifi': ['index.mjs', 'openclaw.plugin.json', 'client.mjs', 'controls.mjs', 'camera-widget.mjs', 'native-settings.mjs'],
   'snfx-portainer': ['index.mjs', 'openclaw.plugin.json', 'client.mjs'],
-  'snfx-keeper-native': ['index.mjs', 'openclaw.plugin.json', 'package.json'],
+  'snfx-keeper-native': ['index.mjs', 'board-facts.mjs', 'board-tools.mjs', 'openclaw.plugin.json', 'package.json'],
   'snfx-market-data': ['index.mjs', 'openclaw.plugin.json', 'package.json'],
 };
 
@@ -96,6 +96,18 @@ function prepareFrost(root, { model, password }) {
       defaults: { workspace: '/home/node/.openclaw/workspace', model: { primary: model } },
       entries: { main: { identity: { name: 'Frost' } } },
     },
+    tools: { alsoAllow: ['browser', 'pulse_boards_refresh'] },
+    plugins: {
+      allow: ['browser', 'snfx-board-publisher'],
+      load: { paths: ['/opt/athena/extensions/snfx-board-publisher'] },
+      entries: {
+        browser: { enabled: true },
+        'snfx-board-publisher': {
+          enabled: true,
+          config: { nativePrimary: true, endpoint: 'http://app:3000/api/frost/boards' },
+        },
+      },
+    },
   });
   fs.writeFileSync(path.join(nativeRoot, 'openclaw.json'), JSON.stringify(config, null, 2) + '\n',
     { flag: 'wx', mode: 0o600 });
@@ -125,6 +137,7 @@ function prepareFrost(root, { model, password }) {
     entrypoint: ['node', '/app/openclaw.mjs'],
     command: ['gateway', '--port', '18789'],
     environment: { OPENCLAW_STATE_DIR: '/home/node/.openclaw' },
+    env_file: ['./state/secrets/native.env'],
     volumes: ['./native/state:/home/node/.openclaw'],
     networks: ['application'],
     healthcheck: {

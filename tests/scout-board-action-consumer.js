@@ -287,6 +287,8 @@ async function main() {
     item_id: 'candidate-1',
     item_label: 'Develop candidate 1',
     agent_key: 'atlas',
+    runtime: 'scout',
+    board_checksum: 'c'.repeat(64),
     action_type: 'send',
     capability: 'linkedin.scheduler.draft',
     authorization_mode: 'prepare',
@@ -296,22 +298,24 @@ async function main() {
         mode: 'draft',
         operation: 'linkedin.draft',
       },
-      payload: { source_path: 'queue.md', section_key: 'candidate-1' },
+      payload: { source_path: 'queue.md', section_key: 'candidate-1',
+        brief: 'Develop the approved public-safe learning.', request_id: 'a'.repeat(64), required_markers: [] },
+      fingerprint: 'b'.repeat(64),
       user_comment: 'Keep it concise.',
     },
   };
   assert.deepStrictEqual(testing.linkedinDraftInput(action), {
     sourcePath: 'queue.md',
     sectionKey: 'candidate-1',
-    brief: '',
-    requestId: '',
+    brief: 'Develop the approved public-safe learning.',
+    requestId: 'a'.repeat(64),
     requiredMarkers: [],
     comment: 'Keep it concise.',
   });
   assert.deepStrictEqual(
     testing.linkedinDraftInput({ ...action, agent_key: 'envoy' }),
     testing.linkedinDraftInput(action),
-    'ENVOY owns new drafts; already-frozen ATLAS actions keep their original shape',
+    'ENVOY develops approved ATLAS source articles as well as work ENVOY candidates',
   );
   assert.strictEqual(testing.linkedinDraftInput({
     ...action, agent_key: 'sentinel',
@@ -326,16 +330,29 @@ async function main() {
 
   const originalFetch = global.fetch;
   const calls = [];
+  const receiptDirectory = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'scout-board-draft-'));
+  const sourceResponse = current => ({ status: 200, ok: true, text: async () => JSON.stringify({
+    sourceKind: 'scout-work-board-item',
+    board: { checksum: current.board_checksum, metadata: { action_runtime: 'scout', trust_domain: 'work' } },
+    action: current,
+  }) });
   let claimedAction = action;
+  let loseAcknowledgement = true;
+  let preparations = 0;
   global.fetch = async (url, init) => {
     const body = JSON.parse(init.body);
     calls.push({ url: String(url), body });
     if (String(url).endsWith('/claim')) {
       return { status: 200, ok: true, text: async () => JSON.stringify({ action: claimedAction }) };
     }
+    if (String(url).endsWith('/source')) return sourceResponse(claimedAction);
     assert.strictEqual(body.status, 'completed');
     assert.strictEqual(body.receipt.operation, 'linkedin.draft');
     assert.strictEqual(body.receipt.final_preview, 'Final bounded preview');
+    if (loseAcknowledgement) {
+      loseAcknowledgement = false;
+      return { status: 500, ok: false, text: async () => '{"error":"planted lost acknowledgement"}' };
+    }
     return {
       status: 200,
       ok: true,
@@ -353,33 +370,50 @@ async function main() {
     const consumer = createScoutBoardActionConsumer({
       endpoint: 'https://example.test/api/frost/actions',
       token: 'x'.repeat(32),
+      receiptDirectory,
       developLinkedinDraft: async input => {
+        preparations++;
         assert.deepStrictEqual(input, {
           sourcePath: 'queue.md',
           sectionKey: 'candidate-1',
-          brief: '',
-          requestId: '',
+          brief: 'Develop the approved public-safe learning.',
+          requestId: 'a'.repeat(64),
           requiredMarkers: [],
           comment: 'Keep it concise.',
+          agent: 'envoy', runtime: 'scout', actionId: action.id, idempotencyKey: action.id,
+          publicationScope: 'public-safe', workContextAllowed: true, externalExecution: false,
         });
         return {
           status: 'completed',
-          summary: 'Created one scheduler draft.',
+          summary: 'Prepared one final preview.',
           finalPreview: 'Final bounded preview',
           title: 'Candidate 1',
-          evidence: [{ source: 'queue.md#candidate-1' }],
-          changes: ['scheduler draft created'],
-          validation: ['final preview read back'],
+          publicationScope: 'public-safe',
+          evidence: [{ source_path: 'queue.md', section_key: 'candidate-1' }],
+          changes: [],
+          validation: ['public-safe final preview prepared'],
         };
       },
     });
-    const result = await consumer.tick();
+    await assert.rejects(consumer.tick(), /acknowledgement returned HTTP 500/);
+    assert.strictEqual(preparations, 1);
+    calls.length = 0;
+    const restarted = createScoutBoardActionConsumer({
+      endpoint: 'https://example.test/api/frost/actions', token: 'x'.repeat(32), receiptDirectory,
+      developLinkedinDraft: async () => { throw new Error('Replay must not repeat preparation'); },
+    });
+    const result = await restarted.tick();
+    assert.strictEqual(preparations, 1);
     assert.strictEqual(result.action.receipt.scheduler_post_id, 'post-1');
-    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(calls.length, 4);
+    assert.strictEqual(result.action.receipt.draft_binding.runtime, 'scout');
+    assert.strictEqual(result.action.receipt.draft_binding.agent_id, 'envoy');
+    assert.strictEqual(result.action.receipt.draft_binding.board_checksum, action.board_checksum);
 
     calls.length = 0;
     const markerAction = {
       ...action,
+      id: '22345678-1234-4234-9234-123456789abc',
       action_payload: {
         ...action.action_payload,
         payload: {
@@ -397,14 +431,16 @@ async function main() {
       if (String(url).endsWith('/claim')) {
         return { status: 200, ok: true, text: async () => JSON.stringify({ action: markerAction }) };
       }
+      if (String(url).endsWith('/source')) return sourceResponse(markerAction);
       assert.strictEqual(body.status, 'failed');
-      assert.deepStrictEqual(body.receipt.errors, ['required_marker_missing']);
+      assert.deepStrictEqual(body.receipt.errors, ['source_bound_final_preview_required']);
       assert.strictEqual(body.receipt.final_preview, '');
       return { status: 200, ok: true, text: async () => JSON.stringify({ action: body }) };
     };
     const missingMarkerConsumer = createScoutBoardActionConsumer({
       endpoint: 'https://example.test/api/frost/actions',
       token: 'x'.repeat(32),
+      receiptDirectory,
       developLinkedinDraft: async input => {
         assert.strictEqual(input.brief, 'Keep A016-MARKER in the local preview.');
         assert.deepStrictEqual(input.requiredMarkers, ['A016-MARKER']);
@@ -416,7 +452,7 @@ async function main() {
       },
     });
     await missingMarkerConsumer.tick();
-    assert.strictEqual(calls.length, 2);
+    assert.strictEqual(calls.length, 4);
 
     calls.length = 0;
     global.fetch = async (url, init) => {
@@ -446,6 +482,7 @@ async function main() {
     assert.strictEqual(calls.length, 2);
   } finally {
     global.fetch = originalFetch;
+    fs.rmSync(receiptDirectory, { recursive: true, force: true });
   }
 
   console.log('Scout board action consumer: 14 checks passed');

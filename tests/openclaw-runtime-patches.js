@@ -12,6 +12,8 @@ const { VERSION: OPENCLAW_2026_11_2, INPUTS: OPENCLAW_2026_11_2_INPUTS,
   prepareOpenClaw2026112Patch } = require('../integrations/openclaw/openclaw-2026.11.2.cjs');
 const { patchBrowserDashboardScopes, ORIGINAL_DASHBOARD_SCOPES, BROWSER_SCOPE_INPUTS } =
   require('../integrations/openclaw/browser-dashboard-scopes.cjs');
+const { ORIGINAL: ORIGINAL_CONTEXT_PRESSURE, FORWARD_ANCHOR: CONTEXT_PRESSURE_FORWARD, transformContextPressureBoundary,
+  patchContextPressureBoundary } = require('../integrations/openclaw/context-pressure-boundary.cjs');
 const { projectDeferredModelResult, patchDeferredResultProjection, ORIGINAL_MODEL_RESULT,
   patchDeferredResultProjection2026111, OPENCLAW_2026_11_1_MODEL_RESULT,
   transformDeferredResultProjection2026111, patchDeferredSearchExactOperation2026111,
@@ -535,6 +537,7 @@ function checkReleasePatcher() {
     './native-continuation-reset.cjs': ['prepareNativeContinuityResetPatch', 'reset'],
     './maintenance-config.cjs': ['prepareMaintenanceConfigPatch', 'maintenance'],
     './browser-dashboard-scopes.cjs': ['prepareBrowserDashboardScopePatch', 'browser'],
+    './context-pressure-boundary.cjs': ['prepareContextPressurePatch', 'pressure'],
   };
   let unavailable;
   const patchRelease = vm.compileFunction(fs.readFileSync(patcherFile, 'utf8')
@@ -633,6 +636,36 @@ function checkReleasePatcher() {
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
+}
+
+function checkContextPressureBoundary() {
+  const source = `function pressure(params, boundary, replay) {
+    ${CONTEXT_PRESSURE_FORWARD}
+      prompt: params.prompt, replay
+    });
+    return ${ORIGINAL_CONTEXT_PRESSURE};
+  }`;
+  const compile = candidate => vm.compileFunction(candidate + '\nreturn pressure;',
+    ['estimateRenderedPromptTokens'])(params => (params.systemPrompt?.length ?? 0) + params.prompt.length);
+  const original = compile(source);
+  const patched = compile(transformContextPressureBoundary(source));
+  const params = { systemPrompt: 's'.repeat(6000), prompt: 'new input',
+    systemPromptAlreadyMeasured: true };
+  assert.equal(original(params, {}, undefined), 6009, 'Original counts the already measured foreground twice');
+  assert.equal(patched(params, {}, undefined), 9, 'Keep pending input, not the measured system prompt');
+  assert.equal(patched(params, undefined, undefined), original(params, undefined, undefined));
+  assert.equal(patched({ ...params, systemPromptAlreadyMeasured: undefined }, {}, undefined),
+    original(params, {}, undefined), 'Pre-prompt and other callers keep their original accounting');
+  for (const boundary of [undefined, {}]) {
+    const replay = { prefixTokens: 700, measuredTokens: 200 };
+    assert.equal(patched(params, boundary, replay), original(params, boundary, replay),
+      'Native provider replay accounting remains unchanged');
+  }
+  for (const broken of [source + source, source.replace(ORIGINAL_CONTEXT_PRESSURE, '0'),
+    transformContextPressureBoundary(source)]) {
+    assert.throws(() => transformContextPressureBoundary(broken), /one unmodified/);
+  }
+  assert.throws(() => patchContextPressureBoundary(source), /Unqualified/);
 }
 
 function checkOpenClaw2026111Candidate(root) {
@@ -956,6 +989,7 @@ function checkOpenClaw2026112Candidate(root) {
     console.log('Actual installed native admission: conditional recovery, unchanged directory/declared calls, zero execution and drift controls passed.');
   }
   checkReleasePatcher();
+  checkContextPressureBoundary();
   if (process.argv[2] === '--openclaw-2026.11.1-root') {
     assert.ok(process.argv[3], 'Pass the extracted OpenClaw 2026.11.1 /app root');
     checkOpenClaw2026111Candidate(path.resolve(process.argv[3]));

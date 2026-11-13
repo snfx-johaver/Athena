@@ -226,6 +226,9 @@ async function main() {
     setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, AbortController, Date, console,
   });
   const agentSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'agentWidgets.js'), 'utf8');
+  for (const file of ['frost/boardProducts.js', 'executive-boards.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', file), 'utf8'), widgetContext);
+  }
   vm.runInContext(agentSource.replace(/^export /gm, ''), widgetContext);
   const widgetReads = [];
   let sourceFails = false;
@@ -247,7 +250,7 @@ async function main() {
     await new Promise(resolve => setImmediate(resolve));
     widgetReads.length = 0;
     assert.equal((await widgets.refreshWidget('agent-nexus')).status, 'rendered');
-    assert.equal(widgetReads.length, 4, 'Persona refresh reads its four existing source adapters');
+    assert.equal(widgetReads.length, 1, 'Report-centric refresh reads the canonical boards once, not duplicate runtime/task feeds');
     assert(widgetReads.every(url => /^\/api\//.test(url)));
     await assert.rejects(widgets.refreshWidget('invented'), /unavailable/);
     sourceFails = true;
@@ -350,6 +353,8 @@ async function main() {
   const readToken = 'openclaw-read-fixture-token'.padEnd(40, 'x');
   const scoutToken = 'scout-read-fixture-token'.padEnd(40, 'x');
   let reads = 0;
+  let repositoryReads = 0;
+  const architectureFixture = {};
   const fixtureProcess = { env: {
     SNFX_NATIVE_AGENT_MODE_ENABLED: 'true', FROST_INGEST_TOKEN: token,
     FROST_OPENCLAW_KNOWLEDGE_READ_TOKEN: readToken, FROST_SCOUT_KNOWLEDGE_READ_TOKEN: scoutToken,
@@ -376,6 +381,19 @@ async function main() {
     requireFrostToken: requireToken, frostIngestLimiter: (_req, _res, next) => next(),
     frostEnabledWidgetIds: () => { reads++; return ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']; },
     dal: { getPool: () => pool }, getKeeperEmbeddingConfig: embeddingConfig,
+    architecture: architectureFixture,
+    require: name => {
+      assert.equal(name, './lib/councilBoardEvidence');
+      return { architectureEvidence: async instance => {
+        assert.equal(instance, architectureFixture);
+        return { sections: [{ id: 'mounted-architecture', state: 'available' }], kpis: [] };
+      } };
+    },
+    readBoardRepositoryEvidence: async () => {
+      repositoryReads++;
+      return { repository: 'fixture/mounted-repository', sha: 'a'.repeat(40), sections: [], kpis: [] };
+    },
+    logger: { error() {} },
     requireAuth: (_req, res) => res.status(401).json({ error: 'Session required' }),
     verifyCsrfUnsafe: () => { throw new Error('Unauthenticated Keeper request reached CSRF middleware'); },
   });
@@ -385,6 +403,22 @@ async function main() {
   await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
   try {
     const endpoint = `http://127.0.0.1:${server.address().port}/api/frost/presentation/catalog`;
+    const mountedEvidence = (domain, credential = token) => fetch(
+      endpoint.replace('/catalog', `/${domain}`), {
+        method: 'POST', headers: { authorization: `Bearer ${credential}`, 'content-type': 'application/json' },
+        body: '{}',
+      });
+    assert.equal((await mountedEvidence('repository', 'wrong')).status, 401);
+    assert.equal(repositoryReads, 0);
+    const mountedRepository = await mountedEvidence('repository');
+    assert.equal(mountedRepository.status, 200, 'The shipped server mount must wire the repository reader');
+    assert.equal((await mountedRepository.json()).repository, 'fixture/mounted-repository');
+    assert.equal(repositoryReads, 1);
+    const mountedInfrastructure = await mountedEvidence('infrastructure');
+    assert.equal(mountedInfrastructure.status, 200, 'The shipped server mount must wire the infrastructure reader');
+    const mountedObservation = await mountedInfrastructure.json();
+    assert.equal(mountedObservation.sections[0].id, 'mounted-architecture');
+    assert(Number.isFinite(Date.parse(mountedObservation.checkedAt)));
     assert.equal((await fetch(endpoint, { method: 'POST' })).status, 401);
     assert.equal(reads, 0, 'Authentication must run before private catalog reads');
     assert.equal((await fetch(endpoint)).status, 418, 'GET falls through to interactive authentication, not a public catalog');
@@ -421,6 +455,8 @@ async function main() {
     'integrations', 'openclaw', 'snfx-board-publisher', 'presentation.mjs')).href);
   let fixture = catalog;
   let receipt;
+  let evidenceFixture = { schema_version: 1, checkedAt: new Date().toISOString(),
+    sections: [{ id: 'configured-inventory', state: 'available' }], kpis: [] };
   const requests = [];
   const actor = { agentId: 'main', sessionKey: 'agent:main:fixture', assertInvocationCurrent() {} };
   function tools(options = {}, context = actor) {
@@ -435,6 +471,9 @@ async function main() {
         if (url.pathname.endsWith('/catalog')) {
           return { ok: true, json: async () => fixture };
         }
+        if (/\/(?:infrastructure|repository)$/.test(url.pathname)) {
+          return { ok: true, json: async () => evidenceFixture };
+        }
         const board = JSON.parse(options.body).boards[0];
         return { ok: true, json: async () => receipt || {
           accepted: 1, rejected: 0, results: [{ slug: board.slug, agent_key: board.agent_key, visibility: 'private', action: 'created' }],
@@ -444,15 +483,22 @@ async function main() {
     return registered;
   }
   const registered = tools();
-  assert.equal(Object.keys(registered).length, 5);
+  assert.equal(Object.keys(registered).length, 8);
+  for (const name of ['infrastructure_inspect', 'repository_inspect']) {
+    assert.deepEqual((await registered[name].execute('fixture', {})).details, evidenceFixture);
+    await assert.rejects(registered[name].execute('fixture', { target: 'other' }), /Invalid presentation/);
+  }
+  evidenceFixture = { schema_version: 1, checkedAt: 'invalid', sections: [], kpis: [] };
+  await assert.rejects(registered.infrastructure_inspect.execute('fixture', {}), /invalid infrastructure evidence/);
   const Ajv = require('ajv');
   const validatePublication = new Ajv({
     strict: false, formats: { 'date-time': true, date: true },
   }).compile(registered.presentation_publish_board.parameters);
-  const registerBoard = { persona: 'keeper', boardId: 'boundaries-policies',
+  const registerBoard = { persona: 'keeper', boardId: 'source-coverage',
     title: 'Boundries and policies', summary: 'Current register',
     body_md: 'Area | Current rule | Everyday impact | Origin | Last checked',
-    executive: { schema_version: 1, items: [], as_of: '2026-10-23T06:00:00Z',
+    executive: { schema_version: 1, headline: 'Current register', items: [],
+      as_of: '2026-10-23T06:00:00Z', stale_after: '2026-10-24T06:00:00Z',
       source_sections: [{ id: 'runtime', label: 'Runtime', source: 'Live configuration',
         state: 'available', detail: 'Current native settings', observed_at: '2026-10-23T06:00:00Z' }] } };
   assert.equal(validatePublication(registerBoard), true, JSON.stringify(validatePublication.errors));
@@ -462,7 +508,6 @@ async function main() {
     executive => { executive.source_sections[0].state = 'ok'; },
     executive => { executive.items = [{ id: 'x', type: 'issue', title: 'Check', status: 'ok' }]; },
     executive => { executive.items = [{ id: 'x', type: 'issue', title: 'Check', origin: 'operator' }]; },
-    executive => { executive.items = [{ id: 'x', type: 'issue', title: 'Check', action_id: 'execute' }]; },
   ]) {
     const invalid = structuredClone(registerBoard);
     mutate(invalid.executive);
@@ -470,6 +515,12 @@ async function main() {
   }
   const invoke = (name, params) => registered[name].execute('tool-fixture', params);
   assert.deepEqual((await invoke('presentation_catalog', {})).details, catalog);
+  const keeperCatalog = (await invoke('presentation_catalog', { persona: 'keeper' })).details;
+  assert.deepEqual(keeperCatalog.boards.personas, ['keeper']);
+  assert.deepEqual(keeperCatalog.boards.targets.map(target => target.id), ['source-coverage', 'knowledge-browser']);
+  assert.equal(keeperCatalog.catalog, undefined);
+  assert(Buffer.byteLength(JSON.stringify(keeperCatalog)) < 1500, 'Scoped catalogue must stay bounded');
+  await assert.rejects(invoke('presentation_catalog', { persona: 'invented' }), /Unknown Council persona/);
   for (const widgetId of ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']) {
     const shown = await invoke('presentation_present_widget', { widgetId, behavior: ['open', 'highlight'] });
     assert.equal(shown.details.status, 'requested', 'Never claim the browser rendered');
@@ -508,13 +559,15 @@ async function main() {
     await assert.rejects(invoke(name, { widgetId: 'weather' }), /unavailable|disabled/);
   }
   await assert.rejects(invoke('presentation_update_widget', { widgetId: 'browser-tasks' }), /unavailable/);
-  const board = { persona: 'grid', boardId: 'health', title: 'Measured health',
+  const board = { persona: 'grid', boardId: 'infrastructure-pulse', title: 'Measured health',
     summary: 'One service unavailable', body_md: '# Measured health\nNo external action taken.',
     executive: { schema_version: 1, headline: 'One service unavailable',
+      as_of: '2026-10-23T06:00:00Z', stale_after: '2026-10-24T06:00:00Z', source_sections: [],
       kpis: [{ id: 'unavailable', label: 'Unavailable services', value: '1', status: 'bad' }] } };
   assert.equal((await invoke('presentation_publish_board', board)).details.status, 'persisted');
   const payload = JSON.parse(requests.at(-1).body).boards[0];
-  assert.equal(payload.slug, 'openclaw-grid-presentation-health');
+  assert.equal(payload.slug, 'openclaw-grid-presentation-infrastructure-pulse');
+  assert.equal(payload.title, 'Infra Pulse', 'A producer headline must not rename the catalogue product');
   assert.equal(payload.visibility, 'private');
   assert.equal(payload.metadata.trust_domain, 'private');
   assert.equal(payload.agent_key, 'grid');
@@ -522,6 +575,50 @@ async function main() {
   assert.equal(payload.metadata.agentId, 'main');
   assert.equal(payload.metadata.sessionKey, actor.sessionKey);
   assert.equal(payload.metadata.executive.kpis[0].value, '1');
+  for (const mutate of [
+    (executive, future) => { executive.as_of = future; executive.stale_after = new Date(Date.parse(future) + 3600000).toISOString(); },
+    (executive, future) => { executive.kpis[0].measured_at = future; },
+  ]) {
+    const invalid = structuredClone(board);
+    mutate(invalid.executive, new Date(Date.now() + 3600000).toISOString());
+    const before = requests.filter(request => request.url.endsWith('/boards')).length;
+    await assert.rejects(invoke('presentation_publish_board', invalid), /cannot be in the future.*Current UTC/);
+    assert.equal(requests.filter(request => request.url.endsWith('/boards')).length, before,
+      'A future-dated observation must not be persisted as fresh evidence');
+  }
+  const offsetBoard = structuredClone(board);
+  offsetBoard.executive.as_of = '2026-10-23T08:00:00+02:00';
+  await invoke('presentation_publish_board', offsetBoard);
+  assert.equal(JSON.parse(requests.at(-1).body).boards[0].metadata.executive.as_of, '2026-10-23T06:00:00.000Z');
+  for (const [persona, boardId] of [['sentinel', 'sentinel'],
+    ['keeper', 'openclaw-frost-private-source-coverage'], ['grid', 'repository-status'],
+    ['curator', 'media-pulse'], ['atlas', 'cto-pulse']]) {
+    const invalid = { ...board, persona, boardId };
+    const before = requests.filter(request => request.url.endsWith('/boards')).length;
+    await assert.rejects(invoke('presentation_publish_board', invalid), /Canonical|no private board/);
+    assert.equal(requests.filter(request => request.url.endsWith('/boards')).length, before,
+      'A wrong product must never create another board');
+  }
+  const withoutExecutive = { ...board };
+  delete withoutExecutive.executive;
+  assert.equal(validatePublication(withoutExecutive), false);
+  await assert.rejects(invoke('presentation_publish_board', withoutExecutive), /Executive headline/);
+  const preview = { agent: 'envoy', status: 'preview', title: 'A public-source candidate',
+    body: 'A bounded public learning, not protected work context.', sources: ['https://example.org/report'],
+    approval_required: true, scheduled_at: null, published: false };
+  const candidateBoard = { ...board, persona: 'envoy', boardId: 'draft-queue', draft_previews: [preview] };
+  assert.equal(validatePublication(candidateBoard), true);
+  await invoke('presentation_publish_board', candidateBoard);
+  const candidatePayload = JSON.parse(requests.at(-1).body).boards[0];
+  assert.equal(candidatePayload.metadata.action_items.length, 1);
+  assert.equal(candidatePayload.metadata.action_items[0].capability, 'linkedin.scheduler.draft');
+  assert.equal(candidatePayload.source_path, 'openclaw:presentation:envoy:draft-queue');
+  assert.equal(candidatePayload.metadata.action_items[0].immediate, false);
+  await assert.rejects(invoke('presentation_publish_board', { ...candidateBoard, persona: 'grid' }), /private ENVOY draft queue/);
+  await assert.rejects(invoke('presentation_publish_board', { ...candidateBoard,
+    draft_previews: [{ ...preview, published: true }] }), /Invalid or duplicate/);
+  await assert.rejects(invoke('presentation_publish_board', { ...candidateBoard,
+    draft_previews: [preview, preview] }), /Invalid or duplicate/);
   await assert.rejects(invoke('presentation_publish_board', { ...board, persona: 'scout' }), /Unknown Council/);
   await assert.rejects(invoke('presentation_publish_board', { ...board, visibility: 'public' }), /Invalid/);
   await assert.rejects(invoke('presentation_publish_board', { ...board, executive: {
@@ -555,6 +652,65 @@ async function main() {
   await assert.rejects(tools({ fetchImpl: async () => ({ ok: false, status: 503 }) })
     .presentation_catalog.execute('x', {}), /HTTP 503/);
   assert.ok(requests.every(request => request.redirect === 'error' && request.signal instanceof AbortSignal));
+
+  const evidenceApp = express();
+  evidenceApp.use(express.json());
+  let evidenceReads = 0, failEvidence = false;
+  evidenceApp.use(createFrostPresentationRouter({
+    requireToken, readEnabledWidgets: () => [],
+    readInfrastructure: async () => {
+      evidenceReads++;
+      if (failEvidence) throw new Error('planted read failure');
+      return { checkedAt: new Date().toISOString(), sections: [], kpis: [] };
+    },
+    logger: { error() {} },
+  }));
+  const evidenceServer = await new Promise(resolve => {
+    const listener = evidenceApp.listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  try {
+    const url = `http://127.0.0.1:${evidenceServer.address().port}/infrastructure`;
+    const readEvidence = (body, authorization = `Bearer ${token}`) => fetch(url, {
+      method: 'POST', headers: { authorization, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    assert.equal((await readEvidence({}, '')).status, 401);
+    assert.equal((await readEvidence({ target: 'arbitrary-host' })).status, 400);
+    assert.equal(evidenceReads, 0);
+    const observed = await readEvidence({});
+    assert.equal(observed.status, 200);
+    assert.match(observed.headers.get('cache-control'), /no-store/);
+    failEvidence = true;
+    assert.equal((await readEvidence({})).status, 503);
+  } finally { await new Promise(resolve => evidenceServer.close(resolve)); }
+
+  const { repositoryBoardEvidence } = require('../lib/repositoryBoardEvidence');
+  const observedPaths = [];
+  let githubStatus = 200;
+  const readRepository = () => repositoryBoardEvidence({
+    repository: 'fixture/repository', token: 'fixture-not-a-credential',
+    fetchImpl: async (url, options) => {
+      assert.equal(options.redirect, 'error');
+      observedPaths.push(url);
+      return { ok: githubStatus === 200, status: githubStatus, async json() {
+        if (url.endsWith('/repository')) return { full_name: 'fixture/repository',
+          default_branch: 'feature/ref', html_url: 'https://github.com/fixture/repository' };
+        if (url.includes('/commits/')) return { sha: 'a'.repeat(40) };
+        if (url.includes('/issues?')) return [{ number: 1, title: 'Actual issue',
+          html_url: 'https://github.com/fixture/repository/issues/1' }];
+        return { workflow_runs: [] };
+      } };
+    },
+  });
+  const repository = await readRepository();
+  assert.equal(repository.sha, 'a'.repeat(40));
+  assert.equal(repository.ref, 'feature/ref');
+  assert.equal(repository.changes[0].number, 1);
+  assert(observedPaths.some(url => url.includes('/commits/feature%2Fref')));
+  assert(observedPaths.every(url => url.startsWith('https://api.github.com/repos/fixture/repository')));
+  githubStatus = 403;
+  await assert.rejects(readRepository(), /HTTP 403/);
+  await assert.rejects(repositoryBoardEvidence({ repository: '', token: '' }), /Configure the repository/);
   console.log('Frost runtime presentation: authenticated catalog, existing widget events, private typed boards and failing controls passed.');
 }
 

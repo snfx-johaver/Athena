@@ -52,10 +52,16 @@ sudo env FROST_MODEL='provider/model' node scripts/athena-install.js \
 ```
 
 Replace `provider/model` before running. This adds the pinned Gateway,
-persistent native state and eight generic guidance files. Provider login,
-device pairing, optional plugins and native UI enablement still require the
+persistent native state, eight generic guidance files, native UI mode and the
+private board-publisher/Browser binding. Provider login,
+device pairing, sandbox readiness and optional account/source plugins still require the
 [configuration steps](docs/full-stack-setup.md#4-critical-openclaw-configuration).
 It does not deploy speech, search, model servers or household integrations.
+
+Canonical board definitions and the source-backed Keeper/PULSE implementations
+are included. [Select board automations](docs/full-stack-setup.md#board-automations-and-ai-browser-acceptance)
+with your own cadence/time zone; preparation creates **disabled** native jobs,
+never copies another instance's schedules or starts a model run.
 
 After installation:
 

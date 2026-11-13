@@ -75,7 +75,10 @@ async function main() {
     const source = server.match(/function frostSlug\(value\) \{[\s\S]*?\n\}/)[0] + '\n'
       + server.match(/function normaliseFrostBoard\(raw, knownTabKeys\) \{[\s\S]*?\n\}/)[0];
     const normalize = new Function(source + '\nreturn normaliseFrostBoard;')();
-    for (const slug of pulse.RETIRED) assert.match(normalize({ slug, agent_key: 'curator' }, new Set(['curator'])).error, /one board/);
+    for (const slug of pulse.RETIRED) {
+      assert.match(normalize({ slug, agent_key: 'curator' }, new Set(['curator'])).error,
+        /existing Media section; standalone CURATOR boards are retired/);
+    }
     const producer = require('../integrations/openclaw/publish-runtime-boards');
     assert.equal(producer.buildRuntimeBoards({}, at)[0].slug, pulse.SLUG);
   });

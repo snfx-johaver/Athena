@@ -31,11 +31,12 @@ function storeFor(db) {
 function normalizer() {
   const slug = serverCode.match(/function frostSlug\(value\) \{[\s\S]*?\n\}/)[0];
   const normalize = serverCode.match(/function normaliseFrostBoard\(raw, knownTabKeys\) \{[\s\S]*?\n\}/)[0];
-  return new Function('frostMarkdown', 'frostSynopsis', 'frostActions', 'catalogActionItems', 'frostExecutiveMetadata', 'frostHubTeam',
+  return new Function('frostMarkdown', 'frostSynopsis', 'frostActions', 'catalogActionItems', 'frostExecutiveMetadata', 'frostHubTeam', 'frostBoardProducts',
     slug + '\n' + normalize + '\nreturn normaliseFrostBoard;')(
     require('../lib/frostMarkdown'), require('../lib/frostSynopsis'), require('../lib/frostActions'),
     require('../lib/frostBoardActionCatalog').catalogActionItems,
     require('../lib/frostExecutiveMetadata'), require('../lib/frostHubTeam'),
+    require('../public/js/frost/boardProducts'),
   );
 }
 

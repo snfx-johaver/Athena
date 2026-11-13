@@ -109,6 +109,16 @@ outside the app lifecycle's `state/` snapshot/restore boundary: app updates
 must not restore a running Gateway's sessions or policy files. Back up and
 maintain native state through its native owner, separately. Both Git and the
 app's Docker build context exclude the generated `native/` tree.
+
+Fresh native installs also enable native UI mode and the native-primary
+presentation/Browser binding. A separate `state/secrets/native.env` exposes
+only the generated publisher token to the Gateway, matching the app's ingest
+token; it contains no database/admin/session credentials. Other source/account
+plugins and action-consumer credentials remain opt-in. The pinned image build
+checks actual native authority callbacks, not just plugin declarations.
+Use [the board/Browser onboarding steps](full-stack-setup.md#board-automations-and-ai-browser-acceptance)
+to prepare selected disabled jobs and qualify sandbox-preserving rendering.
+Neither installation nor preparation starts a board run or enables schedules.
 The Gateway is reachable
 on the application's Compose network, with no published host port, host
 network or Docker socket. This option is **not** adoption or migration: never

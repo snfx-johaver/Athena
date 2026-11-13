@@ -129,7 +129,7 @@
     if (request && request.total > requestRows.reduce((sum, value) => sum + value.value, 0)) {
       requestRows.push({ label: 'Other / unknown', value: request.total - requestRows.reduce((sum, value) => sum + value.value, 0) });
     }
-    return `<div class="me-kpis">${metric('Movies in Plex', data.plex?.movies, data.plex?.partial ? 'Partial read / lower bound' : 'Movie library items, not playable total')}
+    return `${readiness(data)}<div class="me-kpis">${metric('Movies in Plex', data.plex?.movies, data.plex?.partial ? 'Partial read / lower bound' : 'Movie library items, not playable total')}
       ${metric('Series in Plex', data.plex?.series, 'Series, not episode totals')}
       ${metric('Acquisition queue', queueTotal, 'Radarr + Sonarr records; executor overlaps')}
       ${metric('Requests completed', request?.completed, request ? `Of ${number(request.total)} Seerr requests` : 'Seerr totals unavailable')}</div>
@@ -152,10 +152,27 @@
           ${button('Open fixed Kometa runs', 'play', 'data-kmt-open-tab="run"')}</div>`,
       'Read-only definition syntax and observed run status. Fixed collections/artwork jobs require confirmation in Run. External scheduling is not changed.')}
       ${card('Plex / Library coverage', `<dl class="me-facts"><div><dt>Movie libraries</dt><dd>${number(data.plex?.movieLibraries)}</dd></div>
-        <div><dt>TV libraries</dt><dd>${number(data.plex?.tvLibraries)}</dd></div><div><dt>Read coverage</dt><dd>${data.plex?.partial === true ? 'Partial / lower bound' : data.plex?.partial === false ? 'Complete read' : 'Unknown'}</dd></div></dl>
+        <div><dt>TV libraries</dt><dd>${number(data.plex?.tvLibraries)}</dd></div>
+        <div><dt>Active Plex sessions</dt><dd>${number(pulse?.signals?.activeSessions)}</dd></div>
+        <div><dt>Read coverage</dt><dd>${data.plex?.partial === true ? 'Partial / lower bound' : data.plex?.partial === false ? 'Complete read' : 'Unknown'}</dd></div></dl>
         <div class="me-controls">${link(data.plex, 'Open Plex')}</div>`,
       'Library inventory, not a playback test. No active-session signal is required to show inventory.')}
-      </div>${readiness(data)}`;
+      </div>${assessment(data)}`;
+  }
+  function assessment(data) {
+    const report = data.assessment;
+    if (!report || report.state !== 'available') return report ? note(report.detail) : '';
+    const executive = report.executive;
+    const items = (executive?.items || []).filter(item => !['done', 'dismissed'].includes(item.status)).slice(0, 4);
+    if (!items.length) return '';
+    const stale = !Number.isFinite(Date.parse(executive?.stale_after))
+      || Date.parse(executive.stale_after) <= Date.now()
+      || !Number.isFinite(Date.parse(executive?.as_of)) || Date.parse(executive.as_of) > Date.now();
+    return `<details class="me-details"><summary>Retained Curator assessment / ${stale ? 'stale or undated' : 'dated proposal'}</summary>
+      ${note(`Observed ${date(executive.as_of)}. Retained proposals, not current service facts or executed changes.`)}
+      ${rows(items.map(item => row(item.title, item.detail,
+        `${link({ url: item.url }, 'Read assessment source')}
+        <a class="eb-button" href="/frost?boardFollowup=openclaw-curator-presentation-media-pulse&amp;boardItem=${encodeURIComponent(item.id)}">Review follow-up</a>`)))}</details>`;
   }
   function downloads(data) {
     const sab = data.sabnzbd || {};
@@ -171,6 +188,11 @@
         <div><dt>Provider ETA</dt><dd>${escape(queue.timeLeft || 'Unknown')}</dd></div></dl>
         ${queueRows.length ? rows(queueRows) : empty(queue.total === 0 ? 'Measured empty queue.' : 'No items in the returned sample.')}` : empty('Queue unavailable; remaining work and speed unknown.')}
       ${fallbackFeedback('sabnzbd')}
+      ${chart('SABnzbd history sample outcomes', sab.history && Array.isArray(sab.history.items) ? [
+        { label: 'Completed', value: sab.history.items.filter(item => item.state === 'Completed').length },
+        { label: 'Failed', value: sab.history.items.filter(item => item.state === 'Failed').length },
+        { label: 'Other states', value: sab.history.items.filter(item => !['Completed', 'Failed'].includes(item.state)).length },
+      ] : [], 'Returned SABnzbd history sample only; not lifetime failure rate or queue totals.')}
       ${detailList(`Download history / ${sab.history ? `${sab.history.failedSample} failed in latest ${sab.history.sampled}` : 'unavailable'}`,
         (sab.history?.items || []).map(item => row(item.title, `${item.state} / ${date(item.completedAt)}${item.detail ? ' / ' + item.detail : ''}`)),
         sab.history ? 'No history records returned.' : 'Download history unavailable.')}`,

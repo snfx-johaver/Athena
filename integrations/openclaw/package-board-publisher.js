@@ -13,6 +13,7 @@ const PLUGIN_FILES = [
   'envoy-draft-rpc.mjs',
   'payload.mjs',
   'presentation.mjs',
+  'pulse-refresh.mjs',
   'browser-dashboard.mjs',
   'knowledge-sync.mjs',
   'knowledge-manifest.json',
@@ -55,7 +56,7 @@ function packageBoardPublisher(destination) {
     'require("../../../lib/hearthMessagingContract")',
     'require("./hearth-messaging-contract.cjs")',
   )));
-  for (const name of ['action-consumer.mjs', 'envoy-draft.mjs', 'envoy-draft-rpc.mjs', 'payload.mjs']) {
+  for (const name of ['action-consumer.mjs', 'envoy-draft.mjs', 'envoy-draft-rpc.mjs', 'payload.mjs', 'presentation.mjs']) {
     files.set(name, Buffer.from(replaceOnce(files.get(name).toString('utf8'),
       'require("../../../lib/envoyDraftContract")', 'require("./envoy-draft-contract.cjs")')));
   }
@@ -74,6 +75,14 @@ function packageBoardPublisher(destination) {
     path.join(__dirname, '..', '..', 'public', 'js', 'frost', 'widgetCoordinator.js')));
   files.set('frost-executive-metadata.cjs', fs.readFileSync(
     path.join(__dirname, '..', '..', 'lib', 'frostExecutiveMetadata.js')));
+  files.set('presentation.mjs', Buffer.from(replaceOnce(files.get('presentation.mjs').toString('utf8'),
+    'require("../frost-core/automations.cjs")', 'require("./board-automations.cjs")')));
+  files.set('board-automations.cjs', Buffer.from(replaceOnce(
+    fs.readFileSync(path.join(__dirname, 'frost-core', 'automations.cjs'), 'utf8'),
+    "require('../../../public/js/frost/boardProducts')", "require('./board-products.cjs')")));
+  files.set('board-products.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'public', 'js', 'frost', 'boardProducts.js')));
+  files.set('personas.cjs', fs.readFileSync(path.join(__dirname, 'frost-core', 'personas.cjs')));
   files.set('envoy-linkedin-SKILL.md', fs.readFileSync(
     path.join(__dirname, 'skills', 'envoy-linkedin', 'SKILL.md')));
   files.set('safe-mcp-catalogue.cjs', Buffer.from(replaceOnce(
