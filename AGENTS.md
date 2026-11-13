@@ -2,6 +2,22 @@
 
 Read this before you measure anything in this repo. It is short on purpose.
 
+## Deployment and onboarding
+
+For installation/build/deployment requests, read
+[`docs/full-stack-setup.md`](docs/full-stack-setup.md) and
+[`docs/athena-lifecycle.md`](docs/athena-lifecycle.md) first. Confirm fresh versus
+existing state and the operator's selected services before provisioning.
+The source installer supports core app/PostgreSQL/Redis and optional
+`--with-frost`; other capabilities have explicit prerequisites, not an implicit
+all-services deployment. The setup guide owns the service checklist, critical
+OpenClaw configuration and native `FROST.md` workspace structure.
+Keep examples generic and all instance credentials, accounts, private guidance
+and infrastructure values out of source, build contexts and shared diagnostics.
+Never copy legacy topology or historical instance values into a new deployment.
+
+## Measurement principle
+
 One rule underneath all of it: **a success-shaped null is the dominant failure
 mode here.** Every row below is a tool that reported success, or reported
 nothing, while the thing it claimed was untrue — and sessions keep
