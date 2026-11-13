@@ -710,6 +710,15 @@ The frozen source bundle/manifest and sanitized diagnostics were retained;
 unrelated environments were left intact. No resource/security guard was
 relaxed, and no parallel host build was started.
 
+The subsequent source-only rebase onto Athena 5.54.0 preserves its native-v2
+Keeper run binding and source-backed boards. Knowledge writes and board
+publication share the retained async permission check; board HTTP dispatch
+also starts inside synchronous native admission. This changes the packaged
+context from the historical `ee7a2664` bundle. The rebased source has regression
+coverage, but has **not** been rebuilt, exported or qualified as a Linux runtime
+image. Historical construction and sandbox results must not be attributed to
+that newer context.
+
 **Activation remains blocked.** Source and disposable Browser success do not
 qualify candidate startup, native database/config migrations or downgrade
 compatibility. Before activation the coordinator must obtain a fresh exact
