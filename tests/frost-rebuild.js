@@ -176,7 +176,7 @@ check('native automation outputs follow the architecture without duplicate board
     atlas: [],
     aureus: ['wealth-risk', 'ai-spend'],
     curator: [],
-    pulse: ['wellbeing-trends'],
+    pulse: ['wellbeing-trends', 'quiet-weekly-review'],
     envoy: ['draft-queue', 'social-engagement'],
     keeper: ['source-coverage', 'knowledge-browser'],
     hub: [],
@@ -303,6 +303,14 @@ check('Keeper daily policy overview actively inventories controls without adding
   assert.match(message, /source_sections/);
   assert.match(message, /restricted to the current job or caller/);
   assert.match(message, /one-job result does not prove other jobs are disabled or absent/);
+  assert.match(message, /Read current FROST.md once/);
+  assert.doesNotMatch(message, /Read current FROST.md, VOICE.md/);
+  assert.match(message, /fresh board refresh, not continuation of an older refresh summary/);
+  assert.match(message, /keeper_capabilities and keeper_observations_search/);
+  assert.match(message, /limit 3 and a narrow query/);
+  assert.match(message, /publish source-coverage first, then knowledge-browser/);
+  assert.match(message, /Never use exec, shell, curl, legacy publish scripts, credential files or \.scout/);
+  assert.match(message, /retain its exact receipt and finish the other target/);
   assert.doesNotMatch(buildNativeAutomation('grid', { cron: '0 8 * * *' }).nativeArguments.at(-1),
     /For Boundries and policies/);
 });

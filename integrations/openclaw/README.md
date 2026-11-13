@@ -804,6 +804,20 @@ and semantic indexing. Writes use the separate write credential and native
 invocation/permission checks; observation retraction requires native destructive
 approval. Ordinary knowledge writes do not add a blanket approval prompt.
 
+Native v2 tool factories do not receive a model `runId`. Keeper captures the
+real run identity from native per-call preparation/finalization, verifies the
+factory's agent/session binding, and retains it through each read or write.
+It never invents a run ID or relabels a model run as a direct operator. Native
+v2 model calls reject revoked, cross-session, changed-input and consumed
+bindings; writes retain their native final-effect permission and approval
+checks. Authenticated direct-operator calls retain their existing contract.
+
+Keeper board refreshes use current bounded native evidence, reuse it across
+the two exact canonical products, and preserve each successful receipt.
+Historical refresh summaries and filesystem board scripts are not a fallback.
+The maintained policy register remains required, including unchanged rules
+and explicit uninspected coverage.
+
 Parent mount, service-auth middleware, extension dependencies, and isolated
 qualification requirements are documented in
 [`docs/keeper-native-integration.md`](../../docs/keeper-native-integration.md).
@@ -1485,6 +1499,10 @@ native settled-tool continuation remains responsible for preserving completed
 effects and receipts. Creating a candidate is not activation: qualify the
 installed guard, compaction packing and actual publication before claiming
 live reliability, and use the supported admission/update workflow.
+Leave mid-turn precheck absent unless a real run passes that qualification:
+the controlled 32K Qwen trial repeatedly compacted without completing its
+canonical products, so the trial flag was rolled back. Successful compaction
+or a terminal cron success is not accepted publication completion.
 
 Ordinary conversation in Agent mode uses the existing intent classifier's
 explicit `CONVERSATION` result, not an execution-receipt task. Text and voice

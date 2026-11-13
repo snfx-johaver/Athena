@@ -130,6 +130,81 @@ async function main() {
       }
     }
     await operatorTests();
+    async function nativeV2Tests() {
+      const start = requests.length;
+      const endpoint = 'https://snfx.invalid/api/frost/keeper-native';
+      let current = true;
+      let mode = 'guarded';
+      const factoryContext = {
+        agentId: 'main', sessionKey: 'agent:main:cron:keeper', sessionId: 'native-v2-session',
+        assertInvocationCurrent() { if (!current) throw new Error('native invocation retired'); },
+        getRuntimeConfig: () => ({ plugins: { entries: {
+          'snfx-keeper-native': { enabled: true, config: { endpoint } },
+        } } }),
+      };
+      assert.equal(Object.hasOwn(factoryContext, 'runId'), false);
+      const hookContext = { ...factoryContext, runId: context.runId, getPermissionMode: () => mode };
+      const make = () => Object.fromEntries(pluginModule.createKeeperTools({
+        config: { endpoint }, context: factoryContext, fetchImpl: fakeFetch,
+      }).map(tool => [tool.name, tool]));
+      const tools = make();
+      const prepare = (tool, input, overrides = {}) => tool.prepareBeforeToolCallParams(input, {
+        toolCallId: 'v2-call', hookContext, ...overrides,
+      });
+      const finalize = (tool, input) => {
+        const prepared = prepare(tool, input);
+        return tool.finalizeBeforeToolCallParams(prepared, prepared);
+      };
+      const savedWrite = process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+      try {
+        const read = tools.keeper_observations_search;
+        const params = { query: 'inventory', limit: 3 };
+        await assert.rejects(read.execute('v2-call', params), /current native OpenClaw invocation/);
+        await read.execute('v2-call', finalize(read, params));
+        assert.equal(requests.at(-1).init.headers['x-openclaw-run-id'], hookContext.runId);
+        assert.equal(requests.at(-1).init.headers['x-openclaw-invocation-kind'], undefined,
+          'A model run must not masquerade as a direct operator');
+        const before = requests.length;
+        for (const change of [{ runId: undefined }, { runId: 'not-a-run' },
+          { sessionId: 'different' }, { sessionKey: 'agent:main:other' }, { agentId: 'keeper' }]) {
+          assert.throws(() => prepare(read, params, { hookContext: { ...hookContext, ...change } }),
+            /native.*invocation/);
+        }
+        const pending = prepare(read, params);
+        assert.throws(() => read.finalizeBeforeToolCallParams({ ...pending, limit: 4 }, pending), /unchanged/);
+        const final = finalize(read, params);
+        await assert.rejects(read.execute('other-call', final), /tool call changed/);
+        await assert.rejects(read.execute('v2-call', final), /current native OpenClaw invocation/);
+        const revoked = finalize(read, params);
+        current = false;
+        await assert.rejects(read.execute('v2-call', revoked), /retired/);
+        current = true;
+        const cancelled = new AbortController();
+        const prepared = prepare(read, params, { signal: cancelled.signal });
+        cancelled.abort(new Error('read cancelled'));
+        assert.throws(() => read.finalizeBeforeToolCallParams(prepared, prepared), /read cancelled/);
+        assert.equal(requests.length, before, 'Invalid, mutated, reused and revoked bindings never dispatch');
+        const write = tools.keeper_state_write;
+        const input = { idempotency_key: 'v2-state',
+          entity_id: '123e4567-e89b-42d3-a456-426614174001', key: 'note', value: 'fixture',
+          source: { system: 'fixture', key: 'v2' }, observed_at: '2026-10-23T00:00:00Z',
+          expires_at: '2026-10-24T00:00:00Z', expected_revision: 0 };
+        process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = 'w'.repeat(40);
+        await write.execute('v2-call', finalize(write, input));
+        assert.equal(requests.at(-1).init.headers['x-openclaw-run-id'], hookContext.runId);
+        assert.deepEqual(JSON.parse(requests.at(-1).init.body), input);
+        const readOnly = finalize(write, input);
+        mode = 'read-only';
+        const count = requests.length;
+        await assert.rejects(write.execute('v2-call', readOnly), /native final effect authority/);
+        assert.equal(requests.length, count);
+      } finally {
+        requests.splice(start);
+        if (savedWrite === undefined) delete process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+        else process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = savedWrite;
+      }
+    }
+    await nativeV2Tests();
     async function writeApprovalTests() {
     const writeToken = process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
     const savedReadToken = process.env.SNFX_KNOWLEDGE_READ_TOKEN;
@@ -250,7 +325,7 @@ async function main() {
       mode = 'guarded';
       assert.throws(() => prepare(name, inputByName[name], {
         hookContext: { ...hookContext, runId: '223e4567-e89b-42d3-a456-426614174000' },
-      }), /native final effect authority/);
+      }), /matching native run invocation/);
       assert.throws(() => prepare(name, { ...inputByName[name], value: undefined }), /must be JSON/);
       assert.throws(() => prepare(name, { ...inputByName[name], value: 'x'.repeat(17000) }), /exceeds 16KB/);
       const retraction = { ...inputByName[name], id: '123e4567-e89b-42d3-a456-426614174001',

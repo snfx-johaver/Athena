@@ -156,6 +156,57 @@ function invocationIdentity(context, toolCallId) {
     ...(operator ? { kind: 'operator', toolCallId } : { runId: context.runId.toLowerCase() }) };
 }
 
+function bindNativeRun(context, toolCallId, hookContext) {
+  if (!context?.sessionId || !toolCallId || isDirectOperator(context)
+      || hookContext?.agentId !== context.agentId || hookContext.sessionId !== context.sessionId
+      || hookContext.sessionKey !== context.sessionKey
+      || context.runId !== undefined && hookContext.runId !== context.runId) {
+    throw new Error('Keeper requires a matching native run invocation');
+  }
+  // V2 factories omit runId; the native per-call lifecycle supplies it.
+  const bound = { ...context, runId: hookContext.runId };
+  invocationIdentity(bound, toolCallId);
+  return bound;
+}
+
+function bindReadTool(tool, context) {
+  const prepared = new WeakMap();
+  const finalized = new WeakMap();
+  return {
+    ...tool,
+    prepareBeforeToolCallParams(input, { toolCallId, hookContext, signal } = {}) {
+      signal?.throwIfAborted();
+      const bound = bindNativeRun(context, toolCallId, hookContext);
+      const params = JSON.parse(JSON.stringify(inputObject(input)));
+      const encoded = JSON.stringify(params);
+      if (Buffer.byteLength(encoded) > 16 * 1024) throw new Error('Keeper read input exceeds 16KB');
+      prepared.set(params, { context: bound, toolCallId, signal, encoded });
+      return params;
+    },
+    finalizeBeforeToolCallParams(input, original) {
+      const binding = prepared.get(original);
+      prepared.delete(original);
+      if (!binding || JSON.stringify(input) !== binding.encoded) {
+        throw new Error('Keeper read requires its unchanged native invocation binding');
+      }
+      binding.signal?.throwIfAborted();
+      invocationIdentity(binding.context, binding.toolCallId);
+      const params = JSON.parse(binding.encoded);
+      finalized.set(params, binding);
+      return params;
+    },
+    async execute(toolCallId, input, signal) {
+      const binding = finalized.get(input);
+      finalized.delete(input);
+      if (binding && binding.toolCallId !== toolCallId) throw new Error('Keeper read tool call changed');
+      const current = binding?.context ?? context;
+      const combined = signal && binding?.signal
+        ? AbortSignal.any([signal, binding.signal]) : signal || binding?.signal;
+      return tool.execute(toolCallId, input, combined, current);
+    },
+  };
+}
+
 function queryString(params) {
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(params || {})) {
@@ -227,8 +278,8 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
   const prepared = new WeakMap();
   const finalized = new WeakMap();
   const configuredEndpoint = () => endpointFor(config).toString();
-  function assertCurrent(toolCallId) {
-    invocationIdentity(context, toolCallId);
+  function assertCurrent(toolCallId, current = context) {
+    invocationIdentity(current, toolCallId);
     if ((!isDirectOperator(context) && !context.sessionId)
         || typeof context.getRuntimeConfig !== 'function') effectDenied();
     const entry = context.getRuntimeConfig()?.plugins?.entries?.['snfx-keeper-native'];
@@ -242,22 +293,21 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
     parameters: { type: 'object', additionalProperties: false,
       properties: definition.properties, required: definition.required },
     prepareBeforeToolCallParams(input, { toolCallId, hookContext, signal } = {}) {
-      assertCurrent();
-      if (!toolCallId || hookContext?.agentId !== context.agentId
-          || hookContext.sessionId !== context.sessionId || hookContext.sessionKey !== context.sessionKey
-          || hookContext.runId !== context.runId || typeof hookContext.getPermissionMode !== 'function') effectDenied();
+      if (typeof hookContext?.getPermissionMode !== 'function') effectDenied();
+      const current = bindNativeRun(context, toolCallId, hookContext);
+      assertCurrent(toolCallId, current);
       const params = effectInput(name, input);
       const deadline = now() + APPROVAL_MS;
       const assertAllowed = () => {
         signal?.throwIfAborted();
-        assertCurrent();
+        assertCurrent(toolCallId, current);
         const mode = hookContext.getPermissionMode();
         // An unset native override means normal host policy, not a read-only turn.
         if (mode !== undefined && !['guarded', 'workspace', 'full'].includes(mode)
             || now() >= deadline) effectDenied();
       };
       assertAllowed();
-      prepared.set(params, { assertAllowed, toolCallId, signal });
+      prepared.set(params, { assertAllowed, toolCallId, signal, context: current });
       return params;
     },
     finalizeBeforeToolCallParams(input, original) {
@@ -287,39 +337,40 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
         binding.assertAllowed();
       };
       assertAllowed();
-      const result = await requestKeeper({ config, context, method: definition.method, path: definition.path,
-        params, signal: combinedSignal, fetchImpl, write: true, assertAllowed, toolCallId });
+      const result = await requestKeeper({ config, method: definition.method, path: definition.path,
+        params, signal: combinedSignal, fetchImpl, write: true, assertAllowed, toolCallId,
+        context: binding.context || context });
       return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
     },
   };
 }
 
 export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now = Date.now } = {}) {
-  const get = (name, route, description, parameters = noParams, map = () => ({})) => ({
+  const get = (name, route, description, parameters = noParams, map = () => ({})) => bindReadTool({
     name, description, parameters,
-    async execute(callId, input, signal) {
+    async execute(callId, input, signal, current) {
       if (typeof callId !== 'string' || !callId.trim()) throw new Error('Keeper requires a native tool call ID');
       const mapped = map(inputObject(input || {}));
       return { content: [{ type: 'text', text: JSON.stringify(await requestKeeper({
-        config, context, method: 'GET', path: mapped.path || route,
+        config, context: current, method: 'GET', path: mapped.path || route,
         params: mapped.params || mapped, signal, fetchImpl, toolCallId: callId,
       })) }] };
     },
-  });
-  const post = (name, route, description, properties, required) => ({
+  }, context);
+  const post = (name, route, description, properties, required) => bindReadTool({
     name, description,
     parameters: { type: 'object', additionalProperties: false, properties, required },
-    async execute(callId, input, signal) {
+    async execute(callId, input, signal, current) {
       if (typeof callId !== 'string' || !callId.trim()) throw new Error('Keeper requires a native tool call ID');
       const params = inputObject(input);
       if (Object.keys(params).some(key => !Object.hasOwn(properties, key))) {
         throw new Error('Unknown Keeper tool input');
       }
       return { content: [{ type: 'text', text: JSON.stringify(await requestKeeper({
-        config, context, method: 'POST', path: route, params, signal, fetchImpl, toolCallId: callId,
+        config, context: current, method: 'POST', path: route, params, signal, fetchImpl, toolCallId: callId,
       })) }] };
     },
-  });
+  }, context);
   return [
     get('keeper_capabilities', '/capabilities', 'Read Keeper feature and extension availability.'),
     get('keeper_ontology', '/ontology', 'Read Keeper vocabulary as JSON, OWL/RDF Turtle, or SHACL validation shapes. '
