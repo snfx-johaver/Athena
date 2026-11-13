@@ -222,31 +222,34 @@ function validateBody(params) {
 }
 
 async function requestKeeper({ config, context, method, path, params = {}, signal, fetchImpl = fetch,
-  write = false, assertAllowed = () => {}, toolCallId }) {
+  write = false, assertAllowed = action => action?.(), toolCallId }) {
   const identity = invocationIdentity(context, toolCallId);
   if (signal?.aborted) throw signal.reason || new Error('Keeper request cancelled');
   const token = String(process.env[write ? 'SNFX_KNOWLEDGE_WRITE_TOKEN' : 'SNFX_KNOWLEDGE_READ_TOKEN'] || '').trim();
   if (token.length < 32) throw new Error(`Keeper native ${write ? 'write' : 'read'} credential is not configured`);
   const base = endpointFor(config);
   const suffix = method === 'GET' ? queryString(params) : '';
-  assertAllowed();
-  const response = await fetchImpl(`${base.toString()}${path}${suffix}`, {
-    method,
-    redirect: 'error',
-    headers: {
-      accept: 'application/json',
-      authorization: `Bearer ${token}`,
-      'content-type': 'application/json',
-      'x-openclaw-agent-id': identity.agentId,
-      'x-openclaw-session-key': identity.sessionKey,
-      ...(identity.kind === 'operator' ? {
-        'x-openclaw-invocation-kind': 'operator',
-        'x-openclaw-tool-call-id': identity.toolCallId,
-      } : { 'x-openclaw-run-id': identity.runId }),
-    },
-    ...(method === 'GET' ? {} : { body: JSON.stringify(validateBody(params)) }),
-    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
+  let pending;
+  await assertAllowed(() => {
+    pending = fetchImpl(`${base.toString()}${path}${suffix}`, {
+      method,
+      redirect: 'error',
+      headers: {
+        accept: 'application/json',
+        authorization: `Bearer ${token}`,
+        'content-type': 'application/json',
+        'x-openclaw-agent-id': identity.agentId,
+        'x-openclaw-session-key': identity.sessionKey,
+        ...(identity.kind === 'operator' ? {
+          'x-openclaw-invocation-kind': 'operator',
+          'x-openclaw-tool-call-id': identity.toolCallId,
+        } : { 'x-openclaw-run-id': identity.runId }),
+      },
+      ...(method === 'GET' ? {} : { body: JSON.stringify(validateBody(params)) }),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
+    });
   });
+  const response = await pending;
   const text = await response.text();
   if (Buffer.byteLength(text, 'utf8') > 256 * 1024) throw new Error('Keeper native response exceeds size limit');
   let result;
@@ -260,7 +263,7 @@ async function requestKeeper({ config, context, method, path, params = {}, signa
   }
   if (signal?.aborted) throw signal.reason || new Error('Keeper request cancelled');
   context.assertInvocationCurrent();
-  assertAllowed();
+  await assertAllowed();
   return result;
 }
 
@@ -272,6 +275,31 @@ function inputObject(value) {
     throw new Error('Keeper owner and native identity are not tool inputs');
   }
   return value;
+}
+
+async function withKeeperPermissionMode(hookContext, assertOwner, action) {
+  assertOwner();
+  if (typeof hookContext?.getPermissionMode !== 'function') effectDenied();
+  let consumed = false;
+  const check = mode => {
+    if (consumed) effectDenied();
+    consumed = true;
+    assertOwner();
+    // An unset native override means normal host policy, not a read-only turn.
+    if (mode !== undefined && !['guarded', 'workspace', 'full'].includes(mode)) effectDenied();
+    action?.();
+  };
+  if (typeof hookContext.getPermissionMode.withCurrent === 'function') {
+    await hookContext.getPermissionMode.withCurrent(check);
+  } else {
+    const mode = hookContext.getPermissionMode();
+    if (mode && typeof mode.then === 'function') {
+      Promise.resolve(mode).catch(() => {});
+      effectDenied();
+    }
+    check(mode);
+  }
+  if (!consumed) effectDenied();
 }
 
 function createWriteTool({ name, config, context, fetchImpl, now }) {
@@ -293,22 +321,20 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
       + 'Never claim success after an ambiguous response; reuse the same idempotency_key for repository retries.',
     parameters: { type: 'object', additionalProperties: false,
       properties: definition.properties, required: definition.required },
-    prepareBeforeToolCallParams(input, { toolCallId, hookContext, signal } = {}) {
+    async prepareBeforeToolCallParams(input, { toolCallId, hookContext, signal } = {}) {
       if (typeof hookContext?.getPermissionMode !== 'function') effectDenied();
       const current = bindNativeRun(context, toolCallId, hookContext);
       assertCurrent(toolCallId, current);
       const params = effectInput(name, input);
       const deadline = now() + APPROVAL_MS;
-      const assertAllowed = () => {
+      const assertOwner = () => {
         signal?.throwIfAborted();
         assertCurrent(toolCallId, current);
-        const mode = hookContext.getPermissionMode();
-        // An unset native override means normal host policy, not a read-only turn.
-        if (mode !== undefined && !['guarded', 'workspace', 'full'].includes(mode)
-            || now() >= deadline) effectDenied();
+        if (now() >= deadline) effectDenied();
       };
-      assertAllowed();
-      prepared.set(params, { assertAllowed, toolCallId, signal, context: current });
+      const assertAllowed = action => withKeeperPermissionMode(hookContext, assertOwner, action);
+      await assertAllowed();
+      prepared.set(params, { assertAllowed, assertOwner, toolCallId, signal, context: current });
       return params;
     },
     finalizeBeforeToolCallParams(input, original) {
@@ -317,7 +343,7 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
       if (!binding) effectDenied();
       const params = effectInput(name, input);
       if (JSON.stringify(params) !== JSON.stringify(original)) effectDenied();
-      binding.assertAllowed();
+      binding.assertOwner();
       finalized.set(params, binding);
       return params;
     },
@@ -328,16 +354,19 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
         // tools.invoke has authenticated request authority, not an agent-run effect lifecycle.
         assertCurrent(toolCallId);
         params = effectInput(name, params);
-        binding = { toolCallId, assertAllowed: () => assertCurrent(toolCallId) };
+        binding = { toolCallId, assertAllowed: action => { assertCurrent(toolCallId); action?.(); } };
       }
       if (!binding || binding.toolCallId !== toolCallId) effectDenied();
       const combinedSignal = signal && binding.signal
         ? AbortSignal.any([signal, binding.signal]) : signal || binding.signal;
-      const assertAllowed = () => {
+      const assertAllowed = action => {
         combinedSignal?.throwIfAborted();
-        binding.assertAllowed();
+        return binding.assertAllowed(() => {
+          combinedSignal?.throwIfAborted();
+          action?.();
+        });
       };
-      assertAllowed();
+      await assertAllowed();
       const result = await requestKeeper({ config, method: definition.method, path: definition.path,
         params, signal: combinedSignal, fetchImpl, write: true, assertAllowed, toolCallId,
         context: binding.context || context });
@@ -429,7 +458,8 @@ export default definePluginEntry({
         contextVersion: 2,
         create: context => name.startsWith('keeper_board_')
           ? createKeeperBoardTools({ config, context, store: boardStore, requestKeeper,
-            bindReadTool, bindNativeRun, logger: api.logger }).find(item => item.name === name)
+            bindReadTool, bindNativeRun, withKeeperPermissionMode,
+            logger: api.logger }).find(item => item.name === name)
           : createKeeperTools({ config, context }).find(item => item.name === name),
       }, { optional: true, names: [name] });
     }

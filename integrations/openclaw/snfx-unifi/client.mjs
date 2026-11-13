@@ -156,14 +156,15 @@ export function createJsonTransport({ origin, fingerprint, timeoutMs = 10000, al
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash
       || url.pathname !== '/') throw failure('invalid_console_origin');
   const agent = fingerprint ? createPinnedAgent(fingerprint) : new https.Agent({ keepAlive: false });
-  return async function request(method, pathname, { headers = {}, body, signal, beforeSend, responseType = 'json' } = {}) {
+  return async function request(method, pathname, { headers = {}, body, signal, beforeSend, withSend, responseType = 'json' } = {}) {
     if (!['GET', 'POST', 'PUT', 'PATCH'].includes(method) || !pathname.startsWith('/')
         || pathname.startsWith('//') || (allowQuery ? /[\\#]/ : /[\\?#]/).test(pathname)
         || new URL(pathname, url).origin !== url.origin) {
       throw failure('invalid_request');
     }
     signal?.throwIfAborted();
-    beforeSend?.();
+    await beforeSend?.();
+    signal?.throwIfAborted();
     return new Promise((resolve, reject) => {
       const payload = body === undefined ? undefined : JSON.stringify(body);
       if (!['json', 'jpeg'].includes(responseType) || responseType === 'jpeg' && method !== 'GET') throw failure('invalid_response_type');
@@ -216,11 +217,23 @@ export function createJsonTransport({ origin, fingerprint, timeoutMs = 10000, al
       req.once('error', () => reject(failure('transport_failed')));
       if (signal?.aborted) { abort(); return; }
       req.once('socket', socket => {
-        const send = () => {
+        const send = async () => {
           try {
             signal?.throwIfAborted();
-            beforeSend?.();
-            req.end(payload);
+            if (withSend) {
+              let sent = false;
+              await withSend(() => {
+                if (sent) throw failure('effect_authority_revoked');
+                sent = true;
+                signal?.throwIfAborted();
+                req.end(payload);
+              });
+              if (!sent) throw failure('effect_authority_revoked');
+            } else {
+              await beforeSend?.();
+              signal?.throwIfAborted();
+              req.end(payload);
+            }
           } catch { req.destroy(failure('effect_authority_revoked')); }
         };
         if (socket.secureConnecting) socket.once('secureConnect', send);
@@ -360,10 +373,13 @@ export function createUnifiClient({ domain, origin, username, password, fingerpr
     async change(input, { signal, assertAllowed } = {}) {
       const effect = validateChange(domain, input);
       if (typeof assertAllowed !== 'function') throw failure('effect_authority_required');
-      const guard = () => { signal?.throwIfAborted(); assertAllowed(); };
-      guard();
+      const guard = action => {
+        signal?.throwIfAborted();
+        return assertAllowed(() => { signal?.throwIfAborted(); action?.(); });
+      };
+      await guard();
       const cookie = await authenticate(signal);
-      guard();
+      await guard();
       if (!session?.csrfToken) throw failure('csrf_token_required');
       const headers = { cookie, 'x-csrf-token': session.csrfToken };
       const base = `/proxy/network/api/s/${site}/`;
@@ -371,9 +387,9 @@ export function createUnifiClient({ domain, origin, username, password, fingerpr
         : base + (effect.operation.startsWith('client-') ? 'rest/user'
           : effect.operation.startsWith('wifi-') ? 'rest/wlanconf' : 'stat/device');
       async function target() {
-        guard();
-        const response = await request('GET', inventoryPath, { headers, signal });
-        guard();
+        await guard();
+        const response = await request('GET', inventoryPath, { headers, signal, beforeSend: guard });
+        await guard();
         const rows = domain === 'protect' ? response.data?.cameras
           : response.data?.meta?.rc === 'ok' ? response.data.data : undefined;
         if (!Array.isArray(rows) || rows.length > 4096 || rows.some(row => !record(row))) {
@@ -421,10 +437,10 @@ export function createUnifiClient({ domain, origin, username, password, fingerpr
         body = { [section]: { [field]: effect.value } };
         observe = row => row[section]?.[field] === effect.value;
       }
-      guard();
+      await guard();
       let accepted;
       try {
-        accepted = await request(method, pathname, { headers, body, signal, beforeSend: guard });
+        accepted = await request(method, pathname, { headers, body, signal, beforeSend: guard, withSend: guard });
       } catch {
         session = null;
         throw failure('mutation_outcome_unknown_do_not_retry');

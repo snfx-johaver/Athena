@@ -54,7 +54,7 @@ export function createKeeperBoardStore() {
 }
 
 export function createKeeperBoardTools({
-  config, context, requestKeeper, bindReadTool, bindNativeRun, store,
+  config, context, requestKeeper, bindReadTool, bindNativeRun, withKeeperPermissionMode, store,
   read = readGuidance, fetchImpl = fetch, now = Date.now, logger = console,
 }) {
   const { snapshots, collecting } = store;
@@ -68,23 +68,27 @@ export function createKeeperBoardTools({
     acting.assertInvocationCurrent();
   }
   const owner = acting => JSON.stringify([acting.agentId, acting.sessionKey, acting.sessionId]);
-  function presentation(acting, signal, assertAllowed = () => current(signal, acting)) {
+  function presentation(acting, signal, assertOwner = () => current(signal, acting),
+    assertAllowed = action => { assertOwner(); action?.(); }) {
     const runtime = acting.getRuntimeConfig();
     const entry = runtime.plugins?.entries?.['snfx-board-publisher'];
     if (!entry || entry.enabled === false) throw new Error('Canonical board publisher is unavailable');
     const tools = {};
     registerPresentationTools({ registerTool(registration) {
       const tool = registration.create ? registration.create({
-        ...acting, assertInvocationCurrent: assertAllowed,
+        ...acting, assertInvocationCurrent: assertOwner,
       }) : registration;
       tools[tool.name] = tool;
     } }, {
       endpoint: entry.config?.endpoint || process.env.SNFX_BOARD_INGEST_URL,
       token: String(process.env.SNFX_FROST_INGEST_TOKEN || ''),
-      fetchImpl: (url, options) => {
-        assertAllowed();
-        return fetchImpl(url, { ...options,
-          signal: signal ? AbortSignal.any([signal, options.signal]) : options.signal });
+      fetchImpl: async (url, options) => {
+        let pending;
+        await assertAllowed(() => {
+          pending = fetchImpl(url, { ...options,
+            signal: signal ? AbortSignal.any([signal, options.signal]) : options.signal });
+        });
+        return pending;
       },
     });
     return tools;
@@ -179,19 +183,13 @@ export function createKeeperBoardTools({
     name: 'keeper_board_publish',
     description: 'Publish BOTH canonical private Keeper boards from the exact immutable keeper_board_snapshot. Code preserves factual rows, source identities and executive metadata; optional AI interpretation is clearly separate. Reuses confirmed receipts, never retries an uncertain write. No estate changes or new authority.',
     parameters: publishSchema,
-    prepareBeforeToolCallParams(value, { toolCallId, hookContext, signal } = {}) {
+    async prepareBeforeToolCallParams(value, { toolCallId, hookContext, signal } = {}) {
       const acting = bindNativeRun(context, toolCallId, hookContext);
       const params = Object.freeze(input(value, true));
-      const assertAllowed = () => {
-        current(signal, acting);
-        const mode = hookContext?.getPermissionMode?.();
-        if (typeof hookContext?.getPermissionMode !== 'function'
-            || mode !== undefined && !['guarded', 'workspace', 'full'].includes(mode)) {
-          throw new Error('Keeper board publication requires native final-effect authority');
-        }
-      };
-      assertAllowed();
-      prepared.set(params, { acting, toolCallId, signal, assertAllowed, inputHash: hash(params) });
+      const assertOwner = () => current(signal, acting);
+      const assertAllowed = action => withKeeperPermissionMode(hookContext, assertOwner, action);
+      await assertAllowed();
+      prepared.set(params, { acting, toolCallId, signal, assertOwner, assertAllowed, inputHash: hash(params) });
       return params;
     },
     finalizeBeforeToolCallParams(value, original) {
@@ -199,7 +197,7 @@ export function createKeeperBoardTools({
       prepared.delete(original);
       const params = Object.freeze(input(value, true));
       if (!binding || hash(params) !== binding.inputHash) throw new Error('Keeper board publication input changed');
-      binding.assertAllowed();
+      binding.assertOwner();
       finalized.set(params, binding);
       return params;
     },
@@ -210,8 +208,12 @@ export function createKeeperBoardTools({
         throw new Error('Keeper board publication requires its unchanged native invocation binding');
       }
       const combined = signal && binding.signal ? AbortSignal.any([signal, binding.signal]) : signal || binding.signal;
-      const assertAllowed = () => { combined?.throwIfAborted(); binding.assertAllowed(); };
-      assertAllowed();
+      const assertOwner = () => { combined?.throwIfAborted(); binding.assertOwner(); };
+      const assertAllowed = action => {
+        assertOwner();
+        return binding.assertAllowed(() => { assertOwner(); action?.(); });
+      };
+      await assertAllowed();
       const snapshot = snapshots.get(params.snapshot_id);
       if (!snapshot || snapshot.owner !== owner(binding.acting)
           || snapshot.createdAt + 24 * 60 * 60 * 1000 <= now()) {
@@ -242,15 +244,15 @@ export function createKeeperBoardTools({
         }
         return payload;
       });
-      const publisher = presentation(binding.acting, combined, assertAllowed).presentation_publish_board;
+      const publisher = presentation(binding.acting, combined, assertOwner, assertAllowed).presentation_publish_board;
       snapshot.inputHash = hash(params);
       snapshot.status = 'publishing';
       for (const payload of payloads) {
         try {
-          assertAllowed();
+          await assertAllowed();
           const receipt = await publisher.execute(callId, payload);
           snapshot.receipts.push(receipt.details);
-          assertAllowed();
+          await assertAllowed();
         } catch (error) {
           snapshot.status = 'uncertain';
           throw new Error(`Keeper publication interrupted; confirmed ${snapshot.receipts.length}/2; unconfirmed targets: ${remaining() || 'none, receipts retained'}. Write outcome may be uncertain; do not retry. ${error.message}`, { cause: error });

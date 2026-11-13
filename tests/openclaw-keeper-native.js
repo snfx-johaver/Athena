@@ -151,8 +151,8 @@ async function main() {
       const prepare = (tool, input, overrides = {}) => tool.prepareBeforeToolCallParams(input, {
         toolCallId: 'v2-call', hookContext, ...overrides,
       });
-      const finalize = (tool, input) => {
-        const prepared = prepare(tool, input);
+      const finalize = async (tool, input) => {
+        const prepared = await prepare(tool, input);
         return tool.finalizeBeforeToolCallParams(prepared, prepared);
       };
       const savedWrite = process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
@@ -160,14 +160,14 @@ async function main() {
         const read = tools.keeper_observations_search;
         const params = { query: 'inventory', limit: 3 };
         await assert.rejects(read.execute('v2-call', params), /current native OpenClaw invocation/);
-        await read.execute('v2-call', finalize(read, params));
+        await read.execute('v2-call', await finalize(read, params));
         assert.equal(requests.at(-1).init.headers['x-openclaw-run-id'], hookContext.runId);
         assert.equal(requests.at(-1).init.headers['x-openclaw-invocation-kind'], undefined,
           'A model run must not masquerade as a direct operator');
         const semantic = tools.keeper_semantic_search;
-        await semantic.execute('v2-call', finalize(semantic, { query: 'fixture' }));
+        await semantic.execute('v2-call', await finalize(semantic, { query: 'fixture' }));
         assert.deepEqual(JSON.parse(requests.at(-1).init.body), { query: 'fixture', limit: 3 });
-        await semantic.execute('v2-call', finalize(semantic, { query: 'fixture', limit: 6 }));
+        await semantic.execute('v2-call', await finalize(semantic, { query: 'fixture', limit: 6 }));
         assert.equal(JSON.parse(requests.at(-1).init.body).limit, 6, 'Explicit bounded evidence requests are preserved');
         const before = requests.length;
         for (const change of [{ runId: undefined }, { runId: 'not-a-run' },
@@ -177,10 +177,10 @@ async function main() {
         }
         const pending = prepare(read, params);
         assert.throws(() => read.finalizeBeforeToolCallParams({ ...pending, limit: 4 }, pending), /unchanged/);
-        const final = finalize(read, params);
+        const final = await finalize(read, params);
         await assert.rejects(read.execute('other-call', final), /tool call changed/);
         await assert.rejects(read.execute('v2-call', final), /current native OpenClaw invocation/);
-        const revoked = finalize(read, params);
+        const revoked = await finalize(read, params);
         current = false;
         await assert.rejects(read.execute('v2-call', revoked), /retired/);
         current = true;
@@ -195,10 +195,10 @@ async function main() {
           source: { system: 'fixture', key: 'v2' }, observed_at: '2026-10-23T00:00:00Z',
           expires_at: '2026-10-24T00:00:00Z', expected_revision: 0 };
         process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = 'w'.repeat(40);
-        await write.execute('v2-call', finalize(write, input));
+        await write.execute('v2-call', await finalize(write, input));
         assert.equal(requests.at(-1).init.headers['x-openclaw-run-id'], hookContext.runId);
         assert.deepEqual(JSON.parse(requests.at(-1).init.body), input);
-        const readOnly = finalize(write, input);
+        const readOnly = await finalize(write, input);
         mode = 'read-only';
         const count = requests.length;
         await assert.rejects(write.execute('v2-call', readOnly), /native final effect authority/);
@@ -252,8 +252,8 @@ async function main() {
         toolCallId: 'write-call', hookContext, ...overrides,
       });
     }
-    function finalize(name, input = inputByName[name]) {
-      const prepared = prepare(name, input);
+    async function finalize(name, input = inputByName[name]) {
+      const prepared = await prepare(name, input);
       return writeTools[name].finalizeBeforeToolCallParams(prepared, prepared);
     }
     try {
@@ -266,16 +266,16 @@ async function main() {
         const tool = writeTools[name];
         const before = requests.length;
         await assert.rejects(tool.execute('write-call', input), /native final effect authority/);
-        const prepared = prepare(name);
+        const prepared = await prepare(name);
         await assert.rejects(tool.execute('write-call', prepared), /native final effect authority/,
           'Preparation alone cannot execute a write');
         const approval = hooks[0].handler({ toolName: name, params: input }, hookContext);
         assert.equal(approval, undefined, `${name} must not add an always-ask boundary to ordinary native writes`);
         assert.equal(hooks[0].handler({ toolName: name, params: input }, { ...hookContext, toolCallId: '' }).block, true);
-        await assert.rejects(tool.execute('write-call', finalize(name)), /write credential is not configured/);
+        await assert.rejects(tool.execute('write-call', await finalize(name)), /write credential is not configured/);
         assert.equal(requests.length, before, 'No read-token fallback or unapproved request');
         process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = 'w'.repeat(40);
-        const final = finalize(name);
+        const final = await finalize(name);
         await tool.execute('write-call', final);
         const sent = requests.at(-1);
         assert.equal(sent.init.headers.authorization, `Bearer ${'w'.repeat(40)}`);
@@ -284,7 +284,7 @@ async function main() {
         assert.equal(sent.init.method, name === 'keeper_state_write' ? 'PUT' : 'POST');
         await assert.rejects(tool.execute('write-call', final), /native final effect authority/, 'Effect binding is single-use');
         await assert.rejects(tool.execute('write-call', { ...final }), /native final effect authority/, 'JSON cloning is not authority');
-        const original = prepare(name);
+        const original = await prepare(name);
         assert.throws(() => tool.finalizeBeforeToolCallParams({ ...original, owner: 'other' }, original), /not tool inputs/);
         assert.throws(() => tool.finalizeBeforeToolCallParams(original, original), /native final effect authority/,
           'Failed finalization consumes the binding');
@@ -293,7 +293,7 @@ async function main() {
       const name = 'keeper_observation_write';
       const tool = writeTools[name];
       process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = 'w'.repeat(40);
-      const prepared = prepare(name);
+      const prepared = await prepare(name);
       assert.equal(Object.isFrozen(prepared.value), true, 'Approval snapshot is deeply immutable');
       assert.throws(() => { prepared.value.note = 'changed'; }, TypeError);
       assert.throws(() => tool.finalizeBeforeToolCallParams({ ...prepared, value: 'changed' }, prepared), /native final effect authority/);
@@ -303,7 +303,7 @@ async function main() {
         () => { clock += 120001; },
       ]) {
         live = true; mode = 'guarded'; enabled = true; liveEndpoint = endpoint; clock = 0;
-        const final = finalize(name);
+        const final = await finalize(name);
         const before = requests.length;
         change();
         await assert.rejects(tool.execute('write-call', final), /native final effect authority|invocation revoked/);
@@ -312,27 +312,27 @@ async function main() {
       live = true; mode = 'guarded'; enabled = true; liveEndpoint = endpoint; clock = 0;
       const before = requests.length;
       const aborted = new AbortController();
-      const final = finalize(name);
+      const final = await finalize(name);
       aborted.abort(new Error('cancelled'));
       await assert.rejects(tool.execute('write-call', final, aborted.signal), /cancelled/);
       assert.equal(requests.length, before);
       const cancelledPrepare = new AbortController();
-      const pending = prepare(name, inputByName[name], { signal: cancelledPrepare.signal });
+      const pending = await prepare(name, inputByName[name], { signal: cancelledPrepare.signal });
       cancelledPrepare.abort(new Error('cancelled while approving'));
       assert.throws(() => tool.finalizeBeforeToolCallParams(pending, pending), /cancelled while approving/);
-      const wrongCall = finalize(name);
+      const wrongCall = await finalize(name);
       await assert.rejects(tool.execute('other-call', wrongCall), /native final effect authority/);
       await assert.rejects(tool.execute('write-call', wrongCall), /native final effect authority/);
       for (const allowedMode of [undefined, 'workspace', 'full']) {
         mode = allowedMode;
-        await tool.execute('write-call', finalize(name));
+        await tool.execute('write-call', await finalize(name));
       }
       mode = 'guarded';
-      assert.throws(() => prepare(name, inputByName[name], {
+      await assert.rejects(prepare(name, inputByName[name], {
         hookContext: { ...hookContext, runId: '223e4567-e89b-42d3-a456-426614174000' },
       }), /matching native run invocation/);
-      assert.throws(() => prepare(name, { ...inputByName[name], value: undefined }), /must be JSON/);
-      assert.throws(() => prepare(name, { ...inputByName[name], value: 'x'.repeat(17000) }), /exceeds 16KB/);
+      await assert.rejects(prepare(name, { ...inputByName[name], value: undefined }), /must be JSON/);
+      await assert.rejects(prepare(name, { ...inputByName[name], value: 'x'.repeat(17000) }), /exceeds 16KB/);
       const retraction = { ...inputByName[name], id: '123e4567-e89b-42d3-a456-426614174001',
         status: 'retracted', reason: 'user requested forgetting', expected_revision: 1 };
       assert.equal(hooks[0].handler({ toolName: name, params: {
@@ -356,7 +356,7 @@ async function main() {
         'grant', 'token', 'credential']) {
         assert.equal(hooks[0].handler({ toolName: name, params: { ...inputByName[name], [field]: 'x' } },
           hookContext).block, true, `${field} is not a write input`);
-        assert.throws(() => prepare(name, { ...inputByName[name], [field]: 'x' }), /Invalid Keeper write input/);
+        await assert.rejects(prepare(name, { ...inputByName[name], [field]: 'x' }), /Invalid Keeper write input/);
       }
       const manifest = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'integrations', 'openclaw',
         'snfx-keeper-native', 'openclaw.plugin.json'), 'utf8'));

@@ -87,10 +87,14 @@ the media, To Do, UniFi, Portainer, Keeper-native and market-data plugin sources
 retain their sibling dependency layout. `native/build-manifest.json`
 records each build input's full byte count and SHA-256. No installed container,
 volume, raw host configuration, OAuth token or live guidance is read.
-The recipe now also copies the compatibility module already required at
-patcher startup (`openclaw-2026.11.2.cjs`); this fixes a missing build input,
-not an upgrade of the pinned 2026.10.6 runtime. The staged patcher is actually
-imported offline to catch missing transitive source dependencies.
+The recipe pins OpenClaw 2026.11.3 and explicitly stages both its profile and
+the retained 2026.11.2 compatibility profile, the version-specific authority
+bridge, and the checksum-verified browser installer. The staged patcher is
+actually imported offline to catch missing transitive source dependencies.
+Building the default `runtime` target is not browser-sandbox acceptance:
+the separate `browser-validation` target requires a compatible builder, or the
+resulting image must pass the mandatory standalone sandbox-required qualifier
+before activation. See [runtime qualification](frost-rebuild.md#openclaw-2026113-source-and-disposable-runtime-qualification).
 The staged build context has its own generated file-exact `.dockerignore`;
 unlisted files remain excluded even if accidentally placed beside the sources.
 

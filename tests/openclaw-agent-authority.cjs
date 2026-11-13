@@ -125,7 +125,7 @@ async function checkBridge(bridgeSource = bridgeText) {
     for (const mode of ['full', 'guarded', 'workspace', undefined]) {
       put({ ...initial, permissionMode: mode });
       await bridge.withPluginEffectContext({ ...binding, permissionMode: mode }, async () => {
-        const t = tool(), prepared = finalize(t, prepareWrite(t));
+        const t = tool(), prepared = finalize(t, await prepareWrite(t));
         assert.equal((await t.execute('fixture-call', prepared)).structuredContent.fixture, true);
         await assert.rejects(t.execute('fixture-call', prepared), /final effect authority/);
       });
@@ -136,10 +136,10 @@ async function checkBridge(bridgeSource = bridgeText) {
       put(initial); live = true;
       await bridge.withPluginEffectContext(binding, async () => {
         const t = tool(), abort = new AbortController();
-        const prepared = prepareWrite(t, abort.signal);
+        const prepared = await prepareWrite(t, abort.signal);
         if (mutation === 'restrict-finalize') {
           put({ ...initial, permissionMode: 'read-only' });
-          assert.throws(() => finalize(t, prepared), /final effect authority/);
+          await assert.rejects(t.execute('fixture-call', finalize(t, prepared)), /final effect authority/);
           return;
         }
         if (mutation === 'arguments') {

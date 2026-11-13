@@ -903,6 +903,18 @@ unknown, and do not unlock unsettled tasks.
 
 ## Admitted agent-run plugin authority
 
+The following retained contract describes the 2026.10.6 profile. The current
+2026.11.3 recipe instead uses `openclaw-2026.11.3.cjs` and
+`plugin-effect-context-2026.11.3.mjs`, with separate exact owner, support and
+output hashes. Its async native read plan exposes `reads`, `assertCurrent`
+and `selectPrepared`; it has no `retainNative`. `reader.withCurrent` initiates
+each effect synchronously inside native retained admission. Keeper starts
+`fetch` there; UniFi completes pinned TLS first and calls `req.end(payload)`
+there. The native prepare hook is awaited; finalization stays synchronous.
+Live policy, lifecycle, source/run revocation and escaped-reader refusals
+remain mandatory. [Qualification and activation limits](../../docs/frost-rebuild.md#openclaw-2026113-source-and-disposable-runtime-qualification)
+distinguish this source/runtime evidence from production readiness.
+
 The pinned `upgrade-runtime.Dockerfile` builds `agent-run-authority.cjs` and
 `plugin-effect-context.mjs` into the derivative while root, before syntax checks
 and the final node/browser qualifier. It reproduces the five reviewed dist

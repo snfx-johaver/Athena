@@ -68,28 +68,49 @@ export function createControlTool({ domain, context, client, enabled,
       },
       required: ['operation', 'targetId', ...(domain === 'protect' ? ['value'] : [])],
     },
-    prepareBeforeToolCallParams(params, { toolCallId, hookContext, signal } = {}) {
+    async prepareBeforeToolCallParams(params, { toolCallId, hookContext, signal } = {}) {
       assertOwner();
       if (!toolCallId || !ownsUnifi(hookContext?.agentId, configuration)
           || hookContext.sessionId !== context.sessionId || hookContext.sessionKey !== context.sessionKey
           || !hookContext.runId || typeof hookContext.getPermissionMode !== 'function') denied();
       const effect = Object.freeze(validateChange(domain, params));
       const deadline = now() + WINDOW_MS;
-      const assertAllowed = () => {
+      const assertOwnerCurrent = () => {
         signal?.throwIfAborted();
         assertOwner();
-        // The host getter is deliberately retained, not its permission-mode snapshot.
-        if (!['guarded', 'full'].includes(hookContext.getPermissionMode()) || now() >= deadline) denied();
+        if (now() >= deadline) denied();
       };
-      assertAllowed();
-      prepared.set(effect, { assertAllowed, toolCallId, signal });
+      const assertAllowed = async action => {
+        assertOwnerCurrent();
+        let consumed = false;
+        const check = mode => {
+          if (consumed) denied();
+          consumed = true;
+          assertOwnerCurrent();
+          if (!['guarded', 'full'].includes(mode)) denied();
+          action?.();
+        };
+        if (typeof hookContext.getPermissionMode.withCurrent === 'function') {
+          await hookContext.getPermissionMode.withCurrent(check);
+        } else {
+          const mode = hookContext.getPermissionMode();
+          if (mode && typeof mode.then === 'function') {
+            Promise.resolve(mode).catch(() => {});
+            denied();
+          }
+          check(mode);
+        }
+        if (!consumed) denied();
+      };
+      await assertAllowed();
+      prepared.set(effect, { assertAllowed, assertOwnerCurrent, toolCallId, signal });
       return effect;
     },
     finalizeBeforeToolCallParams(params, original) {
       const binding = prepared.get(original);
       prepared.delete(original);
       if (!binding || !same(validateChange(domain, params), original)) denied();
-      binding.assertAllowed();
+      binding.assertOwnerCurrent();
       const effect = Object.freeze(validateChange(domain, params));
       finalized.set(effect, binding);
       return effect;
@@ -98,11 +119,14 @@ export function createControlTool({ domain, context, client, enabled,
       const binding = finalized.get(params);
       finalized.delete(params);
       if (!binding || binding.toolCallId !== toolCallId) denied();
-      const assertAllowed = () => {
+      const assertAllowed = action => {
         signal?.throwIfAborted();
-        binding.assertAllowed();
+        return binding.assertAllowed(() => {
+          signal?.throwIfAborted();
+          action?.();
+        });
       };
-      assertAllowed();
+      await assertAllowed();
       const result = await client().change(params, {
         signal: signal && binding.signal ? AbortSignal.any([signal, binding.signal]) : signal || binding.signal,
         assertAllowed,

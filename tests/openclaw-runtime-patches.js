@@ -10,7 +10,9 @@ const { patchRelease: patchQualifiedRelease, prepareCandidateRelease } =
 const { VERSION: OPENCLAW_2026_11_2, INPUTS: OPENCLAW_2026_11_2_INPUTS,
   SUPPORT: OPENCLAW_2026_11_2_SUPPORT, OUTPUTS: OPENCLAW_2026_11_2_OUTPUTS,
   prepareOpenClaw2026112Patch } = require('../integrations/openclaw/openclaw-2026.11.2.cjs');
-const { patchBrowserDashboardScopes, ORIGINAL_DASHBOARD_SCOPES, BROWSER_SCOPE_INPUTS } =
+const candidate2026113 = require('../integrations/openclaw/openclaw-2026.11.3.cjs');
+const { patchBrowserDashboardScopes, ORIGINAL_DASHBOARD_SCOPES, BROWSER_SCOPE_INPUTS,
+  BROWSER_SCOPE_INPUTS_2026_11_3, prepareBrowserDashboardScopePatch2026113 } =
   require('../integrations/openclaw/browser-dashboard-scopes.cjs');
 const { ORIGINAL: ORIGINAL_CONTEXT_PRESSURE, FORWARD_ANCHOR: CONTEXT_PRESSURE_FORWARD, transformContextPressureBoundary,
   patchContextPressureBoundary } = require('../integrations/openclaw/context-pressure-boundary.cjs');
@@ -508,9 +510,13 @@ function checkBrowserDashboardScopes() {
     + '\nreturn { sessionScoped, dashboardScopes };', ['opts', 'operatorScopes']);
   const workerSelect = vm.compileFunction(patchBrowserDashboardScopes(worker.before, worker)
     + '\nreturn { sessionScoped: i, dashboardScopes: u };', ['e', 'Qt']);
+  const candidateWorker = BROWSER_SCOPE_INPUTS_2026_11_3[2];
+  const candidateWorkerSelect = vm.compileFunction(
+    patchBrowserDashboardScopes(candidateWorker.before, candidateWorker)
+      + '\nreturn { sessionScoped: i, dashboardScopes: u };', ['e', 'Kt']);
   for (const [hint, expected] of cases) {
     for (const result of [select(session, hint), compiledSelect(session, hint),
-      workerSelect(session, () => hint)]) {
+      workerSelect(session, () => hint), candidateWorkerSelect(session, () => hint)]) {
       assert.equal(result.sessionScoped, true);
       assert.deepEqual(result.dashboardScopes, [expected]);
       assert(!result.dashboardScopes.includes('operator.admin'),
@@ -881,18 +887,26 @@ function checkOpenClaw2026111Candidate(root) {
  }
 }
 
-function checkOpenClaw2026112Candidate(root) {
+function checkOpenClawCandidate(root, candidate = {
+  VERSION: OPENCLAW_2026_11_2, INPUTS: OPENCLAW_2026_11_2_INPUTS,
+  SUPPORT: OPENCLAW_2026_11_2_SUPPORT, OUTPUTS: OPENCLAW_2026_11_2_OUTPUTS,
+  prepare: prepareOpenClaw2026112Patch,
+}, browserInputs = []) {
+  const { VERSION: version, INPUTS: inputs, SUPPORT: support, OUTPUTS: outputs, prepare } = candidate;
+  const versionPattern = version.replaceAll('.', '\\.');
   const packageInfo = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
-  assert.equal(packageInfo.version, OPENCLAW_2026_11_2);
-  const prepared = prepareOpenClaw2026112Patch(root);
+  assert.equal(packageInfo.version, version);
+  const prepared = new Map([...prepare(root),
+    ...(browserInputs.length ? prepareBrowserDashboardScopePatch2026113(root) : [])]);
   const orchestrated = prepareCandidateRelease(root);
   assert.deepEqual(orchestrated, prepared,
-    'The release orchestrator returns the exact pinned 2026.11.2 profile outputs');
-  assert.equal(prepared.size, Object.keys(OPENCLAW_2026_11_2_OUTPUTS).length);
+    `The release orchestrator returns the exact pinned ${version} profile outputs`);
+  assert.equal(prepared.size, Object.keys(outputs).length + browserInputs.length);
 
   const dist = path.join(root, 'dist');
   const stagedPaths = new Set([...prepared.keys()].map(file => path.resolve(file)));
   for (const [file, content] of prepared) {
+    if (file.endsWith('.ts')) continue;
     for (const [, specifier] of content.matchAll(/(?:from\s*|import\s*\()\s*["']([^"']+)["']/g)) {
       if (!specifier.startsWith('.')) continue;
       const dependency = path.resolve(path.dirname(file), specifier);
@@ -901,14 +915,15 @@ function checkOpenClaw2026112Candidate(root) {
     }
   }
 
-  const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'openclaw-2026.11.2-qualification-'));
+  const temp = fs.mkdtempSync(path.join(require('node:os').tmpdir(), `openclaw-${version}-qualification-`));
   const copyProfileInputs = targetRoot => {
     fs.mkdirSync(path.join(targetRoot, 'dist'), { recursive: true });
     fs.copyFileSync(path.join(root, 'package.json'), path.join(targetRoot, 'package.json'));
-    for (const [name] of [...OPENCLAW_2026_11_2_INPUTS, ...OPENCLAW_2026_11_2_SUPPORT]) {
-      const target = path.join(targetRoot, 'dist', name);
+    for (const name of [...inputs, ...support].map(([name]) => path.join('dist', name))
+      .concat(browserInputs.map(input => input.file))) {
+      const target = path.join(targetRoot, name);
       fs.mkdirSync(path.dirname(target), { recursive: true });
-      fs.copyFileSync(path.join(dist, name), target);
+      fs.copyFileSync(path.join(root, name), target);
     }
   };
   const listFiles = (directory, directoryRoot = directory) =>
@@ -918,6 +933,7 @@ function checkOpenClaw2026112Candidate(root) {
   }).sort();
   try {
     for (const [file, content] of prepared) {
+      if (file.endsWith('.ts')) continue;
       const target = path.join(temp, 'syntax', path.relative(dist, file));
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, content, { flag: 'wx' });
@@ -927,24 +943,25 @@ function checkOpenClaw2026112Candidate(root) {
     }
 
     for (const [label, driftedName, failure] of [
-      ['owner', OPENCLAW_2026_11_2_INPUTS[0][0],
-        /Unqualified OpenClaw 2026\.11\.2 owner:/],
-      ['support', OPENCLAW_2026_11_2_SUPPORT[0][0],
-        /Unqualified OpenClaw 2026\.11\.2 support:/],
+      ['owner', path.join('dist', inputs[0][0]),
+        new RegExp(`Unqualified OpenClaw ${versionPattern} owner:`)],
+      ['support', path.join('dist', support[0][0]),
+        new RegExp(`Unqualified OpenClaw ${versionPattern} support:`)],
+      ...browserInputs.map(input => ['browser', input.file, /Unqualified native Browser scope input:/]),
     ]) {
-      const failureRoot = path.join(temp, `drift-${label}`);
+      const failureRoot = path.join(temp, `drift-${label}-${path.basename(driftedName)}`);
       copyProfileInputs(failureRoot);
-      const driftedFile = path.join(failureRoot, 'dist', driftedName);
+      const driftedFile = path.join(failureRoot, driftedName);
       fs.appendFileSync(driftedFile, '\n');
       const before = new Map();
-      for (const file of listFiles(path.join(failureRoot, 'dist'))) {
-        before.set(file, fs.readFileSync(path.join(failureRoot, 'dist', file)));
+      for (const file of listFiles(failureRoot)) {
+        before.set(file, fs.readFileSync(path.join(failureRoot, file)));
       }
       assert.throws(() => patchQualifiedRelease(failureRoot), failure);
-      assert.deepEqual(listFiles(path.join(failureRoot, 'dist')), [...before.keys()].sort(),
+      assert.deepEqual(listFiles(failureRoot), [...before.keys()].sort(),
         `A failed ${label} preflight creates no outputs or scratch files`);
       for (const [file, bytes] of before) {
-        assert.deepEqual(fs.readFileSync(path.join(failureRoot, 'dist', file)), bytes,
+        assert.deepEqual(fs.readFileSync(path.join(failureRoot, file)), bytes,
           `A failed ${label} preflight leaves ${file} unchanged`);
       }
     }
@@ -962,7 +979,7 @@ function checkOpenClaw2026112Candidate(root) {
       return [relative, fs.readFileSync(path.join(applyRoot, 'dist', relative))];
     }));
     assert.throws(() => patchQualifiedRelease(applyRoot),
-      /Unqualified OpenClaw 2026\.11\.2 owner:/);
+      new RegExp(`Unqualified OpenClaw ${versionPattern} owner:`));
     for (const [relative, bytes] of outputSnapshot) {
       assert.deepEqual(fs.readFileSync(path.join(applyRoot, 'dist', relative)), bytes,
         `A repeated application does not mutate ${relative}`);
@@ -970,9 +987,9 @@ function checkOpenClaw2026112Candidate(root) {
 
     const wrongVersionRoot = path.join(temp, 'wrong-version');
     fs.mkdirSync(path.join(wrongVersionRoot, 'dist'), { recursive: true });
-    fs.writeFileSync(path.join(wrongVersionRoot, 'package.json'), JSON.stringify({ version: '2026.11.3' }));
-    assert.throws(() => prepareOpenClaw2026112Patch(wrongVersionRoot),
-      /Only OpenClaw 2026\.11\.2 is supported/);
+    fs.writeFileSync(path.join(wrongVersionRoot, 'package.json'), JSON.stringify({ version: '0.0.0' }));
+    assert.throws(() => prepare(wrongVersionRoot),
+      new RegExp(`Only OpenClaw ${versionPattern} is supported`));
   } finally {
     fs.rmSync(temp, { recursive: true, force: true });
   }
@@ -997,8 +1014,15 @@ function checkOpenClaw2026112Candidate(root) {
   }
   if (process.argv[2] === '--openclaw-2026.11.2-root') {
     assert.ok(process.argv[3], 'Pass the extracted OpenClaw 2026.11.2 /app root');
-    checkOpenClaw2026112Candidate(path.resolve(process.argv[3]));
+    checkOpenClawCandidate(path.resolve(process.argv[3]));
     console.log('OpenClaw 2026.11.2 candidate profile: exact source/output pins, drift rejection, import closure, syntax and transactional application passed.');
+  }
+  if (process.argv[2] === '--openclaw-2026.11.3-root') {
+    assert.ok(process.argv[3], 'Pass the extracted OpenClaw 2026.11.3 /app root');
+    checkOpenClawCandidate(path.resolve(process.argv[3]), {
+      ...candidate2026113, prepare: candidate2026113.prepareOpenClaw2026113Patch,
+    }, BROWSER_SCOPE_INPUTS_2026_11_3);
+    console.log('OpenClaw 2026.11.3 candidate: source/output pins, browser scopes, import closure, syntax and rejecting no-write drift controls passed.');
   }
   checkBrowserDashboardScopes();
   console.log('Generic runtime patches: compaction, deferred projection/search, admission and transactional native-owner controls passed.');
