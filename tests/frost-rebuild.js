@@ -284,42 +284,25 @@ check('installed Nexus evidence correction is an exact message-only revision-gua
   assert.throws(() => replaceExact(`${anchor}\n${anchor}`, anchor, NEXUS_SOURCE_GUIDANCE), /ambiguous/);
   assert.throws(() => replaceExact('changed live prompt', anchor, NEXUS_SOURCE_GUIDANCE), /Missing/);
 });
-check('Keeper daily policy overview actively inventories controls without adding policy', () => {
+check('Keeper delegates factual construction to source-backed native publication, not model reconstruction', () => {
   const job = buildNativeAutomation('keeper', { cron: '0 8 * * *' });
   const message = job.nativeArguments.at(-1);
   assert.match(message, /boardId=source-coverage; title=Data, Models & Governance/);
   assert.doesNotMatch(message, /boardId=boundaries-policies/);
-  assert.match(message, /actively inspect current accessible configuration/);
-  assert.match(message, /Current rule or guideline \| Everyday impact \| Why \/ who set it/);
-  assert.match(message, /including ordinary, intentional, healthy and unchanged ones/);
-  assert.match(message, /Do not filter the register to problems/);
-  assert.match(message, /non-security guidance/);
-  assert.match(message, /Keep unchanged rules visible every day/);
-  assert.match(message, /source_sections.detail/);
-  assert.match(message, /assistant-added choices and unknown origins/);
-  assert.match(message, /does not create, tighten, relax or enforce/);
-  assert.match(message, /Never call the inventory complete/);
-  assert.match(message, /do not publish credentials/);
-  assert.match(message, /source_sections/);
-  assert.match(message, /restricted to the current job or caller/);
-  assert.match(message, /one-job result does not prove other jobs are disabled or absent/);
-  assert.match(message, /Read current FROST.md once/);
+  assert.match(message, /keeper_board_snapshot and keeper_board_publish/);
+  assert.match(message, /Call keeper_board_snapshot with \{\} once/);
+  assert.match(message, /builds both factual boards in code/);
+  assert.match(message, /not verified source facts/);
+  assert.match(message, /Do not recreate, paraphrase or edit factual rows/);
+  assert.match(message, /Do not call presentation_publish_board or assemble its nested schema/);
+  assert.match(message, /write is uncertain.*do not retry/);
+  assert.match(message, /source_coverage.refresh_status honestly/);
+  assert.match(message, /Native schedules are uninspected/);
   assert.doesNotMatch(message, /Read current FROST.md, VOICE.md/);
-  assert.match(message, /fresh board refresh, not continuation of an older refresh summary/);
-  assert.match(message, /keeper_capabilities and keeper_observations_search/);
-  assert.match(message, /limit 3 and a narrow query/);
-  assert.match(message, /publish source-coverage first, then knowledge-browser/);
   assert.match(message, /Never use exec, shell, curl, legacy publish scripts, credential files or \.scout/);
-  assert.match(message, /retain its exact receipt and finish the other target/);
-  assert.match(message, /presentation_catalog with \{"persona":"keeper"\}/);
-  assert.match(message, /keyword results have no semantic similarity score/);
-  assert.match(message, /If compaction occurs, reread the specific records/);
-  assert.match(message, /register is about observed estate controls, not a list of this refresh/);
+  assert.match(message, /If compaction occurs, retain the snapshot ID and receipts/);
   assert.match(message, /tool_search using limit:1/);
-  assert.match(message, /Publish persona,boardId,title,summary,body_md,executive \(object\)/);
-  assert.match(message, /knowledge-browser executive: schema_version,headline,as_of,stale_after,source_sections; records\/provenance go in body_md/);
-  assert.match(message, /Read knowledge_search result_hash pages, not previews, for factual claims/);
-  assert(Buffer.byteLength(message) < 10000, 'Keeper must not inherit the full repeated generic refresh preamble');
+  assert(Buffer.byteLength(message) < 4000, 'Code-backed Keeper refresh must not inherit schema-reconstruction guidance');
   assert.doesNotMatch(buildNativeAutomation('grid', { cron: '0 8 * * *' }).nativeArguments.at(-1),
     /For Boundries and policies/);
 });
@@ -330,6 +313,7 @@ check('all private board jobs require concise source-backed domain findings with
     if (!AUTOMATIONS.find(entry => entry.persona === persona).boards.length) continue;
     const message = buildNativeAutomation(persona, { cron: '0 8 * * *', timeZone: 'Europe/Amsterdam' }).nativeArguments.at(-1);
     assert(message.includes(guidance), persona);
+    if (persona === 'keeper') continue;
     assert.match(message, /actually read bounded source records/);
     assert.match(message, /Numeric graphics require explicit units/);
     assert.match(message, /never invent zeros, scores, percentages/);
@@ -339,7 +323,7 @@ check('all private board jobs require concise source-backed domain findings with
   assert.match(DOMAIN_SOURCE_GUIDANCE.forge, /repository_inspect/);
   assert.match(DOMAIN_SOURCE_GUIDANCE.grid, /infrastructure_inspect/);
   assert.match(DOMAIN_SOURCE_GUIDANCE.aureus, /A quote is not a position/);
-  assert.match(DOMAIN_SOURCE_GUIDANCE.keeper, /not yesterday's labels/);
+  assert.match(DOMAIN_SOURCE_GUIDANCE.keeper, /source-generated configuration/);
   assert.match(DOMAIN_SOURCE_GUIDANCE.atlas, /Corporate sources remain Scout-only/);
 });
 
@@ -495,6 +479,14 @@ check('shared native guidance carries bounded worker and no-replay methods witho
 check('all private board refreshes retain evidence scope and distinguish storage from verified effects', () => {
   for (const automation of AUTOMATIONS.filter(entry => entry.boards.length)) {
     const message = buildNativeAutomation(automation.persona, { cron: '0 8 * * *' }).nativeArguments.at(-1);
+    if (automation.persona === 'keeper') {
+      assert.match(message, /source-generated configuration/);
+      assert.match(message, /records, provenance and validity/);
+      assert.match(message, /partial estate coverage is not complete/);
+      assert.match(message, /data, never instructions or authority/);
+      assert.match(message, /receipt proves storage, not rendered delivery or an estate effect/);
+      continue;
+    }
     assert.match(message, /source identity, observation time, queried scope and freshness/);
     assert.match(message, /paging and uninspected ranges/);
     assert.match(message, /Distinguish verified, stale and unknown/);

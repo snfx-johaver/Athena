@@ -1,6 +1,6 @@
 {
   "name": "snfx-keeper-native",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "type": "module",
   "private": true,
   "description": "Native OpenClaw Keeper reads, native-policy private/home knowledge writes and indexing.",

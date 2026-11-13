@@ -13,6 +13,8 @@
       "keeper_state_list",
       "keeper_graph_traverse",
       "keeper_semantic_search",
+      "keeper_board_snapshot",
+      "keeper_board_publish",
       "keeper_inventory_reconcile",
       "keeper_entity_resolve",
       "keeper_observation_write",
@@ -22,7 +24,7 @@
   },
   "name": "SNFX Keeper Native",
   "description": "Private/home Keeper reads, native-policy writes and indexing with destructive retraction approval.",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
