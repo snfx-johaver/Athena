@@ -685,14 +685,30 @@ The earlier zero-bounding-capability failure did not model Docker's normal
 bounding set and is not evidence of a production defect.
 
 Actual worker/test descendants shared a four-CPU, 8-GiB, zero-swap cgroup.
-Owned archive/image/cache growth remained below 12 GiB. The watchdog ended the
-qualification at its 20-minute deadline during a final integrated-recipe
-rebuild, before that rebuild completed. Consequently the earlier candidate
-OCI digest is **not** a release artifact or proof of the final recipe's image.
-The final recipe still needs a completed bounded rebuild and exact-output
-runtime qualification. Worker settlement was observed before the disposable
-distribution, archive and data directory were removed; unrelated environments
-were left intact.
+Owned archive/image/cache growth remained below 12 GiB. The first watchdog
+ended an integrated rebuild during upstream base-layer extraction. A fresh
+bounded local retry used the supported installer bundle from source commit
+`ee7a2664cbb632aa777a738504ab543aae7fdadf`: 78 files, 626,646 bytes, manifest
+SHA-256 `cac3faef25555587607790b67eafb2d6808f66518b0dbdb3faa91e4ecf063f2e`.
+Every construction stage completed, including native authority qualification
+and immutable plugin/guidance packaging, but OCI layer export exceeded its
+1,200-second build deadline. A cached gzip-level-one retry, limited to 158
+seconds with cleanup time reserved inside the unchanged overall window,
+also timed out in export. There were no recorded network retries or OOM
+kills; the memory cap saw reclaim pressure and CPU throttling. Concurrent
+compressed-diff work in the rootless fuse exporter was canceled on timeout.
+These observations do not establish an OpenClaw application defect.
+
+**No final OCI image or digest was produced.** The earlier candidate OCI
+digest is not a release artifact or proof of the final recipe's image.
+A completed bounded export and exact-artifact native/TLS/sandbox qualification
+remain required; the earlier standalone sandbox positive is fixture evidence,
+not final-artifact or production acceptance. Both owned workers were settled
+(`populated 0`, empty `cgroup.procs`) and both disposable distributions,
+archives, data directories and the zero-byte failed export were removed.
+The frozen source bundle/manifest and sanitized diagnostics were retained;
+unrelated environments were left intact. No resource/security guard was
+relaxed, and no parallel host build was started.
 
 **Activation remains blocked.** Source and disposable Browser success do not
 qualify candidate startup, native database/config migrations or downgrade
@@ -701,6 +717,9 @@ image/container/process security attestation, confirm the configured profile
 without treating it as proof of kernel-loaded rules, and own an exclusive
 guarded window. Fence candidate startup **before** it can migrate or act;
 preserve and verify mutable-state snapshots and a state-compatible rollback.
+Include unclassified writable-layer captures outside persisted mounts until
+their authority is established; neither image-only nor mount-only rollback
+proves complete state preservation.
 Do not reuse `deploy-native-maintenance.cjs` unchanged: its Workshop change,
 pre-fence startup and image-only rollback do not meet those requirements.
 Then require bounded native authority/Browser acceptance and preservation of
