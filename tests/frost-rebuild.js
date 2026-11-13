@@ -315,6 +315,8 @@ check('Keeper daily policy overview actively inventories controls without adding
   assert.match(message, /keyword results have no semantic similarity score/);
   assert.match(message, /If compaction occurs, reread the specific records/);
   assert.match(message, /register is about observed estate controls, not a list of this refresh/);
+  assert.match(message, /tool_search using limit:1/);
+  assert(Buffer.byteLength(message) < 10000, 'Keeper must not inherit the full repeated generic refresh preamble');
   assert.doesNotMatch(buildNativeAutomation('grid', { cron: '0 8 * * *' }).nativeArguments.at(-1),
     /For Boundries and policies/);
 });

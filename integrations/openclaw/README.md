@@ -822,6 +822,9 @@ unrelated widgets. Model-driven Keeper semantic reads default to three
 records, preserving explicit limits and direct-operator defaults. After
 compaction, factual claims must be checked against the specific source
 records again, not a paraphrased summary.
+Keeper uses a compact job-specific preamble and one-result exact-name tool
+discovery instead of inheriting repeated generic refresh guidance. It still
+requires every observed policy and explicitly marks uninspected areas.
 
 Parent mount, service-auth middleware, extension dependencies, and isolated
 qualification requirements are documented in
