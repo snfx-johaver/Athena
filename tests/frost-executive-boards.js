@@ -114,6 +114,7 @@ function boardCardRenderer() {
     'frostEmployeeReport',
     'frostBadge',
     'frostState',
+    'window',
     `${bundle}\nreturn frostBoardCard;`,
   );
 }
@@ -357,6 +358,7 @@ check('legacy boards always render exact tabs and honor empty Actions and Histor
     html => html,
     () => '',
     { employeeViews: {}, publicationHistory: { 'legacy-board': { items: [] } } },
+    { SNFXBoardProducts: require('../public/js/frost/boardProducts') },
   );
   const board = {
     slug: 'legacy-board',
