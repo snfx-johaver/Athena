@@ -565,6 +565,21 @@ async function main() {
   assert.equal(payload.metadata.agentId, 'main');
   assert.equal(payload.metadata.sessionKey, actor.sessionKey);
   assert.equal(payload.metadata.executive.kpis[0].value, '1');
+  for (const mutate of [
+    (executive, future) => { executive.as_of = future; executive.stale_after = new Date(Date.parse(future) + 3600000).toISOString(); },
+    (executive, future) => { executive.kpis[0].measured_at = future; },
+  ]) {
+    const invalid = structuredClone(board);
+    mutate(invalid.executive, new Date(Date.now() + 3600000).toISOString());
+    const before = requests.filter(request => request.url.endsWith('/boards')).length;
+    await assert.rejects(invoke('presentation_publish_board', invalid), /cannot be in the future.*Current UTC/);
+    assert.equal(requests.filter(request => request.url.endsWith('/boards')).length, before,
+      'A future-dated observation must not be persisted as fresh evidence');
+  }
+  const offsetBoard = structuredClone(board);
+  offsetBoard.executive.as_of = '2026-10-23T08:00:00+02:00';
+  await invoke('presentation_publish_board', offsetBoard);
+  assert.equal(JSON.parse(requests.at(-1).body).boards[0].metadata.executive.as_of, '2026-10-23T06:00:00.000Z');
   for (const [persona, boardId] of [['sentinel', 'sentinel'],
     ['keeper', 'openclaw-frost-private-source-coverage'], ['grid', 'repository-status'],
     ['curator', 'media-pulse'], ['atlas', 'cto-pulse']]) {

@@ -279,6 +279,13 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
             || !normalized.executive.stale_after || !Array.isArray(executive?.source_sections)) {
           throw new Error("Executive headline, as_of, stale_after and source_sections are required; omit unknown optional owner/url values, not the executive overview");
         }
+        const now = Date.now();
+        const observations = [normalized.executive.as_of,
+          ...normalized.executive.source_sections.map(section => section.observed_at),
+          ...normalized.executive.kpis.map(kpi => kpi.measured_at)];
+        if (observations.some(value => Date.parse(value) > now)) {
+          throw new Error(`Observation timestamps cannot be in the future. Current UTC: ${new Date(now).toISOString()}. Z means UTC, not local time; preserve the actual source time zone.`);
+        }
         const title = requiredText(params.title, 200, "title");
         const summary = requiredText(params.summary, 500, "summary");
         const body = requiredText(params.body_md, 20000, "body_md");

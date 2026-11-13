@@ -134,6 +134,8 @@ name in Admin; redirect rejection deliberately does not follow renamed repositor
 
 Native presentation publication accepts only exact canonical persona/product
 pairs, with an executive headline, observation/freshness times and source coverage.
+Future observations are rejected against the publisher clock with explicit UTC
+correction guidance; planned event dates are not observation timestamps.
 A wrong product receipt cannot complete a requested refresh. Historical malformed
 native presentation products remain stored and accessible by deep link but leave
 navigation when a canonical replacement is published. Scout/work boards are not

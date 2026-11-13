@@ -25,6 +25,8 @@ agent layer. The existing `snfx-board-publisher` plugin provides these capabilit
 - `presentation_publish_board` upserts a private board using the exact canonical
   `persona` and `boardId` from the automation catalogue, Markdown, and required
   executive v1 metadata with headline, observation/freshness times and source coverage.
+  Future observation timestamps are rejected with the current UTC clock; source
+  offsets must be preserved or converted, never relabelled as UTC.
   Invented product IDs, prefixed slugs, private ATLAS and standalone CURATOR
   publications are rejected before ingest. Unknown optional owner/link fields
   must be omitted, not sent as empty values. Slugs are
