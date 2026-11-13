@@ -172,6 +172,64 @@ LOCAL (username + password)
 - 8-hour session lifetime, 24-hour absolute timeout
 - Password complexity enforced: uppercase, lowercase, number, special char
 
+MFA, PASSKEYS AND RECOVERY (Administration > Users)
+---------------------------
+- Manage the signed-in local account using its current password. Microsoft
+  account MFA/passkeys remain managed by Microsoft.
+- Optional authenticator-app TOTP (six digits, 30 seconds) is required after the
+  password when enabled. Setup must be confirmed before it takes effect.
+- Optional WebAuthn passkeys provide passwordless sign-in with required device
+  user verification (PIN/biometrics). Enter the local username, then choose
+  "Sign in with a passkey". Password sign-in remains available, subject to MFA.
+- Set AUTH_ORIGIN in private deployment configuration to the exact public HTTPS
+  origin (no trailing slash); CANONICAL_ORIGIN is the fallback. localhost HTTP
+  is permitted for development. Request Host headers never select the RP ID.
+- Keep SESSION_SECRET persistent and back it up with the database: TOTP secrets
+  are AES-256-GCM encrypted with a key derived from it. Changing or losing this
+  secret requires recovery-key/passkey sign-in and MFA re-enrollment.
+- A recovery key is shown once when enabling MFA or adding the first passkey.
+  Store it offline with the password. It replaces the authenticator code at
+  password sign-in, NOT the password itself, and works exactly once. Generate
+  a replacement after use; regeneration invalidates the previous key.
+- Security changes require the password and, when enabled, an MFA/recovery code
+  or a passkey/MFA sign-in within five minutes. Password/MFA/passkey changes
+  invalidate other browser sessions and existing access tokens.
+
+ACCESS TOKENS AND COPILOT MCP (Administration > Users)
+---------------------------
+- Create named, expiring tokens (1-365 days) with separate boards:read,
+  boards:write, knowledge:read and knowledge:write permissions. Write does not
+  imply read. Read scopes include private deployment data; board writes can
+  replace/publish content. Issue the smallest necessary permission set.
+- The raw token is shown only once; only SHA-256 hashes are stored. View names,
+  prefixes, expiry and last-use times, or revoke a token immediately in Users.
+- Send Authorization: Bearer <token> to /api/access. HTTPS is required except
+  for loopback development. Tokens cannot log into browser/Admin routes and
+  never inherit existing Scout/OpenClaw runtime execution authority.
+- HTTP endpoints: GET /boards (optional agent, limit), GET /boards/:slug,
+  POST /boards, POST /knowledge/search, POST /knowledge/get,
+  POST /knowledge/documents. All are relative to /api/access.
+- Board publication JSON: {boardId, roleId, title, content, summary?,
+  visibility?}. roleId must already be registered; visibility defaults private.
+- Knowledge search JSON: {query, limit?}; get: {source_system, source_key}.
+  source_system is scout, openclaw or access-token. Publish JSON:
+  {source_key, title, content, trust_domain?}; trust_domain defaults private
+  and may be work, private or shared. External writes always use access-token
+  provenance and cannot impersonate/overwrite native publishers.
+- In GitHub Copilot's MCP configuration, add a remote HTTP server at
+  https://<your-host>/api/access/mcp with an Authorization: Bearer <token>
+  header sourced from a secret input/environment variable. Do not commit it.
+  Example .vscode/mcp.json (enter the token at the prompt):
+  {"inputs":[{"type":"promptString","id":"athena-token","description":
+  "ATHENA access token","password":true}],"servers":{"athena":{"type":"http",
+  "url":"https://<your-host>/api/access/mcp","headers":{"Authorization":
+  "Bearer ${input:athena-token}"}}}}
+- MCP uses stateless Streamable HTTP. tools/list exposes only granted tools:
+  boards_list, boards_get, boards_publish, knowledge_search, knowledge_get,
+  knowledge_publish. Every tools/call rechecks the required scope. Revoke or
+  expire the token to stop both HTTP and MCP access immediately. These tools
+  handle data only; they do not execute board actions or grant shell access.
+
 MICROSOFT OAUTH 2.0 (OIDC)
 ---------------------------
 - Frontend acquires idToken via MSAL PKCE flow
@@ -1506,6 +1564,10 @@ snfx-online/
     microsoftTodo.js          Native Microsoft To Do settings and validated receipts
     sessionGuard.js           Shared auth gate & 24h absolute session cap
     adminAccounts.js          First-login credential validation and database-backed restricted-session gate
+    accountSecurity.js        Authenticator MFA, verified WebAuthn, recovery and scoped access-token issuance
+    accountSecurityStore.js   Transactional security state, one-use challenges and token revocation
+    accountSecurityRouter.js  Local account security settings and passkey sign-in routes
+    accessTokenRouter.js      Scoped board/knowledge HTTP API and stateless Copilot MCP endpoint
     clientAbandonment.js      True request-abort and premature-response-close detection
     redisDefaults.js          Redis connection defaults
     logger.js                 Structured logging
@@ -1662,6 +1724,7 @@ snfx-online/
 
   migrate/
     schema.sql                Idempotent PostgreSQL DDL
+    008_account_security.sql  MFA, passkeys, single-use challenges and scoped token storage
     run.js                    Migration CLI (dry-run, verify, phased)
     platform.js               Transactional schema-only lifecycle migration; no legacy content import
     dal.js                    PostgreSQL runtime repositories
@@ -1713,6 +1776,7 @@ snfx-online/
       native-execution-details.js Collapsed, silent, lazy OpenClaw activity disclosure
       embedding-status.js     Truthful indexed/total RAG status presentation
       admin.js                Admin panel logic
+      account-security.js     Local MFA/passkey/recovery enrollment and access-token management
       scene.js                Three.js 3D scene
       frost/
         config.js             AI config loader
@@ -1870,6 +1934,7 @@ snfx-online/
     transcription-language.js Transcription language controls
     admin-navigation.js      Grouped Admin navigation and Integration disclosure contracts
     admin-accounts.js        Disposable PostgreSQL bootstrap, account rotation, scoped Microsoft settings and inventory UI contracts
+    account-security.js      Signed WebAuthn, encrypted TOTP, recovery replay and scoped HTTP/MCP persistence/revocation
     agent-board-context.js   Canonical agent detection, board isolation, bounds and OpenClaw injection
     agent-responsibility-projection.js Closed privacy projection, prompt denial and 50-run clean streak
     agent-responsibility-projection.mutations.js Must-fail controls for detection, schema and denial guards

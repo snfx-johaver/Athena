@@ -6882,6 +6882,20 @@
     queueAuthRefresh();
     if (window._snfxContentLoaded) queueAuthRefresh();
 
+    document.getElementById('loginPasskeyBtn')?.addEventListener('click', async () => {
+      errorEl.textContent = '';
+      try {
+        const response = await window.snfxAuthSession.passkeySignIn(document.getElementById('loginUser').value.trim());
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || 'Passkey sign-in failed');
+        document.getElementById('loginPass').value = '';
+        document.getElementById('loginFactor').value = '';
+        await fetchCsrf();
+        if (!await refreshAuthState()) throw new Error('The browser did not keep the sign-in session.');
+        startCountdown();
+      } catch (error) { errorEl.textContent = error.message; }
+    });
+
     // Login form
     form.addEventListener('submit', async (e) => {
       e.preventDefault();
@@ -6889,9 +6903,12 @@
       const username = document.getElementById('loginUser').value.trim();
       const password = document.getElementById('loginPass').value;
       try {
-        const res = await window.snfxAuthSession.signIn('/api/login', { username, password });
+        const res = await window.snfxAuthSession.signIn('/api/login', { username, password,
+          ...window.snfxAuthSession.factor(document.getElementById('loginFactor').value) });
         const data = await res.json();
         if (res.ok) {
+          document.getElementById('loginPass').value = '';
+          document.getElementById('loginFactor').value = '';
           // Refresh CSRF after login
           await fetchCsrf();
           if (data.mustChangeCredentials) {

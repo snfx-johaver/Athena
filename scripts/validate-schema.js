@@ -16,13 +16,14 @@ async function main() {
     // A real PostgreSQL engine must reject malformed DDL and unresolved types.
     await assert.rejects(db.exec('CREATE TABLE broken (id );'));
     await assert.rejects(db.exec('CREATE TABLE broken (id nonexistent_ci_type);'));
-    const migrations = ['schema.sql', '002_auth_audit.sql', '006_instance_settings.sql', '007_admin_bootstrap.sql'];
+    const migrations = ['schema.sql', '002_auth_audit.sql', '006_instance_settings.sql', '007_admin_bootstrap.sql', '008_account_security.sql'];
     for (let pass = 0; pass < 2; pass++) {
       for (const migration of migrations) {
         await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', migration), 'utf8'));
       }
     }
-    for (const table of ['social_users', 'blog_posts', 'user_sessions', 'admin_users', 'audit_log', 'instance_settings']) {
+    for (const table of ['social_users', 'blog_posts', 'user_sessions', 'admin_users', 'audit_log', 'instance_settings',
+      'admin_account_security', 'admin_passkeys', 'admin_auth_challenges', 'admin_access_tokens']) {
       const { rows } = await db.query('SELECT to_regclass($1)::text AS name', [table]);
       assert.equal(rows[0].name, table, `Migration did not create ${table}`);
     }

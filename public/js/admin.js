@@ -233,6 +233,7 @@
     void refreshCopilotAccount();
     loadWidgets();
     loadUsers();
+    void window.SNFXAccountSecurity.load();
     if (window.SNFXInstanceAdmin) void window.SNFXInstanceAdmin.load();
     window.setTimeout(() => {
       navigateAdminHash();
@@ -288,11 +289,13 @@
     const password = document.getElementById('password').value;
 
     try {
-      const res = await window.snfxAuthSession.signIn('/api/login', { username, password });
+      const res = await window.snfxAuthSession.signIn('/api/login', { username, password,
+        ...window.snfxAuthSession.factor(document.getElementById('login-factor').value) });
       const data = await res.json();
       if (res.ok) {
         await fetchCsrf(); // refresh token after session regeneration
         document.getElementById('password').value = '';
+        document.getElementById('login-factor').value = '';
         if (data.mustChangeCredentials) showCredentialSetup();
         else showDashboard();
       } else {
@@ -301,6 +304,20 @@
     } catch (error) {
       errorEl.textContent = error.message || 'Connection error';
     }
+  });
+
+  document.getElementById('login-passkey-btn').addEventListener('click', async () => {
+    const errorEl = document.getElementById('login-error');
+    errorEl.textContent = '';
+    try {
+      const response = await window.snfxAuthSession.passkeySignIn(document.getElementById('username').value.trim());
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Passkey sign-in failed');
+      document.getElementById('password').value = '';
+      document.getElementById('login-factor').value = '';
+      await fetchCsrf();
+      showDashboard();
+    } catch (error) { errorEl.textContent = error.message; }
   });
 
   // ---- MICROSOFT LOGIN (OAuth2 PKCE) ----
@@ -4619,6 +4636,7 @@
       currentPassword: document.getElementById('cred-current').value,
       newUsername: document.getElementById('cred-username').value.trim(),
       newPassword: document.getElementById('cred-password').value,
+      ...window.snfxAuthSession.factor(document.getElementById('cred-factor').value),
     };
 
     if (!data.currentPassword) {
@@ -4638,6 +4656,9 @@
       document.getElementById('cred-current').value = '';
       document.getElementById('cred-username').value = '';
       document.getElementById('cred-password').value = '';
+      document.getElementById('cred-factor').value = '';
+      window.SNFXAccountSecurity.clearSecrets();
+      void window.SNFXAccountSecurity.load();
     } else {
       statusEl.textContent = '✕ ' + (result.error || 'Failed');
       statusEl.className = 'status-msg error';

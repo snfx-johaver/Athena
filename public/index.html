@@ -604,9 +604,14 @@
             </button>
           </div>
         </div>
+        <div class="login-modal-field">
+          <label for="loginFactor">Authenticator code or recovery key (if enabled)</label>
+          <input type="text" id="loginFactor" autocomplete="one-time-code" spellcheck="false" />
+        </div>
         <button type="submit" class="login-modal-btn">Sign In</button>
         <div id="loginModalError" class="login-modal-error"></div>
       </form>
+      <button type="button" class="login-modal-btn" id="loginPasskeyBtn">Sign in with a passkey</button>
       <div class="login-modal-divider"><span>or</span></div>
       <button type="button" class="login-modal-ms-btn" id="loginMsBtn">
         <svg width="20" height="20" viewBox="0 0 21 21"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
@@ -710,7 +715,7 @@
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/frost/nativeBrowser.js?v=6"></script>
   <script src="/js/native-execution-details.js?v=3"></script>
-  <script src="/js/authSession.js?v=1"></script>
+  <script src="/js/authSession.js?v=2"></script>
   <script src="/js/site-analytics.js?v=1"></script>
   <script src="/js/social-insights.js?v=7"></script>
   <script src="/js/curator-pulse.js?v=7"></script>
@@ -719,7 +724,7 @@
   <script src="/js/media-batches.js?v=4"></script>
   <script src="/js/media-workbench.js?v=5"></script>
   <script src="/js/executive-boards.js?v=1"></script>
-  <script src="/js/app.js?v=265"></script>
+  <script src="/js/app.js?v=266"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script type="module" src="/js/frost/chatModeBar.js?v=3"></script>
   <script src="/apps/tubeqr/tubeqr.js?v=2"></script>
