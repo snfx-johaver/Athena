@@ -164,7 +164,7 @@ async function main() {
       return { input, started, opened, errors };
     }
     const result = await run();
-    assert.match(result.input.value, /Freshly read board/);
+    assert.match(result.input.value, /Infra Pulse: Current finding/);
     assert.match(result.input.value, /reviewed checksum: b{64}/);
     assert.equal(result.started, 1);
     assert.equal(result.opened, 1);
