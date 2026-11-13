@@ -8,6 +8,22 @@ categories and the duplicate Recent Activity list are not separate products.
 Shared roles retain WORK (Scout) and PRIVATE (OpenClaw) lists. CURATOR is a link
 to Media, not another media dashboard.
 
+Agent widgets use the same canonical product catalogue and executive source/
+freshness model as Boards. Compact previews keep Work and Private assessments
+separate, show reported KPIs, source-coverage meters and review links, and exclude
+legacy activity reports and role guides from report counts. Missing products
+remain explicit. Follow-ups open the existing board review; widgets do not grant
+execution authority. Technical readings are collapsed under Live source details.
+The first two prioritized attention items expose their source and a reviewable
+follow-up prompt in the widget. Private OpenClaw items can prepare a Frost draft;
+Work items offer a Scout prompt and never enter private OpenClaw. Bound actions
+open their existing board review/approval flow; copying or opening a draft does
+not send a command. ENVOY draft links remain disabled unless server readiness is
+explicitly confirmed.
+CURATOR opens Media instead of reproducing its report. Saved widget IDs, rail/
+floating placement and minimization remain unchanged. Refresh rereads sources;
+it neither runs an automation nor makes a dated assessment fresh.
+
 Use the [Scout alignment prompt](scout-board-alignment-prompt.md) for work
 publishing, WorkIQ insights/learnings and the separate work ENVOY queue.
 See [deployment and verification](#deployment-and-verification) before claiming
