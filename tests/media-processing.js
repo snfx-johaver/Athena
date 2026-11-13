@@ -669,6 +669,14 @@ async function main() {
       assert.match(policy, /data-mb-hours="8"/);
       assert.match(policy, /data-mb-action="apply-policy"/);
       assert.match(policy, /Saved and active policies match/);
+      const reordered = Object.fromEntries(Object.entries(DEFAULT_POLICY).reverse().map(([key, value]) =>
+        [key, value && typeof value === 'object' ? Object.fromEntries(Object.entries(value).reverse()) : value]));
+      assert.match(batchView.policyView({ policy: DEFAULT_POLICY, savedPolicy: reordered }),
+        /Saved and active policies match/);
+      for (const savedPolicy of [{ ...reordered, stallMinutes: 61 }, { ...reordered, dailyLimit: 0 },
+        { ...reordered, weekdays: { ...reordered.weekdays, end: '08:00' } }]) {
+        assert.match(batchView.policyView({ policy: DEFAULT_POLICY, savedPolicy }), /Saved Admin policy differs/);
+      }
     });
     await check('track cleanup previews keep undefined languages and fallback audio, preserve ordinary Unicode names and estimate only known removed audio payload', () => {
       const stream = (index, type, language, title = '') => ({ index, codec_type: type,

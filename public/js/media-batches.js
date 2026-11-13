@@ -80,6 +80,9 @@
   }
   function policyView(data) {
     const policy = data.policy;
+    const identity = value => JSON.stringify(value, (_key, entry) =>
+      entry && typeof entry === 'object' && !Array.isArray(entry)
+        ? Object.fromEntries(Object.entries(entry).sort(([a], [b]) => a.localeCompare(b))) : entry);
     return `<div class="mb-policy">
       <strong>${data.usedToday}${policy.dailyLimit === null ? '' : ' / ' + policy.dailyLimit} starts today${policy.dailyLimit === null ? ' / no daily cap' : ''}</strong>
       <span>${policy.concurrency} processor / ${escape(policy.timeZone)}</span>
@@ -96,7 +99,7 @@
       ${control('Open a two-hour processing window', 'play', 'data-mb-action="override" data-mb-hours="2"')}<span>2h</span>
       ${control('Open an eight-hour processing window', 'play', 'data-mb-action="override" data-mb-hours="8"')}<span>8h</span>
       ${control('Turn override off', 'stop', 'data-mb-action="override-off"')}
-      <p class="me-note">${JSON.stringify(data.savedPolicy) !== JSON.stringify(policy)
+      <p class="me-note">${identity(data.savedPolicy) !== identity(policy)
         ? 'Saved Admin policy differs: apply it explicitly before relying on its limits.' : 'Saved and active policies match.'}
         Overrides never resume a paused batch or bypass the daily/resource limits. Automatic scheduling never adds new files.</p>
     </div>`;
