@@ -33,6 +33,8 @@ const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
 const { credentialError, createAccountSessionGate } = require('./lib/adminAccounts');
+const { createAccountSecurity } = require('./lib/accountSecurity');
+const { createAccountSecurityRouter, createPasskeyLoginRouter } = require('./lib/accountSecurityRouter');
 const { createUpdatesRouter, updateMaintenance } = require('./lib/platformUpdates');
 const { product: platformProduct } = require('./lib/platformRelease');
 const { platformSchema } = require('./lib/platformSchema');
@@ -1397,6 +1399,18 @@ function verifyCsrf(req, res, next) {
   next();
 }
 
+const accountSecurity = createAccountSecurity({
+  users: dal.users, getPool: () => dal.getPool(), encryptionSecret: process.env.SESSION_SECRET,
+});
+app.use('/api/admin/security', createAccountSecurityRouter({
+  security: accountSecurity, users: dal.users, requireAuth, verifyCsrf, limiter: authLimiter,
+  audit: (...args) => dal.audit.log(...args), logger,
+}));
+app.use('/api/auth/passkey', createPasskeyLoginRouter({
+  security: accountSecurity, verifyCsrf, limiter: authLimiter,
+  audit: (...args) => dal.audit.log(...args), logger,
+}));
+
 app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, users: dal.users,
   microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')) }));
 
@@ -1880,6 +1894,14 @@ function withCatalogActionItems(board) {
     ? { ...board, metadata: { ...metadata, action_items: actionItems } }
     : board;
 }
+
+app.use('/api/access', require('./lib/accessTokenRouter').createAccessTokenRouter({
+  store: accountSecurity.store, boards: dal.frost, knowledge: dal.knowledge,
+  normaliseBoard: normaliseFrostBoard, indexBoard: syncFrostBoardEmbedding,
+  indexKnowledge: syncKnowledgeDocumentEmbedding,
+  audit: (...args) => dal.audit.log(...args), logger, limiter: frostIngestLimiter,
+  allowedOrigin: process.env.AUTH_ORIGIN || require('./lib/canonicalHost').CANONICAL_ORIGIN,
+}));
 
 app.use('/api/boards', require('./lib/boardFrameworkRouter').createBoardFrameworkRouter({
   store: dal.frost,
@@ -5073,11 +5095,25 @@ app.get('/api/csrf', (req, res) => {
 app.post('/api/login', authLimiter, verifyCsrf, async (req, res) => {
   const { username, password } = req.body;
 
+  if (typeof username !== 'string' || username.length > 50 || typeof password !== 'string'
+    || !password || Buffer.byteLength(password, 'utf8') > 72) {
+    return res.status(400).json({ error: 'Enter a valid username and password' });
+  }
   const user = await dal.users.verifyPassword(username, password);
   if (!user) {
     logger.security('warn', 'Login failed', { username, ip: req.ip }, req.ip);
     dal.audit.log(username || null, 'login_failed', { reason: 'invalid_credentials' }, req.ip);
     return res.status(401).json({ error: 'Invalid credentials' });
+  }
+
+  let strong;
+  try {
+    strong = await accountSecurity.passwordFactor(user, req.body);
+  } catch (error) {
+    logger.security('warn', 'Login second factor rejected', { username, status: error.status || 500 }, req.ip);
+    dal.audit.log(username, 'login_failed', { reason: 'second_factor' }, req.ip);
+    if (!error.status) throw error;
+    return res.status(error.status).json({ error: error.message });
   }
 
   // --- SECURITY: Regenerate session ID on login to prevent session fixation ---
@@ -5094,6 +5130,7 @@ app.post('/api/login', authLimiter, verifyCsrf, async (req, res) => {
     req.session.credentialVersion = user.credential_version;
     req.session.csrfToken = oldCsrf; // preserve CSRF token across regeneration
     req.session.createdAt = Date.now();
+    if (strong) req.session.strongAuthAt = Date.now();
     req.session.save((saveErr) => {
       if (saveErr) {
         console.error('Session save after regeneration failed:', saveErr.message);
@@ -5860,6 +5897,12 @@ app.put('/api/admin/credentials', authLimiter, (req, res, next) => {
 
   const error = credentialError(req.body, user);
   if (error) return res.status(400).json({ error });
+  if (!user.must_change_credentials) {
+    try { await accountSecurity.reauthenticate(req); } catch (error) {
+      if (!error.status) throw error;
+      return res.status(error.status).json({ error: error.message });
+    }
+  }
   let updated;
   try {
     updated = await dal.users.rotateCredentials(user, newUsername, newPassword);
@@ -9962,6 +10005,7 @@ initData().then(async () => {
     if (process.env.ATHENA_INSTANCE_MODE === 'clean') throw err;
     console.warn('[DAL] Frost schema note:', err.message);
   }
+  await dal.getPool().query(fs.readFileSync(path.join(__dirname, 'migrate', '008_account_security.sql'), 'utf8'));
   // Apply the durable Agent Fabric tables. A queue record is never task truth:
   // these rows are written before dispatch and survive Redis or worker loss.
   try {

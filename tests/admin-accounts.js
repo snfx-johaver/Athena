@@ -80,6 +80,7 @@ async function main() {
     const context = vm.createContext({
       app, Buffer, Date, Promise, console: { log() {}, error() {} }, sessionGuard, credentialError,
       dal: { users, audit: { log() {} } }, logger: { security() {} },
+      accountSecurity: { passwordFactor: async () => false, reauthenticate: async () => {} },
       authLimiter: (_req, _res, next) => next(),
       verifyCsrf: (req, res, next) => req.headers['x-csrf-token'] === req.session.csrfToken
         ? next() : res.status(403).json({ error: 'Invalid CSRF token' }),

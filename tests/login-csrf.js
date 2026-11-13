@@ -44,6 +44,7 @@ async function main() {
       return { CANONICAL_ORIGIN: 'https://secure.example.test' };
     },
     logger: { error() { loggedErrors++; }, security() {} },
+    accountSecurity: { passwordFactor: async () => false },
     console: { log() {}, error() {} },
     authLimiter: (_req, _res, next) => next(),
     dal: { users: { async verifyPassword(username, password) {

@@ -55,9 +55,14 @@
           <label for="password">Password</label>
           <input type="password" id="password" name="password" autocomplete="current-password" required />
         </div>
+        <div class="form-group">
+          <label for="login-factor">Authenticator code or recovery key (if enabled)</label>
+          <input type="text" id="login-factor" autocomplete="one-time-code" spellcheck="false" />
+        </div>
         <button type="submit" class="btn btn-primary">Sign In</button>
         <div id="login-error" class="error-msg"></div>
       </form>
+      <button type="button" class="btn" id="login-passkey-btn">Sign in with a passkey</button>
       <div class="login-divider"><span>or</span></div>
       <button type="button" class="btn btn-ms" id="login-ms-btn">
         <svg width="20" height="20" viewBox="0 0 21 21"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
@@ -2154,6 +2159,10 @@
               <input type="password" id="cred-current" class="input" autocomplete="current-password" />
             </div>
             <div class="form-group">
+              <label for="cred-factor">Authenticator code or recovery key (if enabled)</label>
+              <input type="text" id="cred-factor" class="input" autocomplete="one-time-code" spellcheck="false" />
+            </div>
+            <div class="form-group">
               <label for="cred-username">New Username (leave blank to keep current)</label>
               <input type="text" id="cred-username" class="input" autocomplete="username" />
             </div>
@@ -2163,6 +2172,70 @@
             </div>
             <button class="btn btn-danger" id="save-creds-btn">Update Credentials</button>
             <div id="creds-status" class="status-msg"></div>
+          </div>
+
+          <div class="content-block" id="account-security">
+            <h3>MFA, passkeys and recovery</h3>
+            <p class="block-desc">Protect your signed-in local account. Passkeys use your device PIN or biometric verification and can replace password sign-in. Authenticator MFA adds a second factor to password sign-in. Microsoft account security is managed by Microsoft.</p>
+            <p id="security-overview" role="status">Sign in to load account security.</p>
+            <div id="security-controls" hidden>
+              <div class="form-group">
+                <label for="security-password">Current password (required for security changes and token creation)</label>
+                <input type="password" id="security-password" class="input" autocomplete="current-password" />
+              </div>
+              <div class="form-group">
+                <label for="security-factor">Current authenticator code or recovery key (if MFA is enabled)</label>
+                <input type="text" id="security-factor" class="input" autocomplete="one-time-code" spellcheck="false" />
+              </div>
+              <button type="button" class="btn" id="security-totp-setup">Set up authenticator MFA</button>
+              <button type="button" class="btn btn-danger" id="security-totp-disable">Disable authenticator MFA</button>
+              <div id="security-totp-enrollment" hidden>
+                <p>Add this secret to your authenticator app, then enter its six-digit code. It is not enabled until confirmed.</p>
+                <label for="security-totp-secret">Authenticator setup secret</label>
+                <input type="text" id="security-totp-secret" class="input" readonly autocomplete="off" />
+                <label for="security-totp-code">New authenticator code</label>
+                <input type="text" id="security-totp-code" class="input" inputmode="numeric" autocomplete="one-time-code" maxlength="6" />
+                <button type="button" class="btn btn-primary" id="security-totp-enable">Confirm and enable MFA</button>
+              </div>
+              <div class="form-group">
+                <label for="security-passkey-name">Passkey name</label>
+                <input type="text" id="security-passkey-name" class="input" maxlength="100" placeholder="My laptop" />
+              </div>
+              <button type="button" class="btn" id="security-passkey-add">Add passkey</button>
+              <div id="security-passkeys"></div>
+              <p>Recovery keys replace an authenticator code at password sign-in. Each key works once. Keep it offline with your password; generating another invalidates the previous key.</p>
+              <button type="button" class="btn" id="security-recovery">Generate new recovery key</button>
+              <div id="security-recovery-output" hidden>
+                <label for="security-recovery-key">Save this recovery key now. It cannot be shown again.</label>
+                <input type="text" id="security-recovery-key" class="input" readonly autocomplete="off" />
+              </div>
+              <h3>Access tokens and GitHub Copilot</h3>
+              <p>Tokens grant only selected API/MCP permissions, not Admin or browser access. Read scopes include private deployment data; write scopes can replace data. Password, MFA and passkey changes invalidate existing tokens.</p>
+              <label for="security-token-name">Token name</label>
+              <input type="text" id="security-token-name" class="input" maxlength="100" placeholder="GitHub Copilot on my laptop" />
+              <label for="security-token-days">Expires after (days, maximum 365)</label>
+              <input type="number" id="security-token-days" class="input" min="1" max="365" value="30" />
+              <fieldset>
+                <legend>Permissions</legend>
+                <label><input type="checkbox" name="security-scope" value="boards:read" checked /> Read boards (including private)</label>
+                <label><input type="checkbox" name="security-scope" value="boards:write" /> Create or replace boards</label>
+                <label><input type="checkbox" name="security-scope" value="knowledge:read" checked /> Read knowledge (work, private and shared)</label>
+                <label><input type="checkbox" name="security-scope" value="knowledge:write" /> Create or replace external knowledge</label>
+              </fieldset>
+              <button type="button" class="btn btn-primary" id="security-token-create">Create access token</button>
+              <div id="security-token-output" hidden>
+                <label for="security-token-value">Copy this token now. It cannot be shown again.</label>
+                <input type="text" id="security-token-value" class="input" readonly autocomplete="off" />
+              </div>
+              <div id="security-tokens"></div>
+              <p>In Copilot, add a remote HTTP MCP server with the URL below and an <code>Authorization: Bearer &lt;token&gt;</code> header. Keep the token in an environment variable or secret input, never in committed configuration.</p>
+              <label for="security-mcp-url">MCP server URL</label>
+              <input type="text" id="security-mcp-url" class="input" readonly />
+              <label for="security-api-url">HTTP API base URL</label>
+              <input type="text" id="security-api-url" class="input" readonly />
+              <button type="button" class="btn" id="security-hide-secrets">Hide displayed secrets and clear passwords</button>
+            </div>
+            <div id="security-status" class="status-msg" role="status"></div>
           </div>
 
           <div class="content-block">
@@ -2213,8 +2286,9 @@
   <script src="/utils/writingAssistant.js?v=3"></script>
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
-  <script src="/js/authSession.js?v=1"></script>
-  <script src="/js/admin.js?v=123"></script>
+  <script src="/js/authSession.js?v=2"></script>
+  <script src="/js/account-security.js?v=1"></script>
+  <script src="/js/admin.js?v=124"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
