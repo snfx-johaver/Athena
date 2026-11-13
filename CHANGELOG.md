@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.53.0](https://github.com/snfx-johaver/Athena/compare/v5.52.37...v5.53.0) (2026-11-13)
+
+
+### Added
+
+* **auth:** add MFA passkeys recovery and scoped Copilot access ([#345](https://github.com/snfx-johaver/Athena/issues/345)) ([3afb3cb](https://github.com/snfx-johaver/Athena/commit/3afb3cb73dbeef54c79d85c3b19b409f93e1d29a))
+
+
+### Documentation
+
+* add AI-discoverable full-stack setup guide ([#344](https://github.com/snfx-johaver/Athena/issues/344)) ([188a253](https://github.com/snfx-johaver/Athena/commit/188a253e9afc0d36aa015a24044ceb06707e1495))
+
 ## [5.52.37](https://github.com/snfx-johaver/Athena/compare/v5.52.36...v5.52.37) (2026-11-13)
 
 ## [5.52.36] (2026-11-13)
