@@ -28,6 +28,58 @@ const OPENCLAW_AGENTS = new Set([
   'aureus', 'pulse', 'envoy',
 ]);
 
+export function agentBoardSummary(key, data, now = Date.now()) {
+  const catalogue = globalThis.SNFXBoardProducts;
+  const executive = globalThis.SNFXExecutiveBoards;
+  if (!catalogue || !executive) throw new Error('Canonical board presentation is unavailable');
+  const available = boardRecords(data.boards?.boards);
+  const definitions = catalogue.definitions[key] || [];
+  const canonical = available ? executive.visibleBoards(data.boards.boards)
+    .filter(board => canonicalAgentKey(board.agent_key) === key
+      && board.metadata?.profile_board !== true && catalogue.find(board)) : [];
+  const products = definitions.filter(product => !product.destination).map(product => ({
+    id: product.id, title: product.title,
+    reports: canonical.filter(board => catalogue.find(board).id === product.id).map(board => {
+      const metadata = board.metadata?.executive;
+      const structured = metadata?.schema_version === 1 && Array.isArray(metadata.items)
+        && Array.isArray(metadata.source_sections) && metadata.source_sections.every(source =>
+          source && typeof source === 'object' && !Array.isArray(source));
+      const view = structured ? executive.model(metadata, now) : null;
+      const sources = view?.sources || [];
+      const gaps = sources.filter(source => source.state !== 'available').length;
+      const verified = !!sources.length;
+      return {
+        board, domain: board.metadata.trust_domain === 'work' ? 'Work' : 'Private',
+        headline: typeof metadata?.headline === 'string' && metadata.headline.trim()
+          ? metadata.headline : typeof board.synopsis?.headline === 'string' && !board.synopsis.derived
+            ? board.synopsis.headline : 'Published report; executive assessment unavailable.',
+        asOf: structured ? metadata.as_of : null,
+        state: !view || !verified ? 'unverified' : view.stale ? 'stale' : gaps ? 'partial' : 'current',
+        open: view ? view.active.length : null,
+        attention: view ? view.active.filter(item => typeof item.id === 'string'
+          && typeof item.title === 'string' && item.title.trim()).slice(0, 2) : [],
+        sources: sources.length, available: sources.length - gaps, gaps: verified ? gaps : null,
+        kpis: structured && Array.isArray(metadata.kpis) ? metadata.kpis.filter(kpi =>
+          kpi && typeof kpi.label === 'string'
+          && ['string', 'number'].includes(typeof kpi.value)
+          && (typeof kpi.value === 'number' ? Number.isFinite(kpi.value) : kpi.value.trim())
+          && (kpi.unit === undefined || typeof kpi.unit === 'string')
+          && typeof kpi.measured_at === 'string'
+          && Number.isFinite(Date.parse(kpi.measured_at)) && Date.parse(kpi.measured_at) <= now).slice(0, 2) : [],
+      };
+    }).sort((a, b) => a.domain.localeCompare(b.domain)),
+  }));
+  const reports = products.flatMap(product => product.reports);
+  return {
+    available, products, reports,
+    missing: products.filter(product => !product.reports.length).length,
+    open: reports.length && reports.every(report => report.open !== null)
+      ? reports.reduce((total, report) => total + report.open, 0) : null,
+    gaps: reports.length && reports.every(report => report.gaps !== null)
+      ? reports.reduce((total, report) => total + report.gaps, 0) : null,
+  };
+}
+
 export function systemMapSummary(snapshot, now = Date.now()) {
   if (!records(snapshot?.system?.nodes, 'id') || !snapshot.system.nodes.length) return null;
   const counts = { healthy: 0, live: 0, degraded: 0, offline: 0, unknown: 0, configured: 0, disabled: 0, pending: 0 };
@@ -285,6 +337,8 @@ const METRICS = {
   Runtime: ['activity', 'Runtime'], Operations: ['check', 'Bounded operations'],
   'Approval gate': ['shield', 'Approval gate'], Handoffs: ['branch', 'Handoffs'],
   'Available actions': ['activity', 'Declared actions'],
+  Reports: ['document', 'Reports'], 'Open items': ['warning', 'Open items'],
+  'Source gaps': ['request', 'Source gaps'],
 };
 
 export function metricPresentation(label, value) {
@@ -310,6 +364,8 @@ export function metricPresentation(label, value) {
     tone = label === 'Degraded' ? value > 0 ? 'issue' : 'ok'
       : label === 'Offline' ? value > 0 ? 'critical' : 'ok'
         : label === 'Healthy (probed)' ? value > 0 ? 'ok' : 'neutral' : 'unknown';
+  } else if (typeof value === 'number' && ['Open items', 'Source gaps'].includes(label)) {
+    tone = value > 0 ? 'issue' : 'neutral';
   }
   return {
     icon: definition[0], label: definition[1], value: compact,
@@ -366,12 +422,13 @@ export function sectionDestination(template, doc = document) {
 
 export async function openAgentDestination(template, component, {
   doc = document, win = window, leave = () => {}, boardSlug = null,
+  boardView = 'actions',
   fetchImpl = globalThis.fetch,
 } = {}) {
   const destination = sectionDestination(template, doc);
   if (!destination) {
     if (doc.body?.dataset.frostStandalone !== 'true'
-      || !['command', 'architecture'].includes(template)) {
+      || !['command', 'architecture', 'kometa'].includes(template)) {
       return { ok: false, error: 'Section is not available.' };
     }
     try {
@@ -389,7 +446,7 @@ export async function openAgentDestination(template, component, {
         params.set('frostTab', component);
         if (boardSlug) {
           params.set('frostBoard', boardSlug);
-          params.set('frostView', 'actions');
+          params.set('frostView', boardView);
         }
       }
       if (template === 'architecture' && component) params.set('architectureComponent', component);
@@ -401,7 +458,7 @@ export async function openAgentDestination(template, component, {
     }
   }
   if (template === 'command' && component && typeof win.openFrostAgentBoard === 'function') {
-    const result = await win.openFrostAgentBoard(component, boardSlug, boardSlug ? 'actions' : 'executive');
+    const result = await win.openFrostAgentBoard(component, boardSlug, boardSlug ? boardView : 'executive');
     if (!result.ok) return result;
     leave();
     return result;
@@ -445,7 +502,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
   let timer = null;
 
   function render(card) {
-    const { key, body, footer, status, problems, image, metrics, indicator } = card;
+    const { key, body, footer, status, problems, image, metrics, indicator, technical, technicalBody } = card;
     const current = Object.fromEntries(Object.entries(data).filter(([source]) =>
       typeof received[source] === 'number' && Date.now() - received[source] < 90000));
     const imageUrl = agentImage(card.defaultImage);
@@ -453,16 +510,21 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       image.hidden = false;
       image.src = imageUrl;
     }
+    const summary = agentBoardSummary(key, current);
     const rows = agentRows(key, current);
-    const reportDate = rows.find(([label]) => label === 'Report dated')?.[1];
-    const entries = rows.filter(([label]) => label !== 'Report dated');
+    const entries = key === 'curator' ? rows.filter(([label]) => ['Plex', 'Sonarr', 'Seerr'].includes(label)) : [
+      ['Reports', summary.available ? summary.reports.length : 'Unavailable'],
+      ['Open items', summary.open ?? 'Unavailable'],
+      ['Source gaps', summary.gaps ?? 'Unavailable'],
+    ];
     const labels = new Set(entries.map(([label]) => label));
     for (const [label, metric] of metrics) {
       if (!labels.has(label)) { metric.row.remove(); metrics.delete(label); }
     }
     for (const [label, value] of entries) {
       const presentation = metricPresentation(label, value);
-      if (label === 'Latest report' && reportDate) presentation.detail += `; Report dated: ${reportDate}`;
+      if (label === 'Open items') presentation.detail += '; published report items, not proof all issues are known';
+      if (label === 'Source gaps') presentation.detail += '; reported source sections, not distinct connectors or service health';
       let metric = metrics.get(label);
       if (!metric) {
         const row = document.createElement('div');
@@ -501,19 +563,196 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
           { opacity: 1, transform: 'translateY(0)' }], { duration: 450 });
       }
     }
-    const focusedComponent = problems.contains(document.activeElement)
+    const focusedLink = problems.contains(document.activeElement)
+      ? document.activeElement?.dataset.navigationKey : null;
+    const focusedComponent = technical.contains(document.activeElement)
       ? document.activeElement?.dataset.componentId : null;
+    const navigationButtons = [];
+    const expandedFollowups = new Set();
+    let focusedFollowup;
+    for (const [id, entry] of card.followups) {
+      if (entry.details.open) expandedFollowups.add(id);
+      for (const control of ['summary', 'prompt', 'copy']) {
+        if (entry[control] === document.activeElement) focusedFollowup = { id, control,
+          value: entry.prompt.value, start: entry.prompt.selectionStart, end: entry.prompt.selectionEnd };
+      }
+    }
+    card.followups.clear();
     problems.replaceChildren();
-    if (key === 'grid') {
-      const stackButton = document.createElement('button');
-      stackButton.type = 'button';
-      stackButton.className = 'frost-cc-widget-link';
-      stackButton.textContent = 'Inspect whole stack';
-      stackButton.addEventListener('click', async () => {
-        const result = await openAgentDestination('architecture', 'unraid', { leave });
+    const text = (tag, className, value) => {
+      const element = document.createElement(tag);
+      element.className = className;
+      element.textContent = value;
+      return element;
+    };
+    function navigation(parent, label, slug, view = 'executive') {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'frost-cc-widget-link';
+      button.textContent = label;
+      button.dataset.navigationKey = `${slug || key}:${view}:${label}`;
+      button.addEventListener('click', async () => {
+        const result = await openAgentDestination(key === 'curator' ? 'kometa' : 'command',
+          key === 'curator' ? null : key, { leave, boardSlug: slug, boardView: view });
         status.textContent = result.ok ? '' : result.error;
       });
-      problems.append(stackButton);
+      parent.append(button);
+      navigationButtons.push(button);
+      return button;
+    }
+    function actionNavigation(parent, item, board) {
+      if (!item || typeof (item.action_label || item.label) !== 'string') return;
+      const button = navigation(parent, item.action_label || item.label, board.slug, 'actions');
+      button.title = `${item.label || item.action_label}. Review the existing action; no execution from the widget.`;
+      if (item.capability === 'linkedin.scheduler.draft' && board.draft_transport_ready !== true) {
+        button.disabled = true;
+        button.title = board.draft_transport_unavailable_reason || 'ENVOY draft transport is unavailable.';
+        button.textContent += ' (unavailable)';
+      }
+    }
+    if (key === 'curator') {
+      problems.append(text('p', 'frost-cc-agent-note', 'Library, requests and operations live in Media.'));
+      navigation(problems, 'Open Media overview', null);
+    } else if (!summary.available) {
+      problems.append(text('p', 'frost-cc-agent-note', 'Board source unavailable. No issue or health state inferred.'));
+    } else for (const product of summary.products) {
+      const section = document.createElement('section');
+      section.className = 'frost-cc-agent-product';
+      section.append(text('h3', 'frost-cc-agent-product-title', product.title));
+      if (!product.reports.length) {
+        section.append(text('p', 'frost-cc-agent-note', 'Awaiting a canonical report; retained history is not counted.'));
+        navigation(section, 'Open boards', null);
+      }
+      for (const report of product.reports) {
+        const { board } = report;
+        const preview = document.createElement('div');
+        preview.className = 'frost-cc-agent-report';
+        preview.dataset.state = report.state;
+        const heading = document.createElement('div');
+        heading.className = 'frost-cc-agent-report-heading';
+        heading.append(text('strong', '', report.domain), text('span', 'frost-cc-agent-report-state',
+          { unverified: 'Unverified', stale: 'Stale assessment', partial: 'Source gaps', current: 'Dated assessment' }[report.state]));
+        preview.append(heading, text('p', 'frost-cc-agent-headline', report.headline));
+        if (report.kpis.length) {
+          const readings = document.createElement('dl');
+          readings.className = 'frost-cc-agent-kpis';
+          for (const kpi of report.kpis) {
+            const reading = document.createElement('div');
+            reading.title = `Reported observation: ${kpi.measured_at}; not a new source read`;
+            reading.append(text('dt', '', kpi.label), text('dd', '', `${kpi.value}${kpi.unit ? ' ' + kpi.unit : ''}`));
+            readings.append(reading);
+          }
+          preview.append(readings);
+        }
+        if (Number.isFinite(Date.parse(report.asOf))) {
+          const date = new Date(report.asOf);
+          const time = text('time', 'frost-cc-agent-report-date', `Assessed ${date.toLocaleString([], {
+            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
+          })}`);
+          time.dateTime = date.toISOString();
+          time.title = `Publisher assessment: ${date.toISOString()}; fetching this widget does not refresh its evidence`;
+          preview.append(time);
+        }
+        if (report.sources) {
+          const coverage = document.createElement('div');
+          coverage.className = 'frost-cc-agent-coverage';
+          const meter = document.createElement('meter');
+          meter.min = 0;
+          meter.max = report.sources;
+          meter.value = report.available;
+          meter.setAttribute('aria-label', `${report.available} of ${report.sources} reported source sections available; not service health`);
+          coverage.append(meter, text('span', '', `${report.available}/${report.sources} sources`));
+          preview.append(coverage);
+        } else preview.append(text('p', 'frost-cc-agent-note', 'Source coverage unverified'));
+        const items = Array.isArray(board.metadata?.action_items) ? board.metadata.action_items : [];
+        const shownActions = new Set();
+        for (const item of report.attention) {
+          const id = `${board.slug}:${item.id}`;
+          const details = document.createElement('details');
+          details.className = 'frost-cc-agent-followup';
+          details.open = expandedFollowups.has(id);
+          const summary = text('summary', '', `Follow up: ${item.title}`);
+          summary.title = item.title;
+          const context = document.createElement('div');
+          context.className = 'frost-cc-agent-followup-body';
+          const source = globalThis.SNFXExecutiveBoards.safeUrl(item.url);
+          if (source) {
+            const link = text('a', 'frost-cc-widget-link', 'Open source');
+            link.href = source;
+            link.target = '_blank';
+            link.rel = 'noopener noreferrer';
+            context.append(link);
+          }
+          const bound = typeof item.action_id === 'string' && item.action_id
+            ? items.find(action => action?.id === item.action_id) : null;
+          if (bound) { shownActions.add(bound.id); actionNavigation(context, bound, board); }
+          const privateRuntime = board.visibility === 'private'
+            && board.metadata?.action_runtime === 'openclaw' && board.metadata?.trust_domain === 'private';
+          const workRuntime = board.metadata?.action_runtime === 'scout' && board.metadata?.trust_domain === 'work';
+          const prompt = document.createElement('textarea');
+          prompt.readOnly = true;
+          prompt.rows = 4;
+          prompt.value = globalThis.SNFXExecutiveBoards.followupPrompt(board, item);
+          prompt.setAttribute('aria-label', `Reviewed follow-up prompt for ${item.title}`);
+          const copy = text('button', 'frost-cc-widget-link', workRuntime ? 'Copy for Scout' : 'Copy follow-up prompt');
+          copy.type = 'button';
+          const copyStatus = text('span', 'frost-cc-agent-note', '');
+          copyStatus.setAttribute('role', 'status');
+          copy.addEventListener('click', () => {
+            if (!navigator.clipboard) {
+              copyStatus.textContent = 'Clipboard unavailable. Select and copy the reviewed prompt.';
+              return;
+            }
+            navigator.clipboard.writeText(prompt.value).then(() => {
+              copyStatus.textContent = 'Prompt copied; not sent.';
+            }, () => { copyStatus.textContent = 'Copy failed. Select and copy the reviewed prompt.'; });
+          });
+          context.append(prompt, copy);
+          if (privateRuntime) {
+            const review = text('a', 'frost-cc-widget-link', 'Review in Frost');
+            review.href = `/frost?boardFollowup=${encodeURIComponent(board.slug)}&boardItem=${encodeURIComponent(item.id)}`;
+            review.title = 'Re-read the current private item and prepare a draft. You review and send it; existing approvals still apply.';
+            context.append(review);
+          }
+          context.append(text('p', 'frost-cc-agent-note', workRuntime
+            ? 'Send the reviewed prompt to Scout in Work; never to private OpenClaw.'
+            : privateRuntime ? 'Review before sending. Consequential actions still require approval.'
+              : 'Verify runtime ownership before sending this prompt.'), copyStatus);
+          details.append(summary, context);
+          card.followups.set(id, { details, summary, prompt, copy });
+          preview.append(details);
+        }
+        const links = document.createElement('div');
+        links.className = 'frost-cc-agent-report-links';
+        navigation(links, report.open ? `Review ${report.open} open items` : 'Open report', board.slug);
+        for (const item of items.filter(item => !shownActions.has(item?.id)).slice(0, 2)) actionNavigation(links, item, board);
+        preview.append(links);
+        section.append(preview);
+      }
+      problems.append(section);
+    }
+    navigationButtons.find(button => button.dataset.navigationKey === focusedLink)?.focus({ preventScroll: true });
+    if (focusedFollowup) {
+      const restored = card.followups.get(focusedFollowup.id)?.[focusedFollowup.control];
+      restored?.focus({ preventScroll: true });
+      if (focusedFollowup.control === 'prompt' && restored?.value === focusedFollowup.value
+        && Number.isInteger(focusedFollowup.start)) {
+        restored.setSelectionRange?.(focusedFollowup.start, focusedFollowup.end);
+      }
+    }
+    const boardRows = new Set(['Runtime', 'Operations', 'Approval gate', 'Handoffs', 'Briefings',
+      'Role guides', 'Available actions', 'Latest report', 'Report dated', 'Recent task', 'Sessions',
+      'Work boards', 'Private boards', 'Work sources', 'Private sources', 'Board publication']);
+    const details = key === 'curator' ? [] : rows.filter(([label]) => !boardRows.has(label));
+    technical.hidden = !details.length;
+    technicalBody.replaceChildren();
+    for (const [label, value] of details) {
+      const row = document.createElement('div');
+      row.className = 'frost-cc-agent-source-row';
+      row.append(text('span', '', label), text('strong', '', String(value)));
+      technicalBody.append(row);
+    }
+    if (key === 'grid') {
       for (const problem of systemMapSummary(current.architecture)?.problems.slice(0, 4) || []) {
         const button = document.createElement('button');
         button.type = 'button';
@@ -524,33 +763,8 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
           const result = await openAgentDestination('architecture', problem.id, { leave });
           status.textContent = result.ok ? '' : result.error;
         });
-        problems.append(button);
+        technicalBody.append(button);
         if (focusedComponent === problem.id) button.focus({ preventScroll: true });
-      }
-    }
-    const actionableBoards = boardRecords(current.boards?.boards)
-      ? current.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key
-        && Array.isArray(board.metadata?.action_items) && board.metadata.action_items.length)
-        .sort((a, b) => (Date.parse(b.published_at || b.updated_at) || 0)
-          - (Date.parse(a.published_at || a.updated_at) || 0))
-      : [];
-    for (const board of actionableBoards.slice(0, 2)) {
-      for (const item of board.metadata.action_items.slice(0, 2)) {
-        const button = document.createElement('button');
-        button.type = 'button';
-        button.className = 'frost-cc-widget-link';
-        button.textContent = item.action_label || item.label;
-        button.title = `${item.label}. Opens the frozen action on ${board.title || 'the agent board'}.`;
-        if (item.capability === 'linkedin.scheduler.draft' && board.draft_transport_ready !== true) {
-          button.disabled = true;
-          button.title = board.draft_transport_unavailable_reason || 'ENVOY draft transport is unavailable.';
-          button.textContent += ' (unavailable)';
-        }
-        button.addEventListener('click', async () => {
-          const result = await openAgentDestination('command', key, { leave, boardSlug: board.slug });
-          status.textContent = result.ok ? '' : result.error;
-        });
-        problems.append(button);
       }
     }
     const sources = sourcesFor(key).filter(source => source !== 'boards' || !['curator', 'grid'].includes(key));
@@ -560,8 +774,9 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     const hasReading = states.some(state => state !== 'unavailable');
     status.textContent = failed.length ? `${failed.join(', ')} unavailable` : partial ? '* Partial reading' : '';
     const updating = sources.some(source => pending.has(source));
-    const hasData = sources.some(source => current[source]);
-    const incomplete = failed.length || partial || states.includes('unavailable');
+    const hasData = !!current[key === 'curator' ? 'media' : 'boards'];
+    const incomplete = failed.length || partial || states.includes('unavailable')
+      || key !== 'curator' && (summary.missing || summary.reports.some(report => report.state !== 'current'));
     indicator.dataset.state = updating ? 'updating' : !hasData || !hasReading ? 'unavailable' : incomplete ? 'partial' : 'ready';
     const refreshLabel = { updating: 'Updating', partial: 'Partial', ready: 'Updated', unavailable: 'No data' }[indicator.dataset.state];
     indicator.replaceChildren(statusDot(indicator.dataset.state === 'unavailable' ? 'unknown' : incomplete ? 'issue' : 'neutral', refreshLabel + ' snapshot; not service health'),
@@ -571,15 +786,14 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     const validTime = checked && Number.isFinite(new Date(checked).getTime());
     footer.textContent = validTime
       ? new Date(checked).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '\u2014';
-    footer.title = validTime ? `Snapshot: ${new Date(checked).toISOString()}` : 'No current snapshot';
+    footer.title = validTime ? `Source read: ${new Date(checked).toISOString()}; not report freshness` : 'No current snapshot';
   }
 
   function sourcesFor(key) {
-    if (key === 'curator') return ['media', 'home', 'boards', 'agents'];
-    if (key === 'grid') return ['architecture', 'topology', 'stack', 'gateway', 'boards', 'agents'];
-    if (key === 'aureus') return ['market', 'boards', 'tasks', 'gateway', 'agents'];
-    return ['boards', 'tasks', 'agents', ...(OPENCLAW_AGENTS.has(key) ? ['gateway'] : []),
-      ...(['sentinel', 'hearth'].includes(key) ? ['home'] : [])];
+    if (key === 'curator') return ['media'];
+    if (key === 'grid') return ['architecture', 'topology', 'stack', 'gateway', 'boards'];
+    if (key === 'aureus') return ['market', 'boards'];
+    return ['boards', ...(['sentinel', 'hearth'].includes(key) ? ['home'] : [])];
   }
 
   function add(item) {
@@ -614,21 +828,28 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     boardLink.type = 'button';
     boardLink.className = 'frost-cc-agent-board';
     boardLink.textContent = '\u2197';
-    boardLink.title = `Open ${item.title} agent board`;
+    boardLink.title = item.agentKey === 'curator' ? 'Open Media overview' : `Open ${item.title} boards`;
     boardLink.setAttribute('aria-label', boardLink.title);
     boardLink.addEventListener('click', async event => {
       event.stopPropagation();
-      const result = await openAgentDestination('command', item.agentKey, { leave });
+      const result = await openAgentDestination(item.agentKey === 'curator' ? 'kometa' : 'command',
+        item.agentKey === 'curator' ? null : item.agentKey, { leave });
       status.textContent = result.ok ? '' : result.error;
     });
     foot.append(indicator, footer, boardLink);
     const status = document.createElement('p');
     status.className = 'frost-cc-empty-state';
     status.setAttribute('role', 'status');
+    const technical = document.createElement('details');
+    technical.className = 'frost-cc-agent-technical';
+    const technicalTitle = document.createElement('summary');
+    technicalTitle.textContent = 'Live source details';
+    const technicalBody = document.createElement('div');
+    technical.append(technicalTitle, technicalBody);
     element.append(title, body, problems, foot);
-    element.append(status);
+    element.append(status, technical);
     const card = { key: item.agentKey, element, body, footer, status, problems, indicator,
-      image, defaultImage: agentImage(item.imageUrl), metrics: new Map() };
+      image, defaultImage: agentImage(item.imageUrl), metrics: new Map(), followups: new Map(), technical, technicalBody };
     cards.set(item.id, card);
     register(element, item.id, item.defaultRail);
     render(card);

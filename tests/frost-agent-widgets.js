@@ -49,14 +49,29 @@ const intervals = new Map();
 let intervalId = 0;
 const context = vm.createContext({
   document, navigator: { onLine: true }, window: { matchMedia: () => ({ matches: false }) },
-  Date, Number, Set, Map, Promise, AbortController, URLSearchParams, setTimeout, clearTimeout,
+  Date, Number, Set, Map, Promise, AbortController, URL, URLSearchParams, setTimeout, clearTimeout,
   setInterval(fn) { intervals.set(++intervalId, fn); return intervalId; },
   clearInterval(id) { intervals.delete(id); },
 });
+vm.runInContext(read('public/js/frost/boardProducts.js'), context);
+vm.runInContext(read('public/js/executive-boards.js'), context);
 vm.runInContext(read('public/js/frost/agentWidgets.js').replace(/^export /gm, ''), context);
-const { agentRows, systemMapSummary, createAgentWidgets, openAgentDestination, metricPresentation, agentImage, statusTone } = context;
+const { agentRows, agentBoardSummary, systemMapSummary, createAgentWidgets, openAgentDestination, metricPresentation, agentImage, statusTone } = context;
 const rows = (key, data) => Object.fromEntries(agentRows(key, data));
 const now = Date.now();
+const products = require('../public/js/frost/boardProducts');
+function canonicalReport(role, id, domain = 'private') {
+  return {
+    slug: products.slug(role, id, domain), agent_key: role, title: 'Publisher title',
+    visibility: 'private', checksum: 'fixture-checksum',
+    published_at: new Date(now).toISOString(),
+    metadata: { trust_domain: domain, producer: domain === 'work' ? 'scout' : 'openclaw',
+      action_runtime: domain === 'work' ? 'scout' : 'openclaw',
+      executive: { schema_version: 1, headline: 'Measured fixture briefing',
+        as_of: new Date(now - 1000).toISOString(), stale_after: new Date(now + 60000).toISOString(),
+        items: [], kpis: [], source_sections: [{ id: 'fixture', state: 'available', observed_at: new Date(now - 1000).toISOString() }] } },
+  };
+}
 function taskWidgetHarness(source, storage = new Map()) {
   class TaskElement extends Element {
     appendChild(node) { this.append(node); return node; }
@@ -637,9 +652,134 @@ const snapshot = {
     assert.equal(rows('curator', { home: { connected: true,
       badges: [{ id: 'sensor.sabnzbd_speed', values: [null] }] } }).SABnzbd, 'Unavailable');
   });
+  await check('board previews use canonical products, exclude retained legacy reports and keep trust domains separate', () => {
+    const privateReport = canonicalReport('keeper', 'source-coverage');
+    const workReport = canonicalReport('keeper', 'source-coverage', 'work');
+    privateReport.metadata.executive.items = [{ id: 'todo', status: 'blocked' }, { id: 'done', status: 'done' }];
+    const legacy = { ...privateReport, slug: 'openclaw-keeper-activity', title: 'Legacy activity' };
+    const guide = canonicalReport('keeper', 'knowledge-browser');
+    guide.metadata.profile_board = true;
+    const result = agentBoardSummary('keeper', { boards: { boards: [legacy, guide, privateReport, workReport] } }, now);
+    assert.equal(result.reports.length, 2);
+    assert.equal(result.open, 1);
+    assert.equal(result.missing, 1);
+    assert.equal(result.products[0].title, 'Data, Models & Governance');
+    assert.deepEqual(Array.from(result.products[0].reports, report => report.domain), ['Private', 'Work']);
+    assert(result.reports.every(report => report.board.slug !== legacy.slug));
+  });
+  await check('source fetch freshness cannot freshen stale assessments or turn absent coverage into zero gaps', () => {
+    const board = canonicalReport('pulse', 'wellbeing-trends');
+    board.metadata.executive.stale_after = new Date(now - 1).toISOString();
+    let result = agentBoardSummary('pulse', { boards: { checkedAt: new Date(now).toISOString(), boards: [board] } }, now);
+    assert.equal(result.reports[0].state, 'stale');
+    assert.equal(result.reports[0].available, 0);
+    assert.equal(result.gaps, 1);
+    board.metadata.executive.source_sections = [null];
+    result = agentBoardSummary('pulse', { boards: { boards: [board] } }, now);
+    assert.equal(result.reports[0].state, 'unverified');
+    assert.equal(result.gaps, null);
+    assert.equal(agentBoardSummary('pulse', {}).available, false);
+    assert.equal(agentBoardSummary('pulse', { boards: { boards: [] } }).open, null);
+  });
+  await check('reported widget KPIs retain measured zero and reject future or unmeasured values', () => {
+    const board = canonicalReport('pulse', 'wellbeing-trends');
+    board.metadata.executive.kpis = [
+      { label: 'Measured zero', value: 0, unit: 'C', measured_at: new Date(now - 1000).toISOString() },
+      { label: 'Future claim', value: 100, measured_at: new Date(now + 1000).toISOString() },
+      { label: 'Missing time', value: 3 },
+      { label: 'Invalid reading', value: NaN, measured_at: new Date(now - 1000).toISOString() },
+    ];
+    const result = agentBoardSummary('pulse', { boards: { boards: [board] } }, now);
+    assert.equal(result.reports[0].kpis.length, 1);
+    assert.equal(result.reports[0].kpis[0].value, 0);
+  });
+  await check('attention items expose reviewed follow-ups, safe sources and bound actions without sending or crossing Work/Private', async () => {
+    const privateBoard = canonicalReport('keeper', 'source-coverage');
+    const workBoard = canonicalReport('keeper', 'source-coverage', 'work');
+    privateBoard.metadata.executive.items = [
+      { id: 'done', title: 'Already resolved', status: 'done' },
+      { id: 'inspect', title: 'Inspect missing provider', status: 'blocked', priority: 'high',
+        url: 'https://example.test/evidence', action_id: 'inspect-provider' },
+      { id: 'unsafe', title: 'Review missing observation', status: 'open', url: 'javascript:alert(1)' },
+      { id: 'later', title: 'Less urgent item', priority: 'low', status: 'open' },
+    ];
+    privateBoard.metadata.action_items = [{ id: 'inspect-provider', label: 'Inspect provider' }];
+    workBoard.metadata.executive.items = [{ id: 'work', title: 'Check Work source in Scout', status: 'open' }];
+    const registered = new Map(), requests = [], copied = [], selected = [];
+    const oldQuery = document.querySelector, oldClipboard = context.navigator.clipboard;
+    const oldBridge = context.window.openFrostAgentBoard;
+    const oldFocus = Element.prototype.focus;
+    Element.prototype.focus = function () { oldFocus.call(this); document.activeElement = this; };
+    const descendants = element => [element, ...element.children.flatMap(descendants)];
+    document.querySelector = () => ({ closest: () => ({ id: 'council', scrollIntoView() {} }) });
+    context.window.openFrostAgentBoard = async (...args) => { selected.push(args); return { ok: true }; };
+    context.navigator.clipboard = { writeText: async value => { copied.push(value); } };
+    const widgets = createAgentWidgets({
+      register(element, id) { registered.set(id, element); }, visible: () => true, leave() {},
+      fetchImpl: async (url, options) => {
+        requests.push({ url, method: options.method || 'GET' });
+        return { ok: true, json: async () => ({ boards: [privateBoard, workBoard] }) };
+      },
+    });
+    try {
+      widgets.add(CATALOG.find(item => item.agentKey === 'keeper'));
+      widgets.start();
+      await new Promise(resolve => setImmediate(resolve));
+      const panel = registered.get('agent-keeper');
+      let all = descendants(panel);
+      let followups = all.filter(element => element.className === 'frost-cc-agent-followup');
+      assert.equal(followups.length, 3, 'two prioritized Private items and one separate Work item');
+      assert.doesNotMatch(followups.map(element => element.text).join(' '), /Already resolved|Less urgent item/);
+      assert.equal(all.filter(element => element.href === 'https://example.test/evidence').length, 1);
+      assert.equal(all.filter(element => element.href?.startsWith('javascript:')).length, 0);
+      const privateLinks = all.filter(element => element.href?.startsWith('/frost?boardFollowup='));
+      assert.equal(privateLinks.length, 2);
+      assert(privateLinks.every(element => element.href.includes(encodeURIComponent(privateBoard.slug))));
+      const work = followups.find(element => element.text.includes('Check Work source in Scout'));
+      const workNodes = descendants(work);
+      assert.equal(workNodes.filter(element => element.href?.startsWith('/frost')).length, 0);
+      const copy = workNodes.find(element => element.textContent === 'Copy for Scout');
+      const prompt = workNodes.find(element => element.tagName === 'textarea');
+      assert.equal(prompt.readOnly, true);
+      assert.match(prompt.value, /fixture-checksum/);
+      assert.match(prompt.value, /Do not mark resolved or perform consequential actions/);
+      assert.equal(copied.length, 0);
+      await copy.events.click();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(copied[0], prompt.value);
+      assert.match(work.text, /Prompt copied; not sent/);
+      context.navigator.clipboard.writeText = async () => { throw new Error('Rejected fixture clipboard'); };
+      await copy.events.click();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.match(work.text, /Copy failed/);
+      assert.doesNotMatch(work.text, /Prompt copied; not sent/);
+      await all.find(element => element.textContent === 'Inspect provider').events.click();
+      assert.deepEqual(selected[0], ['keeper', privateBoard.slug, 'actions']);
+      assert(requests.every(request => request.url === '/api/frost/boards' && request.method === 'GET'));
+      work.open = true;
+      document.activeElement = prompt;
+      await widgets.refreshWidget('agent-keeper');
+      all = descendants(panel);
+      followups = all.filter(element => element.className === 'frost-cc-agent-followup');
+      const refreshed = followups.find(element => element.text.includes('Check Work source in Scout'));
+      assert.equal(refreshed.open, true);
+      assert.equal(descendants(refreshed).find(element => element.tagName === 'textarea').focused, true);
+      widgets.stop();
+      assert.equal(descendants(panel).filter(element => element.tagName === 'textarea').length, 0,
+        'retiring account state clears reviewed prompts too');
+    } finally {
+      widgets.stop();
+      document.querySelector = oldQuery;
+      delete document.activeElement;
+      context.navigator.clipboard = oldClipboard;
+      context.window.openFrostAgentBoard = oldBridge;
+      Element.prototype.focus = oldFocus;
+    }
+  });
   await check('persisted ungrouped boards do not poison grouped briefings, actions or source refresh', async () => {
-    const grouped = { slug: 'fixture-nexus', agent_key: 'nexus', title: 'Measured fixture briefing',
-      metadata: { action_items: [{ id: 'fixture-detail', label: 'Inspect fixture detail' }] } };
+    const grouped = canonicalReport('nexus', 'daily-brief');
+    grouped.title = 'Measured fixture briefing';
+    grouped.metadata.action_items = [{ id: 'fixture-detail', label: 'Inspect fixture detail' }];
     const ungrouped = { slug: 'fixture-ungrouped', agent_key: null, title: 'Preserved ungrouped history',
       metadata: { action_items: [{ id: 'unattributed', label: 'Unattributed fixture action' }] } };
     let boards = [grouped, ungrouped];
@@ -832,6 +972,7 @@ const snapshot = {
     const sections = [
       { id: 'page-board-123', template: 'command', visible: true },
       { id: 'page-stack-456', template: 'architecture', visible: true },
+      { id: 'page-media-789', template: 'kometa', visible: true },
     ];
     const options = { doc, win: { location: { assign(value) { assigned = value; } } },
       leave() { left++; },
@@ -861,6 +1002,22 @@ const snapshot = {
       assert.ok(result.error);
       assert.equal(assigned, null);
     }
+  });
+  await check('report previews preserve executive navigation while Media opens its existing section', async () => {
+    let selected, assigned;
+    const section = { id: 'boards', scrollIntoView() {} };
+    const doc = { querySelector: () => ({ closest: () => section }) };
+    const board = canonicalReport('pulse', 'wellbeing-trends');
+    const win = { location: {}, openFrostAgentBoard: async (...args) => { selected = args; return { ok: true }; } };
+    assert.equal((await openAgentDestination('command', 'pulse',
+      { doc, win, boardSlug: board.slug, boardView: 'executive' })).ok, true);
+    assert.deepEqual(selected, ['pulse', board.slug, 'executive']);
+    assert.equal((await openAgentDestination('kometa', null, {
+      doc: { body: { dataset: { frostStandalone: 'true' } }, querySelector: () => null },
+      win: { location: { assign(url) { assigned = url; } } },
+      fetchImpl: async () => ({ ok: true, json: async () => ({ sections: [{ id: 'media-only', template: 'kometa', visible: true }] }) }),
+    })).ok, true);
+    assert.equal(assigned, '/#media-only');
   });
   await check('cross-page Grid focus applies once and exposes a failed component instead of claiming success', async () => {
     const source = read('public/apps/architecture/architecture.js');
@@ -907,7 +1064,7 @@ const snapshot = {
   });
   await check('Grid reuses infrastructure adapters without taking ownership of home controls', () => {
     const agentSource = read('public/js/frost/agentWidgets.js');
-    assert.match(agentSource, /if \(key === 'grid'\) return \['architecture', 'topology', 'stack', 'gateway', 'boards', 'agents'\]/);
+    assert.match(agentSource, /if \(key === 'grid'\) return \['architecture', 'topology', 'stack', 'gateway', 'boards'\]/);
     assert.match(agentSource, /\['sentinel', 'hearth'\]\.includes\(key\)/);
   });
   await check('each icon opens the canonical agent board', async () => {
@@ -1030,20 +1187,21 @@ const snapshot = {
     widgets.start();
     await new Promise(resolve => setImmediate(resolve));
     assert.match(registered.get('agent-curator').text, /Plex \u2014/);
-    assert.match(registered.get('agent-curator').text, /SABnzbd 2 MB\/s/);
-    assert.match(registered.get('agent-grid').text, /Map nodes 8/);
-    assert.equal(requests.length, 8);
+    assert.match(registered.get('agent-curator').text, /Open Media overview/);
+    assert.doesNotMatch(registered.get('agent-curator').text, /SABnzbd/);
+    assert.match(registered.get('agent-grid').text, /System map 8 components/);
+    assert.equal(requests.length, 6);
     assert.equal(registered.get('agent-grid').children[3].children.length, 3);
     assert.doesNotMatch(registered.get('agent-grid').text, /Open Grid/);
     assert.doesNotMatch(registered.get('agent-curator').text, /Open Curator/);
     const boardIcon = registered.get('agent-grid').children[3].children[2];
-    assert.equal(boardIcon.attributes['aria-label'], 'Open Grid agent board');
+    assert.equal(boardIcon.attributes['aria-label'], 'Open Grid boards');
     assert.equal(boardIcon.type, 'button');
     let stopped = false;
     await boardIcon.events.click({ stopPropagation() { stopped = true; } });
     assert.equal(stopped, true);
     widgets.stop();
-    assert.doesNotMatch(registered.get('agent-grid').text, /Map nodes 8/);
+    assert.doesNotMatch(registered.get('agent-grid').text, /System map 8 components/);
     assert.equal(intervals.size, 0);
   });
   await check('account reset aborts requests and late results cannot restore old account content', async () => {
@@ -1170,7 +1328,7 @@ const snapshot = {
     requests.forEach(request => request.resolve({ ok: true, json: async () => request.url.includes('/agents')
       ? { agents: [] } : request.url.includes('architecture') ? snapshot : { boards: [] } }));
     await new Promise(done => setImmediate(done));
-    assert.doesNotMatch(registered.get('agent-grid').text, /Map nodes 8/);
+    assert.doesNotMatch(registered.get('agent-grid').text, /System map 8 components/);
   });
   await check('removed/minimized cards do not request data', async () => {
     let requests = 0;
@@ -1240,13 +1398,15 @@ const snapshot = {
       visible: () => true, leave() {}, async fetchImpl(url) {
         return { ok: true, json: async () => url.includes('/agents') ? { agents: [] }
           : url.includes('boards')
-          ? { boards: Array.from({ length: current }, () => ({ agent_key: 'atlas', title: 'Report' })), tabs: [] }
+          ? { boards: [canonicalReport('keeper', 'source-coverage'),
+            canonicalReport('keeper', 'source-coverage', 'work'),
+            canonicalReport('keeper', 'knowledge-browser')].slice(0, current), tabs: [] }
           : { tasks: [] } };
       } });
-    widgets.add(CATALOG.find(item => item.agentKey === 'atlas'));
+    widgets.add(CATALOG.find(item => item.agentKey === 'keeper'));
     widgets.start();
     await new Promise(resolve => setImmediate(resolve));
-    const panel = registered.get('agent-atlas'), body = panel.children[1];
+    const panel = registered.get('agent-keeper'), body = panel.children[1];
     const metric = body.children[0], reading = metric.children[2];
     reading.animate = () => { animations++; };
     await widgets.refresh();
@@ -1263,7 +1423,7 @@ const snapshot = {
     assert.equal(animations, 1);
     context.window.matchMedia = () => ({ matches: false });
     const portrait = panel.children[0].children[0];
-    assert.equal(portrait.src, '/images/agents/atlas.png');
+    assert.equal(portrait.src, '/images/agents/keeper.png');
     portrait.events.error();
     assert.equal(portrait.hidden, true);
     widgets.stop();
@@ -1284,7 +1444,7 @@ const snapshot = {
     const panel = registered.get('agent-curator');
     assert.equal(panel.children[0].children[0].src, '/images/agents/curator.png');
     assert.equal(panel.children[3].children[1].title, 'No current snapshot');
-    assert.equal(panel.children[3].children[0].text.trim(), 'Partial');
+    assert.equal(panel.children[3].children[0].text.trim(), 'No data');
     tabs = { malformed: true };
     await widgets.refresh();
     assert.equal(panel.children[0].children[0].src, '/images/agents/curator.png');
@@ -1292,9 +1452,9 @@ const snapshot = {
   });
   await check('ENVOY draft widget is unavailable unless server readiness is explicitly true', async () => {
     const registered = new Map();
-    const board = { slug: 'openclaw-envoy-activity', agent_key: 'envoy',
-      metadata: { action_items: [{ id: 'draft', label: 'Create private scheduler draft',
-        capability: 'linkedin.scheduler.draft' }] } };
+    const board = canonicalReport('envoy', 'draft-queue');
+    board.metadata.action_items = [{ id: 'draft', label: 'Create private scheduler draft',
+      capability: 'linkedin.scheduler.draft' }];
     const widgets = createAgentWidgets({
       register(element, id) { registered.set(id, element); },
       visible: () => true, leave() {},
@@ -1331,11 +1491,11 @@ const snapshot = {
       widgets.add(CATALOG.find(item => item.agentKey === 'grid'));
       widgets.start();
       await new Promise(resolve => setImmediate(resolve));
-      assert.match(registered.get('agent-grid').text, /Map nodes 8/);
+      assert.match(registered.get('agent-grid').text, /System map 8 components/);
       shown = false;
       context.Date = class extends Date { static now() { return Date.now() + 90001; } };
       await widgets.refresh();
-      assert.doesNotMatch(registered.get('agent-grid').text, /Map nodes 8/);
+      assert.doesNotMatch(registered.get('agent-grid').text, /System map 8 components/);
       assert.equal(registered.get('agent-grid').children[3].children[0].text.trim(), 'No data');
     } finally {
       context.Date = originalDate;

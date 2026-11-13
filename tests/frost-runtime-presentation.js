@@ -226,6 +226,9 @@ async function main() {
     setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, AbortController, Date, console,
   });
   const agentSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'agentWidgets.js'), 'utf8');
+  for (const file of ['frost/boardProducts.js', 'executive-boards.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', file), 'utf8'), widgetContext);
+  }
   vm.runInContext(agentSource.replace(/^export /gm, ''), widgetContext);
   const widgetReads = [];
   let sourceFails = false;
@@ -247,7 +250,7 @@ async function main() {
     await new Promise(resolve => setImmediate(resolve));
     widgetReads.length = 0;
     assert.equal((await widgets.refreshWidget('agent-nexus')).status, 'rendered');
-    assert.equal(widgetReads.length, 4, 'Persona refresh reads its four existing source adapters');
+    assert.equal(widgetReads.length, 1, 'Report-centric refresh reads the canonical boards once, not duplicate runtime/task feeds');
     assert(widgetReads.every(url => /^\/api\//.test(url)));
     await assert.rejects(widgets.refreshWidget('invented'), /unavailable/);
     sourceFails = true;
