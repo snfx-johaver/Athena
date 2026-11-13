@@ -23,12 +23,13 @@ const NATIVE_TOOL_GUIDANCE = [
 ].join('\n');
 
 function configureExecutionEfficiency(source, {
-  searchMaxResults = 3, fetchMaxChars = 6000,
+  searchMaxResults = 3, fetchMaxChars = 6000, midTurnPrecheck,
 } = {}) {
   if (!source || typeof source !== 'object' || Array.isArray(source)
       || !source.agents?.defaults || !source.tools
       || !Number.isSafeInteger(searchMaxResults) || searchMaxResults < 1 || searchMaxResults > 10
-      || !Number.isSafeInteger(fetchMaxChars) || fetchMaxChars < 1000 || fetchMaxChars > 20000) {
+      || !Number.isSafeInteger(fetchMaxChars) || fetchMaxChars < 1000 || fetchMaxChars > 20000
+      || midTurnPrecheck !== undefined && typeof midTurnPrecheck !== 'boolean') {
     throw new Error('Require native defaults/tools and bounded search/fetch defaults');
   }
   const resolved = value => !value || typeof value !== 'object'
@@ -51,7 +52,21 @@ function configureExecutionEfficiency(source, {
       throw new Error(`Invalid native ${label}`);
     }
   }
+  const compaction = source.agents.defaults.compaction;
+  for (const [label, value] of [
+    ['compaction enabled', compaction?.enabled],
+    ['mid-turn precheck enabled', compaction?.midTurnPrecheck?.enabled],
+  ]) {
+    if (value !== undefined && typeof value !== 'boolean') throw new Error(`Invalid native ${label}`);
+  }
+  if (midTurnPrecheck === true && compaction?.enabled === false) {
+    throw new Error('Mid-turn context safety requires enabled native compaction');
+  }
   const config = structuredClone(source);
+  if (midTurnPrecheck !== undefined) {
+    const compaction = config.agents.defaults.compaction ||= {};
+    compaction.midTurnPrecheck = { ...compaction.midTurnPrecheck, enabled: midTurnPrecheck };
+  }
   config.tools.loopDetection = { ...config.tools.loopDetection, enabled: true };
   const web = config.tools.web ||= {};
   web.search = { ...web.search, maxResults: Math.min(web.search?.maxResults ?? searchMaxResults, searchMaxResults) };

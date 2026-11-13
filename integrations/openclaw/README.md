@@ -1441,6 +1441,48 @@ and verifies summary-only off without HTTP, tokenizer or model calls. It needs
 the pinned application tree and Node's TypeScript stripping, so it is separate
 from the dependency-free unit controls.
 
+### Bounded knowledge evidence and mid-turn pressure
+
+The model-facing `knowledge_search` tool returns previews instead of copying
+entire metadata records into the prompt. Its default search limit is three
+(maximum twelve), with at most three previews per page and a 6,000-byte
+serialized response ceiling before native deferred wrapping. Escaping and
+Unicode count toward the ceiling; a byte count is not a token count.
+`next_result_offset` continues previews with the same query/limit.
+`total` counts only the returned, limit-bounded search set;
+`search_limit_reached` does not claim that the corpus contains no more matches.
+Preview identifiers and excerpts may be shortened: they are not complete
+evidence or exact document references.
+
+Each preview includes a SHA-256 `result_hash`. Passing that hash and the same
+query/limit to `knowledge_search` reads the complete search result's JSON,
+including metadata and provenance, in bounded pages. Follow `next_offset`;
+offsets and `max_chars` count Unicode code points, with at most 2,000 per page
+and further shortening to fit the byte ceiling. This recovers the complete
+search result, not content omitted by the upstream search projection.
+`knowledge_get_document` similarly pages a full knowledge document's JSON by
+its existing source system/key; continuation requires its returned hash.
+It is not a universal reader for heterogeneous Board, site or grid results.
+
+Every page reuses the existing permission-aware server read. Hashes check
+consistency, not authority. A changed, reordered-out or unavailable result
+fails explicitly; start a fresh read rather than join different versions.
+No new snapshot store, permission, persistent record mutation or server/UI API
+projection is introduced. Instrumentation logs only source/output sizes and
+counts, never queries, document keys or evidence bodies.
+
+`configureExecutionEfficiency(config, { midTurnPrecheck: true })` can explicitly
+enable the supported native
+`agents.defaults.compaction.midTurnPrecheck.enabled` flag. Omit the option to
+preserve existing behavior; `false` produces an explicit rollback candidate.
+Enabling it requires native compaction to be enabled. It changes no model,
+context allocation, output limit, reserve or retained-tail budget. The native
+guard checks newly appended tool results before the next provider submission;
+native settled-tool continuation remains responsible for preserving completed
+effects and receipts. Creating a candidate is not activation: qualify the
+installed guard, compaction packing and actual publication before claiming
+live reliability, and use the supported admission/update workflow.
+
 Ordinary conversation in Agent mode uses the existing intent classifier's
 explicit `CONVERSATION` result, not an execution-receipt task. Text and voice
 keep the selected assistant/model. The server rejects conflicting integration

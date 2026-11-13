@@ -8,6 +8,133 @@ const { pathToFileURL } = require('url');
 const { spawnSync } = require('child_process');
 const { packageBoardPublisher } = require('../integrations/openclaw/package-board-publisher');
 
+async function testBoundedKnowledgeTools(moduleUrl) {
+  const { registerKnowledgeTools } = await import(moduleUrl);
+  const tools = new Map(), logs = [], requests = [];
+  registerKnowledgeTools({ registerTool(tool) { tools.set(tool.name, tool); } }, {
+    endpoint: 'https://knowledge.invalid', token: 'x'.repeat(32),
+    logger: { info(message) { logs.push(message); } },
+  });
+  const rows = Array.from({ length: 12 }, (_, i) => ({
+    source_system: ['openclaw', 'board', 'site', 'markdown'][i % 4],
+    source_key: `fixture/${i}`, title: `Fixture ${i}`,
+    content: `Evidence \u{1f600} ${i}: `.repeat(160),
+    source_path: `fixture/${i}`, source_updated_at: '2026-01-01T00:00:00Z',
+    trust_domain: 'private', provenance: { source_hash: 'a'.repeat(64), observed_at: '2026-01-02T00:00:00Z' },
+    metadata: { retained: 'private-evidence-'.repeat(900) },
+  }));
+  let document = { ...rows[0], content: 'Full \u{1f600} evidence\n'.repeat(500) };
+  let responseOverride;
+  const originalFetch = global.fetch;
+  global.fetch = async (url, init) => {
+    const body = JSON.parse(init.body);
+    requests.push({ url: String(url), body });
+    assert.equal(init.headers.authorization, `Bearer ${'x'.repeat(32)}`);
+    return { ok: true, text: async () => JSON.stringify(responseOverride
+      ?? (String(url).endsWith('/search')
+        ? { query: body.query, mode: 'semantic', results: rows.slice(0, body.limit) } : document)) };
+  };
+  async function invoke(name, params) {
+    const result = await tools.get(name).execute('fixture-call', params);
+    assert.equal(result.content.length, 1);
+    assert.ok(Buffer.byteLength(result.content[0].text) <= 6000, 'Actual serialized UTF-8 output must fit');
+    const wrapped = JSON.stringify({ tool: { id: `openclaw:snfx-board-publisher:${name}`,
+      name, source: 'plugin' }, result }, null, 2);
+    assert.ok(wrapped.length < 16000, 'Native deferred wrapper must not truncate valid JSON');
+    assert.deepEqual(JSON.parse(JSON.parse(wrapped).result.content[0].text), JSON.parse(result.content[0].text));
+    return JSON.parse(result.content[0].text);
+  }
+  try {
+    const search = await invoke('knowledge_search', { query: 'private query' });
+    assert.equal(requests[0].body.limit, 3);
+    assert.equal(search.results.length, 3);
+    assert.equal(search.search_limit_reached, true);
+    assert.equal(search.results[0].preview_only, true);
+    assert.ok(!JSON.stringify(search).includes('private-evidence-'));
+    assert.ok(Array.from(search.results[0].content_preview).length <= 200);
+    assert.ok(Buffer.byteLength(JSON.stringify({ results: rows.slice(0, 3) })) > 40000,
+      'Regression fixture must actually overflow the old response, not merely assert a constant');
+    const all = [];
+    let resultOffset = 0;
+    do {
+      const page = await invoke('knowledge_search', { query: 'private query', limit: 12, result_offset: resultOffset });
+      all.push(...page.results);
+      resultOffset = page.next_result_offset;
+    } while (resultOffset !== null);
+    assert.deepEqual(all.map(row => row.source_key), rows.map(row => row.source_key));
+
+    let content = '', offset = 0, pages = 0;
+    do {
+      const page = await invoke('knowledge_search', {
+        query: 'private query', limit: 12, result_hash: all[2].result_hash, offset, max_chars: 2000,
+      });
+      assert.equal(page.offset, offset);
+      assert.equal(page.offset_unit, 'unicode-code-point');
+      content += page.content;
+      offset = page.next_offset;
+      assert.ok(++pages < 100);
+    } while (offset !== null);
+    assert.deepEqual(JSON.parse(content), rows[2], 'Heterogeneous search evidence must be exactly recoverable');
+    rows[2].metadata.changed = true;
+    await assert.rejects(() => invoke('knowledge_search', {
+      query: 'private query', limit: 12, result_hash: all[2].result_hash, offset: 2000,
+    }), /changed or is no longer available/);
+
+    let page = await invoke('knowledge_get_document', { source_system: 'openclaw', source_key: 'fixture/0' });
+    const documentHash = page.result_hash;
+    let full = page.content, reads = 0;
+    while (page.next_offset !== null) {
+      page = await invoke('knowledge_get_document', { source_system: 'openclaw', source_key: 'fixture/0',
+        result_hash: documentHash, offset: page.next_offset });
+      full += page.content;
+      assert.ok(++reads < 100);
+    }
+    assert.deepEqual(JSON.parse(full), document, 'Full content, metadata and authoritative provenance must survive');
+    assert.equal(require('crypto').createHash('sha256').update(full).digest('hex'), documentHash);
+    assert.deepEqual(requests.at(-1).body, { source_system: 'openclaw', source_key: 'fixture/0' },
+      'Paging options must not change server authority or query inputs');
+    document = { ...document, content: 'changed' };
+    await assert.rejects(() => invoke('knowledge_get_document', { source_system: 'openclaw',
+      source_key: 'fixture/0', result_hash: documentHash, offset: 100 }), /changed/);
+    document = { content: '\u{1f600}'.repeat(7000) };
+    const unicode = await invoke('knowledge_get_document', { source_system: 'openclaw', source_key: 'fixture/0' });
+    assert.ok(Array.from(unicode.content).length < 2000, 'Byte pressure must shorten the page, not drop evidence');
+    assert.ok(unicode.next_offset > 0);
+
+    for (const [name, params] of [
+      ['knowledge_search', { query: 'x', limit: 0 }],
+      ['knowledge_search', { query: 'x', result_hash: ['a'.repeat(64)] }],
+      ['knowledge_search', { query: 'x', offset: 1 }],
+      ['knowledge_search', { query: 'x', result_offset: 1, result_hash: 'a'.repeat(64) }],
+      ['knowledge_get_document', { source_system: 'openclaw', source_key: 'x', offset: 1 }],
+      ['knowledge_get_document', { source_system: 'board', source_key: 'x' }],
+    ]) await assert.rejects(() => invoke(name, params));
+    responseOverride = { results: null };
+    await assert.rejects(() => invoke('knowledge_search', { query: 'x' }), /invalid knowledge search/);
+    responseOverride = { content: null };
+    await assert.rejects(() => invoke('knowledge_get_document', {
+      source_system: 'openclaw', source_key: 'x',
+    }), /invalid knowledge document/);
+    assert.ok(logs.length > 0);
+    assert.ok(logs.every(message => !message.includes('private query') && !message.includes('private-evidence-')),
+      'Instrumentation must report sizes without copying queries or evidence');
+    responseOverride = { mode: 'keyword', results: [] };
+    const empty = await invoke('knowledge_search', { query: 'x' });
+    assert.equal(empty.total, 0);
+    assert.equal(empty.next_result_offset, null);
+    for (const row of rows) {
+      for (const key of ['source_system', 'source_key', 'title', 'content', 'source_path', 'source_updated_at',
+        'trust_domain', 'source_hash']) row[key] = '\u0000'.repeat(500);
+      row.provenance.observed_at = '\u0000'.repeat(500);
+    }
+    responseOverride = undefined;
+    const escaped = await invoke('knowledge_search', { query: 'x', limit: 12 });
+    assert.ok(escaped.results.length > 0);
+    assert.equal(escaped.next_result_offset, escaped.results.length,
+      'Escaped previews must shorten the result page explicitly, never silently omit matches');
+  } finally { global.fetch = originalFetch; }
+}
+
 async function main() {
   const packageRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'snfx-openclaw-package-'));
   try {
@@ -144,6 +271,7 @@ async function main() {
     'snfx-board-publisher',
     'knowledge-sync.mjs'
   ));
+  await testBoundedKnowledgeTools(knowledgeModuleUrl.href);
 
   assert.strictEqual(resolveAgentId({ agentId: 'forge' }), 'forge');
   assert.strictEqual(

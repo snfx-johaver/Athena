@@ -99,6 +99,7 @@ export default definePluginEntry({
         endpoint: knowledgeEndpoint,
         token: knowledgeReadToken,
         timeoutMs,
+        logger: api.logger,
       });
 
       api.registerService(createKnowledgeSyncService({
