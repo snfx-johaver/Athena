@@ -1248,7 +1248,7 @@ The picker neither hides installed models nor injects models absent from the
 native catalogue. An unavailable explicit choice remains unavailable rather
 than silently switching models.
 
-The 2026-10-27 deployment selected `ollama/qwen3.5:27b-q4_K_M` for all eleven
+The 2026-10-27 deployment selected the retired local reasoning model for all eleven
 native agents, the utility route and ENVOY draft inference. Direct chat,
 writing and the legacy browser worker also select that installed Ollama tag.
 Existing fallback policies were preserved, including specialists'
@@ -1256,7 +1256,10 @@ explicit empty fallback lists. Whisper returned to CUDA/float16. The
 retired service is not an active model route; retained transcripts,
 historical receipts and the dated qualification results below are not current
 support. These are installation observations, not reusable defaults or a
-claim that every native action has been qualified with Qwen.
+claim that every native action has been qualified with that model. Retired model
+identities are redacted; these measurements do not qualify a replacement model.
+The legacy browser worker now requires an explicit `BROWSER_LLM_MODEL` in private
+deployment configuration; it has no built-in served-model selection.
 
 The same day's latency review found that chat and memory embeddings shared an
 Ollama instance limited to one loaded model. Repeated model loads discarded
@@ -1275,7 +1278,7 @@ or establish an end-to-end speedup for every question.
 #### Historical native deployment (2026-10-23)
 
 The deployed native OpenClaw default was the then-configured local model for every configured
-agent, with no automatic model fallback. Qwen was removed from OpenClaw's
+agent, with no automatic model fallback. The prior model family was removed from OpenClaw's
 configured provider catalogue; this does not delete Ollama model files or
 change the separate SNFX Direct/local and Scout/work-agent configurations.
 Explicit native Copilot selections remain available. That local model deployment

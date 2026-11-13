@@ -9843,7 +9843,7 @@
       fetch('/api/ai/models').then(function(r) { return r.json(); }).then(function(data) {
         if (data && data.data) {
           var chatModels = data.data.filter(function(m) {
-            return isChatCapableModelId(m && m.id) && !/(?:^|\/)qwen/i.test(m.id);
+            return isChatCapableModelId(m && m.id);
           });
           availableChatModels = chatModels.map(function(m) { return m.id; });
           reconcileChatModelState();

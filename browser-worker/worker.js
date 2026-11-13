@@ -15,7 +15,7 @@ const PORT = Number(process.env.PORT || 3210);
 const WORKER_TOKEN = String(process.env.BROWSER_WORKER_TOKEN || '');
 const LLM_BASE_URL = String(process.env.BROWSER_LLM_BASE_URL || '').replace(/\/+$/, '');
 const LLM_API_KEY = String(process.env.BROWSER_LLM_API_KEY ?? process.env.LOCALAI_API_KEY ?? '');
-const LLM_MODEL = String(process.env.BROWSER_LLM_MODEL || 'qwen3.6:27b');
+const LLM_MODEL = String(process.env.BROWSER_LLM_MODEL || '').trim();
 const MAX_STEPS = Math.max(5, Math.min(50, Number(process.env.BROWSER_MAX_STEPS || 30)));
 const TASK_DEADLINE_MS = Math.max(60_000, Math.min(15 * 60_000, Number(process.env.BROWSER_TASK_DEADLINE_MS || 600_000)));
 const MAX_BODY_BYTES = 256 * 1024;
@@ -222,6 +222,7 @@ const TOOLS = [
 
 async function plan(job, pageSnapshot) {
   if (!LLM_BASE_URL) throw new Error('Browser LLM is not configured');
+  if (!LLM_MODEL) throw new Error('Browser LLM model is not configured');
   if (job.cancelled) throw new Error('Task stopped');
   const events = job.events || [];
   const followupIndex = events.findLastIndex((event) => event.type === 'follow-up');

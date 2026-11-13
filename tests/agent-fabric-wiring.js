@@ -590,7 +590,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
         sendBtn: { disabled: false },
         isStreaming: false,
         currentProvider: mode === 'direct' ? 'local' : 'openclaw',
-        currentModel: 'qwen3:8b',
+        currentModel: 'qwen3.8:27b-q4_K_M',
         interactionMode: mode,
         chatHistory: [],
         appendMessage() {}, persistDurableMessage() {}, boundSearchContext() {},
@@ -604,7 +604,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
         : voice + '\nwindow._frostTryAgentTask(' + JSON.stringify(text) + ');'}`, context);
       assert.deepStrictEqual(calls, [[text, surface, 'openclaw', ...(surface === 'voice' ? [undefined] : [])]], `${mode}/${surface}`);
       assert.strictEqual(context.currentProvider, providerBefore);
-      assert.strictEqual(context.currentModel, 'qwen3:8b');
+      assert.strictEqual(context.currentModel, 'qwen3.8:27b-q4_K_M');
       assert.strictEqual(context.chatHistory[0].channel, 'agent');
       }
     }

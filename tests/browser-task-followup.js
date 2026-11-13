@@ -21,7 +21,8 @@ function loadWorker(env = {}) {
     URL, Map, Buffer, AbortController,
     Date: class extends Date { static now() { return 0; } },
     process: { env: {
-      BROWSER_LLM_BASE_URL: 'http://planner.invalid', BROWSER_WORKER_TOKEN: 'test-token', ...env,
+      BROWSER_LLM_BASE_URL: 'http://planner.invalid', BROWSER_LLM_MODEL: 'local-fixture',
+      BROWSER_WORKER_TOKEN: 'test-token', ...env,
     }, once() {} },
     setTimeout(fn, ms) { const timer = { fn, ms }; timers.push(timer); return timer; },
     clearTimeout(timer) { timer.cleared = true; },
@@ -463,6 +464,14 @@ async function check(label, fn) {
       name: 'type', arguments: '{"ref":"e1","text":""}',
     } }] };
     assert.strictEqual((await api.plan({ prompt: 'Clear the field' }, {})).text, '');
+  });
+
+  await check('planner rejects missing model configuration before making a request', async () => {
+    for (const model of [undefined, '', '   ']) {
+      const { api, context, job } = loadWorker({ BROWSER_LLM_MODEL: model });
+      context.fetch = () => assert.fail('Missing model must not invoke inference');
+      await assert.rejects(api.plan(job, {}), /Browser LLM model is not configured/);
+    }
   });
 
   await check('planner selects its explicit endpoint, non-thinking budget and independent authentication', async () => {

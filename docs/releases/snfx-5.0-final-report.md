@@ -1,5 +1,9 @@
 # snfx.nl 5.0.0 — final implementation report
 
+Retired model identities are redacted. Historical measurements below describe
+the original deployment, not a replacement model. The measurement-trap register
+is unchanged.
+
 Deliverable 14. Written after the release shipped and was verified in
 production with the feature flag off. **The flag was later enabled deliberately
 on 2026-09-03 at ~11:18, on the owner's instruction; sections 1 and 12 are dated
@@ -97,7 +101,7 @@ part of the existing stack was rewritten.
   changes are to how the client drives them — when it calls, how it chunks,
   what it does while waiting — not to the endpoints themselves.
 - **The Ollama models.** The owner asked to keep them and they were kept.
-  `qwen3:8b` still answers. The latency fix was to stop asking it for output
+  The retired lightweight local model still answered. The latency fix was to stop asking it for output
   nobody consumed, not to swap it.
 - **The three.js fox scene and its loader.** The loader screen already existed;
   it simply was not gated on the fox. That was a wiring fix, not a rebuild.
@@ -133,7 +137,7 @@ hide. It is now gated on the model and its texture resolving.
 **3. The speech loop was slow.** Four separate problems, each measured or
 reasoned separately:
 
-- **`qwen3:8b` is a reasoning model.** Ollama returns chain-of-thought in a
+- **The retired lightweight local model was a reasoning model.** Ollama returns chain-of-thought in a
   separate field, so Frost never *spoke* it — but the tokens were generated on
   the GPU, counted against `max_tokens`, and thrown away. Roughly 1.9 s of
   invisible work per turn. **Measured:** time-to-first-token 2086 / 2003 /

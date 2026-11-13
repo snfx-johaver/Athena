@@ -328,7 +328,7 @@ module.exports = async function testDraftBridge({ source, row, config, completio
     assert.equal(models, beforeCancelled);
     cancelled = false;
     for (const [suffix, patch] of [
-      ['wrong-model', { model: 'qwen3:8b' }],
+      ['wrong-model', { model: 'qwen3.8:27b-q4_K_M' }],
       ['tool-bearing', { toolCalls: [{ name: 'exec' }] }],
       ['wrong-agent', { agentId: 'main' }],
       ['empty-visible-output', { text: '' }],

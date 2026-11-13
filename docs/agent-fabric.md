@@ -814,7 +814,7 @@ proof that a destination opened. Only worker snapshots and terminal events
 report execution results; malformed or missing planner actions fail explicitly.
 Planning uses the shared local-chat non-thinking option (`reasoning_effort:
 none`) and a 1024-token completion budget, retaining the 45-second request
-deadline. This prevents default Qwen reasoning from consuming the entire
+deadline. This prevents default model reasoning from consuming the entire
 deadline without producing an action. Timeouts are reported as planner
 timeouts, not as navigation or destination-policy failures.
 The planner receives the last eight successfully executed actions for the
