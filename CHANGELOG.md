@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.54.0](https://github.com/snfx-johaver/Athena/compare/v5.53.0...v5.54.0) (2026-11-13)
+
+
+### Added
+
+* **boards:** ship portable onboarding and actionable agent widgets ([607e7cc](https://github.com/snfx-johaver/Athena/commit/607e7cc5b0a997c2dfcc2031edb47c880fb3c796))
+
 ## [5.53.0](https://github.com/snfx-johaver/Athena/compare/v5.52.37...v5.53.0) (2026-11-13)
 
 
