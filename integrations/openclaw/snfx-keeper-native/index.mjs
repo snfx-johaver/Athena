@@ -1,5 +1,6 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { createHash } from 'node:crypto';
+import { createKeeperBoardStore, createKeeperBoardTools } from './board-tools.mjs';
 
 const UUID = '^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$';
 const id = { type: 'string', pattern: UUID };
@@ -413,18 +414,23 @@ export default definePluginEntry({
   description: 'Private/home Keeper reads and native-policy knowledge writes, including background runs.',
   register(api) {
     const config = api.pluginConfig || {};
+    const boardStore = createKeeperBoardStore();
     api.on('before_tool_call', (event, context) =>
       keeperWriteApproval(event, context, config));
     const names = [
       'keeper_capabilities', 'keeper_ontology', 'keeper_entities_search',
       'keeper_observations_search', 'keeper_observation_history', 'keeper_state_list',
       'keeper_graph_traverse', 'keeper_semantic_search',
+      'keeper_board_snapshot', 'keeper_board_publish',
       ...Object.keys(WRITE_TOOLS),
     ];
     for (const name of names) {
       api.registerTool({
         contextVersion: 2,
-        create: context => createKeeperTools({ config, context }).find(item => item.name === name),
+        create: context => name.startsWith('keeper_board_')
+          ? createKeeperBoardTools({ config, context, store: boardStore, requestKeeper,
+            bindReadTool, bindNativeRun, logger: api.logger }).find(item => item.name === name)
+          : createKeeperTools({ config, context }).find(item => item.name === name),
       }, { optional: true, names: [name] });
     }
   },

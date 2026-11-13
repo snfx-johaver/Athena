@@ -14,7 +14,7 @@ const PLUGINS = {
   'snfx-todo': ['index.mjs', 'openclaw.plugin.json', 'client.cjs'],
   'snfx-unifi': ['index.mjs', 'openclaw.plugin.json', 'client.mjs', 'controls.mjs', 'camera-widget.mjs', 'native-settings.mjs'],
   'snfx-portainer': ['index.mjs', 'openclaw.plugin.json', 'client.mjs'],
-  'snfx-keeper-native': ['index.mjs', 'openclaw.plugin.json', 'package.json'],
+  'snfx-keeper-native': ['index.mjs', 'board-facts.mjs', 'board-tools.mjs', 'openclaw.plugin.json', 'package.json'],
   'snfx-market-data': ['index.mjs', 'openclaw.plugin.json', 'package.json'],
 };
 

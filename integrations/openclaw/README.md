@@ -812,25 +812,45 @@ v2 model calls reject revoked, cross-session, changed-input and consumed
 bindings; writes retain their native final-effect permission and approval
 checks. Authenticated direct-operator calls retain their existing contract.
 
-Keeper board refreshes use current bounded native evidence, reuse it across
-the two exact canonical products, and preserve each successful receipt.
-Historical refresh summaries and filesystem board scripts are not a fallback.
-The maintained policy register remains required, including unchanged rules
-and explicit uninspected coverage.
-Board-only runs can request `presentation_catalog` with a `persona` to omit
-unrelated widgets. Model-driven Keeper semantic reads default to three
-records, preserving explicit limits and direct-operator defaults. After
-compaction, factual claims must be checked against the specific source
-records again, not a paraphrased summary.
-Keeper uses a compact job-specific preamble and one-result exact-name tool
-discovery instead of inheriting repeated generic refresh guidance. It still
-requires every observed policy and explicitly marks uninspected areas.
-The compact contract retains all six required publisher arguments and an
-object-shaped executive. Knowledge Browser records and provenance belong in
-the body, with the required executive metadata rather than optional action
-items or source links. Knowledge search previews are discovery, not full
-evidence; selected results must be read through hash-bound pages before making
-factual claims.
+Keeper board refreshes use `keeper_board_snapshot {}` followed by
+`keeper_board_publish {snapshot_id, interpretation?}`. Code, not the model,
+constructs the factual content and executive metadata for the exact
+`source-coverage` and `knowledge-browser` products. The optional interpretation
+is fenced separately as unverified interpretation/proposed next steps; it
+cannot replace source values, timestamps, coverage or metadata.
+
+The snapshot reads allowlisted native configuration declarations (never raw
+credentials/accounts), the complete current workspace `FROST.md`, Keeper
+capabilities, the latest 12 authorized observations by recorded time, and the
+existing configured infrastructure adapter. It preserves ordinary guidance,
+exact record values and returned validity/provenance, distinguishes declarations
+from effective enforcement/health, and leaves uninspected estate areas unknown.
+It does not infer a Gateway-wide schedule count, semantic similarity score,
+live connector health or changes from an old board. Failed reads are explicit;
+an unavailable record source is not an empty result.
+
+Snapshots are agent/session-bound, hash-checked and shared across factory
+contexts within the plugin generation. Concurrent collection is coalesced.
+Confirmed receipts are reused, while an uncertain write blocks automatic retry
+and identifies the unconfirmed canonical targets. Both exact persisted receipts
+are required for publication completion. Cancellation and current native
+final-effect permissions apply to each outgoing request. This adds no alternate
+ingest path, approval bypass, action binding or estate mutation.
+
+The bounded cache holds at most 32 snapshots for 24 hours; this freshness limit
+is not a claim about the configured scheduler's next run. Snapshot IDs do not
+survive process restart/plugin reload: a missing ID fails explicitly. Do not
+reconstruct or republish an interrupted snapshot automatically; reconcile its
+exact canonical rows/receipts first. Oversized factual registers fail rather
+than silently dropping rules or records. Publication proves storage, not source
+truth or rendered delivery. Historical summaries, shell discovery and legacy
+publication scripts are not fallbacks.
+
+The two tools are optional native v2 tools. Deployment must review their actual
+selection/grants and linked publisher packaging; source availability is not
+permission to activate or widen them. General semantic reads retain the
+three-record model default. Knowledge search previews remain discovery, not
+full evidence; use hash-bound pages for claims outside the code-backed refresh.
 
 Parent mount, service-auth middleware, extension dependencies, and isolated
 qualification requirements are documented in

@@ -64,6 +64,14 @@ try {
   assert.match(fs.readFileSync(path.join(publisher, 'index.mjs'), 'utf8'), /require\("\.\/safe-mcp-catalogue\.cjs"\)/);
   assert(fs.existsSync(path.join(publisher, 'safe-mcp-catalogue.cjs')));
   assert(fs.existsSync(path.join(publisher, 'agent-authorization.cjs')));
+  const loadBoardTools = spawnSync(process.execPath, ['--input-type=module', '-e',
+    'const {pathToFileURL}=await import("node:url");'
+      + 'const tools=await import(pathToFileURL(process.argv[1]));'
+      + 'if(typeof tools.createKeeperBoardTools!=="function")throw Error("Missing packaged Keeper board factory");',
+    path.join(buildRoot, 'bundle', 'extensions', 'snfx-keeper-native', 'board-tools.mjs')],
+  { encoding: 'utf8', timeout: 10000 });
+  assert.equal(loadBoardTools.status, 0,
+    `Keeper board tools and sibling canonical publisher must load from the actual fresh bundle: ${loadBoardTools.stderr}`);
   const workspace = path.join(root, 'native', 'state', 'workspace');
   assert.deepEqual(fs.readdirSync(workspace).sort(), [...GUIDANCE].sort(), 'no legacy projections or automatic detail loading');
   for (const name of GUIDANCE) assert.deepEqual(fs.readFileSync(path.join(workspace, name)),

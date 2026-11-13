@@ -3,18 +3,22 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 
 async function loadPlugin() {
   const file = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-keeper-native', 'index.mjs');
   const source = fs.readFileSync(file, 'utf8');
   const importLine = "import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';";
   assert.equal(source.split(importLine).length, 2);
-  const moduleSource = source.replace(importLine, 'const definePluginEntry = entry => entry;');
-  return (await import(`data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}`)).default;
+  assert.equal(source.split("'./board-tools.mjs'").length, 2);
+  const moduleSource = source.replace(importLine, 'const definePluginEntry = entry => entry;')
+    .replace("'./board-tools.mjs'", JSON.stringify(pathToFileURL(path.join(path.dirname(file), 'board-tools.mjs')).href));
+  return import(`data:text/javascript;base64,${Buffer.from(moduleSource).toString('base64')}`);
 }
 
 async function main() {
-  const plugin = await loadPlugin();
+  const pluginModule = await loadPlugin();
+  const plugin = pluginModule.default;
   const definitions = [];
   const hooks = [];
   plugin.register({ pluginConfig: { endpoint: 'https://snfx.invalid/api/frost/keeper-native' },
@@ -24,6 +28,7 @@ async function main() {
     'keeper_capabilities', 'keeper_ontology', 'keeper_entities_search',
     'keeper_observations_search', 'keeper_observation_history', 'keeper_state_list',
     'keeper_graph_traverse', 'keeper_semantic_search',
+    'keeper_board_snapshot', 'keeper_board_publish',
     'keeper_inventory_reconcile',
     'keeper_entity_resolve', 'keeper_observation_write', 'keeper_state_write', 'keeper_semantic_index',
   ];
@@ -54,11 +59,6 @@ async function main() {
   const envToken = process.env.SNFX_KNOWLEDGE_READ_TOKEN;
   process.env.SNFX_KNOWLEDGE_READ_TOKEN = 'x'.repeat(40);
   try {
-    const pluginSource = fs.readFileSync(path.join(__dirname, '..', 'integrations', 'openclaw',
-      'snfx-keeper-native', 'index.mjs'), 'utf8')
-      .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';",
-        'const definePluginEntry = entry => entry;');
-    const pluginModule = await import(`data:text/javascript;base64,${Buffer.from(pluginSource).toString('base64')}`);
     const ontologyTool = pluginModule.createKeeperTools({
       config: { endpoint: 'https://snfx.invalid/api/frost/keeper-native' }, context, fetchImpl: fakeFetch,
     }).find(tool => tool.name === 'keeper_ontology');
@@ -410,11 +410,6 @@ async function main() {
   }
 
   let currentChecks = 0;
-  const pluginSource = fs.readFileSync(path.join(__dirname, '..', 'integrations', 'openclaw',
-    'snfx-keeper-native', 'index.mjs'), 'utf8')
-    .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';",
-      'const definePluginEntry = entry => entry;');
-  const pluginModule = await import(`data:text/javascript;base64,${Buffer.from(pluginSource).toString('base64')}`);
   const revokedDuringFetch = pluginModule.createKeeperTools({
     config: { endpoint: 'https://snfx.invalid/api/frost/keeper-native' },
     fetchImpl: fakeFetch,
