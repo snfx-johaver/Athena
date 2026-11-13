@@ -454,6 +454,18 @@ request-supplied location. `host.json` and `recovery/` are private host-owned
 files. The worker checks a pinned SHA-256 of `compose.yaml` to prevent drift.
 Changing that file requires explicit operator review and updating the hash
 in `host.json`. Never automatically repin arbitrary edited configuration.
+
+An existing deployment may explicitly review one browser model environment
+transition as `existing.environmentTransition` with exactly `name`
+(`BROWSER_LLM_MODEL`), `from` and `to`. Values belong only in the private host
+review, never reusable source defaults. The original complete application
+invariant must match with the `from` value; no other environment, mount,
+network or topology change is admitted. After recreation, the exact `to`
+value is required before committing runtime identity. The durable restart
+intent records this phase for interrupted recovery. Once accepted, preflight
+rejects the old value. Image rollback retains the independently reviewed model
+correction. This does not automatically repin Compose inputs or independent
+containers; each authorized change still requires separate exact review.
 Do not make `status/` writable in the app's container.
 
 The Admin UI advertises only strictly newer releases. The host worker also

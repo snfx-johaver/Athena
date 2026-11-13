@@ -94,6 +94,7 @@ function existingFixture(name, options = {}) {
     HostConfig: { PortBindings: { '3000/tcp': [{ HostIp: '127.0.0.1', HostPort: '19999' }] } },
     Mounts: mounts, State: { Running: true, StartedAt: startedAt },
     NetworkSettings: { Networks: { external: { NetworkID: '5'.repeat(64), IPAMConfig: null } } } };
+  if (options.environmentTransition) app.Config.Env.push(`BROWSER_LLM_MODEL=${options.environmentTransition.from}`);
   const identity = { systemIdentifier: '12345678', oid: '16384', name: 'application_db', owner: 'app_owner' };
   const files = ['legacy.yml', 'environment'].map(file => {
     const full = path.join(root, file); fs.writeFileSync(full, 'reviewed ' + file);
@@ -102,6 +103,7 @@ function existingFixture(name, options = {}) {
   const config = { driver: 'existing-compose', root, project: 'reviewed-project', port: 19999, existing: {
     service: 'web', appContainerId: appId,
     applicationSha256: crypto.createHash('sha256').update(JSON.stringify(applicationInvariant(app))).digest('hex'),
+    ...(options.environmentTransition ? { environmentTransition: options.environmentTransition } : {}),
     projectDirectory: root, composeFiles: [files[0].path], files,
     database: { containerId: dbId, ...identity, user: 'app_owner', dedicatedApplicationDatabase: true },
     preservedContainers: [dbId, nativeId], preservedStartedAt: { [dbId]: startedAt, [nativeId]: startedAt },
@@ -129,6 +131,7 @@ function existingFixture(name, options = {}) {
     terminalPersistence: 0, lifecycleWrites: 0 }, writeCustody: [] }, degradedPlugins: [] };
   const page = { sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null };
   let changedOid = identity.oid, currentAppId = appId;
+  const candidateModel = options.afterModel || options.environmentTransition?.to;
   const run = (program, args, options = {}) => {
     calls.push({ program, args, options });
     if (program === 'docker' && args[0] === 'inspect') {
@@ -163,7 +166,13 @@ function existingFixture(name, options = {}) {
     }
     if (program === 'docker' && args.includes('psql') && args.at(-1).startsWith('CREATE DATABASE')) changedOid = '16385';
     if (program === 'docker' && args[0] === 'compose') {
-      if (args.includes('up')) { currentAppId = '6'.repeat(64); app.State.Running = true; }
+      if (args.includes('up')) {
+        currentAppId = '6'.repeat(64); app.State.Running = true;
+        if (config.existing.environmentTransition) {
+          app.Config.Env = app.Config.Env.filter(value => !value.startsWith('BROWSER_LLM_MODEL='));
+          app.Config.Env.push(`BROWSER_LLM_MODEL=${candidateModel}`);
+        }
+      }
       if (args.includes('ps')) return currentAppId;
     }
     if (program === 'docker' && args[0] === 'stop' && args[1] === currentAppId) app.State.Running = false;
@@ -298,6 +307,51 @@ async function main() {
     fs.appendFileSync(f.config.existing.files[1].path, 'drift');
     assert.throws(() => driver.preflight(), /file drift/);
     assert.equal(f.calls.some(c => ['stop', 'up', 'run', 'pg_dump'].some(arg => c.args.includes(arg))), false);
+  });
+  check('reviewed browser model transition is one-way, preserves unrelated invariants and survives interrupted identity persistence', () => {
+    const transition = { name: 'BROWSER_LLM_MODEL', from: 'fixture-before', to: 'fixture-after' };
+    const f = existingFixture('existing-model-transition', { environmentTransition: transition });
+    const driver = f.driver();
+    driver.preflight();
+    driver.select('fixture-image'); driver.stop(); driver.start();
+    const identityFile = path.join(f.root, 'existing-runtime.json');
+    const saved = readJson(identityFile);
+    assert.equal(saved.environmentTransitionApplied, true);
+    assert(f.app.Config.Env.includes('BROWSER_LLM_MODEL=fixture-after'));
+    driver.preflight();
+    f.app.Config.Env.push('UNREVIEWED=changed');
+    assert.throws(() => driver.preflight(), /environment\/topology drift/);
+    f.app.Config.Env.pop();
+    const modelIndex = f.app.Config.Env.findIndex(value => value.startsWith('BROWSER_LLM_MODEL='));
+    f.app.Config.Env[modelIndex] = 'BROWSER_LLM_MODEL=fixture-before';
+    assert.throws(() => driver.preflight(), /transition drift/, 'After acceptance the old model is no longer admitted');
+    f.app.Config.Env[modelIndex] = 'BROWSER_LLM_MODEL=fixture-after';
+    atomicJson(identityFile, { ...saved, appContainerId: '1'.repeat(64), environmentTransitionApplied: false });
+    f.app.Config.Image = 'fixture-image';
+    atomicJson(path.join(f.root, 'existing-restart.json'), {
+      reviewHash: saved.reviewHash, image: 'fixture-image', environmentTransitionApplied: true,
+    });
+    driver.validateConfig(true);
+    assert.equal(readJson(identityFile).environmentTransitionApplied, true);
+    assert(!fs.existsSync(path.join(f.root, 'existing-restart.json')));
+    driver.preflight();
+    driver.select('fixture-rollback-image'); driver.stop(); driver.start();
+    assert(f.app.Config.Env.includes('BROWSER_LLM_MODEL=fixture-after'), 'Image rollback preserves the separately reviewed model correction');
+  });
+  check('browser model transition rejects malformed reviews and incorrect candidate environment without committing success', () => {
+    const transition = { name: 'BROWSER_LLM_MODEL', from: 'fixture-before', to: 'fixture-after' };
+    const f = existingFixture('existing-model-rejection', { environmentTransition: transition, afterModel: 'unreviewed-model' });
+    for (const change of [{ name: 'PG_PASSWORD' }, { to: transition.from }, { to: '' }, { other: true }]) {
+      const copy = structuredClone(f.config);
+      Object.assign(copy.existing.environmentTransition, change);
+      assert.throws(() => validateReview(copy), /environment transition/);
+    }
+    const driver = f.driver();
+    driver.preflight(); driver.select('fixture-image'); driver.stop();
+    assert.throws(() => driver.start(), /transition drift/);
+    assert(!fs.existsSync(path.join(f.root, 'existing-runtime.json')), 'Failed readback must not commit a new runtime identity');
+    assert.equal(readJson(path.join(f.root, 'existing-restart.json')).environmentTransitionApplied, true);
+    assert.throws(() => driver.validateConfig(true), /transition drift/);
   });
   check('missing fixed native runner blocks existing-app preflight before any stop', () => {
     const f = existingFixture('existing-missing-native-runner');
