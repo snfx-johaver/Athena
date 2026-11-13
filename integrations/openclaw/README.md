@@ -817,6 +817,11 @@ the two exact canonical products, and preserve each successful receipt.
 Historical refresh summaries and filesystem board scripts are not a fallback.
 The maintained policy register remains required, including unchanged rules
 and explicit uninspected coverage.
+Board-only runs can request `presentation_catalog` with a `persona` to omit
+unrelated widgets. Model-driven Keeper semantic reads default to three
+records, preserving explicit limits and direct-operator defaults. After
+compaction, factual claims must be checked against the specific source
+records again, not a paraphrased summary.
 
 Parent mount, service-auth middleware, extension dependencies, and isolated
 qualification requirements are documented in

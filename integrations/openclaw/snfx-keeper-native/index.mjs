@@ -362,7 +362,9 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now
     parameters: { type: 'object', additionalProperties: false, properties, required },
     async execute(callId, input, signal, current) {
       if (typeof callId !== 'string' || !callId.trim()) throw new Error('Keeper requires a native tool call ID');
-      const params = inputObject(input);
+      const supplied = inputObject(input);
+      const params = name === 'keeper_semantic_search' && !isDirectOperator(current)
+        ? { ...supplied, limit: supplied.limit ?? 3 } : supplied;
       if (Object.keys(params).some(key => !Object.hasOwn(properties, key))) {
         throw new Error('Unknown Keeper tool input');
       }
@@ -397,7 +399,8 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now
         limit: { type: 'integer', minimum: 1, maximum: 50 },
         direction: { type: 'string', enum: ['incoming', 'outgoing'] },
         predicate: { type: 'string', maxLength: 120 } }, ['entity_id']),
-    post('keeper_semantic_search', '/semantic/search', 'Search indexed Keeper knowledge using configured pgvector retrieval.',
+    post('keeper_semantic_search', '/semantic/search', 'Search indexed Keeper knowledge using configured pgvector retrieval. '
+      + 'Model runs default to 3 results; use an explicit limit only to resolve a specific evidence gap.',
       { query: { type: 'string', minLength: 1, maxLength: 500 },
         limit: { type: 'integer', minimum: 1, maximum: 12 } }, ['query']),
     ...Object.keys(WRITE_TOOLS).map(name => createWriteTool({ name, config, context, fetchImpl, now })),

@@ -512,6 +512,12 @@ async function main() {
   }
   const invoke = (name, params) => registered[name].execute('tool-fixture', params);
   assert.deepEqual((await invoke('presentation_catalog', {})).details, catalog);
+  const keeperCatalog = (await invoke('presentation_catalog', { persona: 'keeper' })).details;
+  assert.deepEqual(keeperCatalog.boards.personas, ['keeper']);
+  assert.deepEqual(keeperCatalog.boards.targets.map(target => target.id), ['source-coverage', 'knowledge-browser']);
+  assert.equal(keeperCatalog.catalog, undefined);
+  assert(Buffer.byteLength(JSON.stringify(keeperCatalog)) < 1500, 'Scoped catalogue must stay bounded');
+  await assert.rejects(invoke('presentation_catalog', { persona: 'invented' }), /Unknown Council persona/);
   for (const widgetId of ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']) {
     const shown = await invoke('presentation_present_widget', { widgetId, behavior: ['open', 'highlight'] });
     assert.equal(shown.details.status, 'requested', 'Never claim the browser rendered');

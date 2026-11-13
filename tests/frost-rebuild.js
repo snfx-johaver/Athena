@@ -311,6 +311,10 @@ check('Keeper daily policy overview actively inventories controls without adding
   assert.match(message, /publish source-coverage first, then knowledge-browser/);
   assert.match(message, /Never use exec, shell, curl, legacy publish scripts, credential files or \.scout/);
   assert.match(message, /retain its exact receipt and finish the other target/);
+  assert.match(message, /presentation_catalog with \{"persona":"keeper"\}/);
+  assert.match(message, /keyword results have no semantic similarity score/);
+  assert.match(message, /If compaction occurs, reread the specific records/);
+  assert.match(message, /register is about observed estate controls, not a list of this refresh/);
   assert.doesNotMatch(buildNativeAutomation('grid', { cron: '0 8 * * *' }).nativeArguments.at(-1),
     /For Boundries and policies/);
 });

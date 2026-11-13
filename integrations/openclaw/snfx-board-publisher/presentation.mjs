@@ -140,11 +140,20 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
 
   api.registerTool({
     name: "presentation_catalog",
-    description: "Read the existing SNFX widget IDs, enabled state and private board personas. Does not read widget data or change layouts.",
-    parameters: objectSchema({}),
+    description: "Read the existing SNFX widget IDs, enabled state and private board personas. Optional persona returns only that persona's canonical board targets and evidence adapters, without unrelated widgets. Does not read widget data or change layouts.",
+    parameters: objectSchema({ persona: text(64) }),
     async execute(_id, params) {
-      exactObject(params, []);
-      return result(await catalog());
+      exactObject(params, ["persona"]);
+      if (params.persona !== undefined && !products.has(params.persona)) throw new Error("Unknown Council persona");
+      const data = await catalog();
+      if (params.persona === undefined) return result(data);
+      if (!data.boards.personas.includes(params.persona)) throw new Error("Council persona is unavailable");
+      return result({
+        version: data.version,
+        boards: { ...data.boards, personas: [params.persona],
+          targets: AUTOMATIONS.find(entry => entry.persona === params.persona).boards },
+        evidence: data.evidence,
+      });
     },
   });
 

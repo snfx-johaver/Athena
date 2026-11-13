@@ -164,6 +164,11 @@ async function main() {
         assert.equal(requests.at(-1).init.headers['x-openclaw-run-id'], hookContext.runId);
         assert.equal(requests.at(-1).init.headers['x-openclaw-invocation-kind'], undefined,
           'A model run must not masquerade as a direct operator');
+        const semantic = tools.keeper_semantic_search;
+        await semantic.execute('v2-call', finalize(semantic, { query: 'fixture' }));
+        assert.deepEqual(JSON.parse(requests.at(-1).init.body), { query: 'fixture', limit: 3 });
+        await semantic.execute('v2-call', finalize(semantic, { query: 'fixture', limit: 6 }));
+        assert.equal(JSON.parse(requests.at(-1).init.body).limit, 6, 'Explicit bounded evidence requests are preserved');
         const before = requests.length;
         for (const change of [{ runId: undefined }, { runId: 'not-a-run' },
           { sessionId: 'different' }, { sessionKey: 'agent:main:other' }, { agentId: 'keeper' }]) {
