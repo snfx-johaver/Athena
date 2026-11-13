@@ -1441,6 +1441,8 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
         ...await require('./lib/councilBoardEvidence').architectureEvidence(architecture, checkedAt) };
     },
     readRepository: () => readBoardRepositoryEvidence(),
+    readPulse: async () => require('./lib/pulseBoardFacts').buildPulseBoardFacts(
+      await homeAssistantWidgetSnapshot({ environmentOnly: true })),
     logger,
   }));
   app.use('/api/frost/keeper', createKeeperRouter({

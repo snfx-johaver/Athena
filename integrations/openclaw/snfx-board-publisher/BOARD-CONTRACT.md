@@ -54,6 +54,21 @@ agent layer. The existing `snfx-board-publisher` plugin provides these capabilit
   default ref/SHA, up to 20 open changes and five workflow runs. The credential
   stays app-side. A run for another SHA is not validation of the current commit;
   neither merged nor passing proves deployed.
+- Optional `pulse_boards_refresh` accepts `{}` and reads the explicitly configured
+  Home Assistant room-temperature mapping through `/api/frost/presentation/pulse`.
+  Code, not the model, builds both private PULSE products and executive metadata.
+  Original sample times/units and source-update times remain explicit; environment
+  is not health, sleep, activity or a comparable weekly series. Missing history
+  and chosen goals stay blocked. Malformed or future source observations fail.
+  The native prepare/finalize binding requires the actual physical session,
+  trusted run and current final-effect permission; permission/revocation is checked
+  again before publication. Both exact receipts are required, stamped with the
+  same source-facts hash and physical-session provenance. Same-run confirmed
+  receipts do not republish; concurrent or uncertain writes cannot retry.
+  Generic `presentation_publish_board` rejects PULSE model-authored content.
+  Existing trusted operator publishing/correction APIs remain available.
+  Install and admit this optional tool only after qualifying native effect-context
+  and permission callback support; deploy the app adapter before changing its job.
 
 Both inspectors accept `{}` only and use the same trusted private publishing
 credential at same-origin `/api/frost/presentation/infrastructure` and

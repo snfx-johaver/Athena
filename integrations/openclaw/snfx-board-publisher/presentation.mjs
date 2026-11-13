@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { createRequire } from "node:module";
+import { createPulseRefreshTool } from "./pulse-refresh.mjs";
 
 const require = createRequire(import.meta.url);
 const { validateWidgetPresentation, UPDATE_TYPE, CLEAR_TYPE } = require("../../../public/js/frost/widgetCoordinator");
@@ -87,7 +88,8 @@ function requiredText(value, limit, name) {
 }
 
 export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10000, fetchImpl = fetch }) {
-  async function request(path, body, assertCurrent) {
+  const pulseStore = new Map();
+  async function request(path, body, assertCurrent, signal) {
     if (!endpoint || token.length < 32) throw new Error("SNFX presentation access is not configured");
     const url = new URL(endpoint);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
@@ -100,7 +102,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       method: "POST", redirect: "error",
       headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
       body: JSON.stringify(body),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
     if (!response.ok) throw new Error(`SNFX presentation request failed: HTTP ${response.status}`);
     return response.json();
@@ -227,14 +229,13 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     }, { names: [name] });
   }
 
-  api.registerTool({
-    contextVersion: 2,
-    create: context => ({
+  const boardPublisher = (context, sourceBoundPulse = false) => ({
       name: "presentation_publish_board",
-      description: "Persist a canonical private Council board with executive metadata. Use the exact persona/boardId pair from AUTOMATIONS.json, never a slug, source path or persona name as boardId. No work/Scout or standalone CURATOR boards. ENVOY draft-queue may propose strict public-safe preview actions.",
+      description: "Persist a canonical private Council board with executive metadata. Use the exact persona/boardId pair from AUTOMATIONS.json, never a slug, source path or persona name as boardId. PULSE requires pulse_boards_refresh instead. No work/Scout or standalone CURATOR boards. ENVOY draft-queue may propose strict public-safe preview actions.",
       parameters: {
         ...objectSchema({
-          persona: { ...text(40), enum: [...products].filter(([, ids]) => ids.length).map(([persona]) => persona) },
+          persona: { ...text(40), enum: [...products].filter(([persona, ids]) => ids.length
+            && (sourceBoundPulse || persona !== "pulse")).map(([persona]) => persona) },
           boardId: { type: "string", enum: [...new Set([...products.values()].flat())] },
           title: text(200), summary: text(500), body_md: text(20000),
           executive: executiveSchema,
@@ -261,6 +262,9 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         };
         assertCurrent();
         exactObject(params, ["persona", "boardId", "title", "summary", "body_md", "executive", "draft_previews"]);
+        if (params.persona === "pulse" && !sourceBoundPulse) {
+          throw new Error("PULSE requires pulse_boards_refresh; model-authored wellbeing facts are not accepted");
+        }
         if (typeof params.boardId !== "string" || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(params.boardId)) {
           throw new Error("boardId requires a stable lowercase identifier");
         }
@@ -317,6 +321,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
             board_structure_version: 2,
             persona: params.persona, agentId: context.agentId, acting_agent_id: context.agentId,
             sessionKey: context.sessionKey, runId: context.runId || null,
+            ...(sourceBoundPulse ? { pulse_source_facts: context.pulseSourceFacts, physical_session_id: context.sessionId } : {}),
             ...(draftActions.length ? { action_items: draftActions } : {}),
             ...(normalized.executive ? { executive: normalized.executive } : {}) },
         }] }, assertCurrent);
@@ -327,7 +332,20 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         }
         return result({ status: "persisted", ...receipt.results[0] });
       },
-    }),
+    });
+  api.registerTool({
+    contextVersion: 2,
+    create: context => boardPublisher(context),
   }, { names: ["presentation_publish_board"] });
+  api.registerTool({
+    contextVersion: 2,
+    create: context => createPulseRefreshTool({
+      context, store: pulseStore, publisher: acting => boardPublisher(acting, true),
+      readFacts: (assertCurrent, signal) => request("/presentation/pulse", {}, () => {
+        signal?.throwIfAborted();
+        assertCurrent();
+      }, signal),
+    }),
+  }, { optional: true, names: ["pulse_boards_refresh"] });
   return { inspectInfrastructure: () => inspect("infrastructure") };
 }

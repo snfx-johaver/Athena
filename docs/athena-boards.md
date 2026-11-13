@@ -32,6 +32,17 @@ grant. Keep the token confined to the trusted private publisher. The endpoints
 accept no host/repository overrides, raw credentials, shell or write operations;
 GitHub credentials stay app-side in existing Admin/private configuration.
 
+The same trusted credential also reads the bounded configured environment
+projection at `POST /api/frost/presentation/pulse` with `{}` only. It accepts no
+entity, history, target or fact overrides. Native `pulse_boards_refresh` publishes
+both PULSE products from those code-generated facts, with exact paired receipts
+and source-hash provenance. It does not infer wellbeing from room temperature or
+turn missing weekly history/goals into completed reviews. The generic native
+publisher rejects model-authored PULSE reports; operator correction APIs are
+unchanged. This optional tool requires qualified native final-effect/run
+authority, app-adapter deployment and explicit tool admission before its
+source-backed job message is activated.
+
 Register or update a role with `POST /api/boards/roles`:
 
 ```json

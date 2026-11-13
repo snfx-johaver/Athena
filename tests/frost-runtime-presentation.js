@@ -480,7 +480,7 @@ async function main() {
     return registered;
   }
   const registered = tools();
-  assert.equal(Object.keys(registered).length, 7);
+  assert.equal(Object.keys(registered).length, 8);
   for (const name of ['infrastructure_inspect', 'repository_inspect']) {
     assert.deepEqual((await registered[name].execute('fixture', {})).details, evidenceFixture);
     await assert.rejects(registered[name].execute('fixture', { target: 'other' }), /Invalid presentation/);

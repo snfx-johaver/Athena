@@ -3,6 +3,12 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.41](https://github.com/snfx-johaver/Athena/compare/v5.52.40...v5.52.41) (2026-11-13)
+
+### Fixed
+
+* **pulse:** build both canonical boards from bounded configured source facts, preserve source age and evidence gaps, and require native run-bound paired publication receipts instead of model-authored wellbeing claims.
+
 ## [5.52.40](https://github.com/snfx-johaver/Athena/compare/v5.52.37...v5.52.40) (2026-11-13)
 
 
