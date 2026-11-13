@@ -1512,6 +1512,19 @@ the controlled 32K Qwen trial repeatedly compacted without completing its
 canonical products, so the trial flag was rolled back. Successful compaction
 or a terminal cron success is not accepted publication completion.
 
+The pinned 2026.10.6 runtime candidate includes `context-pressure-boundary.cjs`.
+Its mid-turn caller explicitly identifies the unchanged foreground as already
+included in a valid provider context measurement. The estimator then counts only
+pending input and trailing messages, not that system prompt a second time.
+Unmeasured requests, provider replay, other boundary callers, output reserves and
+context allocations retain native behavior. Both input/output module hashes are
+pinned; source drift fails before any file is written. The read-only
+`tests/context-pressure-runtime.cjs /app original|patched` qualifier runs the
+actual installed estimator and guard, including a false-pressure rejecting
+control, real pressure, disabled flag and post-compaction continuation. It does
+not prove live summarization or canonical publication; those remain required
+before enabling the repaired guard in production.
+
 Ordinary conversation in Agent mode uses the existing intent classifier's
 explicit `CONVERSATION` result, not an execution-receipt task. Text and voice
 keep the selected assistant/model. The server rejects conflicting integration

@@ -30,13 +30,15 @@ RUN set -eu; \
       *) echo "Installed GitHub CLI version did not match ${gh_version}" >&2; exit 1 ;; \
     esac; \
     rm -rf /usr/local/src/github-cli
-COPY upgrade-runtime.cjs openclaw-2026.11.2.cjs deferred-result-projection.cjs compaction-thinking-override.cjs durable-terminal-receipts.cjs durable-terminal-store.mjs agent-run-authority.cjs plugin-effect-context.mjs native-continuation-producer.cjs native-continuation-producer.mjs native-continuation-read.mjs native-continuity-journal-patch.cjs native-continuity-journal.mjs native-continuation-reset.cjs native-continuation-reset.mjs maintenance-config.cjs maintenance-config.mjs browser-dashboard-scopes.cjs /tmp/snfx-upgrade/
+COPY upgrade-runtime.cjs openclaw-2026.11.2.cjs deferred-result-projection.cjs compaction-thinking-override.cjs context-pressure-boundary.cjs durable-terminal-receipts.cjs durable-terminal-store.mjs agent-run-authority.cjs plugin-effect-context.mjs native-continuation-producer.cjs native-continuation-producer.mjs native-continuation-read.mjs native-continuity-journal-patch.cjs native-continuity-journal.mjs native-continuation-reset.cjs native-continuation-reset.mjs maintenance-config.cjs maintenance-config.mjs browser-dashboard-scopes.cjs /tmp/snfx-upgrade/
 RUN node /tmp/snfx-upgrade/upgrade-runtime.cjs /app \
     && node --check /app/node_modules/@openclaw/ai/dist/provider-transport-turn-state-O5JWdUL4.mjs \
     && node --check /app/node_modules/@openclaw/ai/dist/openai-completions-transport-BV-OXX85.mjs
 RUN node --check /app/dist/tool-search-D_s5U4af.mjs
 RUN node --check /app/dist/compact-CtMGhqaR.mjs
 RUN node --check /app/dist/agent-core-CTKWI3oI.mjs
+RUN node --check /app/dist/context-engine-lifecycle-IG5n3p4a.mjs
+RUN node --check /app/dist/attempt-system-prompt-prepare-CPDfxUUf.mjs
 RUN node --check /app/dist/agent-job-DnnZJ7iX.mjs \
     && node --check /app/dist/session-lifecycle-events-CfTrpgyR.mjs \
     && node --check /app/dist/snfx-durable-terminal-store.mjs
@@ -66,6 +68,7 @@ RUN node --check /app/dist/agent-turn-service-BYPyyepV.mjs \
     && node --check /app/dist/openclaw-state-worker-runtime-C2bD2ltd.mjs
 LABEL org.snfx.deferred-result-projection="lossless-json-details-v1"
 LABEL org.snfx.compaction-thinking="explicit-off-template-precedence-v1"
+LABEL org.snfx.context-pressure="provider-boundary-foreground-once-v1"
 LABEL org.snfx.terminal-receipts="native-durable-snapshots-v1"
 LABEL org.snfx.native-continuity="native-registry-journal-v1"
 RUN node --check /app/dist/snfx-maintenance-config.mjs \
