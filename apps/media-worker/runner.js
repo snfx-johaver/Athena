@@ -4,6 +4,7 @@ const http = require('node:http');
 const fs = require('node:fs/promises');
 const { createReadStream, createWriteStream, constants } = require('node:fs');
 const { pipeline } = require('node:stream/promises');
+const { Transform } = require('node:stream');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn, execFile } = require('node:child_process');
@@ -12,6 +13,7 @@ const { createBatches, previewEvidence } = require('./batches');
 const tracks = require('./tracks');
 const { createCatalogue } = require('./catalogue');
 const { fileStamp } = require('./metadata');
+const { DEFAULT_POLICY, validatePolicy } = require('./policy');
 const execute = promisify(execFile);
 const ID = /^[a-f0-9]{32}$/;
 const OPERATIONS = new Set(['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr', 'remux', 'remuxclean', 'dv7-to-p8', 'subtitle-pipeline', 'extract', 'transcribe', 'clean', 'translate', 'sync']);
@@ -26,9 +28,12 @@ function bind(source, destination, readonly = false) {
   const entry = 'src=' + source;
   return `type=bind,"${entry.replace(/"/g, '""')}",dst=${destination}${readonly ? ',readonly' : ''}`;
 }
-async function hash(file) {
+async function hash(file, onProgress, signal) {
   const result = crypto.createHash('sha256');
-  for await (const chunk of createReadStream(file)) result.update(chunk);
+  let processed = 0;
+  for await (const chunk of createReadStream(file, { signal })) {
+    result.update(chunk); processed += chunk.length; onProgress?.(processed);
+  }
   return result.digest('hex');
 }
 async function atomic(file, value) {
@@ -56,7 +61,7 @@ async function regular(file) {
 function project(job) {
   return {
     id: job.id, title: job.title, operation: job.operation, status: job.status, phase: job.phase,
-    percent: job.percent ?? null, profile: job.profile, language: job.language,
+    percent: job.percent ?? null, profile: job.profile, language: job.language, limits: job.limits || null,
     createdAt: job.createdAt, finishedAt: job.finishedAt || null,
     message: job.message || null,
     result: job.result ? { sourceBytes: job.result.sourceBytes, outputBytes: job.result.outputBytes,
@@ -91,7 +96,7 @@ async function hostMemoryAvailable() {
 }
 
 function createWorker(rawConfig, { command = execute, launch = spawn, now = () => new Date().toISOString(),
-  memoryAvailable = hostMemoryAvailable } = {}) {
+  memoryAvailable = hostMemoryAvailable, clock = () => Number(process.hrtime.bigint() / 1000000n) } = {}) {
   const config = configuration(rawConfig);
   const records = new Map();
   const remember = job => {
@@ -249,7 +254,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     const evidence = await inspect(providerPath);
     return { ...tracks.planTracks(evidence.info, keepLanguages, originalLanguage), sourcePin: evidence.sourcePin };
   }
-  async function snapshot(file, destination, signal, expected) {
+  async function snapshot(file, destination, signal, expected, onProgress) {
     const handle = await fs.open(file, constants.O_RDONLY | constants.O_NOFOLLOW);
     try {
       const before = fileStamp(await handle.stat({ bigint: true }));
@@ -260,7 +265,11 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       if (await fs.realpath(file) !== file || before.dev !== current.dev || before.ino !== current.ino) {
         throw reject('Source path changed before snapshot', 409);
       }
-      await pipeline(handle.createReadStream({ autoClose: false }),
+      let copied = 0;
+      const progress = new Transform({ transform(chunk, _encoding, done) {
+        copied += chunk.length; onProgress?.(copied); done(null, chunk);
+      } });
+      await pipeline(handle.createReadStream({ autoClose: false }), progress,
         createWriteStream(destination, { flags: 'wx', mode: 0o600 }), { signal });
       const after = fileStamp(await handle.stat({ bigint: true }));
       if (JSON.stringify(before) !== JSON.stringify(after)) {
@@ -289,10 +298,11 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       throw reject('Invalid provider file identity');
     }
   }
-  async function start(input, owner, expectedSource, expectedTrackPlan, expectedSubtitle) {
+  async function start(input, owner, expectedSource, expectedTrackPlan, expectedSubtitle, executionPolicy = DEFAULT_POLICY) {
     if (catalogue.running()) throw reject('A read-only inventory scan is active; stop it or wait before processing', 409);
     if (active) throw reject('One media operation is already active; no second job started', 409);
     validateInput(input, owner);
+    const policy = validatePolicy(executionPolicy);
     const cleanupPlan = input.operation === 'remuxclean' ? await trackPlan(input.source, input.keepLanguages, input.originalLanguage) : null;
     if (expectedTrackPlan && cleanupPlan?.sha256 !== expectedTrackPlan) throw reject('Track preview changed; no processing started', 409);
     if (active) throw reject('One media operation is already active; no second job started', 409);
@@ -339,6 +349,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       if (existing) await regular(target);
       const job = { id: current.id, owner, title: input.title, operation: input.operation, language: input.language,
         profile: encoding ? 'nvenc-1080-sdr' : 'cpu', createdAt: now(), status: 'starting', phase: 'preparing',
+        limits: { maxRuntimeHours: policy.maxRuntimeHours, stallMinutes: policy.stallMinutes },
         source, expectedSource: expectedSource || cleanupPlan?.sourcePin, trackPlan: cleanupPlan,
         subtitle, expectedSubtitle, subtitleLanguage: input.subtitleLanguage,
         sourceLanguage: input.sourceLanguage, stages: input.stages, directory, target,
@@ -361,6 +372,8 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       '-e', 'MEDIA_SUBTITLE_SOURCE_LANGUAGE=' + job.subtitleLanguage);
     else if (job.sourceLanguage) args.push('-e', 'MEDIA_SUBTITLE_SOURCE_LANGUAGE=' + job.sourceLanguage);
     if (job.stages) args.push('-e', 'MEDIA_SUBTITLE_STAGES=' + JSON.stringify(job.stages));
+    args.push('-e', 'MEDIA_MAX_RUNTIME_SECONDS=' + job.limits.maxRuntimeHours * 3600,
+      '-e', 'MEDIA_STALL_SECONDS=' + job.limits.stallMinutes * 60);
     if (job.profile === 'nvenc-1080-sdr') {
       args.push('--gpus', 'device=0', '-e', 'NVIDIA_DRIVER_CAPABILITIES=compute,video,utility');
     }
@@ -380,7 +393,14 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     let monitor, deadline, diagnostic = 0, pending = '', cleanupFailed = false;
     let checking = null, saving = Promise.resolve();
     let log;
-    const stop = reason => stopContainer(current, reason).catch(error => {
+    let lastAdvance = clock();
+    const progress = new Map();
+    const advance = (phase, processed = 0) => {
+      if (!progress.has(phase) || processed > progress.get(phase)) {
+        progress.set(phase, processed); lastAdvance = clock();
+      }
+    };
+    const stop = reason => current.canceled ? Promise.resolve() : stopContainer(current, reason).catch(error => {
       current.reason = 'Worker stop could not be confirmed';
       console.error('Media stop failed:', error.message);
     });
@@ -389,11 +409,29 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       job.status = 'running';
       job.phase = 'snapshotting-source';
       await save(job);
-      deadline = setTimeout(() => { void stop('Operation exceeded its eight-hour deadline'); }, 8 * 3600000);
+      if (job.limits.maxRuntimeHours) deadline = setTimeout(() => {
+        void stop('Operation reached its configured ' + job.limits.maxRuntimeHours + '-hour deadline');
+      }, job.limits.maxRuntimeHours * 3600000);
       monitor = setInterval(() => {
         if (checking || current.canceled) return;
         checking = (async () => {
           try {
+            for (const name of ['audio.wav', 'initial.srt', 'prepared.srt', 'output.mkv', 'output.mp4',
+              'output.srt', 'dv7.hevc', 'dv81.hevc', 'timestamps.txt', 'encoded.hevc', 'dolby.hevc',
+              'source-rpu.bin', 'output-rpu.bin', 'output-timestamps.txt']) {
+              const info = await fs.lstat(path.join(job.directory, name)).catch(error => {
+                if (error.code === 'ENOENT') return null;
+                throw error;
+              });
+              if (info) {
+                if (!info.isFile()) throw reject('Invalid scratch progress artifact', 409);
+                advance('file:' + name, info.size);
+              }
+            }
+            if (clock() - lastAdvance >= job.limits.stallMinutes * 60000) {
+              await stop('No measurable processing progress for ' + job.limits.stallMinutes + ' minutes; only this media job was stopped');
+              return;
+            }
             if (await memoryAvailable() < 2 * 1024 ** 3) await stop('Host memory reserve fell below 2 GiB; only this media job was stopped');
             const capacity = await fs.statfs(config.scratch);
             if (Number(capacity.bavail) * Number(capacity.bsize) < 1024 ** 3) {
@@ -405,9 +443,11 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
           } catch { await stop('Resource capacity could not be observed; only this media job was stopped'); }
         })().finally(() => { checking = null; });
       }, job.profile === 'nvenc-1080-sdr' ? 500 : 2000);
-      await snapshot(job.source.local, path.join(job.directory, 'source'), current.abort.signal, job.expectedSource);
+      await snapshot(job.source.local, path.join(job.directory, 'source'), current.abort.signal, job.expectedSource,
+        copied => advance('snapshotting-source', copied));
       if (job.trackPlan) await atomic(path.join(job.directory, 'track-plan.json'), job.trackPlan);
-      if (job.subtitle) await snapshot(job.subtitle.local, path.join(job.directory, 'subtitle.srt'), current.abort.signal, job.expectedSubtitle);
+      if (job.subtitle) await snapshot(job.subtitle.local, path.join(job.directory, 'subtitle.srt'), current.abort.signal, job.expectedSubtitle,
+        copied => advance('snapshotting-subtitle', copied));
       current.abort.signal.throwIfAborted();
       if (await memoryAvailable() < 8 * 1024 ** 3) throw reject('Host memory headroom changed; no processor started', 409);
       if (job.profile === 'nvenc-1080-sdr') {
@@ -438,6 +478,9 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
           try { value = JSON.parse(line); } catch { continue; }
           if (!/^[a-z-]{1,40}$/.test(value.phase || '')) continue;
           job.phase = value.phase;
+          if (value.processed === undefined) advance(value.phase,
+            Number.isFinite(value.percent) && value.percent >= 0 && value.percent <= 100 ? value.percent : 0);
+          else if (Number.isSafeInteger(value.processed) && value.processed >= 0) advance(value.phase, value.processed);
           if (typeof value.percent === 'number' && value.percent >= 0 && value.percent <= 100) job.percent = value.percent;
           saving = saving.then(() => save(job));
         }
@@ -446,7 +489,6 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         child.once('error', rejectPromise);
         child.once('close', resolve);
       });
-      clearInterval(monitor); clearTimeout(deadline);
       if (checking) await checking;
       await saving;
       if (current.canceled) {
@@ -462,7 +504,10 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         }
         const output = path.join(job.directory, result.output);
         await regular(output);
-        if (await hash(output) !== result.outputSha256) throw reject('Output checksum changed');
+        if (await hash(output, bytes => advance('validating-output-hash', bytes), current.abort.signal) !== result.outputSha256) {
+          throw reject('Output checksum changed');
+        }
+        current.abort.signal.throwIfAborted();
         job.result = result; job.status = 'review'; job.percent = 100;
         job.message = 'Output ready for review, not applied. Preview and explicitly accept or decline.';
       }
@@ -483,7 +528,9 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
           console.error('Media container cleanup failed:', error.message);
         }
       }
-      if (!cleanupFailed) for (const name of ['source', 'subtitle.srt', 'audio.wav', 'initial.srt', 'prepared.srt', 'track-plan.json', 'dv7.hevc', 'dv81.hevc', 'timestamps.txt']) {
+      if (!cleanupFailed) for (const name of ['source', 'subtitle.srt', 'audio.wav', 'initial.srt', 'prepared.srt',
+        'track-plan.json', 'dv7.hevc', 'dv81.hevc', 'timestamps.txt', 'encoded.hevc', 'dolby.hevc',
+        'source-rpu.bin', 'output-rpu.bin', 'output-timestamps.txt']) {
         try { await fs.unlink(path.join(job.directory, name)); }
         catch (error) {
           if (error.code !== 'ENOENT') {

@@ -16,6 +16,48 @@ processor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(processor)
 
 
+class ExecutionPolicy(unittest.TestCase):
+    def test_execution_limits_are_explicit_and_never_treat_invalid_values_as_unlimited(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(processor.execution_limits(), (0, 3600))
+        with patch.dict(os.environ, {"MEDIA_MAX_RUNTIME_SECONDS": "43200", "MEDIA_STALL_SECONDS": "120"}, clear=True):
+            self.assertEqual(processor.execution_limits(), (43200, 120))
+        for name, value in (("MEDIA_MAX_RUNTIME_SECONDS", "-1"), ("MEDIA_MAX_RUNTIME_SECONDS", "604801"),
+                            ("MEDIA_STALL_SECONDS", "0"), ("MEDIA_STALL_SECONDS", "86401"),
+                            ("MEDIA_STALL_SECONDS", "1.5")):
+            with patch.dict(os.environ, {name: value}, clear=True):
+                with self.assertRaisesRegex(ValueError, "execution limits"):
+                    processor.execution_limits()
+
+    def test_only_new_phase_or_advancing_measurement_resets_progress(self):
+        with patch.object(processor.time, "monotonic", return_value=10) as clock:
+            processor._progress.update(last=0, marks={})
+            processor.advance("encoding", 100)
+            self.assertEqual(processor._progress["last"], 10)
+            clock.return_value = 20
+            processor.advance("encoding", 100)
+            processor.advance("encoding", 99)
+            self.assertEqual(processor._progress["last"], 10)
+            processor.advance("encoding", 101)
+            self.assertEqual(processor._progress["last"], 20)
+            clock.return_value = 30
+            processor.advance("hashing-output", 0)
+            self.assertEqual(processor._progress["last"], 30)
+
+    def test_independent_alarm_matches_policy_and_is_removed_after_completion(self):
+        monitor = SimpleNamespace(start=lambda: None, join=lambda: None)
+        with patch.object(processor.signal, "alarm", create=True) as alarm, \
+                patch.object(processor.signal, "signal") as handler, \
+                patch.object(processor.signal, "SIGALRM", 14, create=True), \
+                patch.object(processor.threading, "Thread", return_value=monitor), \
+                patch.dict(os.environ, {"MEDIA_MAX_RUNTIME_SECONDS": "43200"}, clear=True):
+            with processor.progress_watchdog():
+                self.assertEqual(alarm.call_args.args, (43200,))
+                with self.assertRaisesRegex(TimeoutError, "watchdog"):
+                    handler.call_args.args[1](14, None)
+            self.assertEqual(alarm.call_args.args, (0,))
+
+
 class SubtitleStages(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
@@ -135,6 +177,42 @@ class SubtitleStages(unittest.TestCase):
              "width": 3840, "height": 2160, "avg_frame_rate": "24/1",
              "color_transfer": "smpte2084", "color_primaries": "bt2020",
              "color_space": "bt2020nc", "color_range": "tv"}]}
+
+    def test_dolby_preservation_never_treats_dual_layer_or_tag_only_input_as_qualified(self):
+        info = self.hdr_info()
+        container = SimpleNamespace(stdout=b'{"container":{"type":"Matroska"},"tracks":[{"id":0,"type":"video"}]}')
+        with patch.object(processor.subprocess, "run", return_value=container), patch.object(processor, "run") as run:
+            for profile in (4, 7):
+                info["streams"][0]["side_data_list"] = [{"dv_profile": profile}]
+                with self.assertRaisesRegex(ValueError, "Unsupported Dolby Vision profile"):
+                    processor.encode("hdr-transcode", info, False)
+            for record in ({"dv_profile": 8, "dv_bl_signal_compatibility_id": 1, "el_present_flag": 1},
+                           {"dv_profile": 8, "dv_bl_signal_compatibility_id": 4, "el_present_flag": 0}):
+                info["streams"][0]["side_data_list"] = [{**record, "rpu_present_flag": 1, "bl_present_flag": 1}]
+                with self.assertRaisesRegex(ValueError, "single-layer profiles"):
+                    processor.encode("hdr-transcode", info, False)
+            info["streams"][0]["side_data_list"] = [{"dv_profile": 5, "dv_bl_signal_compatibility_id": 0,
+                                                    "el_present_flag": 0, "rpu_present_flag": 1, "bl_present_flag": 1}]
+            with patch.object(processor, "frame_metadata", return_value=[]):
+                with self.assertRaisesRegex(ValueError, "profile tag alone"):
+                    processor.encode("hdr-transcode", info, False)
+            run.assert_not_called()
+
+    def test_complete_frame_timestamp_inventory_rejects_empty_reversed_and_nonfinite_values(self):
+        with tempfile.TemporaryDirectory() as directory:
+            file = Path(directory) / "timestamps.txt"
+            for text in ("# timecode format v2\n", "0\n42\n41\n", "nan\n", "inf\n", "-1\n"):
+                file.write_text(text)
+                with self.assertRaises(ValueError):
+                    processor.timestamp_count(file)
+            file.write_text("# timecode format v2\n0\n41.666667\n83.333333\n")
+            self.assertEqual(processor.timestamp_count(file), 3)
+            final = Path(directory) / "output-timestamps.txt"
+            final.write_text("# timestamp format v2\n0\n41.666667\n84\n")
+            processor.verify_timestamps(file, final, 2)
+            final.write_text("# timestamp format v2\n0\n42\n83.333333\n")
+            with self.assertRaisesRegex(ValueError, "frame alignment"):
+                processor.verify_timestamps(file, final, 2)
 
     def test_hdr_preservation_keeps_exact_static_metadata_and_never_uses_gpu(self):
         metadata = [{"side_data_type": "Mastering display metadata",

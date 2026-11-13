@@ -189,6 +189,19 @@ async function main() {
     });
     const input = { source: '/movies/Title, with comma.mkv', title: 'Fixture', operation: 'transcode',
       language: 'nl', confirm: true };
+    await check('legacy daily allowances retain zero/finite semantics while explicit no-cap and execution limits validate strictly', () => {
+      const { maxRuntimeHours, stallMinutes, ...legacy } = { ...DEFAULT_POLICY, dailyLimit: 20 };
+      assert.equal(validatePolicy(legacy).dailyLimit, 20);
+      assert.equal(validatePolicy(legacy).maxRuntimeHours, 0);
+      assert.equal(validatePolicy(legacy).stallMinutes, 60);
+      assert.equal(validatePolicy({ ...legacy, dailyLimit: 0 }).dailyLimit, 0);
+      assert.equal(validatePolicy({ ...legacy, dailyLimit: null }).dailyLimit, null);
+      for (const change of [{ dailyLimit: -1 }, { dailyLimit: 501 }, { dailyLimit: 'unlimited' },
+        { maxRuntimeHours: null }, { maxRuntimeHours: -1 }, { maxRuntimeHours: 169 },
+        { stallMinutes: 0 }, { stallMinutes: 1441 }, { stallMinutes: 1.5 }]) {
+        assert.throws(() => validatePolicy({ ...DEFAULT_POLICY, ...change }), { status: 400 });
+      }
+    });
     const batchState = path.join(root, 'batch-state');
     const receipts = new Map(), submitted = [];
     let clock = Date.parse('2026-11-16T12:00:00Z'), generation = 1;
@@ -197,8 +210,9 @@ async function main() {
     const fakeWorker = {
       validateInput: worker.validateInput,
       pin: async () => fixturePin(),
-      start: async (value, _owner, expected) => {
+      start: async (value, _owner, expected, _tracks, _subtitle, policy) => {
         assert.deepEqual(expected, fixturePin());
+        assert.deepEqual(policy, validatePolicy(policy), 'Queued starts must receive the canonical saved policy');
         const receipt = { id: String(submitted.length + 1).padStart(32, 'a'), status: 'running' };
         receipts.set(receipt.id, receipt); submitted.push(value); return receipt;
       },
@@ -341,6 +355,11 @@ async function main() {
       await queue.preview(inputs, owner, requestId);
       await queue.submit({ requestId, inputs, mode: 'manual', confirm: true }, owner);
       await assert.rejects(queue.start(inputs[0], owner), /unresolved batch/);
+      await queue.setPolicy({ ...DEFAULT_POLICY, dailyLimit: null, maxRuntimeHours: 48, stallMinutes: 45 }, owner);
+      await queue.start(selection('explicit-no-cap'), owner);
+      assert.equal((await queue.list(owner)).usedToday, 2, 'No daily cap must allow work past the previous allowance');
+      await queue.setPolicy({ ...DEFAULT_POLICY, dailyLimit: 0 }, owner);
+      await assert.rejects(queue.start(selection('zero-still-pauses'), owner), /Daily media start limit/);
       queue.close();
       const second = createBatches(path.join(root, 'manual-refunds'), { now: () => clock, timers: false, worker: {
         ...fakeWorker, start: async () => {
@@ -539,6 +558,64 @@ async function main() {
       assert(calls.some(call => call.args[0] === 'rm' && call.args.at(-1) === 'athena-media-' + next.id));
       assert.equal(await fs.readFile(source, 'utf8'), 'reviewed smaller fixture');
     });
+    await check('jobs pin policy into both execution layers; repeated progress cannot evade the stall guard and an optional deadline stops only its job', async () => {
+      const originalInterval = global.setInterval, originalTimeout = global.setTimeout;
+      let monitor, deadlineCallback, elapsed = 0;
+      const timers = [];
+      global.setInterval = callback => { monitor = callback; return originalInterval(() => {}, 3600000); };
+      global.setTimeout = (callback, duration, ...args) => {
+        if (duration >= 3600000) { timers.push(duration); deadlineCallback = callback; }
+        return originalTimeout(callback, duration, ...args);
+      };
+      const guarded = createWorker({ ...config, state: path.join(root, 'policy-state') }, {
+        command, launch, memoryAvailable, clock: () => elapsed,
+      });
+      const launched = async before => {
+        for (let count = 0; count < 200 && launchCount === before; count++) {
+          await new Promise(resolve => originalTimeout(resolve, 5));
+        }
+        assert(launchCount > before, 'Processor must really start');
+      };
+      try {
+        await guarded.init();
+        const before = launchCount;
+        const policy = { ...DEFAULT_POLICY, maxRuntimeHours: 12, stallMinutes: 2 };
+        const job = await guarded.start(input, owner, undefined, undefined, undefined, policy);
+        policy.maxRuntimeHours = 1;
+        await launched(before);
+        assert.equal((await guarded.read(job.id)).limits.maxRuntimeHours, 12, 'Policy is pinned, not a mutable reference');
+        assert.deepEqual(timers, [12 * 3600000]);
+        const args = calls.findLast(call => call.args[0] === 'create').args;
+        assert(args.includes('MEDIA_MAX_RUNTIME_SECONDS=43200'));
+        assert(args.includes('MEDIA_STALL_SECONDS=120'));
+        runningChild.stdout.write('{"phase":"encoding","processed":100,"percent":99}\n');
+        elapsed = 119000; monitor();
+        await new Promise(resolve => originalTimeout(resolve, 20));
+        assert.equal((await guarded.read(job.id)).status, 'running');
+        runningChild.stdout.write('{"phase":"encoding","processed":101,"percent":99}\n');
+        elapsed = 238000; monitor();
+        await new Promise(resolve => originalTimeout(resolve, 20));
+        assert.equal((await guarded.read(job.id)).status, 'running', 'Real advancement works beyond capped percent');
+        runningChild.stdout.write('{"phase":"encoding","processed":101,"percent":99}\n');
+        elapsed = 240000; monitor();
+        assert.match((await wait(job.id, 'canceled', guarded)).message, /No measurable processing progress/);
+
+        const nextBefore = launchCount;
+        const next = await guarded.start({ ...input, operation: 'remux' }, owner, undefined, undefined, undefined,
+          { ...DEFAULT_POLICY, maxRuntimeHours: 1 });
+        await launched(nextBefore);
+        deadlineCallback();
+        assert.match((await wait(next.id, 'canceled', guarded)).message, /configured 1-hour deadline/);
+
+        timers.length = 0;
+        const lastBefore = launchCount;
+        const unlimited = await guarded.start({ ...input, operation: 'compatibility' }, owner);
+        await launched(lastBefore);
+        assert.deepEqual(timers, [], 'No hidden eight-hour timer remains');
+        assert(calls.findLast(call => call.args[0] === 'create').args.includes('MEDIA_MAX_RUNTIME_SECONDS=0'));
+        await guarded.cancel(unlimited.id, owner);
+      } finally { global.setInterval = originalInterval; global.setTimeout = originalTimeout; }
+    });
     await check('application action validation refuses arbitrary paths, unconfirmed writes and invalid review identities before network access', async () => {
       for (const input of [{}, { kind: 'movie', fileId: 1, libraryId: 1, operation: 'transcode', confirm: false },
         { kind: 'movie', fileId: 1, libraryId: 1, operation: 'transcode', confirm: true, source: '/etc/passwd' }]) {
@@ -623,13 +700,14 @@ async function main() {
         [path.join(__dirname, 'media-processor.py')], { encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024 });
       assert.ifError(result.error);
       assert.equal(result.status, 0, result.stdout + result.stderr);
-      assert.match(result.stderr, /Ran 15 tests/);
+      assert.match(result.stderr, /Ran 20 tests/);
     });
     await check('review presentation escapes provider text, reports measured output and distinguishes DV remux from HDR encoding', async () => {
       const controls = view.controls({ kind: 'movie', fileId: 1, libraryId: 2, title: '<script>', dynamicRange: 'Dolby Vision HDR' }, 'optimize');
       assert.match(controls, /dv7-to-p8/);
       assert.match(controls, /hdr-to-sdr/);
-      assert.doesNotMatch(controls, /transcode|<script>/);
+      assert.match(controls, /hdr-transcode/);
+      assert.doesNotMatch(controls, /&quot;operation&quot;:&quot;transcode&quot;|<script>/);
       const hdrControls = view.controls({ kind: 'movie', fileId: 1, libraryId: 2, title: 'HDR', dynamicRange: 'HDR10' }, 'optimize');
       assert.match(hdrControls, /hdr-transcode/);
       const html = view.renderJobs([{ id: 'a'.repeat(32), operation: 'dv7-to-p8', title: '<script>',

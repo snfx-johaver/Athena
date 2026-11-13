@@ -120,7 +120,7 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
     if (closed || fault) return;
     let changed = await refreshReceipts();
     const running = state.batches.some(batch => batch.items.some(item => item.status === 'running'));
-    if (!running && usedToday() < state.policy.dailyLimit) {
+    if (!running && (state.policy.dailyLimit === null || usedToday() < state.policy.dailyLimit)) {
       const batch = state.batches.find(value => !value.paused
         && (value.mode === 'manual' || state.overrideUntil > now()
           || state.policy.automatic && inWindow(state.policy, now()))
@@ -138,7 +138,7 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
           state.started.push(now());
           reserved = true;
           await save();
-          const receipt = await worker.start(item.input, batch.owner, item.sourcePin, item.trackPlan?.sha256, item.subtitlePin);
+          const receipt = await worker.start(item.input, batch.owner, item.sourcePin, item.trackPlan?.sha256, item.subtitlePin, state.policy);
           item.jobId = receipt.id;
           item.status = 'running';
         } catch (error) {
@@ -345,7 +345,9 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
       authorize(owner);
       if (closed || fault) throw reject('Scheduler inspection and explicit recovery required before starting work', 409);
       worker.validateInput(input, owner);
-      if (usedToday() >= state.policy.dailyLimit) throw reject('Daily media start limit reached; no job started', 409);
+      if (state.policy.dailyLimit !== null && usedToday() >= state.policy.dailyLimit) {
+        throw reject('Daily media start limit reached; no job started', 409);
+      }
       if (state.batches.some(batch => batch.items.some(item =>
         ['queued', 'submitting', 'running', 'blocked', 'review'].includes(item.status)
           && item.input.source === input.source && item.input.operation === input.operation))) {
@@ -354,7 +356,7 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
       const sourcePin = await worker.pin(input.source);
       state.started.push(now());
       await save();
-      try { return await worker.start(input, owner, sourcePin); }
+      try { return await worker.start(input, owner, sourcePin, undefined, undefined, state.policy); }
       catch (error) {
         if (error.status) { state.started.pop(); await save(); }
         throw error;

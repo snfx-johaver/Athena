@@ -4,7 +4,7 @@
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const labels = { transcode: 'HEVC conversion', compatibility: 'Compatibility copy',
-    'hdr-transcode': 'HEVC HDR (retain HDR10/HLG)', 'hdr-to-sdr': 'HDR to SDR (tone-map)',
+    'hdr-transcode': 'HEVC HDR (HDR10/HLG / DV5/8.1)', 'hdr-to-sdr': 'HDR to SDR (tone-map)',
     remux: 'Remux (keep all tracks)',
     remuxclean: 'Clean tracks / names',
     'dv7-to-p8': 'DV7 to P8.1', 'subtitle-pipeline': 'Subtitle pipeline', extract: 'Extract subtitles',
@@ -81,8 +81,11 @@
   function policyView(data) {
     const policy = data.policy;
     return `<div class="mb-policy">
-      <strong>${data.usedToday} / ${policy.dailyLimit} starts today</strong>
+      <strong>${data.usedToday}${policy.dailyLimit === null ? '' : ' / ' + policy.dailyLimit} starts today${policy.dailyLimit === null ? ' / no daily cap' : ''}</strong>
       <span>${policy.concurrency} processor / ${escape(policy.timeZone)}</span>
+      <span>Runtime: ${policy.maxRuntimeHours === undefined ? '8h / legacy worker'
+        : policy.maxRuntimeHours ? escape(policy.maxRuntimeHours) + 'h' : 'no fixed deadline'}</span>
+      <span>No progress: ${policy.stallMinutes === undefined ? 'not configured' : escape(policy.stallMinutes) + ' min'}</span>
       <span>Automatic: ${policy.automatic ? 'enabled' : 'off'}</span>
       <span>Weekdays ${escape(policy.weekdays.start)}-${escape(policy.weekdays.end)}</span>
       <span>Weekends ${escape(policy.weekend.start)}-${escape(policy.weekend.end)}</span>

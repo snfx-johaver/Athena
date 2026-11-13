@@ -4106,9 +4106,11 @@
       extensions: ['mkv', 'mp4', 'm4v', 'avi', 'mov', 'wmv', 'flv', 'webm', 'ts', 'm2ts', 'mpg', 'mpeg'],
       ignoreDirectories: ['@eaDir', '@Recently-Snapshot', '#recycle', '_downloads', '_plextemp'],
     }, null, 2);
-    const policy = data.mediaBatchPolicy || { dailyLimit: 20, concurrency: 1, timeZone: 'UTC',
+    const policy = data.mediaBatchPolicy || { dailyLimit: null, concurrency: 1, timeZone: 'UTC',
       automatic: false, weekdays: { start: '01:00', end: '07:00' }, weekend: { start: '01:00', end: '07:00' } };
-    document.getElementById('int-media-daily-limit').value = policy.dailyLimit;
+    document.getElementById('int-media-daily-limit').value = policy.dailyLimit === null ? '' : policy.dailyLimit;
+    document.getElementById('int-media-runtime-hours').value = policy.maxRuntimeHours === undefined ? 0 : policy.maxRuntimeHours;
+    document.getElementById('int-media-stall-minutes').value = policy.stallMinutes === undefined ? 60 : policy.stallMinutes;
     document.getElementById('int-media-concurrency').value = policy.concurrency;
     document.getElementById('int-media-time-zone').value = policy.timeZone;
     document.getElementById('int-media-automatic').checked = policy.automatic;
@@ -4133,8 +4135,14 @@
     catch { throw Object.assign(new Error('Invalid JSON in Media inventory filters'), { code: 'MEDIA_ADMIN_JSON' }); }
     try { data.mediaDeviceProfiles = JSON.parse(document.getElementById('int-media-device-profiles').value); }
     catch { throw Object.assign(new Error('Invalid JSON in Media player assumptions'), { code: 'MEDIA_ADMIN_JSON' }); }
+    const dailyLimit = document.getElementById('int-media-daily-limit').value.trim();
+    const runtimeHours = document.getElementById('int-media-runtime-hours').value.trim();
+    const stallMinutes = document.getElementById('int-media-stall-minutes').value.trim();
+    if (!runtimeHours || !stallMinutes) throw new Error('Enter a Media runtime (0: no deadline) and a stall interval');
     data.mediaBatchPolicy = {
-      dailyLimit: Number(document.getElementById('int-media-daily-limit').value),
+      dailyLimit: dailyLimit === '' ? null : Number(dailyLimit),
+      maxRuntimeHours: Number(runtimeHours),
+      stallMinutes: Number(stallMinutes),
       concurrency: Number(document.getElementById('int-media-concurrency').value),
       timeZone: document.getElementById('int-media-time-zone').value.trim(),
       automatic: document.getElementById('int-media-automatic').checked,

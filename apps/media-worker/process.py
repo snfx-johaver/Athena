@@ -1,10 +1,13 @@
 """One explicit media job. No server, scheduler, directory scanner or Frost client."""
 import hashlib
+from contextlib import contextmanager
+from itertools import zip_longest
 import json
 import os
 from pathlib import Path
 import re
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -15,17 +18,89 @@ import xml.etree.ElementTree as ET
 SOURCE = Path("/input/source")
 WORK = Path("/work")
 MODELS = Path("/models")
+PROGRESS_FILES = ("audio.wav", "initial.srt", "prepared.srt", "output.mkv", "output.mp4",
+                  "output.srt", "dv7.hevc", "dv81.hevc", "timestamps.txt", "encoded.hevc",
+                  "dolby.hevc", "source-rpu.bin", "output-rpu.bin", "output-timestamps.txt")
+_progress = {"last": time.monotonic(), "marks": {}}
+
+
+def advance(phase, processed=0):
+    previous = _progress["marks"].get(phase)
+    if previous is None or processed > previous:
+        _progress["marks"][phase] = processed
+        _progress["last"] = time.monotonic()
 
 
 def emit(phase, **values):
+    advance(phase, values.get("processed", values.get("percent", 0)))
     print(json.dumps({"phase": phase, **values}), flush=True)
 
 
-def digest(path):
+def execution_limits():
+    values = []
+    for name, default, minimum, maximum in (
+            ("MEDIA_MAX_RUNTIME_SECONDS", "0", 0, 168 * 3600),
+            ("MEDIA_STALL_SECONDS", "3600", 1, 24 * 3600)):
+        text = os.environ.get(name, default)
+        if not re.fullmatch(r"[0-9]+", text) or not minimum <= int(text) <= maximum:
+            raise ValueError("Invalid processor execution limits")
+        values.append(int(text))
+    return tuple(values)
+
+
+@contextmanager
+def progress_watchdog():
+    runtime, stall = execution_limits()
+    _progress.update(last=time.monotonic(), marks={})
+    stopped = threading.Event()
+
+    def expired(_signal, _frame):
+        raise TimeoutError("Processor deadline or progress watchdog expired; original preserved")
+
+    def observe():
+        while not stopped.wait(2):
+            try:
+                for name in PROGRESS_FILES:
+                    try:
+                        info = (WORK / name).stat(follow_symlinks=False)
+                    except FileNotFoundError:
+                        continue
+                    if not stat.S_ISREG(info.st_mode):
+                        raise ValueError("Invalid scratch progress artifact")
+                    advance("file:" + name, info.st_size)
+                if time.monotonic() - _progress["last"] < stall:
+                    continue
+                print("Processor stalled without measurable progress", file=sys.stderr, flush=True)
+            except Exception as error:
+                print(f"Processor progress observation failed: {error}", file=sys.stderr, flush=True)
+            os.kill(os.getpid(), signal.SIGALRM)
+            return
+
+    previous = signal.signal(signal.SIGALRM, expired)
+    signal.alarm(runtime)
+    monitor = threading.Thread(target=observe, daemon=True)
+    monitor.start()
+    try:
+        yield
+    finally:
+        stopped.set()
+        monitor.join()
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, previous)
+
+
+def digest(path, phase=None):
     result = hashlib.sha256()
+    processed, reported = 0, time.monotonic()
     with path.open("rb") as stream:
         for chunk in iter(lambda: stream.read(1024 * 1024), b""):
             result.update(chunk)
+            processed += len(chunk)
+            if phase and time.monotonic() - reported >= 2:
+                emit(phase, processed=processed)
+                reported = time.monotonic()
+    if phase:
+        emit(phase, processed=processed)
     return result.hexdigest()
 
 
@@ -52,7 +127,7 @@ def run(args, phase, duration=None):
                 if duration and line.startswith("out_time_us="):
                     value = line.partition("=")[2].strip()
                     if value.isdigit():
-                        emit(phase, percent=min(99, round(int(value) / 1000000 / duration * 100, 1)))
+                        emit(phase, processed=int(value), percent=min(99, round(int(value) / 1000000 / duration * 100, 1)))
         finally:
             process.stdout.close()
         code = process.wait()
@@ -142,7 +217,7 @@ def frame_metadata(file):
     return frames[0].get("side_data_list", [])
 
 
-def static_hdr_metadata(metadata):
+def static_hdr_metadata(metadata, allow_dolby=False):
     fields = ("red_x", "red_y", "green_x", "green_y", "blue_x", "blue_y",
               "white_point_x", "white_point_y", "max_luminance", "min_luminance")
     result = {}
@@ -154,6 +229,8 @@ def static_hdr_metadata(metadata):
             if any(type(value) is not int or not 0 <= value <= 65535 for value in values):
                 raise ValueError("Invalid HDR content-light evidence")
             result["light"] = values
+        elif allow_dolby and any(term in item.get("side_data_type", "").lower() for term in ("dolby", "dovi")):
+            continue
         elif any(term in item.get("side_data_type", "").lower() for term in ("2094", "hdr", "dolby", "dovi", "ambient")):
             raise ValueError("Dynamic HDR requires the explicit HDR-to-SDR operation; never silently discard it")
     return result
@@ -176,11 +253,12 @@ def hdr_parameters(metadata):
     return params
 
 
-def verify_static_hdr(expected):
+def verify_static_hdr(expected, allow_dolby=False):
     """A first-frame sample cannot exclude later dynamic or changing HDR metadata."""
     fields = ("side_data_type,red_x,red_y,green_x,green_y,blue_x,blue_y,"
               "white_point_x,white_point_y,max_luminance,min_luminance,max_content,max_average")
     emit("verifying-hdr")
+    reported = time.monotonic()
     with (WORK / "diagnostic.log").open("ab") as errors:
         process = subprocess.Popen(
             ["ffprobe", "-v", "error", "-threads", "2", "-select_streams", "v:0", "-show_frames",
@@ -197,24 +275,29 @@ def verify_static_hdr(expected):
                 if event != "end" or node.tag != "frame":
                     continue
                 count += 1
+                if time.monotonic() - reported >= 2:
+                    emit("verifying-hdr", processed=count)
+                    reported = time.monotonic()
                 metadata = [dict(item.attrib) for item in node.findall("./side_data_list/side_data")]
                 for item in metadata:
                     if item.get("side_data_type") == "Content light level metadata":
                         for key in ("max_content", "max_average"):
                             item[key] = int(item[key])
-                actual = static_hdr_metadata(metadata)
+                actual = static_hdr_metadata(metadata, allow_dolby)
                 if any(expected.get(key) != value for key, value in actual.items()):
                     raise ValueError("HDR metadata changes within the source; static HDR encoding would discard evidence")
                 if frames is not None:
                     frames.clear()
             if process.wait(timeout=60) != 0 or count == 0:
                 raise ValueError("Complete HDR frame evidence unavailable; private diagnostic retained")
+            emit("verifying-hdr", processed=count)
         finally:
             process.stdout.close()
             if process.poll() is None:
                 process.kill()
                 process.wait(timeout=10)
             reader.join()
+    return count
 
 
 def encode(operation, info, gpu):
@@ -235,6 +318,8 @@ def encode(operation, info, gpu):
     source_hdr = hdr_kind(video)
     if hdr_operation and gpu:
         raise ValueError("HDR processing requires the isolated CPU profile, not Frost's GPU")
+    if operation == "hdr-transcode" and source_hdr == "Dolby Vision":
+        return dolby_transcode(info)
     if hdr_operation and not source_hdr:
         raise ValueError("HDR processing requires verified HDR or Dolby Vision evidence")
     if operation == "hdr-to-sdr":
@@ -383,16 +468,35 @@ def encode(operation, info, gpu):
                                   if stream.get("codec_type") == "video")}
 
 
+def nal_units(file):
+    pending = b""
+    marker = re.compile(b"\x00\x00(?:\x00)?\x01")
+    processed, reported = _progress["marks"].get("verifying-bitstream", 0), time.monotonic()
+    with file.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(512 * 1024), b""):
+            pending += chunk
+            processed += len(chunk)
+            if time.monotonic() - reported >= 2:
+                emit("verifying-bitstream", processed=processed)
+                reported = time.monotonic()
+            parts = marker.split(pending)
+            yield from parts[1:-1]
+            if len(parts) > 1:
+                pending = b"\x00\x00\x00\x01" + parts[-1]
+            if len(pending) > 32 * 1024 * 1024:
+                raise ValueError("Video NAL exceeds the bounded metadata-remux profile")
+    parts = marker.split(pending)
+    if len(parts) > 1:
+        yield parts[-1]
+    emit("verifying-bitstream", processed=processed)
+
+
 def vcl_signature(file):
     digest_value = hashlib.sha256()
     base_count = enhancement_count = 0
-    pending = b""
-    marker = re.compile(b"\x00\x00(?:\x00)?\x01")
-
-    def consume(nal):
-        nonlocal base_count, enhancement_count
+    for nal in nal_units(file):
         if len(nal) < 2:
-            return
+            continue
         kind = (nal[0] >> 1) & 63
         layer = ((nal[0] & 1) << 5) | (nal[1] >> 3)
         if kind == 63:
@@ -405,32 +509,19 @@ def vcl_signature(file):
             else:
                 enhancement_count += 1
 
-    with file.open("rb") as stream:
-        for chunk in iter(lambda: stream.read(512 * 1024), b""):
-            pending += chunk
-            parts = marker.split(pending)
-            for nal in parts[1:-1]:
-                consume(nal)
-            if len(parts) > 1:
-                pending = b"\x00\x00\x00\x01" + parts[-1]
-            if len(pending) > 32 * 1024 * 1024:
-                raise ValueError("Video NAL exceeds the bounded metadata-remux profile")
-    parts = marker.split(pending)
-    if len(parts) > 1:
-        consume(parts[-1])
     if not base_count:
         raise ValueError("No coded base-layer video was measured")
     return digest_value.hexdigest(), base_count, enhancement_count
 
 
-def dv7_to_p8(info):
+def dolby_container(info, profiles):
     videos = [item for item in info["streams"] if item.get("codec_type") == "video"]
     if len(videos) != 1 or videos[0].get("codec_name") != "hevc":
-        raise ValueError("DV7 conversion requires one HEVC video track")
+        raise ValueError("Dolby processing requires one HEVC video track")
     source_record = next((item for item in videos[0].get("side_data_list", [])
                           if "dv_profile" in item), {})
-    if source_record.get("dv_profile") != 7:
-        raise ValueError("This operation accepts verified Dolby Vision profile 7 only")
+    if source_record.get("dv_profile") not in profiles:
+        raise ValueError("Unsupported Dolby Vision profile for this operation")
     identified = subprocess.run(["mkvmerge", "-J", str(SOURCE)], capture_output=True, check=True, timeout=60)
     if len(identified.stdout) > 1024 * 1024:
         raise ValueError("Container identification exceeds its bound")
@@ -440,11 +531,127 @@ def dv7_to_p8(info):
     tracks = [item for item in container["tracks"] if item["type"] == "video"]
     if len(tracks) != 1:
         raise ValueError("Container video identity is ambiguous")
+    return videos[0], source_record, tracks[0]
+
+
+def timestamp_count(file):
+    count, previous = 0, -1
+    with file.open(encoding="utf-8") as stream:
+        for line in stream:
+            if line.startswith("#"):
+                continue
+            value = float(line.strip())
+            if not 0 <= value <= 24 * 3600 * 1000 or value < previous:
+                raise ValueError("Invalid source frame timestamps")
+            count += 1
+            previous = value
+            if count > 24 * 3600 * 60:
+                raise ValueError("Frame inventory exceeds the qualified bound")
+    if not count:
+        raise ValueError("No source frame timestamps")
+    return count
+
+
+def verify_timestamps(source, output, frames):
+    with source.open(encoding="utf-8") as before, output.open(encoding="utf-8") as after:
+        values = lambda stream: (float(line.strip()) for line in stream if not line.startswith("#"))
+        for index, (left, right) in enumerate(zip_longest(values(before), values(after))):
+            # The optional final duration boundary may round by one Matroska millisecond.
+            if left is None or right is None or (left != right if index < frames else abs(left - right) > 1):
+                raise ValueError("Dolby encoding changed frame alignment")
+
+
+def dolby_transcode(info):
+    video, record, track = dolby_container(info, (5, 8))
+    if (record.get("rpu_present_flag") != 1 or record.get("bl_present_flag") != 1
+            or record.get("el_present_flag") != 0
+            or (record["dv_profile"], record.get("dv_bl_signal_compatibility_id")) not in ((5, 0), (8, 1))):
+        raise ValueError("Dolby encoding supports single-layer profiles 5 and 8.1 only; enhancement layers are never silently dropped")
+    if (video.get("pix_fmt") != "yuv420p10le"
+            or not 0 < video.get("width", 0) <= 3840 or not 0 < video.get("height", 0) <= 2160
+            or not 0 < Fraction(video.get("avg_frame_rate") or "0") <= 60
+            or video.get("field_order") not in (None, "unknown", "progressive")):
+        raise ValueError("Dolby encoding requires measured 10-bit 4K/60-or-lower video")
+    metadata = frame_metadata(SOURCE)
+    if not any(any(term in item.get("side_data_type", "").lower() for term in ("dolby", "dovi")) for item in metadata):
+        raise ValueError("Decoded Dolby Vision metadata unavailable; a profile tag alone is insufficient")
+    static = static_hdr_metadata(metadata, allow_dolby=True)
+    frames = verify_static_hdr(static, allow_dolby=True)
+    timestamps, final_timestamps = WORK / "timestamps.txt", WORK / "output-timestamps.txt"
+    rpu, final_rpu = WORK / "source-rpu.bin", WORK / "output-rpu.bin"
+    raw, injected, output = WORK / "encoded.hevc", WORK / "dolby.hevc", WORK / "output.mkv"
+    run(["mkvextract", str(SOURCE), "timestamps_v2", f"{track['id']}:{timestamps}"], "preserving-timestamps")
+    # mkvextract may append the end timestamp; decoded frames, not line count, are authoritative.
+    timestamp_entries = timestamp_count(timestamps)
+    if timestamp_entries not in (frames, frames + 1):
+        raise ValueError("Frame timestamps do not match complete decoded video")
+    run(["dovi_tool", "-m", "0", "extract-rpu", str(SOURCE), "-o", str(rpu)], "extracting-dolby-vision")
+    units = 0
+    for nal in nal_units(rpu):
+        if not nal or nal[0] != 0x19:
+            raise ValueError("Invalid extracted Dolby RPU framing")
+        units += 1
+    if units != frames:
+        raise ValueError("Dolby metadata does not match the complete frame inventory")
+    params = ["pools=2", "frame-threads=1", "lookahead-threads=1", "rc-lookahead=8", "ref=2"]
+    params += hdr_parameters(static)
+    args = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "warning", "-threads", "2", "-filter_threads", "1",
+            "-readrate", "2", "-i", str(SOURCE), "-map", "0:v:0", "-c:v", "libx265",
+            "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p10le", "-dolbyvision", "0",
+            "-x265-params", ":".join(params), "-fps_mode:v", "passthrough", "-threads:v", "2"]
+    for key, option in (("color_primaries", "-color_primaries"), ("color_transfer", "-color_trc"),
+                        ("color_space", "-colorspace"), ("color_range", "-color_range")):
+        if video.get(key) and video[key] not in ("unknown", "unspecified"):
+            args += [option, video[key]]
+    run(args + ["-progress", "pipe:1", "-nostats", "-f", "hevc", "-n", str(raw)], "encoding", duration_of(info))
+    run(["dovi_tool", "inject-rpu", "-i", str(raw), "--rpu-in", str(rpu), "-o", str(injected)],
+        "preserving-dolby-metadata")
+    properties = track.get("properties", {})
+    remux = ["mkvmerge", "-o", str(output), "--timestamps", f"0:{timestamps}",
+             "--language", "0:" + properties.get("language_ietf", properties.get("language", "und")),
+             "--track-name", "0:" + properties.get("track_name", "")]
+    for key, option in (("default_track", "--default-track-flag"), ("forced_track", "--forced-display-flag"),
+                        ("enabled_track", "--track-enabled-flag")):
+        if key in properties:
+            remux += [option, "0:" + ("1" if properties[key] else "0")]
+    run(remux + [str(injected), "--no-video", str(SOURCE)], "remuxing-dolby-vision")
+    run(["dovi_tool", "-m", "0", "extract-rpu", str(output), "-o", str(final_rpu)], "validating-dolby-metadata")
+    if digest(rpu, "hashing-source-rpu") != digest(final_rpu, "hashing-output-rpu"):
+        raise ValueError("Dolby metadata changed; output refused")
+    final = probe(output)
+    final_video = next(item for item in final["streams"] if item.get("codec_type") == "video")
+    final_record = next((item for item in final_video.get("side_data_list", []) if "dv_profile" in item), {})
+    for key in ("dv_profile", "dv_bl_signal_compatibility_id", "rpu_present_flag", "bl_present_flag", "el_present_flag"):
+        if final_record.get(key) != record.get(key):
+            raise ValueError("Dolby profile or layer evidence changed")
+    for key in ("width", "height", "pix_fmt", "sample_aspect_ratio", "color_transfer", "color_primaries", "color_space", "color_range"):
+        if final_video.get(key) != video.get(key):
+            raise ValueError("Dolby encoding changed dimensions or color evidence")
+    if static_hdr_metadata(frame_metadata(output), allow_dolby=True) != static:
+        raise ValueError("Dolby encoding changed static HDR evidence")
+    if abs(duration_of(final) - duration_of(info)) > 0.1:
+        raise ValueError("Dolby encoding changed duration")
+    if sorted((item["codec_type"], item.get("codec_name")) for item in info["streams"] if item["codec_type"] != "video") != sorted(
+            (item["codec_type"], item.get("codec_name")) for item in final["streams"] if item["codec_type"] != "video"):
+        raise ValueError("Dolby encoding changed non-video track inventory")
+    # mkvmerge writes the replacement video first, independently of its source track ID.
+    run(["mkvextract", str(output), "timestamps_v2", f"0:{final_timestamps}"], "validating-timestamps")
+    if timestamp_count(final_timestamps) != timestamp_entries:
+        raise ValueError("Dolby encoding changed frame alignment")
+    verify_timestamps(timestamps, final_timestamps, frames)
+    return output, {"codec": "hevc", "sourceProfile": record["dv_profile"],
+                    "outputProfile": record["dv_profile"], "rpuSha256": digest(rpu),
+                    "metadataPreserved": True, "frames": frames, "durationSeconds": duration_of(final),
+                    "colorTreatment": "Lossy CPU HEVC; original single-layer Dolby Vision RPU, color and frame timing preserved"}
+
+
+def dv7_to_p8(info):
+    _video, _record, track = dolby_container(info, (7,))
     timestamps = WORK / "timestamps.txt"
     raw = WORK / "dv7.hevc"
     converted = WORK / "dv81.hevc"
     output = WORK / "output.mkv"
-    run(["mkvextract", str(SOURCE), "timestamps_v2", f"{tracks[0]['id']}:{timestamps}"],
+    run(["mkvextract", str(SOURCE), "timestamps_v2", f"{track['id']}:{timestamps}"],
         "preserving-timestamps")
     run(["ffmpeg", "-hide_banner", "-nostdin", "-v", "warning", "-i", str(SOURCE),
          "-map", "0:v:0", "-c:v", "copy", "-bsf:v", "hevc_mp4toannexb", "-f", "hevc",
@@ -457,8 +664,8 @@ def dv7_to_p8(info):
     result = vcl_signature(converted)
     if original[:2] != result[:2] or result[2] != 0:
         raise ValueError("Base-layer coded video changed or enhancement layer remains; output refused")
-    language = tracks[0].get("properties", {}).get("language", "und")
-    name = tracks[0].get("properties", {}).get("track_name", "")
+    language = track.get("properties", {}).get("language", "und")
+    name = track.get("properties", {}).get("track_name", "")
     run(["mkvmerge", "-o", str(output), "--timestamps", f"0:{timestamps}",
          "--language", f"0:{language}", "--track-name", f"0:{name}", str(converted),
          "--no-video", str(SOURCE)], "remuxing-dolby-vision")
@@ -662,16 +869,20 @@ def subtitles(operation, info, target):
 
 
 def main():
-    signal.alarm(8 * 3600)
     if len(sys.argv) != 4 or sys.argv[1] not in (
             "transcode", "compatibility", "hdr-transcode", "hdr-to-sdr", "remux", "remuxclean", "dv7-to-p8", "subtitle-pipeline", "extract", "transcribe", "clean", "translate", "sync"):
         raise ValueError("Unsupported processing request")
     operation, target, gpu_mode = sys.argv[1:]
     if not re.fullmatch("[a-z]{2}", target) or gpu_mode not in ("cpu", "nvenc-1080-sdr"):
         raise ValueError("Invalid language or admitted processing profile")
+    with progress_watchdog():
+        process_request(operation, target, gpu_mode)
+
+
+def process_request(operation, target, gpu_mode):
     started = time.monotonic()
     emit("hashing-source")
-    original_sha = digest(SOURCE)
+    original_sha = digest(SOURCE, "hashing-source")
     info = probe(SOURCE)
     duration_of(info)
     if operation == "dv7-to-p8":
@@ -681,9 +892,9 @@ def main():
     else:
         output, metrics = subtitles(operation, info, target)
     emit("validating-output")
-    if digest(SOURCE) != original_sha:
+    if digest(SOURCE, "validating-source") != original_sha:
         raise ValueError("Original changed during processing; acceptance refused")
-    result = {"sourceSha256": original_sha, "outputSha256": digest(output),
+    result = {"sourceSha256": original_sha, "outputSha256": digest(output, "hashing-output"),
               "sourceBytes": SOURCE.stat().st_size, "outputBytes": output.stat().st_size,
               "output": output.name, "metrics": metrics,
               "elapsedSeconds": round(time.monotonic() - started, 1)}

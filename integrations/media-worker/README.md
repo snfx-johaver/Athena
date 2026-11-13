@@ -162,7 +162,14 @@ measured savings.
   verifies durable readback, clears temporary overrides and leaves every batch
   paused. It never replays an uncertain submission or removes its receipt.
 - Admin's database-backed batch policy defaults to automatic scheduling off,
-  one processor and 20 starts per local day. Explicitly apply a saved policy
+  one processor, no daily cap, no fixed runtime deadline and a 60-minute
+  no-progress watchdog. Daily allowance and runtime are operating preferences,
+  not measured safety thresholds. Existing saved daily caps are retained;
+  new execution fields are explicitly filled when older policies are loaded.
+  Admin accepts a blank daily allowance (stored as `null`) for no daily cap,
+  or 0-500 starts per local day. Runtime is 0-168 hours; zero disables the
+  absolute deadline. The mandatory stall interval is 1-1440 minutes.
+  Explicitly apply a saved policy
   from the Media policy view. Weekday/weekend windows support midnight crossing;
   equal endpoints mean all day. Two/eight-hour overrides expire and never bypass
   the daily cap, a paused batch or resource admission. Zero cap stops new starts.
@@ -179,8 +186,12 @@ measured savings.
 - Each processor has no network, a read-only root, two CPUs, 6 GiB RAM and 128 PIDs.
   At least 8 GiB available host RAM and scratch for input/output plus a reserve
   are required. Active memory/scratch reserve failures stop only that job.
-  An independent eight-hour processor deadline also applies if its controller
-  disconnects. Restarting the controller interrupts, rather than resumes, its jobs.
+  Execution limits are pinned in each job receipt. A configured absolute
+  deadline is enforced by both controller and processor. Independent progress
+  watchdogs remain active even without that deadline or a connected controller:
+  actual copied/hashed bytes, advancing encoded timestamps, verified frames and
+  growing private output files count; repeating a percentage, phase or diagnostic
+  heartbeat does not. Restart interrupts, rather than resumes, running jobs.
 - `cpu` never receives a GPU. HDR operations always use CPU, even if the
   configured SDR profile is NVENC. Mesa Lavapipe supplies software Vulkan;
   its fixed ICD and two-thread limit do not expose a physical GPU.
@@ -197,6 +208,17 @@ measured savings.
   mastering/content-light metadata. Every source frame is checked before
   encoding: dynamic or changing HDR metadata is refused rather than silently
   discarded. This verification is explicit job work, not an idle background scan.
+  The same action supports single-layer Dolby Vision **P5 and P8.1 in Matroska**:
+  re-encode the base video without color conversion, then inject the original RPU
+  rather than regenerating its metadata. Every frame must have a matching RPU;
+  original frame timestamps, profile, color evidence and exact extracted RPU hash
+  must survive. Audio/subtitles are copied. Video compression is still lossy;
+  synthetic picture/metadata controls do not establish device certification or
+  subjective quality. Review before acceptance.
+  Full P4/P7 enhancement-layer encoding is **not supported** by this toolchain;
+  P8.2/P8.4 encoding is not qualified. Those are format-support restrictions, not
+  resource safety caps. Ordinary remux preserves existing Dolby configuration.
+  P7-to-P8.1 remains a separately labeled, enhancement-discarding operation.
 - **HDR to SDR** intentionally tone-maps through libplacebo/BT.2390 to
   8-bit BT.709. Dolby Vision metadata is applied before incompatible HDR metadata
   is removed; enhancement layers are not retained. The selected operation and
@@ -204,8 +226,8 @@ measured savings.
   confirmation; the original is unchanged until reviewed acceptance.
   HDR and sources above 1080p require a measured frame rate of at most 60 fps.
   Output dimensions, color evidence, durations and stream inventory are checked.
-  CPU 4K can be slow; the existing resource reserves and eight-hour deadline
-  remain in force, with no inference-priority guarantee during an active run.
+  CPU 4K can be slow; resource reserves and the saved execution policy remain
+  in force, with no inference-priority guarantee during an active run.
 - Compatibility conversion can move legacy containers into Matroska. Explicitly
   tagged SDR Hi10P/chroma inputs can become H.264 High/yuv420p; unknown high-bit
   dynamic range, HDR and Dolby Vision remain refused, never silently flattened.

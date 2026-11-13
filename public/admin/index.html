@@ -1057,12 +1057,20 @@
                 <small class="form-hint">Optional JSON profiles (see Media worker documentation). Empty [] means unknown, not universal direct play. Profiles predict compatibility; they do not measure Plex playback or start conversions.</small>
               </div>
               <div class="form-group">
-                <label for="int-media-daily-limit">Maximum starts per local day</label>
-                <input id="int-media-daily-limit" class="input" type="number" min="0" max="500" step="1" value="20" />
+                <label for="int-media-daily-limit">Starts per day (blank: no cap)</label>
+                <input id="int-media-daily-limit" class="input" type="number" min="0" max="500" step="1" placeholder="No daily cap" />
               </div>
               <div class="form-group">
                 <label for="int-media-concurrency">Parallel processors</label>
                 <select id="int-media-concurrency" class="input"><option value="1">1 (qualified resource limit)</option></select>
+              </div>
+              <div class="form-group">
+                <label for="int-media-runtime-hours">Maximum runtime, hours (0: no deadline)</label>
+                <input id="int-media-runtime-hours" class="input" type="number" min="0" max="168" step="1" value="0" required />
+              </div>
+              <div class="form-group">
+                <label for="int-media-stall-minutes">Stop without progress, minutes</label>
+                <input id="int-media-stall-minutes" class="input" type="number" min="1" max="1440" step="1" value="60" required />
               </div>
               <div class="form-group">
                 <label for="int-media-time-zone">Scheduling time zone</label>
@@ -1084,7 +1092,7 @@
                 <label><input id="int-media-automatic" type="checkbox" /> Enable scheduled batches</label>
               </div>
             </div>
-            <small class="form-hint">Save here, then explicitly apply the saved policy in Media Manager or Subtitle Manager. Scheduled batches process only explicitly selected files; this never discovers or adds new work. Manual batches and 2h/8h overrides still obey the daily cap and resource admission. Zero disables new starts; equal start/end means all day. No output is accepted automatically.</small>
+            <small class="form-hint">Save, then apply in Media Manager or Subtitle Manager. Daily allowance and runtime are operating choices, not measured safety thresholds. Blank daily allowance removes that cap; zero daily starts pauses new work. Zero runtime removes the absolute deadline; progress and resource guards remain mandatory. Limits are pinned when each job starts. Overrides never bypass resource admission or resume paused batches. No automatic discovery or acceptance.</small>
             <div class="curator-service-list">
               <div class="curator-service-row">
                 <h4>Seerr</h4>
@@ -2206,7 +2214,7 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=1"></script>
-  <script src="/js/admin.js?v=122"></script>
+  <script src="/js/admin.js?v=123"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

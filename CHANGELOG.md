@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.52.34] (2026-11-13)
+
+### Added
+
+* **media:** Admin-managed optional runtime deadlines and daily allowance, with pinned job limits and independent real-progress watchdogs.
+* **media:** CPU HEVC HDR preserves original single-layer Dolby Vision P5/P8.1 metadata and frame timing in Matroska; copied tracks and review-before-acceptance remain mandatory.
+
+### Clarified
+
+* Daily allowance and elapsed runtime are operating choices, not measured Frost safety thresholds. Single-processor resource isolation remains unchanged.
+* Full Dolby P4/P7 enhancement-layer encoding remains unsupported; no metadata-only workaround is presented as picture-correct conversion.
+
 ## [5.52.33](https://github.com/snfx-johaver/Athena/compare/v5.52.32...v5.52.33) (2026-11-13)
 
 
