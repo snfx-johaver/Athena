@@ -75,6 +75,13 @@ async function main() {
       metadata: { producer: 'openclaw', action_runtime: 'openclaw' } };
     assert.deepEqual(ui.visibleBoards([activity, current]), [current]);
     assert.deepEqual(ui.visibleBoards([activity, work]), [activity, work]);
+    const malformed = { ...current, slug: 'openclaw-grid-presentation-grid',
+      metadata: { ...current.metadata, producer: 'openclaw' } };
+    assert.deepEqual(ui.visibleBoards([activity, malformed]), [activity, malformed],
+      'A wrong-product publication is not evidence that the canonical board was refreshed');
+    assert.deepEqual(ui.visibleBoards([malformed, current, work]), [current, work],
+      'Keep historical malformed products off navigation only after a real canonical replacement exists');
+    assert.equal(malformed.slug, 'openclaw-grid-presentation-grid');
     const retiredAtlas = { ...activity, agent_key: 'atlas', slug: 'openclaw-atlas-presentation-cto-pulse' };
     const workAtlas = { ...retiredAtlas, slug: 'scout-atlas-cto-pulse',
       metadata: { producer: 'scout', action_runtime: 'scout', trust_domain: 'work' } };

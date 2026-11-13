@@ -70,7 +70,8 @@
   function visibleBoards(boards) {
     const current = boards.filter(board => board.metadata?.board_structure_version === 2
       && board.visibility === 'private' && board.metadata?.action_runtime === 'openclaw'
-      && board.metadata?.trust_domain === 'private');
+      && board.metadata?.trust_domain === 'private'
+      && canonical[board.agent_key]?.some(id => board.slug === `openclaw-${board.agent_key}-presentation-${id}`));
     const consolidated = new Set(current.map(board => board.slug));
     const published = new Set(current.map(board => board.agent_key));
     return boards.filter(board => {
@@ -79,6 +80,10 @@
           && (['openclaw-atlas-presentation-cto-pulse', 'openclaw-atlas-presentation-learning-readiness',
             'openclaw-atlas-activity'].includes(board.slug) || board.metadata.profile_board === true)) return false;
       if (consolidated.has(replacements[board.slug])) return false;
+      const prefix = `openclaw-${board.agent_key}-presentation-`;
+      if (board.metadata?.producer === 'openclaw' && published.has(board.agent_key)
+          && board.slug.startsWith(prefix)
+          && !canonical[board.agent_key]?.includes(board.slug.slice(prefix.length))) return false;
       return !(board.metadata?.producer === 'openclaw'
         && (/^openclaw-.+-activity$/.test(board.slug) || board.metadata.profile_board === true)
         && published.has(String(board.agent_key || '').replace(/-life$/, '')));

@@ -491,10 +491,11 @@ async function main() {
   const validatePublication = new Ajv({
     strict: false, formats: { 'date-time': true, date: true },
   }).compile(registered.presentation_publish_board.parameters);
-  const registerBoard = { persona: 'keeper', boardId: 'boundaries-policies',
+  const registerBoard = { persona: 'keeper', boardId: 'source-coverage',
     title: 'Boundries and policies', summary: 'Current register',
     body_md: 'Area | Current rule | Everyday impact | Origin | Last checked',
-    executive: { schema_version: 1, items: [], as_of: '2026-10-23T06:00:00Z',
+    executive: { schema_version: 1, headline: 'Current register', items: [],
+      as_of: '2026-10-23T06:00:00Z', stale_after: '2026-10-24T06:00:00Z',
       source_sections: [{ id: 'runtime', label: 'Runtime', source: 'Live configuration',
         state: 'available', detail: 'Current native settings', observed_at: '2026-10-23T06:00:00Z' }] } };
   assert.equal(validatePublication(registerBoard), true, JSON.stringify(validatePublication.errors));
@@ -549,13 +550,14 @@ async function main() {
     await assert.rejects(invoke(name, { widgetId: 'weather' }), /unavailable|disabled/);
   }
   await assert.rejects(invoke('presentation_update_widget', { widgetId: 'browser-tasks' }), /unavailable/);
-  const board = { persona: 'grid', boardId: 'health', title: 'Measured health',
+  const board = { persona: 'grid', boardId: 'infrastructure-pulse', title: 'Measured health',
     summary: 'One service unavailable', body_md: '# Measured health\nNo external action taken.',
     executive: { schema_version: 1, headline: 'One service unavailable',
+      as_of: '2026-10-23T06:00:00Z', stale_after: '2026-10-24T06:00:00Z', source_sections: [],
       kpis: [{ id: 'unavailable', label: 'Unavailable services', value: '1', status: 'bad' }] } };
   assert.equal((await invoke('presentation_publish_board', board)).details.status, 'persisted');
   const payload = JSON.parse(requests.at(-1).body).boards[0];
-  assert.equal(payload.slug, 'openclaw-grid-presentation-health');
+  assert.equal(payload.slug, 'openclaw-grid-presentation-infrastructure-pulse');
   assert.equal(payload.visibility, 'private');
   assert.equal(payload.metadata.trust_domain, 'private');
   assert.equal(payload.agent_key, 'grid');
@@ -563,6 +565,19 @@ async function main() {
   assert.equal(payload.metadata.agentId, 'main');
   assert.equal(payload.metadata.sessionKey, actor.sessionKey);
   assert.equal(payload.metadata.executive.kpis[0].value, '1');
+  for (const [persona, boardId] of [['sentinel', 'sentinel'],
+    ['keeper', 'openclaw-frost-private-source-coverage'], ['grid', 'repository-status'],
+    ['curator', 'media-pulse'], ['atlas', 'cto-pulse']]) {
+    const invalid = { ...board, persona, boardId };
+    const before = requests.filter(request => request.url.endsWith('/boards')).length;
+    await assert.rejects(invoke('presentation_publish_board', invalid), /Canonical|no private board/);
+    assert.equal(requests.filter(request => request.url.endsWith('/boards')).length, before,
+      'A wrong product must never create another board');
+  }
+  const withoutExecutive = { ...board };
+  delete withoutExecutive.executive;
+  assert.equal(validatePublication(withoutExecutive), false);
+  await assert.rejects(invoke('presentation_publish_board', withoutExecutive), /Executive headline/);
   const preview = { agent: 'envoy', status: 'preview', title: 'A public-source candidate',
     body: 'A bounded public learning, not protected work context.', sources: ['https://example.org/report'],
     approval_required: true, scheduled_at: null, published: false };

@@ -22,9 +22,12 @@ agent layer. The existing `snfx-board-publisher` plugin provides these capabilit
   The browser uses the existing coordinator and presenter, preserving IDs and
   positions. Existing open/expand preferences persist; no layout reset or
   arbitrary DOM/HTML is supported. Unavailable or disabled widgets are errors.
-- `presentation_publish_board` upserts a private board using a stable
-  `persona` and `boardId`, Markdown, and optional existing
-  `metadata.executive` v1 fields. Slugs are
+- `presentation_publish_board` upserts a private board using the exact canonical
+  `persona` and `boardId` from the automation catalogue, Markdown, and required
+  executive v1 metadata with headline, observation/freshness times and source coverage.
+  Invented product IDs, prefixed slugs, private ATLAS and standalone CURATOR
+  publications are rejected before ingest. Unknown optional owner/link fields
+  must be omitted, not sent as empty values. Slugs are
   `openclaw-<persona>-presentation-<boardId>`. This does not overwrite ordinary
   publisher boards, publish work/Scout content or create external action
   buttons. Arbitrary executive action bindings are rejected; approved operational

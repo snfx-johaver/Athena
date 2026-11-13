@@ -128,6 +128,16 @@ Admin-selected GitHub repository/default ref/SHA, up to 20 open changes and
 five workflow runs, without exposing its credential to native `gh`. Missing
 configuration and upstream errors remain failures. No portfolio or configured
 market symbol is assumed. Read failures return 503, not fabricated empty data.
+The GitHub token needs read-only Metadata, Contents (for the observed commit),
+Issues, Pull requests and Actions. Configure the repository's current canonical
+name in Admin; redirect rejection deliberately does not follow renamed repositories.
+
+Native presentation publication accepts only exact canonical persona/product
+pairs, with an executive headline, observation/freshness times and source coverage.
+A wrong product receipt cannot complete a requested refresh. Historical malformed
+native presentation products remain stored and accessible by deep link but leave
+navigation when a canonical replacement is published. Scout/work boards are not
+hidden by this private-product consolidation.
 
 Canonical GRID, HEARTH Communication, KEEPER Knowledge Source Browser, PULSE and
 ENVOY Social Engagement boards reuse only existing strict operational actions,

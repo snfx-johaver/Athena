@@ -5,6 +5,9 @@ const require = createRequire(import.meta.url);
 const { validateWidgetPresentation, UPDATE_TYPE, CLEAR_TYPE } = require("../../../public/js/frost/widgetCoordinator");
 const { normaliseExecutiveMetadata } = require("../../../lib/frostExecutiveMetadata");
 const { publicPreviewAction } = require("../../../lib/envoyDraftContract");
+const { AUTOMATIONS } = require("../frost-core/automations.cjs");
+const products = new Map(AUTOMATIONS.map(automation =>
+  [automation.persona, automation.boards.map(board => board.id)]));
 
 const objectSchema = properties => ({ type: "object", additionalProperties: false, properties });
 const text = maxLength => ({ type: "string", minLength: 1, maxLength });
@@ -65,7 +68,7 @@ const executiveSchema = {
       },
     },
   }),
-  required: ["schema_version"],
+  required: ["schema_version", "headline", "as_of", "stale_after", "source_sections"],
   description: "Executive overview v1. Use source_sections for current rules and guidelines, items only for actionable exceptions. available/stale sections require observed_at. Omit optional fields rather than sending empty values. Observations must not be later than as_of.",
 };
 
@@ -219,10 +222,11 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     contextVersion: 2,
     create: context => ({
       name: "presentation_publish_board",
-      description: "Persist a private SNFX board under a Council persona lens. Stable boardId updates the same board. Only measured facts; no HTML, external execution, work/Scout boards or arbitrary action bindings. ENVOY draft-queue may propose strict public-safe preview actions.",
+      description: "Persist a canonical private Council board with executive metadata. Use the exact persona/boardId pair from AUTOMATIONS.json, never a slug, source path or persona name as boardId. No work/Scout or standalone CURATOR boards. ENVOY draft-queue may propose strict public-safe preview actions.",
       parameters: {
         ...objectSchema({
-          persona: text(40), boardId: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,59}$" },
+          persona: { ...text(40), enum: [...products].filter(([, ids]) => ids.length).map(([persona]) => persona) },
+          boardId: { type: "string", enum: [...new Set([...products.values()].flat())] },
           title: text(200), summary: text(500), body_md: text(20000),
           executive: executiveSchema,
           draft_previews: { type: "array", maxItems: 5, minItems: 1,
@@ -235,7 +239,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
             }), required: ["agent", "status", "title", "body", "sources", "approval_required", "scheduled_at", "published"] },
           },
         }),
-        required: ["persona", "boardId", "title", "summary", "body_md"],
+        required: ["persona", "boardId", "title", "summary", "body_md", "executive"],
       },
       async execute(_id, params) {
         const assertCurrent = () => {
@@ -271,13 +275,20 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
             && !draftActions.some(action => action.id === item.action_id))) {
           throw new Error("Presentation boards cannot create action bindings");
         }
+        if (!normalized.executive?.headline || !normalized.executive.as_of
+            || !normalized.executive.stale_after || !Array.isArray(executive?.source_sections)) {
+          throw new Error("Executive headline, as_of, stale_after and source_sections are required; omit unknown optional owner/url values, not the executive overview");
+        }
         const title = requiredText(params.title, 200, "title");
         const summary = requiredText(params.summary, 500, "summary");
         const body = requiredText(params.body_md, 20000, "body_md");
         const data = await catalog();
         if (!data.boards.personas.includes(params.persona)) throw new Error("Unknown Council persona");
-        if (params.persona === "curator" && params.boardId !== "media-pulse") {
-          throw new Error("Curator has one durable board: persona=curator; boardId=media-pulse. Do not create a separate Plex or library board.");
+        const allowed = products.get(params.persona) || [];
+        if (!allowed.includes(params.boardId)) {
+          throw new Error(allowed.length
+            ? `Canonical ${params.persona} boardId must be exactly one of: ${allowed.join(", ")}`
+            : `${params.persona} has no private board publication targets; use its existing Media or Scout destination`);
         }
         const slug = `openclaw-${params.persona}-presentation-${params.boardId}`;
         const receipt = await request("/boards", { boards: [{
