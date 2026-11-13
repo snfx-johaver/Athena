@@ -240,6 +240,8 @@ async function main() {
     nodes['int-media-device-profiles'] = { value: '[]' };
     nodes['int-media-index-options'] = { value: '{"extensions":["mkv"],"ignoreDirectories":[]}' };
     nodes['int-media-daily-limit'] = { value: '20' };
+    nodes['int-media-runtime-hours'] = { value: '0' };
+    nodes['int-media-stall-minutes'] = { value: '60' };
     nodes['int-media-concurrency'] = { value: '1' };
     nodes['int-media-time-zone'] = { value: 'Europe/Amsterdam' };
     nodes['int-media-automatic'] = { checked: false };
@@ -255,8 +257,15 @@ async function main() {
     });
     const first = {}; api.collectAdditionalCuratorFields(first);
     assert.strictEqual(first.mediaSubtitleLanguage, 'nl');
-    assert.deepStrictEqual(first.mediaBatchPolicy, { dailyLimit: 20, concurrency: 1, timeZone: 'Europe/Amsterdam',
+    assert.deepStrictEqual(first.mediaBatchPolicy, { dailyLimit: 20, maxRuntimeHours: 0, stallMinutes: 60,
+      concurrency: 1, timeZone: 'Europe/Amsterdam',
       automatic: false, weekdays: { start: '01:00', end: '07:00' }, weekend: { start: '01:00', end: '07:00' } });
+    for (const [value, expected] of [['', null], ['0', 0]]) {
+      nodes['int-media-daily-limit'].value = value;
+      const collected = {}; api.collectAdditionalCuratorFields(collected);
+      assert.strictEqual(collected.mediaBatchPolicy.dailyLimit, expected);
+    }
+    nodes['int-media-daily-limit'].value = '20';
     const retry = {}; api.collectAdditionalCuratorFields(retry);
     assert.deepStrictEqual(retry, first);
     assert.strictEqual(nodes['int-sabnzbd-key'].value, 'edited-fixture-key');
