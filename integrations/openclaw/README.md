@@ -825,6 +825,12 @@ records again, not a paraphrased summary.
 Keeper uses a compact job-specific preamble and one-result exact-name tool
 discovery instead of inheriting repeated generic refresh guidance. It still
 requires every observed policy and explicitly marks uninspected areas.
+The compact contract retains all six required publisher arguments and an
+object-shaped executive. Knowledge Browser records and provenance belong in
+the body, with the required executive metadata rather than optional action
+items or source links. Knowledge search previews are discovery, not full
+evidence; selected results must be read through hash-bound pages before making
+factual claims.
 
 Parent mount, service-auth middleware, extension dependencies, and isolated
 qualification requirements are documented in
