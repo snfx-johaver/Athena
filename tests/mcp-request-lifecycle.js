@@ -210,7 +210,7 @@ async function main() {
     const controller = new AbortController();
     const requestSignal = controller.signal;
     const upstream = await harness.mcpUpstreamRequest('local', {
-      model: 'qwen3:8b', messages: [{ role: 'user', content: 'PRIVATE_PROMPT PRIVATE_ARGUMENT' }],
+      model: 'qwen3.8:27b-q4_K_M', messages: [{ role: 'user', content: 'PRIVATE_PROMPT PRIVATE_ARGUMENT' }],
       int: {}, signal: requestSignal, requestId: 'request-123', requestIndex: 3,
     });
     const iterator = upstream.chunks[Symbol.asyncIterator]();
@@ -242,7 +242,7 @@ async function main() {
       }) },
     }));
     const completeResponse = await completed.mcpUpstreamRequest('local', {
-      model: 'qwen3:8b', messages: [], int: {}, requestId: 'request-complete', requestIndex: 4,
+      model: 'qwen3.8:27b-q4_K_M', messages: [], int: {}, requestId: 'request-complete', requestIndex: 4,
     });
     for await (const _ of completeResponse.chunks) { /* drain the synthetic body */ }
     assert.deepStrictEqual(lifecycleRecords(completed.logs).map(record => record.event),
@@ -253,7 +253,7 @@ async function main() {
   await check('local MCP logs distinguish fetch rejection, headers, body read error and cancellation without error text', async () => {
     const fetchFailure = lifecycleHarness(server, async () => { throw new Error('PRIVATE_FETCH_ERROR'); });
     await assert.rejects(() => fetchFailure.mcpUpstreamRequest('local', {
-      model: 'qwen3:8b', messages: [], int: {}, requestId: 'fetch-fail', requestIndex: 1,
+      model: 'qwen3.8:27b-q4_K_M', messages: [], int: {}, requestId: 'fetch-fail', requestIndex: 1,
     }));
     const fetchRecords = lifecycleRecords(fetchFailure.logs);
     assert.deepStrictEqual(fetchRecords.map(record => record.event), ['fetch_start', 'fetch_error']);
@@ -271,7 +271,7 @@ async function main() {
       }, { once: true }));
     });
     const abortRequest = abortedFetch.mcpUpstreamRequest('local', {
-      model: 'qwen3:8b', messages: [], int: {}, signal: controller.signal,
+      model: 'qwen3.8:27b-q4_K_M', messages: [], int: {}, signal: controller.signal,
       requestId: 'fetch-abort', requestIndex: 2,
     });
     await fetchStarted;
@@ -287,7 +287,7 @@ async function main() {
       }) },
     }));
     const response = await bodyFailure.mcpUpstreamRequest('local', {
-      model: 'qwen3:8b', messages: [], int: {}, requestId: 'body-fail', requestIndex: 4,
+      model: 'qwen3.8:27b-q4_K_M', messages: [], int: {}, requestId: 'body-fail', requestIndex: 4,
     });
     await assert.rejects(async () => { for await (const _ of response.chunks) { /* no payload */ } });
     const bodyRecords = lifecycleRecords(bodyFailure.logs);
@@ -299,7 +299,7 @@ async function main() {
       ok: false, status: 503, body: null,
     }));
     const rejectedResponse = await rejectedHttp.mcpUpstreamRequest('local', {
-      model: 'qwen3:8b', messages: [], int: {}, requestId: 'http-fail', requestIndex: 5,
+      model: 'qwen3.8:27b-q4_K_M', messages: [], int: {}, requestId: 'http-fail', requestIndex: 5,
     });
     assert.strictEqual(rejectedResponse.ok, false);
     assert.deepStrictEqual(lifecycleRecords(rejectedHttp.logs).map(record => record.event),
@@ -317,7 +317,7 @@ async function main() {
         }) } };
     });
     const retryResponse = await compatibilityRetry.mcpUpstreamRequest('local', {
-      model: 'qwen3:8b', messages: [], int: {}, requestId: 'retry', requestIndex: 7,
+      model: 'qwen3.8:27b-q4_K_M', messages: [], int: {}, requestId: 'retry', requestIndex: 7,
     });
     assert.strictEqual(retryResponse.ok, true);
     for await (const _ of retryResponse.chunks) { /* drain the retried response */ }
@@ -329,7 +329,7 @@ async function main() {
 
     const missingBody = lifecycleHarness(server, async () => ({ ok: true, status: 200, body: null }));
     const missingBodyResponse = await missingBody.mcpUpstreamRequest('local', {
-      model: 'qwen3:8b', messages: [], int: {}, requestId: 'missing-body', requestIndex: 6,
+      model: 'qwen3.8:27b-q4_K_M', messages: [], int: {}, requestId: 'missing-body', requestIndex: 6,
     });
     await assert.rejects(async () => { for await (const _ of missingBodyResponse.chunks) { /* no payload */ } });
     assert.deepStrictEqual(lifecycleRecords(missingBody.logs).map(record => record.event),

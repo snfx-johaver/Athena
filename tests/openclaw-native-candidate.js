@@ -85,19 +85,19 @@ assert.deepEqual(candidate.plugins.entries['snfx-unifi'].config,
 assert.deepEqual(buildNativeCandidate(candidate), candidate, 'candidate reset is idempotent');
 const local = structuredClone(source);
 local.models.providers.ollama.models = [{
-  id: 'qwen3.5:27b-q4_K_M', reasoning: true, maxTokens: 4096, contextWindow: 32768,
+  id: 'qwen3.8:27b-q4_K_M', reasoning: true, maxTokens: 4096, contextWindow: 32768,
   compat: { supportsStore: false },
 }, { id: 'other-model', reasoning: false, maxTokens: 512 }];
-local.agents.defaults.models['ollama/qwen3.5:27b-q4_K_M'] = { alias: 'local', params: {
+local.agents.defaults.models['ollama/qwen3.8:27b-q4_K_M'] = { alias: 'local', params: {
   temperature: 0.6, chat_template_kwargs: { enable_thinking: false, fixture: true },
 } };
 local.agents.defaults.model = {
-  primary: 'ollama/qwen3.5:27b-q4_K_M', fallbacks: ['github-copilot/gpt-5-mini'],
+  primary: 'ollama/qwen3.8:27b-q4_K_M', fallbacks: ['github-copilot/gpt-5-mini'],
 };
 const localBefore = structuredClone(local);
 for (const thinking of [undefined, 'off', 'high']) {
   const configured = structuredClone(local);
-  if (thinking) configured.agents.defaults.models['ollama/qwen3.5:27b-q4_K_M'].params.thinking = thinking;
+  if (thinking) configured.agents.defaults.models['ollama/qwen3.8:27b-q4_K_M'].params.thinking = thinking;
   const rebuilt = buildNativeCandidate(configured);
   assert.deepEqual(rebuilt.models, configured.models, 'Provider models and output budgets are not rewritten');
   assert.deepEqual(rebuilt.agents.defaults, configured.agents.defaults,

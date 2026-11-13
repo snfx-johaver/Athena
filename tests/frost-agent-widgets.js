@@ -584,7 +584,7 @@ const snapshot = {
     const system = require('../lib/architecture/system').buildSystem();
     const result = rows('grid', {
       architecture: { ...snapshot, system, live: { upstreamsReady: 7, upstreamsTotal: 7, toolsExposed: 99,
-        upstreams: [{ name: 'network', state: 'ready' }], models: [{ name: 'qwen3.6:27b' }] } },
+        upstreams: [{ name: 'network', state: 'ready' }], models: [{ name: 'qwen3.8:27b-q4_K_M' }] } },
       topology: { system, configuration: { links: [{ name: 'Plex' }] } },
       stack: { infrastructure: { unraid: { cpuPercent: 0, gpuPercent: 0, diskPercent: null },
         synology: { cpuPercent: 3, memoryPercent: 25, diskPercent: 51.5 } }, homeAssistant: { status: 'Connected' } },

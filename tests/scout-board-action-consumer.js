@@ -49,19 +49,27 @@ async function nativeSourceControls() {
     sources: ['https://example.org/report'], approval_required: true, scheduled_at: null, published: false,
   };
   const evidence = {
-    runtimeId: 'openclaw', agentId: 'envoy', provider: 'ollama', model: 'qwen3.6:27b',
+    runtimeId: 'openclaw', agentId: 'envoy', provider: 'ollama', model: 'qwen3.8:27b-q4_K_M',
     toolCalls: [{ id: 'search-1', name: 'web_search' }],
     toolResults: [{
       toolCallId: 'search-1', toolName: 'web_search', isError: false, text: 'https://example.org/report',
     }],
   };
   const json = JSON.stringify(preview);
+  const expectedModel = 'qwen3.8:27b-q4_K_M';
   const credentialedPublicUrl = new URL('https://example.org/report');
   credentialedPublicUrl.username = 'synthetic-preview-test';
   credentialedPublicUrl.password = 'synthetic-not-a-credential';
-  assert.strictEqual(normaliseEnvoyPreview(json, evidence).normalization, 'none');
-  assert.strictEqual(normaliseEnvoyPreview(` ${json} `, evidence).rawCharacters, json.length + 2);
-  assert.strictEqual(normaliseEnvoyPreview(`\`\`\`json\n${json}\n\`\`\``, evidence).normalization, 'single-json-fence');
+  assert.strictEqual(normaliseEnvoyPreview(json, evidence, expectedModel).normalization, 'none');
+  assert.strictEqual(normaliseEnvoyPreview(` ${json} `, evidence, expectedModel).rawCharacters, json.length + 2);
+  assert.strictEqual(normaliseEnvoyPreview(`\`\`\`json\n${json}\n\`\`\``, evidence, expectedModel).normalization, 'single-json-fence');
+  for (const missingModel of [undefined, null, '', '   ', ` ${expectedModel}`]) {
+    assert.throws(() => normaliseEnvoyPreview(json, evidence, missingModel), /configured model/);
+  }
+  assert.throws(() => normaliseEnvoyPreview(json, evidence, 'different-model'), /runtime evidence/);
+  assert.strictEqual(normaliseEnvoyPreview(json, { ...evidence, model: 'alternate-local-fixture' },
+    'alternate-local-fixture').model, 'alternate-local-fixture',
+  'a configured replacement is accepted without a hard-coded deployment model');
   for (const text of [
     `outside\n\`\`\`json\n${json}\n\`\`\``, `\`\`\`json\n${json}\n\`\`\`\noutside`,
     `\`\`\`json\n${json}\n\`\`\`\n\`\`\`json\n${json}\n\`\`\``, `${json}\n${json}`,
@@ -80,7 +88,7 @@ async function nativeSourceControls() {
     JSON.stringify({ ...preview, sources: [credentialedPublicUrl.toString()] }),
     JSON.stringify({ ...preview, body: 'x'.repeat(1201) }),
     `${' '.repeat(1201)}${json}`, `${json}${' '.repeat(1201)}`,
-  ]) assert.throws(() => normaliseEnvoyPreview(text, evidence), /Invalid ENVOY preview/);
+  ]) assert.throws(() => normaliseEnvoyPreview(text, evidence, expectedModel), /Invalid ENVOY preview/);
   for (const patch of [
     { runtimeId: 'scout' }, { agentId: 'atlas' }, { provider: 'remote' }, { model: 'different' },
     { toolCalls: [] }, { toolCalls: Array(4).fill(evidence.toolCalls[0]) },
@@ -88,7 +96,7 @@ async function nativeSourceControls() {
     { toolResults: [{ ...evidence.toolResults[0], isError: true }] },
     { toolResults: [{ ...evidence.toolResults[0], toolCallId: 'foreign' }] },
     { toolResults: [{ ...evidence.toolResults[0], text: 'https://example.org/report-unrelated' }] },
-  ]) assert.throws(() => normaliseEnvoyPreview(json, { ...evidence, ...patch }), /Invalid ENVOY preview/);
+  ]) assert.throws(() => normaliseEnvoyPreview(json, { ...evidence, ...patch }, expectedModel), /Invalid ENVOY preview/);
   const nativeSkill = fs.readFileSync(path.join(
     __dirname, '..', 'integrations', 'scout', 'envoy-linkedin', 'SKILL.md',
   ), 'utf8');

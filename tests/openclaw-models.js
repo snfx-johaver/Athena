@@ -93,7 +93,7 @@ const row = {
     { mode: 'direct', provider: 'local', model: '', publicOnly: true, calls: 0 },
     { mode: 'agent', provider: 'openclaw', model: '', delegation: true, calls: 0 },
     { mode: 'agent', provider: 'openclaw', model: '', noRouter: true, calls: 0, route: 'agent' },
-    { mode: 'direct', provider: 'local', model: 'qwen3:8b', calls: 1 },
+    { mode: 'direct', provider: 'local', model: 'qwen3.8:27b-q4_K_M', calls: 1 },
     { mode: 'agent', provider: 'copilot', model: '', calls: 1 },
     { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', telemetry: true, calls: 1 },
     { mode: 'agent', provider: 'openclaw', model: 'github-copilot/gpt-5-mini', homeControl: true, calls: 1 },
@@ -107,7 +107,7 @@ const row = {
           publicOnly: fixture.publicOnly === true, requestText: 'fixture',
         }) } },
       interactionMode: fixture.mode, currentProvider: fixture.provider, currentModel: fixture.model,
-      lastDirectModel: 'qwen3:8b',
+      lastDirectModel: 'qwen3.8:27b-q4_K_M',
       isExplicitAgentDelegation: () => fixture.delegation === true,
       requiredConnectorTelemetryLabel: () => fixture.telemetry ? 'WhatsApp' : '',
       isExplicitHomeAssistantControlRequest: () => Boolean(fixture.homeControl),
@@ -117,7 +117,7 @@ const row = {
       fetch: async (_url, request) => {
         calls++;
         assert.equal(JSON.parse(request.body).model,
-          fixture.mode === 'agent' ? 'qwen3:8b' : fixture.model);
+          fixture.mode === 'agent' ? 'qwen3.8:27b-q4_K_M' : fixture.model);
         return { ok: true, json: async () => ({ route: 'mcp', capabilityProfiles: ['fixture'] }) };
       },
     });

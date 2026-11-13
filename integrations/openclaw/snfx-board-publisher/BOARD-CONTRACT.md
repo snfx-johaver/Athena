@@ -403,9 +403,9 @@ blocked, and hidden thinking is never promoted to a preview. A measured native
 empty-output rejection does not establish reasoning-token exhaustion without
 actual token/finish metadata.
 
-#### Historical Qwen blocker and corrected execution-path evidence
+#### Historical local-model blocker and corrected execution-path evidence
 
-The following records an earlier Ollama/Qwen deployment, not a qualification of
+The following records an earlier Ollama deployment (retired model identity redacted), not a qualification of
 the current model's wire behavior. Historical receipts and the separate preview
 cron are unchanged; later model migrations do not replay them.
 

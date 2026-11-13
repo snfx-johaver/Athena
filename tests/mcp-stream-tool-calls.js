@@ -9,7 +9,7 @@
 // from deltas. The trap is that the two backends this site talks to do not
 // stream tool calls the same way, and each shape looks complete on its own.
 //
-// MEASURED, against qwen3:8b on the LocalAI host, sending 175 tools:
+// MEASURED, against the then-configured local reasoning model on the LocalAI host, sending 175 tools:
 //
 //   delta: {"content":"","tool_calls":[{"id":"call_hl9lwbzb","index":0,
 //           "type":"function","function":{"name":"homeassistant__get_version",
@@ -97,7 +97,7 @@ ok(ollama.calls[0].arguments === '{}', 'the arguments survive', ollama.calls[0].
 ok(ollama.calls[0].id === 'call_hl9lwbzb', 'the id survives');
 ok(ollama.finishReason === 'tool_calls', 'finish_reason is read');
 
-// The `reasoning` field qwen3:8b ships alongside `content` must be ignored
+// The `reasoning` field the then-configured local reasoning model ships alongside `content` must be ignored
 // rather than treated as text. A parser that assumed a closed delta shape would
 // break on a model this site already runs, and would do it by emitting the
 // model's private thinking into the chat.

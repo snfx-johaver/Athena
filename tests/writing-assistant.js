@@ -394,7 +394,8 @@ test('native preset options remain readable in both themes', () => {
   assert.match(adminHtml, /int-writing-url/);
   assert.match(adminHtml, /int-writing-model/);
   assert.match(adminHtml, /int-writing-key/);
-  assert.doesNotMatch(adminHtml, /qwen3\.6:27b/);
+  assert.doesNotMatch(adminHtml, /qwen[0-9][a-z0-9_.-]*:[a-z0-9_.-]+/i,
+    'the writing assistant must not embed an instance-specific local model');
   for (const term of ['hero headings', 'Timeline descriptions', 'gallery image captions', 'blog title', 'social composer title']) {
     assert(docs.includes(term), `documentation missing ${term}`);
   }

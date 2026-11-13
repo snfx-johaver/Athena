@@ -28,7 +28,7 @@ No injected IPC or scheduler-file edit is part of this package.
 | Compatible server | Coordinator-reported SNFX `d5df6c1c` / app178 includes the mounted POST-only claim-scoped source route, preserving browser authentication and UUID-scoped machine exemption. |
 | Old native producer / skill | User attested exact `ie8whq4cmqira6uf` Disabled/no active run and registered `envoy-linkedin`; fresh idle was attested before installation. No autonomous Scout account/runtime tool inventory or business-connector readiness is implied. |
 | Installed worker | Installation at 11:06:27 after server-ready/fresh native idle. Worker SHA256 `c7d6035b8e9f58db941aabc052c6c9f98d6a4904dcf41b02b80129cb5e691dd4`; helper `3aad3acf7133c901b35b8ba6164179d0fd7a6773da1eb30d3a78b5572b7eaf75`. Actual installed isolated source roundtrip and 63 legacy/feedback checks passed. Config, IDs, leases and receipt custody preserved; no real claim/ACK or scheduler draft used as a test. |
-| Preview definition | Exact job `3adb1bcd-0f12-4e39-a11d-2efaffc13096`, declaration `envoy-linkedin-public-preview-wednesday-v1`, agent ENVOY, isolated private session, existing `ollama/qwen3.6:27b`, tools only `web_search`, timeout configured 180 seconds, delivery `none`. No mail/calendar, native scheduler mutation, public-send or publish grant. |
+| Preview definition | Exact job `3adb1bcd-0f12-4e39-a11d-2efaffc13096`, declaration `envoy-linkedin-public-preview-wednesday-v1`, agent ENVOY, isolated private session, the then-configured local reasoning model, tools only `web_search`, timeout configured 180 seconds, delivery `none`. No mail/calendar, native scheduler mutation, public-send or publish grant. |
 | Supplied voice | Frozen snapshot SHA256 `45bba563e2d2ca559c8116da2ba98c1045f24845469b1e381b4bd27e5674f1a8`, explicitly supplied rather than live-read. Current local `47e05540...` differs only in wrapping/spacing: identical policy tokens/headings. Do not claim frozen bytes are current bytes. |
 | Accepted actual run | Manual wrapper `manual:3adb1bcd-0f12-4e39-a11d-2efaffc13096:1791801491937:5`; actual hook UUID `61708df4-f9bb-40d9-bc82-6037923a1aef`, session `2d575735-b3ca-4b47-a5d5-3f84fda92417`. Two correlated non-error `web_search` calls only; raw closed eight-field JSON, no normalization, 1,100 Unicode characters / 116 body words within hard 1,200/120 bounds. Advisory 900/65 targets were not met. |
 | Independent private bridge | Coordinator's signed-in GET200 found exact full raw result and deeply equal parsed eight fields, matching actual hook/run-specific session/private OpenClaw attribution. Published `2026-10-12T10:38:39.769Z`; raw SHA256 `eb7435bab8d904b2d0d8345871b342c56aefbb042a24d2c7a1ca5a81b2299623`; board 20,000 UTF-16 units, request truncated explicitly, result not truncated. This activity board is not the checksum-required claimed-action source board. |
@@ -209,7 +209,10 @@ native installation or scheduler evidence.
 ### Private replacement preview boundary
 
 `lib\envoyPreviewResult.js` exports
-`normaliseEnvoyPreview(text, evidence)` for the trusted producer/bridge boundary.
+`normaliseEnvoyPreview(text, evidence, expectedModel)` for the trusted producer/bridge boundary.
+The caller must supply the exact model ID from trusted private deployment
+configuration, independently of the run evidence. Missing configuration and
+model mismatches fail closed; there is no repository-wide model default.
 Evidence must come from the exact completed OpenClaw run, not model-supplied
 metadata: `runtimeId`, `agentId`, `provider`, `model`, actual `toolCalls`
 (`id`, `name`) and matching `toolResults`
