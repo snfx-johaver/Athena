@@ -524,7 +524,7 @@ async function main() {
         await gpu.review(job.id, 'decline', held.result.outputSha256, owner);
       }
     });
-    await check('resource reserves are observed during input snapshotting, before any processor can start', async () => {
+    await check('resource reserve failures during preparation never start a processor or yield review output', async () => {
       const previous = global.setInterval;
       let observed = 0, memoryReads = 0;
       const guarded = createWorker({ ...config, state: path.join(root, 'snapshot-state') }, {
@@ -542,8 +542,12 @@ async function main() {
           await new Promise(resolve => setTimeout(resolve, 5));
         }
         assert.equal(observed, 1);
-        assert.equal(terminal.status, 'canceled');
-        assert.match(terminal.message, /memory reserve/);
+        assert(memoryReads >= 2, 'The low-memory observation must actually execute');
+        assert(['canceled', 'failed'].includes(terminal.status),
+          'The monitor may cancel, or the pre-launch recheck may refuse first');
+        if (terminal.status === 'canceled') assert.match(terminal.message, /memory reserve/);
+        assert.equal(terminal.result, undefined);
+        assert(!calls.some(call => call.args[0] === 'create' && call.args.includes('athena-media-' + job.id)));
         assert.equal(launchCount, before);
       } finally { global.setInterval = previous; }
     });
