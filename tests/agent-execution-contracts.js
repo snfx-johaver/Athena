@@ -815,7 +815,7 @@ check('completed sends require verified delivery evidence', () => {
 check('board actions are constrained by agent ownership and authorization', () => {
   assert.strictEqual(
     boardActionPermission('envoy', 'scout', 'linkedin.scheduler.draft', 'prepare').ok,
-    false,
+    true,
   );
   assert.match(
     boardActionPermission('atlas', 'scout', 'linkedin.scheduler.draft', 'prepare').error,
@@ -829,14 +829,15 @@ check('board actions are constrained by agent ownership and authorization', () =
     true,
   );
   assert.ok(operationFor('envoy', 'openclaw', 'linkedin.draft'));
-  assert.strictEqual(operationFor('envoy', 'copilot', 'linkedin.draft'), null);
+  assert.ok(operationFor('envoy', 'copilot', 'linkedin.draft'));
+  assert.strictEqual(operationFor('envoy', 'copilot', 'linkedin.draft').runtime, 'scout');
   assert.strictEqual(
     publicContract('envoy', ['openclaw']).operations.some(operation => operation.id === 'linkedin.draft'),
     true,
   );
   assert.strictEqual(
     publicContract('envoy', ['scout']).operations.some(operation => operation.id === 'linkedin.draft'),
-    false,
+    true,
   );
   assert.match(
     boardActionPermission('atlas', 'scout', 'message.send', 'prepare').error,

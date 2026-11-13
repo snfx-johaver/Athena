@@ -161,8 +161,26 @@ check('the canonical roster renders one tile per agent', () => {
   const html = F.frostRenderOverview(data);
   const keys = tileKeys(html);
   assert.strictEqual(keys.length, 12);
-  assert.deepStrictEqual(keys, agents.map(([key]) => key));
+  assert.deepStrictEqual(keys, ['sentinel', 'curator', 'grid', 'hearth', 'atlas', 'nexus',
+    'hub', 'forge', 'keeper', 'aureus', 'pulse', 'envoy']);
   assert.ok(!keys.some(key => key.endsWith('-life')));
+});
+
+check('boards are listed once without producer sections; native fallback personas remain visible', () => {
+  const overview = F.frostRenderOverview(data);
+  assert.ok(!overview.includes('Recent activity'));
+  const index = F.frostRenderIndex('keeper', {
+    ...data, boards: data.boards.map(item => ({ ...item, category: 'Runtime presentation' })),
+  });
+  assert.ok(!index.includes('Runtime presentation'));
+  assert.equal((index.match(/class="fcc-card(?:\s|")/g) || []).length, 2);
+  const native = { ...data, tabs: [{ key: 'grid', name: 'GRID', persona: true, static: true }],
+    boards: [board('grid', 'openclaw', 'source')] };
+  assert.deepStrictEqual(tileKeys(F.frostRenderOverview(native)), ['grid']);
+  const media = F.frostRenderIndex('curator', data);
+  assert.match(media, /mediaView=overview/);
+  assert.match(media, /mediaView=operations/);
+  assert.ok(!media.includes('data-curator-pulse'));
 });
 
 check('desktop Council cards form two rows of six', () => {
@@ -192,6 +210,7 @@ check('dual-runtime agents render Work and Private sections from board metadata'
   assert.match(html, /keeper openclaw report/);
   assert.ok(html.indexOf('WORK (Scout)') < html.indexOf('PRIVATE (OpenClaw)'));
   for (const [key] of agents) {
+    if (key === 'curator') continue; // Media is a destination, not a missing publisher.
     const empty = F.frostRenderIndex(key, { ...data, boards: [], ingestConfigured: true });
     assert.match(empty, /Under construction/, key);
     assert.match(empty, /publisher/, key);
@@ -301,7 +320,7 @@ check('shared board grids fill their available domain or single-runtime column',
 check('single-runtime agents do not grow an invented empty section', () => {
   const html = F.frostRenderIndex('curator', data);
   assert.doesNotMatch(html, /fcc-role-columns/);
-  assert.match(html, /CURATOR/);
+  assert.match(html, /Media Pulse/);
   const aureus = F.frostRenderIndex('aureus', data);
   assert.match(aureus, /WORK \(Scout\)/);
   assert.match(aureus, /PRIVATE \(OpenClaw\)/);

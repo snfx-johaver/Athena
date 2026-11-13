@@ -63,7 +63,7 @@ export default definePluginEntry({
     const timeoutMs = Number.isInteger(config.timeoutMs)
       ? config.timeoutMs
       : DEFAULT_TIMEOUT_MS;
-    registerPresentationTools(api, { endpoint, token, timeoutMs });
+    const evidence = registerPresentationTools(api, { endpoint, token, timeoutMs });
     registerBrowserDashboardBinding(api);
     const actionEndpoint = String(
       config.actionEndpoint
@@ -123,6 +123,7 @@ export default definePluginEntry({
       execute: async ({ agentId, message, timeoutMs: actionTimeoutMs }) =>
         api.runtime.subagent.complete({ agentId, message, timeoutMs: actionTimeoutMs }),
       inspectChannels: async (channels) => safeMessagingStatus(channels),
+      inspectInfrastructure: evidence.inspectInfrastructure,
       prepareLinkedinDraft: createDraftBridgeAdapter({
         endpoint: actionEndpoint, token: actionToken,
         verifyBeforeAck: isolatedDraft.verifyBeforeAck,

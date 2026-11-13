@@ -609,6 +609,8 @@ async function main() {
     'presentation_publish_board',
     'presentation_update_widget',
     'presentation_clear_widget',
+    'infrastructure_inspect',
+    'repository_inspect',
   ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
   const dependency = 'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";';
@@ -663,6 +665,7 @@ async function main() {
   assert(services.some(service => service.id === 'snfx-board-action-consumer'));
   assert(services.some(service => service.id === 'snfx-knowledge-sync'));
   assert.deepStrictEqual(tools.map(tool => tool.name).sort(), [
+    'infrastructure_inspect',
     'knowledge_get_document',
     'knowledge_search',
     'presentation_catalog',
@@ -670,6 +673,7 @@ async function main() {
     'presentation_present_widget',
     'presentation_publish_board',
     'presentation_update_widget',
+    'repository_inspect',
   ]);
   assert.deepStrictEqual(loaded.testing.projectMessagingStatus({
     servers: [
@@ -933,7 +937,7 @@ async function main() {
             authorization_mode: legacy ? actionType === 'do_now' ? 'execute' : 'prepare' : request.authorizationMode,
           };
           const inspectionSpool = path.join(os.tmpdir(), `snfx-inspection-${process.pid}-${inspectionCase}.jsonl`);
-          let executed = 0, acknowledged = 0;
+          let executed = 0, inspected = 0, acknowledged = 0;
           global.fetch = async (url, init) => {
             if (String(url).endsWith('/claim')) {
               return { status: 200, ok: true, text: async () => JSON.stringify({ action }) };
@@ -948,6 +952,11 @@ async function main() {
             endpoint: 'https://example.test/api/frost/actions', token: 'x'.repeat(32),
             workerId: 'openclaw:test:inspection', pollMs: 300000, spoolPath: inspectionSpool,
             agentIds: [owners[slug]],
+            inspectInfrastructure: async () => {
+              inspected++;
+              return { checkedAt: new Date().toISOString(), scope: 'Configured test sources only',
+                sections: [{ id: 'inventory', state: 'available', detail: 'Bounded source read.' }], kpis: [] };
+            },
             execute: async ({ message }) => {
               executed++;
               assert.match(message, /Authorization mode: observe/);
@@ -961,10 +970,13 @@ async function main() {
           });
           try {
             await inspectionConsumer.start();
-            assert.strictEqual(executed, 1, `${slug}/${actionType}/${legacy} not dispatched`);
+            const gridInspection = item.target.operation === 'infrastructure.inspect';
+            assert.strictEqual(executed, gridInspection ? 0 : 1, `${slug}/${actionType}/${legacy} dispatch mismatch`);
+            assert.strictEqual(inspected, gridInspection ? 1 : 0);
             assert.strictEqual(acknowledged, 1);
             await inspectionConsumer.tick();
-            assert.strictEqual(executed, 1, 'same inspection replayed instead of acknowledging durable receipt');
+            assert.strictEqual(executed, gridInspection ? 0 : 1, 'same inspection replayed instead of acknowledging durable receipt');
+            assert.strictEqual(inspected, gridInspection ? 1 : 0, 'deterministic infrastructure read was repeated');
           } finally {
             inspectionConsumer.stop();
             global.fetch = originalFetch;

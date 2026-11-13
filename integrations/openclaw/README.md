@@ -1,5 +1,13 @@
 # OpenClaw deployment integration
 
+For canonical architecture-aligned boards, configured read-only GRID/FORGE
+tools, Media consolidation and separate Scout/private ENVOY queues, follow
+[the board deployment and verification runbook](../../docs/athena-boards.md#deployment-and-verification).
+Refresh existing native job messages with revision guards; preserve their live
+schedules and do not apply a full Frost rehearsal/target as a board migration.
+The [Scout prompt](../../docs/scout-board-alignment-prompt.md) covers work
+publishing, WorkIQ insights/learnings and source-bound article preparation.
+
 For a fresh portable native installation, the existing ATHENA source installer
 can explicitly include the pinned Gateway recipe, safe plugin packages and
 generic guidance with `--with-frost`. See

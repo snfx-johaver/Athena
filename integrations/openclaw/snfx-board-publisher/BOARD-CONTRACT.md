@@ -27,8 +27,13 @@ agent layer. The existing `snfx-board-publisher` plugin provides these capabilit
   `metadata.executive` v1 fields. Slugs are
   `openclaw-<persona>-presentation-<boardId>`. This does not overwrite ordinary
   publisher boards, publish work/Scout content or create external action
-  buttons. Executive action bindings are rejected; approved operational
-  actions continue through the existing action contract.
+  buttons. Arbitrary executive action bindings are rejected; approved operational
+  actions continue through the existing action contract. The private ENVOY
+  `draft-queue` alone accepts up to five `draft_previews`: exact eight-field
+  public preview objects (`agent,status,title,body,sources,approval_required,
+  scheduled_at,published`). These project only reversible scheduler-draft
+  proposals, never a saved post, send or schedule. Bound executive action IDs
+  must refer to those derived preview actions.
   `persona` / `agent_key` is a topical board group, not an executor identity.
   The SDK v2 factory records `metadata.agentId` and `acting_agent_id` from the
   trusted invocation context (`main` for native Frost), independently of the
@@ -36,6 +41,29 @@ agent layer. The existing `snfx-board-publisher` plugin provides these capabilit
   invocation context is an explicit publication failure. Existing Council UI
   tabs, including Hub and Atlas, must remain registered even when there are no
   corresponding native workers.
+- `infrastructure_inspect` reads the app's configured infrastructure observations,
+  preserving original observation times and explicit missing/stale sources.
+  GRID's `infrastructure.inspect` board action uses this deterministic bounded
+  adapter rather than asking a legacy worker to invent a generic inspection tool.
+- `repository_inspect` reads only the Admin-configured GitHub repository's
+  default ref/SHA, up to 20 open changes and five workflow runs. The credential
+  stays app-side. A run for another SHA is not validation of the current commit;
+  neither merged nor passing proves deployed.
+
+Both inspectors accept `{}` only and use the same trusted private publishing
+credential at same-origin `/api/frost/presentation/infrastructure` and
+`/repository`. This deliberately adds bounded private read authority to that
+credential; do not distribute it to untrusted publishers. No arbitrary target,
+filesystem, shell, mutation or credential export is offered. Missing
+configuration/upstream failure is an error, never a healthy empty result.
+Inspector registration is immediate, not conditional on first calling catalog.
+
+Canonical products, the two separate Scout/private ENVOY lifecycles and
+revision-guarded deployment steps are in
+[ATHENA Boards](../../../docs/athena-boards.md#architecture-products).
+Native publication marks the consolidated structure as version 2; historical
+reports are retained while redundant navigation cards disappear only after
+their matching private replacement is published.
 
 Canonical ingest recognizes Council persona keys from the existing widget
 catalog, independently of instance role/worker rows. Publishing does not create

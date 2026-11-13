@@ -165,20 +165,20 @@ check('Frost policy is goal-led and preserves the native authority boundary', ()
   }
 });
 
-check('native automation outputs match Council boards, not conflicting diagram labels', () => {
+check('native automation outputs follow the architecture without duplicate boards or private work reports', () => {
   assert.deepEqual(AUTOMATIONS.map(entry => entry.persona), PERSONAS.map(persona => persona.id));
   const expected = {
-    nexus: ['daily-brief', 'open-loops'],
+    nexus: ['daily-brief'],
     grid: ['infrastructure-pulse', 'graphs-insights'],
     sentinel: ['risk-assurance', 'boundary-watch'],
     hearth: ['household-pulse', 'communication'],
     forge: ['build-delivery', 'repository-status'],
-    atlas: ['cto-pulse', 'learning-readiness'],
-    aureus: ['wealth-risk'],
-    curator: ['media-pulse'],
+    atlas: [],
+    aureus: ['wealth-risk', 'ai-spend'],
+    curator: [],
     pulse: ['wellbeing-trends'],
-    envoy: ['draft-queue', 'social-engagement', 'events-appearances'],
-    keeper: ['database-health', 'source-coverage', 'knowledge-browser', 'boundaries-policies'],
+    envoy: ['draft-queue', 'social-engagement'],
+    keeper: ['source-coverage', 'knowledge-browser'],
     hub: [],
   };
   for (const automation of AUTOMATIONS) {
@@ -200,7 +200,8 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert(job.nativeArguments.includes('--no-deliver'));
   assert(job.nativeArguments.includes('--declaration-key'));
   assert.match(job.nativeArguments.at(-1), /boardId=daily-brief/);
-  assert.match(job.nativeArguments.at(-1), /boardId=open-loops/);
+  assert.doesNotMatch(job.nativeArguments.at(-1), /boardId=open-loops/);
+  assert.match(job.nativeArguments.at(-1), /title=Daily Brief \+ Open Loops/);
   assert.match(job.nativeArguments.at(-1), /Discover presentation_catalog and presentation_publish_board by their exact tool names/);
   assert.match(job.nativeArguments.at(-1), /Tool search finds tools, not skills/);
   assert.match(job.nativeArguments.at(-1), /invoke it only through the declared tool_call wrapper using the exact id returned by tool_search/);
@@ -208,8 +209,8 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert.match(job.nativeArguments.at(-1), /never encode an object as a JSON string/);
   assert.match(job.nativeArguments.at(-1), /Publish each following durable board by calling tool_call with the exact discovered publisher ID and an object-shaped args value matching its schema; do not call presentation_publish_board directly/);
   assert.doesNotMatch(job.nativeArguments.at(-1), /Update each following durable board through the discovered presentation_publish_board tool/);
-  assert.match(buildNativeAutomation('curator', { cron: '0 8 * * *' }).nativeArguments.at(-1),
-    /tool_call wrapper using the exact id returned by tool_search/);
+  assert.throws(() => buildNativeAutomation('curator', { cron: '0 8 * * *' }), /Media is maintained once/);
+  assert.throws(() => buildNativeAutomation('atlas', { cron: '0 8 * * *' }), /Work-only/);
   assert.match(job.nativeArguments.at(-1), /If a tool search returns no matches, do not repeat that query/);
   assert.match(job.nativeArguments.at(-1), /restricted to the current job or caller/);
   assert.match(job.nativeArguments.at(-1), /total and hasMore describe that visible scope/);
@@ -255,7 +256,7 @@ check('Nexus guidance requires actual source matching rather than catalogue or s
   }
   assert.match(NEXUS_SOURCE_GUIDANCE, /No mandatory worker, new grants, configuration changes or shell workaround/);
   assert.match(message, /does not authorize sending messages, publishing externally, transactions or estate changes/);
-  for (const persona of ['keeper', 'curator', 'grid']) {
+  for (const persona of ['keeper', 'forge', 'grid']) {
     assert(!buildNativeAutomation(persona, { cron: '0 8 * * *' }).nativeArguments.at(-1).includes(NEXUS_SOURCE_GUIDANCE));
   }
 });
@@ -286,7 +287,8 @@ check('installed Nexus evidence correction is an exact message-only revision-gua
 check('Keeper daily policy overview actively inventories controls without adding policy', () => {
   const job = buildNativeAutomation('keeper', { cron: '0 8 * * *' });
   const message = job.nativeArguments.at(-1);
-  assert.match(message, /boardId=boundaries-policies; title=Boundries and policies/);
+  assert.match(message, /boardId=source-coverage; title=Data, Models & Governance/);
+  assert.doesNotMatch(message, /boardId=boundaries-policies/);
   assert.match(message, /actively inspect current accessible configuration/);
   assert.match(message, /Current rule or guideline \| Everyday impact \| Why \/ who set it/);
   assert.match(message, /including ordinary, intentional, healthy and unchanged ones/);
@@ -308,6 +310,7 @@ check('Keeper daily policy overview actively inventories controls without adding
 check('all private board jobs require concise source-backed domain findings without fictional charts', () => {
   const { DOMAIN_SOURCE_GUIDANCE } = require('../integrations/openclaw/frost-core/automations.cjs');
   for (const [persona, guidance] of Object.entries(DOMAIN_SOURCE_GUIDANCE)) {
+    if (!AUTOMATIONS.find(entry => entry.persona === persona).boards.length) continue;
     const message = buildNativeAutomation(persona, { cron: '0 8 * * *', timeZone: 'Europe/Amsterdam' }).nativeArguments.at(-1);
     assert(message.includes(guidance), persona);
     assert.match(message, /actually read bounded source records/);
@@ -316,9 +319,10 @@ check('all private board jobs require concise source-backed domain findings with
     assert.match(message, /full boundary register remains mandatory/);
     assert.match(message, /report the refresh as blocked/);
   }
-  assert.match(DOMAIN_SOURCE_GUIDANCE.forge, /explicit refs/);
+  assert.match(DOMAIN_SOURCE_GUIDANCE.forge, /repository_inspect/);
+  assert.match(DOMAIN_SOURCE_GUIDANCE.grid, /infrastructure_inspect/);
   assert.match(DOMAIN_SOURCE_GUIDANCE.aureus, /A quote is not a position/);
-  assert.match(DOMAIN_SOURCE_GUIDANCE.keeper, /not yesterday's source labels/);
+  assert.match(DOMAIN_SOURCE_GUIDANCE.keeper, /not yesterday's labels/);
   assert.match(DOMAIN_SOURCE_GUIDANCE.atlas, /Corporate sources remain Scout-only/);
 });
 

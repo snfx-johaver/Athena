@@ -3,7 +3,7 @@
   --eb-watch: var(--frost-status-issue);
   --eb-bad: var(--frost-status-critical);
   display: grid;
-  gap: 24px;
+  gap: 16px;
   min-width: 0;
   color: var(--text);
 }
@@ -86,6 +86,9 @@
 .executive-board summary { cursor: pointer; min-height: 44px; padding-block: 10px; font-size: calc(12px + var(--fcc-font-step, 0pt)); color: var(--text); touch-action: manipulation; }
 .executive-board summary:hover { color: var(--accent); }
 .eb-more { margin-top: 16px; }
+.eb-followup { width: 100%; }
+.eb-followup textarea { box-sizing: border-box; width: 100%; padding: 10px; color: var(--text); background: var(--surface-inset); border: 1px solid var(--border); border-radius: 8px; resize: vertical; font: inherit; }
+.eb-followup [role="status"] { display: block; font-size: 12px; }
 .eb-empty { display: flex; align-items: flex-start; gap: 12px; padding: 18px; border: 1px dashed var(--border); border-radius: 12px; }
 .eb-empty > svg { color: var(--muted); margin-top: 3px; }
 .eb-empty strong { font-size: calc(14px + var(--fcc-font-step, 0pt)); font-weight: 500; line-height: 1.5; }

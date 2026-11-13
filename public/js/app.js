@@ -858,7 +858,7 @@
   }
 
   function frostBoardsFor(key, data) {
-    return (data.boards || []).filter(b => frostTabOf(b) === key);
+    return window.SNFXExecutiveBoards.visibleBoards(data.boards || []).filter(b => frostTabOf(b) === key);
   }
 
   function frostRoleOf(tab) {
@@ -870,7 +870,7 @@
   // the site, are not agents, and carry no role_key -- they must never be
   // pulled into a group.
   function frostAgentTabs(data) {
-    return (data.tabs || []).filter(t => !t.static && t.key !== 'overview');
+    return (data.tabs || []).filter(t => (!t.static || t.persona) && t.key !== 'overview');
   }
 
   function frostRoleMembers(roleKey, data) {
@@ -886,7 +886,12 @@
       seen.add(role);
       out.push(t);
     });
-    return out;
+    const order = window.SNFXExecutiveBoards.roleOrder;
+    return out.sort((a, b) => {
+      const ai = order.indexOf(frostRoleOf(a));
+      const bi = order.indexOf(frostRoleOf(b));
+      return (ai < 0 ? order.length : ai) - (bi < 0 ? order.length : bi);
+    });
   }
 
   function frostBoardsForRole(roleKey, data) {
@@ -930,9 +935,8 @@
   // The right answer is a per-agent expected cadence, declared by the producer
   // that knows it. That needs an ingest field and is deliberately deferred.
   //
-  // NOTHING IS EVER HIDDEN. A disappearing board is a worse signal than a
-  // stale one, because absence reads as "nothing to report" -- which is the
-  // exact confusion this is meant to remove.
+  // Staleness never hides a board. Explicit product consolidation affects
+  // navigation separately; retained report deep links remain available.
   const FROST_AGING_MS = 3 * 24 * 60 * 60 * 1000;
   const FROST_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -1476,7 +1480,7 @@
       (action.capability === 'linkedin.scheduler.draft' && action.status === 'completed'
         && action.receipt && action.receipt.scheduler_post_id && action.receipt.scheduler_draft
         && action.receipt.scheduler_draft.readback_verified === true
-        ? '<div class="fcc-action-preview"><span>Saved private unscheduled draft</span>' +
+        ? '<div class="fcc-action-preview"><span>Saved ' + (action.runtime === 'scout' ? 'work' : 'private') + ' unscheduled draft</span>' +
           escapeHtml(action.receipt.final_preview || '') + '</div>' +
           '<a class="fcc-action-source" href="/#social">Open social scheduler</a>' : '') +
     '</div>';
@@ -1810,9 +1814,10 @@
 
   function frostExecutiveView(board, report) {
     if (board.agent_key === 'curator' && board.slug === window.SNFXCuratorPulse?.SLUG) {
-      return '<div data-curator-pulse role="region" aria-label="Live Media Pulse"><p>Reading current media sources...</p></div>' +
-        '<section class="cp-actions" aria-label="Authorized Curator actions">' +
-        frostBoardActionControls(board) + '</section>';
+      return '<div class="fcc-exec-empty"><strong>Media Pulse lives in Media</strong>' +
+        '<p>Library, requests, service readiness and pipeline actions are maintained once in Media.</p>' +
+        '<a class="eb-button" href="/?mediaView=overview">Open Media overview</a> ' +
+        '<a class="eb-button" href="/?mediaView=operations">Open Media operations</a></div>';
     }
     const executive = frostExecutiveData(board, report);
     return window.SNFXExecutiveBoards.render({
@@ -1904,33 +1909,8 @@
     '</article>';
   }
 
-  // Group an agent's boards under their producer-supplied category headings.
-  // Uncategorised boards lead, so the common case stays a plain list.
-  function frostGroupByCategory(boards) {
-    const groups = [];
-    const index = new Map();
-    boards.forEach(b => {
-      const cat = (b.category || '').trim();
-      if (!index.has(cat)) {
-        const group = { category: cat, boards: [] };
-        index.set(cat, group);
-        groups.push(group);
-      }
-      index.get(cat).boards.push(b);
-    });
-    return groups.sort((a, b) => (a.category ? 1 : 0) - (b.category ? 1 : 0));
-  }
-
-  // Category groups for a list of boards. Shared by the plain index and by each
-  // half of a split role, so both render their cards identically and a change
-  // to one cannot drift from the other.
   function frostCardGroups(boards) {
-    return frostGroupByCategory(boards).map(g =>
-      '<section class="fcc-group">' +
-        (g.category ? '<h4 class="fcc-group-title">' + escapeHtml(g.category) + '</h4>' : '') +
-        '<div class="fcc-cards">' + g.boards.map(frostIndexCard).join('') + '</div>' +
-      '</section>'
-    ).join('');
+    return '<div class="fcc-cards">' + boards.map(frostIndexCard).join('') + '</div>';
   }
 
   function frostCountLabel(n) {
@@ -1981,9 +1961,15 @@
   }
 
   function frostRenderIndex(key, data) {
+    if (key === 'curator') {
+      return '<div class="fcc-empty"><h3>Media Pulse</h3>' +
+        '<p>Media is maintained once, with service readiness, library charts and pipeline actions.</p>' +
+        '<a class="eb-button" href="/?mediaView=overview">Open Media overview</a> ' +
+        '<a class="eb-button" href="/?mediaView=operations">Open Media operations</a></div>';
+    }
     const boards = frostBoardsFor(key, data);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
-    const runtimes = frostAgentRuntimes(tab);
+    const runtimes = [...new Set([...frostAgentRuntimes(tab), ...boards.map(frostBoardRuntime)])];
     if (runtimes.includes('scout') && runtimes.includes('openclaw')) {
       return frostRenderRoleIndex(key, tab, data);
     }
@@ -2052,7 +2038,8 @@
 
   function frostRenderDetail(key, data, slug, activeView) {
     const boards = frostBoardsForRole(key, data);
-    const board = boards.find(b => b.slug === slug);
+    const board = boards.find(b => b.slug === slug)
+      || (data.boards || []).find(b => b.slug === slug && frostTabOf(b) === key);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
     if (!board) return frostRenderIndex(key, data);
 
@@ -2063,7 +2050,6 @@
     return '<div class="fcc-detail">' +
       '<button class="fcc-back" data-fcc-back="1">\u2190 All ' +
         escapeHtml(frostRoleLabel(tab, data)) + ' boards</button>' +
-      (board.category ? '<p class="fcc-detail-cat">' + escapeHtml(board.category) + '</p>' : '') +
       frostBoardCard(board, activeView) +
       '<nav class="fcc-pager">' +
         (prev ? '<button class="fcc-pager-btn" data-fcc-board="' + escapeHtml(prev.slug) + '">\u2190 ' +
@@ -2075,17 +2061,15 @@
   }
 
   function frostRenderOverview(data) {
-    const boards = data.boards || [];
+    const boards = window.SNFXExecutiveBoards.visibleBoards(data.boards || []);
     // ONE TILE PER ROLE. Split roles are two agent rows sharing one banner, so
     // rendering per row produced two pixel-identical tiles; the four pairs
     // collapse here and the five unsplit agents are unaffected.
     const roles = frostRoleTabs(data);
-    const agents = frostAgentTabs(data);
 
     const overviewBoards = frostBoardsFor('overview', data);
     const latest = boards.slice().sort((a, b) =>
       new Date(b.published_at || b.updated_at || 0) - new Date(a.published_at || a.updated_at || 0));
-
     // The tab artwork is a ~3:2 banner with the agent's name and tagline already
     // painted into it, so the tile shows the art and adds only the board count.
     const tiles = roles.map(a => {
@@ -2142,10 +2126,7 @@
     const stats =
       '<div class="fcc-stats">' +
         '<div class="fcc-stat"><span class="fcc-stat-num">' + boards.length + '</span><span class="fcc-stat-label">Boards</span></div>' +
-        // Counted in AGENTS, not tiles. The council really does have thirteen
-        // members; nine is how many roles they occupy. Printing the tile count
-        // here would make the merge look like agents had been deleted.
-        '<div class="fcc-stat"><span class="fcc-stat-num">' + agents.length + '</span><span class="fcc-stat-label">' +
+        '<div class="fcc-stat"><span class="fcc-stat-num">' + roles.length + '</span><span class="fcc-stat-label">' +
           escapeHtml(data.boardSettings && data.boardSettings.role_label || 'Roles') + '</span></div>' +
         // Only worth a tile when there is something to attend to; a permanent
         // "0 Attention" is noise that trains you to ignore the number.
@@ -2167,21 +2148,7 @@
           '<div class="fcc-cards">' + overviewBoards.map(frostIndexCard).join('') + '</div></section>'
       : '';
 
-    return stats + own +
-      '<div class="fcc-agent-grid">' + tiles + '</div>' +
-      (latest.length
-        ? '<h3 class="fcc-subhead">Recent activity</h3><ul class="fcc-recent">' +
-            latest.slice(0, 8).map(b =>
-              '<li><button class="fcc-recent-item" data-fcc-tab="' + escapeHtml(frostTabOf(b)) + '"' +
-                ' data-fcc-open="' + escapeHtml(b.slug) + '">' +
-                '<span class="fcc-recent-title">' + escapeHtml(b.title || b.slug) + '</span>' +
-                '<span class="fcc-recent-agent">' + escapeHtml(frostTabOf(b).toUpperCase()) +
-                  (b.metadata && typeof b.metadata.publisher === 'object' && b.metadata.publisher
-                    ? ' - ' + escapeHtml(b.metadata.publisher.name || b.metadata.publisher.id || '') : '') + '</span>' +
-                frostTimeTag(b.published_at || b.updated_at, 'fcc-recent-time') +
-              '</button></li>').join('') +
-          '</ul>'
-        : '');
+    return stats + own + '<div class="fcc-agent-grid">' + tiles + '</div>';
   }
 
   function frostRenderPanel(key, data) {
@@ -2417,6 +2384,29 @@
     });
 
     container.addEventListener('click', e => {
+      const copyPrompt = e.target.closest('[data-eb-copy]');
+      if (copyPrompt) {
+        const followup = copyPrompt.closest('.eb-followup');
+        const status = followup.querySelector('[data-eb-copy-status]');
+        if (!navigator.clipboard) {
+          status.textContent = 'Clipboard unavailable. Select and copy the prompt above.';
+          return;
+        }
+        navigator.clipboard.writeText(followup.querySelector('textarea').value).then(() => {
+          status.textContent = 'Prompt copied.';
+        }, () => { status.textContent = 'Copy failed. Select and copy the prompt above.'; });
+        return;
+      }
+      const boundAction = e.target.closest('[data-eb-action]');
+      if (boundAction && frostState.activeBoard) {
+        e.preventDefault();
+        const id = boundAction.dataset.ebAction;
+        frostSetTab(frostState.activeTab, frostState.activeBoard, 'actions');
+        const target = Array.from(container.querySelectorAll('[data-fcc-action-item]'))
+          .find(node => node.dataset.fccActionItem === id);
+        if (target) { target.tabIndex = -1; target.focus(); }
+        return;
+      }
       const messageEdit = e.target.closest('[data-fcc-message-edit]');
       if (messageEdit) {
         const itemNode = messageEdit.closest('[data-fcc-action-item]');
@@ -2746,7 +2736,8 @@
     if (typeof key !== 'string' || !key) return { ok: false, error: 'An agent ID is required.' };
     const current = frostState;
     await loadFrostCommand(false);
-    if (current !== frostState || !frostState.data?.tabs?.some(tab => tab.key === key && !tab.static && tab.visible !== false)) {
+    if (current !== frostState || !frostState.data?.tabs?.some(tab => tab.key === key
+        && (!tab.static || tab.persona) && tab.visible !== false)) {
       return { ok: false, error: 'This agent board is unavailable.' };
     }
     const host = document.querySelector('.custom-body--command');
@@ -2804,7 +2795,7 @@
   const KOMETA_LINE_CLASS = { s: 'section', e: 'error', w: 'warning', o: 'ok', i: 'info' };
 
   const kometaInitial = () => ({
-    loaded: false, tab: ['index', 'optimize', 'subtitles'].includes(new URLSearchParams(window.location.search).get('mediaView'))
+    loaded: false, tab: ['overview', 'operations', 'index', 'optimize', 'subtitles'].includes(new URLSearchParams(window.location.search).get('mediaView'))
       ? new URLSearchParams(window.location.search).get('mediaView') : 'overview', configured: null,
     overview: null, overviewLoading: false, overviewError: '',
     actors: [], directors: [], peopleSha: '', dirty: false, saving: false, notice: null,
@@ -5436,6 +5427,9 @@
     await Promise.all([kometaLoadPeople(), kometaLoadOverview()]);
     kometaPaint();
     kometaLoadPeopleMetrics(false);
+    if (new URLSearchParams(window.location.search).has('mediaView')) {
+      (hosts[0].closest('section[id]') || hosts[0]).scrollIntoView({ block: 'start' });
+    }
     // The log list is cheap and tells the Activity tab what to offer before it
     // is ever opened; the log body itself is only fetched on demand.
     kometaLoadLogList().then(kometaPaint);
@@ -9933,6 +9927,38 @@
         muteBtn.style.display = 'none';
         if (typeof MutationObserver !== 'function') scrollConversationToLatestOnOpen();
         setTimeout(function() { inputEl.focus(); }, 600);
+      }
+
+      const boardFollowupParams = new URLSearchParams(window.location.search);
+      if (frostStandalonePage && boardFollowupParams.has('boardFollowup')) {
+        historyReady.then(async function() {
+          const slug = boardFollowupParams.get('boardFollowup');
+          const itemId = boardFollowupParams.get('boardItem');
+          if (!/^[a-z0-9][a-z0-9-]{0,119}$/.test(slug || '') || !itemId) {
+            throw new Error('Invalid board follow-up link.');
+          }
+          const response = await fetch('/api/boards/' + encodeURIComponent(slug), { cache: 'no-store' });
+          if (!response.ok) throw new Error('Board follow-up could not be read (HTTP ' + response.status + ').');
+          const board = (await response.json()).board;
+          if (board?.visibility !== 'private' || board.metadata?.action_runtime !== 'openclaw'
+              || board.metadata?.trust_domain !== 'private') {
+            throw new Error('Only verified private OpenClaw board context can enter this composer.');
+          }
+          const item = frostExecutiveData(board, null).items.find(candidate => candidate.id === itemId);
+          if (!item) throw new Error('This item changed or is no longer available. Reopen its board.');
+          if (inputEl.value.trim() || chatInFlight || historyClearing) {
+            throw new Error('Finish the current draft or turn before preparing this follow-up.');
+          }
+          if (window.SNFXNativeAgentModeEnabled !== true) {
+            throw new Error('Native Frost is unavailable. Copy the reviewed prompt from the board instead.');
+          }
+          await startNativeConversation(nativeFrostAgentId);
+          inputEl.value = window.SNFXExecutiveBoards.followupPrompt(board, item);
+          inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+          openFrostPanel();
+        }).catch(function(error) {
+          reportNativeHistoryError(error);
+        });
       }
 
       // The homepage owns only the launcher. The chat, widgets and their

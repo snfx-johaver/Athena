@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { validateWidgetPresentation, UPDATE_TYPE, CLEAR_TYPE } = require("../../../public/js/frost/widgetCoordinator");
 const { normaliseExecutiveMetadata } = require("../../../lib/frostExecutiveMetadata");
+const { publicPreviewAction } = require("../../../lib/envoyDraftContract");
 
 const objectSchema = properties => ({ type: "object", additionalProperties: false, properties });
 const text = maxLength => ({ type: "string", minLength: 1, maxLength });
@@ -26,7 +27,7 @@ const executiveSchema = {
           title: text(300), detail: text(1000), owner: text(120),
           status: { type: "string", enum: ["open", "in_progress", "blocked", "waiting", "overdue", "done", "dismissed"] },
           priority: { type: "string", enum: ["critical", "high", "medium", "low"] },
-          due_date: { type: "string", format: "date" }, url: text(1000),
+          due_date: { type: "string", format: "date" }, url: text(1000), action_id: text(120),
         }),
         required: ["id", "type", "title"],
       },
@@ -113,6 +114,27 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     return data;
   }
 
+  async function inspect(domain) {
+    const data = await request(`/presentation/${domain}`, {});
+    if (data?.schema_version !== 1 || !Number.isFinite(Date.parse(data.checkedAt))
+        || !Array.isArray(data.sections) || !Array.isArray(data.kpis)) {
+      throw new Error(`SNFX returned invalid ${domain} evidence`);
+    }
+    return data;
+  }
+  for (const [name, domain, description] of [
+    ["infrastructure_inspect", "infrastructure", "Read configured Athena service, container, network and NAS observations with original times and missing/stale coverage. Read-only; no shell, restarts or configuration changes."],
+    ["repository_inspect", "repository", "Read the Admin-configured GitHub repository default ref/SHA, up to 20 open changes and 5 workflow runs. No arbitrary repository, credentials, writes, publication or deployment."],
+  ]) {
+    api.registerTool({
+      name, description, parameters: objectSchema({}),
+      async execute(_id, params) {
+        exactObject(params, []);
+        return result(await inspect(domain));
+      },
+    });
+  }
+
   api.registerTool({
     name: "presentation_catalog",
     description: "Read the existing SNFX widget IDs, enabled state and private board personas. Does not read widget data or change layouts.",
@@ -197,12 +219,21 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     contextVersion: 2,
     create: context => ({
       name: "presentation_publish_board",
-      description: "Persist a private SNFX board under a Council persona lens using the existing board publisher contract. Stable boardId updates the same board. Only measured executive facts; no HTML, external actions, work/Scout boards or new action buttons.",
+      description: "Persist a private SNFX board under a Council persona lens. Stable boardId updates the same board. Only measured facts; no HTML, external execution, work/Scout boards or arbitrary action bindings. ENVOY draft-queue may propose strict public-safe preview actions.",
       parameters: {
         ...objectSchema({
           persona: text(40), boardId: { type: "string", pattern: "^[a-z0-9][a-z0-9-]{0,59}$" },
           title: text(200), summary: text(500), body_md: text(20000),
           executive: executiveSchema,
+          draft_previews: { type: "array", maxItems: 5, minItems: 1,
+            description: "Only ENVOY draft-queue: public-safe preview candidates. Each is the exact eight-field ENVOY public preview object; this proposes a button, never queues/saves a draft.",
+            items: { ...objectSchema({
+              agent: { const: "envoy" }, status: { const: "preview" },
+              title: text(160), body: text(2500),
+              sources: { type: "array", minItems: 1, maxItems: 3, uniqueItems: true, items: text(1000) },
+              approval_required: { const: true }, scheduled_at: { type: "null" }, published: { const: false },
+            }), required: ["agent", "status", "title", "body", "sources", "approval_required", "scheduled_at", "published"] },
+          },
         }),
         required: ["persona", "boardId", "title", "summary", "body_md"],
       },
@@ -216,13 +247,28 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
           context.assertInvocationCurrent();
         };
         assertCurrent();
-        exactObject(params, ["persona", "boardId", "title", "summary", "body_md", "executive"]);
+        exactObject(params, ["persona", "boardId", "title", "summary", "body_md", "executive", "draft_previews"]);
         if (typeof params.boardId !== "string" || !/^[a-z0-9][a-z0-9-]{0,59}$/.test(params.boardId)) {
           throw new Error("boardId requires a stable lowercase identifier");
         }
-        const normalized = normaliseExecutiveMetadata(params.executive);
+        const draftActions = [];
+        if (params.draft_previews !== undefined) {
+          if (params.persona !== "envoy" || params.boardId !== "draft-queue"
+              || !Array.isArray(params.draft_previews) || !params.draft_previews.length
+              || params.draft_previews.length > 5) throw new Error("Draft previews require the private ENVOY draft queue");
+          for (const preview of params.draft_previews) {
+            const action = publicPreviewAction(JSON.stringify(preview));
+            if (!action || draftActions.some(candidate => candidate.id === action.id)) {
+              throw new Error("Invalid or duplicate public-safe draft preview");
+            }
+            draftActions.push(action);
+          }
+        }
+        const executive = params.executive ? { ...params.executive } : undefined;
+        const normalized = normaliseExecutiveMetadata(executive);
         if (normalized.error) throw new Error(normalized.error);
-        if (normalized.executive?.items.some(item => item.action_id)) {
+        if (normalized.executive?.items.some(item => item.action_id
+            && !draftActions.some(action => action.id === item.action_id))) {
           throw new Error("Presentation boards cannot create action bindings");
         }
         const title = requiredText(params.title, 200, "title");
@@ -237,10 +283,12 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         const receipt = await request("/boards", { boards: [{
           slug, agent_key: params.persona, title, summary, body_md: body,
           visibility: "private", source_path: `openclaw:presentation:${params.persona}:${params.boardId}`,
-          category: "Runtime presentation",
+          category: "Boards",
           metadata: { producer: "openclaw", action_runtime: "openclaw", trust_domain: "private",
+            board_structure_version: 2,
             persona: params.persona, agentId: context.agentId, acting_agent_id: context.agentId,
             sessionKey: context.sessionKey, runId: context.runId || null,
+            ...(draftActions.length ? { action_items: draftActions } : {}),
             ...(normalized.executive ? { executive: normalized.executive } : {}) },
         }] }, assertCurrent);
         if (receipt?.accepted !== 1 || receipt.rejected !== 0 || receipt.results?.length !== 1
@@ -252,4 +300,5 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       },
     }),
   }, { names: ["presentation_publish_board"] });
+  return { inspectInfrastructure: () => inspect("infrastructure") };
 }

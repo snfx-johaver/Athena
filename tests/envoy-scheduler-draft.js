@@ -395,6 +395,7 @@ async function main() {
   } };
   const completeHtml = context.frostBoardActionControls(publicBoard);
   assert.match(completeHtml, /Saved private unscheduled draft/);
+  assert.match(context.frostActionStatusHtml({ ...uiAction, runtime: 'scout' }), /Saved work unscheduled draft/);
   assert.match(completeHtml, /href="\/#social"/);
   assert.match(completeHtml, /&lt;planted unsafe markup&gt;/);
   assert.doesNotMatch(completeHtml, /data-fcc-action="send"/);
@@ -699,6 +700,95 @@ async function main() {
       fs.rmSync(spoolDir, { recursive: true, force: true });
     }
     console.log('ENVOY actual PostgreSQL store: duplicate create/ACK, source lock, cancellation race, verified draft-only row and rollback controls passed.');
+    let workItem = frostActions.normaliseActionItems([{
+      id: 'approved-work-article', label: 'Develop approved public-safe learning',
+      suggested_action: 'Prepare final preview, without protected WorkIQ context',
+      capability: 'linkedin.scheduler.draft',
+      target: { type: 'snfx-linkedin-scheduler', mode: 'draft', operation: 'linkedin.draft' },
+      payload: { source_path: 'work-articles.md', section_key: 'approved-work-article',
+        brief: 'A reviewed public-safe learning.', request_id: 'a'.repeat(64), required_markers: [] },
+    }]).items[0];
+    let workBoard = { slug: 'scout-envoy-draft-queue', agent_key: 'envoy',
+      checksum: 'c'.repeat(64), visibility: 'private', source_path: 'work-articles.md',
+      metadata: { producer: 'scout', action_runtime: 'scout', trust_domain: 'work', action_items: [workItem] } };
+    const draftEnv = { FROST_SCOUT_ENVOY_DRAFTS_ENABLED: 'true', FROST_SCOUT_ACTION_TOKEN: 'x'.repeat(32) };
+    const prepareWork = (overrides = {}) => frostActions.prepareActionRequest({
+      board: workBoard, item: workItem, actionType: 'send', owner: 'work-fixture-owner',
+      idempotencyKey: 'work-fixture-approved-1234', env: draftEnv, ...overrides,
+    });
+    assert(prepareWork({ env: {} }).error, 'Scout work drafts fail closed before consumer verification');
+    assert(prepareWork({ board: { ...workBoard,
+      metadata: { ...workBoard.metadata, trust_domain: 'private' } } }).error);
+    assert(prepareWork({ item: { ...workItem, payload: { ...workItem.payload, source_path: 'other.md' } } }).error);
+    assert.ifError(prepareWork().error);
+    assert.ifError(prepareWork({ board: { ...workBoard, slug: 'atlas-work-article', agent_key: 'atlas' } }).error,
+      'ATLAS may originate approval while ENVOY remains the drafting owner');
+    await db.query('INSERT INTO frost_boards (slug,checksum,agent_key,visibility,source_path,metadata) VALUES ($1,$2,$3,$4,$5,$6)',
+      [workBoard.slug, workBoard.checksum, workBoard.agent_key, workBoard.visibility,
+        workBoard.source_path, JSON.stringify(workBoard.metadata)]);
+    workBoard = (await db.query('SELECT * FROM frost_boards WHERE slug=$1', [workBoard.slug])).rows[0];
+    workItem = frostActions.normaliseActionItems(workBoard.metadata.action_items).items[0];
+    const workPrepared = prepareWork();
+    assert.ifError(workPrepared.error);
+    await store.create(workPrepared.action);
+    const workRunning = await store.claim('scout', 'scout-work-fixture', 300);
+    assert.equal(workRunning.board_slug, workBoard.slug);
+    assert.equal(await store.claim('openclaw', 'private-cannot-claim-work', 300), null);
+    const sourceRow = await store.getClaimedSource(workRunning.id, 'scout', 'scout-work-fixture');
+    assert.equal(currentActionSource(sourceRow, { runtime: 'scout', workerId: 'scout-work-fixture' }).sourceKind,
+      'scout-work-board-item');
+    assert.equal(currentActionSource({ ...sourceRow, source_metadata: { ...workBoard.metadata, trust_domain: 'private' } },
+      { runtime: 'scout', workerId: 'scout-work-fixture' }), null);
+    const content = 'The public-safe final preview.';
+    const workAck = { id: workRunning.id, runtime: 'scout', workerId: 'scout-work-fixture', status: 'completed',
+      receipt: { producer: 'scout-work-fixture', schemaVersion: 1, operation: 'linkedin.draft',
+        title: 'Public learning', final_preview: content,
+        evidence: [{ source_path: 'work-articles.md', section_key: 'approved-work-article' }],
+        draft_binding: { action_id: workRunning.id, board_checksum: workRunning.board_checksum,
+          fingerprint: workRunning.action_payload.fingerprint,
+          content_sha256: createHash('sha256').update(content).digest('hex'),
+          agent_id: 'envoy', runtime: 'scout', publication_scope: 'public-safe' } },
+      schedulerDraft: { content, title: 'Public learning' } };
+    await assert.rejects(store.acknowledge({ ...workAck,
+      receipt: { ...workAck.receipt, draft_binding: { ...workAck.receipt.draft_binding, runtime: 'openclaw' } } }),
+    /Scout draft requires/);
+    const savedWork = await store.acknowledge(workAck);
+    const replayedWork = await store.acknowledge(workAck);
+    assert.equal(savedWork.receipt.scheduler_post_id, replayedWork.receipt.scheduler_post_id);
+    const workPosts = (await db.query('SELECT * FROM social_posts WHERE idempotency_key=$1',
+      [`frost-action:${workRunning.id}`])).rows;
+    assert.equal(workPosts.length, 1);
+    assert.equal(workPosts[0].content, content);
+    assert.equal(workPosts[0].status, 'draft');
+    assert.equal(workPosts[0].scheduled_at, null);
+    assert.equal(workPosts[0].metadata.trust_domain, 'work');
+    assert.equal(workPosts[0].metadata.runtime, 'scout');
+    assert(!JSON.stringify(workPosts[0]).includes('WorkIQ'));
+    console.log('Scout ENVOY actual PostgreSQL: verified work-only approval/source/receipt, ATLAS handoff, separate claim, final-preview-only persistence and duplicate ACK controls passed.');
+    const nativeSlug = 'openclaw-envoy-presentation-draft-queue';
+    await db.query('INSERT INTO frost_boards (slug,checksum,agent_key,visibility,source_path,metadata) VALUES ($1,$2,$3,$4,$5,$6)',
+      [nativeSlug, publicBoard.checksum, 'envoy', 'private',
+        'openclaw:presentation:envoy:draft-queue', JSON.stringify(publicBoard.metadata)]);
+    const nativeBoard = (await db.query('SELECT * FROM frost_boards WHERE slug=$1', [nativeSlug])).rows[0];
+    const nativeItem = frostActions.normaliseActionItems(nativeBoard.metadata.action_items).items[0];
+    const nativePrepared = frostActions.prepareActionRequest({
+      board: nativeBoard, item: nativeItem, actionType: 'send', owner: 'fixture-owner',
+      idempotencyKey: 'native-preview-test-1234',
+    });
+    assert.ifError(nativePrepared.error);
+    const beforePreview = (await db.query('SELECT COUNT(*) AS count FROM social_posts')).rows[0].count;
+    const nativeAction = await store.create(nativePrepared.action);
+    assert.equal((await db.query('SELECT COUNT(*) AS count FROM social_posts')).rows[0].count, beforePreview,
+      'publishing and approving a native preview do not themselves save a scheduler draft');
+    const nativeClaim = await store.claim('openclaw', 'native-preview-worker', 300);
+    assert.equal(nativeClaim.id, nativeAction.id);
+    const nativeSource = currentActionSource(
+      await store.getClaimedSource(nativeClaim.id, 'openclaw', 'native-preview-worker'),
+      { runtime: 'openclaw', workerId: 'native-preview-worker' });
+    assert.equal(nativeSource.sourceKind, 'public-preview-board-item');
+    assert.equal(nativeSource.board.source_path, nativeBoard.source_path);
+    assert.equal((await store.cancel(nativeAction.id, 'fixture-owner')).status, 'cancelled');
+    console.log('Native ENVOY queue: actual stored preview admission, private source binding and cancellation passed without saving a post.');
   } finally {
     await db.close();
   }

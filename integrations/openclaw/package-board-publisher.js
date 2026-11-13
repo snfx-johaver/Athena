@@ -55,7 +55,7 @@ function packageBoardPublisher(destination) {
     'require("../../../lib/hearthMessagingContract")',
     'require("./hearth-messaging-contract.cjs")',
   )));
-  for (const name of ['action-consumer.mjs', 'envoy-draft.mjs', 'envoy-draft-rpc.mjs', 'payload.mjs']) {
+  for (const name of ['action-consumer.mjs', 'envoy-draft.mjs', 'envoy-draft-rpc.mjs', 'payload.mjs', 'presentation.mjs']) {
     files.set(name, Buffer.from(replaceOnce(files.get(name).toString('utf8'),
       'require("../../../lib/envoyDraftContract")', 'require("./envoy-draft-contract.cjs")')));
   }
