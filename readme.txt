@@ -1946,6 +1946,7 @@ snfx-online/
     openclaw-runtime-patches.js Generic native patch and transactional preflight controls
     openclaw-tool-replay.cjs Native terminal argument decoding and wrapper controls
     openclaw-tool-parser-replay.py Offline installed parser qualification
+    openclaw-browser-install.js       Pinned Browser installer checksum and refusal controls
     openclaw-conversation-recovery.js Native conversation recovery
     openclaw-conversation.js Native conversation transport
     openclaw-copilot-auth.js Paired provider authentication
