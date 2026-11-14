@@ -1715,6 +1715,8 @@ snfx-online/
     widgetCatalog.js          Canonical widget catalogue and saved availability
     widgetData.js             Truthful NAS, GitHub, Home Assistant and section metrics
     widgetLayout.js           Account-owned widget layouts and revision-checked saves
+    controlWidgetModels.js    Evidence-backed dashboard projections and shared settings validation
+    controlWidgets.js         Authenticated control-widget adapters, freshness and awareness persistence
     homeAssistantTelemetryConfig.js Shared direct/fallback MCP selection for read-only HA telemetry
     homeAssistantWidget.js    Exact MCP HA snapshots and dashboard badge projection
     homeAssistantWidgetConfig.js Explicit instance-owned Home Assistant entity mapping validation
@@ -1821,6 +1823,8 @@ snfx-online/
         agentWidgets.js       Per-agent snapshots and Grid component navigation
         homeAssistantWidget.js Compact HA badges and authenticated auto-refresh
         visualWidgets.js      Bounded routing and Curator galaxy widget lifecycle
+        controlWidgets.js     Five native control cards, evidence views and theme-aware presentation
+        controlWidgetScene.js Shared bounded GPU scenes with accessible SVG fallback
         widgetContext.js      Chat-intent mapping for contextual widget reveal
         widgetGrid.js         Inline spanning placement within independent widget columns
         widgetLayoutStore.js  Account layout restore, serialized saves and local recovery
@@ -1989,6 +1993,8 @@ snfx-online/
     frost-widget-catalog.js   Catalogue, Admin controls and widget rendering contracts
     frost-widget-persistence.js Account isolation, conflicts, recovery and save lifecycle
     frost-agent-widgets.js    Per-agent metrics, freshness, lifecycle and Grid navigation
+    control-widgets.js        Native control evidence, freshness, caching and unavailable-source contracts
+    control-widgets-browser.cjs Disposable Frost dashboard, light/dark controls and Browser form acceptance
     home-assistant-widget.js  Exact HA entities, unavailable counts and fresh-read regression
     markdown-workspace.js    Workspace Markdown boundaries, save conflicts and floating editor
     media-widgets.js         Native music validation, default targets and command contracts
