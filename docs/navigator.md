@@ -63,11 +63,24 @@ experimental: qualify host upgrades rather than assuming future compatibility.
 Disable/uninstall Navigator with the normal plugin CLI without removing
 unrelated plugins, tools, sessions or account configuration.
 
-Install the folder `integrations/openclaw/snfx-navigator` in the private native
-extension location, enable plugin `snfx-navigator`, and authorize optional tool
-`frost_navigator` through the native tool policy. Add its load path using the same
-native configuration mechanism as other selected plugins. Validate configuration
-with the installed native CLI before restarting the Gateway.
+An isolated unmodified upstream 2026.11.3 image qualified ordinary package
+installation, an actual tool-calling turn against a synthetic local model,
+authenticated journey/Admin RPCs, private key save/readback/clear, stale-save
+denial and wrong-session denial. Normal disable/re-enable/uninstall also
+preserved the Gateway PID, session keys, jobs and package-external private
+configuration. The successful fixture used fresh tmpfs.
+The same agent preparation on a NAS bind rejected staged hardlink publication,
+so this proof does not qualify an existing installation's storage or upgrade.
+No real model account, Google request or production state was used.
+
+Package `integrations/openclaw/snfx-navigator` with `npm pack`, then install the
+reviewed package using the installed OpenClaw plugin CLI and its explicit source
+and capability-consent controls. Enable `snfx-navigator` and authorize only the
+selected optional tool `frost_navigator` through native tool policy. Preserve
+existing allowlists, unrelated tools and account configuration. Use normal plugin
+inspect/reload/disable/uninstall commands, rather than copying into or patching
+OpenClaw's core. Validate configuration and qualify the live runtime registration;
+a cold plugin listing is not a successful tool invocation.
 
 Plugin configuration:
 
