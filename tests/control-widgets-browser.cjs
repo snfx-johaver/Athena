@@ -200,6 +200,25 @@ async function main() {
     await client.wait('document.querySelectorAll(".frost-control-widget").length === 5 && [...document.querySelectorAll(".frost-control-widget")].every(x=>x.getAttribute("aria-busy")==="false")', 'five native cards');
     await client.evaluate(badge);
     assert.equal(await client.evaluate('document.querySelectorAll(".frost-control-widget").length'), 5);
+    const navigation = await client.evaluate(`(async()=>{
+      const calls=[], dashboard={name:'fixture-browser',instanceId:'fixture-instance',running:true,paused:false,url:'https://fixture.invalid/'};
+      const view=SNFXNativeBrowser.mount({document,accountScope:'fixture',fetch:async(url,options)=>{
+        calls.push({operation:url.split('/').at(-1),body:JSON.parse(options.body)});
+        return {ok:true,json:async()=>({available:true,dashboards:[dashboard],dashboard})};
+      }});
+      try{
+        await view.open({conversationId:'fixture-browser-conversation',isCurrent:()=>true});
+        const address=document.querySelector('.frost-native-browser input[aria-label="Native browser address"]');
+        address.value='aka.ms/something';
+        const valid=address.checkValidity();
+        address.form.requestSubmit();
+        await new Promise(resolve=>setTimeout(resolve,0));
+        return {valid,last:calls.at(-1)};
+      }finally{view.destroy()}
+    })()`);
+    assert.equal(navigation.valid, true, 'Actual address form must accept a scheme-less shortlink without HTML validity blocking submit');
+    assert.equal(navigation.last.operation, 'navigate');
+    assert.equal(navigation.last.body.url, 'https://aka.ms/something');
     const chrome = await client.evaluate(`(${JSON.stringify(widgetIds)}).map(id=>[...document.querySelector('[data-widget-id="'+id+'"]').querySelectorAll('[data-widget-action]')].map(x=>x.dataset.widgetAction))`);
     for (const controls of chrome) for (const action of ['toggle', 'detach', 'resize', 'remove']) assert(controls.includes(action));
     const visibleScenes = `[...document.querySelectorAll('.frost-control-scene')].every(x=>{const r=x.getBoundingClientRect();return r.bottom<=0 || r.top>=innerHeight || x.classList.contains('has-control-webgl')}) && !!document.querySelector('.has-control-webgl')`;

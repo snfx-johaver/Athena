@@ -6,19 +6,30 @@
 })(typeof globalThis === 'object' ? globalThis : this, function() {
   'use strict';
 
+  function addressUrl(text) {
+    if (typeof text !== 'string') return null;
+    var value = text.trim();
+    if (!value || /[\u0000-\u001f]/.test(value)) return null;
+    var hasScheme = /^[a-z][a-z0-9+.-]*:/i.test(value);
+    var bareHostPort = /^(?:[^/?#:@\s]+\.[^/?#:@\s]+|localhost):\d+(?:[/?#]|$)/i.test(value);
+    var bare = !hasScheme || bareHostPort;
+    try {
+      var url = new URL(bare ? 'https://' + value : value);
+      if (bare && !url.hostname.includes('.') && url.hostname !== 'localhost' && !url.hostname.startsWith('[')) return null;
+      return ['http:', 'https:'].includes(url.protocol) && url.hostname && !url.username && !url.password
+        && url.href.length <= 4096 ? url.href : null;
+    } catch {
+      return null;
+    }
+  }
+
   function navigationUrl(text) {
     if (typeof text !== 'string') return null;
     var match = text.trim().match(/^(?:please\s+)?(?:(?:can|could|would)\s+you\s+)?(?:open(?:\s+(?:a|the))?(?:\s+browser)?(?:\s+(?:to|at))?|navigate\s+to|go\s+to|browse\s+to)\s+((?:https?:\/\/|www\.)[^\s<>"'`]+|(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:\/[^\s<>"'`]*)?)(?:\s+please)?[.!]?$/i);
     if (!match) return null;
     var value = match[1];
     if (value.endsWith('.') && !value.includes('?') && !value.includes('#')) value = value.slice(0, -1);
-    try {
-      var url = new URL(/^https?:\/\//i.test(value) ? value : 'https://' + value);
-      return ['http:', 'https:'].includes(url.protocol) && url.hostname && !url.username && !url.password
-        ? url.href : null;
-    } catch {
-      return null;
-    }
+    return addressUrl(value);
   }
 
   function isOpenCommand(text) {
@@ -165,8 +176,10 @@
     var status = doc.createElement('p');
     status.setAttribute('role', 'status');
     var address = doc.createElement('input');
-    address.type = 'url';
-    address.placeholder = 'https://example.com';
+    address.type = 'text';
+    address.inputMode = 'url';
+    address.enterKeyHint = 'go';
+    address.placeholder = 'example.com/path or https://example.com';
     address.setAttribute('aria-label', 'Native browser address');
     address.autocomplete = 'off';
     var navigation = doc.createElement('form');
@@ -191,6 +204,15 @@
     }
     function run(operation, body) {
       return controller.request(operation, body).catch(function(error) { status.textContent = error.message; });
+    }
+    function navigateAddress(operation) {
+      var url = addressUrl(address.value);
+      if (!url) {
+        status.textContent = 'Enter an HTTP(S) address or a website such as www.example.com, without embedded credentials.';
+        return;
+      }
+      address.value = url;
+      void run(operation, { url: url });
     }
     var image = doc.createElement('img');
     image.alt = 'Native browser screenshot';
@@ -224,7 +246,8 @@
       void run('act', { action: { kind: 'insertText', text: value } });
     });
     var open = button('Open / resume', function() {
-      void run('open', !(lastView && lastView.dashboard) && address.value ? { url: address.value } : {});
+      if (!(lastView && lastView.dashboard) && address.value) navigateAddress('open');
+      else void run('open', {});
     });
     var refresh = button('Refresh view', function() { void run('frame'); });
     var pause = button('Pause', function() { void run('pause'); });
@@ -236,7 +259,7 @@
     navigation.prepend(address);
     navigation.addEventListener('submit', function(event) {
       event.preventDefault();
-      void run(lastView && lastView.dashboard && lastView.dashboard.running ? 'navigate' : 'open', { url: address.value });
+      navigateAddress(lastView && lastView.dashboard && lastView.dashboard.running ? 'navigate' : 'open');
     });
     select.addEventListener('change', function() {
       void run('state', select.value ? { name: select.value } : {});
@@ -391,5 +414,5 @@
     };
   }
   return { mount: mount, createController: createController, framePoint: framePoint,
-    navigationUrl: navigationUrl, isOpenCommand: isOpenCommand, isCloseCommand: isCloseCommand };
+    addressUrl: addressUrl, navigationUrl: navigationUrl, isOpenCommand: isOpenCommand, isCloseCommand: isCloseCommand };
 });
