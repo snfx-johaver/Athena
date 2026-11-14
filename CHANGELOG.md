@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.54.5](https://github.com/snfx-johaver/Athena/compare/v5.54.4...v5.54.5) (2026-11-14)
+
+
+### Fixed
+
+* **models:** retire old Qwen selectors and require explicit browser model ([#343](https://github.com/snfx-johaver/Athena/issues/343)) ([58c7930](https://github.com/snfx-johaver/Athena/commit/58c793044422d9c58d410c855eb0171b4e2bfea5))
+
 ## [5.54.4](https://github.com/snfx-johaver/Athena/compare/v5.54.3...v5.54.4) (2026-11-14)
 
 

@@ -184,7 +184,7 @@ async function main() {
   assert.ok(reads >= 8 && searches === 2 && models === 2 && currentCalls >= 8);
   for (const patch of [
     { agentId: 'atlas' }, { provider: 'remote' }, { model: 'different' },
-    { provider: 'ollama', model: 'qwen3.6:27b' },
+    { provider: 'ollama', model: 'qwen3.8:27b-q4_K_M' },
     { execution: { mode: 'direct-provider', owner: { kind: 'provider', id: 'vllm' } } },
     { execution: { mode: 'isolated-agent-runtime', owner: { kind: 'harness', id: 'other' } } },
     { toolCalls: [{ name: 'send' }] }, { tool_calls: [{ name: 'publish' }] },
@@ -195,8 +195,8 @@ async function main() {
   }
   for (const [model, allowedCompletionModels] of [
     ['github-copilot/claude-sonnet-5.5', ['github-copilot/claude-sonnet-5.5']],
-    ['vllm/local-fixture', ['ollama/qwen3.6:27b']],
-    ['vllm/local-fixture', ['vllm/local-fixture', 'ollama/qwen3.6:27b']],
+    ['vllm/local-fixture', ['ollama/qwen3.8:27b-q4_K_M']],
+    ['vllm/local-fixture', ['vllm/local-fixture', 'ollama/qwen3.8:27b-q4_K_M']],
     ['ollama/../invalid', ['ollama/../invalid']],
   ]) {
     const denied = structuredClone(config);
@@ -210,15 +210,15 @@ async function main() {
       'cloud, malformed, mismatched and widened model policies fail before guidance, search or completion');
   }
   const qwenConfig = structuredClone(config);
-  qwenConfig.agents.entries.envoy.model = 'ollama/qwen3.5:27b-q4_K_M';
-  qwenConfig.plugins.entries['snfx-board-publisher'].llm.allowedCompletionModels = ['ollama/qwen3.5:27b-q4_K_M'];
+  qwenConfig.agents.entries.envoy.model = 'ollama/qwen3.8:27b-q4_K_M';
+  qwenConfig.plugins.entries['snfx-board-publisher'].llm.allowedCompletionModels = ['ollama/qwen3.8:27b-q4_K_M'];
   const qwenAdapter = createEnvoyDraftAdapter({
     runtime: { ...runtime, config: { current: () => qwenConfig },
-      llm: { complete: async () => ({ ...completion, provider: 'ollama', model: 'qwen3.5:27b-q4_K_M' }) } }, read,
+      llm: { complete: async () => ({ ...completion, provider: 'ollama', model: 'qwen3.8:27b-q4_K_M' }) } }, read,
   });
   const qwenResult = await qwenAdapter(input);
   assert.equal(qwenResult.draft_binding.provider, 'ollama');
-  assert.equal(qwenResult.draft_binding.model, 'qwen3.5:27b-q4_K_M');
+  assert.equal(qwenResult.draft_binding.model, 'qwen3.8:27b-q4_K_M');
   await qwenAdapter.verifyBeforeAck({ result: qwenResult });
   assert.doesNotThrow(() => require('../lib/envoyDraftContract').validateDraftReceipt(
     action, { ...qwenResult, producer: action.claimed_by }, qwenResult.final_preview));

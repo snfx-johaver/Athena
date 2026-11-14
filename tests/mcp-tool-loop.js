@@ -202,7 +202,7 @@ function harness(responses, options = {}) {
 // ---------------------------------------------------------------------------
 // The happy path, matching the live end-to-end measurement
 // ---------------------------------------------------------------------------
-// Verified against the real hub and qwen3:8b while building this:
+// Verified against the real hub and the then-configured local reasoning model while building this:
 // "Which version of Home Assistant am I running?" -> homeassistant__get_version
 // -> "2026.9.2" -> finish_reason stop -> a prose answer naming the version.
 (async () => {
@@ -263,12 +263,12 @@ function harness(responses, options = {}) {
     });
     for (const routingOnly of [true, false]) {
       await buildRequest('local', {
-        model: 'qwen3:8b', routingOnly, int: {}, messages: [{ role: 'user', content: 'PRIVATE_PROMPT' }],
+        model: 'qwen3.8:27b-q4_K_M', routingOnly, int: {}, messages: [{ role: 'user', content: 'PRIVATE_PROMPT' }],
         requestId: 'synthetic-request',
       });
     }
     status = 400;
-    await buildRequest('local', { model: 'qwen3:8b', int: {}, messages: [], requestId: 'synthetic-request' });
+    await buildRequest('local', { model: 'qwen3.8:27b-q4_K_M', int: {}, messages: [], requestId: 'synthetic-request' });
     ok(requests[0].max_tokens === 256 && requests[0].reasoning_effort === 'none'
       && requests[1].max_tokens === undefined && requests[1].reasoning_effort === 'high'
       && requests.length === 4 && !('reasoning_effort' in requests[3]),
@@ -425,7 +425,7 @@ function harness(responses, options = {}) {
   // ---------------------------------------------------------------------------
   // A turn that needs no tools is not slowed down or altered
   // ---------------------------------------------------------------------------
-  // Measured on qwen3:8b with all 175 tools attached: asked "Hoe laat is het?
+  // Measured on the then-configured local reasoning model with all 175 tools attached: asked "Hoe laat is het?
   // Geen tool nodig." the model correctly chose NO tool. That case must cost one
   // upstream request, exactly like today.
   const plain = harness([upstreamOk(textStream('Het is laat.'))]);

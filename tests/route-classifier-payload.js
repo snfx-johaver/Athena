@@ -80,7 +80,7 @@ function build(upstreamImpl, overrides = {}) {
   // the classifier request carries every selectable tool by exact name, no schema/description
   {
     const { fn, sent } = build(() => chunksOf(streamOf('media__search_movies')));
-    const decision = await fn('local', 'qwen3:8b', 'Search media', {}, catalogue, new AbortController().signal);
+    const decision = await fn('local', 'qwen3.8:27b-q4_K_M', 'Search media', {}, catalogue, new AbortController().signal);
     const tools = sent[0].tools;
     const names = tools.map((t) => t.function.name);
     ok(JSON.stringify(names) === JSON.stringify(['media__search_movies', 'signal__status']),
@@ -116,7 +116,7 @@ function build(upstreamImpl, overrides = {}) {
     ];
     for (const [label, body, route] of cases) {
       const { fn, diagnostics } = build(() => chunksOf(body));
-      const d = await fn('local', 'qwen3:8b', 'private-request-control', {}, catalogue,
+      const d = await fn('local', 'qwen3.8:27b-q4_K_M', 'private-request-control', {}, catalogue,
         new AbortController().signal, { requestId: 'unsafe\nrequest-id' });
       ok(d.route === route && (!d.capabilityProfiles || d.capabilityProfiles.length === 0),
         'classifier ' + label + ' has explicit safe routing and no grant', JSON.stringify(d));
@@ -131,7 +131,7 @@ function build(upstreamImpl, overrides = {}) {
       }
     }
     const { fn } = build(() => ({ ok: false, chunks: null }));
-    const d = await fn('local', 'qwen3:8b', 'x', {}, catalogue, new AbortController().signal);
+    const d = await fn('local', 'qwen3.8:27b-q4_K_M', 'x', {}, catalogue, new AbortController().signal);
     ok(d.route === 'routing-error' && d.reason === 'intent_classifier_unavailable',
       'upstream failure is explicit rather than a conversational fallback');
   }
@@ -201,14 +201,14 @@ function build(upstreamImpl, overrides = {}) {
   // several selections keep every profile
   {
     const { fn } = build(() => chunksOf(streamOf('media__search_movies', 'signal__status')));
-    const d = await fn('local', 'qwen3:8b', 'x', {}, catalogue, new AbortController().signal);
+    const d = await fn('local', 'qwen3.8:27b-q4_K_M', 'x', {}, catalogue, new AbortController().signal);
     ok(d.capabilityProfiles.slice().sort().join() === 'communications-read,media-read', 'multiple chosen tools keep each profile', JSON.stringify(d));
   }
 
   // negative control: the old full-definition serialisation is detected by the size check
   {
     const { fn, sent } = build(() => chunksOf(streamOf('media__search_movies')), { toRoutingOpenAiTool: toOpenAiTool });
-    await fn('local', 'qwen3:8b', 'x', {}, catalogue, new AbortController().signal);
+    await fn('local', 'qwen3.8:27b-q4_K_M', 'x', {}, catalogue, new AbortController().signal);
     const stub = Buffer.byteLength(JSON.stringify(sent[0].tools), 'utf8');
     const full = Buffer.byteLength(JSON.stringify(filterMcpCatalogue(catalogue, DIRECT_TOOL_SELECTABLE).tools.map(toOpenAiTool)), 'utf8');
     ok(!(stub < full / 4), 'control: serialising full definitions would fail the size assertion');

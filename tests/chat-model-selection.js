@@ -13,49 +13,49 @@ const {
 const { chatFailureMessage } = require('../public/js/chat-failure');
 
 const integrations = {
-  localaiChatModel: 'qwen3:8b',
+  localaiChatModel: 'qwen3.8:27b-q4_K_M',
   openaiModel: 'gpt-4.1',
   anthropicModel: 'claude-sonnet-4-20250514',
 };
-const available = ['qwen3:8b', 'local-fixture', 'llama3.2:latest'];
+const available = ['qwen3.8:27b-q4_K_M', 'local-fixture', 'llama3.2:latest'];
 const isChatCapable = model => !model.includes('embed');
 
 assert.equal(DEFAULT_MODELS.local, '');
-for (const configured of ['', 'qwen3:8b', 'qwen3.6:27b', 'ollama/Qwen3:8b']) {
+for (const configured of ['', 'qwen3.8:27b-q4_K_M', 'alternate-local-fixture', 'ollama/Qwen3.8:27b-q4_K_M']) {
   assert.equal(configuredModel('local', { localaiChatModel: configured }), configured);
 }
 assert.equal(configuredModel('local', { localaiChatModel: 'llama3.2:latest' }), 'llama3.2:latest');
 assert.equal(configuredModel('openai', { openaiModel: 'qwen-cloud-model' }), 'qwen-cloud-model');
-for (const stale of ['qwen3:8b', 'qwen3.6:27b']) {
+for (const stale of ['qwen3.8:27b-q4_K_M', 'alternate-local-fixture']) {
   const migrated = selectChatModel({
     provider: 'local', requestedModel: stale, integrations,
-    availableLocalModels: [...available, 'qwen3.6:27b'],
+    availableLocalModels: [...available, 'alternate-local-fixture'],
   });
   assert.equal(migrated.model, stale, 'installed Qwen is admitted without a model-family blacklist');
   assert.equal(migrated.reconciled, false);
 }
 assert.equal(selectChatModel({
-  provider: 'local', requestedModel: 'qwen3:8b', integrations,
-  availableLocalModels: ['qwen3:8b', 'llama3.2:latest'],
-}).model, 'qwen3:8b', 'an installed requested model does not depend on a second local model');
+  provider: 'local', requestedModel: 'qwen3.8:27b-q4_K_M', integrations,
+  availableLocalModels: ['qwen3.8:27b-q4_K_M', 'llama3.2:latest'],
+}).model, 'qwen3.8:27b-q4_K_M', 'an installed requested model does not depend on a second local model');
 assert.equal(selectChatModel({
   provider: 'local', integrations: {}, availableLocalModels: available,
 }).reason, 'model_not_configured', 'missing configuration must not invent a local model');
 
 const topLevelCatalogue = normalizeLocalModelCatalogue(
-  ['qwen3:8b', 'local-fixture', { name: 'llama3.2:latest' }, { id: 'mistral:latest', owned_by: 'local' }],
+  ['qwen3.8:27b-q4_K_M', 'local-fixture', { name: 'llama3.2:latest' }, { id: 'mistral:latest', owned_by: 'local' }],
   isChatCapable
 );
 assert.deepStrictEqual(topLevelCatalogue.models, [...available, 'mistral:latest']);
 assert.deepStrictEqual(topLevelCatalogue.entries, [
-  { id: 'qwen3:8b' },
+  { id: 'qwen3.8:27b-q4_K_M' },
   { id: 'local-fixture' },
   { name: 'llama3.2:latest', id: 'llama3.2:latest' },
   { id: 'mistral:latest', owned_by: 'local' },
 ]);
 const topLevelRuntime = selectChatModel({
   provider: 'local',
-  requestedModel: 'qwen3:8b',
+  requestedModel: 'qwen3.8:27b-q4_K_M',
   integrations,
   availableLocalModels: topLevelCatalogue.models,
   isChatCapable,
@@ -79,7 +79,7 @@ assert.strictEqual(
 );
 
 const malformedCatalogue = normalizeLocalModelCatalogue(
-  { object: 'list', models: [{ id: 'qwen3:8b' }] },
+  { object: 'list', models: [{ id: 'qwen3.8:27b-q4_K_M' }] },
   isChatCapable
 );
 assert.strictEqual(
@@ -89,7 +89,7 @@ assert.strictEqual(
 );
 const malformedRuntime = selectChatModel({
   provider: 'local',
-  requestedModel: 'qwen3:8b',
+  requestedModel: 'qwen3.8:27b-q4_K_M',
   integrations,
   availableLocalModels: malformedCatalogue.models,
   isChatCapable,
@@ -99,7 +99,7 @@ assert.strictEqual(malformedRuntime.reason, 'model_catalog_unavailable');
 assert.notStrictEqual(malformedRuntime.reason, 'model_unavailable');
 const malformedAdminAdmission = selectChatModel({
   provider: 'local',
-  requestedModel: 'qwen3:8b',
+  requestedModel: 'qwen3.8:27b-q4_K_M',
   integrations,
   availableLocalModels: malformedCatalogue.models,
   isChatCapable,
@@ -121,7 +121,7 @@ assert.strictEqual(
 );
 const malformedEntryRuntime = selectChatModel({
   provider: 'local',
-  requestedModel: 'qwen3:8b',
+  requestedModel: 'qwen3.8:27b-q4_K_M',
   integrations,
   availableLocalModels: malformedEntryCatalogue.models,
   isChatCapable,
@@ -130,7 +130,7 @@ assert.strictEqual(malformedEntryRuntime.reason, 'model_catalog_unavailable');
 assert.notStrictEqual(malformedEntryRuntime.reason, 'model_unavailable');
 assert.strictEqual(
   normalizeLocalModelCatalogue(
-    { data: [{ id: 'qwen3:8b' }, null] },
+    { data: [{ id: 'qwen3.8:27b-q4_K_M' }, null] },
     isChatCapable
   ).ok,
   false,
@@ -148,7 +148,7 @@ for (const malformed of [
   [{ name: { bad: true } }],
   [{ id: true }],
   [{ id: null }],
-  [{ id: 'qwen3:8b' }, { name: false }],
+  [{ id: 'qwen3.8:27b-q4_K_M' }, { name: false }],
 ]) {
   assert.strictEqual(
     normalizeLocalModelCatalogue(malformed, isChatCapable).ok,
@@ -178,7 +178,7 @@ const stale = selectChatModel({
 });
 assert.deepStrictEqual(stale, {
   ok: true,
-  model: 'qwen3:8b',
+  model: 'qwen3.8:27b-q4_K_M',
   source: 'provider-config',
   reconciled: true,
   reason: 'stale_model',
@@ -210,11 +210,11 @@ const unavailableConfigured = selectChatModel({
 assert.strictEqual(unavailableConfigured.ok, false);
 assert.strictEqual(unavailableConfigured.status, 424);
 assert.strictEqual(unavailableConfigured.reason, 'model_unavailable');
-assert.strictEqual(unavailableConfigured.model, 'qwen3:8b');
+assert.strictEqual(unavailableConfigured.model, 'qwen3.8:27b-q4_K_M');
 
 const providerMismatch = selectChatModel({
   provider: 'openai',
-  requestedModel: 'qwen3:8b',
+  requestedModel: 'qwen3.8:27b-q4_K_M',
   integrations,
   availableLocalModels: available,
   isChatCapable,
@@ -251,7 +251,7 @@ const nonChat = selectChatModel({
   provider: 'local',
   requestedModel: 'nomic-embed-text:latest',
   integrations,
-  availableLocalModels: ['nomic-embed-text:latest', 'qwen3:8b'],
+  availableLocalModels: ['nomic-embed-text:latest', 'qwen3.8:27b-q4_K_M'],
   isChatCapable,
 });
 assert.strictEqual(nonChat.ok, false);
@@ -260,7 +260,7 @@ assert.strictEqual(nonChat.reason, 'model_not_chat_capable');
 
 const catalogueFailure = selectChatModel({
   provider: 'local',
-  requestedModel: 'qwen3:8b',
+  requestedModel: 'qwen3.8:27b-q4_K_M',
   integrations,
   isChatCapable,
 });
@@ -348,8 +348,8 @@ assert.strictEqual(
   'models-first then config must leave the visible and requested model on the configured model'
 );
 assert.strictEqual(
-  resolveChatModelState('qwen3:8b', 'qwen3:8b', ['llama3.2:latest', 'local-fixture'], false),
-  'qwen3:8b',
+  resolveChatModelState('qwen3.8:27b-q4_K_M', 'qwen3.8:27b-q4_K_M', ['llama3.2:latest', 'local-fixture'], false),
+  'qwen3.8:27b-q4_K_M',
   'an unavailable configured model remains visible instead of selecting a different installed model'
 );
 assert.strictEqual(
@@ -357,24 +357,34 @@ assert.strictEqual(
   'retired-model',
   'an unavailable configured model must remain explicit'
 );
-assert.equal(resolveChatModelState('qwen3.6:27b', 'qwen3:8b', available, true), 'qwen3.6:27b',
+assert.equal(resolveChatModelState('alternate-local-fixture', 'qwen3.8:27b-q4_K_M', available, true), 'alternate-local-fixture',
   'deliberate model pins are preserved, including unavailable models');
 assert.equal(resolveChatModelState('llama3.2:latest', 'local-fixture', available, true), 'llama3.2:latest',
   'deliberate supported alternatives are preserved');
-assert.equal(resolveChatModelState('qwen3:8b', 'local-fixture', ['qwen3:8b'], true), 'qwen3:8b',
+assert.equal(resolveChatModelState('qwen3.8:27b-q4_K_M', 'local-fixture', ['qwen3.8:27b-q4_K_M'], true), 'qwen3.8:27b-q4_K_M',
   'an explicit installed Qwen selection is preserved');
 const localPickerFilter = server.match(/data:\s*(catalogue\.entries\.filter\(model => isChatCapableModelId\(model\.id\)\))/);
 assert.ok(localPickerFilter);
+const browserPickerFilter = app.match(/var chatModels = data\.data\.filter\(function\(m\) \{([^]*?)\}\);/);
+assert.ok(browserPickerFilter, 'the actual browser picker filter must be extractable');
+const filterBrowserModels = new Function('isChatCapableModelId', 'm', browserPickerFilter[1])
+  .bind(null, isChatCapable);
+assert.deepEqual([
+  { id: 'qwen3.8:27b-q4_K_M' }, { id: 'ollama/qwen3.8:27b-q4_K_M' },
+  { id: 'local-fixture' }, { id: 'nomic-embed-text:latest' },
+].filter(filterBrowserModels).map(model => model.id),
+['qwen3.8:27b-q4_K_M', 'ollama/qwen3.8:27b-q4_K_M', 'local-fixture'],
+'the browser picker must admit installed chat models without a family blacklist');
 const pickerEntries = new Function('catalogue', 'isChatCapableModelId',
   `return ${localPickerFilter[1]};`)(
-  { entries: [{ id: 'qwen3.6:27b' }, { id: 'qwen3:8b' }, { id: 'local-fixture' }, { id: 'llama3.2:latest' }] },
+  { entries: [{ id: 'alternate-local-fixture' }, { id: 'qwen3.8:27b-q4_K_M' }, { id: 'local-fixture' }, { id: 'llama3.2:latest' }] },
   isChatCapable
 );
-assert.deepEqual(pickerEntries.map(entry => entry.id), ['qwen3.6:27b', 'qwen3:8b', 'local-fixture', 'llama3.2:latest']);
+assert.deepEqual(pickerEntries.map(entry => entry.id), ['alternate-local-fixture', 'qwen3.8:27b-q4_K_M', 'local-fixture', 'llama3.2:latest']);
 assert.deepEqual(new Function('catalogue', 'isChatCapableModelId',
   `return ${localPickerFilter[1]};`)(
-  { entries: [{ id: 'qwen3:8b' }] }, isChatCapable
-), [{ id: 'qwen3:8b' }], 'the picker exposes installed Qwen without inventing another model');
+  { entries: [{ id: 'qwen3.8:27b-q4_K_M' }] }, isChatCapable
+), [{ id: 'qwen3.8:27b-q4_K_M' }], 'the picker exposes installed Qwen without inventing another model');
 assert.match(app, /missingLocalOption\.textContent = currentModel \+ ' \(unavailable\)'/);
 assert.doesNotMatch(app, /dolphin-2\.6-mistral-7b/i);
 assert.match(server, /resolveRequestChatModel\(\s*provider,\s*requestedModel/);
@@ -460,8 +470,8 @@ async function runAtomicityControls() {
     assert.strictEqual((await resolveModel('local', '', config)).model, 'local-fixture');
     assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
   }
-  liveModels = ['qwen3:8b'];
-  assert.strictEqual((await resolveModel('local', 'qwen3:8b', integrations)).model, 'qwen3:8b');
+  liveModels = ['qwen3.8:27b-q4_K_M'];
+  assert.strictEqual((await resolveModel('local', 'qwen3.8:27b-q4_K_M', integrations)).model, 'qwen3.8:27b-q4_K_M');
   assert.deepStrictEqual(routeCalls.pop(), { baseUrl: 'http://ollama:11434', apiKey: 'ollama-key' });
   assert.strictEqual((await resolveModel('local', '', {})).reason, 'model_not_configured');
   routeCalls.pop();
@@ -479,7 +489,7 @@ async function runAtomicityControls() {
       REDIS_PORT: '6379',
     };
     const result = await validateLocalChatModelUpdate({
-      requestedModel: 'qwen3:8b',
+      requestedModel: 'qwen3.8:27b-q4_K_M',
       integrations,
       loadCatalogue: async () => catalogue,
       isChatCapable,
@@ -500,7 +510,7 @@ async function runAtomicityControls() {
     REDIS_PORT: '6379',
   });
 
-  const accepted = await combinedSave({ ok: true, models: ['qwen3:8b'] });
+  const accepted = await combinedSave({ ok: true, models: ['qwen3.8:27b-q4_K_M'] });
   assert.strictEqual(accepted.result.ok, true);
   assert.strictEqual(accepted.persistedSocialSettings, '{"redis":{"host":"changed","port":6380}}');
   assert.deepStrictEqual(accepted.runtimeEnv, {

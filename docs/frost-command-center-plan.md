@@ -1,9 +1,13 @@
 # Frost Command Center — Architecture and Rollback Plan (snfx.nl 5.0.0)
 
+Retired model identities are redacted. Historical measurements below describe
+the original deployment, not a replacement model.
+
 Status: **implemented.** Sections 0–19 were written before any code, as the
 spec requires, and have been left as they were written. Where implementation
 proved a plan wrong, the correction is recorded rather than the original
-quietly edited — decision 6 is the clearest example, and the disagreement is
+quietly edited (apart from model-identity redaction) — decision 6 is the clearest
+example, and the disagreement is
 more useful than a tidy document would have been.
 
 Baseline audited: commit `cb48676` (`chore(release): 4.24.0`), tag `pre-snfx-5.0`.
@@ -347,7 +351,7 @@ single model.
 sees. This is the single largest cause of the slow speech loop, and it was
 measured, not estimated.**
 
-`localaiChatModel` is `qwen3:8b`, a *reasoning* model, and nothing in the
+`localaiChatModel` was the retired lightweight local model, a *reasoning* model, and nothing in the
 request disables reasoning. Ollama returns the chain-of-thought in a separate
 `reasoning` field, so Frost does not *speak* its own thinking — spec line 432 is
 not violated — but the tokens are still generated, still cost GPU time, and are
@@ -371,8 +375,8 @@ response came back with `finish_reason: "length"` and only ~35 tokens of real
 answer, because reasoning had consumed the rest of the budget. Under a token cap
 this model can truncate or entirely swallow its own answer.
 
-Two controls were tested. `/no_think` in the system prompt — the documented
-Qwen3 soft switch — **does not work** through Ollama's OpenAI-compatible layer;
+Two controls were tested. `/no_think` in the system prompt — the
+then-documented model soft switch — **does not work** through Ollama's OpenAI-compatible layer;
 reasoning was still emitted. Both `reasoning_effort: "none"` on
 `/v1/chat/completions` and `think: false` on the native `/api/chat` eliminate it
 completely. Since `server.js` already targets `/v1/chat/completions`, the fix is
@@ -585,7 +589,7 @@ made, and why.
 7. **No Ollama model is added, replaced or removed, despite explicit permission
    to do so.** The owner offered a model change mid-release. It was measured
    rather than assumed, and the measurement says the model is not the problem:
-   with reasoning disabled, `qwen3:8b` returns its first token in **23–29 ms**
+   with reasoning disabled, the retired lightweight local model returns its first token in **23–29 ms**
    warm. The 1.9 s that users experience as "the model is slow" is entirely
    reasoning-mode overhead, and it is removed by one request field. Swapping to a
    smaller model would have masked the real defect, cost quality, and added an

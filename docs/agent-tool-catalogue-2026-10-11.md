@@ -1,5 +1,8 @@
 # Exact Frost Council tool catalogue
 
+Retired model identities are redacted. Measurements and configuration observations
+below retain their original dates; they are not qualification of a replacement model.
+
 **Snapshot: 11 October 2026.** Read together with [the council inventory](agent-capability-inventory-2026-10-11.md).
 
 This document distinguishes exact observed names from declared integration aliases. A listed name is not a successful tool call. The catalogue control returned the same native definitions for fully denied NEXUS, so advertised definitions cannot establish admission. During the original snapshot no model tasks or mutation calls were run; later scoped changes and preview evidence are explicitly dated below.
@@ -13,7 +16,7 @@ Those are measured migration facts, not the agreed target.
 | Transfer | Exact target / unchanged boundaries | Actual status |
 | --- | --- | --- |
 | Personal Graph HEARTH to NEXUS | Only `outlook_mail_read`, `outlook_mail_write`, `outlook_calendar_read`, `outlook_calendar_write`; identical personal `me` resources and operations. OneDrive, ToDo, credentials, default-deny and warning approvals unchanged. No corporate sorter/context transfer. | Applied through supported include-preserving patches; hot reload accepted 23:44:54.143/23:45:50.451 Europe/Amsterdam. Existing trusted-session `tools.effective` at 23:46:50.523: all four available for NEXUS, none for HEARTH. No consent alteration, mail/calendar business call or account/token verification. |
-| LinkedIn ATLAS to ENVOY | Scout-only `linkedin.draft` / `linkedin.scheduler.draft` source contract; ATLAS strategic briefs only. OpenClaw private preview grants only `web_search`, not scheduler writes or public posting. | Canonical vault/source aligned; OpenClaw skill installed/model-visible. Native skill/old producer Disabled/idle are user-attested, not autonomous account/runtime verification. Exact private replacement now enabled after accepted local-Qwen run (two actual searches/raw closed JSON) and parent-independent full bridge equality. Next14October08:30Amsterdam. No real Scout draft insertion/claim/ACK; public review/approval and future per-run validation remain required. |
+| LinkedIn ATLAS to ENVOY | Scout-only `linkedin.draft` / `linkedin.scheduler.draft` source contract; ATLAS strategic briefs only. OpenClaw private preview grants only `web_search`, not scheduler writes or public posting. | Canonical vault/source aligned; OpenClaw skill installed/model-visible. Native skill/old producer Disabled/idle are user-attested, not autonomous account/runtime verification. Exact private replacement now enabled after accepted retired local-model run (two actual searches/raw closed JSON) and parent-independent full bridge equality. Next14October08:30Amsterdam. No real Scout draft insertion/claim/ACK; public review/approval and future per-run validation remain required. |
 | Runtime-specific operation gates | New ENVOY LinkedIn actions are Scout-only. Existing frozen ATLAS actions remain compatible in the consumer; new ATLAS drafts denied. No public posting/scheduling authority. | Claim-scoped source authority/lease/checksum/frozen-input controls pass. Coordinator reports compatible SNFX 6d32906d released. Native worker/helper installed 12 October 11:06:27 after fresh user-attested idle; actual installed legacy/feedback 63 checks and isolated direct-source roundtrip/failing control pass. Config/receipts unchanged; no live claim/ACK or scheduler draft used as acceptance. |
 
 No historical match count is silently recalculated as a usable-tool count.
@@ -83,7 +86,7 @@ independent full bridge comparison and activation remain outstanding.
 accepted authenticated full private bridge readback, deeply equal eight fields
 and exact native hook/run-specific session attribution. The exact job
 `3adb1bcd-0f12-4e39-a11d-2efaffc13096` is now **enabled**, unchanged ENVOY/
-isolated/Ollama-Qwen27b/`web_search` only/delivery none. Actual next-run value
+isolated/retired local reasoning model/`web_search` only/delivery none. Actual next-run value
 `1791959400000` is Wednesday 14 October 08:30 Europe/Amsterdam / 06:30 UTC.
 Read-only verification measured only enabled/update/revision/initial scheduling
 state changes, preserving every immutable field and prior run receipts.
@@ -100,7 +103,7 @@ surveys. The supplied voice remains an explicitly frozen snapshot, not a live
 file read. Native old-producer disable/skill registration remain user-attested.
 
 **Later coordinator message-read evidence, 12 October 11:13:27 UTC:** the
-Direct/Local `qwen3.6:27b` WhatsApp task advertised MCP route/message-read tools
+Direct/Local retired-model WhatsApp task advertised MCP route/message-read tools
 but made no observed calls; backend `required_tool_not_used` failed closed.
 This reinforces the catalogue/admission/execution distinction and does not
 demonstrate larger-model selection as a remedy. Bounded server-owned read
@@ -132,7 +135,7 @@ limits. Input was a controlled public transcript, not an acoustic-recognition te
 
 **Residence:** Unraid `192.168.1.5`, existing `openclaw` container; workspace `/home/node/.openclaw/workspace`; state/auth `/home/node/.openclaw/agents/main/agent`.
 
-**Configured model:** `ollama/qwen3.6:27b`; configured skills: `weather`, `execution-contract`. Skill eligibility unknown.
+**Configured model:** the retired local reasoning model; configured skills: `weather`, `execution-contract`. Skill eligibility unknown.
 
 **Memory status (aggregate read):** 198 files / 568 chunks; backend `builtin`, provider `ollama`, dirty `true`, sources `memory`, `sessions`. No content or retrieval-quality test.
 
@@ -167,7 +170,7 @@ No explicit specialist `subagents.allowAgents` was observed in this snapshot. An
 
 **Residence:** Unraid `192.168.1.5`, existing `openclaw` container; workspace `/home/node/.openclaw/workspace`; state/auth `/home/node/.openclaw/agents/fast/agent`.
 
-**Configured model:** `ollama/qwen3:8b`; configured skills: `weather`, `execution-contract`. Skill eligibility unknown.
+**Configured model:** the retired lightweight local model; configured skills: `weather`, `execution-contract`. Skill eligibility unknown.
 
 **Memory status (aggregate read):** 35 files / 52 chunks; backend `builtin`, provider `ollama`, dirty `true`, sources `memory`, `sessions`. No content or retrieval-quality test.
 
@@ -200,7 +203,7 @@ For readability, the complete exact names are the union of **all rows in Native/
 
 **Residence:** Unraid `192.168.1.5`, existing `openclaw` container; workspace `/home/node/.openclaw/workspaces/sentinel`; state/auth `/home/node/.openclaw/agents/sentinel/agent`.
 
-**Configured model:** `ollama/qwen3.6:27b`; configured skills: `healthcheck`, `execution-contract`. Skill eligibility unknown.
+**Configured model:** the retired local reasoning model; configured skills: `healthcheck`, `execution-contract`. Skill eligibility unknown.
 
 **Memory status (aggregate read):** 7 files / 14 chunks; backend `builtin`, provider `ollama`, dirty `true`, sources `memory`, `sessions`. No content or retrieval-quality test.
 
@@ -245,7 +248,7 @@ For readability, the complete exact names are the union of **all rows in Native/
 
 **Residence:** Unraid `192.168.1.5`, existing `openclaw` container; workspace `/home/node/.openclaw/workspaces/curator`; state/auth `/home/node/.openclaw/agents/curator/agent`.
 
-**Configured model:** `ollama/qwen3.6:27b`; configured skills: `summarize`, `execution-contract`. Skill eligibility unknown.
+**Configured model:** the retired local reasoning model; configured skills: `summarize`, `execution-contract`. Skill eligibility unknown.
 
 **Memory status (aggregate read):** 11 files / 19 chunks; backend `builtin`, provider `ollama`, dirty `true`, sources `memory`. No content or retrieval-quality test.
 
@@ -284,7 +287,7 @@ For readability, the complete exact names are the union of **all rows in Native/
 
 **Residence:** Unraid `192.168.1.5`, existing `openclaw` container; workspace `/home/node/.openclaw/workspaces/grid`; state/auth `/home/node/.openclaw/agents/grid/agent`.
 
-**Configured model:** `ollama/qwen3.6:27b`; configured skills: `healthcheck`, `visualize`, `diagram-maker`, `execution-contract`. Skill eligibility unknown.
+**Configured model:** the retired local reasoning model; configured skills: `healthcheck`, `visualize`, `diagram-maker`, `execution-contract`. Skill eligibility unknown.
 
 **Memory status (aggregate read):** 4 files / 12 chunks; backend `builtin`, provider `ollama`, dirty `true`, sources `memory`, `sessions`. No content or retrieval-quality test.
 
@@ -327,7 +330,7 @@ Only the exact `network_read__` / `protect_read__` wrappers match GRID policy. R
 
 **Residence:** Unraid `192.168.1.5`, existing `openclaw` container; workspace `/home/node/.openclaw/workspaces/hearth`; state/auth `/home/node/.openclaw/agents/hearth/agent`.
 
-**Configured model:** `ollama/qwen3.6:27b`; configured skills: `execution-contract`, `homeassistant-authoritative`. Skill eligibility unknown.
+**Configured model:** the retired local reasoning model; configured skills: `execution-contract`, `homeassistant-authoritative`. Skill eligibility unknown.
 
 **Memory status (aggregate read):** 58 files / 120 chunks; backend `builtin`, provider `ollama`, dirty `true`, sources `memory`, `sessions`. No content or retrieval-quality test.
 
@@ -389,7 +392,7 @@ Graph policy is separately default-deny: HEARTH personal `me` mail/calendar/ToDo
 
 **Residence:** Unraid `192.168.1.5`, existing `openclaw` container; workspace `/home/node/.openclaw/workspaces/nexus`; state/auth `/home/node/.openclaw/agents/nexus/agent`.
 
-**Configured model:** `ollama/qwen3.6:27b`; configured skills: `gog`, `himalaya`, `execution-contract`. Skill eligibility unknown.
+**Configured model:** the retired local reasoning model; configured skills: `gog`, `himalaya`, `execution-contract`. Skill eligibility unknown.
 
 **Memory status (aggregate read):** 15 files / 26 chunks; backend `builtin`, provider `ollama`, dirty `true`, sources `memory`. No content or retrieval-quality test.
 
@@ -486,7 +489,7 @@ Graph policy is separately default-deny: HEARTH personal `me` mail/calendar/ToDo
 
 **Residence:** Unraid `192.168.1.5`, existing `openclaw` container; workspace `/home/node/.openclaw/workspaces/keeper`; state/auth `/home/node/.openclaw/agents/keeper/agent`.
 
-**Configured model:** `ollama/qwen3.6:27b`; configured skills: `execution-contract`. Skill eligibility unknown.
+**Configured model:** the retired local reasoning model; configured skills: `execution-contract`. Skill eligibility unknown.
 
 **Memory status (aggregate read):** 6 files / 12 chunks; backend `builtin`, provider `ollama`, dirty `true`, sources `memory`, `sessions`. No content or retrieval-quality test.
 
@@ -531,7 +534,7 @@ Graph policy is separately default-deny: HEARTH personal `me` mail/calendar/ToDo
 
 **Residence:** Unraid `192.168.1.5`, existing `openclaw` container; workspace `/home/node/.openclaw/workspaces/aureus`; state/auth `/home/node/.openclaw/agents/aureus/agent`.
 
-**Configured model:** `ollama/qwen3.6:27b`; configured skills: `summarize`, `stock-tracker`, `execution-contract`. Skill eligibility unknown.
+**Configured model:** the retired local reasoning model; configured skills: `summarize`, `stock-tracker`, `execution-contract`. Skill eligibility unknown.
 
 **Memory status (aggregate read):** 10 files / 21 chunks; backend `builtin`, provider `ollama`, dirty `true`, sources `memory`, `sessions`. No content or retrieval-quality test.
 
@@ -568,7 +571,7 @@ Graph policy is separately default-deny: HEARTH personal `me` mail/calendar/ToDo
 
 **Residence:** Unraid `192.168.1.5`, existing `openclaw` container; workspace `/home/node/.openclaw/workspaces/pulse`; state/auth `/home/node/.openclaw/agents/pulse/agent`.
 
-**Configured model:** `ollama/qwen3.6:27b`; configured skills: `summarize`, `execution-contract`. Skill eligibility unknown.
+**Configured model:** the retired local reasoning model; configured skills: `summarize`, `execution-contract`. Skill eligibility unknown.
 
 **Memory status (aggregate read):** 0 files / 0 chunks; backend `builtin`, provider `ollama`, dirty `true`, sources `memory`, `sessions`. No content or retrieval-quality test.
 
@@ -606,7 +609,7 @@ Graph policy is separately default-deny: HEARTH personal `me` mail/calendar/ToDo
 
 **Residence:** Unraid `192.168.1.5`, existing `openclaw` container; workspace `/home/node/.openclaw/workspaces/envoy`; state/auth `/home/node/.openclaw/agents/envoy/agent`.
 
-**Configured model:** `ollama/qwen3.6:27b`; configured skills: `summarize`, `execution-contract`. Skill eligibility unknown.
+**Configured model:** the retired local reasoning model; configured skills: `summarize`, `execution-contract`. Skill eligibility unknown.
 
 **Memory status (aggregate read):** 0 files / 0 chunks; backend `builtin`, provider `ollama`, dirty `true`, sources `memory`, `sessions`. No content or retrieval-quality test.
 
