@@ -541,6 +541,52 @@ async function main() {
       assert.doesNotMatch(frost, /Widgets - Not saved/);
       assert.match(read('public/js/app.js'), /authenticated: authed, accountScope/);
     });
+    await check('actual layout status exposes the conflict lock on the launcher without resolving recovery', () => {
+      const frost = read('public/js/frost/Frost.js');
+      const start = frost.indexOf('      onStatus({ state, message }) {');
+      const end = frost.indexOf('\n      },', start);
+      assert.ok(start > 0 && end > start, 'layout status callback must be extracted');
+      const catalogButton = {
+        disabled: false,
+        attributes: { 'aria-haspopup': 'dialog', 'aria-expanded': 'false' },
+        setAttribute(name, value) { this.attributes[name] = value; },
+      };
+      const columnStatus = {};
+      const layoutRetry = {};
+      const layoutReload = {};
+      const editing = [];
+      let label;
+      const unexpectedWrite = () => assert.fail('status must not resolve or save a layout');
+      const onStatus = new Function(
+        'catalogButton', 'columnStatus', 'layoutRetry', 'layoutReload', 'setCatalogButtonLabel',
+        'setWidgetEditing', 'clearAccountWidgets', 'restoreWidgetPreferences', 'persistWidgetLayout', 'localStorage',
+        `let layoutState; return ({ ${frost.slice(start, end + '\n      }'.length)} }).onStatus;`
+      )(catalogButton, columnStatus, layoutRetry, layoutReload, value => { label = value; },
+        enabled => editing.push(enabled), unexpectedWrite, unexpectedWrite, unexpectedWrite,
+        { setItem: unexpectedWrite, removeItem: unexpectedWrite, clear: unexpectedWrite });
+
+      const message = 'A newer account layout exists. Your unsaved recovery copy is retained; reload the saved layout to continue.';
+      onStatus({ state: 'conflict', message });
+      assert.equal(label, 'Widgets: layout conflict');
+      assert.match(catalogButton.title, /controls are locked because a newer account layout exists/);
+      assert.equal(catalogButton.attributes['aria-label'], catalogButton.title);
+      assert.equal(catalogButton.disabled, false, 'the existing catalogue launcher must remain available');
+      assert.equal(catalogButton.attributes['aria-haspopup'], 'dialog');
+      assert.equal(catalogButton.attributes['aria-expanded'], 'false', 'status must not open the catalogue');
+      assert.equal(columnStatus.textContent, message);
+      assert.equal(layoutReload.hidden, false, 'resolution stays in the existing catalogue');
+      assert.equal(layoutRetry.hidden, true);
+      assert.deepEqual(editing, [false], 'conflicting edits must remain disabled');
+
+      for (const state of ['loaded', 'saving', 'saved', 'loading', 'error']) {
+        onStatus({ state, message: state });
+        assert.equal(label, 'Widgets');
+        assert.equal(catalogButton.title, 'Open widget catalogue');
+        assert.equal(catalogButton.attributes['aria-label'], 'Widget catalogue');
+        assert.equal(layoutReload.hidden, true);
+      }
+      assert.deepEqual(editing, [false], 'status presentation must not bypass the editing gate');
+    });
     await check('actual UI clears rendered A layout and queued saves before authenticated B restore completes', async () => {
       pool.rows.set('admin:11', { revision: 100, layout: layout(3) });
       const second = layout(1);
