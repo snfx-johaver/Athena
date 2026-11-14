@@ -94,11 +94,15 @@ export function createMessagingReadiness({ getEntry, getConfig, now = Date.now, 
       if (!called || result?.isError || typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > 16384) {
         fail('messaging-readiness-evidence-invalid');
       }
-      const matches = text.split(/\r?\n/).filter(line => /^Connected:/i.test(line));
-      if (matches.length !== 1 || !/^Connected:[ \t]*(Yes|No)[ \t]*$/i.test(matches[0])) {
+      const matches = text.split(/\r?\n/).filter(line => /\bConnected[ \t]*:/i.test(line));
+      const status = matches.length === 1
+        && /^[ \t]*(?:(\u2705|\u274c)[ \t]+)?Connected:[ \t]*(Yes|No)[ \t]*$/i.exec(matches[0]);
+      if (!status || status[0] !== matches[0]) fail('messaging-readiness-evidence-invalid');
+      const connected = status[2].toLowerCase() === 'yes';
+      if (status[1] && status[1] !== (connected ? '\u2705' : '\u274c')) {
         fail('messaging-readiness-evidence-invalid');
       }
-      projection = { schemaVersion: 1, channel: 'whatsapp', connected: /^Connected:[ \t]*Yes[ \t]*$/i.test(matches[0]),
+      projection = { schemaVersion: 1, channel: 'whatsapp', connected,
         observedAt: new Date(now()).toISOString(), scope: 'connection-only' };
     } catch (error) {
       reject(error);

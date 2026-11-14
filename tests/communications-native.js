@@ -629,6 +629,44 @@ test('readiness rejects untrusted input, stale/group callers and unsupported or 
     assert.equal(f.requests.length, 0);
   }
 });
+test('readiness projects only the complete known display status and drops private multiline fields', async () => {
+  for (const [line, connected] of [
+    ['Connected: Yes', true], ['Connected: No', false],
+    ['  Connected: Yes', true], ['\tConnected: No \t', false],
+    ['  \u2705 Connected: Yes', true], ['  \u274c Connected: No', false],
+  ]) {
+    const text = ['WhatsApp Connection Status', line, 'Account: +15555550199',
+      'Database: private-fixture.sqlite', 'Contacts: 321', 'Messages: 456', 'Pending Approvals: 9',
+      'Authenticated: Yes', 'Health: healthy'].join('\r\n');
+    const f = await readinessFixture({ result: { content: [{ type: 'text', text }] } });
+    const result = await f.readiness(f.context, {});
+    assert.deepEqual(result, { schemaVersion: 1, channel: 'whatsapp', connected, observedAt: stamp, scope: 'connection-only' });
+    assert.doesNotMatch(JSON.stringify(result), /15555550199|private-fixture|321|456|Approvals|Authenticated|healthy/);
+    assert.equal(f.closed(), 1);
+  }
+});
+test('readiness rejects ambiguous markers, malformed display lines and mismatched or unknown decorations', async () => {
+  for (const text of [
+    'Connected: Yes\n  \u274c Connected: No',
+    '  \u2705 Connected: Yes\n  \u2705 Connected: Yes',
+    'Connected: Yes\nquoted Connected: No',
+    'Connected: Yes\nConnected : No',
+    'Connected: Yes\nprefix Connected: unknown suffix',
+    'Connected: Yes Connected: No',
+    '  \u2705 Connected: No', '  \u274c Connected: Yes',
+    '  \u{1f7e2} Connected: Yes', '  \u2705\u2705 Connected: Yes',
+    '  \u2705\uFE0F Connected: Yes',
+    'prefix Connected: Yes', 'Connected: Yes suffix',
+    '> Connected: Yes', '- Connected: Yes', '\u001b[32mConnected: Yes\u001b[0m',
+    'Connected: Yes\r', 'Connected: Yes\u2028', 'Connected: Yes\u2029',
+    'Connected : Yes', 'Connected: unknown',
+    'Authenticated: Yes\nHealth: connected\nDatabase: healthy',
+  ]) {
+    const f = await readinessFixture({ result: { content: [{ type: 'text', text }] } });
+    await assert.rejects(f.readiness(f.context, {}), /messaging-readiness-evidence-invalid/);
+    assert.equal(f.closed(), 1);
+  }
+});
 test('readiness fails closed on malformed/error evidence, unexpected protocol calls and source replay', async () => {
   const prefix = 'Connected: Yes\n';
   const atLimit = prefix + 'x'.repeat(16384 - Buffer.byteLength(prefix, 'utf8'));
