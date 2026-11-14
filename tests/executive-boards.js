@@ -330,7 +330,7 @@ async function main() {
       const application = source.match(/<script src="\/js\/app\.js\?v=\d+"><\/script>/);
       assert.ok(renderer && application, 'Both versioned scripts must actually be loaded');
       assert.ok(renderer.index < application.index, 'The renderer must load before the application');
-      assert.match(source, /executive-boards\.css\?v=3/);
+      assert.match(source, /executive-boards\.css\?v=4/);
       const products = source.match(/<script src="\/js\/frost\/boardProducts\.js\?v=\d+"><\/script>/);
       assert.ok(products && products.index < renderer.index, 'Load the shared catalogue before its consumers');
     }

@@ -4,6 +4,13 @@ Architecture is an authenticated infrastructure view, not another agent runtime.
 OpenClaw continues to own reasoning, native tools, identity and admission.
 Refresh never runs inference, scans subnets or mutates infrastructure.
 
+**Whole stack status** filters the component list using the same evidence
+classification as the blueprint counts: live, logging, down, unknown, stale,
+configured, standby, disabled or degraded. Empty matches are explicit, and
+refresh retains the selected filter. Logging is not verified health;
+configuration, registration and running-only inventory remain configured.
+The filter does not hide graph dependencies or change source observations.
+
 Admin groups the SearXNG reachability endpoint and MCP hub inventory under
 **Architecture discovery and probes**, alongside the observability endpoints.
 These retain their existing saved values and test/save behavior. Frost web
@@ -128,6 +135,15 @@ unchanged. Tabs are executive summaries; source diagnostics live under
 **Status sources**, with per-source evidence behind disclosures rather than a
 repeated inventory paragraph on every tab. Component chips, source cards and
 the overview reuse the same labelled status-icon vocabulary.
+
+Visible routing widgets read the canonical bundle once per minute and refresh
+immediately when the browser tab becomes visible again. Successful reads from
+either view synchronize the section and mounted widgets without changing their
+independent navigation. Older observations cannot replace a newer shared
+snapshot. The widget shows its revision and source observation age; refresh
+failure retains the prior evidence with an explicit error, and expired evidence
+remains stale. This is bounded, source-backed freshness, not continuous health
+verification. Disposal and logout stop widget polling and clear its private view.
 
 Current graph projections omit compatibility provider routes in an
 OpenClaw-exclusive deployment, an explicitly disabled browser Talk relay and

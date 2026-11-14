@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { pathToFileURL } = require('node:url');
 const {
   PREP_FIELDS, normaliseHubTeam, hubPreparationInput, validateHubPreparationSources, projectHubProgressOverview,
@@ -20,24 +21,12 @@ function check(label, fn) {
 
 function extract(name, code = app) {
   const plainStart = code.indexOf(`function ${name}(`);
+  assert.notEqual(plainStart, -1, name);
   const start = code.slice(plainStart - 6, plainStart) === 'async ' ? plainStart - 6 : plainStart;
-  assert.notEqual(start, -1, name);
-  let depth = 0, quote = '', escaped = false, lineComment = false, blockComment = false;
-  for (let i = code.indexOf('{', start); i < code.length; i++) {
-    const c = code[i], next = code[i + 1];
-    if (lineComment) { if (c === '\n') lineComment = false; continue; }
-    if (blockComment) { if (c === '*' && next === '/') { blockComment = false; i++; } continue; }
-    if (quote) {
-      if (escaped) escaped = false;
-      else if (c === '\\') escaped = true;
-      else if (c === quote) quote = '';
-      continue;
-    }
-    if (c === '/' && next === '/') { lineComment = true; i++; continue; }
-    if (c === '/' && next === '*') { blockComment = true; i++; continue; }
-    if (['"', "'", '`'].includes(c)) { quote = c; continue; }
-    if (c === '{') depth++;
-    if (c === '}' && --depth === 0) return code.slice(start, i + 1);
+  for (let end = code.indexOf('{', start) + 1; end < code.length; end++) {
+    if (code[end] !== '}') continue;
+    const candidate = code.slice(start, end + 1);
+    try { new vm.Script(`(${candidate})`); return candidate; } catch { /* Continue to the complete function boundary. */ }
   }
   throw new Error(`Unterminated ${name}`);
 }
@@ -104,11 +93,12 @@ function renderers(state) {
     'frostBoardActionRuntime', 'frostBoardActionStatus', 'frostBoardActionDisposition',
     'frostBoardActionScope', 'frostActionStatusHtml', 'frostHubActionUnavailable',
     'frostBoardActionControls', 'frostHubProgressOverview', 'frostHubTeamView',
+    'frostBoardViewUrl', 'frostExecutiveData', 'frostExecutiveView', 'frostIsProcessNarration', 'frostExecutiveMetrics',
   ];
   return new Function('frostState', 'escapeHtml', 'window', 'frostStatusDot',
     names.map(name => extract(name)).join('\n') +
-    '\nreturn { team: frostHubTeamView, controls: frostBoardActionControls, tabs: frostBoardViewTabs };')(
-    state, escapeHtml, { location: { origin: 'https://example.test' },
+    '\nreturn { team: frostHubTeamView, controls: frostBoardActionControls, tabs: frostBoardViewTabs, executive: frostExecutiveView };')(
+    state, escapeHtml, { location: { origin: 'https://example.test', href: 'https://example.test/' },
       SNFXExecutiveBoards: require('../public/js/executive-boards') }, () => '');
 }
 
@@ -161,9 +151,10 @@ async function main() {
   });
   check('existing board response adds progress only to private HUB without altering stored fields or actions', () => {
     const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-    const augment = new Function('frostHubTeam', 'catalogActionItems',
+    const augment = new Function('frostHubTeam', 'catalogActionItems', 'require',
       extract('withCatalogActionItems', server) + '\nreturn withCatalogActionItems;')(
-      require('../lib/frostHubTeam'), () => []);
+      require('../lib/frostHubTeam'), () => [],
+      require('node:module').createRequire(path.join(__dirname, '..', 'server.js')));
     const board = boardFixture();
     board.body_md = '## SE progress overview - 2026-10-10\n\n' +
       '| SE | Training |\n| --- | --- |\n| Fixture Employee | 14/15 |\n';
@@ -179,8 +170,12 @@ async function main() {
       { ...board, agent_key: 'atlas' },
       { ...board, slug: 'hub-team-pulse' },
     ]) {
-      assert.equal(augment(other), other);
-      assert.equal(augment(other).hub_progress_overview, undefined);
+      const projected = augment(other);
+      assert.equal(projected.hub_progress_overview, undefined);
+      assert.equal(projected.metadata, other.metadata);
+      assert.equal(projected.body_md, other.body_md);
+      assert.equal(projected.checksum, other.checksum);
+      if (other.agent_key !== 'atlas') assert.equal(projected, other);
     }
   });
   check('accepts the five-sentence, eight-row, employee-bound safe evidence contract', () => {
@@ -247,7 +242,8 @@ async function main() {
     const state = { employeeViews: { actions: 'employee:employee-001' }, actions: [], data: { boards: [board] } };
     const renderer = renderers(state);
     const html = renderer.team(board, {});
-    assert.match(renderer.tabs('actions', board), /Action &amp; Team/);
+    assert.match(renderer.tabs('actions', board), /aria-selected="true"[^>]*data-fcc-view="executive"/);
+    assert.doesNotMatch(renderer.tabs('actions', board), /data-fcc-view="actions"/);
     assert.match(html, /data-fcc-person="employee:employee-001"/);
     assert.match(html, /https:\/\/example.test\/one-on-one\/employee-001/);
     assert.match(html, /Stale: refresh required/);
@@ -345,6 +341,53 @@ async function main() {
     assert.match(html, /Waiting for the runtime to claim this request/);
     assert.match(html, /data-fcc-action="do_now" disabled/);
     assert.doesNotMatch(html, /data-fcc-action-item="inspect-3"/);
+  });
+  check('executive consolidates every real control once, preserves feedback states and does not reopen source findings', () => {
+    const native = {
+      slug: 'openclaw-grid-presentation-infrastructure-pulse', agent_key: 'grid',
+      metadata: { action_runtime: 'openclaw', action_items: Array.from({ length: 6 }, (_, i) => ({
+        id: 'inspect-' + i, label: 'Inspect source ' + i, immediate: true,
+        capability: 'investigation.run', target: { type: 'agent-operation', operation: 'infrastructure.inspect' },
+      })), executive: { schema_version: 1, items: [
+        { id: 'closed-source', type: 'task', title: 'Already observed', status: 'done', action_id: 'inspect-4' },
+        { id: 'same-binding', type: 'issue', title: 'Second context', status: 'open', action_id: 'inspect-0' },
+        { id: 'binding', type: 'issue', title: 'First context', status: 'blocked', action_id: 'inspect-0' },
+      ], kpis: [] } },
+    };
+    const before = structuredClone(native.metadata);
+    const state = { actions: [
+      { board_slug: native.slug, item_id: 'inspect-1', action_type: 'do_now', status: 'queued' },
+      { board_slug: native.slug, item_id: 'inspect-2', action_type: 'done', status: 'completed' },
+      { board_slug: native.slug, item_id: 'inspect-3', action_type: 'dismiss', status: 'completed' },
+    ], actionErrors: { [native.slug + ':inspect-5']: 'HTTP 503' } };
+    const html = renderers(state).executive(native, null);
+    for (let i = 0; i < 6; i++) {
+      assert.equal((html.match(new RegExp(`data-fcc-action-item="inspect-${i}"`, 'g')) || []).length, 1);
+    }
+    assert.match(html, /Waiting for the runtime to claim this request/);
+    assert.match(html, /HTTP 503 Check the request status before retrying/);
+    assert.match(html, /data-fcc-action="reopen"/);
+    assert.match(html, /<span>blocked<\/span>/, 'no feedback must not erase source-observed state');
+    assert.match(html, /Latest results/);
+    assert.doesNotMatch(html, /Take action|All actions|class="fcc-actions"|Showing 3 of/);
+    assert.deepEqual(native.metadata, before, 'render-time feedback must not rewrite publisher facts');
+  });
+  check('Team Pulse executive preserves other HUB source controls and member context without duplicate action sections', () => {
+    const board = boardFixture();
+    const other = { ...board, slug: 'hub-other-context', title: 'Other team context' };
+    const publicBoard = { ...other, slug: 'hub-public-context', visibility: 'public' };
+    const state = { employeeViews: {}, actions: [], data: { boards: [board, other, publicBoard], hubActionsConfigured: true } };
+    let html = renderers(state).executive(board, null);
+    assert.equal((html.match(/data-fcc-action-board="hub-one-on-one-prep"/g) || []).length, 1);
+    assert.equal((html.match(/data-fcc-action-board="hub-other-context"/g) || []).length, 1);
+    assert.doesNotMatch(html, /hub-public-context/, 'public boards cannot enter private team controls');
+    assert.match(html, /Team overview/);
+    assert.doesNotMatch(html, /All team actions|class="fcc-actions"/);
+    state.employeeViews.actions = 'employee:employee-001';
+    html = renderers(state).executive(board, null);
+    assert.match(html, /Fixture Employee/);
+    assert.match(html, /Safe one-on-one fixture/);
+    assert.equal((html.match(/data-fcc-action-board="hub-other-context"/g) || []).length, 1);
   });
 
   const originalFetch = global.fetch;

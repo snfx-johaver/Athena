@@ -51,6 +51,7 @@
 .eb-items { display: grid; }
 .eb-item { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); border-left: 2px solid var(--accent); min-width: 0; }
 .eb-item:last-child { border-bottom: 0; }
+.eb-item > .fcc-action-item { grid-column: 1 / -1; }
 .eb-priority-high { border-left-color: var(--eb-watch); }
 .eb-priority-critical { border-left-color: var(--eb-bad); }
 .eb-item-copy { min-width: 0; }

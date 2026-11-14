@@ -1359,10 +1359,9 @@
   }
 
   function frostBoardViewTabs(activeView, board) {
-    const hub = board && board.slug === 'hub-one-on-one-prep' && board.agent_key === 'hub';
+    if (activeView === 'actions') activeView = 'executive';
     const tabs = [
       ['executive', 'Executive'],
-      ['actions', hub ? 'Action & Team' : 'Actions'],
       ['markdown', 'Markdown'],
       ['history', 'History'],
     ];
@@ -1517,7 +1516,7 @@
     const classified = sources.flatMap(source => frostBoardActionItems(source).map(item => {
       const action = frostBoardActionStatus(source.slug, item.id);
       return { board: source, item, action, disposition: frostBoardActionDisposition(action) };
-    }));
+    })).filter(entry => !options.itemId || entry.item.id === options.itemId);
     if (!classified.length) return '<div class="fcc-exec-empty"><strong>Under construction: action integration</strong>' +
       '<p>No source-bound actions have been published for this board. This is not evidence that no work is outstanding.</p>' +
       '<p>Review the report in Markdown; the owning publisher must supply supported, approval-gated actions before controls can appear.</p></div>';
@@ -1549,9 +1548,9 @@
           item.priority ? item.priority + ' priority' : ''].filter(Boolean);
         return '<article class="fcc-action-item" data-fcc-action-board="' + escapeHtml(source.slug) +
           '" data-fcc-action-item="' + escapeHtml(item.id) + '">' +
-          '<div class="fcc-action-copy"><h5>' + escapeHtml(item.label) + '</h5>' +
+          '<div class="fcc-action-copy">' + (options.inline ? '' : '<h5>' + escapeHtml(item.label) + '</h5>') +
             (meta.length ? '<p class="fcc-action-meta">' + escapeHtml(meta.join(' \u00b7 ')) + '</p>' : '') +
-            (item.detail ? '<p>' + escapeHtml(item.detail) + '</p>' : '') +
+            (!options.inline && item.detail ? '<p>' + escapeHtml(item.detail) + '</p>' : '') +
             (hub ? '<p class="fcc-action-meta">Board: ' + escapeHtml(source.title || source.slug) + '</p>' : '') +
             (options.compact ? '<details class="eb-more"><summary>Scope &amp; instructions</summary>' : '') +
             '<div class="fcc-action-preview"><span>Proposed</span>' + escapeHtml(preview) + '</div>' +
@@ -1621,6 +1620,7 @@
           '</div>' +
         '</article>';
       }).join('');
+    if (options.inline) return renderItems(classified, !open.length);
     return '<section class="fcc-actions" aria-label="Action items">' +
       '<div class="fcc-actions-head"><div><h4>' + (hub ? 'All team actions' : 'Open Actions') +
         '</h4><p>Exact requests and feedback route to ' +
@@ -1663,13 +1663,13 @@
       overview.context_html + '</details></section>';
   }
 
-  function frostHubTeamView(board, report) {
+  function frostHubTeamView(board, report, executiveOnly) {
     const team = board.metadata && board.metadata.hub_team;
     const roster = team && Array.isArray(team.members) ? team.members
       : Array.isArray(board.metadata && board.metadata.report_people)
         ? board.metadata.report_people.filter(member => member && member.name &&
           ['employee', 'vendor'].includes(member.role)) : [];
-    const options = [{ key: '', label: 'Actions' }, ...roster.map((member, index) => ({
+    const options = [{ key: '', label: executiveOnly ? 'Team overview' : 'Actions' }, ...roster.map((member, index) => ({
       key: member.id ? 'employee:' + member.id : 'unverified:' + index,
       label: member.name + (member.role === 'vendor' ? ' (vendor)' : ''),
       member,
@@ -1687,7 +1687,9 @@
     if (!active.member) {
       const boards = (frostState.data && frostState.data.boards || [board])
         .filter(source => source.agent_key === 'hub' && source.visibility !== 'public');
-      content = frostBoardActionControls(board, boards);
+      content = executiveOnly
+        ? '<p class="eb-note">Review the source-bound controls alongside the executive findings. Select a team member for their preparation and source context.</p>'
+        : frostBoardActionControls(board, boards);
       if (!roster.length) content += '<p class="fcc-empty">Employee roster and verified one-on-one sources are unavailable. No employee identity has been inferred from Markdown.</p>';
     } else {
       const member = active.member;
@@ -1747,21 +1749,23 @@
     const structured = raw && raw.schema_version === 1 ? raw : null;
     const profile = board.metadata && board.metadata.profile_board === true;
     const actionItems = frostBoardActionItems(board);
-    const items = structured && Array.isArray(structured.items) ? structured.items.slice() : [];
+    const items = structured && Array.isArray(structured.items) ? structured.items.map(item => ({ ...item })) : [];
     const bound = new Set(items.map(item => item.action_id).filter(Boolean));
     actionItems.forEach(item => {
-      if (profile) return;
-      if (bound.has(item.id)) return;
-      if (item.target && item.target.type === 'agent-operation') return;
-      if (structured && board.metadata.producer === 'openclaw') return;
-      const disposition = frostBoardActionDisposition(frostBoardActionStatus(board.slug, item.id));
-      if (disposition.state !== 'open') return;
+      const action = frostBoardActionStatus(board.slug, item.id);
+      const disposition = frostBoardActionDisposition(action);
+      const status = disposition.state === 'done' ? 'done' : disposition.state === 'dismissed' ? 'dismissed'
+        : disposition.state === 'snoozed' ? 'waiting' : disposition.state === 'pending' ? 'in_progress' : 'open';
+      if (bound.has(item.id)) {
+        if (action) items.filter(entry => entry.action_id === item.id).forEach(entry => { entry.status = status; });
+        return;
+      }
       items.push({
         id: 'action:' + item.id,
-        type: 'task',
+        type: 'command',
         title: item.label,
         detail: item.detail || '',
-        status: 'open',
+        status,
         owner: item.owner || '',
         due_date: item.due_date || '',
         priority: item.priority || 'medium',
@@ -1796,9 +1800,9 @@
     const asOf = structured && structured.as_of || board.published_at || board.updated_at || '';
     return {
       headline: structured && !frostIsProcessNarration(structured.headline) ? structured.headline : '',
-      items: items.filter(item => !frostIsProcessNarration(item.title) && !frostIsProcessNarration(item.detail)),
+      items: items.filter(item => item.action_id || !frostIsProcessNarration(item.title) && !frostIsProcessNarration(item.detail)),
       kpis: structured && Array.isArray(structured.kpis)
-        ? structured.kpis : (profile ? [] : frostExecutiveMetrics(report.current)).map((metric, index) => ({
+        ? structured.kpis : (profile ? [] : frostExecutiveMetrics(report?.current || '')).map((metric, index) => ({
           id: 'legacy-kpi:' + index, label: metric.label, value: metric.value,
           unit: '', status: 'neutral', url: '', measured_at: '',
         })),
@@ -1820,12 +1824,29 @@
         '<a class="eb-button" href="/?mediaView=operations">Open Media operations</a></div>';
     }
     const executive = frostExecutiveData(board, report);
-    return window.SNFXExecutiveBoards.render({
+    const hub = board.slug === 'hub-one-on-one-prep' && board.agent_key === 'hub';
+    const sources = hub ? [board, ...(frostState.data?.boards || []).filter(source =>
+      source.slug !== board.slug && source.agent_key === 'hub' && source.visibility !== 'public' && !source.is_public)] : [board];
+    const actionControls = {};
+    for (const source of sources) {
+      for (const item of frostBoardActionItems(source)) {
+        const key = source === board ? item.id : source.slug + ':' + item.id;
+        if (source !== board) {
+          const command = frostExecutiveData(source, null).items.find(entry => entry.action_id === item.id);
+          if (!command) continue;
+          executive.items.push({ ...command, id: 'action:' + key, action_id: key, type: 'command',
+            detail: [source.title || source.slug, command.detail].filter(Boolean).join(' / ') });
+        }
+        Object.defineProperty(actionControls, key, { value: frostBoardActionControls(source, undefined,
+          { compact: true, inline: true, itemId: item.id }), enumerable: true });
+      }
+    }
+    const html = window.SNFXExecutiveBoards.render({
       board, executive,
-      urls: { actions: frostBoardViewUrl(board, 'actions'), markdown: frostBoardViewUrl(board, 'markdown') },
-      actionsHtml: frostBoardActionItems(board).length
-        ? frostBoardActionControls(board, undefined, { compact: true }) : '',
+      urls: { actions: frostBoardViewUrl(board, 'executive'), markdown: frostBoardViewUrl(board, 'markdown') },
+      actionControls,
     });
+    return html + (hub ? frostHubTeamView(board, report, true) : '');
   }
 
   // Full board, used by the detail view. The durable source remains intact,
@@ -1875,12 +1896,10 @@
   function frostBoardCard(board, activeView) {
     const when = frostTimeAgo(board.published_at || board.updated_at);
     const report = frostReportParts(board.body_html || '');
-    const view = ['executive', 'actions', 'markdown', 'history'].includes(activeView)
+    const view = ['executive', 'markdown', 'history'].includes(activeView)
       ? activeView : 'executive';
     const content = view === 'executive' ? frostExecutiveView(board, report)
-      : view === 'actions' ? board.slug === 'hub-one-on-one-prep' && board.agent_key === 'hub'
-        ? frostHubTeamView(board, report) : frostBoardActionControls(board)
-        : view === 'history'
+      : view === 'history'
           ? frostPublicationHistory(board) + (report.history
             ? frostEmployeeReport(report.history, board.body_html || '',
               frostState.employeeViews.history || '', true, board.metadata && board.metadata.report_people) : '')
@@ -2272,9 +2291,8 @@
     if (boardChanged || !boardSlug) frostState.employeeViews = {};
     frostState.activeTab = key;
     frostState.activeBoard = boardSlug || null;
-    const selectedBoard = (frostState.data.boards || []).find(board => board.slug === boardSlug);
-    const defaultView = selectedBoard && selectedBoard.slug === 'hub-one-on-one-prep' &&
-      selectedBoard.agent_key === 'hub' ? 'actions' : 'executive';
+    const defaultView = 'executive';
+    if (boardView === 'actions' || frostState.activeView === 'actions') boardView = 'executive';
     frostState.activeView = frostState.activeBoard
       ? (boardView || (boardChanged ? defaultView : frostState.activeView) || defaultView)
       : 'executive';
@@ -2401,10 +2419,18 @@
       if (boundAction && frostState.activeBoard) {
         e.preventDefault();
         const id = boundAction.dataset.ebAction;
-        frostSetTab(frostState.activeTab, frostState.activeBoard, 'actions');
+        frostSetTab(frostState.activeTab, frostState.activeBoard, 'executive');
         const target = Array.from(container.querySelectorAll('[data-fcc-action-item]'))
           .find(node => node.dataset.fccActionItem === id);
-        if (target) { target.tabIndex = -1; target.focus(); }
+        if (target) {
+          let parent = target.parentElement;
+          while (parent && parent !== container) {
+            if (parent.tagName === 'DETAILS') parent.open = true;
+            parent = parent.parentElement;
+          }
+          target.tabIndex = -1;
+          target.focus();
+        }
         return;
       }
       const messageEdit = e.target.closest('[data-fcc-message-edit]');
@@ -2709,8 +2735,8 @@
       }
       if (requestedBoard && (data.boards || []).some(board => board.slug === requestedBoard)) {
         frostState.activeBoard = requestedBoard;
-        frostState.activeView = ['executive', 'actions', 'markdown', 'history'].includes(requestedView)
-          ? requestedView : requestedBoard === 'hub-one-on-one-prep' ? 'actions' : 'executive';
+        frostState.activeView = ['executive', 'markdown', 'history'].includes(requestedView)
+          ? requestedView : 'executive';
         const requestedPerson = params.get('frostPerson');
         if (requestedPerson && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,119}$/.test(requestedPerson)) {
           frostState.employeeViews.actions = 'employee:' + requestedPerson;

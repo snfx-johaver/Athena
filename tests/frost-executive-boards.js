@@ -265,7 +265,7 @@ check('done, dismiss, snooze, reopen, execute, failure, and approval states are 
   assert.strictEqual(actionDisposition({ ...base, status: 'needs_approval' }).label, 'Approval needed');
 });
 
-check('action-bound executive items without source URLs render a deep action link', () => {
+check('executive findings embed their controls and retain unbound commands without inventing obligations', () => {
   const render = executiveRenderer()(
     {
       SNFXExecutiveBoards: executiveBoards,
@@ -294,9 +294,8 @@ check('action-bound executive items without source URLs render a deep action lin
       }),
     },
   }, { current: '' });
-  assert.match(html, /Open action<\/span>/);
-  assert.match(html, /frostBoard=nexus-commitments/);
-  assert.match(html, /frostView=actions/);
+  assert.strictEqual((html.match(/Operational actions/g) || []).length, 1);
+  assert.doesNotMatch(html, /Open action<\/span>|Take action|frostView=actions/);
   const resultHtml = render({
     slug: 'openclaw-grid-runtime',
     metadata: {
@@ -311,8 +310,9 @@ check('action-bound executive items without source URLs render a deep action lin
   }, { current: '' });
   assert.match(resultHtml, /Latest results/);
   assert.match(resultHtml, /7\/7 upstreams ready/);
-  assert.doesNotMatch(resultHtml, /Inspect now/,
-    'Available inspection commands must not masquerade as open obligations');
+  assert.match(resultHtml, /Inspect now/);
+  assert.match(resultHtml, /Available controls/);
+  assert.match(resultHtml, /<strong>0<\/strong><span>Published open items/);
   const empty = render({ slug: 'empty', metadata: { executive: executive({
     headline: '', items: [], kpis: [], source_links: [],
   }) } }, { current: '' });
@@ -345,10 +345,12 @@ check('action-bound executive items without source URLs render a deep action lin
     synopsis: { status: 'blue', items: ['Health, sleep and recovery'] },
   }, { current: '<p>12 declared tools; role goal, not a measurement.</p>' });
   assert.match(profile, /Under construction: executive summary/);
-  assert.doesNotMatch(profile, /Inspect available wellbeing data|Health, sleep and recovery/);
+  assert.match(profile, /Inspect available wellbeing data/);
+  assert.doesNotMatch(profile, /Health, sleep and recovery/);
+  assert.match(profile, /<strong>0<\/strong><span>Published open items/);
 });
 
-check('legacy boards always render exact tabs and honor empty Actions and History deep links', () => {
+check('legacy Actions links resolve to Executive while Markdown and History retain their own tabs', () => {
   const render = boardCardRenderer()(
     value => String(value),
     () => '',
@@ -366,17 +368,17 @@ check('legacy boards always render exact tabs and honor empty Actions and Histor
     body_html: '<p>Complete source</p>',
     metadata: {},
   };
-  for (const [view, emptyText] of [
-    ['actions', 'No open actions.'],
-    ['history', 'No stored publication snapshots yet.'],
+  for (const [view, selected, emptyText] of [
+    ['actions', 'executive', 'Executive empty'],
+    ['history', 'history', 'No stored publication snapshots yet.'],
   ]) {
     const html = render(board, view);
     const labels = [...html.matchAll(/data-fcc-view="[^"]+">([^<]+)<\/button>/g)]
       .map(match => match[1]);
-    assert.deepStrictEqual(labels, ['Executive', 'Actions', 'Markdown', 'History']);
-    assert.match(html, new RegExp(`aria-selected="true"[^>]*data-fcc-view="${view}"`));
+    assert.deepStrictEqual(labels, ['Executive', 'Markdown', 'History']);
+    assert.match(html, new RegExp(`aria-selected="true"[^>]*data-fcc-view="${selected}"`));
     assert.ok(html.includes(emptyText), `${view} renders its empty state`);
-    assert.match(html, new RegExp(`aria-labelledby="fcc-view-${view}"`));
+    assert.match(html, new RegExp(`aria-labelledby="fcc-view-${selected}"`));
   }
 });
 
