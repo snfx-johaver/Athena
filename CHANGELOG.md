@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.54.1](https://github.com/snfx-johaver/Athena/compare/v5.54.0...v5.54.1) (2026-11-14)
+
+
+### Fixed
+
+* clarify widget layout locks and query exact-head Forge checks ([#348](https://github.com/snfx-johaver/Athena/issues/348)) ([867131a](https://github.com/snfx-johaver/Athena/commit/867131aee810973bfcbd1a56c5a2d0299fe3c0de))
+
 ## [5.54.0](https://github.com/snfx-johaver/Athena/compare/v5.53.0...v5.54.0) (2026-11-13)
 
 
