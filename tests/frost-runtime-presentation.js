@@ -687,17 +687,24 @@ async function main() {
   const { repositoryBoardEvidence } = require('../lib/repositoryBoardEvidence');
   const observedPaths = [];
   let githubStatus = 200;
+  let headStatus = 200;
+  let headRuns = { total_count: 1, workflow_runs: [{
+    name: 'Current-head CI', head_sha: 'a'.repeat(40), status: 'completed', conclusion: 'success',
+    html_url: 'https://github.com/fixture/repository/actions/runs/12',
+  }] };
   const readRepository = () => repositoryBoardEvidence({
     repository: 'fixture/repository', token: 'fixture-not-a-credential',
     fetchImpl: async (url, options) => {
       assert.equal(options.redirect, 'error');
       observedPaths.push(url);
-      return { ok: githubStatus === 200, status: githubStatus, async json() {
+      const status = url.includes('/actions/runs?head_sha=') ? headStatus : githubStatus;
+      return { ok: status === 200, status, async json() {
         if (url.endsWith('/repository')) return { full_name: 'fixture/repository',
           default_branch: 'feature/ref', html_url: 'https://github.com/fixture/repository' };
         if (url.includes('/commits/')) return { sha: 'a'.repeat(40) };
         if (url.includes('/issues?')) return [{ number: 1, title: 'Actual issue',
           html_url: 'https://github.com/fixture/repository/issues/1' }];
+        if (url.includes('/actions/runs?head_sha=')) return headRuns;
         return { workflow_runs: [] };
       } };
     },
@@ -706,8 +713,25 @@ async function main() {
   assert.equal(repository.sha, 'a'.repeat(40));
   assert.equal(repository.ref, 'feature/ref');
   assert.equal(repository.changes[0].number, 1);
+  assert.equal(repository.checks.length, 0, 'Recent activity can omit a run for the current head');
+  assert.equal(repository.currentHeadChecks.runs[0].conclusion, 'success');
+  assert.equal(repository.currentHeadChecks.truncated, false);
+  assert.equal(repository.sections.find(section => section.id === 'current-head-workflows').state, 'available');
+  assert(observedPaths.some(url => url.endsWith(`/actions/runs?head_sha=${'a'.repeat(40)}&per_page=5`)));
   assert(observedPaths.some(url => url.includes('/commits/feature%2Fref')));
   assert(observedPaths.every(url => url.startsWith('https://api.github.com/repos/fixture/repository')));
+  headRuns = { total_count: 0, workflow_runs: [] };
+  assert.equal((await readRepository()).currentHeadChecks.total, 0, 'An exact successful empty query is not an unavailable source');
+  headRuns = { total_count: 6, workflow_runs: [{
+    head_sha: 'a'.repeat(40), name: 'CI', status: 'in_progress', conclusion: null,
+  }] };
+  assert.equal((await readRepository()).currentHeadChecks.truncated, true);
+  headRuns.workflow_runs[0].head_sha = 'b'.repeat(40);
+  await assert.rejects(readRepository(), /invalid current-head workflow evidence/);
+  headRuns = { workflow_runs: [] };
+  await assert.rejects(readRepository(), /invalid current-head workflow evidence/);
+  headStatus = 403;
+  await assert.rejects(readRepository(), /HTTP 403/, 'Denied current-head evidence must not become an empty successful result');
   githubStatus = 403;
   await assert.rejects(readRepository(), /HTTP 403/);
   await assert.rejects(repositoryBoardEvidence({ repository: '', token: '' }), /Configure the repository/);
