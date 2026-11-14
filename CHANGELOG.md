@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.54.4](https://github.com/snfx-johaver/Athena/compare/v5.54.3...v5.54.4) (2026-11-14)
+
+
+### Fixed
+
+* **communications:** parse qualified WhatsApp status display ([#351](https://github.com/snfx-johaver/Athena/issues/351)) ([ca8a418](https://github.com/snfx-johaver/Athena/commit/ca8a4186da425ca05727d7101f935f017c458b9e))
+
 ## [5.54.3](https://github.com/snfx-johaver/Athena/compare/v5.54.2...v5.54.3) (2026-11-14)
 
 
