@@ -1910,6 +1910,7 @@ snfx-online/
     native-inventory-bindings.js Native inventory bindings
     native-task-continuity.js Native task continuity
     native-turn-id.js        Native turn identifiers
+    openclaw-browser-install.js Pinned browser installer archive and architecture guards
     openclaw-github-cli-prerequisite.js GitHub CLI prerequisite
     openclaw-github-contract.js GitHub tool contract
     openclaw-native-tool-progress.js Native tool progress
