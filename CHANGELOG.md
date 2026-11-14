@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.55.2](https://github.com/snfx-johaver/Athena/compare/v5.55.1...v5.55.2) (2026-11-14)
+
+
+### Documentation
+
+* list browser install test in readme ([#356](https://github.com/snfx-johaver/Athena/issues/356)) ([943f375](https://github.com/snfx-johaver/Athena/commit/943f3750cb370a89981ad7334042107a67d5360d))
+
 ## [5.55.1](https://github.com/snfx-johaver/Athena/compare/v5.55.0...v5.55.1) (2026-11-14)
 
 
