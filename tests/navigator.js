@@ -10,7 +10,7 @@ const { createGoogleProvider, decodePolyline } = require('../integrations/opencl
 const { createJourneyEngine, validateInput, leaveBy, acceptedCommitments, vehicleReadiness } =
   require('../integrations/openclaw/snfx-navigator/journey.cjs');
 const { createJourneyStore } = require('../integrations/openclaw/snfx-navigator/store.cjs');
-const { createNavigator, projectReceipt, projectNavigatorSettings } = require('../lib/navigator');
+const { createNavigator, projectReceipt, projectNavigatorSettings, projectNavigatorVehicle } = require('../lib/navigator');
 const { createNavigatorSettings } = require('../integrations/openclaw/snfx-navigator/settings.cjs');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const at = Date.parse('2026-11-14T12:00:00Z');
@@ -317,6 +317,18 @@ test('range sufficiency never becomes vehicle readiness and stale state cannot c
   assert.equal(vehicleReadiness(snapshot, { distanceMeters: 150000 }, at).status, 'insufficient-range');
   assert.equal(vehicleReadiness(snapshot, { distanceMeters: 50000 }, at).status, 'range-sufficient');
   assert.equal(vehicleReadiness(snapshot, { distanceMeters: 50000 }, at + 16 * 60000).status, 'stale');
+  const observed = { estimatedRangeKm: 100, batterySoc: 70, secret: 'fixture-private-tripwire',
+    freshness: { observedAt: new Date(at).toISOString(), state: 'current' } };
+  const route = { distanceMeters: 150000, dataFreshness: { validUntil: new Date(at + 300000).toISOString() } };
+  const context = projectNavigatorVehicle(observed, route, at);
+  assert.equal(context.status, 'insufficient-range');
+  assert.equal(context.readinessConfirmed, false);
+  assert.equal(context.sourceRef, 'existing-audi-widget-home-assistant');
+  assert.doesNotMatch(JSON.stringify(context), /fixture-private-tripwire/);
+  assert.equal(projectNavigatorVehicle(observed, route, at + 900000).status, 'unavailable');
+  assert.equal(projectNavigatorVehicle({ ...observed, estimatedRangeKm: -1 }, route, at).estimatedRangeKm, null);
+  assert.equal(projectNavigatorVehicle(observed, { ...route, distanceMeters: 50000 }, at).readinessConfirmed, false);
+  assert.equal(projectNavigatorVehicle({ ...observed, freshness: { state: 'stale', observedAt: new Date(at).toISOString() } }, route, at).status, 'unavailable');
 });
 test('Google requests are bounded and coordinate-only; no calendar titles or provider credentials enter receipts', async () => {
   const calls = [];
@@ -386,12 +398,19 @@ test('owned native conversation binding is checked before and after execution an
   const id = randomUUID();
   let metadata = { mode: 'agent', provider: 'openclaw', native_agent_id: 'main',
     native_session_id: 'fixture-session', native_session_key: 'agent:main:fixture' };
-  let stopped = 0, calls = 0, retireDuringWeather = false;
+  let stopped = 0, calls = 0, vehicleReads = 0, retireDuringWeather = false, retireDuringVehicle = false;
   const f = fixture();
   const bridge = createNavigator({ readConversation: async owner => owner === 'owner' ? metadata : null,
     readWeather: async () => {
       if (retireDuringWeather) metadata = { ...metadata, native_session_id: 'retired-session' };
       return { status: 'unavailable' };
+    },
+    readVehicle: async owner => {
+      assert.equal(owner, 'owner');
+      vehicleReads++;
+      if (retireDuringVehicle) metadata = { ...metadata, native_session_id: 'retired-session' };
+      return { estimatedRangeKm: 100, batterySoc: 70,
+        freshness: { observedAt: new Date().toISOString(), state: 'current' } };
     },
     connect: async () => ({ methods: ['sessions.describe', 'snfx.navigator.execute'], stop() { stopped++; },
       async request(method, params) {
@@ -406,12 +425,21 @@ test('owned native conversation binding is checked before and after execution an
   assert.equal(calls, 0);
   const receipt = await bridge.execute('owner', id, { operation: 'snapshot' });
   assert.equal(receipt.conversationId, id); assert.equal(stopped, 1);
+  assert.equal(vehicleReads, 0, 'an empty journey must not read the vehicle source');
   assert.throws(() => projectReceipt({ ...receipt, sessionId: 'different' },
     { sessionId: 'fixture-session', sessionKey: 'agent:main:fixture' }, 'snapshot'), /current journey receipt/);
   await f.change({ operation: 'calculate-route', origin, destination });
+  const driving = await bridge.execute('owner', id, { operation: 'snapshot' });
+  assert.equal(driving.journeyVehicle.status, 'observed');
+  assert.equal(driving.journeyVehicle.readinessConfirmed, false);
   retireDuringWeather = true;
   await assert.rejects(bridge.execute('owner', id, { operation: 'snapshot' }), /conversation changed/);
-  assert.equal(stopped, 2, 'retirement during Weather must still close the gateway connection');
+  assert.equal(stopped, 3, 'retirement during Weather must still close the gateway connection');
+  retireDuringWeather = false;
+  retireDuringVehicle = true;
+  metadata = { ...metadata, native_session_id: 'fixture-session' };
+  await assert.rejects(bridge.execute('owner', id, { operation: 'snapshot' }), /conversation changed/);
+  assert.equal(stopped, 4, 'retirement during Audi loading must still close the gateway connection');
   metadata = { ...metadata, provider: 'local' };
   await assert.rejects(bridge.execute('owner', id, { operation: 'snapshot' }), /OpenClaw/);
 });
@@ -451,8 +479,9 @@ test('real widget retains selected context, renders routes, clears on conversati
     assert.equal(control.textContent, '', 'action buttons must not become text-heavy again');
   }
   dom.button(widget.element, 'Open Home Assistant widget').fire('click');
+  dom.button(widget.element, 'Open Audi widget').fire('click');
   dom.button(widget.element, 'Prepare Audi through Frost').fire('click');
-  assert.deepEqual(openedWidgets, ['home-assistant']);
+  assert.deepEqual(openedWidgets, ['home-assistant', 'audi']);
   assert.equal(proposals.length, 1);
   assert.match(proposals[0], /existing Home Assistant integration/);
   assert.match(proposals[0], /verify the requested effect/);

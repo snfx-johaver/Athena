@@ -1536,6 +1536,15 @@ app.use('/api/frost/navigator', requireAuth, verifyCsrfUnsafe, createNavigatorRo
       env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
       scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena Navigator widget',
     }),
+    readVehicle: async (owner, signal) => {
+      signal?.throwIfAborted();
+      if (!frostEnabledWidgetIds().includes('audi')) return null;
+      try { return await controlWidgets.snapshot('audi', owner); }
+      catch {
+        logger.warn('app', 'Navigator Audi lookup failed', { code: 'navigator-audi-unavailable' });
+        return null;
+      }
+    },
     readWeather: async (destination) => {
       const normalized = normalizeSettingsStore(readJSON('settings.json')).settings;
       const config = resolveWeatherConfig({ ...defaultIntegrations(normalized), ...(normalized.integrations || {}) });

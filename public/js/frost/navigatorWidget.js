@@ -157,6 +157,7 @@ export function createNavigatorWidget(options = {}) {
     widgetIconButton('Clear journey', 'trash', () => { destroyMap(); void mutate({ operation: 'clear' }); }, doc));
   contexts.append(widgetIconButton('Open Weather widget', 'weather', () => options.openWidget?.('weather'), doc),
     widgetIconButton('Open Home Assistant widget', 'home', () => options.openWidget?.('home-assistant'), doc),
+    widgetIconButton('Open Audi widget', 'driving', () => options.openWidget?.('audi'), doc),
     widgetIconButton('Prepare Audi through Frost', 'prepare', () => options.propose?.('Prepare the Audi for this journey through the existing Home Assistant integration. Resolve its current device, entities and supported preparation capabilities; do not invent entity IDs. Preserve native approval policy and verify the requested effect with fresh Home Assistant readings.'), doc),
     widgetIconButton('Ask Frost to monitor', 'monitor', () => options.propose?.('Monitor this journey through the authorized native travel capability. If no governed watcher is available, say so; do not claim monitoring has started.'), doc));
   const handoff = widgetIconButton('Review navigation handoff', 'navigation', () => void reviewHandoff(), doc);
@@ -339,7 +340,8 @@ export function createNavigatorWidget(options = {}) {
         path.append(stage);
       }
     }
-    vehicleContext.textContent = journey?.vehicleReadiness?.reason || 'Audi has not been checked through Home Assistant. No vehicle action has been sent.';
+    vehicleContext.textContent = receipt?.journeyVehicle?.reason || journey?.vehicleReadiness?.reason
+      || 'Audi has not been checked through Home Assistant. No vehicle action has been sent.';
     weatherContext.textContent = receipt?.journeyWeather?.journeyImpact || journey?.weatherContext?.journeyImpact || 'Journey weather unavailable.';
     for (const row of state?.dayPath || []) day.append(node('li', '', `${clock(row.start)}: ${row.status}${row.slackSeconds !== undefined ? ` (${Math.round(row.slackSeconds / 60)} min buffer)` : ''}`));
     if (map) map.update(journey, state?.places);

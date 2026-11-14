@@ -170,8 +170,13 @@ source-qualified weather/Audi nodes, camera timing and live/mobile performance
 acceptance remain outstanding.
 
 **Audi is sourced from the existing Home Assistant integration.** No separate
-Audi widget or vehicle service is required or introduced. Navigator opens the
-existing Home Assistant widget, and its preparation control drafts a request in
+vehicle service or duplicate Audi visualization is introduced. Navigator reuses
+the existing Audi control widget's configured Home Assistant snapshot for
+driving journeys, honors its administrator availability and rejects stale or
+unknown readings. Only bounded range/battery observations are projected; entity
+IDs and raw attributes remain at the source. Range adequacy is never a vehicle
+readiness or preparation acknowledgement. Navigator opens the existing Audi or
+Home Assistant widget, and its preparation control drafts a request in
 Frost to resolve current Audi entities/capabilities, preserve native approval
 policy and verify the requested effect with fresh Home Assistant readings.
 That draft is not execution or a vehicle-readiness receipt. Journey-bound Audi
