@@ -1,6 +1,8 @@
+import { createNavigatorVisuals } from './navigatorVisuals.js?v=1';
+
 let loader = null;
 let loadedKey = '';
-export async function createNavigatorMap(host, configuration, { onSelect, onView } = {}) {
+export async function createNavigatorMap(host, configuration, { onSelect, onView, onVisualStatus = () => {}, quality = 1 } = {}) {
   if (!configuration?.configured || !configuration.browserKey) throw new Error('Restricted browser mapping key is not configured.');
   if (loadedKey && loadedKey !== configuration.browserKey) throw new Error('Mapping configuration changed. Reload Frost.');
   if (!loader) {
@@ -22,22 +24,50 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
   if (!maps?.importLibrary) throw new Error('Mapping library did not become ready.');
   await maps.importLibrary('maps');
   await maps.importLibrary('marker');
-  const map = new maps.Map(host, {
+  const viewport = host.ownerDocument.createElement('div');
+  viewport.className = 'frost-navigator-map-viewport';
+  host.appendChild(viewport);
+  const map = new maps.Map(viewport, {
     center: { lat: 0, lng: 0 }, zoom: 2, mapTypeControl: false, streetViewControl: false,
     fullscreenControl: false, gestureHandling: 'cooperative', keyboardShortcuts: true,
-    styles: [
+    ...(configuration.vectorMapId ? { mapId: configuration.vectorMapId } : { styles: [
       { elementType: 'geometry', stylers: [{ color: '#101821' }] },
       { elementType: 'labels.text.fill', stylers: [{ color: '#9eafbd' }] },
       { elementType: 'labels.text.stroke', stylers: [{ color: '#101821' }] },
       { featureType: 'water', stylers: [{ color: '#07111d' }] },
       { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#273846' }] },
       { featureType: 'poi', elementType: 'labels', stylers: [{ visibility: 'off' }] },
-    ],
+    ] }),
   });
   let overlays = [];
   let disposed = false;
   let viewTimer = null;
   let fittedJourney = '';
+  let manualUntil = 0, cameraTimer = null, pendingBounds = null, visuals = null, visualDeadline = null;
+  let gpuReady = false;
+  function visualStatus(status) {
+    if (status.startsWith('quality:')) { onVisualStatus(status); return; }
+    clearTimeout(visualDeadline); visualDeadline = null;
+    gpuReady = status === 'ready';
+    for (const overlay of overlays) if (overlay.__navigatorNode) overlay.setOpacity(gpuReady ? .15 : 1);
+    onVisualStatus(status);
+  }
+  const manual = (event = {}) => {
+    if (event.type === 'pointermove' && !event.buttons) return;
+    manualUntil = performance.now() + 6000;
+    clearTimeout(cameraTimer); cameraTimer = null;
+    visuals?.interaction();
+    if (pendingBounds) cameraTimer = setTimeout(fit, 6100);
+  };
+  for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown']) {
+    host.addEventListener(name, manual, { passive: true });
+  }
+  function fit() {
+    clearTimeout(cameraTimer); cameraTimer = null;
+    if (disposed || !pendingBounds) return;
+    if (performance.now() < manualUntil) { cameraTimer = setTimeout(fit, manualUntil - performance.now() + 100); return; }
+    map.fitBounds(pendingBounds, 36); pendingBounds = null;
+  }
   const viewListener = map.addListener('idle', () => {
     clearTimeout(viewTimer);
     viewTimer = setTimeout(() => {
@@ -50,6 +80,17 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
     for (const overlay of overlays) { maps.event.clearInstanceListeners(overlay); overlay.setMap(null); }
     overlays = [];
   }
+  if (configuration.vectorMapId) {
+    try {
+      visuals = await createNavigatorVisuals(map, maps, { document: host.ownerDocument, quality, onStatus: visualStatus });
+      if (!gpuReady) visualDeadline = setTimeout(() => {
+        if (!disposed && !gpuReady) { visuals?.destroy(); visuals = null; visualStatus('unavailable'); }
+      }, 12000);
+    } catch (error) {
+      console.warn('[Frost] Navigator vector-map layer could not initialize.', error.name);
+      visualStatus('unavailable');
+    }
+  } else visualStatus('unconfigured');
   return {
     update(journey, places = []) {
       if (disposed) return;
@@ -70,17 +111,31 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
       for (const place of markers) {
         if (!place.coordinates) continue;
         const position = { lat: place.coordinates.latitude, lng: place.coordinates.longitude };
-        const marker = new maps.Marker({ map, position, title: place.name });
+        const marker = new maps.Marker({ map, position, title: place.name, opacity: gpuReady ? .15 : 1,
+          icon: { path: maps.SymbolPath.CIRCLE, scale: 8, strokeColor: '#50d8ff', strokeWeight: 2,
+            fillColor: '#101821', fillOpacity: .8 } });
+        marker.__navigatorNode = true;
         marker.addListener('click', () => onSelect?.({ kind: 'place', id: place.id }));
         overlays.push(marker); bounds.extend(position);
       }
-      const signature = journey?.id + ':' + (journey?.routeOptions[0]?.id || places.map(place => place.id).join(','));
-      if (!bounds.isEmpty() && signature !== fittedJourney) { map.fitBounds(bounds, 30); fittedJourney = signature; }
+      const selected = journey?.routeOptions.find(route => route.id === journey.selectedRouteId);
+      visuals?.update(selected, markers.filter(place => place.coordinates).map(place => place.coordinates));
+      const signature = journey?.id + ':' + (selected?.id || places.map(place => place.id).join(','));
+      if (!bounds.isEmpty() && signature !== fittedJourney) {
+        pendingBounds = bounds; fittedJourney = signature; fit();
+      } else if (bounds.isEmpty()) {
+        pendingBounds = null; fittedJourney = ''; clearTimeout(cameraTimer); cameraTimer = null;
+      }
     },
     zoom(delta) { if (!disposed) map.setZoom(Math.max(2, Math.min(20, map.getZoom() + delta))); },
+    quality(value) { visuals?.quality(value); },
+    activity(value) { visuals?.activity(value); },
+    metrics() { return visuals?.metrics() || { ready: false, sharedContext: false }; },
     destroy() {
-      disposed = true; clearTimeout(viewTimer); clear(); viewListener.remove();
-      maps.event.clearInstanceListeners(map); host.replaceChildren();
+      disposed = true; clearTimeout(viewTimer); clearTimeout(cameraTimer); clearTimeout(visualDeadline); visuals?.destroy(); visuals = null;
+      for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown']) host.removeEventListener(name, manual);
+      clear(); viewListener.remove();
+      maps.event.clearInstanceListeners(map); viewport.remove();
     },
   };
 }

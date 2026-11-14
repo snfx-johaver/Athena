@@ -2,17 +2,41 @@
 .frost-navigator-widget [hidden] { display: none !important; }
 .frost-navigator-summary { font-family: var(--font-mono); font-size: .8rem; color: var(--native-accent); line-height: 1.6; }
 .frost-navigator-content { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.frost-navigator-heading { display: flex; align-items: center; gap: 12px; }
+.frost-navigator-widget .frost-navigator-orb {
+  width: 64px; height: 64px; flex-basis: 64px; border-radius: 50%;
+  border: 1px solid #50d8ff66; background: radial-gradient(circle, #50d8ff18, transparent 65%);
+  box-shadow: inset 0 0 0 7px #50d8ff08, 0 0 18px #50d8ff0b;
+}
+.frost-navigator-widget[aria-busy="true"] .frost-navigator-orb { border-color: #b397ff; box-shadow: 0 0 20px #b397ff25; }
+.frost-navigator-quality { display: flex; align-items: center; gap: 4px; }
+.frost-navigator-quality [aria-pressed="true"] { color: #50d8ff; border-color: #50d8ff; }
+.frost-navigator-widget[data-navigator-display="expanded"] .frost-navigator-content,
+.frost-navigator-widget[data-navigator-display="focused"] .frost-navigator-content { animation: navigator-surface-open 700ms ease-out; }
+@keyframes navigator-surface-open { from { transform: translateY(8px); } to { transform: translateY(0); } }
 .frost-navigator-plan { display: flex; gap: 8px; flex-wrap: wrap; }
 .frost-navigator-plan input { flex: 1 1 140px; width: 100%; }
+.frost-navigator-widget .frost-native-icon-button { width: 44px; height: 44px; flex-basis: 44px; padding: 11px; }
+.frost-navigator-mode-icons { display: flex; gap: 4px; flex-wrap: wrap; }
 .frost-navigator-widget button:not(.frost-native-icon-button), .frost-navigator-widget a { padding: 8px 10px; min-height: 40px; }
 .frost-navigator-map { min-height: 260px; border-radius: 12px; background: #101821; border: 1px solid var(--border); }
 .frost-navigator-map:empty { display: none; }
+.frost-navigator-map-viewport { min-height: inherit; width: 100%; }
 .frost-navigator-routes, .frost-navigator-places { display: flex; flex-direction: column; gap: 6px; }
 .frost-navigator-routes button { text-align: left; border-left: 3px solid #ad8dff; }
 .frost-navigator-routes button[aria-pressed="true"] { border-left-color: #50d8ff; }
+.frost-navigator-route-option, .frost-navigator-place-option { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.frost-navigator-route-option svg, .frost-navigator-place-option svg { width: 22px; height: 22px; flex-shrink: 0; }
+.frost-navigator-route-option strong { margin-left: auto; font-family: var(--font-mono); }
+.frost-navigator-route-option > span:last-of-type { color: var(--text-muted); font-size: .75rem; }
+.frost-navigator-route-number { border-radius: 50%; min-width: 20px; text-align: center; font-size: .75rem; }
+.frost-navigator-place-option span { overflow-wrap: anywhere; }
 .frost-navigator-widget small { color: var(--text-muted); font-size: .7rem; }
 .frost-navigator-path { display: flex; list-style: none; padding: 0; gap: 8px; overflow-x: auto; }
 .frost-navigator-path li { flex: 1 0 100px; border-top: 2px solid #50d8ff; padding-top: 8px; font-size: .7rem; }
+.frost-navigator-path li { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.frost-navigator-path svg { width: 22px; height: 22px; }
+.frost-navigator-path strong { font-family: var(--font-mono); font-size: .7rem; }
 .frost-navigator-calculation { font-size: .75rem; }
 .frost-navigator-calculation dl { display: grid; grid-template-columns: 1fr auto; gap: 6px; }
 .frost-navigator-calculation dd { margin: 0; text-align: right; }
@@ -23,6 +47,7 @@
 .frost-navigator-focused .frost-navigator-map { min-height: 360px; }
 .frost-navigator-widget[data-navigator-display="minimized"] .frost-navigator-summary { font-size: .7rem; }
 .frost-navigator-widget.is-minimized > .frost-navigator-summary { display: block !important; }
+.frost-navigator-widget.is-minimized > .frost-navigator-heading { display: flex !important; }
 .frost-cc-surface:has(.frost-navigator-focused) {
   display: flex; align-items: stretch; overflow: hidden;
 }

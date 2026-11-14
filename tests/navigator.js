@@ -50,6 +50,106 @@ function fixture() {
   return { execute, change, engine, identity, provider, state: () => state, routes: () => routeCalls,
     advance(ms) { now += ms; } };
 }
+test('map energy rejects invalid geometry and stops at the real freshness boundary', async () => {
+  const source = await fs.readFile(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorVisuals.js'), 'utf8');
+  const { navigatorRouteVisual } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const f = fixture();
+  const result = await f.change({ operation: 'calculate-route', origin, destination });
+  const route = result.state.journey.routeOptions[0];
+  const visual = navigatorRouteVisual(route, at);
+  assert.equal(visual.fresh, true);
+  assert.equal(visual.lengths[0], 0);
+  assert.equal(visual.lengths.at(-1), 1);
+  assert.equal(navigatorRouteVisual(route, at + 299999).fresh, true);
+  assert.equal(navigatorRouteVisual(route, at + 300000).fresh, false);
+  assert.equal(navigatorRouteVisual({ ...route, dataFreshness: { checkedAt: new Date(at + 60001).toISOString(),
+    validUntil: new Date(at + 300000).toISOString() } }, at).fresh, false);
+  assert.throws(() => navigatorRouteVisual({ ...route, geometry: Array(1501).fill(origin.coordinates) }, at), /geometry/);
+  assert.throws(() => navigatorRouteVisual({ ...route, geometry: [{ latitude: NaN, longitude: 0 }, destination.coordinates] }, at), /geometry/);
+  assert.equal(navigatorRouteVisual({ ...route, geometry: [] }, at), null);
+  const dateline = navigatorRouteVisual({ ...route, geometry: [
+    { latitude: 0, longitude: 179 }, { latitude: 0, longitude: 180 }, { latitude: 0, longitude: -179 },
+  ] }, at);
+  assert.ok(Math.abs(dateline.lengths[1] - .5) < .00001, 'arclength must not take the long way around the dateline');
+});
+test('shared-map visuals surface shader failure, release resources and never destroy the map context', async () => {
+  const source = await fs.readFile(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorVisuals.js'), 'utf8');
+  const { createNavigatorVisuals } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const resources = new Set(), statuses = [], projections = [];
+  let overlay, shaderFailure = false, resets = 0, rendererOptions;
+  class Resource {
+    constructor() { resources.add(this); }
+    dispose() { resources.delete(this); }
+  }
+  class Attribute {
+    constructor(array, size) { this.array = array; this.size = size; }
+    set(index, ...values) { this.array.set(values, index * this.size); }
+    setX(index, x) { this.set(index, x); }
+    setXY(index, x, y) { this.set(index, x, y); }
+    setXYZ(index, x, y, z) { this.set(index, x, y, z); }
+    setXYZW(index, x, y, z, w) { this.set(index, x, y, z, w); }
+  }
+  class Geometry extends Resource {
+    constructor() { super(); this.attributes = {}; }
+    setAttribute(name, value) { this.attributes[name] = value; }
+    getAttribute(name) { return this.attributes[name]; }
+    setDrawRange() {}
+  }
+  class Material extends Resource {
+    constructor(options) { super(); Object.assign(this, options); }
+  }
+  class Mesh {
+    constructor(geometry, material) { Object.assign(this, { geometry, material }); }
+  }
+  class Value { set() {} copy() {} }
+  class Renderer {
+    constructor(options) {
+      rendererOptions = options; this.debug = {};
+      this.info = { render: { calls: 1, triangles: 2 }, memory: { geometries: 4, textures: 1 } };
+    }
+    setViewport() {}
+    render() { if (shaderFailure) this.debug.onShaderError(); }
+    resetState() { resets++; }
+    dispose() {}
+    forceContextLoss() { assert.fail('Navigator must not destroy the shared Google map context'); }
+  }
+  const THREE = { Scene: class { add() {} }, Camera: class {}, Color: Value, Vector2: Value,
+    BufferGeometry: Geometry, BufferAttribute: Attribute, ShaderMaterial: Material,
+    Mesh, Points: Mesh, DataTexture: Resource, WebGLRenderer: Renderer };
+  const doc = { hidden: false, defaultView: { matchMedia: () => ({
+    matches: true, addEventListener() {}, removeEventListener() {},
+  }) }, addEventListener() {}, removeEventListener() {} };
+  const visual = await createNavigatorVisuals({}, { WebGLOverlayView: class {
+    constructor() { overlay = this; }
+    setMap() {}
+    requestRedraw() {}
+  } }, { document: doc, loadThree: async () => THREE, onStatus: value => statuses.push(value), wallNow: () => at, now: () => 100 });
+  const gl = { canvas: { clientWidth: 800 }, drawingBufferWidth: 800, drawingBufferHeight: 400, getContextAttributes: () => ({}) };
+  const transformer = { fromLatLngAltitude(value) {
+    projections.push({ ...value });
+    const matrix = new Float64Array(16);
+    matrix[12] = value.lng; matrix[13] = value.lat; matrix[15] = 1;
+    return matrix;
+  } };
+  const f = fixture();
+  const receipt = await f.change({ operation: 'calculate-route', origin, destination });
+  overlay.onContextRestored({ gl });
+  visual.update(receipt.state.journey.routeOptions[0], [destination.coordinates]);
+  overlay.onDraw({ gl, transformer });
+  assert.equal(rendererOptions.context, gl);
+  assert.equal(rendererOptions.canvas, gl.canvas);
+  assert.equal(visual.metrics().ready, true);
+  assert.equal(visual.metrics().particles, 0, 'reduced motion must not render flowing particles');
+  assert.ok(projections.some(point => point.lat === destination.coordinates.latitude && point.lng === destination.coordinates.longitude));
+  shaderFailure = true;
+  overlay.onDraw({ gl, transformer });
+  assert.equal(visual.metrics().ready, false, 'a failed shader must not retain an earlier ready signal');
+  assert.equal(statuses.at(-1), 'unavailable');
+  assert.equal(resets, 2, 'shared GL state must reset even after shader failure');
+  visual.destroy();
+  assert.equal(resources.size, 0);
+  assert.equal(visual.metrics().ready, false);
+});
 test('route calculation, follow-ups, alternatives, modes and inspectable leave-by use the same journey', async () => {
   const f = fixture();
   await f.execute({ operation: 'snapshot' });
@@ -247,8 +347,16 @@ test('real widget retains selected context, renders routes, clears on conversati
   const f = fixture();
   const unrelated = fixture();
   let id = 'conversation-one', focusExits = 0;
+  const openedWidgets = [], proposals = [];
   await f.change({ operation: 'calculate-route', origin, destination });
+  f.provider.geocode = async query => {
+    const place = [origin, destination].find(place => place.name === query);
+    assert.ok(place, 'the route form must resolve its explicit fixture address');
+    return [{ ...place, id: place.name.toLowerCase() }];
+  };
   const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
+    openWidget: value => openedWidgets.push(value),
+    propose: value => proposals.push(value),
     onFocusExit: () => { focusExits++; dom.document.body.focus(); },
     fetch: async (_url, init) => new Response(JSON.stringify({ ...await (id === 'conversation-one' ? f : unrelated)
       .execute(JSON.parse(init.body)), conversationId: id })) });
@@ -259,6 +367,23 @@ test('real widget retains selected context, renders routes, clears on conversati
   assert.equal(widget.context(id).displayState, 'focused', 'the first snapshot must preserve the requested presentation');
   widget.setDisplay('expanded');
   assert.equal(widget.context(id).activeJourneyId, f.state().journey.id);
+  for (const control of widget.element.querySelectorAll('.frost-native-icon-button')) {
+    assert.ok(control.querySelector('svg'), 'Navigator actions must render an icon');
+    assert.ok(control.getAttribute('aria-label') && control.title, 'icon-only actions keep accessible names and tooltips');
+    assert.equal(control.textContent, '', 'action buttons must not become text-heavy again');
+  }
+  dom.button(widget.element, 'Open Home Assistant widget').fire('click');
+  dom.button(widget.element, 'Prepare Audi through Frost').fire('click');
+  assert.deepEqual(openedWidgets, ['home-assistant']);
+  assert.equal(proposals.length, 1);
+  assert.match(proposals[0], /existing Home Assistant integration/);
+  assert.match(proposals[0], /verify the requested effect/);
+  dom.button(widget.element, 'Travel mode: transit').fire('click');
+  assert.equal(dom.button(widget.element, 'Travel mode: transit').getAttribute('aria-pressed'), 'true');
+  assert.equal(dom.button(widget.element, 'Travel mode: driving').getAttribute('aria-pressed'), 'false');
+  widget.element.querySelector('form').fire('submit');
+  await settle();
+  assert.equal(f.state().journey.mode, 'transit', 'icon mode selection must reach the actual route calculation');
   const routeButtons = widget.element.querySelector('.frost-navigator-routes').querySelectorAll('button');
   assert.equal(routeButtons.length, 2);
   routeButtons[1].fire('click'); await settle();
@@ -278,7 +403,7 @@ test('real widget retains selected context, renders routes, clears on conversati
   await settle();
   assert.equal(widget.context(id).displayState, 'expanded');
   assert.equal(focusExits, 1, 'Escape restores the existing Frost composer focus once');
-  widget.element.querySelectorAll('button').find(button => button.textContent === 'Review navigation handoff').fire('click');
+  dom.button(widget.element, 'Review navigation handoff').fire('click');
   await settle();
   assert.equal(widget.element.querySelectorAll('a').length, 1);
   assert.equal(widget.context('unrelated'), null);

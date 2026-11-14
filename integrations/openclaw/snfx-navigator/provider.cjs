@@ -68,7 +68,7 @@ function queryText(value) {
   }
   return value.trim();
 }
-function createGoogleProvider({ readKey, browserKey = '', fetchImpl = fetch, now = Date.now }) {
+function createGoogleProvider({ readKey, browserKey = '', vectorMapId = '', fetchImpl = fetch, now = Date.now }) {
   async function request(url, body, fields, signal, assertCurrent = () => {}) {
     assertCurrent();
     const key = readKey();
@@ -185,7 +185,8 @@ function createGoogleProvider({ readKey, browserKey = '', fetchImpl = fetch, now
     getWalkingRoute: (origin, destination, signal, assertCurrent) =>
       calculateRoutes(origin, destination, { mode: 'walking' }, signal, assertCurrent),
     async getTravelTimeArea() { fail('provider-capability-unavailable', 'Travel-time areas are not supported.', 503); },
-    getMapConfiguration: () => ({ provider: 'google', browserKey, configured: !!browserKey, attribution: 'Google Maps' }),
+    getMapConfiguration: () => ({ provider: 'google', browserKey, vectorMapId,
+      configured: !!browserKey, attribution: 'Google Maps' }),
   };
 }
 module.exports = { createGoogleProvider, NavigatorError, fail, coordinates, instant, seconds, MODES, decodePolyline, queryText };

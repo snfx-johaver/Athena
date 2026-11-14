@@ -16,6 +16,7 @@
     "properties": {
       "serverKeyFile": { "type": "string", "minLength": 1 },
       "browserKey": { "type": "string", "maxLength": 250 },
+      "vectorMapId": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,80}$" },
       "symbolicPlaces": {
         "type": "object",
         "propertyNames": { "pattern": "^[A-Z][A-Z0-9_-]{0,39}$" },

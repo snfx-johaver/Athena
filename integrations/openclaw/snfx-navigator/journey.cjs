@@ -212,7 +212,7 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
         next.journey = { id: next.journey?.id || randomUUID(), origin, destination, waypoints,
           mode: selected.mode, options, routeOptions: routes, selectedRouteId: selected.id,
           status: failures.length ? 'partial' : 'planned', failures, watchers: [], proposedActions: [],
-          vehicleReadiness: { status: 'unavailable', reason: 'Audi capability is not configured in this checkout.' },
+          vehicleReadiness: { status: 'unavailable', reason: 'Audi state has not been checked through Home Assistant.' },
           weatherContext: { status: 'unavailable', journeyImpact: 'Journey weather has not been checked.' },
           lastUpdated: new Date(now()).toISOString() };
         if (input.appointmentStart || state.journey?.leaveBy) next.journey.leaveBy = leaveBy(

@@ -24,6 +24,9 @@ The existing Frost composer and microphone remain in the existing conversation.
   Current conditions are **not** presented as an arrival forecast.
 - Explicit location consent, lazy map loading, bounded overview geometry,
   keyboard controls, reduced-motion styling and reviewed navigation handoff.
+- Icon-first action and travel-mode controls with accessible names/tooltips,
+  44-pixel touch targets, compact route metrics and graphical journey stages.
+  Provider provenance, errors and readiness warnings remain explicit text.
 - Temporary conversation state and explicitly saved journey intent. A different
   conversation cannot reuse the prior selection or pointer context.
 
@@ -58,6 +61,7 @@ Plugin configuration:
 | --- | --- |
 | `serverKeyFile` | Private regular UTF-8 file containing a server-restricted Google API key; never in source or images |
 | `browserKey` | Separate Maps JavaScript key restricted to the exact authorized browser origins and Maps JavaScript API |
+| `vectorMapId` | Optional operator-created Google map ID with vector rendering enabled; required for the cinematic WebGL layer, not the standard map |
 | `symbolicPlaces` | Optional private symbolic names such as `HOME`, each with `latitude` and `longitude`; no default home |
 
 Required Google APIs: **Maps JavaScript API**, **Routes API** and **Places API
@@ -108,11 +112,62 @@ reviewing a link does not change the journey revision.
 
 ## Remaining acceptance work
 
-This checkout has **no Audi widget or vehicle capability implementation**.
-Navigator reports vehicle state unavailable; it does not fabricate readiness or
-send vehicle commands. Its Audi launcher can only focus a future existing widget
-when that widget is registered. Vehicle-preparation buttons draft a request in
-Frost, preserving the existing approval/outcome workflow, not a command receipt.
+### Cinematic layer
+
+The map layer uses Google's `WebGLOverlayView` and the **map's existing WebGL
+context**, with the existing Three.js import. It creates no second map canvas,
+global animation loop, voice renderer or post-processing pipeline. The SDK owns
+drawing; one cancellable redraw timer requests bounded active/idle frames.
+Route projection uses the SDK's exact latitude/longitude transformation rather
+than guessed local Cartesian coordinates. GPU ribbons and arclength-following
+particles use pooled buffers with the existing 1,500-point limit. Destination
+energy nodes replace conventional pin imagery. These indicate places in a
+**plan**, never observed vehicle movement or verified readiness.
+
+Fresh route receipts reveal route energy over 1,000 ms; replaced-route energy
+fades over 700 ms. Manual map manipulation suppresses automatic route fitting
+until six seconds of quiet. Eco, Balanced and Cinematic icon controls bound
+particles at 0, 128 and 256; Balanced requests 26 idle frames per second and
+60 during activity, and degrades after sustained expensive callbacks or missed
+frame budgets.
+These are requested budgets, **not measured live Google-map performance**.
+Reduced motion removes particle flow and redraw scheduling while idle;
+document hiding cancels redraws, and minimizing/closing releases the overlay.
+The compact orb remains a lightweight static icon surface, not a new renderer.
+
+`visualMetrics()` on the widget exposes local, coordinate-free development
+measurements: callback/frame timing, draw calls, triangles, particles and
+renderer resource counts. Native base-map cost is explicitly unavailable;
+overlay CPU time is not represented as GPU/base-map cost. Metrics are neither
+normal user-facing copy nor sent to a server.
+
+An absent vector ID, unavailable context or shader failure explicitly reports
+the cinematic layer unavailable and keeps the standard map and controls usable.
+Cloud map styling belongs to the operator's vector-map configuration; no demo
+map ID, key or instance style is supplied. Existing Weather/Audi observations
+do not currently provide qualified geospatial forecast/vehicle effects, so none
+are fabricated.
+
+This is the first cinematic map layer, **not completion of the cinematic
+addendum**. Spatial day-path/time scrubbing, full orb-to-map spatial continuity,
+source-qualified weather/Audi nodes, camera timing and live/mobile performance
+acceptance remain outstanding.
+
+**Audi is sourced from the existing Home Assistant integration.** No separate
+Audi widget or vehicle service is required or introduced. Navigator opens the
+existing Home Assistant widget, and its preparation control drafts a request in
+Frost to resolve current Audi entities/capabilities, preserve native approval
+policy and verify the requested effect with fresh Home Assistant readings.
+That draft is not execution or a vehicle-readiness receipt. Journey-bound Audi
+observation/acknowledgement integration still needs qualification.
+
+**Calendar is sourced from the existing authorized OpenClaw M365 integration.**
+Native Frost must retrieve accepted commitments through that integration before
+passing their bounded times/locations to Navigator; no separate calendar
+service, Graph account or direct browser calendar access is introduced.
+The existing M365 account/resource policy and exact calendar-write approvals
+remain authoritative. Direct-source retrieval and travel-block proposal
+integration still need qualification against its actual native tool contracts.
 
 Governed travel watchers, direct calendar-source retrieval/travel-block proposals,
 destination-window weather qualification, cross-widget Awareness/Action Horizon
