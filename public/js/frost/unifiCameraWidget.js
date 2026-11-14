@@ -1,4 +1,4 @@
-import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=1';
+import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=2';
 import { createCameraLivePlayer } from './cameraLivePlayer.js?v=1';
 
 export function defaultCameraFloatingGeometry(width, height) {

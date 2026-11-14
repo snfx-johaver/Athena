@@ -1,0 +1,25 @@
+{
+  "name": "@athena/snfx-navigator",
+  "version": "1.0.0",
+  "type": "module",
+  "files": [
+    "index.mjs",
+    "openclaw.plugin.json",
+    "provider.cjs",
+    "journey.cjs",
+    "store.cjs",
+    "settings.cjs"
+  ],
+  "peerDependencies": {
+    "openclaw": ">=2026.10.6"
+  },
+  "peerDependenciesMeta": {
+    "openclaw": { "optional": true }
+  },
+  "openclaw": {
+    "extensions": ["./index.mjs"],
+    "compat": {
+      "minGatewayVersion": "2026.10.6"
+    }
+  }
+}

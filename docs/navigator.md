@@ -53,6 +53,16 @@ Follow [full-stack setup](full-stack-setup.md) first. Reuse an existing authoriz
 Gateway; do not install another one for this feature. Fresh native source installs
 bundle `snfx-navigator`, but do not enable it or authorize Google.
 
+Navigator is a separately installable plugin package, not an OpenClaw fork.
+It imports public SDK subpaths and must be qualified against an unmodified
+upstream runtime before deployment. Tool execution uses the host's version-2
+invocation/session context; authenticated app RPC handlers alone use the
+SDK's authenticated Gateway dispatch bridge. No patched module names or
+synthetic operator credentials are required. OpenClaw plugin APIs are
+experimental: qualify host upgrades rather than assuming future compatibility.
+Disable/uninstall Navigator with the normal plugin CLI without removing
+unrelated plugins, tools, sessions or account configuration.
+
 Install the folder `integrations/openclaw/snfx-navigator` in the private native
 extension location, enable plugin `snfx-navigator`, and authorize optional tool
 `frost_navigator` through the native tool policy. Add its load path using the same

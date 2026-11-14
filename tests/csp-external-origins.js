@@ -236,7 +236,8 @@ function scanScript(src, file, map, lineOffset = 0) {
   src.split(/\r?\n/).forEach((line, i) => {
     const trimmed = line.trim();
     if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return;
-    const fetching = line.replace(/\b[A-Za-z_$][\w$.]*\.placeholder\s*=\s*(["'`])https:\/\/[^"'`]*\1/g, '');
+    const fetching = line.replace(/\b[A-Za-z_$][\w$.]*\.placeholder\s*=\s*(["'`])https:\/\/[^"'`]*\1/g, '')
+      .replace(/\b[A-Za-z_$][\w$.]*\s*(?:===|!==)\s*(["'`])https:\/\/[^"'`]*\1/g, '');
     for (const m of fetching.matchAll(/["'`]\s*(https:\/\/[A-Za-z0-9.*-]+)/g)) {
       try { addHost(map, new URL(m[1]).hostname, file, lineOffset + i + 1); } catch { /* not a URL */ }
     }
@@ -254,6 +255,10 @@ function scanCss(src, file, map) {
 const scanned = new Map();
 const placeholderControl = new Map();
 scanScript("address.placeholder = 'https://placeholder.example'; fetch('https://fetch.example');", 'control.js', placeholderControl);
+const comparisonControl = new Map();
+scanScript("if (url.origin !== 'https://navigation.example') fetch('https://fetch.example');", 'control.js', comparisonControl);
+ok(!comparisonControl.has('navigation.example'), 'a navigation-origin comparison is not a subresource request');
+ok(comparisonControl.has('fetch.example'), 'excluding a comparison must not hide a real fetch on the same line');
 ok(!placeholderControl.has('placeholder.example'), 'a script input placeholder is not a network request');
 ok(placeholderControl.has('fetch.example'), 'excluding a placeholder must not hide a real fetch on the same line');
 (function walk(dir) {

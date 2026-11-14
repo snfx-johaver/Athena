@@ -540,12 +540,13 @@ test('native tool and gateway require current invocation/operator authority and 
       .replace("import { readSecretFileSync, writePrivateSecretFileAtomic } from 'openclaw/plugin-sdk/secret-file-runtime';",
         "const readSecretFileSync = () => { throw Object.assign(Error('missing private fixture'), { code: 'ENOENT' }); }; const writePrivateSecretFileAtomic = () => { throw Error('secret write tripwire'); };")
       .replace("import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';",
-        "const dispatchGatewayMethod = async (_method, params) => ({ ok: true, payload: { session: { key: params.key, sessionId: 'fixture-native' } } });")
+        "let authenticatedRequest = false; export function allowGatewayDispatch() { authenticatedRequest = true; } const dispatchGatewayMethod = async (_method, params) => { if (!authenticatedRequest) throw Error('Gateway dispatch requires authenticated RPC scope'); return { ok: true, payload: { session: { key: params.key, sessionId: 'fixture-native' } } }; };")
       .replace("process.env.OPENCLAW_STATE_DIR || path.join(os.homedir(), '.openclaw')", JSON.stringify(root));
     for (const file of ['provider.cjs', 'journey.cjs', 'store.cjs', 'settings.cjs']) {
       source = source.replace("'./" + file + "'", JSON.stringify(pathToFileURL(path.join(folder, file)).href));
     }
-    const plugin = (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
+    const loaded = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+    const plugin = loaded.default;
     const tools = [], methods = new Map();
     plugin.register({ pluginConfig: {}, registerTool: tool => tools.push(tool),
       registerGatewayMethod: (name, callback) => methods.set(name, callback), logger: { warn() {} } });
@@ -557,6 +558,7 @@ test('native tool and gateway require current invocation/operator authority and 
     assert.equal(receipt.structuredContent.mapConfiguration.configured, false);
     await assert.rejects(tools[0].create({ ...identity, assertInvocationCurrent() { throw Error('revoked'); } })
       .execute('call', { operation: 'snapshot' }), /revoked/);
+    loaded.allowGatewayDispatch();
     const gateway = methods.get('snfx.navigator.execute');
     for (const authority of [
       { role: 'operator', scopes: ['operator.read'], current: true },

@@ -24,7 +24,7 @@ export default definePluginEntry({
       if (response?.ok !== true) throw new Error('native-navigator-session-unavailable');
       return response.payload;
     };
-    async function run(input, identity, signal, assertCurrent, requireRevision) {
+    async function run(input, identity, signal, assertCurrent, describeSession) {
       assertCurrent();
       const values = setup.read();
       const provider = providers.createGoogleProvider({
@@ -39,16 +39,20 @@ export default definePluginEntry({
         browserKey: values.browserKey, vectorMapId: values.vectorMapId,
       });
       const { agentId, sessionKey, sessionId } = identity;
-      const described = (await gatewayCall('sessions.describe', { key: sessionKey, agentId }))?.session;
-      if (described?.key !== sessionKey || described.sessionId !== sessionId || described.archived) {
-        throw new Error('native-navigator-session-retired');
+      async function checkSession() {
+        assertCurrent();
+        if (!describeSession) return;
+        const described = (await describeSession('sessions.describe', { key: sessionKey, agentId }))?.session;
+        if (described?.key !== sessionKey || described.sessionId !== sessionId || described.archived) {
+          throw new Error('native-navigator-session-retired');
+        }
       }
+      await checkSession();
       const engine = journeys.createJourneyEngine({ provider, ...store.bind({ agentId, sessionKey, sessionId }),
         symbolicPlaces: config.symbolicPlaces || {} });
-      const result = await engine.execute(input, { sessionId, sessionKey, signal, assertCurrent, requireRevision });
+      const result = await engine.execute(input, { sessionId, sessionKey, signal, assertCurrent, requireRevision: true });
+      await checkSession();
       assertCurrent();
-      const latest = (await gatewayCall('sessions.describe', { key: sessionKey, agentId }))?.session;
-      if (latest?.sessionId !== sessionId || latest.archived) throw new Error('native-navigator-session-retired');
       if (setup.status().revision !== setup.status(values).revision) throw new Error('navigator-settings-conflict');
       return result;
     }
@@ -97,7 +101,7 @@ export default definePluginEntry({
               || typeof context.assertInvocationCurrent !== 'function') throw new Error('native-navigator-invocation-required');
           context.assertInvocationCurrent();
         };
-        const result = await run(input, context, signal, assertCurrent, true);
+        const result = await run(input, context, signal, assertCurrent);
         return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
       },
     }) }, { optional: true, names: ['frost_navigator'] });
@@ -117,7 +121,7 @@ export default definePluginEntry({
             || typeof params.sessionKey !== 'string' || params.sessionKey.length > 1024
             || !params.sessionKey.startsWith(`agent:${params.agentId}:`)
             || typeof params.sessionId !== 'string' || !params.sessionId) throw new Error('invalid-navigator-session');
-        const result = await run(params.input, params, signal, assertCurrent, true);
+        const result = await run(params.input, params, signal, assertCurrent, gatewayCall);
         respond(true, result);
       } catch (error) {
         const code = error.code || 'native-navigator-unavailable';
