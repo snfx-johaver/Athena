@@ -1,4 +1,9 @@
 const WIDGET_CONTEXT_PATTERNS = [
+  ['frost-awareness', /\b(frost awareness|awareness widget|situational briefing)\b/i],
+  ['autonomous-actions', /\b(autonomous actions?|autonomy history)\b/i],
+  ['ai-cost-usage', /\b(ai cost(?: and | & )?usage|ai spend|ai usage|model costs?)\b/i],
+  ['network', /\b(network widget|network health|network topology|wan status|wifi health)\b/i],
+  ['audi', /\b(audi|vehicle widget|vehicle status|car status)\b/i],
   ['microsoft-todo', /\b(microsoft to[ -]?do|to[ -]?do list|task list|takenlijst)\b/i],
   ['unifi-cameras', /\b(cameras?|unifi protect|camerabeelden)\b/i],
   ['spotify', /\b(spotify|sonos)\b/i],
@@ -34,6 +39,11 @@ const WIDGET_CONTEXT_PATTERNS = [
 ];
 
 const WIDGET_COMMAND_TARGETS = [
+  ['frost-awareness', 'Frost Awareness', ['awareness', 'situational briefing']],
+  ['autonomous-actions', 'Autonomous Actions', ['autonomy history']],
+  ['ai-cost-usage', 'AI Cost & Usage', ['ai cost', 'ai costs', 'ai usage', 'ai spend']],
+  ['network', 'Network', ['network health', 'network topology']],
+  ['audi', 'Audi', ['vehicle', 'car status']],
   ['microsoft-todo', 'Microsoft To Do', ['todo', 'to do', 'to-do', 'todo list', 'task list', 'tasks', 'takenlijst']],
   ['unifi-cameras', 'UniFi cameras', ['cameras', 'camera', 'home cameras', 'protect cameras', 'camerabeelden']],
   ['spotify', 'Spotify', ['spotify control', 'spotify music', 'sonos', 'sonos control', 'sonos music']],

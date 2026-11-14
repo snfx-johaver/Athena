@@ -1,0 +1,185 @@
+# Frost control widgets
+
+Enable **Frost Awareness**, **Autonomous Actions**, **AI Cost & Usage**, **Network**
+and **Audi** in Admin > Frost > Widgets. They are opt-in, preserving existing
+catalogue choices and account layouts. The normal registry owns collapse,
+expand, close/remove, detach/dock, drag, keyboard movement, resize and reset.
+Both `/` and `/frost` load the same modules and light/dark theme-aware styles.
+
+Shared settings live under Frost Awareness in Admin and are persisted by the
+existing settings/database path, not in source:
+
+```json
+{
+  "quality": "balanced",
+  "period": "today",
+  "staleSeconds": 900,
+  "currency": "USD",
+  "budgets": {},
+  "vehicleMapping": {}
+}
+```
+
+`quality` accepts `eco`, `balanced`, or `cinematic`. A user's quality choice
+applies to all five mounted scenes and persists locally; their usage-period
+choice also overrides the Admin default. Clear `frost-control-quality` or
+`frost-control-period` in browser storage to restore the Admin defaults.
+`period` uses today, week (Monday start), or month. Budgets are optional,
+positive amounts keyed by period. Native usage costs are estimated USD;
+non-USD budgets are not compared without conversion evidence.
+
+## Sources and limits
+
+| Widget | Production adapter | Missing capability |
+| --- | --- | --- |
+| Awareness | Configured Home Assistant alert states, mapped vehicle readings, native UniFi WAN evidence | Calendar, communication, work, Keeper, independent security and energy context are not collected. The briefing is deterministic evidence prioritization, not a model-generated personal-context synthesis. |
+| Autonomous Actions | Existing owner-scoped `frost_board_actions` receipt store | Existing operator-requested tasks do not prove autonomy. Only receipts explicitly supplying autonomous provenance and effects/review/failure evidence qualify. Other native autonomous work is not currently ingested. |
+| AI Cost & Usage | Native `sessions.usage` through the existing paired operator gateway | Provider billing, per-request receipts, local/cloud classification, measured latency/compute/energy and avoided-cost comparisons are unavailable. Native `totalCost` is an estimate, not billing. |
+| Network | Native `unifi_network__read` operations health, devices, clients, networks | The current native projection omits traffic rates, latency, jitter, loss, DNS, exact segment membership and history. Groups represent observed wired/wireless/guest clients, not invented VLAN membership. |
+| Audi | Explicit mapped Home Assistant states through the existing read-only MCP adapter | Vehicle commands, acknowledgements, precise charging-energy attribution and a licensed vehicle model are unavailable. Controls remain disabled; no command or successful acknowledgement is simulated. |
+
+Offline/denied reads fail visibly. Empty activity is limited receipt coverage,
+not proof of no activity. Missing measurements stay null, never zero or healthy.
+Stale readings are labelled. Mutation authority is **not** conferred by enabling
+a widget or mapping a telemetry entity.
+
+### Vehicle mapping
+
+Set `vehicleMapping` fields to actual entities from the installation. Do not put
+credentials or location into this JSON. Accepted entity domains are sensor,
+binary_sensor, lock and climate; arbitrary services/scripts are rejected.
+
+| Field | Accepted evidence |
+| --- | --- |
+| `batterySoc` | Numeric state with `%`, range 0–100 |
+| `estimatedRangeKm` | Nonnegative numeric state with `km` |
+| `chargingPowerKw` | Nonnegative numeric state with `kW` |
+| `cabinTemperature`, `climateTarget` | Numeric state with `°C` |
+| `pluggedIn`, `charging`, `doors`, `windows`, `chargePort` | Explicit `on`/`off`; for warnings, on means open |
+| `lockState` | `locked`/`unlocked` |
+| `climateState` | `off`/`heat`/`cool`/`auto`/`heat_cool` |
+| `estimatedFullAt` | ISO timestamp state |
+
+Every reading needs a valid source `last_updated`. Freshness conservatively
+uses the oldest contributing measurement. Unknown fields and unsupported units
+remain unavailable. No latitude/longitude, arbitrary attributes, vehicle
+credentials or raw MCP receipts reach the browser.
+
+### Autonomous receipt contract
+
+The existing action row supplies `id`, `item_label`, `agent_key`, `status`,
+`updated_at`/`requested_at`, and optional `error`. Its persisted receipt must
+include:
+
+```json
+{
+  "autonomous": true,
+  "trigger": "Verified initiating event",
+  "changes": ["Verified meaningful effect"],
+  "evidenceRefs": ["execution-reference"],
+  "summary": "Plain-language verified outcome",
+  "tools": [],
+  "reversible": false,
+  "irreversibleReason": "Source-reported reason"
+}
+```
+
+Failed/running/approval receipts without completed changes additionally require
+`meaningful: true`. Do not retrofit operator requests as autonomous actions.
+Optional `significance` is 0–1; `domain`, `outcome`, `approvalStatus`,
+`relatedActionIds`, and source-reported `reversalDeadline` are supported.
+Missing reversibility means unknown. No reversal control is manufactured.
+The current action lifecycle does not generate all of these fields; a real
+autonomous producer must persist trustworthy evidence before the widget can
+show it.
+
+### Native usage contract
+
+The adapter requests `sessions.usage` with inclusive `startDate`/`endDate`
+in UTC, `agentScope: "all"`, `limit: 1000`, and `includeContextWeight: false`.
+Existing paired-operator authority still controls which sessions are visible.
+The response must report matching dates, a numeric `updatedAt`, `totals`, and
+`sessions`. A session's `usage` can be null while computing; `modelUsage`
+entries contain `{provider, model, count, totals}`, not a nested `usage`.
+The adapter uses full `aggregates.byProvider/byModel/byAgent` where supplied,
+without replacing them with the bounded session-detail page.
+
+`missingCostEntries` prevents a known cost subtotal from being presented as
+complete cost. Partial, refreshing and stale reports do not establish budget
+health or produce a forecast. Entry counts are not assumed to be request
+counts. Report freshness uses the native timestamp, not the browser fetch
+time. A mismatched report period fails rather than relabelling its totals.
+These contracts follow OpenClaw's public
+[`usage-types`](https://github.com/openclaw/openclaw/blob/main/src/shared/usage-types.ts)
+and [`session-cost-usage.types`](https://github.com/openclaw/openclaw/blob/main/src/infra/session-cost-usage.types.ts);
+unsupported gateway versions report unavailable, not guessed compatibility.
+
+### Awareness contract and persistence
+
+`buildAwareness` accepts observations with stable `id`, `domain`, `text`,
+`source`, `observedAt`, optional `validUntil`, `severity`, `type`, and `confidence`.
+Domains are calendar, communication, work, knowledge, infrastructure, home,
+energy, vehicle and security. Material statements are copied from evidence,
+not inferred from missing sources. Explicit current source severity and
+freshness determine priority; expired critical observations cannot create a
+current alarm. Missing-domain statements are validated coverage statements.
+
+`validateAwareness` enforces 4–6 lines, evidence identity, expiry and conclusions
+reconstructed from evidence. The generated JSON is atomically persisted under
+the private deployment data directory in `control-widget-awareness/<owner-hash>.json`.
+The hash separates owners; no username appears in filenames. Refresh reuses
+valid evidence until expiry or an explicit CSRF-protected regeneration. This
+file stores `{settingsFingerprint, awareness}`; changing source configuration
+invalidates previously persisted awareness. This
+does not yet perform event-driven model synthesis or collect all personal
+context. A future synthesis adapter must validate each statement against these
+evidence contracts; do not expose chain-of-thought.
+
+### HTTP boundary
+
+`GET /api/frost/widgets/control/:id` returns `{id, data, settings}`.
+AI usage optionally accepts `?period=today|week|month`.
+`POST /api/frost/widgets/control/frost-awareness/refresh` regenerates and saves
+awareness using existing authentication and CSRF protection. Disabled widgets
+return 403; invalid periods return 400; failed/invalid source evidence returns
+503. Responses are private/no-store. These routes cannot execute vehicle or
+network mutations.
+
+## Rendering and verification
+
+`controlWidgetScene.js` owns one lazy-loaded Three.js GPU renderer for all
+five scenes. Each scene copies its rendered frame to its local 2D canvas,
+avoiding five GPU contexts. Fixed pooled particle buffers, bounded pixel ratio
+(maximum 1.5), one scheduler, viewport/document visibility, idle suspension,
+reduced motion and per-card pause govern rendering. Sustained frames over
+40 ms fall back to Eco. GPU context loss reveals the semantic SVG fallback;
+restoration rebuilds resources. Unmounting the last card disposes the renderer,
+geometries, materials and observers. Audi uses an abstract generic electric
+SUV, never an unlicensed downloaded model.
+
+Labels, source evidence, metrics, buttons, native dialogs and summaries remain
+DOM content. SVG fallback does not require WebGL; data and detail interactions
+remain available in Eco/reduced-motion mode.
+
+Run `npm run test:control-widgets` and `npm run test:widgets`.
+The evidence tests are enrolled through `test:agent-widgets` in `test:unit`.
+`tests/fixtures/control-widgets.cjs` is isolated development data; production
+adapters never import it. Browser acceptance and captures must use disposable
+fixture services, not a live home, network, model or vehicle integration.
+
+`npm run test:control-widgets:browser` is a manual, bounded browser acceptance
+suite using the real standalone Frost application and synthetic API responses.
+It uses installed Edge on Windows (or Chromium on Linux); override the browser
+path with `CONTROL_WIDGET_BROWSER`. Set `CONTROL_WIDGET_CAPTURE_DIR` to an
+explicit artifact directory to save labelled captures and
+`dashboard-performance.json`. No captures or temporary browser profiles are
+committed. No home, vehicle, model or network service is contacted.
+
+The suite checks native chrome, collapse/remount, detach/reattach, keyboard
+dialog dismissal, real computed button styling, mobile overflow, shared GPU
+context counts, actual context loss/restoration, unavailable/stale states,
+refresh recovery and repeated teardown. Complete fixture-dashboard timing
+includes the pre-existing Frost renderer, chat and native cards; each quality
+mode is reported alongside a warmed baseline. Headless software-WebGL frame
+times are not deployment-hardware performance guarantees. The native mobile
+layout and floating-widget behavior are preserved.

@@ -274,7 +274,9 @@ const {
 } = require('./lib/instancePresentation');
 const { createInstancePresentationRouter } = require('./lib/instancePresentationRouter');
 const { switchDesign, rememberDesign, effectiveModels } = require('./lib/instanceThemeSettings');
-const { loadHomeAssistantSnapshot } = require('./lib/homeAssistantWidget');
+const { loadHomeAssistantSnapshot, loadHomeAssistantStates } = require('./lib/homeAssistantWidget');
+const { controlWidgetSettings } = require('./lib/controlWidgetModels');
+const { createControlWidgets, createControlWidgetRouter } = require('./lib/controlWidgets');
 const { validateHomeAssistantWidgetConfig } = require('./lib/homeAssistantWidgetConfig');
 const { resolveHomeAssistantTelemetryConfig } = require('./lib/homeAssistantTelemetryConfig');
 const { createBrowserTaskClient, createBrowserTaskRequestHandler } = require('./lib/browserTaskClient');
@@ -2730,6 +2732,7 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       ),
     },
     settings: {
+      controlWidgets: controlWidgetSettings(widgetSettings.controlWidgets || {}),
       homeAssistantMapping: widgetSettings.homeAssistantMapping || {},
       homeAssistantUrl: normalizeWidgetHttpUrl(
         widgetSettings.homeAssistantUrl
@@ -2770,6 +2773,12 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
   const normalized = normalizeSettingsStore(readJSON('settings.json'));
   const enabled = normalizeWidgetIds(req.body.enabled);
   const currentWidgetSettings = normalized.settings.frostWidgets || {};
+  let controlWidgets;
+  try {
+    controlWidgets = controlWidgetSettings(req.body.controlWidgets ?? currentWidgetSettings.controlWidgets ?? {});
+  } catch (error) {
+    return res.status(400).json({ error: error.message });
+  }
   let homeAssistantMapping = currentWidgetSettings.homeAssistantMapping;
   if (Object.hasOwn(req.body, 'homeAssistantMapping')) {
     try { homeAssistantMapping = validateHomeAssistantWidgetConfig(req.body.homeAssistantMapping); }
@@ -2864,6 +2873,7 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
   }
   normalized.settings.frostWidgets = {
     ...currentWidgetSettings,
+    controlWidgets,
     ...(homeAssistantMapping !== undefined ? { homeAssistantMapping } : {}),
     enabled,
     homeAssistantUrl,
@@ -2924,6 +2934,29 @@ app.get('/api/frost/widgets/home-assistant', requireAuth, async (req, res) => {
     res.status(503).json({ error: 'Home Assistant widget data is unavailable' });
   }
 });
+
+const controlWidgets = createControlWidgets({
+  dataDir: DATA_DIR,
+  settings: () => normalizeSettingsStore(readJSON('settings.json')).settings.frostWidgets || {},
+  actions: owner => dal.frostActions.listForOwner(owner, { limit: 200 }),
+  home: () => homeAssistantWidgetSnapshot(),
+  readVehicle: mapping => {
+    const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+    const options = resolveHomeAssistantTelemetryConfig({ settings, env: process.env, decrypt, resolveMcpServers });
+    return loadHomeAssistantStates({
+      ...options, listTools: listMcpToolsCached, callTool: callMcpTool,
+      onError: message => logger.warn('app', message),
+    }, Object.values(mapping));
+  },
+  callNative: (method, params) => require('./lib/nativeInventoryBridge').callNative(method, params, {}, {
+    env: getGatewayEnv(), dataDir: DATA_DIR,
+  }),
+  onError: details => logger.warn('app', 'Control widget source unavailable', details),
+});
+app.use('/api/frost/widgets/control', requireAuth, verifyCsrfUnsafe, createControlWidgetRouter({
+  widgets: controlWidgets, enabled: () => frostEnabledWidgetIds(),
+  onError: details => logger.warn('app', 'Control widget refresh failed', details),
+}));
 
 app.get('/api/frost/widgets/market', requireAuth, async (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
