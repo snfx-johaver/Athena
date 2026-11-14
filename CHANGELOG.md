@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.54.7](https://github.com/snfx-johaver/Athena/compare/v5.54.6...v5.54.7) (2026-11-14)
+
+
+### Fixed
+
+* **tests:** restore release regression fixtures and selector parsing ([#354](https://github.com/snfx-johaver/Athena/issues/354)) ([84679e8](https://github.com/snfx-johaver/Athena/commit/84679e8bb1419c3c77d786eb1fb9063a69ff6e58))
+
 ## [5.54.6](https://github.com/snfx-johaver/Athena/compare/v5.54.5...v5.54.6) (2026-11-14)
 
 
