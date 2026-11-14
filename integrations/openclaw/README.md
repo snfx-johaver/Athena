@@ -2046,8 +2046,14 @@ The implementation permits one exact `get_connection_status({})` call on the
 configured streamable-HTTP WhatsApp MCP source. It requires the independent
 core safeguards below, an explicit status include and no nonempty exclude
 filter; unsupported configurations are rejected, not bypassed. The supported
-text response contains exactly one full `Connected: Yes` or `Connected: No`
-line. Other text is discarded. Missing, ambiguous, oversized or error evidence
+text response contains exactly one complete `Connected: Yes` or `Connected: No`
+line, optionally indented with spaces/tabs. The known display decorations are
+also accepted only as the matching pairs `\u2705 Connected: Yes` and
+`\u274c Connected: No`; unknown decorations and mismatched pairs are rejected.
+Any additional `Connected:`-like marker, including one embedded in surrounding
+text or with whitespace before the colon, makes the evidence ambiguous.
+Private account/database fields and all other text are discarded, never
+interpreted as connection evidence. Missing, ambiguous, oversized or error evidence
 throws a fixed redacted error rather than claiming disconnected. Caller,
 source and invocation are rechecked across I/O and cleanup. It does not pair,
 log in, send, inspect history or write grants. Raw
