@@ -17,6 +17,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const assert = require('node:assert/strict');
+const { splitCssSelectors } = require('./helpers/splitCssSelectors');
 
 let pass = 0;
 let fail = 0;
@@ -330,6 +332,14 @@ check('the namespace is frost-cc, not fcc',
 // really off.
 
 {
+  assert.deepEqual(splitCssSelectors('.frost-cc-active :is(dt, dd), .frost-cc-owned'), [
+    '.frost-cc-active :is(dt, dd)', '.frost-cc-owned',
+  ]);
+  assert.deepEqual(splitCssSelectors('.frost-cc-active :is([data-x="a,b"], :not(.a, .b)), body'), [
+    '.frost-cc-active :is([data-x="a,b"], :not(.a, .b))', 'body',
+  ]);
+  assert.deepEqual(splitCssSelectors('.escaped\\,comma, .other'), ['.escaped\\,comma', '.other']);
+  assert.throws(() => splitCssSelectors('.frost-cc-active :is(dt, dd'), /Unterminated/);
   // Selectors only: strip comments, at-rule blocks are kept but their inner
   // selectors are still checked because they are what actually match.
   const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, '');
@@ -337,7 +347,7 @@ check('the namespace is frost-cc, not fcc',
     .split('}')
     .map((chunk) => chunk.split('{')[0].trim())
     .filter(Boolean)
-    .flatMap((s) => s.split(',').map((x) => x.trim()))
+    .flatMap(splitCssSelectors)
     .filter(Boolean)
     // @media / @keyframes openers and keyframe stops are not page selectors.
     .filter((s) => !s.startsWith('@'))
