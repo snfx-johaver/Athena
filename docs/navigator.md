@@ -27,6 +27,10 @@ The existing Frost composer and microphone remain in the existing conversation.
 - Icon-first action and travel-mode controls with accessible names/tooltips,
   44-pixel touch targets, compact route metrics and graphical journey stages.
   Provider provenance, errors and readiness warnings remain explicit text.
+- Explicit native/voice-controlled driving-safe presentation: larger controls,
+  suppressed planning/search/alternatives, disabled map gestures and camera
+  fitting, Eco visuals and a reviewed navigation handoff. It does not infer
+  that the user is driving or replace turn-by-turn navigation.
 - Temporary conversation state and explicitly saved journey intent. A different
   conversation cannot reuse the prior selection or pointer context.
 
@@ -64,6 +68,17 @@ Plugin configuration:
 | `vectorMapId` | Optional operator-created Google map ID with vector rendering enabled; required for the cinematic WebGL layer, not the standard map |
 | `symbolicPlaces` | Optional private symbolic names such as `HOME`, each with `latitude` and `longitude`; no default home |
 
+**Admin → Widgets → Navigator** provides separate icon-first setup controls for
+the two Google keys and optional vector map ID. It loads existing native Maps
+configuration if no Admin override exists, and saves an exact-readback-verified
+override in OpenClaw's private local `credentials/snfx-navigator/google-maps.json`
+using the native secret-file runtime. Status returns configured booleans, never
+keys. Blank key fields preserve existing values; explicit removal disables both
+keys without falling back to the old native config. Setup needs current native
+`operator.admin` authority and an installed/enabled plugin; it does not install
+the plugin, grant tools or authenticate Google billing. No Google search/model
+credentials are automatically repurposed.
+
 Required Google APIs: **Maps JavaScript API**, **Routes API** and **Places API
 (New)**. Text Search supplies bounded place resolution. Enable billing, quotas,
 API restrictions and server-origin/IP restrictions under the operator's account.
@@ -73,7 +88,8 @@ Google Maps owns base-map attribution. Route cards also identify Google Maps.
 Review the provider's current licensing, regional rules and permitted caching
 before enabling the integration.
 
-Native gateway APIs: `sessions.describe` and `snfx.navigator.execute`.
+Native gateway APIs: `sessions.describe`, `snfx.navigator.execute` and Admin-only
+`snfx.navigator.settings.get` / `snfx.navigator.settings.update`.
 The app requires native OpenClaw mode and an already established, owned
 OpenClaw conversation. Disabled plugins, expired sessions and unavailable
 credentials produce explicit errors rather than fixture or “ready” data.
@@ -171,7 +187,7 @@ integration still need qualification against its actual native tool contracts.
 
 Governed travel watchers, direct calendar-source retrieval/travel-block proposals,
 destination-window weather qualification, cross-widget Awareness/Action Horizon
-observations, driving-safe mode and full natural-command qualification remain
+observations and full natural-command qualification remain
 unimplemented. No perpetual timer is presented as an OpenClaw watcher. The
 widget's visible refresh only synchronizes native state; it does not poll traffic.
 The provider abstraction reports unsupported reverse-geocoding, place-detail,

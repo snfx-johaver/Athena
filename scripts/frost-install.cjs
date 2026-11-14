@@ -12,7 +12,7 @@ const GUIDANCE = ['AGENTS.md', 'SOUL.md', 'IDENTITY.md', 'USER.md', 'FROST.md',
 const PLUGINS = {
   'snfx-media': ['index.mjs', 'openclaw.plugin.json', 'client.cjs', 'cast.py', 'cast-requirements.txt'],
   'snfx-todo': ['index.mjs', 'openclaw.plugin.json', 'client.cjs'],
-  'snfx-navigator': ['index.mjs', 'openclaw.plugin.json', 'provider.cjs', 'journey.cjs', 'store.cjs'],
+  'snfx-navigator': ['index.mjs', 'openclaw.plugin.json', 'provider.cjs', 'journey.cjs', 'store.cjs', 'settings.cjs'],
   'snfx-unifi': ['index.mjs', 'openclaw.plugin.json', 'client.mjs', 'controls.mjs', 'camera-widget.mjs', 'native-settings.mjs'],
   'snfx-portainer': ['index.mjs', 'openclaw.plugin.json', 'client.mjs'],
   'snfx-keeper-native': ['index.mjs', 'board-facts.mjs', 'board-tools.mjs', 'openclaw.plugin.json', 'package.json'],

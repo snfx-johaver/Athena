@@ -1,11 +1,12 @@
 import path from 'node:path';
 import os from 'node:os';
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
-import { readSecretFileSync } from 'openclaw/plugin-sdk/secret-file-runtime';
+import { readSecretFileSync, writePrivateSecretFileAtomic } from 'openclaw/plugin-sdk/secret-file-runtime';
 import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';
 import providers from './provider.cjs';
 import journeys from './journey.cjs';
 import stores from './store.cjs';
+import settingsStore from './settings.cjs';
 
 export default definePluginEntry({
   id: 'snfx-navigator', name: 'Frost Navigator',
@@ -14,10 +15,9 @@ export default definePluginEntry({
     const config = api.pluginConfig || {};
     const store = stores.createJourneyStore({ root: path.join(
       process.env.OPENCLAW_STATE_DIR || path.join(os.homedir(), '.openclaw'), 'navigator') });
-    const provider = providers.createGoogleProvider({
-      readKey: () => config.serverKeyFile ? readSecretFileSync(config.serverKeyFile, { maxBytes: 4096, requireRegularFile: true }).trim() : '',
-      browserKey: config.browserKey || '',
-      vectorMapId: config.vectorMapId || '',
+    const setup = settingsStore.createNavigatorSettings({
+      rootDir: path.join(process.env.OPENCLAW_STATE_DIR || path.join(os.homedir(), '.openclaw'), 'credentials', 'snfx-navigator'),
+      config, readFile: readSecretFileSync, writeFile: writePrivateSecretFileAtomic,
     });
     const gatewayCall = async (method, params) => {
       const response = await dispatchGatewayMethod(method, params, { timeoutMs: 15000 });
@@ -26,6 +26,18 @@ export default definePluginEntry({
     };
     async function run(input, identity, signal, assertCurrent, requireRevision) {
       assertCurrent();
+      const values = setup.read();
+      const provider = providers.createGoogleProvider({
+        readKey: () => {
+          assertCurrent();
+          const current = setup.read();
+          if (current.serverKey !== values.serverKey || current.browserKey !== values.browserKey || current.vectorMapId !== values.vectorMapId) {
+            throw new Error('navigator-settings-conflict');
+          }
+          return values.serverKey;
+        },
+        browserKey: values.browserKey, vectorMapId: values.vectorMapId,
+      });
       const { agentId, sessionKey, sessionId } = identity;
       const described = (await gatewayCall('sessions.describe', { key: sessionKey, agentId }))?.session;
       if (described?.key !== sessionKey || described.sessionId !== sessionId || described.archived) {
@@ -37,6 +49,7 @@ export default definePluginEntry({
       assertCurrent();
       const latest = (await gatewayCall('sessions.describe', { key: sessionKey, agentId }))?.session;
       if (latest?.sessionId !== sessionId || latest.archived) throw new Error('native-navigator-session-retired');
+      if (setup.status().revision !== setup.status(values).revision) throw new Error('navigator-settings-conflict');
       return result;
     }
     api.registerTool({ contextVersion: 2, create: context => ({
@@ -44,7 +57,7 @@ export default definePluginEntry({
       description: 'Manipulate the existing Frost Navigator widget and journey in this native conversation. '
         + 'Always snapshot first; use the current revision and exact visible route/place IDs. Resolve ambiguous places with one clarification. '
         + 'Operations: search-places, resolve-place, calculate-route, compare-route-options, compare-travel-modes, select-route, '
-        + 'select-place, calculate-leave-by, update-journey (displayState), create-journey (persistent), clear, '
+        + 'select-place, calculate-leave-by, update-journey (displayState, drivingSafe), create-journey (persistent), clear, '
         + 'build-day-path, evaluate-calendar-transition, handoff-navigation, summarize-journey-change. '
         + 'Pass only generic addresses or coordinates to mapping; never send calendar subjects or customer context. '
         + 'Calendar events must come from the existing authorized OpenClaw M365 integration; their attendance must be accepted. '
@@ -65,6 +78,7 @@ export default definePluginEntry({
         avoidArea: { type: 'string', maxLength: 250 }, query: { type: 'string', maxLength: 250 },
         routeId: { type: 'string' }, placeId: { type: 'string' }, persistent: { type: 'boolean' },
         displayState: { type: 'string', enum: journeys.DISPLAY_STATES },
+        drivingSafe: { type: 'boolean' },
         buffers: { type: 'object', additionalProperties: false, properties: Object.fromEntries(
           ['arrival', 'walk', 'parking', 'transfer', 'uncertainty', 'preparation'].map(key =>
             [key, { type: 'number', minimum: 0, maximum: 604800 }])) },
@@ -111,6 +125,27 @@ export default definePluginEntry({
         respond(false, undefined, { code: 'INVALID_REQUEST', message: code });
       }
     }, { scope: 'operator.write' });
+    for (const action of ['get', 'update']) {
+      api.registerGatewayMethod('snfx.navigator.settings.' + action, async options => {
+        const { params, client, signal, hasCurrentClientAuthority, respond } = options;
+        const assertCurrent = () => {
+          signal?.throwIfAborted();
+          if (client?.connect?.role !== 'operator' || !client.connect.scopes?.includes('operator.admin')
+              || typeof hasCurrentClientAuthority !== 'function' || !hasCurrentClientAuthority()) {
+            throw new Error('native-navigator-admin-required');
+          }
+        };
+        try {
+          assertCurrent();
+          const result = await setup.settings(action, params, assertCurrent);
+          assertCurrent(); respond(true, result);
+        } catch (error) {
+          const code = error.code || 'native-navigator-settings-unavailable';
+          api.logger.warn('Native Navigator setup failed: ' + code);
+          respond(false, undefined, { code: 'INVALID_REQUEST', message: code });
+        }
+      }, { scope: 'operator.admin' });
+    }
   },
 });
 function coordinateSchema() {

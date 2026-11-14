@@ -3322,6 +3322,11 @@
         if (refresh || !csrfToken) await fetchCsrf();
         return headers();
       });
+      const { mountNavigatorAdmin } = await import('/js/frost/navigatorAdmin.js?v=1');
+      mountNavigatorAdmin(list, async () => {
+        if (!csrfToken) await fetchCsrf();
+        return headers();
+      });
       const setValue = (id, value) => {
         const input = document.getElementById(id);
         if (input) input.value = value == null ? '' : value;

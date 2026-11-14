@@ -10,7 +10,8 @@ const { createGoogleProvider, decodePolyline } = require('../integrations/opencl
 const { createJourneyEngine, validateInput, leaveBy, acceptedCommitments, vehicleReadiness } =
   require('../integrations/openclaw/snfx-navigator/journey.cjs');
 const { createJourneyStore } = require('../integrations/openclaw/snfx-navigator/store.cjs');
-const { createNavigator, projectReceipt } = require('../lib/navigator');
+const { createNavigator, projectReceipt, projectNavigatorSettings } = require('../lib/navigator');
+const { createNavigatorSettings } = require('../integrations/openclaw/snfx-navigator/settings.cjs');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const at = Date.parse('2026-11-14T12:00:00Z');
 const origin = { name: 'Origin', coordinates: { latitude: 52, longitude: 4 } };
@@ -71,6 +72,83 @@ test('map energy rejects invalid geometry and stops at the real freshness bounda
     { latitude: 0, longitude: 179 }, { latitude: 0, longitude: 180 }, { latitude: 0, longitude: -179 },
   ] }, at);
   assert.ok(Math.abs(dateline.lengths[1] - .5) < .00001, 'arclength must not take the long way around the dateline');
+});
+test('Admin Google setup preserves private keys, refuses stale saves and requires exact readback', async () => {
+  const configured = { serverKeyFile: 'private-fixture-file', browserKey: 'browser-key-fixture-value', vectorMapId: 'fixture-vector' };
+  let saved = null, dropWrites = false;
+  const setup = createNavigatorSettings({ rootDir: path.join(os.tmpdir(), 'navigator-settings-fixture'), config: configured,
+    readFile(file) {
+      if (file === configured.serverKeyFile) return 'server-key-fixture-value';
+      if (saved) return saved;
+      throw Object.assign(Error('not found'), { code: 'ENOENT' });
+    },
+    async writeFile({ content, durable }) {
+      assert.equal(durable, true);
+      if (!dropWrites) saved = content;
+    },
+  });
+  const initial = await setup.settings('get', {}, () => {});
+  assert.equal(initial.configured, true);
+  assert.doesNotMatch(JSON.stringify(initial), /server-key-fixture|browser-key-fixture/);
+  const updated = await setup.settings('update', { expectedRevision: initial.revision,
+    values: { serverKey: '', browserKey: '', vectorMapId: 'new-map' } }, () => {});
+  assert.equal(setup.read().serverKey, 'server-key-fixture-value', 'blank preserves existing private configuration');
+  assert.equal(updated.vectorMapId, 'new-map');
+  assert.doesNotMatch(JSON.stringify(projectNavigatorSettings({ ...updated, serverKey: 'secret-tripwire' })), /secret-tripwire/);
+  await assert.rejects(setup.settings('update', { expectedRevision: initial.revision, values: {} }, () => {}), /changed/);
+  await assert.rejects(setup.settings('update', { expectedRevision: updated.revision,
+    values: { vectorMapId: 'https://not-a-map-id.invalid' } }, () => {}), /valid vector/);
+  await assert.rejects(setup.settings('update', { expectedRevision: updated.revision, values: {} }, () => { throw Error('revoked'); }), /revoked/);
+  dropWrites = true;
+  await assert.rejects(setup.settings('update', { expectedRevision: updated.revision,
+    values: { vectorMapId: 'noop-tripwire' } }, () => {}), /readback/);
+  dropWrites = false;
+  const removed = await setup.settings('update', { expectedRevision: updated.revision, values: {}, clearKeys: true }, () => {});
+  assert.equal(removed.configured, false);
+  assert.equal(setup.read().serverKey, '', 'removed keys must not fall back to the previous native key file');
+});
+test('Navigator Admin icon controls save through the real contract without rendering saved keys', async () => {
+  const dom = fixtureDom();
+  const form = dom.document.createElement('div'); form.setAttribute('data-navigator-admin', '');
+  const fields = {};
+  for (const name of ['serverKey', 'browserKey', 'vectorMapId', 'clearKeys']) {
+    fields[name] = dom.document.createElement('input'); fields[name].setAttribute('name', name); form.append(fields[name]);
+  }
+  const controls = dom.document.createElement('div'); controls.setAttribute('data-navigator-admin-controls', '');
+  const status = dom.document.createElement('p'); status.setAttribute('role', 'status');
+  form.append(controls, status); dom.document.body.append(form);
+  let saved;
+  const setup = createNavigatorSettings({ rootDir: path.join(os.tmpdir(), 'navigator-admin-fixture'),
+    readFile() { if (!saved) throw Object.assign(Error('missing'), { code: 'ENOENT' }); return saved; },
+    async writeFile({ content }) { saved = content; },
+  });
+  let calls = 0, rejectSave = false;
+  dom.globals.fetch = async (url, request) => {
+    calls++;
+    const action = url.endsWith('/get') ? 'get' : 'update';
+    assert.equal(request.cache, 'no-store'); assert.equal(request.credentials, 'same-origin');
+    if (action === 'update' && rejectSave) return { ok: false, json: async () => ({ message: 'Setup changed; reload before saving.' }) };
+    return { ok: true, json: async () => setup.settings(action, JSON.parse(request.body), () => {}) };
+  };
+  dom.globals.AbortSignal = AbortSignal;
+  const { mountNavigatorAdmin } = dom.load('navigatorAdmin.js', ['mountNavigatorAdmin']);
+  mountNavigatorAdmin(dom.document.body, async () => ({ 'Content-Type': 'application/json' })); await settle();
+  assert.equal(calls, 1);
+  assert.match(status.textContent, /not configured/);
+  fields.serverKey.value = 'fixture-admin-server-key'; fields.browserKey.value = 'fixture-admin-browser-key';
+  fields.vectorMapId.value = 'fixture-map';
+  const save = dom.button(form, 'Save Navigator setup');
+  assert.ok(save.querySelector('svg'));
+  save.fire('click'); await settle();
+  assert.equal(setup.read().vectorMapId, 'fixture-map');
+  assert.equal(fields.serverKey.value, ''); assert.equal(fields.browserKey.value, '');
+  assert.doesNotMatch(form.textContent, /fixture-admin-server-key|fixture-admin-browser-key/);
+  rejectSave = true; fields.vectorMapId.value = 'unsaved-draft';
+  save.fire('click'); await settle();
+  assert.match(status.textContent, /changed/);
+  assert.equal(fields.vectorMapId.value, 'unsaved-draft');
+  mountNavigatorAdmin(dom.document.body, async () => ({}));
+  assert.equal(calls, 3, 'repeated mounting must not duplicate requests or event handlers');
 });
 test('shared-map visuals surface shader failure, release resources and never destroy the map context', async () => {
   const source = await fs.readFile(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorVisuals.js'), 'utf8');
@@ -183,7 +261,7 @@ test('missing data and unsupported constraints cannot return healthy success; st
   assert.deepEqual(f.state(), before);
   assert.throws(() => validateInput({ operation: 'snapshot', origin }), /Unsupported fields/);
   assert.throws(() => validateInput({ operation: 'calculate-route', query: 'ignored' }), /Unsupported fields/);
-  await assert.rejects(f.change({ operation: 'update-journey' }), /Specify the display state/);
+  await assert.rejects(f.change({ operation: 'update-journey' }), { code: 'invalid-navigator-request' });
   assert.throws(() => leaveBy('tomorrow', { expectedDurationSeconds: 30 }), /timezone offset/);
   assert.throws(() => leaveBy('2026-11-15T09:00:00Z', { expectedDurationSeconds: 30 }, { parking: -1 }), /parking/);
 });
@@ -403,6 +481,13 @@ test('real widget retains selected context, renders routes, clears on conversati
   await settle();
   assert.equal(widget.context(id).displayState, 'expanded');
   assert.equal(focusExits, 1, 'Escape restores the existing Frost composer focus once');
+  dom.button(widget.element, 'Driving-safe presentation').fire('click'); await settle();
+  assert.equal(f.state().drivingSafe, true);
+  assert.equal(widget.context(id).drivingSafe, true);
+  assert.equal(widget.element.querySelector('form').hidden, true, 'driving-safe mode must suppress complex planning');
+  assert.equal(widget.element.querySelector('.frost-navigator-routes').hidden, true);
+  assert.equal(dom.button(widget.element, 'Prepare Audi through Frost').hidden, true);
+  assert.equal(dom.button(widget.element, 'Review navigation handoff').hidden, false);
   dom.button(widget.element, 'Review navigation handoff').fire('click');
   await settle();
   assert.equal(widget.element.querySelectorAll('a').length, 1);
@@ -410,6 +495,7 @@ test('real widget retains selected context, renders routes, clears on conversati
   id = 'conversation-two'; widget.conversationChanged(); await settle();
   assert.equal(widget.context('conversation-one'), null);
   assert.equal(widget.context(id).activeJourneyId, null);
+  assert.equal(widget.context(id).drivingSafe, false, 'a different conversation must not inherit presentation state');
   assert.equal(widget.element.querySelectorAll('a').length, 0, 'conversation switches remove previous navigation coordinates');
   widget.clear();
   assert.equal(widget.context(id), null, 'account reset must clear Navigator observations');
@@ -422,12 +508,12 @@ test('native tool and gateway require current invocation/operator authority and 
     const folder = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-navigator');
     let source = (await fs.readFile(path.join(folder, 'index.mjs'), 'utf8'))
       .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';", 'const definePluginEntry = value => value;')
-      .replace("import { readSecretFileSync } from 'openclaw/plugin-sdk/secret-file-runtime';",
-        "const readSecretFileSync = () => { throw Error('secret tripwire'); };")
+      .replace("import { readSecretFileSync, writePrivateSecretFileAtomic } from 'openclaw/plugin-sdk/secret-file-runtime';",
+        "const readSecretFileSync = () => { throw Object.assign(Error('missing private fixture'), { code: 'ENOENT' }); }; const writePrivateSecretFileAtomic = () => { throw Error('secret write tripwire'); };")
       .replace("import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';",
         "const dispatchGatewayMethod = async (_method, params) => ({ ok: true, payload: { session: { key: params.key, sessionId: 'fixture-native' } } });")
       .replace("process.env.OPENCLAW_STATE_DIR || path.join(os.homedir(), '.openclaw')", JSON.stringify(root));
-    for (const file of ['provider.cjs', 'journey.cjs', 'store.cjs']) {
+    for (const file of ['provider.cjs', 'journey.cjs', 'store.cjs', 'settings.cjs']) {
       source = source.replace("'./" + file + "'", JSON.stringify(pathToFileURL(path.join(folder, file)).href));
     }
     const plugin = (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
@@ -461,5 +547,13 @@ test('native tool and gateway require current invocation/operator authority and 
       respond: (...args) => { response = args; } });
     assert.equal(response[0], true);
     assert.equal(response[1].state.sessionId, identity.sessionId);
+    const settingsMethod = methods.get('snfx.navigator.settings.get');
+    await settingsMethod({ params: {}, client: { connect: { role: 'operator', scopes: ['operator.write'] } },
+      hasCurrentClientAuthority: () => true, respond: (...args) => { response = args; } });
+    assert.equal(response[0], false, 'setup requires operator.admin, not ordinary journey authority');
+    await settingsMethod({ params: {}, client: { connect: { role: 'operator', scopes: ['operator.admin'] } },
+      hasCurrentClientAuthority: () => true, respond: (...args) => { response = args; } });
+    assert.equal(response[0], true);
+    assert.equal(response[1].configured, false);
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });

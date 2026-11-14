@@ -347,7 +347,11 @@ export async function createNavigatorVisuals(map, maps, {
     activity(value) { activity = ['checking', 'working', 'thinking', 'listening', 'speaking'].includes(value); wake(); },
     interaction() { interactionAt = now(); interactionUntil = interactionAt + 1000; wake(); },
     highlight(id) { highlight = id || ''; wake(); },
-    quality(value) { level = Math.max(0, Math.min(2, value)); autoLevel = level; expensiveFrames = 0; wake(); },
+    quality(value) {
+      const next = Math.max(0, Math.min(2, value));
+      if (next === level && autoLevel === level) return;
+      level = next; autoLevel = level; expensiveFrames = 0; wake();
+    },
     metrics() { return { ...telemetry, quality: NAVIGATOR_QUALITY[autoLevel].name,
       reducedMotion: motion.matches, hidden: doc.hidden, ready, sharedContext: true }; },
     destroy() {

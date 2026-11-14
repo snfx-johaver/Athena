@@ -1,4 +1,4 @@
-import { createNavigatorVisuals } from './navigatorVisuals.js?v=1';
+import { createNavigatorVisuals } from './navigatorVisuals.js?v=2';
 
 let loader = null;
 let loadedKey = '';
@@ -44,7 +44,7 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
   let viewTimer = null;
   let fittedJourney = '';
   let manualUntil = 0, cameraTimer = null, pendingBounds = null, visuals = null, visualDeadline = null;
-  let gpuReady = false;
+  let gpuReady = false, drivingSafe = false;
   function visualStatus(status) {
     if (status.startsWith('quality:')) { onVisualStatus(status); return; }
     clearTimeout(visualDeadline); visualDeadline = null;
@@ -64,7 +64,7 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
   }
   function fit() {
     clearTimeout(cameraTimer); cameraTimer = null;
-    if (disposed || !pendingBounds) return;
+    if (disposed || !pendingBounds || drivingSafe) return;
     if (performance.now() < manualUntil) { cameraTimer = setTimeout(fit, manualUntil - performance.now() + 100); return; }
     map.fitBounds(pendingBounds, 36); pendingBounds = null;
   }
@@ -129,6 +129,14 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
     },
     zoom(delta) { if (!disposed) map.setZoom(Math.max(2, Math.min(20, map.getZoom() + delta))); },
     quality(value) { visuals?.quality(value); },
+    drivingSafe(value, quality = 1) {
+      if (value === drivingSafe) return;
+      drivingSafe = value;
+      map.setOptions({ gestureHandling: value ? 'none' : 'cooperative', keyboardShortcuts: !value,
+        draggable: !value, scrollwheel: !value });
+      if (value) { clearTimeout(cameraTimer); cameraTimer = null; visuals?.quality(0); }
+      else { visuals?.quality(quality); fit(); }
+    },
     activity(value) { visuals?.activity(value); },
     metrics() { return visuals?.metrics() || { ready: false, sharedContext: false }; },
     destroy() {

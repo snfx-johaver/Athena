@@ -11,6 +11,9 @@
 .frost-navigator-widget[aria-busy="true"] .frost-navigator-orb { border-color: #b397ff; box-shadow: 0 0 20px #b397ff25; }
 .frost-navigator-quality { display: flex; align-items: center; gap: 4px; }
 .frost-navigator-quality [aria-pressed="true"] { color: #50d8ff; border-color: #50d8ff; }
+.frost-navigator-widget[data-driving-safe="true"] .frost-native-icon-button { width: 56px; height: 56px; flex-basis: 56px; }
+.frost-navigator-widget[data-driving-safe="true"] .frost-navigator-summary { font-size: .95rem; }
+.frost-navigator-widget[data-driving-safe="true"] .frost-navigator-map { pointer-events: none; }
 .frost-navigator-widget[data-navigator-display="expanded"] .frost-navigator-content,
 .frost-navigator-widget[data-navigator-display="focused"] .frost-navigator-content { animation: navigator-surface-open 700ms ease-out; }
 @keyframes navigator-surface-open { from { transform: translateY(8px); } to { transform: translateY(0); } }

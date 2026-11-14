@@ -10,6 +10,7 @@ export function spatialReference(state, pointerTarget, view) {
   const journey = state?.journey;
   return { sessionId: state?.sessionId || null, widgetInstanceId: state?.widgetInstanceId || null,
     displayState: state?.displayState || 'collapsed', activeJourneyId: journey?.id || null,
+    drivingSafe: state?.drivingSafe === true,
     origin: journey?.origin?.symbolicName || journey?.origin?.name || null,
     destination: journey?.destination?.symbolicName || journey?.destination?.name || null,
     waypoints: journey?.waypoints?.map(place => ({ id: place.id, name: place.symbolicName || place.name })) || [],
@@ -161,6 +162,14 @@ export function createNavigatorWidget(options = {}) {
   const handoff = widgetIconButton('Review navigation handoff', 'navigation', () => void reviewHandoff(), doc);
   const handoffReview = node('div', 'frost-navigator-handoff');
   controls.append(handoff, handoffReview);
+  const safeMode = widgetIconButton('Driving-safe presentation', 'driving', () => {
+    void mutate({ operation: 'update-journey', drivingSafe: !state?.drivingSafe });
+  }, doc);
+  safeMode.classList.add('frost-navigator-safe-control');
+  toolbar.append(safeMode);
+  const safeNotice = node('p', 'frost-native-message', 'Use Frost voice or reviewed navigation. Do not interact with the screen while driving.');
+  safeNotice.hidden = true;
+  body.append(safeNotice);
   panel.addEventListener('keydown', event => {
     if (event.key === 'Escape' && displayState === 'focused') { event.preventDefault(); setDisplay('expanded'); void mutate({ operation: 'update-journey', displayState: 'expanded' }); }
   });
@@ -247,7 +256,7 @@ export function createNavigatorWidget(options = {}) {
     const version = ++mapGeneration;
     mapStatus.textContent = 'Loading map...';
     try {
-      const module = await import('./navigatorMap.js?v=2');
+      const module = await import('./navigatorMap.js?v=3');
       if (version !== mapGeneration || !active || body.hidden) return;
       const created = await module.createNavigatorMap(mapHost, receipt?.mapConfiguration, {
         onSelect: select, onView: value => { mapView = value; }, quality: visualQuality,
@@ -264,6 +273,7 @@ export function createNavigatorWidget(options = {}) {
       });
       if (version !== mapGeneration || !active || body.hidden) { created.destroy(); return; }
       map = created; map.update(state?.journey, state?.places);
+      map.drivingSafe(state?.drivingSafe === true, visualQuality);
       map.activity(busy ? 'checking' : panel.dataset.voiceState || 'idle');
     } catch (error) { if (version === mapGeneration) mapStatus.textContent = error.message; }
     finally { if (version === mapGeneration) mapLoading = false; }
@@ -271,6 +281,15 @@ export function createNavigatorWidget(options = {}) {
   function render() {
     routeList.replaceChildren(); places.replaceChildren(); path.replaceChildren(); components.replaceChildren(); day.replaceChildren();
     const journey = state?.journey;
+    const drivingSafe = state?.drivingSafe === true;
+    panel.dataset.drivingSafe = String(drivingSafe);
+    safeMode.setAttribute('aria-pressed', String(drivingSafe));
+    safeNotice.hidden = !drivingSafe;
+    for (const element of [form, searchForm, qualityControls, routeList, places, path, calculation, day]) element.hidden = drivingSafe;
+    for (const element of controls.children) element.hidden = drivingSafe && element !== handoff && element !== handoffReview;
+    for (const element of contexts.children) if (element.matches('button')) element.hidden = drivingSafe;
+    updateQuality();
+    map?.drivingSafe(drivingSafe, visualQuality);
     const route = journey?.routeOptions.find(row => row.id === journey.selectedRouteId);
     summary.textContent = journey ? `${journey.origin.symbolicName || journey.origin.name} -> ${journey.destination.symbolicName || journey.destination.name}`
       + (journey.leaveBy ? ` | Leave by ${clock(journey.leaveBy.recommendedDeparture)}` : '') : 'No active journey';
@@ -304,7 +323,7 @@ export function createNavigatorWidget(options = {}) {
       control.addEventListener('focus', () => { pointerTarget = { kind: 'place', id: place.id }; });
       places.append(control);
     }
-    calculation.hidden = !journey?.leaveBy;
+    calculation.hidden = drivingSafe || !journey?.leaveBy;
     if (journey?.leaveBy) {
       for (const [name, value] of Object.entries(journey.leaveBy.components)) components.append(node('dt', '', name), node('dd', '', `${Math.ceil(value / 60)} min`));
       components.append(node('dt', '', 'Appointment'), node('dd', '', clock(journey.leaveBy.appointmentStart)),

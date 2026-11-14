@@ -35,7 +35,7 @@ const sessionGuard = require('./lib/sessionGuard');
 const { credentialError, createAccountSessionGate } = require('./lib/adminAccounts');
 const { createAccountSecurity } = require('./lib/accountSecurity');
 const { createAccountSecurityRouter, createPasskeyLoginRouter } = require('./lib/accountSecurityRouter');
-const { createUpdatesRouter, updateMaintenance } = require('./lib/platformUpdates');
+const { createUpdatesRouter, updateMaintenance, createAdministratorGuard } = require('./lib/platformUpdates');
 const { product: platformProduct } = require('./lib/platformRelease');
 const { platformSchema } = require('./lib/platformSchema');
 const postOrder = require('./lib/postOrder');
@@ -143,7 +143,7 @@ const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/native
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
 const { createMediaWidgetsRouter } = require('./lib/mediaWidgets');
 const { createMicrosoftTodoRouter } = require('./lib/microsoftTodo');
-const { createNavigator, createNavigatorRouter } = require('./lib/navigator');
+const { createNavigator, createNavigatorRouter, createNavigatorAdminRouter } = require('./lib/navigator');
 const { createUnifiCameraRouter } = require('./lib/unifiCameraWidget');
 const { captureNativeBrowserFrame } = require('./lib/nativeBrowserFrame');
 const {
@@ -1518,6 +1518,15 @@ app.use('/api/frost/cameras', requireAuth, verifyCsrfUnsafe, createUnifiCameraRo
     scopes: ['operator.read', 'operator.write'], clientDisplayName: 'SNFX native UniFi camera viewer',
   }),
   onError: details => logger.warn('app', 'Native UniFi camera viewer failed', details),
+}));
+app.use('/api/admin/frost/navigator', requireAuth, createAdministratorGuard({
+  users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+}), verifyCsrfUnsafe, createNavigatorAdminRouter({
+  connect: () => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.read', 'operator.write', 'operator.admin'], clientDisplayName: 'Athena Navigator setup',
+  }),
+  onError: details => logger.warn('app', 'Native Navigator setup failed', details),
 }));
 app.use('/api/frost/navigator', requireAuth, verifyCsrfUnsafe, createNavigatorRouter({
   navigator: createNavigator({

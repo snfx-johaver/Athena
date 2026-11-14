@@ -9,7 +9,7 @@ const OPERATIONS = Object.freeze(['snapshot', 'resolve-place', 'search-places', 
 const DISPLAY_STATES = Object.freeze(['collapsed', 'expanded', 'focused', 'minimized', 'closed']);
 const KEYS = ['operation', 'expectedRevision', 'origin', 'destination', 'waypoints', 'mode', 'departureTime',
   'avoidTolls', 'avoidHighways', 'avoidArea', 'query', 'routeId', 'placeId', 'displayState',
-  'appointmentStart', 'buffers', 'events', 'persistent'];
+  'appointmentStart', 'buffers', 'events', 'persistent', 'drivingSafe'];
 const ROUTE_KEYS = ['origin', 'destination', 'waypoints', 'mode', 'departureTime',
   'avoidTolls', 'avoidHighways', 'avoidArea', 'appointmentStart', 'buffers'];
 const OPERATION_KEYS = {
@@ -17,7 +17,7 @@ const OPERATION_KEYS = {
   'calculate-route': ROUTE_KEYS, 'compare-route-options': ROUTE_KEYS, 'compare-travel-modes': ROUTE_KEYS,
   'resolve-place': ['query'], 'search-places': ['query'], 'select-route': ['routeId'], 'select-place': ['placeId'],
   'calculate-leave-by': ['appointmentStart', 'buffers'],
-  'update-journey': ['displayState'], 'create-journey': ['persistent'],
+  'update-journey': ['displayState', 'drivingSafe'], 'create-journey': ['persistent'],
   'evaluate-calendar-transition': ['events', 'mode', 'buffers'], 'build-day-path': ['events', 'mode', 'buffers'],
 };
 function validateInput(input) {
@@ -33,7 +33,7 @@ function validateInput(input) {
   if (input.expectedRevision !== undefined && (typeof input.expectedRevision !== 'string' || input.expectedRevision.length > 80)) fail('invalid-revision', 'Invalid journey revision.');
   if (input.mode !== undefined && !MODES.includes(input.mode)) fail('invalid-mode', 'Unsupported travel mode.');
   if (input.displayState !== undefined && !DISPLAY_STATES.includes(input.displayState)) fail('invalid-display-state', 'Unsupported display state.');
-  for (const field of ['avoidTolls', 'avoidHighways', 'persistent']) {
+  for (const field of ['avoidTolls', 'avoidHighways', 'persistent', 'drivingSafe']) {
     if (input[field] !== undefined && typeof input[field] !== 'boolean') fail('invalid-option', 'Invalid journey option.');
   }
   for (const field of ['departureTime', 'appointmentStart']) if (input[field] !== undefined) instant(input[field]);
@@ -102,7 +102,7 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
     const stored = await read();
     if (stored && stored.sessionId !== sessionId) fail('journey-session-changed', 'The active journey belongs to a retired native session.', 409);
     const state = stored || { schemaVersion: 1, revision: randomUUID(), sessionId, sessionKey,
-      widgetInstanceId: randomUUID(), displayState: 'collapsed', persistent: false,
+      widgetInstanceId: randomUUID(), displayState: 'collapsed', persistent: false, drivingSafe: false,
       journey: null, places: [], dayPath: [], lastUpdated: new Date(now()).toISOString() };
     if (input.operation !== 'snapshot' && (input.expectedRevision !== undefined && input.expectedRevision !== state.revision
         || requireRevision && stored && input.expectedRevision === undefined)) {
@@ -244,17 +244,18 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
       case 'update-journey':
       case 'create-journey':
         if (!next.journey && input.operation === 'create-journey') fail('journey-required', 'Calculate a journey before saving it.');
-        if (input.operation === 'update-journey' && input.displayState === undefined
+        if (input.operation === 'update-journey' && input.displayState === undefined && input.drivingSafe === undefined
             || input.operation === 'create-journey' && input.persistent === undefined) {
-          fail('invalid-navigator-request', 'Specify the display state or explicit journey persistence choice.');
+          fail('invalid-navigator-request', 'Specify display state, driving-safe presentation or explicit journey persistence.');
         }
         if (input.displayState) next.displayState = input.displayState;
+        if (input.drivingSafe !== undefined) next.drivingSafe = input.drivingSafe;
         if (input.persistent !== undefined) next.persistent = input.persistent;
         result = next;
         break;
       case 'clear':
         next.journey = null; next.places = []; next.dayPath = []; next.persistent = false;
-        next.pendingReference = null; next.selectedPlaceId = null; next.displayState = 'closed';
+        next.pendingReference = null; next.selectedPlaceId = null; next.displayState = 'closed'; next.drivingSafe = false;
         result = { cleared: true };
         break;
       case 'evaluate-calendar-transition':
