@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.56.0](https://github.com/snfx-johaver/Athena/compare/v5.55.2...v5.56.0) (2026-11-14)
+
+
+### Added
+
+* **widgets:** add native dashboard control cards ([#353](https://github.com/snfx-johaver/Athena/issues/353)) ([6b87e0f](https://github.com/snfx-johaver/Athena/commit/6b87e0f4582e7154645c64a09f8a1dbb5d23a721))
+
 ## [5.55.2](https://github.com/snfx-johaver/Athena/compare/v5.55.1...v5.55.2) (2026-11-14)
 
 
