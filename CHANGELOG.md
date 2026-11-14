@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.54.2](https://github.com/snfx-johaver/Athena/compare/v5.54.1...v5.54.2) (2026-11-14)
+
+
+### Fixed
+
+* **hearth:** expose safe WhatsApp connection readiness ([#349](https://github.com/snfx-johaver/Athena/issues/349)) ([7e06418](https://github.com/snfx-johaver/Athena/commit/7e064184b550f6dd4de2c90033d7cc51b4b76480))
+
 ## [5.54.1](https://github.com/snfx-johaver/Athena/compare/v5.54.0...v5.54.1) (2026-11-14)
 
 
