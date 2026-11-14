@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
+const boardProducts = require('../public/js/frost/boardProducts');
 
 const root = path.join(__dirname, '..');
 const appJs = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
@@ -93,7 +94,10 @@ const exportedFunctions = [
 // eslint-disable-next-line no-new-func
 const F = new Function('document', 'window',
   `${escapeHtml}\n${state}\n${poll}\n${region}\nreturn {${exportedFunctions.join(',')}};`
-)(fakeDocument(), { SNFXExecutiveBoards: require('../public/js/executive-boards') });
+)(fakeDocument(), {
+  SNFXExecutiveBoards: require('../public/js/executive-boards'),
+  SNFXBoardProducts: boardProducts,
+});
 
 const agents = [
   ['nexus', ['scout', 'openclaw']],
@@ -125,16 +129,22 @@ const tabs = [
 ];
 
 function board(agentKey, runtime, suffix, status = 'blue') {
+  const role = agentKey.replace(/-life$/, '');
+  const domain = runtime === 'scout' ? 'work' : 'private';
+  const product = boardProducts.definitions[role].find(entry =>
+    entry.domains.includes(domain) && !entry.destination);
+  assert.ok(product, `No ${domain} product for ${role}`);
   return {
-    slug: `${agentKey}-${suffix}`,
+    slug: boardProducts.slug(role, product.id, domain),
     agent_key: agentKey,
     title: `${agentKey} ${runtime} report`,
-    summary: `${runtime} summary`,
+    summary: `${agentKey} ${runtime} report`,
+    source_path: `fixture:${suffix}`,
     category: 'Briefing',
     visibility: 'private',
     published_at: '2026-10-01T12:00:00.000Z',
     synopsis: { status, headline: `${runtime} headline`, items: [] },
-    metadata: { producer: runtime, action_runtime: runtime },
+    metadata: { producer: runtime, action_runtime: runtime, trust_domain: domain },
   };
 }
 
@@ -200,6 +210,14 @@ check('one canonical tile aggregates work and private boards and status', () => 
   const tile = html.match(/<button class="fcc-agent-tile[\s\S]*?data-fcc-tab="keeper"[\s\S]*?<\/button>/)[0];
   assert.match(tile, /2 boards/);
   assert.match(tile, /fcc-agent-dot is-red/);
+});
+
+check('wrong-product and wrong-domain fixtures cannot enter canonical role navigation', () => {
+  const valid = board('keeper', 'openclaw', 'valid');
+  const wrongSlug = { ...valid, slug: 'keeper-private' };
+  const wrongDomain = { ...valid, metadata: { ...valid.metadata, trust_domain: 'work' } };
+  assert.deepStrictEqual(F.frostBoardsFor('keeper', { ...data, boards: [wrongSlug, wrongDomain, valid] }), [valid]);
+  assert.deepStrictEqual(F.frostBoardsFor('keeper', { ...data, boards: [wrongSlug, wrongDomain] }), []);
 });
 
 check('dual-runtime agents render Work and Private sections from board metadata', () => {
