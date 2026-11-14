@@ -1547,6 +1547,29 @@
             <div id="widgets-list" class="settings-sections" aria-live="polite">
               <p class="block-desc">Loading widget catalogue…</p>
             </div>
+            <template id="widget-frost-awareness-settings-template">
+              <div class="widget-admin-settings">
+                <p class="block-desc">Shared settings for the five control widgets. Reads use existing UniFi native authority and Home Assistant MCP configuration. These settings do not grant mutation authority. New widgets are opt-in; existing dashboard layouts are preserved.</p>
+                <div class="form-group">
+                  <label for="widget-control-settings">Control widget settings (JSON)</label>
+                  <textarea id="widget-control-settings" class="input" rows="12" spellcheck="false"></textarea>
+                  <small class="form-hint">quality: eco, balanced or cinematic; period: today, week or month (UTC); staleSeconds: 60–86400; currency: budget currency; budgets: positive amounts by period. Native model costs are estimated USD, not billing. Different-currency budgets are not compared or converted. Personal quality and period choices override defaults.</small>
+                  <p class="block-desc">vehicleMapping maps explicit Home Assistant entity IDs to batterySoc (%), estimatedRangeKm (km), chargingPowerKw (kW), cabinTemperature/climateTarget (°C), pluggedIn/charging/doors/windows/chargePort (on/off), estimatedFullAt (ISO timestamp), lockState (locked/unlocked) and climateState (off/heat/cool/auto/heat_cool). Blank mapping means unavailable. No exact location or credentials belong in this JSON. Vehicle commands are unavailable with the current read-only integration.</p>
+                </div>
+              </div>
+            </template>
+            <template id="widget-autonomous-actions-settings-template">
+              <p class="block-desc">Only explicitly autonomous stored action receipts with trigger and evidence are shown. Operator-triggered tasks and mere completion events are not autonomous outcomes. Reversal controls are not inferred. Coverage gaps remain visible.</p>
+            </template>
+            <template id="widget-ai-cost-usage-settings-template">
+              <p class="block-desc">Uses native sessions.usage under existing authenticated gateway authority. Requires that method to be available and allowed. Cost is estimated native model cost in USD, not billed spend. Missing dimensions, local/cloud classification and individual request receipts remain unavailable. Shared budgets and defaults are configured under Frost Awareness.</p>
+            </template>
+            <template id="widget-network-settings-template">
+              <p class="block-desc">Uses native snfx-unifi health, devices, clients and networks reads with existing direct-operator grants. Configure UniFi through its existing native inventory settings, not this widget. The current native projection omits throughput, WAN latency, DNS and connection history; no traffic particles are fabricated. Shared rendering settings are under Frost Awareness.</p>
+            </template>
+            <template id="widget-audi-settings-template">
+              <p class="block-desc">Configure explicit vehicleMapping entities under Frost Awareness and the existing Home Assistant MCP endpoint under Home Assistant. Uses a generic electric SUV silhouette, not licensed Audi geometry. Read-only state does not grant vehicle command authority; controls stay disabled until a verified command integration exists. Exact location is excluded.</p>
+            </template>
             <template id="widget-weather-settings-template">
               <div class="widget-admin-settings">
                 <div class="form-group">
@@ -2288,7 +2311,7 @@
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=2"></script>
   <script src="/js/account-security.js?v=1"></script>
-  <script src="/js/admin.js?v=124"></script>
+  <script src="/js/admin.js?v=125"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

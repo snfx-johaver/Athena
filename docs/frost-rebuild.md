@@ -52,6 +52,10 @@ or "Open a browser to example.com") are native Browser UI controls rather
 than model turns. They and the Browser Tasks widget open the same movable,
 resizable OpenClaw window, bound to the selected conversation. "Close the
 browser" closes the local window without stopping the native browser. The native
+address bar accepts `www.example.com`, bare domains and paths such as
+`aka.ms/something`, normalizing them to HTTPS before navigation; explicit HTTP
+and HTTPS addresses retain their scheme.
+Non-web schemes and embedded credentials remain rejected. The native
 state/open operation must return a running browser and
 a real screenshot before navigation is reported ready. Failures remain visible
 and the command is never retried through a model or legacy browser worker.

@@ -217,6 +217,26 @@ test('simple URL controls are narrow, explicit and never consume compound, quote
   assert.equal(ui.isCloseCommand('Close the browser and delete the history'), false);
 });
 
+test('browser addresses normalize scheme-less web URLs while preserving HTTP(S) and rejecting non-web schemes', () => {
+  for (const [input, expected] of [
+    ['www.google.com', 'https://www.google.com/'],
+    [' www.example.com:8443/path?q=1#section ', 'https://www.example.com:8443/path?q=1#section'],
+    ['example.com/path', 'https://example.com/path'],
+    ['aka.ms/something', 'https://aka.ms/something'],
+    ['aka.ms/something?q=1#section', 'https://aka.ms/something?q=1#section'],
+    ['b\u00fccher.de/path', 'https://xn--bcher-kva.de/path'],
+    ['127.0.0.1:8443/path', 'https://127.0.0.1:8443/path'],
+    ['localhost:3000/path', 'https://localhost:3000/path'],
+    ['[::1]:8443/path', 'https://[::1]:8443/path'],
+    ['http://www.example.com/path', 'http://www.example.com/path'],
+    ['https://www.example.com/path', 'https://www.example.com/path'],
+  ]) assert.equal(ui.addressUrl(input), expected);
+  for (const input of ['', 'not a website', 'javascript:alert(1)', 'file:/private', 'data:text/html,hi',
+    'ftp://www.example.com', 'https://user:password@example.com', 'https://example.com/\npath', 'user@example.com', null]) {
+    assert.equal(ui.addressUrl(input), null);
+  }
+});
+
 function fixture(create = createNativeBrowser) {
   const calls = [];
   let sessionKey;
@@ -703,8 +723,10 @@ test('mounted native Browser controls display fixture frame data and erase scree
     const flatten = element => [element, ...element.children.flatMap(flatten)];
     const controls = flatten(host);
     const screenshot = controls.find(element => element.tag === 'img');
-    const text = controls.find(element => element.tag === 'input' && element.type === 'text');
-    const address = controls.find(element => element.tag === 'input' && element.type === 'url');
+    const text = controls.find(element => element.attributes['aria-label'] === 'Text to insert into focused native browser field');
+    const address = controls.find(element => element.attributes['aria-label'] === 'Native browser address');
+    assert.equal(address.type, 'text', 'Native URL input validation must not block scheme-less addresses before normalization');
+    assert.equal(address.inputMode, 'url');
     await mounted.open({ conversationId: id, isCurrent: () => true });
     assert.equal(host.hidden, false);
     const header = controls.find(element => element.className === 'frost-native-browser-header');
@@ -735,6 +757,22 @@ test('mounted native Browser controls display fixture frame data and erase scree
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(screenshot.src, 'data:image/jpeg;base64,' + image.image);
     assert.equal(controls.find(element => element.attributes['aria-label'] === 'Insert text').disabled, false);
+    address.value = 'www.fixture.invalid/next';
+    controls.find(element => element.attributes['aria-label'] === 'Go').emit('click', {});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests.at(-1), { operation: 'navigate',
+      body: { url: 'https://www.fixture.invalid/next', name: 'snfx-browser', instanceId: 'instance' } });
+    address.value = 'aka.ms/something';
+    controls.find(element => element.attributes['aria-label'] === 'Go').emit('click', {});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(requests.at(-1), { operation: 'navigate',
+      body: { url: 'https://aka.ms/something', name: 'snfx-browser', instanceId: 'instance' } });
+    const navigationCount = requests.length;
+    address.value = 'javascript:alert(1)';
+    controls.find(element => element.attributes['aria-label'] === 'Go').emit('click', {});
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(requests.length, navigationCount, 'Invalid addresses must not reach native navigation');
+    assert.match(controls.find(element => element.attributes.role === 'status').textContent, /Enter an HTTP/);
     await mounted.refresh();
     assert.equal(requests.at(-1).operation, 'frame');
     text.value = 'Synthetic browser field';
@@ -750,11 +788,11 @@ test('mounted native Browser controls display fixture frame data and erase scree
       'Selecting another native view must retire the previous view address, not silently navigate it there');
     assert.equal(screenshot.src, undefined);
     assert.equal(controls.find(element => element.attributes['aria-label'] === 'Insert text').disabled, true);
-    address.value = 'https://fixture.invalid/requested';
+    address.value = 'www.fixture.invalid/requested';
     controls.find(element => element.attributes['aria-label'] === 'Go').emit('click', {});
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(requests.at(-1), { operation: 'open',
-      body: { url: 'https://fixture.invalid/requested', name: 'second-view', instanceId: 'second-instance' } });
+      body: { url: 'https://www.fixture.invalid/requested', name: 'second-view', instanceId: 'second-instance' } });
     doc.emit('snfx-auth', { detail: { authenticated: true, accountScope: 'scope-one' } });
     assert.equal(host.hidden, false, 'Same-account auth refresh must not retire its current view');
     doc.emit('snfx-auth', { detail: { authenticated: true, accountScope: 'scope-two' } });

@@ -8,6 +8,7 @@ const { createRequire } = require('node:module');
 const contentSections = require('../lib/contentSections');
 const metadata = require('../lib/siteMetadata');
 const { validateHomeAssistantWidgetConfig } = require('../lib/homeAssistantWidgetConfig');
+const { controlWidgetSettings } = require('../lib/controlWidgetModels');
 const catalog = require('../lib/widgetCatalog');
 
 const root = path.join(__dirname, '..');
@@ -177,6 +178,7 @@ async function widgetAdminContract() {
   let settings = {
     frostWidgets: { enabled: ['home-assistant'], homeAssistantUrl: 'https://home.example.test',
       homeAssistantMapping: { shoppingListEntity: 'todo.local' },
+      controlWidgets: controlWidgetSettings({ quality: 'eco', currency: 'EUR' }),
       homeAssistantMcpUrlEncrypted: 'stored-url', homeAssistantMcpTokenEncrypted: 'stored-token',
       githubTokenEncrypted: 'stored-github', githubRepository: 'local/project' },
     integrations: { msClientId: 'existing-local-id' },
@@ -188,7 +190,7 @@ async function widgetAdminContract() {
     app: { put: (...args) => { handler = args.at(-1); } }, requireAuth() {}, verifyCsrf() {},
     WIDGET_CATALOG: catalog.CATALOG, normalizeWidgetIds: catalog.normalizeEnabled, normalizeWidgetHttpUrl: catalog.normalizeHttpUrl,
     readJSON: () => structuredClone(settings), normalizeSettingsStore: value => ({ settings: value }),
-    process: { env: {} }, validateHomeAssistantWidgetConfig,
+    process: { env: {} }, validateHomeAssistantWidgetConfig, controlWidgetSettings,
     decrypt: value => secrets[value] || '', encrypt: value => Object.keys(secrets).find(key => secrets[key] === value),
     applyWeatherUpdate: (value, patch) => ({ ...value, ...patch }),
     persistSettingsForRequest: async (_req, _res, value) => { settings = plain(value); writes++; return true; },
@@ -241,10 +243,15 @@ async function widgetAdminContract() {
   assert.equal((await todoHeaders(true))['X-CSRF-Token'], 'refreshed-fixture');
   assert.equal(byId('widget-home-assistant-mcp-url').value, '');
   assert.deepEqual(JSON.parse(byId('widget-home-assistant-mapping').value), { shoppingListEntity: 'todo.local' });
+  assert.deepEqual(JSON.parse(byId('widget-control-settings').value), settings.frostWidgets.controlWidgets);
   byId('widget-home-assistant-mapping').value = JSON.stringify({ badges: [{ entity: 'light.local', name: 'Local lights' }] });
+  const controlSettings = controlWidgetSettings({ quality: 'cinematic', period: 'month', currency: 'EUR',
+    budgets: { month: 100 }, vehicleMapping: { batterySoc: 'sensor.local_battery' } });
+  byId('widget-control-settings').value = JSON.stringify(controlSettings);
   await byId('save-widgets-btn').listeners.click();
   assert.equal(writes, 1);
   assert.equal(settings.frostWidgets.homeAssistantMapping.badges[0].entity, 'light.local');
+  assert.deepEqual(settings.frostWidgets.controlWidgets, controlSettings);
   assert.equal(settings.frostWidgets.homeAssistantMcpTokenEncrypted, 'stored-token');
   assert.equal(settings.frostWidgets.homeAssistantMcpUrlEncrypted, 'stored-url');
   assert.equal(settings.frostWidgets.githubTokenEncrypted, 'stored-github');
@@ -254,6 +261,7 @@ async function widgetAdminContract() {
   await handler({ body: { enabled: ['home-assistant'] }, session: { username: 'fixture' } }, oldClient);
   assert.equal(oldClient.statusCode, 200);
   assert.deepEqual(settings.frostWidgets.homeAssistantMapping, saved, 'Old clients must retain locally saved mapping');
+  assert.deepEqual(settings.frostWidgets.controlWidgets, controlSettings, 'Old clients must retain control widget settings');
   const before = structuredClone(settings);
   const invalid = response();
   await handler({ body: { enabled: ['home-assistant'], homeAssistantMapping: { shoppingListEntity: 'not-an-entity' } } }, invalid);
@@ -264,6 +272,12 @@ async function widgetAdminContract() {
   await byId('save-widgets-btn').listeners.click();
   assert.match(byId('widgets-status').textContent, /JSON|property name/i);
   assert.equal(writes, count, 'Invalid JSON must visibly fail before a request');
+  byId('widget-home-assistant-mapping').value = JSON.stringify(saved);
+  byId('widget-control-settings').value = JSON.stringify({ quality: 'unsupported' });
+  await byId('save-widgets-btn').listeners.click();
+  assert.match(byId('widgets-status').textContent, /Invalid quality/);
+  assert.equal(writes, count, 'Invalid control widget settings must not persist');
+  assert.deepEqual(settings.frostWidgets.controlWidgets, controlSettings);
 }
 
 async function dalContract(source = read('migrate/dal.js')) {

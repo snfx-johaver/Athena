@@ -1,0 +1,206 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const models = require('../lib/controlWidgetModels');
+const { createControlWidgets, createControlWidgetRouter } = require('../lib/controlWidgets');
+const fixtures = require('./fixtures/control-widgets.cjs');
+const { now, settings } = fixtures;
+let checks = 0;
+async function check(label, run) {
+  await run(); checks++; console.log('  ok ' + label);
+}
+
+async function main() {
+  await check('settings reject secrets, unsupported fields, invalid budgets and arbitrary entity domains', () => {
+    assert.throws(() => models.controlWidgetSettings({ token: 'not-allowed' }));
+    assert.throws(() => models.controlWidgetSettings({ budgets: { month: 0 } }));
+    assert.throws(() => models.controlWidgetSettings({ quality: 'ultra' }));
+    assert.throws(() => models.controlWidgetSettings({ vehicleMapping: { location: 'device_tracker.example' } }));
+    assert.throws(() => models.controlWidgetSettings({ vehicleMapping: { charging: 'script.example' } }));
+    assert.equal(models.controlWidgetSettings().quality, 'balanced');
+  });
+  await check('awareness enforces four to six lines, evidence identity, expiry and no unsupported urgency', () => {
+    const value = fixtures.snapshots()['frost-awareness'];
+    assert.equal(models.validateAwareness(value), value);
+    assert(value.briefingLines.length >= 4 && value.briefingLines.length <= 6);
+    assert.equal(value.overallState, 'partial');
+    assert(value.missingDomains.includes('calendar'));
+    const unsupported = structuredClone(value); unsupported.briefingLines[0].text = 'Unsupported assertion';
+    assert.throws(() => models.validateAwareness(unsupported), /evidence/);
+    const gap = structuredClone(value); gap.briefingLines.find(line => line.id.startsWith('gap-')).text = 'An invented urgent issue';
+    assert.throws(() => models.validateAwareness(gap), /source evidence/);
+    const critical = structuredClone(value); critical.overallState = 'critical';
+    assert.throws(() => models.validateAwareness(critical), /source evidence/);
+    const stale = models.buildAwareness([{ id: 'old', domain: 'security', text: 'Old alert', severity: 'critical',
+      observedAt: new Date(now - 3600000).toISOString() }], now);
+    assert.equal(stale.overallState, 'partial');
+    assert(stale.staleDomains.includes('security'));
+    assert(!stale.briefingLines.some(line => line.text === 'Old alert'));
+  });
+  await check('actions keep newest ten meaningful receipts, reversibility and failure; exclude operator/noise', () => {
+    const rows = [...fixtures.actionRows, { ...fixtures.actionRows[0], id: 'operator', receipt: { ...fixtures.actionRows[0].receipt, autonomous: false } },
+      { ...fixtures.actionRows[0], id: 'ping', receipt: { ...fixtures.actionRows[0].receipt, changes: [] } }];
+    const actions = models.meaningfulActions(rows, now);
+    assert.equal(actions.length, 10);
+    assert.equal(actions[0].id, 'action-0');
+    assert.equal(actions[9].id, 'action-9');
+    assert(!actions.some(action => ['operator', 'ping'].includes(action.id)));
+    assert.equal(actions[1].reversible, false);
+    assert.equal(actions[1].reversalDeadline, null);
+    assert.equal(actions[2].requiresApproval, true);
+    assert.equal(actions[3].status, 'failed');
+    assert.equal(actions[4].status, 'reverted');
+    const unknown = models.meaningfulActions([{ ...fixtures.actionRows[0], receipt: { ...fixtures.actionRows[0].receipt, reversible: undefined } }], now)[0];
+    assert.equal(unknown.reversible, null);
+    assert.equal(models.meaningfulActions([{ ...fixtures.actionRows[0], receipt: { ...fixtures.actionRows[0].receipt, changes: [''] } }], now).length, 0);
+  });
+  await check('usage preserves native totals, actual model breakdown and missing rates; compares exact thresholds', () => {
+    const value = models.nativeUsage(fixtures.usage, 'month', settings, now);
+    assert.equal(value.totals.tokens, 5500);
+    assert.equal(value.providers[0].cost, 1.15);
+    assert.equal(value.models.length, 2);
+    assert.equal(value.agents[0].cost, 1.15);
+    assert.equal(value.totals.requests, null, 'Tokens or message counts are not request counts');
+    assert.equal(value.localCloudSplit, null);
+    assert(value.forecast.estimated);
+    assert.equal(models.budgetState(69.99, 100), 'normal');
+    assert.equal(models.budgetState(70, 100), 'attention');
+    assert.equal(models.budgetState(90, 100), 'critical');
+    assert.equal(models.budgetState(1000, null), 'neutral');
+    const missing = structuredClone(fixtures.usage); delete missing.totals.totalCost;
+    assert.equal(models.nativeUsage(missing, 'month', settings, now).totals.cost, null);
+    assert.equal(models.nativeUsage(missing, 'month', settings, now).forecast, null);
+    assert.equal(models.nativeUsage(fixtures.usage, 'month', { ...settings, currency: 'EUR' }, now).budget, null);
+    assert.throws(() => models.nativeUsage({ sessions: null }, 'month', settings, now));
+    assert.throws(() => models.nativeUsage(fixtures.usage, 'today', settings, now), /period/);
+    const computing = structuredClone(fixtures.usage); computing.sessions[0].usage = null;
+    const partial = models.nativeUsage(computing, 'month', settings, now);
+    assert.equal(partial.partial, true);
+    assert.equal(partial.forecast, null);
+    assert.equal(partial.budgetState, 'neutral');
+    assert.equal(partial.records[0].tokens, null);
+    const rates = structuredClone(fixtures.usage); rates.totals.missingCostEntries = 1;
+    assert.equal(models.nativeUsage(rates, 'month', settings, now).totals.cost, null);
+    assert.equal(models.nativeUsage(rates, 'month', settings, now).forecast, null);
+    const staleReport = structuredClone(fixtures.usage); staleReport.updatedAt -= 3600000;
+    assert.equal(models.nativeUsage(staleReport, 'month', settings, now).dataFreshness.state, 'stale');
+    assert.equal(models.nativeUsage(staleReport, 'month', settings, now).forecast, null);
+    const allAggregates = structuredClone(fixtures.usage);
+    allAggregates.aggregates = { byProvider: [{ provider: 'full-report-provider', totals: { totalCost: 20 } }] };
+    assert.equal(models.nativeUsage(allAggregates, 'month', settings, now).providers[0].cost, 20, 'Full native aggregates are not replaced by capped detail sums');
+    assert.deepEqual(models.periodWindow('week', now), { start: '2026-11-09T00:00:00.000Z', end: '2026-11-14T12:00:00.000Z' });
+  });
+  await check('network validates provenance, groups clients, preserves offline/unknown states and omits private attributes', () => {
+    const reads = ['health', 'devices', 'clients', 'networks'].map(fixtures.receipt);
+    const value = models.networkSnapshot(reads, now, 900);
+    assert.equal(value.deviceGroups.find(group => group.id === 'wired').count, 1);
+    assert.equal(value.wan.latencyMs, null);
+    assert.equal(value.wan.packetLoss, null);
+    assert.equal(value.throughput.downloadMbps, null);
+    assert.equal(value.vpns[0].state, 'unknown');
+    const wrong = structuredClone(reads); wrong[0].receipt.output.structuredContent.operation = 'clients';
+    assert.throws(() => models.networkSnapshot(wrong, now, 900));
+    const offline = structuredClone(reads); offline[0].receipt.output.structuredContent.data.subsystems[0].status = 'error';
+    assert.equal(models.networkSnapshot(offline, now, 900).wan.state, 'error');
+    assert.equal(models.networkSnapshot(reads, now + 3600000, 900).freshness.state, 'stale');
+    assert(!JSON.stringify(value).includes('"mac"'));
+  });
+  await check('vehicle uses explicit typed units, conservative freshness and no commands/location leakage', () => {
+    const value = fixtures.snapshots().audi;
+    assert.equal(value.batterySoc, 78);
+    assert.equal(value.charging, true);
+    assert.equal(value.lockState, 'locked');
+    assert.deepEqual(value.availableActions, []);
+    const json = JSON.stringify(value);
+    assert(!json.includes('latitude') && !json.includes('longitude') && !json.includes('FIXTURE_PRIVATE_ATTRIBUTE'));
+    const invalid = structuredClone(fixtures.vehicleStates);
+    invalid.get(fixtures.vehicleMapping.batterySoc).attributes.unit_of_measurement = 'kWh';
+    assert.equal(models.vehicleSnapshot(invalid, fixtures.vehicleMapping, now, 900).batterySoc, null);
+    invalid.get(fixtures.vehicleMapping.charging).state = 'off';
+    const idle = models.vehicleSnapshot(invalid, fixtures.vehicleMapping, now, 900);
+    assert.equal(idle.pluggedIn, true); assert.equal(idle.charging, false);
+    const empty = models.vehicleSnapshot(new Map(), {}, now, 900);
+    assert.equal(empty.lockState, null); assert.equal(empty.freshness.state, 'unavailable');
+    assert.equal(models.vehicleSnapshot(fixtures.vehicleStates, fixtures.vehicleMapping, now + 3600000, 900).freshness.state, 'stale');
+  });
+  await check('awareness persists evidence, caches without extra queries, refreshes explicitly and isolates owners', async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-control-test-'));
+    let calls = 0;
+    const deps = { dataDir: directory, settings: () => ({ controlWidgets: settings }),
+      actions: async () => [], home: async () => { calls++; return { alertSignals: [] }; },
+      readVehicle: async () => new Map(), callNative: async () => { throw new Error('offline'); }, onError: () => {}, now: () => now };
+    try {
+      const widgets = createControlWidgets(deps);
+      const a = await widgets.snapshot('frost-awareness', 'fixture-owner');
+      assert.equal(a.overallState, 'partial');
+      await widgets.snapshot('frost-awareness', 'fixture-owner');
+      assert.equal(calls, 1);
+      await createControlWidgets(deps).snapshot('frost-awareness', 'fixture-owner');
+      assert.equal(calls, 1, 'Durable read must not recollect source data');
+      await widgets.snapshot('frost-awareness', 'fixture-owner', null, true);
+      assert.equal(calls, 2);
+      await widgets.snapshot('frost-awareness', 'second-fixture-owner');
+      const files = await fs.readdir(path.join(directory, 'control-widget-awareness'));
+      assert.equal(files.length, 2);
+      assert(files.every(file => /^[a-f0-9]{64}\.json$/.test(file)));
+      const reconfigured = createControlWidgets({ ...deps, settings: () => ({ controlWidgets: { ...settings, staleSeconds: 1800 } }) });
+      await reconfigured.snapshot('frost-awareness', 'fixture-owner');
+      assert.equal(calls, 4, 'A new source configuration must not reuse the prior durable awareness');
+    } finally { await fs.rm(directory, { recursive: true, force: true }); }
+  });
+  await check('usage keeps coincident today/week/month caches separate and verifies native date boundaries', async () => {
+    const at = Date.parse('2026-06-01T12:00:00Z');
+    let calls = 0;
+    const widgets = createControlWidgets({ dataDir: '', settings: () => ({ controlWidgets: settings }),
+      callNative: async (method, params) => {
+        calls++;
+        assert.equal(method, 'sessions.usage');
+        assert.equal(params.agentScope, 'all');
+        return { ...structuredClone(fixtures.usage), startDate: params.startDate, endDate: params.endDate, updatedAt: at };
+      }, now: () => at });
+    for (const period of ['today', 'week', 'month']) {
+      const snapshot = await widgets.snapshot('ai-cost-usage', 'fixture-owner', period);
+      assert.equal(snapshot.period, period);
+    }
+    assert.equal(calls, 3);
+    await widgets.snapshot('ai-cost-usage', 'fixture-owner', 'month');
+    assert.equal(calls, 3, 'Repeated matching reads share the bounded cache');
+  });
+  await check('HTTP widget routes enforce enablement, invalid ranges and visibly failed integrations', async () => {
+    const express = require('express');
+    const app = express();
+    app.use(express.json(), (req, res, next) => { req.session = { username: 'fixture' }; next(); });
+    app.use(createControlWidgetRouter({ widgets: { snapshot: async () => { throw new Error('offline'); }, config: () => settings },
+      enabled: () => ['network'], onError: () => {} }));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise(resolve => server.once('listening', resolve));
+    try {
+      const base = `http://127.0.0.1:${server.address().port}`;
+      assert.equal((await fetch(base + '/audi')).status, 403);
+      assert.equal((await fetch(base + '/network?period=bad')).status, 400);
+      const failed = await fetch(base + '/network');
+      assert.equal(failed.status, 503);
+      assert.match(failed.headers.get('cache-control'), /private/);
+      assert.match((await failed.json()).error, /unavailable/);
+      assert.equal((await fetch(base + '/unknown')).status, 404);
+    } finally { await new Promise(resolve => server.close(resolve)); }
+  });
+  await check('scene layout and scheduler stop offscreen/hidden and keep eco and reduced motion static', async () => {
+    const source = await fs.readFile(path.join(__dirname, '../public/js/frost/controlWidgetScene.js'), 'utf8');
+    const scene = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+    assert.equal(scene.sceneNodes('autonomous-actions', fixtures.snapshots()['autonomous-actions']).length, 10);
+    const options = { quality: 'balanced', paused: false, reduced: false, hidden: false, visible: true, idle: false, dirty: false };
+    assert.equal(scene.shouldAnimate(options), true);
+    for (const override of [{ hidden: true }, { visible: false }, { reduced: true }, { paused: true }, { quality: 'eco' }, { idle: true }]) {
+      assert.equal(scene.shouldAnimate({ ...options, ...override }), false);
+    }
+    assert.equal(scene.shouldAnimate({ ...options, quality: 'eco', dirty: true }), true);
+    assert.equal((source.match(/requestAnimationFrame\(/g) || []).length, 1);
+    assert.match(source, /renderer\.dispose\(\); renderer\.forceContextLoss\(\)/);
+  });
+  console.log(`Control widgets: ${checks} focused checks passed.`);
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

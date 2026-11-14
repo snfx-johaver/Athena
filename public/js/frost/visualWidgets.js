@@ -1,9 +1,11 @@
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=6';
+import { CONTROL_WIDGET_IDS, mountControlWidget } from './controlWidgets.js?v=1';
 
 const factories = {
   'routing-flow': 'mountFrostRoutingWidget',
   'curator-galaxy': 'mountFrostGalaxyWidget',
   'request-flow': mountFrostRequestFlowWidget,
+  ...Object.fromEntries(CONTROL_WIDGET_IDS.map(id => [id, (host, signal) => mountControlWidget(host, signal, id)])),
 };
 
 export function createVisualWidgets({ register, visible }) {

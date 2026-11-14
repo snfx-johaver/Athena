@@ -3329,6 +3329,7 @@
       setValue('widget-home-assistant-url',
         typeof settings.homeAssistantUrl === 'string' ? settings.homeAssistantUrl : '');
       setValue('widget-home-assistant-mapping', JSON.stringify(settings.homeAssistantMapping || {}, null, 2));
+      setValue('widget-control-settings', JSON.stringify(settings.controlWidgets || {}, null, 2));
       setValue('widget-home-assistant-mcp-url', '');
       setValue('widget-home-assistant-mcp-token', '');
       setValue('widget-github-repository',
@@ -3393,6 +3394,7 @@
     statusEl.className = 'status-msg';
     try {
       const homeAssistantMapping = JSON.parse(document.getElementById('widget-home-assistant-mapping').value || '{}');
+      const controlWidgets = JSON.parse(document.getElementById('widget-control-settings').value || '{}');
       const response = await fetch('/api/admin/frost/widgets', {
         method: 'PUT',
         credentials: 'same-origin',
@@ -3401,6 +3403,7 @@
           enabled,
           homeAssistantUrl,
           homeAssistantMapping,
+          controlWidgets,
           homeAssistantMcpUrl,
           homeAssistantMcpToken,
           clearHomeAssistantMcpUrl,
