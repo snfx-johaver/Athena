@@ -15,7 +15,7 @@ const {
 assert.equal(REQUEST_TIMEOUT_MS, 60000,
   'cold runner startup must fit inside the bounded warmup request timeout');
 
-function nativeConfig({ primary = 'ollama/qwen3.5:35b-a3b-q4_K_M', override,
+function nativeConfig({ primary = 'ollama/qwen3.8:27b-q4_K_M', override,
   keepAlive = '60m' } = {}) {
   return {
     valid: true,
@@ -24,7 +24,7 @@ function nativeConfig({ primary = 'ollama/qwen3.5:35b-a3b-q4_K_M', override,
         defaults: {
           model: { primary },
           models: {
-            'ollama/qwen3.5:35b-a3b-q4_K_M': { params: { keep_alive: keepAlive, thinking: false } },
+            'ollama/qwen3.8:27b-q4_K_M': { params: { keep_alive: keepAlive, thinking: false } },
           },
         },
         list: [{ id: 'main', ...(override ? { model: { primary: override } } : {}) }],
@@ -34,7 +34,7 @@ function nativeConfig({ primary = 'ollama/qwen3.5:35b-a3b-q4_K_M', override,
           ollama: {
             baseUrl: 'http://localhost:10000/v1',
             models: [
-              { id: 'qwen3.5:35b-a3b-q4_K_M', params: { num_ctx: 32768, keep_alive: '30m' } },
+              { id: 'qwen3.8:27b-q4_K_M', params: { num_ctx: 32768, keep_alive: '30m' } },
               { id: 'fallback', params: {} },
             ],
           },
@@ -59,8 +59,8 @@ async function run() {
   assert.equal(clampInterval(null), DEFAULT_INTERVAL_MS);
 
   const target = resolveOpenclawWarmupTarget(nativeConfig());
-  assert.equal(target.modelRef, 'ollama/qwen3.5:35b-a3b-q4_K_M');
-  assert.equal(target.model, 'qwen3.5:35b-a3b-q4_K_M');
+  assert.equal(target.modelRef, 'ollama/qwen3.8:27b-q4_K_M');
+  assert.equal(target.model, 'qwen3.8:27b-q4_K_M');
   assert.equal(target.baseUrl, 'http://localhost:10000');
   assert.equal(target.keepAlive, '60m');
   assert.equal(target.thinking, false);
@@ -75,8 +75,8 @@ async function run() {
   assert.equal(resolveOpenclawWarmupTarget(nativeConfig({ primary: 'ollama/fallback' })).model, 'fallback');
   assert.equal(resolveOpenclawWarmupTarget(nativeConfig({
     primary: 'ollama/fallback',
-    override: 'ollama/qwen3.5:35b-a3b-q4_K_M',
-  })).model, 'qwen3.5:35b-a3b-q4_K_M', 'main-agent override takes precedence over defaults');
+    override: 'ollama/qwen3.8:27b-q4_K_M',
+  })).model, 'qwen3.8:27b-q4_K_M', 'main-agent override takes precedence over defaults');
   assert.throws(() => resolveOpenclawWarmupTarget({ valid: false, config: {} }),
     /native_config_unavailable/);
   assert.throws(() => resolveOpenclawWarmupTarget(nativeConfig({ override: 'openai/gpt-5' })),

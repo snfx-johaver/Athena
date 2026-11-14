@@ -98,7 +98,7 @@ const isChatCapableModelId = new Function(
 check('embedding-only LocalAI models are rejected before chat dispatch',
   isChatCapableModelId('nomic-embed-text:latest') === false
     && isChatCapableModelId('text-embedding-3-small') === false
-    && isChatCapableModelId('qwen3:8b') === true);
+    && isChatCapableModelId('qwen3.8:27b-q4_K_M') === true);
 const modelsEndpointStart = serverSrc.indexOf("app.get('/api/ai/models'");
 const modelsEndpointEnd = serverSrc.indexOf('// Web search via SearXNG', modelsEndpointStart);
 const modelsEndpointSrc = modelsEndpointStart === -1 || modelsEndpointEnd === -1
@@ -110,7 +110,7 @@ check('the models endpoint filters by the same server-side capability classifier
 const nonChatSelection = selectChatModel({
   provider: 'local',
   requestedModel: 'nomic-embed-text:latest',
-  availableLocalModels: ['nomic-embed-text:latest', 'qwen3:8b'],
+  availableLocalModels: ['nomic-embed-text:latest', 'qwen3.8:27b-q4_K_M'],
   isChatCapable: isChatCapableModelId,
 });
 check('chat rejects a non-chat model with an honest client error before upstream',

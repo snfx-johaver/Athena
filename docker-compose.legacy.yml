@@ -398,7 +398,7 @@ services:
       - BROWSER_WORKER_TOKEN=${BROWSER_WORKER_TOKEN:?required -- generate a dedicated random token for the private browser worker}
       - BROWSER_LLM_BASE_URL=${BROWSER_LLM_BASE_URL:-${LOCALAI_BASE_URL:?required -- configure a browser planner or the existing local AI endpoint}}
       - BROWSER_LLM_API_KEY=${BROWSER_LLM_API_KEY-${LOCALAI_API_KEY:-}}
-      - BROWSER_LLM_MODEL=${BROWSER_LLM_MODEL:-qwen3.6:27b}
+      - BROWSER_LLM_MODEL=${BROWSER_LLM_MODEL:?required -- select an installed browser planner model in private deployment configuration}
       - BROWSER_MAX_STEPS=${BROWSER_MAX_STEPS:-30}
       - BROWSER_MAX_ACTIVE_JOBS=${BROWSER_MAX_ACTIVE_JOBS:-2}
       - BROWSER_TASK_DEADLINE_MS=${BROWSER_TASK_DEADLINE_MS:-600000}

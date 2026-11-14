@@ -63,9 +63,9 @@ assert.strictEqual(resolveReasoningEffort(undefined, 'low'), 'low');
 // --- buildLocalChatBody ---
 
 const messages = [{ role: 'user', content: 'hello' }];
-const body = buildLocalChatBody({ model: 'qwen3:8b', messages });
+const body = buildLocalChatBody({ model: 'qwen3.8:27b-q4_K_M', messages });
 
-assert.strictEqual(body.model, 'qwen3:8b');
+assert.strictEqual(body.model, 'qwen3.8:27b-q4_K_M');
 assert.deepStrictEqual(body.messages, messages);
 assert.strictEqual(body.stream, true, 'streaming is the default');
 
@@ -98,7 +98,7 @@ assert.doesNotThrow(() => buildLocalChatBody());
 const stripped = stripReasoningEffort(body);
 assert.ok(!('reasoning_effort' in stripped),
   'the fallback path must remove the field an older Ollama may reject');
-assert.strictEqual(stripped.model, 'qwen3:8b', 'everything else survives');
+assert.strictEqual(stripped.model, 'qwen3.8:27b-q4_K_M', 'everything else survives');
 assert.deepStrictEqual(stripped.messages, messages);
 assert.strictEqual(stripped.stream, true);
 

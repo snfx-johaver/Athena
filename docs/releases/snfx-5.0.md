@@ -1,5 +1,8 @@
 # snfx 5.0.0 — Frost Command Center
 
+Retired model identities are redacted. Historical measurements below describe
+the original deployment, not a replacement model.
+
 **Shipped with `FROST_COMMAND_CENTER_ENABLED=false`.**
 
 The headline feature is off. That is intentional: it lets the release be
@@ -18,7 +21,7 @@ Two measured changes and one reasoned one.
 
 ### ~1.9 seconds of unheard reasoning per turn — measured
 
-`qwen3:8b` is a reasoning model. Ollama returns its chain of thought in a
+The retired lightweight local model was a reasoning model. Ollama returns its chain of thought in a
 separate field, so Frost never *spoke* its thinking — but the tokens were still
 generated on the GPU, counted against `max_tokens`, and then discarded unread.
 
