@@ -17,6 +17,8 @@ const suites = [
   'frost-simple-commands.js',
   'frost-native-entry.js',
   'openclaw-conversation.js',
+  'plugin-effect-async-probe.mjs',
+  'plugin-effect-async-consumers.mjs',
   'app-deployment-readiness.js',
   'keeper-inventory-sources.js',
   'keeper-source-boards.js',

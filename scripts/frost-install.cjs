@@ -35,7 +35,9 @@ function runtimeSources(root = ROOT) {
   if (copies.length < 2) throw new Error('Native runtime recipe COPY contract changed; review packaging');
   for (const match of copies) {
     for (const name of match[1].split(' ')) {
-      if (!/^[a-z0-9][a-z0-9.-]*\.(?:cjs|mjs)$/.test(name)) throw new Error('Unsupported native recipe source');
+      if (!/^[a-z0-9][a-z0-9.-]*\.(?:cjs|mjs)$/.test(name) && name !== 'install-pinned-browser.sh') {
+        throw new Error('Unsupported native recipe source');
+      }
       files.set(name, sourceBytes(root, prefix + name));
     }
   }

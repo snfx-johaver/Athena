@@ -565,7 +565,11 @@ more reliable, nor does it qualify delegation or device writes.
 
 ### OpenClaw 2026.10.6 upgrade qualification
 
-`integrations/openclaw/upgrade-runtime.Dockerfile` pins upstream 2026.10.6
+This is the historical 2026.10.6 qualification; its commands describe that
+recipe, not current HEAD. For the current recipe and remaining acceptance,
+see the 2026.11.3 section below.
+
+The then-current `integrations/openclaw/upgrade-runtime.Dockerfile` pinned upstream 2026.10.6
 by digest. It does not replace the SDK with an older copy or install the
 retired model's exact-tokenizer wrapper/context-clamp bypass. Native transport
 fetches and context/output limits remain untouched. The generic deferred-result,
@@ -627,6 +631,109 @@ were made. No `--no-sandbox`, privileged mode, `SYS_ADMIN`, or unconfined
 seccomp was used in the positive control. Applying a verified seccomp profile
 to production remains a separately reviewed container-security change, not
 an automatic consequence of building this image.
+
+### OpenClaw 2026.11.3 source and disposable runtime qualification
+
+The current recipe pins upstream
+`ghcr.io/openclaw/openclaw:2026.11.3@sha256:4f97f60d52e67f4acad1934c10d2abd52ed1a586dd9a4acd0bd4e23a7d1d98cc`.
+Its profile checks 28 native owners, 20 supporting modules and 35 transformed
+outputs before writing. Three additional Browser source/runtime targets have
+input/output hashes; session-bound dashboard requests never gain
+`operator.admin`. The old release profiles remain available for qualification
+and rollback builds, not automatic downgrade of mutable state.
+
+Browser assets are pinned independently of a floating download manifest:
+Playwright 1.63.0, Chromium/headless-shell 1243 (153.0.8010.12), and ffmpeg 1011.
+`install-pinned-browser.sh` checks bundled metadata and each architecture's
+archive SHA-256 before extraction. Linux packages use a dated Debian snapshot;
+GitHub CLI 2.67.0 archives have committed per-architecture hashes.
+Only linux/amd64 was executed in this qualification; arm64 pins are not
+arm64 runtime evidence. No model, Qwen residency setting, voice configuration,
+runtime security setting, credential or private guidance is changed.
+
+The default image target is `runtime`. Browser launch is deliberately a
+separate security-context check, not a nested-rootless-build failure or a
+no-sandbox substitute. A compatible builder can explicitly build the
+`browser-validation` target. Otherwise require this standalone check without
+state, configuration, secret or host-service mounts, using the operator's
+independently verified intended security profile:
+
+```sh
+docker build -f integrations/openclaw/upgrade-runtime.Dockerfile \
+  --target runtime -t openclaw:snfx-2026.11.3-native integrations/openclaw
+docker run --rm --network none --read-only --tmpfs /tmp \
+  --security-opt seccomp=/path/to/verified-profile.json --entrypoint node IMAGE \
+  /app/snfx-qualify-browser-runtime.mjs /app/dist --require-sandbox
+```
+
+In the authorized disposable, CPU-only rootless OCI environment, the reviewed
+candidate built successfully and its actual native SQLite authority qualifier
+passed. The real pinned-TLS test observed decrypted HTTP bytes: admitted
+requests produced bytes; revocation after TLS and an unconsumed admission
+callback produced none, including partial headers. Source/output pins,
+transactional no-write drift rejection, import closure, syntax and the updated
+Keeper/UniFi regressions also passed.
+
+The standalone browser control used the exact profile SHA recorded above,
+private networking, non-root UID 1000, read-only rootfs and tmpfs-only runtime
+mounts. Bounding `CAP_SYS_CHROOT` satisfied the profile's conditional rule;
+effective/permitted/inheritable/ambient capabilities were zero. No production
+capability was added. User-namespace creation and real `--require-sandbox`
+Chromium DOM rendering passed. Removing `unshare` permission rejected namespace
+creation; removing only `chroot` permission rejected Chromium at `sys_chroot`.
+The earlier zero-bounding-capability failure did not model Docker's normal
+bounding set and is not evidence of a production defect.
+
+Actual worker/test descendants shared a four-CPU, 8-GiB, zero-swap cgroup.
+Owned archive/image/cache growth remained below 12 GiB. The first watchdog
+ended an integrated rebuild during upstream base-layer extraction. A fresh
+bounded local retry used the supported installer bundle from source commit
+`ee7a2664cbb632aa777a738504ab543aae7fdadf`: 78 files, 626,646 bytes, manifest
+SHA-256 `cac3faef25555587607790b67eafb2d6808f66518b0dbdb3faa91e4ecf063f2e`.
+Every construction stage completed, including native authority qualification
+and immutable plugin/guidance packaging, but OCI layer export exceeded its
+1,200-second build deadline. A cached gzip-level-one retry, limited to 158
+seconds with cleanup time reserved inside the unchanged overall window,
+also timed out in export. There were no recorded network retries or OOM
+kills; the memory cap saw reclaim pressure and CPU throttling. Concurrent
+compressed-diff work in the rootless fuse exporter was canceled on timeout.
+These observations do not establish an OpenClaw application defect.
+
+**No final OCI image or digest was produced.** The earlier candidate OCI
+digest is not a release artifact or proof of the final recipe's image.
+A completed bounded export and exact-artifact native/TLS/sandbox qualification
+remain required; the earlier standalone sandbox positive is fixture evidence,
+not final-artifact or production acceptance. Both owned workers were settled
+(`populated 0`, empty `cgroup.procs`) and both disposable distributions,
+archives, data directories and the zero-byte failed export were removed.
+The frozen source bundle/manifest and sanitized diagnostics were retained;
+unrelated environments were left intact. No resource/security guard was
+relaxed, and no parallel host build was started.
+
+The subsequent source-only rebase onto Athena 5.54.0 preserves its native-v2
+Keeper run binding and source-backed boards. Knowledge writes and board
+publication share the retained async permission check; board HTTP dispatch
+also starts inside synchronous native admission. This changes the packaged
+context from the historical `ee7a2664` bundle. The rebased source has regression
+coverage, but has **not** been rebuilt, exported or qualified as a Linux runtime
+image. Historical construction and sandbox results must not be attributed to
+that newer context.
+
+**Activation remains blocked.** Source and disposable Browser success do not
+qualify candidate startup, native database/config migrations or downgrade
+compatibility. Before activation the coordinator must obtain a fresh exact
+image/container/process security attestation, confirm the configured profile
+without treating it as proof of kernel-loaded rules, and own an exclusive
+guarded window. Fence candidate startup **before** it can migrate or act;
+preserve and verify mutable-state snapshots and a state-compatible rollback.
+Include unclassified writable-layer captures outside persisted mounts until
+their authority is established; neither image-only nor mount-only rollback
+proves complete state preservation.
+Do not reuse `deploy-native-maintenance.cjs` unchanged: its Workshop change,
+pre-fence startup and image-only rollback do not meet those requirements.
+Then require bounded native authority/Browser acceptance and preservation of
+Qwen residency/settings and voice behavior, without replaying real effects.
+No merge, production operation or deployment was performed here.
 
 Enabling the Browser plugin without a browser-equipped image is insufficient:
 the prior image returned native `INVALID_REQUEST: No supported browser found`

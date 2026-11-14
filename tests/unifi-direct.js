@@ -536,7 +536,7 @@ async function main() {
     const params = { operation, targetId, ...(value ? { value } : {}) };
     const mutations = () => calls.filter(call => call.pathname !== '/api/auth/login' && call.method !== 'GET');
     async function invoke({ decision = 'allow-once', adjusted, onApproval } = {}) {
-      const prepared = tool.prepareBeforeToolCallParams(params,
+      const prepared = await tool.prepareBeforeToolCallParams(params,
         { toolCallId: 'call', hookContext, signal: controller.signal });
       const event = { toolName: tool.name, params: structuredClone(prepared) };
       const approval = approvalForChange(event, { ...hookContext, toolCallId: 'call',
@@ -638,7 +638,7 @@ async function main() {
     }
     assert.equal(approvalForChange({ toolName: f.tool.name, params: f.params },
       { ...f.hookContext, toolCallId: 'call' }, false).block, true);
-    assert.throws(() => f.tool.prepareBeforeToolCallParams(f.params, { toolCallId: 'call',
+    await assert.rejects(f.tool.prepareBeforeToolCallParams(f.params, { toolCallId: 'call',
       hookContext: { ...f.hookContext, getPermissionMode: undefined } }));
   });
   await test('Exact approved target and camera value cannot be replaced, cloned or replayed', async () => {
@@ -654,7 +654,7 @@ async function main() {
     }
     for (const variant of ['wrong-call', 'cloned-final', 'missing-final']) {
       const f = controlsFixture('network', 'wifi-enable');
-      const prepared = f.tool.prepareBeforeToolCallParams(f.params,
+      const prepared = await f.tool.prepareBeforeToolCallParams(f.params,
         { toolCallId: 'call', hookContext: f.hookContext });
       const final = f.tool.finalizeBeforeToolCallParams(prepared, prepared);
       await assert.rejects(f.tool.execute(variant === 'wrong-call' ? 'different' : 'call',
@@ -718,13 +718,13 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
         { ...baseContext, getRuntimeConfig: () => ({}) },
       ]) {
         const tool = descriptor.create(context);
-        assert.throws(() => tool.prepareBeforeToolCallParams(params, {
+        await assert.rejects(tool.prepareBeforeToolCallParams(params, {
           toolCallId: 'call', hookContext: { ...context, runId: 'run', getPermissionMode: () => 'guarded' },
         }), /current native invocation/);
         await assert.rejects(tool.execute('call', params), /current native invocation/);
       }
       const context = { ...baseContext, runId: 'run', toolCallId: 'call' };
-      const prepared = descriptor.create(context).prepareBeforeToolCallParams(params, {
+      const prepared = await descriptor.create(context).prepareBeforeToolCallParams(params, {
         toolCallId: 'call', hookContext: { ...context, getPermissionMode: () => 'guarded' },
       });
       const decision = hooks[0]({ toolName: name, params: prepared }, context);
@@ -734,7 +734,7 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
     assert.deepEqual(module.probes, { credentialReads: 0, clientCreations: 0 });
     const network = descriptors.find(entry => entry.options.names?.includes(WRITE_TOOLS[0])).descriptor;
     const admitted = network.create(baseContext);
-    const prepared = admitted.prepareBeforeToolCallParams({ operation: 'wifi-enable', targetId }, {
+    const prepared = await admitted.prepareBeforeToolCallParams({ operation: 'wifi-enable', targetId }, {
       toolCallId: 'positive', hookContext: { ...baseContext, runId: 'run', getPermissionMode: () => 'guarded' },
     });
     const final = admitted.finalizeBeforeToolCallParams(prepared, prepared);
@@ -782,7 +782,7 @@ const createUnifiClient = () => { probes.clientCreations++; throw Error('client 
     assert.equal((await jwt.invoke()).structuredContent.status, 'verified');
     assert.equal(jwt.mutations()[0].headers['x-csrf-token'], 'csrf-fixture');
     const f = controlsFixture('network', 'wifi-enable');
-    const original = f.tool.prepareBeforeToolCallParams(f.params,
+    const original = await f.tool.prepareBeforeToolCallParams(f.params,
       { toolCallId: 'call', hookContext: f.hookContext });
     const final = f.tool.finalizeBeforeToolCallParams(original, original);
     await f.tool.execute('call', final);

@@ -34,6 +34,19 @@ const BROWSER_SCOPE_INPUTS = [
     after: 'let r=Qt(),i=!!e?.agentSessionKey,u=i?r?.includes(`operator.sessions.write`)&&!r.includes(`operator.write`)?[`operator.sessions.write`]:[`operator.write`]:[`operator.admin`];' },
 ];
 
+const BROWSER_SCOPE_INPUTS_2026_11_3 = [
+  { ...BROWSER_SCOPE_INPUTS[0], sha256: '4fcdb704cbfdc7eb934f9cd7fdce0c4179076ef02d60cab33e40a836072b0218',
+    outputSha256: 'c81701963394dadc136d8c778e73af96885c61744f4697a00ddfbcc79f31bb5b' },
+  { ...BROWSER_SCOPE_INPUTS[1], file: 'dist/browser-request-pV9oDwPw.mjs',
+    sha256: 'c126783c9b2db2a7c0f5edd15681368346b792ecd9401ef6ec246ed1e7960e4e',
+    outputSha256: 'e26d31de15076cc30f55169b4775b59c1a0abf3793fa6fb8642f1eb1f88fc2da' },
+  { ...BROWSER_SCOPE_INPUTS[2], file: 'dist/worker/worker-chunk-CPYssXnC.mjs',
+    sha256: 'be0372c10597ad6a022a25703af675b34b487a51b6dd4002bd8b27104cdb5cc8',
+    outputSha256: 'ed8a477b8b858fe253a86b1d62815ce301711de3b371633c8fd785640b7cb9eb',
+    before: BROWSER_SCOPE_INPUTS[2].before.replace('Qt()', 'Kt()'),
+    after: BROWSER_SCOPE_INPUTS[2].after.replace('Qt()', 'Kt()') },
+];
+
 function patchBrowserDashboardScopes(source, input = BROWSER_SCOPE_INPUTS[0]) {
   if (source.split(input.before).length !== 2) {
     throw new Error('Expected one unmodified native Browser dashboard scope selector');
@@ -41,16 +54,27 @@ function patchBrowserDashboardScopes(source, input = BROWSER_SCOPE_INPUTS[0]) {
   return source.replace(input.before, input.after);
 }
 
-function prepareBrowserDashboardScopePatch(root) {
-  return new Map(BROWSER_SCOPE_INPUTS.map(input => {
+function prepareBrowserDashboardScopePatch(root, inputs = BROWSER_SCOPE_INPUTS) {
+  return new Map(inputs.map(input => {
     const file = path.join(root, ...input.file.split('/'));
     const source = fs.readFileSync(file, 'utf8');
     if (createHash('sha256').update(source).digest('hex') !== input.sha256) {
-      throw new Error(`Native Browser does not match the qualified 2026.10.6 input: ${input.file}`);
+      throw new Error(`Unqualified native Browser scope input: ${input.file}`);
     }
-    return [file, patchBrowserDashboardScopes(source, input)];
+    const output = patchBrowserDashboardScopes(source, input);
+    if (input.outputSha256 && createHash('sha256').update(output).digest('hex') !== input.outputSha256) {
+      throw new Error(`Native Browser scope output drift: ${input.file}`);
+    }
+    return [file, output];
   }));
 }
 
+function prepareBrowserDashboardScopePatch2026113(root) {
+  const packageInfo = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+  if (packageInfo.version !== '2026.11.3') throw new Error('Only OpenClaw 2026.11.3 is supported');
+  return prepareBrowserDashboardScopePatch(root, BROWSER_SCOPE_INPUTS_2026_11_3);
+}
+
 module.exports = { prepareBrowserDashboardScopePatch, patchBrowserDashboardScopes,
-  ORIGINAL_DASHBOARD_SCOPES, SESSION_DASHBOARD_SCOPES, BROWSER_SOURCE_SHA256, BROWSER_SCOPE_INPUTS };
+  prepareBrowserDashboardScopePatch2026113, ORIGINAL_DASHBOARD_SCOPES, SESSION_DASHBOARD_SCOPES,
+  BROWSER_SOURCE_SHA256, BROWSER_SCOPE_INPUTS, BROWSER_SCOPE_INPUTS_2026_11_3 };

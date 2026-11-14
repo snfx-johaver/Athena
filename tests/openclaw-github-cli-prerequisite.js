@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const childProcess = require('node:child_process');
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..');
@@ -13,30 +14,18 @@ const dockerfile = fs.readFileSync(dockerfilePath, 'utf8');
 const readme = fs.readFileSync(readmePath, 'utf8');
 const version = '2.67.0';
 
-function selectChecksumLines(manifest, asset) {
-  const matches = manifest.split(/\r?\n/).filter((line) => {
-    const match = /^([a-f\d]{64})\s+\*?(\S+)$/.exec(line);
-    return match && match[2] === asset;
-  });
-  if (matches.length !== 1) throw new Error(`Expected exactly one checksum for ${asset}`);
-  return matches;
-}
-
 console.log('\nOpenClaw native GitHub CLI image prerequisite');
 assert.ok(fs.existsSync(dockerfilePath), 'the OpenClaw upgrade image definition is present');
 assert.match(dockerfile, /gh_version='2\.67\.0'/, 'the upstream CLI version is pinned exactly');
 assert.match(dockerfile, /https:\/\/github\.com\/cli\/cli\/releases\/download\/v\$\{gh_version\}/,
   'downloads come from the upstream cli/cli release');
-assert.match(dockerfile, /gh_\$\{gh_version\}_checksums\.txt/,
-  'the checksum manifest is version-matched to the release');
 assert.match(dockerfile, /dpkg --print-architecture/);
-assert.match(dockerfile, /amd64\|arm64/, 'only the qualified Linux architectures are accepted');
+assert.match(dockerfile, /amd64\) gh_arch=amd64; gh_sha256=d77623479bec017ef8eebadfefc785bafd4658343b3eb6d3f3e26fd5e11368d5/);
+assert.match(dockerfile, /arm64\) gh_arch=arm64; gh_sha256=d286ed158b629cefe4732b4b6865a7e0f763164477e42b91ea4494c1bb241ae0/);
 assert.match(dockerfile, /Unsupported GitHub CLI target architecture/,
   'unsupported architectures fail the image build');
-assert.match(dockerfile, /count != 1/,
-  'missing or ambiguous checksum entries fail instead of silently succeeding');
-assert.match(dockerfile, /sha256sum --check selected-checksum\.txt/,
-  'the selected upstream archive checksum is enforced');
+assert.match(dockerfile, /sha256sum --check -/,
+  'the pinned archive checksum is enforced');
 assert.match(dockerfile, /gh --version/,
   'the built binary version is checked');
 assert.match(dockerfile, /gh version \$\{gh_version\}/,
@@ -51,27 +40,6 @@ assert.match(readme, /Native GitHub skill CLI prerequisite/);
 assert.match(readme, /Frost's encrypted dashboard\s+widget token is a different integration credential/,
   'native and dashboard credential ownership is documented separately');
 
-const asset = `gh_${version}_linux_amd64.tar.gz`;
-const archive = Buffer.from('offline pinned GitHub CLI fixture');
-const digest = crypto.createHash('sha256').update(archive).digest('hex');
-const validManifest = `${digest}  ${asset}\n${'b'.repeat(64)}  gh_${version}_linux_arm64.tar.gz\n`;
-assert.equal(selectChecksumLines(validManifest, asset).length, 1,
-  'a unique exact upstream asset checksum is selected');
-assert.equal(
-  crypto.createHash('sha256').update(archive).digest('hex'),
-  /^([a-f\d]{64})/.exec(selectChecksumLines(validManifest, asset)[0])[1],
-  'the selected manifest digest matches the exact archive bytes'
-);
-assert.throws(() => selectChecksumLines(validManifest, 'gh_9.9.9_linux_amd64.tar.gz'),
-  /exactly one checksum/, 'a missing checksum fails closed');
-assert.throws(() => selectChecksumLines(`${validManifest}${'c'.repeat(64)}  ${asset}\n`, asset),
-  /exactly one checksum/, 'duplicate checksum entries fail closed');
-assert.notEqual(
-  crypto.createHash('sha256').update(Buffer.from('altered archive')).digest('hex'),
-  /^([a-f\d]{64})/.exec(selectChecksumLines(validManifest, asset)[0])[1],
-  'altered archive bytes fail the checksum control'
-);
-
 const bash = process.platform === 'win32'
   ? [
     'C:\\Program Files\\Git\\bin\\bash.exe',
@@ -79,6 +47,27 @@ const bash = process.platform === 'win32'
   ].find((candidate) => fs.existsSync(candidate))
   : 'bash';
 assert.ok(bash, 'a shell is available to execute the extracted Dockerfile version guard');
+const checksumGuard = dockerfile.split(/\r?\n/).find(line => line.includes('sha256sum --check -;'));
+assert.ok(checksumGuard, 'the actual Dockerfile checksum guard is extractable');
+const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'openclaw-gh-check-'));
+try {
+  const asset = `gh_${version}_linux_amd64.tar.gz`;
+  const archive = Buffer.from('offline pinned GitHub CLI fixture');
+  const digest = crypto.createHash('sha256').update(archive).digest('hex');
+  const archivePath = path.join(tempDir, asset);
+  fs.writeFileSync(archivePath, archive);
+  const runChecksum = () => childProcess.spawnSync(bash, ['-c', checksumGuard.replace(/\\\s*$/, '')], {
+    cwd: tempDir, encoding: 'utf8',
+    env: { ...process.env, gh_sha256: digest, gh_asset: asset },
+  });
+  assert.equal(runChecksum().status, 0, 'exact bytes pass the extracted image checksum guard');
+  fs.writeFileSync(archivePath, 'altered archive');
+  assert.notEqual(runChecksum().status, 0, 'altered bytes fail the extracted image checksum guard');
+  fs.unlinkSync(archivePath);
+  assert.notEqual(runChecksum().status, 0, 'a missing archive fails the extracted image checksum guard');
+} finally {
+  fs.rmSync(tempDir, { recursive: true, force: true });
+}
 const guardStart = dockerfile.indexOf('gh_version_output="$(gh --version)";');
 const guardEnd = dockerfile.indexOf('rm -rf /usr/local/src/github-cli', guardStart);
 assert.ok(guardStart >= 0 && guardEnd > guardStart, 'the actual Dockerfile version guard is extractable');
@@ -116,4 +105,4 @@ for (const [mode, description] of [
   assert.notEqual(result.status, 0, description);
 }
 
-console.log('  25 checks passed');
+console.log('  GitHub CLI prerequisite controls passed');

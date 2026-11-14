@@ -78,6 +78,7 @@ async function main() {
   const env = { read: process.env.SNFX_KNOWLEDGE_READ_TOKEN, publish: process.env.SNFX_FROST_INGEST_TOKEN };
   const calls = [], writes = [], errors = [];
   let rejectSecond = false, missingObservations = false, revoked = false, revokeAfterWrite = false;
+  let admitted = false;
   const originalNow = Date.now;
   try {
     fs.writeFileSync(path.join(workspace, 'FROST.md'), sources.guidance.value.text);
@@ -101,6 +102,7 @@ async function main() {
         boards: { personas: ['keeper'] },
       };
       else if (url.pathname.endsWith('/boards')) {
+        assert.equal(admitted, true, 'Board HTTP writes must begin inside retained native admission');
         const board = JSON.parse(options.body).boards[0];
         writes.push(board);
         if (rejectSecond && board.slug.endsWith('knowledge-browser')) {
@@ -132,13 +134,20 @@ async function main() {
       assertInvocationCurrent() { if (revoked) throw new Error('Revoked native invocation'); },
     };
     let sequence = 0;
-    async function invoke(name, params, actor = context, mode = 'full', signal) {
+    async function invoke(name, params, actor = context, mode = 'full', signal, tighten = false) {
       const toolCallId = `fixture-${++sequence}`;
+      const reader = async () => mode;
+      reader.withCurrent = async consume => {
+        const current = await reader();
+        admitted = true;
+        try { consume(current); } finally { admitted = false; }
+      };
       const hookContext = { ...actor, runId: '123e4567-e89b-42d3-a456-426614174001',
-        getPermissionMode: () => mode };
+        getPermissionMode: reader };
       const tool = registered[name].create(actor);
-      const prepared = tool.prepareBeforeToolCallParams(params, { toolCallId, hookContext, signal });
+      const prepared = await tool.prepareBeforeToolCallParams(params, { toolCallId, hookContext, signal });
       const finalized = tool.finalizeBeforeToolCallParams(prepared, prepared);
+      if (tighten) mode = 'read-only';
       return JSON.parse((await tool.execute(toolCallId, finalized, signal)).content[0].text);
     }
     const [snapshot, concurrent] = await Promise.all([
@@ -158,7 +167,9 @@ async function main() {
     await assert.rejects(invoke('keeper_board_publish', { snapshot_id: snapshot.snapshot_id },
       { ...context, sessionKey: 'agent:main:different' }), /another native session/);
     await assert.rejects(invoke('keeper_board_publish', { snapshot_id: snapshot.snapshot_id }, context,
-      'read-only'), /final-effect authority/);
+      'read-only'), /final effect authority/);
+    await assert.rejects(invoke('keeper_board_publish', { snapshot_id: snapshot.snapshot_id }, context,
+      'full', undefined, true), /final effect authority/);
     const controller = new AbortController();
     controller.abort(new Error('Fixture cancelled'));
     await assert.rejects(invoke('keeper_board_publish', { snapshot_id: snapshot.snapshot_id }, context,
