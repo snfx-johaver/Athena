@@ -46,6 +46,7 @@
     disabled: 'is-disabled',
     degraded: 'is-degraded',
   };
+  const COMPONENT_STATUSES = ['live', 'logging', 'down', 'unknown', 'stale', 'configured', 'standby', 'disabled', 'degraded'];
 
   // Plain-English readings of the server's machine reasons. An unrecognised
   // reason falls through to the raw string rather than being dropped: a reason
@@ -80,6 +81,60 @@
   let pollTimer = null;
   let ollamaJobTimer = null;
   const universes = new Map();
+  const routingViews = new Set();
+  let sharedArchitecture = null;
+
+  function synchronizeArchitecture(section, readings, account = state) {
+    if (account !== state) return;
+    const validated = sectionSnapshot(section.status);
+    if (validated.topology !== section.topology) throw new Error('Architecture snapshot topology changed.');
+    const checkedAt = value => typeof value === 'number' ? value : Date.parse(value);
+    if (sharedArchitecture && checkedAt(section.status.checkedAt) < checkedAt(sharedArchitecture.section.status.checkedAt)) {
+      ({ section, readings } = sharedArchitecture);
+    } else {
+      sharedArchitecture = { section, readings: { ...readings } };
+    }
+    Object.assign(state, section, { error: null });
+    if (readings) Object.assign(state.readings, readings);
+    for (const view of routingViews) {
+      if (view.signal.aborted) continue;
+      try { view.update(section, readings); }
+      catch (error) {
+        if (!view.fail) throw error;
+        view.fail(error);
+      }
+    }
+    if (state.loaded) paintAll();
+  }
+
+  function watchRoutingSnapshot(host, signal, refresh) {
+    let timer = null, pending = false, stopped = false;
+    const schedule = delay => {
+      clearTimeout(timer);
+      if (!stopped) timer = setTimeout(poll, delay);
+    };
+    async function poll() {
+      if (stopped || signal.aborted) return;
+      if (pending || document.hidden || !host.getClientRects().length) {
+        schedule(POLL_MS);
+        return;
+      }
+      pending = true;
+      try { await refresh(); }
+      finally { pending = false; schedule(POLL_MS); }
+    }
+    const visible = () => { if (!document.hidden && !pending) schedule(0); };
+    const stop = () => {
+      stopped = true;
+      clearTimeout(timer);
+      document.removeEventListener('visibilitychange', visible);
+      signal.removeEventListener('abort', stop);
+    };
+    document.addEventListener('visibilitychange', visible);
+    signal.addEventListener('abort', stop, { once: true });
+    schedule(POLL_MS);
+    return stop;
+  }
 
   function clearUniverses(host) {
     for (const [root, universe] of universes) {
@@ -89,7 +144,7 @@
 
   function initialState() {
     return {
-      loaded: false, topology: null, status: null, tab: null, busy: false, deepLinkApplied: false,
+      loaded: false, topology: null, status: null, tab: null, busy: false, deepLinkApplied: false, statusFilter: 'all',
       readings: {},
       ollama: { data: null, pending: false, error: null, details: null, detailPending: false,
         query: '', operation: null, operationError: null, submitting: false, edit: null },
@@ -316,9 +371,15 @@
     if (!el || !system) return;
     const focused = el.contains(document.activeElement) ? document.activeElement?.dataset.archComponent : null;
     const inventory = system.inventory;
-    el.innerHTML = '<div class="grid g3">' + system.layers.filter(layer =>
-      system.nodes.some(node => node.layer === layer.id)).map(layer => {
-        const members = system.nodes.filter(node => node.layer === layer.id);
+    const visible = system.nodes.filter(node => state.statusFilter === 'all'
+      || componentStatus(node) === state.statusFilter);
+    el.innerHTML = '<p class="arch-summary-detail" role="status">Showing ' + visible.length + ' of '
+      + system.nodes.length + ' blueprint components'
+      + (state.statusFilter === 'all' ? '.' : ' with status ' + esc(state.statusFilter) + '.')
+      + '</p>' + (!visible.length ? '<p class="arch-empty">No components match this status in the current snapshot.</p>' : '')
+      + '<div class="grid g3">' + system.layers.filter(layer =>
+      visible.some(node => node.layer === layer.id)).map(layer => {
+        const members = visible.filter(node => node.layer === layer.id);
         return '<div class="node b"><div class="t">' + esc(layer.label) + '</div><div class="d">'
           + members.map(node => {
             const evidence = routingEvidence(node);
@@ -332,7 +393,7 @@
         + '. ' + esc(inventory.source) + '. Not a current health reading.</p>' : '') + '</details>';
     const links = state.topology?.configuration?.links;
     const currentLinks = links?.filter(link => link.state !== 'retired-reference');
-    if (Array.isArray(currentLinks)) el.innerHTML += '<h3>Application connections</h3><p class="arch-summary-detail">configured, not health-probed</p><p>'
+    if (Array.isArray(currentLinks) && ['all', 'configured'].includes(state.statusFilter)) el.innerHTML += '<h3>Application connections</h3><p class="arch-summary-detail">configured, not health-probed</p><p>'
       + (currentLinks.length ? currentLinks.map(link => pill(link.name)).join(' ')
         : 'No infrastructure links configured.')
       + '</p>';
@@ -396,16 +457,25 @@
     const el = host.querySelector('.arch-counts');
     if (!el) return;
     const nodes = (state.status?.system || state.topology?.system)?.nodes || [];
-    const tally = { live: 0, logging: 0, down: 0, unknown: 0, stale: 0, configured: 0, standby: 0, disabled: 0, degraded: 0 };
+    const tally = Object.fromEntries(COMPONENT_STATUSES.map(key => [key, 0]));
     nodes.forEach(node => {
-      const evidence = routingEvidence(node);
-      const key = evidence.state === 'live' && evidence.source === 'loki' ? 'logging'
-        : evidence.state === 'implemented' ? 'configured'
-        : STATE_CLASS[evidence.state] ? evidence.state : 'unknown';
-      tally[key]++;
+      tally[componentStatus(node)]++;
     });
     el.innerHTML = '<span>Blueprint components:</span>' + Object.keys(tally).map(k =>
       statusChip(k, tally[k] + ' ' + k)).join('');
+    const filter = host.querySelector('.arch-status-filter');
+    if (filter) {
+      filter.innerHTML = '<option value="all">All statuses (' + nodes.length + ')</option>'
+        + COMPONENT_STATUSES.map(key => '<option value="' + key + '">' + key[0].toUpperCase()
+          + key.slice(1) + ' (' + tally[key] + ')</option>').join('');
+      filter.value = state.statusFilter;
+    }
+  }
+  function componentStatus(node, model = state) {
+    const evidence = routingEvidence(node, model);
+    return evidence.state === 'live' && evidence.source === 'loki' ? 'logging'
+      : evidence.state === 'implemented' ? 'configured'
+        : STATE_CLASS[evidence.state] ? evidence.state : 'unknown';
   }
 
   function compactArchitecturePanel(panel) {
@@ -772,6 +842,9 @@
   }
 
   window.mountFrostRoutingWidget = async function (host, signal, refresh) {
+    const account = state;
+    const lifetime = new AbortController();
+    signal = AbortSignal.any([signal, lifetime.signal]);
     const read = async url => {
       const response = await fetch(url, {
         signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]), cache: 'no-store', credentials: 'same-origin',
@@ -781,6 +854,7 @@
     };
     const { topology, status } = sectionSnapshot(await read(STATUS_URL));
     signal.throwIfAborted();
+    if (account !== state) throw new Error('Architecture session changed.');
     const model = Object.assign(initialState(), { topology, status, dialogTitleId: 'frost-routing-component-title' });
     Object.assign(model.routing, {
       scope: 'routing',
@@ -810,11 +884,45 @@
     });
     await readOperationalData(model);
     signal.throwIfAborted();
+    if (account !== state) throw new Error('Architecture session changed.');
+    const note = container.querySelector('.frost-cc-visual-note');
+    const updateNote = () => {
+      const checkedAt = typeof model.status.checkedAt === 'number' ? model.status.checkedAt
+        : Date.parse(model.status.checkedAt);
+      const age = Date.now() - checkedAt;
+      const stale = model.status.stale || !Number.isFinite(age) || age < 0
+        || age > (model.status.ttlMs || SNAPSHOT_TTL_MS);
+      note.setAttribute('role', model.error ? 'alert' : 'status');
+      note.textContent = (model.error ? model.error + ' Previous snapshot retained. ' : '')
+        + 'Architecture revision ' + model.status.revision + '. '
+        + (Number.isFinite(age) && age >= 0 ? 'Checked ' + ago(age) + '. ' : 'Observation time unavailable. ')
+        + (stale ? 'Stale evidence; not verified live. ' : '')
+        + 'Same source as Architecture; refreshes while visible.';
+    };
+    const subscription = { signal, fail(error) {
+      clearUniverses(container);
+      container.dataset.archRevision = '';
+      container.querySelector('.arch-panel').innerHTML = '<p class="arch-error" role="alert">Routing view unavailable.</p>';
+      note.setAttribute('role', 'alert');
+      note.textContent = 'Routing rendering failed: ' + error.message + '.';
+    }, update(section, readings) {
+      const changed = container.dataset.archRevision !== section.topology.revision;
+      const flowTab = section.topology.tabs.find(tab => tab.id === 'flow');
+      if (!flowTab) throw new Error('Architecture routing tab is unavailable.');
+      Object.assign(model, section, { error: null });
+      if (readings) Object.assign(model.readings, readings);
+      if (changed) {
+        clearUniverses(container);
+        renderTabContent(container.querySelector('.arch-panel'), flowTab, model);
+      }
+      container.dataset.archRevision = model.status.revision;
+      paintRouting(container, model);
+      updateNote();
+    } };
     model.refresh = async button => {
       if (model.busy) return;
       model.busy = true;
       button.disabled = true;
-      const note = container.querySelector('[role="status"], [role="alert"]');
       note.setAttribute('role', 'status');
       note.textContent = 'Refreshing routing map...';
       try {
@@ -823,27 +931,42 @@
           signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
         });
         if (!response.ok) throw new Error('Architecture refresh HTTP ' + response.status);
-        const { topology, status } = sectionSnapshot(await response.json());
+        const section = sectionSnapshot(await response.json());
         signal.throwIfAborted();
-        Object.assign(model, { topology, status });
+        Object.assign(model, section);
         await readOperationalData(model);
         signal.throwIfAborted();
         model.routing.fit = model.routing.mode === 'flat';
-        clearUniverses(container);
-        const flowTab = topology.tabs.find(tab => tab.id === 'flow');
-        if (!flowTab) throw new Error('Architecture routing tab is unavailable.');
-        renderTabContent(container.querySelector('.arch-panel'), flowTab, model);
-        paintRouting(container, model);
-        note.textContent = 'Routing map refreshed.';
+        // Rebuild the editable Architecture tab after an explicit refresh even if its revision is unchanged.
+        container.dataset.archRevision = '';
+        synchronizeArchitecture(section, model.readings, account);
       } catch (error) {
         if (!signal.aborted) {
-          note.setAttribute('role', 'alert');
-          note.textContent = 'Routing refresh failed: ' + error.message;
+          model.error = 'Routing refresh failed: ' + error.message + '.';
+          paintRouting(container, model);
+          updateNote();
         }
       } finally { model.busy = false; button.disabled = false; }
     };
     wire(container, model);
-    paintRouting(container, model);
+    const poll = async () => {
+      if (model.busy || account !== state) return;
+      model.busy = true;
+      try {
+        const section = sectionSnapshot(await read(STATUS_URL));
+        signal.throwIfAborted();
+        Object.assign(model, section);
+        await readOperationalData(model);
+        signal.throwIfAborted();
+        synchronizeArchitecture(section, model.readings, account);
+      } catch (error) {
+        if (!signal.aborted && account === state) {
+          model.error = 'Routing update failed: ' + error.message + '.';
+          paintRouting(container, model);
+          updateNote();
+        }
+      } finally { model.busy = false; }
+    };
     let width = container.getBoundingClientRect().width;
     const resize = new ResizeObserver(entries => {
       const next = entries[0]?.contentRect?.width || 0;
@@ -853,11 +976,27 @@
       paintRouting(container, model);
     });
     resize.observe(container);
-    return { destroy() {
+    let disposed = false, stopPolling = () => {};
+    const destroy = () => {
+      if (disposed) return;
+      disposed = true;
+      lifetime.abort();
+      stopPolling();
+      routingViews.delete(subscription);
       resize.disconnect();
       clearUniverses(container);
       container.remove();
-    } };
+      signal.removeEventListener('abort', destroy);
+    };
+    subscription.destroy = destroy;
+    signal.addEventListener('abort', destroy, { once: true });
+    try {
+      signal.throwIfAborted();
+      routingViews.add(subscription);
+      synchronizeArchitecture({ topology: model.topology, status: model.status }, model.readings, account);
+      stopPolling = watchRoutingSnapshot(host, signal, poll);
+    } catch (error) { destroy(); throw error; }
+    return { destroy };
   };
 
   function routingSubtitle(node, evidence) {
@@ -1576,7 +1715,10 @@
       + '<div class="arch-bar">'
         + '<div class="arch-meta"><div class="arch-meta-text"></div>'
         + '<div class="arch-counts"></div></div>'
-        + '<button type="button" class="arch-refresh">Refresh now</button>'
+        + '<div class="arch-bar-controls"><label class="arch-filter-label">Whole stack status'
+          + '<select class="arch-status-filter" aria-label="Filter blueprint components by status">'
+          + '<option value="all">All statuses</option></select></label>'
+          + '<button type="button" class="arch-refresh">Refresh now</button></div>'
       + '</div>'
       + '<div class="arch-figures"></div>'
       + '<nav class="arch-view-menu" aria-label="Grid views">'
@@ -1641,7 +1783,7 @@
     btn.textContent = 'Refresh now';
     btn.disabled = false;
     state.busy = false;
-    paintAll();
+    synchronizeArchitecture({ topology: state.topology, status: state.status }, state.readings, current);
   }
 
   function wire(host, model) {
@@ -1724,6 +1866,13 @@
       paintRouting(host, model);
     });
     host.addEventListener('change', e => {
+      if (e.target.matches('.arch-status-filter')) {
+        const value = e.target.value;
+        if (value !== 'all' && !COMPONENT_STATUSES.includes(value)) return;
+        currentState().statusFilter = value;
+        paintStack(host);
+        return;
+      }
       if (e.target.matches('[data-routing-picker]') && e.target.value) inspectComponent(host, e.target.value, model);
     });
     host.addEventListener('close', e => {
@@ -1921,7 +2070,7 @@
 
     await readOperationalData(current);
     if (state !== current) return;
-    paintAll();
+    synchronizeArchitecture({ topology: state.topology, status: state.status }, state.readings, current);
 
     if (state !== current) return;
     if (!state.deepLinkApplied) {
@@ -1940,8 +2089,10 @@
     }
     // Operational endpoints refresh each minute; the Architecture sweep retains its server TTL.
     if (pollTimer) clearInterval(pollTimer);
+    let pollPending = false;
     pollTimer = setInterval(async () => {
-      if (document.hidden || !Array.from(hosts()).some(host => host.getClientRects().length)) return;
+      if (pollPending || current.busy || document.hidden || !Array.from(hosts()).some(host => host.getClientRects().length)) return;
+      pollPending = true;
       try {
         const [status] = await Promise.all([
           getJSON(STATUS_URL), readOperationalData(current),
@@ -1949,7 +2100,8 @@
         if (state !== current) return;
         Object.assign(state, sectionSnapshot(status), { error: null });
         if (current.tab === 'ollama') await readOllama(Array.from(hosts())[0]);
-        paintAll();
+        if (state !== current) return;
+        synchronizeArchitecture({ topology: state.topology, status: state.status }, state.readings, current);
       } catch (err) {
         if (state !== current) return;
         state.error = 'Architecture update failed: ' + err.message + '. Previous snapshot retained.';
@@ -1958,7 +2110,7 @@
           if (button) button.textContent = 'Update failed: ' + err.message;
         });
         paintAll();
-      }
+      } finally { pollPending = false; }
     }, POLL_MS);
   }
   window.loadArchitecture = loadArchitecture;
@@ -1999,6 +2151,9 @@
   // load bind a second handler to the same element and fire every tab click
   // twice.
   function resetArchitecture() {
+    for (const view of routingViews) view.destroy?.();
+    routingViews.clear();
+    sharedArchitecture = null;
     if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
     state = initialState();
     clearUniverses();

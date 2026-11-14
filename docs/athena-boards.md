@@ -2,11 +2,18 @@
 
 Boards are persistent reports and decision dashboards. Roles/personas organize
 them; a role is not evidence that an agent or runtime is running. The current
-Boards UI, Council configuration, Executive / Actions / Markdown / History
+Boards UI, Council configuration, Executive / Markdown / History
 views remain available. Roles appear once, in architecture order; producer
 categories and the duplicate Recent Activity list are not separate products.
 Shared roles retain WORK (Scout) and PRIVATE (OpenClaw) lists. CURATOR is a link
 to Media, not another media dashboard.
+
+Executive findings contain their source-bound controls directly, once per action
+identity. Unbound commands appear as available controls in the same overview,
+not invented outstanding obligations or KPI counts. Pending requests, errors,
+approval/send previews and resolved-item reopen controls remain accessible.
+Team Pulse retains its employee preparation and source context within Executive.
+Older Actions deep links resolve to Executive; there is no separate Actions tab.
 
 Agent widgets use the same canonical product catalogue and executive source/
 freshness model as Boards. Compact previews keep Work and Private assessments
@@ -28,6 +35,13 @@ Use the [Scout alignment prompt](scout-board-alignment-prompt.md) for work
 publishing, WorkIQ insights/learnings and the separate work ENVOY queue.
 See [deployment and verification](#deployment-and-verification) before claiming
 the running sources or automation jobs have been repaired.
+
+Generated generic private refresh instructions request only their own
+`presentation_catalog({"persona":"..."})` and discover exact tools with limit 1.
+They do not load the full widget inventory before source reads. This bounds
+discovery context; it does not by itself qualify a model-authored report or
+repair unavailable source access. Existing jobs require a reviewed message-only
+update and real source/publication acceptance before this is a live repair.
 
 ## Publishing contract
 

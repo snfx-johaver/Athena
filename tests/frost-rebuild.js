@@ -203,6 +203,9 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert.doesNotMatch(job.nativeArguments.at(-1), /boardId=open-loops/);
   assert.match(job.nativeArguments.at(-1), /title=Daily Brief \+ Open Loops/);
   assert.match(job.nativeArguments.at(-1), /Discover presentation_catalog and presentation_publish_board by their exact tool names/);
+  assert.match(job.nativeArguments.at(-1), /tool_search limit:1 for each exact tool name/);
+  assert.match(job.nativeArguments.at(-1), /presentation_catalog only with \{"persona":"nexus"\}/);
+  assert.match(job.nativeArguments.at(-1), /do not call the unfiltered catalogue or enumerate all tools or skills/);
   assert.match(job.nativeArguments.at(-1), /Tool search finds tools, not skills/);
   assert.match(job.nativeArguments.at(-1), /invoke it only through the declared tool_call wrapper using the exact id returned by tool_search/);
   assert.match(job.nativeArguments.at(-1), /Pass args as an object matching the discovered schema/);

@@ -88,7 +88,7 @@ function control(label, fn) {
   console.log('  ok  control: ' + label);
 }
 
-function rendererHarness(mutate = source => source) {
+function rendererHarness(mutate = source => source, environment = {}) {
   const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
   assert.match(source, /scope: 'routing'[^]*mode: 'flat'[^]*fit: true/);
   assert.match(source, /await readOperationalData\(model\)[^]*paintRouting\(container, model\)/);
@@ -114,12 +114,15 @@ function rendererHarness(mutate = source => source) {
   vm.runInNewContext(mutate(source).replace(/\}\)\(\);\s*$/, `
     window.test = {
       initialState, compactArchitecturePanel, compactMetrics, routingPoint, paintRouting, paintStack, routingEvidence, wire,
-      paintExecutive, statusChip, renderTabContent, paintOllama,
+      paintExecutive, paintCounts, componentStatus, statusChip, renderTabContent, paintOllama,
       toggleAllSections, updateExpandControl, shell, routingShell, readOperationalData,
+      synchronizeArchitecture, watchRoutingSnapshot,
+      subscribe(view) { routingViews.add(view); },
       setState(value) { state = value; }
     };
   })();`), {
     window, document: { createElement: element, activeElement: null },
+    ...environment,
   });
   assert.ok(window.test, 'the real renderer must be loaded by the harness');
   return { api: window.test, element, created };
@@ -772,6 +775,85 @@ async function main() {
   });
 
   check('main controls follow the new account state after authentication reset', () => assertMainControlsAfterReset());
+  check('canonical snapshots synchronize routing subscribers without changing navigation or accepting stale account/older revisions', () => {
+    const { api } = rendererHarness();
+    const account = api.initialState();
+    account.routing.zoom = 2;
+    account.statusFilter = 'down';
+    api.setState(account);
+    const received = [];
+    const failures = [];
+    const active = new AbortController(), stopped = new AbortController();
+    stopped.abort();
+    api.subscribe({ signal: active.signal, update: (...args) => received.push(args) });
+    api.subscribe({ signal: active.signal, update: () => { throw new Error('broken widget'); },
+      fail: error => failures.push(error.message) });
+    api.subscribe({ signal: stopped.signal, update: () => assert.fail('aborted widget received private state') });
+    const section = (revision, checkedAt) => {
+      const topology = { revision, tabs: [{ id: 'flow', revision }] };
+      return { topology, status: { revision, checkedAt, topology } };
+    };
+    const newest = section('new', 2000), older = section('old', 1000);
+    const readings = { gateway: { checkedAt: 2000, data: { current: true } } };
+    api.synchronizeArchitecture(newest, readings, account);
+    assert.equal(account.topology, newest.topology);
+    assert.equal(received[0][0].status, newest.status);
+    assert.deepEqual(failures, ['broken widget'], 'one failed renderer cannot poison other subscribers');
+    api.synchronizeArchitecture(older, {}, account);
+    assert.equal(account.status.revision, 'new', 'late older snapshot cannot roll back either view');
+    assert.equal(received.at(-1)[0].status.revision, 'new');
+    assert.equal(account.readings.gateway, readings.gateway);
+    assert.equal(account.routing.zoom, 2);
+    assert.equal(account.statusFilter, 'down');
+    assert.throws(() => api.synchronizeArchitecture({ ...newest, topology: older.topology }, {}, account),
+      /topology changed/);
+    const count = received.length;
+    api.setState(api.initialState());
+    api.synchronizeArchitecture(newest, readings, account);
+    assert.equal(received.length, count, 'old account cannot repopulate a new view');
+  });
+  await checkAsync('routing snapshot polling is visible-only, single-flight, resumes promptly and stops on abort', async () => {
+    const timers = new Map(), events = new Map();
+    let next = 0, visible = true, calls = 0, release;
+    const document = { hidden: false, addEventListener: (name, handler) => events.set(name, handler),
+      removeEventListener: name => events.delete(name) };
+    const { api } = rendererHarness(undefined, { document,
+      setTimeout: (fn, delay) => { timers.set(++next, { fn, delay }); return next; },
+      clearTimeout: id => timers.delete(id) });
+    const signal = new AbortController();
+    const stop = api.watchRoutingSnapshot({ getClientRects: () => visible ? [{}] : [] }, signal.signal,
+      async () => { calls++; await new Promise(resolve => { release = resolve; }); });
+    const fire = () => {
+      const [id, entry] = timers.entries().next().value;
+      timers.delete(id);
+      return entry.fn();
+    };
+    assert.equal([...timers.values()][0].delay, 60000);
+    let pending = fire();
+    assert.equal(calls, 1);
+    events.get('visibilitychange')();
+    assert.equal(timers.size, 0, 'resume cannot start a concurrent read');
+    release();
+    await pending;
+    document.hidden = true;
+    await fire();
+    assert.equal(calls, 1);
+    document.hidden = false;
+    visible = false;
+    await fire();
+    assert.equal(calls, 1);
+    visible = true;
+    events.get('visibilitychange')();
+    assert.equal([...timers.values()][0].delay, 0);
+    pending = fire();
+    assert.equal(calls, 2);
+    signal.abort();
+    release();
+    await pending;
+    assert.equal(timers.size, 0);
+    assert.equal(events.size, 0);
+    stop();
+  });
   control('capturing the previous account model is rejected', () =>
     assertMainControlsAfterReset(source => source.replace('function wire(host, model)', 'function wire(host, model = state)')));
 
@@ -909,6 +991,54 @@ async function main() {
     const css = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.css'), 'utf8');
     assert.match(css, /\.arch-stack-overview \[data-arch-component\]\s*\{[^}]*min-height:\s*44px;[^}]*max-width:\s*100%/);
     assert.match(css, /\[data-arch-component\]:focus-visible/);
+  });
+  check('status filter and counts share exact evidence semantics and retain the selection across snapshots', () => {
+    const { api, element } = rendererHarness();
+    const model = api.initialState();
+    model.topology = { system: { nodes: [], edges: [], layers: [{ id: 'fixture', label: 'Fixture layer' }],
+      coverage: { note: 'Fixture coverage' } } };
+    model.status = { checkedAt: Date.now(), nodes: {} };
+    const states = ['live', 'logging', 'down', 'unknown', 'stale', 'configured', 'standby', 'disabled', 'degraded'];
+    for (const key of states) {
+      const node = { id: 'fixture-' + key, binding: 'binding-' + key, layer: 'fixture', label: 'Component ' + key, detail: 'Fixture' };
+      model.topology.system.nodes.push(node);
+      model.status.nodes[node.binding] = { state: key === 'logging' ? 'live' : key === 'configured' ? 'implemented' : key,
+        source: key === 'logging' ? 'loki' : 'http', reason: 'fixture', observedAt: Date.now() };
+      assert.strictEqual(api.componentStatus(node, model), key);
+    }
+    api.setState(model);
+    const content = element('section'), counts = element('div'), filter = element('select');
+    const host = { querySelector: selector => selector === '.arch-stack-content' ? content
+      : selector === '.arch-counts' ? counts : filter };
+    for (const key of states) {
+      model.statusFilter = key;
+      api.paintStack(host);
+      api.paintCounts(host);
+      assert.strictEqual((content.innerHTML.match(/data-arch-component=/g) || []).length, 1);
+      assert.match(content.innerHTML, new RegExp(`data-arch-component="fixture-${key}"`));
+      assert.strictEqual(filter.value, key);
+      assert.match(filter.innerHTML, new RegExp(`value="${key}">${key[0].toUpperCase() + key.slice(1)} \\(1\\)`));
+    }
+    model.statusFilter = 'live';
+    assert.doesNotMatch(content.innerHTML, /data-arch-component="fixture-live"/,
+      'the prior degraded selection must not be mistaken for a new live render');
+    api.paintStack(host);
+    assert.doesNotMatch(content.innerHTML, /fixture-logging/);
+    model.status.nodes['binding-live'].state = 'unknown';
+    api.paintStack(host);
+    api.paintCounts(host);
+    assert.match(content.innerHTML, /No components match/);
+    assert.strictEqual(filter.value, 'live', 'refresh must not silently reset the chosen status');
+    model.statusFilter = 'all';
+    api.paintStack(host);
+    assert.strictEqual((content.innerHTML.match(/data-arch-component=/g) || []).length, states.length);
+    const events = {};
+    api.wire({ ...host, addEventListener: (name, handler) => { events[name] = handler; } });
+    events.change({ target: { matches: () => true, value: 'logging' } });
+    assert.strictEqual(model.statusFilter, 'logging');
+    assert.match(content.innerHTML, /fixture-logging/);
+    assert.doesNotMatch(content.innerHTML, /data-arch-component="fixture-live"/);
+    assert.match(api.shell({ tabs: [] }), /aria-label="Filter blueprint components by status"/);
   });
 
   check('whole-system catalogue covers deployed containers in functional layers without health claims', () => {
