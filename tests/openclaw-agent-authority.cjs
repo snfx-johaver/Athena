@@ -8,6 +8,7 @@ const vm = require('node:vm');
 const { createHash } = require('node:crypto');
 const { AsyncLocalStorage } = require('node:async_hooks');
 const { DatabaseSync } = require('node:sqlite');
+const { pathToFileURL } = require('node:url');
 const { FILES, SUPPORT, CANDIDATE_2026_11_1, patchAuthoritySource, prepareAgentRunAuthorityPatch,
   prepareAgentRunAuthorityPatch2026111 } =
   require('../integrations/openclaw/agent-run-authority.cjs');
@@ -100,9 +101,13 @@ async function checkBridge(bridgeSource = bridgeText) {
   const binding = { agentId: 'main', sessionKey: 'agent:main:fixture',
     sessionId: initial.sessionId, runId: '12345678-1234-4234-8234-123456789abc',
     permissionMode: 'full', assertCurrent() { assert(live, 'Planted revoked run'); } };
-  const keeperSource = fs.readFileSync(path.join(integration, 'snfx-keeper-native', 'index.mjs'), 'utf8')
+  const keeperDirectory = path.join(integration, 'snfx-keeper-native');
+  const rawKeeperSource = fs.readFileSync(path.join(keeperDirectory, 'index.mjs'), 'utf8');
+  assert.equal(rawKeeperSource.split("'./board-tools.mjs'").length, 2);
+  const keeperSource = rawKeeperSource
     .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';",
-      'const definePluginEntry = entry => entry;');
+      'const definePluginEntry = entry => entry;')
+    .replace("'./board-tools.mjs'", JSON.stringify(pathToFileURL(path.join(keeperDirectory, 'board-tools.mjs')).href));
   const keeper = await import('data:text/javascript;base64,' + Buffer.from(keeperSource).toString('base64'));
   const endpoint = 'https://keeper.invalid/api/frost/keeper-native';
   const runtimeConfig = { plugins: { entries: { 'snfx-keeper-native': { enabled: true, config: { endpoint } } } } };

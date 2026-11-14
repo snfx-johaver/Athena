@@ -18,6 +18,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const { splitCssSelectors } = require('./helpers/splitCssSelectors');
 
 let passed = 0;
 let failed = 0;
@@ -176,7 +177,7 @@ const selectors = cssNoComments
   .split('}')
   .map((chunk) => chunk.split('{')[0].trim())
   .filter(Boolean)
-  .flatMap((group) => group.split(',').map((s) => s.trim()))
+  .flatMap(splitCssSelectors)
   .filter((s) => s && !s.startsWith('@') && !/^\d+%$/.test(s) && !/^(from|to)$/.test(s));
 
 check('legacy: the stylesheet has rules to check at all',

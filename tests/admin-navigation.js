@@ -49,6 +49,7 @@ test('old appearance links activate Theme on initial load and direct navigation'
   const links = [...html.matchAll(/class="sidebar-link[^"]*" data-panel="([^"]+)"/g)]
     .map(match => ({ ...node(), dataset: { panel: match[1] } }));
   let hash = '#appearance';
+  let securityLoads = 0;
   const context = {
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
     document: {
@@ -65,6 +66,7 @@ test('old appearance links activate Theme on initial load and direct navigation'
       location: { get hash() { return hash; } },
       history: { replaceState: (_state, _title, value) => { hash = value; } },
       scrollTo() {}, setTimeout: callback => callback(),
+      SNFXAccountSecurity: { load() { securityLoads++; } },
     },
     closeMobileMenu() {}, adminPanelGroups: { design: 'appearance' }, panelLabels: { design: 'Theme' },
     loadDashboard() {}, loadContent() {}, loadPosts() {}, loadSettings() {}, loadIntegrations() {}, loadDatabaseSettings() {},
@@ -78,6 +80,7 @@ test('old appearance links activate Theme on initial load and direct navigation'
   vm.runInNewContext(activate + '\n' + navigate + '\n' + dashboard, context);
   for (const link of links) link.click = () => context.activateAdminPanel(link.dataset.panel);
   context.showDashboard();
+  assert.strictEqual(securityLoads, 1);
   assert.strictEqual(hash, '#design');
   assert.strictEqual(nodes.get('admin-current-panel').textContent, 'Theme');
   hash = '#appearance';

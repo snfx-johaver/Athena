@@ -16,6 +16,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
+const { splitCssSelectors } = require('./helpers/splitCssSelectors');
 
 let passed = 0;
 let failed = 0;
@@ -128,7 +129,7 @@ const selectors = cssCode
   .split('}')
   .map((block) => block.split('{')[0].trim())
   .filter(Boolean)
-  .flatMap((s) => s.split(','))
+  .flatMap(splitCssSelectors)
   .map((s) => s.trim())
   .filter(Boolean)
   // At-rule preludes (@media, @keyframes, @supports) are not selectors, and
