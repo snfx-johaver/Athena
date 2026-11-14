@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.55.1](https://github.com/snfx-johaver/Athena/compare/v5.55.0...v5.55.1) (2026-11-14)
+
+
+### Documentation
+
+* list pinned browser installer regression ([#355](https://github.com/snfx-johaver/Athena/issues/355)) ([6bed8b6](https://github.com/snfx-johaver/Athena/commit/6bed8b6363aef6bdfa3758f95806aa463d108a7c))
+
 ## [5.55.0](https://github.com/snfx-johaver/Athena/compare/v5.54.7...v5.55.0) (2026-11-14)
 
 
