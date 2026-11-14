@@ -1,0 +1,34 @@
+{
+  "id": "snfx-navigator",
+  "name": "Frost Navigator",
+  "description": "Structured journeys inside the existing Frost conversation.",
+  "version": "1.0.0",
+  "categories": ["tools"],
+  "enabledByDefault": false,
+  "activation": { "onStartup": true },
+  "contracts": {
+    "tools": ["frost_navigator"],
+    "gatewayMethodDispatch": ["authenticated-request"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "serverKeyFile": { "type": "string", "minLength": 1 },
+      "browserKey": { "type": "string", "maxLength": 250 },
+      "symbolicPlaces": {
+        "type": "object",
+        "propertyNames": { "pattern": "^[A-Z][A-Z0-9_-]{0,39}$" },
+        "additionalProperties": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["latitude", "longitude"],
+          "properties": {
+            "latitude": { "type": "number", "minimum": -90, "maximum": 90 },
+            "longitude": { "type": "number", "minimum": -180, "maximum": 180 }
+          }
+        }
+      }
+    }
+  }
+}

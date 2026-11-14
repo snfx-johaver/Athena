@@ -263,6 +263,15 @@ chat, for example “Add a task to my personal list” or “Mark that task comp
 “Open the Microsoft To Do widget” uses the existing widget voice commands.
 These are capabilities, not authorization for an agent to invent task changes.
 
+## Frost Navigator
+
+The optional `snfx-navigator` plugin supplies structured, session-bound travel
+calculations to the Navigator widget inside Athena's existing Frost interface.
+It does not replace the conversation, voice pipeline or Weather widget.
+See [Navigator configuration, privacy and acceptance status](../../docs/navigator.md)
+for required Google APIs, restricted key configuration, supported operations,
+retention and the remaining live-runtime qualifications.
+
 ## UniFi Protect camera widget
 
 Update the complete `snfx-unifi/` native extension to version 1.4.0 and reload

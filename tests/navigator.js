@@ -1,0 +1,340 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const { pathToFileURL } = require('node:url');
+const { randomUUID } = require('node:crypto');
+const { createGoogleProvider, decodePolyline } = require('../integrations/openclaw/snfx-navigator/provider.cjs');
+const { createJourneyEngine, validateInput, leaveBy, acceptedCommitments, vehicleReadiness } =
+  require('../integrations/openclaw/snfx-navigator/journey.cjs');
+const { createJourneyStore } = require('../integrations/openclaw/snfx-navigator/store.cjs');
+const { createNavigator, projectReceipt } = require('../lib/navigator');
+const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+const at = Date.parse('2026-11-14T12:00:00Z');
+const origin = { name: 'Origin', coordinates: { latitude: 52, longitude: 4 } };
+const destination = { name: 'Destination', coordinates: { latitude: 53, longitude: 5 } };
+function fixture() {
+  let state = null;
+  let now = at;
+  let routeCalls = 0;
+  const provider = {
+    getMapConfiguration: () => ({ provider: 'google', configured: false, browserKey: '' }),
+    async searchPlaces(query) { return ['a', 'b'].map(id => ({
+      id, name: query + id, coordinates: origin.coordinates, source: 'isolated-test-fixture',
+    })); },
+    async geocode(query) { return this.searchPlaces(query); },
+    async calculateRoutes(from, to, options) {
+      routeCalls++;
+      if (options.avoidArea) throw Object.assign(new Error('unsupported'), { code: 'unsupported-route-constraint' });
+      return [1800, 2160].map((duration, index) => ({
+        id: options.mode + '-' + routeCalls + '-' + index, origin: from, destination: to, waypoints: options.waypoints || [],
+        mode: options.mode || 'driving', distanceMeters: 20000, expectedDurationSeconds: duration,
+        typicalDurationSeconds: duration - 300, liveTrafficAvailable: true, trafficKind: 'test fixture only',
+        confidence: 'isolated fixture', name: 'Fixture route', geometry: [from.coordinates, to.coordinates],
+        dataFreshness: { checkedAt: new Date(now).toISOString(), validUntil: new Date(now + 300000).toISOString() },
+        departureTime: new Date(now).toISOString(), arrivalTime: new Date(now + duration * 1000).toISOString(),
+      }));
+    },
+  };
+  const identity = { sessionId: 'fixture-session', sessionKey: 'agent:main:fixture', assertCurrent() {} };
+  const engine = createJourneyEngine({ provider, now: () => now, read: async () => state,
+    write: async (next, revision) => {
+      if (state && state.revision !== revision) throw new Error('conflict');
+      state = structuredClone(next);
+    } });
+  const execute = input => engine.execute(input, { ...identity,
+    ...(input.operation !== 'snapshot' ? { requireRevision: true } : {}) });
+  const change = input => execute({ ...input, ...(state ? { expectedRevision: state.revision } : {}) });
+  return { execute, change, engine, identity, provider, state: () => state, routes: () => routeCalls,
+    advance(ms) { now += ms; } };
+}
+test('route calculation, follow-ups, alternatives, modes and inspectable leave-by use the same journey', async () => {
+  const f = fixture();
+  await f.execute({ operation: 'snapshot' });
+  const first = await f.change({ operation: 'calculate-route', origin, destination,
+    appointmentStart: '2026-11-15T09:00:00+01:00', buffers: { arrival: 600, walk: 240, parking: 300, uncertainty: 180 } });
+  assert.equal(first.state.journey.leaveBy.recommendedDeparture, '2026-11-15T07:08:00.000Z');
+  const id = first.state.journey.id;
+  const alternative = first.state.journey.routeOptions[1];
+  await f.change({ operation: 'select-route', routeId: alternative.id });
+  assert.equal(f.state().journey.leaveBy.recommendedDeparture, '2026-11-15T07:02:00.000Z');
+  assert.equal(f.state().journey.id, id);
+  await f.change({ operation: 'calculate-route', mode: 'transit' });
+  assert.equal(f.state().journey.id, id);
+  assert.deepEqual(f.state().journey.origin.coordinates, origin.coordinates);
+  await f.change({ operation: 'compare-travel-modes' });
+  assert.deepEqual([...new Set(f.state().journey.routeOptions.map(route => route.mode))], ['driving', 'transit', 'walking']);
+  assert.equal(f.state().journey.id, id);
+  const beforeHandoff = structuredClone(f.state());
+  const handoff = await f.change({ operation: 'handoff-navigation' });
+  assert.equal(handoff.result.requiresUserGesture, true);
+  assert.deepEqual(f.state(), beforeHandoff, 'reviewing navigation must not mutate the journey revision');
+});
+test('missing data and unsupported constraints cannot return healthy success; stale revisions cannot act', async () => {
+  const f = fixture();
+  await assert.rejects(f.change({ operation: 'calculate-route' }), /origin and destination/);
+  await f.change({ operation: 'calculate-route', origin, destination });
+  const before = f.state();
+  await assert.rejects(f.execute({ operation: 'select-route', routeId: before.journey.selectedRouteId,
+    expectedRevision: 'stale' }), /journey changed/i);
+  await assert.rejects(f.change({ operation: 'calculate-route', avoidArea: 'City' }), /unsupported/);
+  assert.deepEqual(f.state(), before);
+  assert.throws(() => validateInput({ operation: 'snapshot', origin }), /Unsupported fields/);
+  assert.throws(() => validateInput({ operation: 'calculate-route', query: 'ignored' }), /Unsupported fields/);
+  await assert.rejects(f.change({ operation: 'update-journey' }), /Specify the display state/);
+  assert.throws(() => leaveBy('tomorrow', { expectedDurationSeconds: 30 }), /timezone offset/);
+  assert.throws(() => leaveBy('2026-11-15T09:00:00Z', { expectedDurationSeconds: 30 }, { parking: -1 }), /parking/);
+});
+test('one ambiguous reference is retained and selecting a visible place resumes the original command', async () => {
+  const f = fixture();
+  const response = await f.change({ operation: 'calculate-route', origin, destination: 'Airport' });
+  assert.equal(response.result.clarificationRequired, true);
+  assert.equal(response.state.pendingReference.field, 'destination');
+  assert.equal(f.routes(), 0);
+  const resumed = await f.change({ operation: 'select-place', placeId: 'b' });
+  assert.equal(resumed.capability, 'select-place', 'resuming a route must retain the requested receipt operation');
+  assert.equal(resumed.state.selectedPlaceId, 'b');
+  assert.equal(resumed.state.journey.destination.name, 'Airportb');
+  assert.equal(resumed.state.pendingReference, null);
+  assert.deepEqual(resumed.state.journey.origin.coordinates, origin.coordinates);
+});
+test('display states preserve the journey; clear deletes temporary context and selected places', async () => {
+  const f = fixture();
+  await f.change({ operation: 'calculate-route', origin, destination });
+  const journey = f.state().journey;
+  for (const displayState of ['expanded', 'focused', 'collapsed', 'minimized', 'closed']) {
+    await f.change({ operation: 'update-journey', displayState });
+    assert.deepEqual(f.state().journey, journey);
+  }
+  await f.change({ operation: 'create-journey', persistent: true });
+  assert.equal(f.state().persistent, true);
+  await f.change({ operation: 'clear' });
+  assert.equal(f.state().journey, null);
+  assert.equal(f.state().persistent, false);
+  assert.deepEqual(f.state().places, []);
+});
+test('calendar analysis skips private, unaccepted, online and all-day events and detects impossible travel', async () => {
+  const base = { start: '2026-11-15T09:00:00+01:00', end: '2026-11-15T10:00:00+01:00', response: 'accepted', location: 'Place' };
+  const events = [
+    { ...base, id: 'private', private: true }, { ...base, id: 'online', online: true },
+    { ...base, id: 'declined', response: 'declined' }, { ...base, id: 'tentative', response: 'tentative' },
+    { ...base, id: 'all-day', allDay: true }, { ...base, id: 'missing', location: null },
+  ];
+  assert(acceptedCommitments(events).every(event => event.skipped && event.location === null));
+  const f = fixture();
+  const response = await f.change({ operation: 'build-day-path', events: [
+    { ...base, id: 'first', location: origin },
+    { ...base, id: 'second', start: '2026-11-15T10:10:00+01:00', end: '2026-11-15T11:00:00+01:00', location: destination },
+  ] });
+  assert.equal(response.result[1].status, 'impossible');
+  assert.equal(response.result[1].slackSeconds, -1200);
+  assert.equal(f.routes(), 1);
+});
+test('range sufficiency never becomes vehicle readiness and stale state cannot confirm range', () => {
+  const snapshot = { connectivity: 'connected', estimatedRangeKm: 100, batterySoc: 70,
+    dataFreshness: { checkedAt: new Date(at).toISOString() } };
+  assert.equal(vehicleReadiness(null, { distanceMeters: 10 }, at).status, 'unavailable');
+  assert.equal(vehicleReadiness(snapshot, { distanceMeters: 150000 }, at).status, 'insufficient-range');
+  assert.equal(vehicleReadiness(snapshot, { distanceMeters: 50000 }, at).status, 'range-sufficient');
+  assert.equal(vehicleReadiness(snapshot, { distanceMeters: 50000 }, at + 16 * 60000).status, 'stale');
+});
+test('Google requests are bounded and coordinate-only; no calendar titles or provider credentials enter receipts', async () => {
+  const calls = [];
+  const provider = createGoogleProvider({ readKey: () => 'fixture-key-not-live', now: () => at,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ routes: [{ distanceMeters: 1000, duration: '600s', staticDuration: '500s',
+        polyline: { encodedPolyline: '_p~iF~ps|U_ulLnnqC_mqNvxq`@' } }] }));
+    } });
+  const route = await provider.calculateRoutes({ ...origin, name: 'Confidential meeting' }, destination, { mode: 'driving', avoidTolls: true });
+  assert.deepEqual(JSON.parse(calls[0].init.body).origin.location.latLng, origin.coordinates);
+  assert.doesNotMatch(calls[0].init.body, /Confidential meeting|name|subject/);
+  assert.equal(calls[0].init.headers['X-Goog-Api-Key'], 'fixture-key-not-live');
+  assert.equal(JSON.parse(calls[0].init.body).routeModifiers.avoidTolls, true);
+  assert.equal(route[0].expectedDurationSeconds, 600);
+  assert.equal(route[0].geometry.length, 3);
+  await assert.rejects(provider.calculateRoutes(origin, destination, { avoidArea: 'City' }), /not supported/);
+  assert.equal(calls.length, 1);
+  await assert.rejects(createGoogleProvider({ readKey: () => '' }).calculateRoutes(origin, destination), /credentials/);
+  assert.throws(() => decodePolyline('abc'), /geometry/);
+  const longGeometry = decodePolyline('_p~iF~ps|U' + 'AC'.repeat(2999));
+  assert.equal(longGeometry.length, 1500, 'provider geometry must fit the actual map vertex ceiling');
+  assert.deepEqual(longGeometry[0], { latitude: 38.5, longitude: -120.2 });
+  assert.deepEqual(longGeometry.at(-1), { latitude: 38.52999, longitude: -120.14002 });
+});
+test('provider HTTP failures, overflow and cancellation do not produce route receipts', async () => {
+  for (const status of [429, 500]) {
+    const provider = createGoogleProvider({ readKey: () => 'fixture-key',
+      fetchImpl: async () => new Response('{}', { status }) });
+    await assert.rejects(provider.calculateRoutes(origin, destination), status === 429 ? /quota/ : /could not complete/);
+  }
+  const oversized = createGoogleProvider({ readKey: () => 'fixture-key', fetchImpl: async () => new Response(' '.repeat(1024 * 1024 + 1)) });
+  await assert.rejects(oversized.calculateRoutes(origin, destination), /exceeded/);
+  const controller = new AbortController(); controller.abort();
+  const provider = createGoogleProvider({ readKey: () => 'fixture-key', fetchImpl: async () => new Response('{}') });
+  await assert.rejects(provider.calculateRoutes(origin, destination, {}, controller.signal));
+});
+test('private saved journeys read back exactly, expire route data and do not leak across sessions', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-navigator-'));
+  let now = at;
+  try {
+    const identity = { agentId: 'main', sessionId: 'one', sessionKey: 'agent:main:one' };
+    const store = createJourneyStore({ root, now: () => now });
+    const bound = store.bind(identity);
+    const state = { schemaVersion: 1, sessionId: 'one', revision: 'one', persistent: true,
+      lastUpdated: new Date(now).toISOString(), journey: { lastUpdated: new Date(now).toISOString(), routeOptions: [{ id: 'route' }], leaveBy: {} },
+      dayPath: [{ id: 'event', status: 'feasible', slackSeconds: 600, leaveBy: {},
+        route: { dataFreshness: { validUntil: new Date(now + 300000).toISOString() } } }] };
+    await bound.write(state, null, undefined, () => {});
+    const saved = await createJourneyStore({ root, now: () => now }).bind(identity).read();
+    assert.equal(saved.revision, state.revision);
+    assert.deepEqual(saved.journey.routeOptions, []);
+    assert.equal(saved.journey.leaveBy, null);
+    assert.deepEqual(await bound.read(), state);
+    assert.equal(await store.bind({ ...identity, sessionId: 'two' }).read(), null);
+    now += 300001;
+    assert.equal((await bound.read()).journey.status, 'stale');
+    assert.deepEqual((await bound.read()).journey.routeOptions, []);
+    assert.deepEqual((await bound.read()).dayPath, [{ id: 'event', status: 'stale' }]);
+    await assert.rejects(bound.write({ ...state, revision: 'two' }, 'wrong', undefined, () => {}), /changed/);
+    now += 86400000;
+    assert.equal(await bound.read(), null);
+    assert.deepEqual(await fs.readdir(root), []);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+test('owned native conversation binding is checked before and after execution and connections are stopped', async () => {
+  const id = randomUUID();
+  let metadata = { mode: 'agent', provider: 'openclaw', native_agent_id: 'main',
+    native_session_id: 'fixture-session', native_session_key: 'agent:main:fixture' };
+  let stopped = 0, calls = 0, retireDuringWeather = false;
+  const f = fixture();
+  const bridge = createNavigator({ readConversation: async owner => owner === 'owner' ? metadata : null,
+    readWeather: async () => {
+      if (retireDuringWeather) metadata = { ...metadata, native_session_id: 'retired-session' };
+      return { status: 'unavailable' };
+    },
+    connect: async () => ({ methods: ['sessions.describe', 'snfx.navigator.execute'], stop() { stopped++; },
+      async request(method, params) {
+        calls++;
+        if (method === 'sessions.describe') return { session: { key: 'agent:main:fixture', sessionId: 'fixture-session' } };
+        const result = await f.execute(params.input);
+        result.completedAt = new Date().toISOString();
+        return result;
+      } }),
+  });
+  await assert.rejects(bridge.execute('other-owner', id, { operation: 'snapshot' }), /not found/);
+  assert.equal(calls, 0);
+  const receipt = await bridge.execute('owner', id, { operation: 'snapshot' });
+  assert.equal(receipt.conversationId, id); assert.equal(stopped, 1);
+  assert.throws(() => projectReceipt({ ...receipt, sessionId: 'different' },
+    { sessionId: 'fixture-session', sessionKey: 'agent:main:fixture' }, 'snapshot'), /current journey receipt/);
+  await f.change({ operation: 'calculate-route', origin, destination });
+  retireDuringWeather = true;
+  await assert.rejects(bridge.execute('owner', id, { operation: 'snapshot' }), /conversation changed/);
+  assert.equal(stopped, 2, 'retirement during Weather must still close the gateway connection');
+  metadata = { ...metadata, provider: 'local' };
+  await assert.rejects(bridge.execute('owner', id, { operation: 'snapshot' }), /OpenClaw/);
+});
+test('real widget retains selected context, renders routes, clears on conversation switches and cleans up', async () => {
+  const dom = fixtureDom();
+  const { createNavigatorWidget, navigatorPresentationIntent } = dom.load('navigatorWidget.js',
+    ['createNavigatorWidget', 'navigatorPresentationIntent']);
+  assert.equal(navigatorPresentationIntent('Show me the route'), true);
+  assert.equal(navigatorPresentationIntent('Is New York in the USA?'), false);
+  assert.equal(navigatorPresentationIntent('Do not open Navigator'), false);
+  const f = fixture();
+  const unrelated = fixture();
+  let id = 'conversation-one', focusExits = 0;
+  await f.change({ operation: 'calculate-route', origin, destination });
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
+    onFocusExit: () => { focusExits++; dom.document.body.focus(); },
+    fetch: async (_url, init) => new Response(JSON.stringify({ ...await (id === 'conversation-one' ? f : unrelated)
+      .execute(JSON.parse(init.body)), conversationId: id })) });
+  dom.document.body.append(widget.element);
+  widget.start();
+  widget.setDisplay('focused');
+  await settle();
+  assert.equal(widget.context(id).displayState, 'focused', 'the first snapshot must preserve the requested presentation');
+  widget.setDisplay('expanded');
+  assert.equal(widget.context(id).activeJourneyId, f.state().journey.id);
+  const routeButtons = widget.element.querySelector('.frost-navigator-routes').querySelectorAll('button');
+  assert.equal(routeButtons.length, 2);
+  routeButtons[1].fire('click'); await settle();
+  assert.equal(widget.context(id).selectedRouteId, f.state().journey.routeOptions[1].id);
+  widget.setDisplay('minimized');
+  assert.equal(widget.context(id).activeJourneyId, f.state().journey.id);
+  await widget.refresh();
+  assert.equal(widget.context(id).displayState, 'minimized', 'an unchanged snapshot must preserve local chrome state');
+  const input = widget.element.querySelector('input');
+  input.focus();
+  widget.setDisplay('expanded');
+  await widget.refresh();
+  assert.equal(dom.document.activeElement, input, 'routine refresh must not move keyboard focus');
+  assert.equal(focusExits, 0);
+  widget.setDisplay('focused');
+  widget.element.fire('keydown', { key: 'Escape' });
+  await settle();
+  assert.equal(widget.context(id).displayState, 'expanded');
+  assert.equal(focusExits, 1, 'Escape restores the existing Frost composer focus once');
+  widget.element.querySelectorAll('button').find(button => button.textContent === 'Review navigation handoff').fire('click');
+  await settle();
+  assert.equal(widget.element.querySelectorAll('a').length, 1);
+  assert.equal(widget.context('unrelated'), null);
+  id = 'conversation-two'; widget.conversationChanged(); await settle();
+  assert.equal(widget.context('conversation-one'), null);
+  assert.equal(widget.context(id).activeJourneyId, null);
+  assert.equal(widget.element.querySelectorAll('a').length, 0, 'conversation switches remove previous navigation coordinates');
+  widget.clear();
+  assert.equal(widget.context(id), null, 'account reset must clear Navigator observations');
+  widget.stop(); widget.destroy();
+  assert.equal(widget.element.isConnected, false);
+});
+test('native tool and gateway require current invocation/operator authority and cannot expose provider secrets', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-navigator-native-'));
+  try {
+    const folder = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-navigator');
+    let source = (await fs.readFile(path.join(folder, 'index.mjs'), 'utf8'))
+      .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';", 'const definePluginEntry = value => value;')
+      .replace("import { readSecretFileSync } from 'openclaw/plugin-sdk/secret-file-runtime';",
+        "const readSecretFileSync = () => { throw Error('secret tripwire'); };")
+      .replace("import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';",
+        "const dispatchGatewayMethod = async (_method, params) => ({ ok: true, payload: { session: { key: params.key, sessionId: 'fixture-native' } } });")
+      .replace("process.env.OPENCLAW_STATE_DIR || path.join(os.homedir(), '.openclaw')", JSON.stringify(root));
+    for (const file of ['provider.cjs', 'journey.cjs', 'store.cjs']) {
+      source = source.replace("'./" + file + "'", JSON.stringify(pathToFileURL(path.join(folder, file)).href));
+    }
+    const plugin = (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
+    const tools = [], methods = new Map();
+    plugin.register({ pluginConfig: {}, registerTool: tool => tools.push(tool),
+      registerGatewayMethod: (name, callback) => methods.set(name, callback), logger: { warn() {} } });
+    await assert.rejects(tools[0].create({}).execute('call', { operation: 'snapshot' }), /invocation-required/);
+    const identity = { agentId: 'main', sessionId: 'fixture-native', sessionKey: 'agent:main:native-fixture' };
+    const tool = tools[0].create({ ...identity, assertInvocationCurrent() {} });
+    const receipt = await tool.execute('call', { operation: 'snapshot' });
+    assert.equal(receipt.structuredContent.state.sessionId, identity.sessionId);
+    assert.equal(receipt.structuredContent.mapConfiguration.configured, false);
+    await assert.rejects(tools[0].create({ ...identity, assertInvocationCurrent() { throw Error('revoked'); } })
+      .execute('call', { operation: 'snapshot' }), /revoked/);
+    const gateway = methods.get('snfx.navigator.execute');
+    for (const authority of [
+      { role: 'operator', scopes: ['operator.read'], current: true },
+      { role: 'operator', scopes: ['operator.write'], current: false },
+      { role: 'node', scopes: ['operator.write'], current: true },
+    ]) {
+      let response;
+      await gateway({ params: { ...identity, input: { operation: 'snapshot' } },
+        client: { connect: authority }, hasCurrentClientAuthority: () => authority.current,
+        respond: (...args) => { response = args; } });
+      assert.equal(response[0], false);
+      assert.doesNotMatch(JSON.stringify(response), /secret tripwire/);
+    }
+    let response;
+    await gateway({ params: { ...identity, input: { operation: 'snapshot' } },
+      client: { connect: { role: 'operator', scopes: ['operator.write'] } }, hasCurrentClientAuthority: () => true,
+      respond: (...args) => { response = args; } });
+    assert.equal(response[0], true);
+    assert.equal(response[1].state.sessionId, identity.sessionId);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});

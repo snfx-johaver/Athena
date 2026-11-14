@@ -83,7 +83,7 @@ The installer stages an explicit source allowlist into `native/build`,
 reuses the complete digest-pinned `integrations/openclaw/upgrade-runtime.Dockerfile`
 including native patches, and adds immutable `/opt/athena/guidance` and
 `/opt/athena/extensions`. Board Publisher uses its existing standalone packager;
-the media, To Do, UniFi, Portainer, Keeper-native and market-data plugin sources
+the media, To Do, Navigator, UniFi, Portainer, Keeper-native and market-data plugin sources
 retain their sibling dependency layout. `native/build-manifest.json`
 records each build input's full byte count and SHA-256. No installed container,
 volume, raw host configuration, OAuth token or live guidance is read.

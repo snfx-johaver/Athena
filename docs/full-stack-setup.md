@@ -40,6 +40,7 @@ profile or an all-services installer flag**.
 | Knowledge / semantic retrieval | Keeper schema, compatible PostgreSQL extensions, embedding provider | Explicit staged qualification/migrations; **not** part of the default database bootstrap |
 | Home / infrastructure widgets | Your Home Assistant, UniFi, Portainer or other supported services; selected native plugins/MCP servers | Operator-owned services and private native configuration; enable relevant widgets in Admin |
 | Music / tasks | Spotify/Sonos/Cast or Microsoft To Do accounts, native plugins and optional CLIs | Private account authorization; no new model server required |
+| Contextual travel / Navigator | Existing native Gateway; authorized Google Maps JavaScript, Routes and Places (New) APIs | Opt-in `snfx-navigator` plugin and separate restricted browser/server keys; see [Navigator prerequisites and acceptance status](navigator.md) |
 | Media processing | Radarr/Sonarr/Bazarr as needed, optional isolated media worker and processor, explicit library/scratch mounts | Separate worker Compose recipe and Admin integration |
 | Isolated browser tasks (alternative path) | Separate browser-worker and planner model | Not needed for native Browser; existing isolated-worker deployment contract only |
 | NAS metrics / Kometa | Optional metrics helper or Kometa runner, explicit host paths and source services | Operator-managed sidecars, not core requirements |
