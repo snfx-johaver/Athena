@@ -1,4 +1,4 @@
-import { digest, fail, object, sameBinding, within } from './access.mjs';
+import { digest, fail, object, within } from './access.mjs';
 import boundary from './boundary.cjs';
 
 const READINESS_ERRORS = new Set(['native-invocation-required', 'messaging-readiness-sdk-timeout',
@@ -30,12 +30,16 @@ export function createMessagingReadiness({ getEntry, getConfig, now = Date.now, 
         fail('messaging-readiness-caller-not-authorized');
       }
       const entry = getEntry(context.agentId, context.sessionKey);
-      if (!entry || entry.sessionId !== context.sessionId || !entry.lifecycleRevision
+      if (!entry || entry.sessionId !== context.sessionId
           || entry.archivedAt || entry.incognito
           || [entry.chatType, entry.origin?.chatType, entry.delivery?.origin?.chatType, entry.delivery?.context?.chatType]
-            .some(type => type !== undefined && type !== 'direct')
-          || binding && !sameBinding(binding, entry)) fail('messaging-readiness-caller-not-authorized');
-      binding ??= { sessionId: entry.sessionId, lifecycleRevision: entry.lifecycleRevision };
+            .some(type => type !== undefined && type !== 'direct')) fail('messaging-readiness-caller-not-authorized');
+      // The public SDK omits private lifecycle revisions; native invocation authority owns that admission.
+      const currentBinding = { sessionId: entry.sessionId, sessionStartedAt: entry.sessionStartedAt, createdAt: entry.createdAt };
+      if (binding && Object.keys(binding).some(key => binding[key] !== currentBinding[key])) {
+        fail('messaging-readiness-caller-not-authorized');
+      }
+      binding ??= currentBinding;
       const config = context.getRuntimeConfig?.() ?? getConfig();
       if (config?.plugins?.entries?.['snfx-communications']?.enabled !== true
           || !boundary.hasCoreMessagingDenials(config)) fail('messaging-readiness-policy-required');

@@ -517,8 +517,8 @@ test('independent store instances cannot both consume the same draft across dela
 async function readinessFixture(options = {}) {
   const f = await fixture(), { createMessagingReadiness } = await load('readiness.mjs');
   const cron = { sessionKey: 'agent:main:cron:synthetic', sessionId: '00000000-0000-4000-8000-000000000008',
-    lifecycleRevision: 'cron-v1' };
-  f.entries.set(cron.sessionKey, { ...cron });
+    sessionStartedAt: now - 60000, createdAt: now - 120000 };
+  f.entries.set(cron.sessionKey, { ...cron, delivery: {} });
   Object.assign(f.context, cron, { senderIsOwner: false });
   const requests = [];
   let closed = 0, transport;
@@ -556,6 +556,22 @@ async function readinessFixture(options = {}) {
   });
   return { ...f, readiness, requests, closed: () => closed };
 }
+test('readiness accepts the public SDK session projection without a private lifecycle revision', async () => {
+  for (const fields of [
+    { sessionStartedAt: now - 60000, createdAt: now - 120000 },
+    { sessionStartedAt: now - 60000 },
+    { createdAt: now - 120000 },
+    {},
+  ]) {
+    const f = await readinessFixture();
+    const entry = { sessionId: f.context.sessionId, delivery: {}, ...fields };
+    f.entries.set(f.context.sessionKey, entry);
+    assert.equal(Object.hasOwn(entry, 'lifecycleRevision'), false);
+    assert.equal(Object.hasOwn(entry, 'chatType'), false);
+    assert.deepEqual(await f.readiness(f.context, {}),
+      { schemaVersion: 1, channel: 'whatsapp', connected: true, observedAt: stamp, scope: 'connection-only' });
+  }
+});
 test('admitted cron readiness projects only connection evidence without gaining personal-message authority', async () => {
   for (const connected of [true, false]) {
     const f = await readinessFixture({ result: { content: [{ type: 'text',
@@ -598,7 +614,6 @@ test('readiness rejects untrusted input, stale/group callers and unsupported or 
     f => { f.entries.get(f.context.sessionKey).delivery = { context: { chatType: 'channel' } }; },
     f => { f.entries.get(f.context.sessionKey).incognito = true; },
     f => { f.entries.get(f.context.sessionKey).archivedAt = now; },
-    f => { delete f.entries.get(f.context.sessionKey).lifecycleRevision; },
     f => { f.config.plugins.entries['snfx-communications'].enabled = false; },
     f => { f.config.tools.deny.pop(); },
     f => { f.config.mcp.servers.whatsapp.enabled = false; },
@@ -645,10 +660,15 @@ test('readiness fails closed on malformed/error evidence, unexpected protocol ca
     assert.equal(f.closed(), 1);
   }
 });
-test('readiness rechecks lifecycle, config and invocation across source I/O and cleanup; errors stay redacted', async () => {
+test('readiness rechecks public binding, config and native invocation across source I/O and cleanup; errors stay redacted', async () => {
   for (const phase of ['beforeCall', 'afterCall', 'close']) {
     for (const mutate of [
-      f => { f.entries.get(f.context.sessionKey).lifecycleRevision = 'replaced'; },
+      f => { f.entries.get(f.context.sessionKey).sessionId = caller.sessionId; },
+      f => { f.entries.get(f.context.sessionKey).sessionStartedAt++; },
+      f => { f.entries.get(f.context.sessionKey).createdAt++; },
+      f => { delete f.entries.get(f.context.sessionKey).sessionStartedAt; },
+      f => { delete f.entries.get(f.context.sessionKey).createdAt; },
+      f => { f.entries.get(f.context.sessionKey).chatType = 'group'; },
       f => { f.config.mcp.servers.whatsapp.url = 'https://changed.invalid/mcp'; },
       f => { f.config.plugins.entries['snfx-communications'].enabled = false; },
       f => f.invalidate(),
@@ -676,6 +696,14 @@ test('readiness rechecks lifecycle, config and invocation across source I/O and 
   await assert.rejects(stalled.readiness(stalled.context, {}), /^Error: messaging-readiness-source-timeout$/);
   assert.equal(stalled.requests.length, 0);
   assert.equal(stalled.closed(), 1);
+});
+test('readiness rejects start metadata appearing after capture instead of silently rebinding', async () => {
+  for (const key of ['sessionStartedAt', 'createdAt']) {
+    const f = await readinessFixture({ afterCall: fixture => { fixture.entries.get(fixture.context.sessionKey)[key] = now; } });
+    delete f.entries.get(f.context.sessionKey)[key];
+    await assert.rejects(f.readiness(f.context, {}), /messaging-readiness-caller-not-authorized/);
+    assert.equal(f.closed(), 1);
+  }
 });
 test('plugin registers its real tools, scoped hook, trusted contract and native Admin grant methods', async () => {
   const f = await fixture(), hooks = new Map(), methods = new Map(), tools = new Map(), policies = [];

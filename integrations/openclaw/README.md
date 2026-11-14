@@ -2052,6 +2052,13 @@ throws a fixed redacted error rather than claiming disconnected. Caller,
 source and invocation are rechecked across I/O and cleanup. It does not pair,
 log in, send, inspect history or write grants. Raw
 `whatsapp__get_connection_status` retains its personal-read gate.
+Readiness binds the public `sessionId` and any projected `sessionStartedAt`/
+`createdAt` values, including changes in their availability during a call.
+The public session SDK deliberately omits private `lifecycleRevision`;
+readiness does not require or recover it. Native v2 `assertInvocationCurrent`
+remains mandatory before/after source I/O and cleanup and owns private lifecycle
+admission. This readiness-only binding does not change private-message grant,
+history or approved-send binding rules.
 
 ### Private reads and exact approved sends
 
