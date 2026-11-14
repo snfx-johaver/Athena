@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.54.6](https://github.com/snfx-johaver/Athena/compare/v5.54.5...v5.54.6) (2026-11-14)
+
+
+### Fixed
+
+* **boards:** consolidate actions and synchronize Architecture views ([#352](https://github.com/snfx-johaver/Athena/issues/352)) ([27d45f6](https://github.com/snfx-johaver/Athena/commit/27d45f67ee718cb5085375125552de1b1cf4b773))
+
 ## [5.54.5](https://github.com/snfx-johaver/Athena/compare/v5.54.4...v5.54.5) (2026-11-14)
 
 
