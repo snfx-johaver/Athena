@@ -4285,9 +4285,13 @@ async function setupVoice() {
         columnStatus.textContent = message;
         layoutRetry.hidden = !['error', 'signed-out'].includes(state);
         layoutReload.hidden = state !== 'conflict';
-        catalogButton.title = 'Open widget catalogue';
-        setCatalogButtonLabel('Widgets');
-        catalogButton.setAttribute('aria-label', 'Widget catalogue');
+        const layoutConflict = state === 'conflict';
+        const catalogExplanation = layoutConflict
+          ? 'Widget controls are locked because a newer account layout exists. Open Widgets to review your saved layout.'
+          : 'Open widget catalogue';
+        catalogButton.title = catalogExplanation;
+        setCatalogButtonLabel(layoutConflict ? 'Widgets: layout conflict' : 'Widgets');
+        catalogButton.setAttribute('aria-label', layoutConflict ? catalogExplanation : 'Widget catalogue');
         if (state === 'conflict') setWidgetEditing(false);
         if (state === 'signed-out' || state === 'account-changed') clearAccountWidgets();
       },

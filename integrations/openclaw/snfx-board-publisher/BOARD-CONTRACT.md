@@ -51,9 +51,14 @@ agent layer. The existing `snfx-board-publisher` plugin provides these capabilit
   GRID's `infrastructure.inspect` board action uses this deterministic bounded
   adapter rather than asking a legacy worker to invent a generic inspection tool.
 - `repository_inspect` reads only the Admin-configured GitHub repository's
-  default ref/SHA, up to 20 open changes and five workflow runs. The credential
-  stays app-side. A run for another SHA is not validation of the current commit;
-  neither merged nor passing proves deployed.
+  default ref/SHA, up to 20 open changes and five recent workflow runs. It
+  separately queries up to five runs filtered to that exact SHA and returns
+  `currentHeadChecks` with the total and truncation flag. Absence from the
+  recent-activity sample is not absence of a current-head run; an exact empty
+  result is not a failing check. The credential stays app-side. A run for
+  another SHA is not validation of the current commit; neither merged nor
+  passing proves deployed. A private GitHub read cannot repair a missing
+  Scout/WorkIQ refresh, and no deployment observation is supplied by this adapter.
 - Optional `pulse_boards_refresh` accepts `{}` and reads the explicitly configured
   Home Assistant room-temperature mapping through `/api/frost/presentation/pulse`.
   Code, not the model, builds both private PULSE products and executive metadata.
