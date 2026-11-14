@@ -1988,6 +1988,121 @@ Install it in the persistent OpenClaw state directory and configure Talk:
 The URL is deployment configuration, not source configuration. Keep it out of
 the repository when it identifies a private host.
 
+## Existing-source private communications and board readiness
+
+`snfx-communications/` is a separate, opt-in native plugin for existing
+WhatsApp MCP and ingested Signal sources, not a replacement connector or the
+WhatsApp candidate distribution above. Its complete directory is the source
+closure: retain all sibling modules, `openclaw.plugin.json`, `package.json`
+and `package-lock.json`. The standalone package pins
+`@modelcontextprotocol/sdk` to `1.32.0`, with public registry URLs and integrity
+hashes. Root application dependencies do not install this extension's SDK.
+Install dependencies in the copied extension directory with
+`npm ci --omit=dev --ignore-scripts --no-audit --no-fund`.
+Copy the tracked source directory rather than relying on `npm pack`: npm
+tarballs omit `package-lock.json`, so a tarball alone is not this locked closure.
+
+The host must supply the public `openclaw/plugin-sdk` entry points imported
+by `index.mjs`: plugin-entry, secret-file-runtime, session-store-runtime,
+session-transcript-runtime, runtime-config-snapshot, channel-targets and
+file-lock. Native v2 current-invocation identity, trusted tool policies,
+one-use human approval and authenticated gateway dispatch are prerequisites,
+not shims supplied by this repository. Signal direct handoff additionally
+requires the explicitly qualified native `2026.10.6` adapter; unsupported
+versions fail closed. Keep native tools-mode discovery active.
+
+Loading requires adding the copied extension to `plugins.load.paths`,
+enabling `plugins.entries.snfx-communications`, its
+`hooks.allowConversationAccess` and `hooks.allowPromptInjection`, and admitting
+it in any existing plugin allowlist. These are deployment actions, not
+automatic effects of adding source. Review native selection separately for
+each optional tool. No source defaults grant access or contain account,
+caller, recipient, host or credential values.
+
+### Connection-only readiness
+
+Optional native v2 `messaging_readiness` accepts exactly `{}`. Invoke through
+normal native authorization with the actual session identity; an admitted
+private cron board refresh is not promoted to a personal caller. No
+private-message grant is required. Its exact `structuredContent`, also
+serialized as the sole text content item, is:
+
+```json
+{
+  "schemaVersion": 1,
+  "channel": "whatsapp",
+  "connected": true,
+  "observedAt": "2026-01-01T00:00:00.000Z",
+  "scope": "connection-only"
+}
+```
+
+The timestamp is observation time, not private account activity. The Boolean
+is only source-reported WhatsApp connection, never proof of send permission,
+delivery ability, history access or Signal readiness. Accounts, phone numbers,
+recipients, messages and approval counts are not returned.
+
+The implementation permits one exact `get_connection_status({})` call on the
+configured streamable-HTTP WhatsApp MCP source. It requires the independent
+core safeguards below, an explicit status include and no nonempty exclude
+filter; unsupported configurations are rejected, not bypassed. The supported
+text response contains exactly one full `Connected: Yes` or `Connected: No`
+line. Other text is discarded. Missing, ambiguous, oversized or error evidence
+throws a fixed redacted error rather than claiming disconnected. Caller,
+source and invocation are rechecked across I/O and cleanup. It does not pair,
+log in, send, inspect history or write grants. Raw
+`whatsapp__get_connection_status` retains its personal-read gate.
+
+### Private reads and exact approved sends
+
+Independently of plugin loading, preserve `MESSAGING_CORE_DENY` from
+`boundary.cjs` in native `tools.deny` (`message`, `whatsapp_call`,
+`whatsapp_login`) and the exact read-only `MESSAGING_MCP_INCLUDE` source
+filters for enabled WhatsApp/Signal MCP servers. Unknown/future mutations
+remain excluded even if the plugin does not load. Do not remove unrelated
+restrictions or widen existing source/backend authorization. Generic
+model-invoked `message` is denied; native automatic replies to the initiating
+owner keep their fixed dispatcher-owned destination.
+
+`operator.admin` gateway methods `snfx.communications.get` and
+`snfx.communications.update` manage revisioned private native grants with
+authenticated current-client authority. Private reads/drafts/sends require
+exact current caller/lifecycle bindings and explicit per-channel read/send
+flags. Operator-created direct UI callers additionally require their own grant,
+`createdVia: operator`, `spawnDepth: 0`, and an explicitly granted current
+personal root parent. A cron/worker is not a personal caller. Signal transcript
+sources retain the stricter parent-free personal boundary. No generic session
+history or private-recall entitlement is introduced.
+
+`signal_history_read` returns only authorized already-ingested direct Signal
+text, at most 20 messages/five pages/seven days, and reports missing or truncated
+coverage. It is not account-wide history. `messaging_help` returns the detailed
+contract on demand; the scoped prompt hook adds only a small discovery pointer.
+`messaging_draft` persists a complete immutable direct-text preview without
+sending. `messaging_send` requires subsequent native human `allow-once`
+approval of that exact readable channel/recipient/body, expiry/current-source
+checks and durable one-use consumption before I/O. Initial requests, model
+flags or edited drafts are not approval. Groups, attachments, implicit targets,
+raw mutations and unqualified adapters remain unsupported. Never retry an
+uncertain dispatch without a fresh user request, new draft and approval.
+
+### Source and host qualification
+
+`npm run test:communications` is enrolled in `test:unit`; synthetic offline
+controls cover private authorization, exact-draft approvals, cron readiness
+without private grants, projected evidence, rejection paths, replay and races.
+No live messages are sent. The extension requires no board-publisher packaging
+or root dependency change. Deployment must copy/install it separately.
+
+On a separately admitted compatible host,
+`node <plugin>/qualify-host.mjs --native-root <native-package-root> --signal-entry <installed-signal-entry>`
+checks actual native policy/approval/discovery and Signal rendering with fake
+transports, in-memory grants and a socket-denial guard. This must not be
+mistaken for live account or readiness-source qualification. Source tests and
+matching file hashes do not attest loaded code, dependency bytes or real cron
+admission. Qualify those separately without widening grants or activating
+pairing, login or send operations.
+
 ## SNFX Command Centre publishing
 
 `snfx-board-publisher/` is a tracked OpenClaw plugin that listens to the typed

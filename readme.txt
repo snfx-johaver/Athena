@@ -1478,6 +1478,20 @@ snfx-online/
         openclaw.plugin.json  Direct UniFi plugin manifest
       package-board-publisher.js Standalone extension dependency closure and SHA-256 manifest
       snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
+      snfx-communications/
+        index.mjs             Opt-in private reads, approved drafts and status-only readiness
+        access.mjs            Revisioned private grants and durable single-use draft store
+        boundary.cjs          Raw mutation denies and exact read-only MCP source filters
+        guidance.cjs          Lazy private-messaging and connection-only readiness contract
+        history.mjs           Bounded authorized ingested Signal text projections
+        prompt.mjs            Current caller-scoped discovery pointer
+        readiness.mjs         Projected WhatsApp connection flag without private-read grants
+        send-policy.mjs       Exact-draft native human approval and one-use consumption
+        sources.mjs           Existing MCP and native Signal transport adapters
+        qualify-host.mjs      Isolated host-SDK controls with fake source transports
+        openclaw.plugin.json  Optional tools and trusted-policy manifest
+        package.json          Standalone pinned MCP SDK dependency
+        package-lock.json     Public registry lock and dependency integrity
       contracts/
         FORGE.md              Bounded repository implementation contract
         GRID.md               Bounded infrastructure-as-code contract
@@ -1956,6 +1970,7 @@ snfx-online/
     approval-return-contract.js Action classes, immutable bindings, redaction and visible approval UI
     approval-return-contract.mutations.js Approval bypass, drift, leakage and generic-denial controls
     hearth-messaging-contract.js Signal refusal, preview and closed status projection regressions
+    communications-native.js Native message reads, approval and status-only readiness controls
     agent-task-recovery.js   SSE failure reconciliation, polling and exactly-once terminal delivery
     ai-provider-name.js       Configured provider display names and env fallback
     chat-model-selection.js   Stale models, provider mismatch and explicit availability failures

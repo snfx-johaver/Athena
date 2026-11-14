@@ -1,0 +1,776 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const fs = require('node:fs');
+const { MESSAGING_DISCOVERY_POINTER, MESSAGING_TOOL_GUIDANCE } = require('../integrations/openclaw/snfx-communications/guidance.cjs');
+const { MESSAGING_CORE_DENY, MESSAGING_MCP_INCLUDE, hasCoreMessagingDenials } = require('../integrations/openclaw/snfx-communications/boundary.cjs');
+const root = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-communications');
+const load = name => import(pathToFileURL(path.join(root, name)).href);
+const stamp = '2026-11-11T10:00:00.000Z', now = Date.parse(stamp);
+const caller = { sessionKey: 'agent:main:personal', sessionId: '00000000-0000-4000-8000-000000000001', lifecycleRevision: 'caller-v1' };
+const source = { sessionKey: 'agent:main:signal:direct:fixture', sessionId: '00000000-0000-4000-8000-000000000002',
+  lifecycleRevision: 'signal-v1' };
+async function fixture() {
+  const { createAccessStore } = await load('access.mjs');
+  const { createSignalReader } = await load('history.mjs');
+  const { createMessagingSender } = await load('send-policy.mjs');
+  let state, saves = 0, current = true, clock = now, sent = 0, sourceHash = 'fixture-source-v1';
+  const entries = new Map([
+    [caller.sessionKey, { ...caller, chatType: 'direct' }],
+    [source.sessionKey, { ...source, chatType: 'direct', channel: 'signal',
+      origin: { provider: 'signal', chatType: 'direct', accountId: 'default' } }],
+  ]);
+  const getEntry = (agentId, key) => agentId === 'main' ? entries.get(key) : undefined;
+  const store = createAccessStore({ rootDir: path.join(root, 'synthetic-private-state-never-created'),
+    withLock: async (_filePath, work) => work(),
+    readFile() { if (state === undefined) throw Object.assign(new Error('missing fixture'), { code: 'ENOENT' }); return state; },
+    async writeFile({ content, durable }) { assert.equal(durable, true); state = content; saves++; },
+  });
+  const grant = { agentId: 'main', callers: [caller], signalSources: [source], signalRead: true, whatsappRead: true,
+    signalSend: true, whatsappSend: true, signalRecipients: ['+15555550123'] };
+  await store.update({ expectedRevision: 'unconfigured', grant }, () => {}, () => {});
+  const config = { plugins: { entries: { 'snfx-communications': { enabled: true } } }, tools: { deny: [...MESSAGING_CORE_DENY] },
+    mcp: { servers: { whatsapp: { enabled: true, transport: 'streamable-http', url: 'https://fixture.invalid/mcp',
+      toolFilter: { include: [...MESSAGING_MCP_INCLUDE.whatsapp] } } } },
+    channels: { signal: { enabled: true, dmPolicy: 'pairing', groupPolicy: 'disabled', transport: { kind: 'container' } } } };
+  const context = { agentId: 'main', sessionKey: caller.sessionKey, sessionId: caller.sessionId,
+    runId: '00000000-0000-4000-8000-000000000003',
+    toolCallId: 'fixture-call', senderIsOwner: true,
+    getRuntimeConfig: () => config,
+    assertInvocationCurrent() { if (!current) throw new Error('stale-native-invocation'); },
+  };
+  const pages = [];
+  let readPage = async () => ({ items: [
+    { type: 'userMessage', text: 'synthetic received text', timestamp: '2026-11-11T09:00:00.000Z',
+      sender: { private: 'must not escape' }, internal: 'must not escape' },
+    { type: 'agentMessage', text: 'synthetic assistant text', timestamp: '2026-11-11T08:00:00.000Z' },
+    { type: 'toolCall', text: 'private tool output', timestamp: '2026-11-11T07:00:00.000Z' },
+    { type: 'userMessage', text: 'old fixture', timestamp: '2026-11-01T07:00:00.000Z' },
+  ] });
+  const reader = createSignalReader({ store, getEntry, channel: entry => entry.channel, origin: entry => entry.origin,
+    readPage: async input => { pages.push(input); return readPage(input); }, now: () => clock });
+  const sources = { describe: () => ({ hash: sourceHash }),
+    prepare: async () => ({ async dispatch(check) { check(); sent++; }, async close() {} }) };
+  return { entries, getEntry, store, grant, context, reader, pages, sources, config,
+    setPage(value) { readPage = value; }, invalidate() { current = false; },
+    advance(ms) { clock += ms; }, corrupt(value) { state = value; }, saves: () => saves,
+    sent: () => sent, changeSource() { sourceHash = 'fixture-source-v2'; },
+    sender: options => createMessagingSender({ store, getEntry, sources, now: () => clock, ...options }),
+  };
+}
+test('bounded Signal reader returns only authorized projected text and honest missing coverage', async () => {
+  const f = await fixture();
+  const result = await f.reader(f.context, { limit: 1 });
+  assert.equal(result.count, 1);
+  assert.deepEqual(result.messages[0], { source: 1, direction: 'received', timestamp: '2026-11-11T09:00:00.000Z',
+    text: 'synthetic received text', truncated: false });
+  assert.equal(result.coverage.missingHistory, true);
+  assert.equal(result.coverage.groupsExcluded, true);
+  assert.equal(result.coverage.resultLimited, true);
+  assert.equal(f.pages[0].sessionKey, source.sessionKey);
+  assert.equal(f.pages[0].limit, 20);
+  const metadata = await f.reader(f.context, { metadataOnly: true });
+  assert.equal(metadata.count, 2);
+  assert.equal(Object.hasOwn(metadata, 'messages'), false);
+  assert.doesNotMatch(JSON.stringify(metadata), /synthetic received|private tool/);
+});
+test('Signal reader rejects missing owner, foreign/worker/stale caller and changed or group sources before reading', async () => {
+  for (const change of [
+    f => { f.context.senderIsOwner = false; },
+    f => { f.context.agentId = 'hearth'; },
+    f => { f.context.sessionKey = 'agent:main:subagent:fixture'; },
+    f => { f.context.sessionId = '00000000-0000-4000-8000-000000000009'; },
+    f => { f.entries.get(caller.sessionKey).lifecycleRevision = 'new'; },
+    f => { f.entries.get(caller.sessionKey).spawnedBy = 'agent:main:parent'; },
+    f => { f.entries.get(caller.sessionKey).delivery = { origin: { chatType: 'group' } }; },
+    f => { f.entries.get(source.sessionKey).origin.chatType = 'group'; },
+    f => { f.entries.get(source.sessionKey).channel = 'whatsapp'; },
+    f => { f.entries.get(source.sessionKey).sessionId = caller.sessionId; },
+    f => { f.context.getRuntimeConfig = () => ({ plugins: { entries: {} } }); },
+    f => f.invalidate(),
+  ]) {
+    const f = await fixture(); change(f);
+    await assert.rejects(f.reader(f.context, {}));
+    assert.equal(f.pages.length, 0);
+  }
+});
+test('operator UI callers require their own grant and an explicitly authorized current personal root', async () => {
+  const ui = { sessionKey: 'agent:main:snfx-web-fixture', sessionId: '00000000-0000-4000-8000-000000000004',
+    lifecycleRevision: 'operator-ui-v1' };
+  async function uiFixture() {
+    const f = await fixture();
+    f.entries.set(ui.sessionKey, { ...ui, parentSessionKey: caller.sessionKey, createdVia: 'operator',
+      spawnDepth: 0, chatType: 'direct' });
+    const grant = { ...f.grant, callers: [caller, ui] };
+    await f.store.update({ expectedRevision: f.store.status().revision, grant }, () => {}, () => {});
+    Object.assign(f.context, { sessionKey: ui.sessionKey, sessionId: ui.sessionId });
+    return f;
+  }
+  const f = await uiFixture();
+  assert.equal((await f.reader(f.context, { metadataOnly: true })).count, 2);
+  const draft = await f.sender().draft(f.context, draftInput());
+  assert.equal(draft.status, 'draft-only');
+  assert.equal(f.sent(), 0);
+  const { createMessagingPromptHook } = await load('prompt.mjs');
+  const hook = createMessagingPromptHook({ store: f.store, getEntry: f.getEntry, logger: { warn() {} } });
+  assert.deepEqual(hook({}, f.context), { appendSystemContext: MESSAGING_DISCOVERY_POINTER });
+  const { isSignalSource } = await load('history.mjs');
+  assert.equal(isSignalSource({ ...f.entries.get(ui.sessionKey), channel: 'signal',
+    origin: { provider: 'signal', chatType: 'direct' } }, entry => entry.channel, entry => entry.origin), false);
+  for (const change of [
+    x => { x.entries.get(ui.sessionKey).createdVia = 'run'; },
+    x => { delete x.entries.get(ui.sessionKey).createdVia; },
+    x => { x.entries.get(ui.sessionKey).spawnDepth = 1; },
+    x => { delete x.entries.get(ui.sessionKey).spawnDepth; },
+    x => { x.entries.get(ui.sessionKey).spawnedBy = caller.sessionKey; },
+    x => { x.entries.get(ui.sessionKey).parentSessionKey = source.sessionKey; },
+    x => { x.entries.get(ui.sessionKey).lifecycleRevision = 'new-child'; },
+    x => { x.entries.get(ui.sessionKey).sessionId = source.sessionId; },
+    x => { x.entries.get(ui.sessionKey).chatType = 'group'; },
+    x => { x.entries.get(ui.sessionKey).delivery = { origin: { chatType: 'group' } }; },
+    x => { x.entries.get(ui.sessionKey).delivery = { context: { chatType: 'group' } }; },
+    x => { x.entries.get(ui.sessionKey).archivedAt = now; },
+    x => { x.entries.get(ui.sessionKey).incognito = true; },
+    x => { x.entries.get(caller.sessionKey).lifecycleRevision = 'new-parent'; },
+    x => { x.entries.get(caller.sessionKey).sessionId = source.sessionId; },
+    x => { x.entries.get(caller.sessionKey).spawnedBy = source.sessionKey; },
+    x => { x.context.senderIsOwner = false; },
+    x => x.store.update({ expectedRevision: x.store.status().revision,
+      grant: { ...x.store.read().grant, callers: [ui] } }, () => {}, () => {}),
+    x => x.store.update({ expectedRevision: x.store.status().revision, grant: x.grant }, () => {}, () => {}),
+  ]) {
+    const rejected = await uiFixture();
+    await change(rejected);
+    await assert.rejects(rejected.reader(rejected.context, { metadataOnly: true }));
+    await assert.rejects(rejected.sender().draft(rejected.context, draftInput()));
+    assert.equal(rejected.pages.length, 0);
+    assert.equal(rejected.store.status().draftCount, 0);
+    assert.equal(rejected.sent(), 0);
+  }
+});
+test('Signal reader fails closed on revoked authorization, lifecycle changes and abort during native read', async () => {
+  for (const mutate of [
+    async f => f.store.update({ expectedRevision: f.store.status().revision, grant: null }, () => {}, () => {}),
+    async f => { f.entries.get(source.sessionKey).lifecycleRevision = 'replacement'; },
+    async f => f.invalidate(),
+  ]) {
+    const f = await fixture();
+    f.setPage(async () => { await mutate(f); return { items: [] }; });
+    await assert.rejects(f.reader(f.context, {}));
+  }
+  const f = await fixture(), controller = new AbortController();
+  controller.abort(new Error('fixture aborted'));
+  await assert.rejects(f.reader(f.context, {}, controller.signal), /fixture aborted/);
+  assert.equal(f.pages.length, 0);
+});
+test('Signal reader enforces windows, result bounds, source scope, scan ceilings and text truncation', async () => {
+  for (const input of [{ limit: 21 }, { limit: 0 }, { limit: '2' }, { metadataOnly: 'true' },
+    { after: '2026-10-01T00:00:00Z' }, { before: '2099-01-01T00:00:00Z' }, { after: 'not a date' },
+    { sessionKey: 'agent:main:anything' }, { owner: 'forged' }]) {
+    const f = await fixture();
+    await assert.rejects(f.reader(f.context, input));
+    assert.equal(f.pages.length, 0);
+  }
+  const f = await fixture();
+  f.setPage(async () => ({ items: [{ type: 'userMessage', timestamp: stamp.replace('10:00', '09:00'),
+    text: 'x'.repeat(1500) }], nextCursor: 'fixture-cursor' }));
+  const result = await f.reader(f.context, {});
+  assert.equal(f.pages.length, 5);
+  assert.equal(result.coverage.scanLimited, true);
+  assert.equal(result.messages[0].text.length, 1000);
+  assert.equal(result.messages[0].truncated, true);
+});
+test('private grants require revisioned persistent readback and cannot be self-granted by reader inputs', async () => {
+  const f = await fixture();
+  await assert.rejects(f.store.update({ expectedRevision: 'wrong', grant: f.grant }, () => {}, () => {}), /conflict/);
+  await assert.rejects(f.store.update({ expectedRevision: f.store.status().revision, grant: { ...f.grant, approved: true } },
+    () => {}, () => {}), /invalid/);
+  await assert.rejects(f.store.update({ expectedRevision: f.store.status().revision, grant: f.grant },
+    () => { throw new Error('not admin'); }, () => {}), /not admin/);
+  const revision = f.store.status().revision;
+  await f.store.update({ expectedRevision: revision, grant: null }, () => {}, () => {});
+  await assert.rejects(f.reader(f.context, {}), /owner-required/);
+  f.corrupt('not json');
+  assert.throws(() => f.store.read(), /store-invalid/);
+});
+const draftInput = () => ({ channel: 'whatsapp', recipient: '15555550123@s.whatsapp.net', message: 'A complete synthetic draft.' });
+async function staged(f, sender, input = draftInput()) {
+  const draft = await sender.draft(f.context, input);
+  return { draft, event: { toolName: 'messaging_send', params: { draftId: draft.draftId } } };
+}
+test('persisted draft is side-effect-free and genuine approval displays the complete immutable channel/recipient/body', async () => {
+  const f = await fixture(), sender = f.sender(), { draft, event } = await staged(f, sender);
+  assert.equal(draft.status, 'draft-only');
+  assert.equal(f.store.read().drafts[draft.draftId].message, draftInput().message);
+  assert.equal(f.sent(), 0);
+  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /human-message-approval-required/);
+  const request = sender.evaluate(event, f.context);
+  assert.deepEqual(request.requireApproval.allowedDecisions, ['allow-once', 'deny']);
+  assert.ok(request.requireApproval.description.includes(draft.recipientLabel));
+  assert.equal(draft.recipientLabel, '+15555550123');
+  assert.equal(request.requireApproval.description.includes('@s.whatsapp.net'), false);
+  assert.ok(request.requireApproval.description.includes(draft.message));
+  assert.ok(request.requireApproval.description.length <= 512);
+  const forged = { ...event, params: { ...event.params, approved: true } };
+  assert.equal(sender.evaluate(forged, { ...f.context, toolCallId: 'forged' }).block, true);
+  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /human-message-approval-required/);
+  assert.equal(f.store.status().attemptCount, 0);
+  assert.equal(f.sent(), 0);
+  await assert.rejects(sender.draft(f.context, { ...draftInput(), message: 'x'.repeat(600) }), /complete-preview-limit/);
+});
+test('human allow-once is durably consumed inside execute before dispatch and cannot replay across restarts', async () => {
+  const f = await fixture(), sender = f.sender(), { draft, event } = await staged(f, sender);
+  const approval = sender.evaluate(event, f.context).requireApproval;
+  approval.onResolution('allow-once');
+  f.sources.prepare = async () => ({ async dispatch(check) {
+    check();
+    assert.equal(f.store.status().attemptCount, 1);
+    assert.equal(f.store.read().drafts[draft.draftId], undefined);
+  }, async close() {} });
+  assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'dispatched');
+  assert.equal(f.store.status().attemptCount, 1);
+  assert.equal(sender.evaluate(event, f.context).block, true);
+  assert.equal(f.sender().evaluate(event, f.context).block, true);
+  await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
+  assert.doesNotMatch(JSON.stringify(f.store.read().attempts), /synthetic|15555550123/);
+});
+test('edits, wrong call/session, timeouts, source changes and revocation invalidate approval at execute', async () => {
+  for (const change of [
+    async (_f, event) => { event.params.message = 'edited'; },
+    async (f, event) => {
+      const state = f.store.read(); state.drafts[event.params.draftId].message = 'tampered';
+      f.corrupt(JSON.stringify(state));
+    },
+    async f => { f.context.toolCallId = 'different-execution'; },
+    async f => { f.context.senderIsOwner = false; },
+    async f => { f.context.sessionId = source.sessionId; },
+    async f => f.advance(120001),
+    async f => f.changeSource(),
+    async f => { f.entries.get(caller.sessionKey).lifecycleRevision = 'new'; },
+    async f => f.invalidate(),
+    async f => f.store.update({ expectedRevision: f.store.status().revision, grant: null }, () => {}, () => {}),
+  ]) {
+    const f = await fixture(), sender = f.sender(), { event } = await staged(f, sender);
+    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+    await change(f, event);
+    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
+    assert.equal(f.store.status().attemptCount, 0);
+    assert.equal(f.sent(), 0);
+  }
+  for (const resolution of ['deny', 'allow-always', 'timeout', 'cancelled']) {
+    const f = await fixture(), sender = f.sender(), { event } = await staged(f, sender);
+    sender.evaluate(event, f.context).requireApproval.onResolution(resolution);
+    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
+    assert.equal(f.sent(), 0);
+  }
+});
+test('alternate native/MCP mutations, groups, implicit targets and attachments cannot bypass draft approval', async () => {
+  const f = await fixture(), sender = f.sender();
+  for (const event of [
+    { toolName: 'signal__reply', params: { message: 'fixture' } },
+    { toolName: 'signal__send_attachment', params: { file_path: '/fixture' } },
+    { toolName: 'signal__react', params: {} },
+    { toolName: 'whatsapp__send_file', params: {} },
+    { toolName: 'whatsapp__delete_message', params: {} },
+    { toolName: 'whatsapp__new_future_write', params: {} },
+    { toolName: 'whatsapp_login', params: {} },
+    { toolName: 'whatsapp_call', params: {} },
+    { toolName: 'message', params: { action: 'send', to: '+15555550123', message: 'fixture' } },
+    { toolName: 'message', params: { action: 'send', channel: 'SIGNAL', message: 'fixture' } },
+    { toolName: 'message', params: { action: 'broadcast', channel: ' all ', message: 'fixture' } },
+    { toolName: 'message', params: { action: 'send', channel: 'signal', target: 'group.fixture', message: 'fixture' } },
+    { toolName: 'message', params: { action: 'send', channel: 'signal', target: '+15555550123', message: 'fixture', media: '/file' } },
+    { toolName: 'whatsapp__send_message', params: { to: '15555550123@g.us', message: 'fixture' } },
+    { toolName: 'whatsapp__send_message', params: { to: 'Contact name', message: 'fixture' } },
+    { toolName: 'whatsapp__send_message', params: { to: draftInput().recipient, message: 'fixture' } },
+  ]) {
+    assert.equal(sender.evaluate(event, f.context).block, true, event.toolName);
+  }
+  for (const name of ['signal__fetch_messages', 'whatsapp__list_chats', 'whatsapp__list_messages', 'whatsapp__search_messages']) {
+    assert.equal(sender.evaluate({ toolName: name, params: {} }, f.context), undefined);
+    assert.equal(sender.evaluate({ toolName: name, params: {} }, { ...f.context, sessionId: source.sessionId }).block, true);
+  }
+  for (const input of [
+    { ...draftInput(), recipient: '15555550123@g.us' }, { ...draftInput(), recipient: '15555550123@lid' },
+    { ...draftInput(), recipient: 'Contact name' },
+    { ...draftInput(), attachment: 'synthetic://fixture' },
+    { channel: 'signal', recipient: '+15555550124', message: 'fixture' },
+  ]) await assert.rejects(sender.draft(f.context, input));
+  const { event } = await staged(f, sender, { channel: 'signal', recipient: '+15555550123', message: 'Signal fixture' });
+  sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+  assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'dispatched');
+  assert.equal(f.sent(), 1);
+  const canonical = f.sender({ normalizeChannel: value => ({ wa: 'whatsapp', discord: 'discord' })[value] });
+  for (const channel of ['wa', 'current', 'last', 'unknown']) {
+    assert.equal(canonical.evaluate({ toolName: 'message', params: { channel } }, f.context).block, true);
+  }
+  assert.equal(canonical.evaluate({ toolName: 'message', params: { channel: 'discord' } }, f.context), undefined);
+});
+test('once-only canonical messaging contract addresses the measured false no-access refusals', () => {
+  assert.match(MESSAGING_TOOL_GUIDANCE, /whatsapp__list_chats.*whatsapp__list_messages.*whatsapp__search_messages/);
+  assert.match(MESSAGING_TOOL_GUIDANCE, /unlinked native WhatsApp channel.*does not establish/);
+  assert.match(MESSAGING_TOOL_GUIDANCE, /signal__fetch_messages.*does not fetch history/);
+  assert.match(MESSAGING_TOOL_GUIDANCE, /initial send request is not approval/);
+  assert.match(MESSAGING_TOOL_GUIDANCE, /Edits invalidate approval/);
+});
+test('actual messaging prompt hook loads the sole contract only for currently authorized personal callers', async () => {
+  const { createMessagingPromptHook } = await load('prompt.mjs');
+  const f = await fixture(), warnings = [];
+  const hook = createMessagingPromptHook({ store: f.store, getEntry: f.getEntry, logger: { warn: value => warnings.push(value) } });
+  assert.deepEqual(hook({}, f.context), { appendSystemContext: MESSAGING_DISCOVERY_POINTER });
+  assert.ok(Buffer.byteLength(MESSAGING_DISCOVERY_POINTER, 'utf8') <= 180);
+  assert.ok(!MESSAGING_DISCOVERY_POINTER.includes(MESSAGING_TOOL_GUIDANCE));
+  for (const context of [{ ...f.context, runId: undefined }, { ...f.context, agentId: 'hearth' },
+    { ...f.context, sessionId: '00000000-0000-4000-8000-000000000099' }]) {
+    assert.equal(hook({}, context), undefined);
+  }
+  f.entries.get(caller.sessionKey).chatType = 'group';
+  assert.equal(hook({}, f.context), undefined);
+  assert.equal(warnings.length, 0);
+  f.corrupt('bad fixture json');
+  assert.equal(hook({}, f.context), undefined);
+  assert.equal(warnings.length, 1);
+  assert.doesNotMatch(warnings[0], /bad fixture json/);
+});
+test('failed or stalled durable consumption, abort and competing approvals cannot dispatch twice', async () => {
+  for (const consumeDraft of [async () => { throw new Error('disk failed'); }, () => new Promise(() => {})]) {
+    const f = await fixture(), sender = f.sender({ store: { ...f.store, consumeDraft }, consumeTimeoutMs: 20 });
+    const { event } = await staged(f, sender);
+    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId));
+    assert.equal(f.store.status().attemptCount, 0);
+    assert.equal(f.sent(), 0);
+  }
+  const f = await fixture(), sender = f.sender(), { event } = await staged(f, sender);
+  const other = { ...f.context, toolCallId: 'second-approved-call' };
+  sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+  sender.evaluate(event, other).requireApproval.onResolution('allow-once');
+  const outcomes = await Promise.allSettled([
+    sender.send(f.context, event.params, f.context.toolCallId), sender.send(other, event.params, other.toolCallId),
+  ]);
+  assert.equal(outcomes.filter(value => value.status === 'fulfilled').length, 1);
+  assert.equal(outcomes.filter(value => value.status === 'rejected').length, 1);
+  assert.equal(f.store.status().attemptCount, 1);
+  assert.equal(f.sent(), 1);
+  const g = await fixture(), one = g.sender(), stagedDraft = await staged(g, one), controller = new AbortController();
+  one.evaluate(stagedDraft.event, g.context).requireApproval.onResolution('allow-once');
+  controller.abort();
+  await assert.rejects(one.send(g.context, stagedDraft.event.params, g.context.toolCallId, controller.signal));
+  assert.equal(g.sent(), 0);
+  assert.equal(g.store.status().attemptCount, 0);
+});
+test('direct model MCP profiles cannot expose alternative communications mutations', () => {
+  const { DIRECT_TOOL_SELECTABLE, filterMcpCatalogue } = require('../lib/capabilityProfiles');
+  const names = ['signal__reply', 'signal__send_attachment', 'signal__react', 'whatsapp__send_message',
+    'whatsapp__send_file', 'whatsapp__delete_message', 'whatsapp__edit_message', 'whatsapp__create_group',
+    'whatsapp__list_chats', 'whatsapp__list_messages', 'whatsapp__get_connection_status'];
+  const catalogue = { ok: true, tools: names.map(name => ({ name })), routes: {} };
+  for (const profiles of [DIRECT_TOOL_SELECTABLE, ['communications'], ['communications', ...DIRECT_TOOL_SELECTABLE]]) {
+    const projected = filterMcpCatalogue(catalogue, profiles);
+    for (const name of names.slice(0, 8)) assert.equal(projected.tools.some(tool => tool.name === name), false, name);
+  }
+});
+test('supported Signal adapter retains exact source account/direct target and final pre-I/O authority checks', async () => {
+  const { createMessagingSources } = await load('sources.mjs'), { isSignalSource } = await load('history.mjs');
+  for (const mode of ['success', 'stale-at-handoff', 'second-handoff', 'unknown', 'private-error']) {
+    const f = await fixture();
+    let io = 0;
+    const sources = createMessagingSources({
+      api: { runtime: { version: '2026.10.6', channel: { outbound: { async loadAdapter(name) {
+        assert.equal(name, 'signal');
+        return { async sendFormattedText(params) {
+          assert.equal(params.to, '+15555550123');
+          assert.equal(params.text, 'Synthetic Signal draft');
+          assert.equal(params.accountId, 'default');
+          assert.equal(Object.hasOwn(params, 'replyToId'), false);
+          assert.equal(Object.hasOwn(params, 'mediaUrl'), false);
+          if (params.deps?.signal) {
+            return [await params.deps.signal(params.to, params.text, { textMode: 'plain', textStyles: [] })];
+          }
+          if (mode === 'stale-at-handoff') f.invalidate();
+          params.assertDirectAdapterHandoff();
+          io++;
+          if (mode === 'second-handoff') { params.assertDirectAdapterHandoff(); io++; }
+          if (mode === 'private-error') throw new Error('private contact/source details must not escape');
+          return [{ messageId: mode === 'unknown' ? 'unknown' : 'synthetic-receipt' }];
+        } };
+      } } } } }, getEntry: f.getEntry, origin: entry => entry.origin,
+      channel: entry => entry.channel, isSignalSource, getConfig: () => f.config, resolveSendPolicy: () => 'allow',
+    });
+    const sender = f.sender({ sources });
+    const { event } = await staged(f, sender, { channel: 'signal', recipient: '+15555550123', message: 'Synthetic Signal draft' });
+    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+    if (mode === 'success') assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'dispatched');
+    else await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), error =>
+      error.message === 'message-outcome-unknown-approval-consumed-do-not-retry');
+    assert.equal(io, mode === 'stale-at-handoff' ? 0 : 1);
+    assert.equal(f.store.status().attemptCount, 1);
+    assert.equal(sender.evaluate(event, f.context).block, true);
+  }
+});
+test('official MCP transport permits one exact approved source call, blocks retries and redacts private failures', async () => {
+  const { createMessagingSources } = await load('sources.mjs');
+  for (const mode of ['success', 'replay', 'stale-at-network', 'rejected', 'unknown']) {
+    const f = await fixture();
+    let transport, posts = 0;
+    const sources = createMessagingSources({ api: {}, getConfig: () => f.config, getEntry: f.getEntry,
+      resolveSendPolicy: () => 'allow',
+      fetchImpl: async (_url, init) => { assert.equal(init.redirect, 'error'); posts++; },
+      loadMcp: async () => ({
+        StreamableHTTPClientTransport: class { constructor(_url, options) { this.options = options; } },
+        Client: class {
+          async connect(value) { transport = value; }
+          async listTools() { return { tools: [{ name: 'send_message' }] }; }
+          async callTool(params) {
+            assert.deepEqual(params, { name: 'send_message', arguments: {
+              to: draftInput().recipient, message: draftInput().message } });
+            if (mode === 'stale-at-network') f.invalidate();
+            const init = { body: JSON.stringify({ method: 'tools/call', params }) };
+            await transport.options.fetch('https://fixture.invalid/mcp', init);
+            if (mode === 'replay') await transport.options.fetch('https://fixture.invalid/mcp', init);
+            return { isError: mode === 'rejected', content: [{ type: 'text', text: mode === 'unknown'
+              ? 'private source outcome must not escape' : `Message sent to Fixture (${draftInput().recipient}).\nMessage ID: synthetic-receipt` }] };
+          }
+          async close() {}
+        },
+      }),
+    });
+    const sender = f.sender({ sources }), { event } = await staged(f, sender);
+    assert.equal(posts, 0);
+    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+    if (mode === 'success') assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'dispatched');
+    else await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), error =>
+      !/private source|fixture\.invalid|15555550123/.test(error.message));
+    assert.equal(posts, mode === 'stale-at-network' ? 0 : 1);
+    assert.equal(f.store.status().attemptCount, 1);
+    assert.equal(sender.evaluate(event, f.context).block, true);
+  }
+});
+test('native caller and source send policies are retained and policy changes invalidate pending drafts', async () => {
+  const { createMessagingSources } = await load('sources.mjs'), { isSignalSource } = await load('history.mjs');
+  for (const deniedBinding of [caller, source]) {
+    const f = await fixture(), denied = new Set();
+    const sources = createMessagingSources({ api: { runtime: { version: '2026.10.6', channel: { outbound: {
+      loadAdapter: async () => ({ sendFormattedText: async params => [
+        await params.deps.signal(params.to, params.text, { textMode: 'plain', textStyles: [] }),
+      ] }),
+    } } } }, getEntry: f.getEntry,
+      getConfig: () => f.config, origin: entry => entry.origin, channel: entry => entry.channel, isSignalSource,
+      resolveSendPolicy: params => {
+        assert.equal(params.cfg, f.config);
+        assert.equal(params.channel, 'signal');
+        assert.equal(params.chatType, 'direct');
+        return denied.has(params.entry.sessionId) ? 'deny' : 'allow';
+      } });
+    const sender = f.sender({ sources });
+    const { event } = await staged(f, sender, { channel: 'signal', recipient: '+15555550123', message: 'Synthetic policy draft' });
+    sender.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+    denied.add(deniedBinding.sessionId);
+    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /native-source-send-policy-denied/);
+    assert.equal(f.store.status().attemptCount, 0);
+    assert.equal(f.sent(), 0);
+  }
+});
+test('dedicated sends require independent core raw-tool denies and exact read-only MCP filters', async () => {
+  const { createMessagingSources } = await load('sources.mjs');
+  for (const loosen of [
+    cfg => { cfg.tools.deny.pop(); },
+    cfg => { delete cfg.mcp.servers.whatsapp.toolFilter; },
+    cfg => { cfg.mcp.servers.whatsapp.toolFilter.include = []; },
+    cfg => { cfg.mcp.servers.whatsapp.toolFilter.include.push('send_message'); },
+    cfg => { cfg.mcp.servers.whatsapp.toolFilter.include.push('*'); },
+    cfg => { cfg.mcp.servers.signal = { enabled: true }; },
+  ]) {
+    const f = await fixture();
+    assert.equal(hasCoreMessagingDenials(f.config), true);
+    const sources = createMessagingSources({ getEntry: f.getEntry, getConfig: () => f.config,
+      resolveSendPolicy: () => 'allow' });
+    const sender = f.sender({ sources });
+    loosen(f.config);
+    assert.equal(hasCoreMessagingDenials(f.config), false);
+    await assert.rejects(sender.draft(f.context, draftInput()), /native-core-messaging-denials-required/);
+    assert.equal(f.store.status().draftCount, 0);
+    assert.equal(f.sent(), 0);
+  }
+});
+test('independent store instances cannot both consume the same draft across delayed durable writes', async () => {
+  const f = await fixture(), { createAccessStore } = await load('access.mjs');
+  let raw = JSON.stringify(f.store.read());
+  const makeStore = () => createAccessStore({ rootDir: path.join(root, 'synthetic-independent-stores-never-created'),
+    readFile: () => raw, withLock: async (_path, work) => work(),
+    async writeFile({ content }) { await new Promise(resolve => setImmediate(resolve)); raw = content; } });
+  const a = makeStore(), b = makeStore(), first = f.sender({ store: a }), second = f.sender({ store: b });
+  const { event } = await staged(f, first);
+  const other = { ...f.context, toolCallId: 'independent-approval' };
+  first.evaluate(event, f.context).requireApproval.onResolution('allow-once');
+  second.evaluate(event, other).requireApproval.onResolution('allow-once');
+  const outcomes = await Promise.allSettled([
+    first.send(f.context, event.params, f.context.toolCallId),
+    second.send(other, event.params, other.toolCallId),
+  ]);
+  assert.equal(outcomes.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(f.sent(), 1);
+  assert.equal(a.status().attemptCount, 1);
+});
+async function readinessFixture(options = {}) {
+  const f = await fixture(), { createMessagingReadiness } = await load('readiness.mjs');
+  const cron = { sessionKey: 'agent:main:cron:synthetic', sessionId: '00000000-0000-4000-8000-000000000008',
+    lifecycleRevision: 'cron-v1' };
+  f.entries.set(cron.sessionKey, { ...cron });
+  Object.assign(f.context, cron, { senderIsOwner: false });
+  const requests = [];
+  let closed = 0, transport;
+  const readiness = createMessagingReadiness({ getEntry: f.getEntry, getConfig: () => f.config, now: () => now,
+    fetchImpl: async (target, init) => {
+      assert.equal(target, f.config.mcp.servers.whatsapp.url);
+      assert.equal(init.redirect, 'error');
+      assert.equal(init.signal.aborted, false);
+      requests.push(JSON.parse(init.body));
+    },
+    loadMcp: async () => ({
+      StreamableHTTPClientTransport: class { constructor(_url, config) { this.config = config; } },
+      Client: class {
+        async connect(value) {
+          transport = value;
+          await options.connect?.(f);
+          await transport.config.fetch(f.config.mcp.servers.whatsapp.url,
+            { method: 'POST', body: JSON.stringify({ method: 'initialize' }) });
+        }
+        async callTool(params) {
+          assert.deepEqual(params, { name: 'get_connection_status', arguments: {} });
+          await options.beforeCall?.(f);
+          const request = options.request || { method: 'tools/call', params };
+          await transport.config.fetch(f.config.mcp.servers.whatsapp.url,
+            { method: 'POST', body: JSON.stringify(request) });
+          if (options.replay) await transport.config.fetch(f.config.mcp.servers.whatsapp.url,
+            { method: 'POST', body: JSON.stringify(request) });
+          await options.afterCall?.(f);
+          return options.result ?? { content: [{ type: 'text',
+            text: 'WhatsApp status\nConnected: Yes\nAccount: +15555550199\nPending Approvals: 9\nPrivate: synthetic' }] };
+        }
+        async close() { closed++; await options.close?.(f); }
+      },
+    }),
+  });
+  return { ...f, readiness, requests, closed: () => closed };
+}
+test('admitted cron readiness projects only connection evidence without gaining personal-message authority', async () => {
+  for (const connected of [true, false]) {
+    const f = await readinessFixture({ result: { content: [{ type: 'text',
+      text: `Connected: ${connected ? 'Yes' : 'No'}\nPhone: +15555550199\nPending Approvals: 9` }] } });
+    const before = f.store.read(), result = await f.readiness(f.context, {});
+    assert.deepEqual(result, { schemaVersion: 1, channel: 'whatsapp', connected, observedAt: stamp, scope: 'connection-only' });
+    assert.deepEqual(f.store.read(), before);
+    assert.equal(f.closed(), 1);
+    assert.equal(f.requests.length, 2);
+    assert.equal(f.requests[1].params.name, 'get_connection_status');
+    const sender = f.sender();
+    assert.equal(sender.evaluate({ toolName: 'messaging_readiness', params: {} }, f.context), undefined);
+    for (const toolName of ['whatsapp__get_connection_status', 'whatsapp__list_chats', 'whatsapp__list_messages',
+      'whatsapp__search_messages', 'signal_history_read', 'signal__get_contacts',
+      'whatsapp__authenticate', 'whatsapp_login', 'whatsapp__send_message', 'signal__reply']) {
+      if (toolName === 'signal_history_read') await assert.rejects(f.reader(f.context, {}));
+      else assert.equal(sender.evaluate({ toolName, params: {} }, f.context).block, true, toolName);
+    }
+    assert.equal(f.pages.length, 0);
+    assert.equal(f.sent(), 0);
+    await f.store.update({ expectedRevision: f.store.status().revision, grant: null }, () => {}, () => {});
+    assert.equal((await f.readiness(f.context, {})).connected, connected);
+  }
+});
+test('readiness rejects untrusted input, stale/group callers and unsupported or denied sources before I/O', async () => {
+  for (const input of [undefined, null, [], 'status', { channel: 'signal' }, { approved: true },
+    { recipient: '+15555550199' }, { tool: 'list_messages' }]) {
+    const f = await readinessFixture();
+    await assert.rejects(f.readiness(f.context, input), /invalid-messaging-readiness-request/);
+    assert.equal(f.requests.length, 0);
+  }
+  for (const mutate of [
+    f => { delete f.context.assertInvocationCurrent; },
+    f => f.invalidate(),
+    f => { f.context.sessionId = caller.sessionId; },
+    f => { f.context.agentId = 'foreign'; },
+    f => { f.entries.get(f.context.sessionKey).chatType = 'group'; },
+    f => { f.entries.get(f.context.sessionKey).origin = { chatType: 'group' }; },
+    f => { f.entries.get(f.context.sessionKey).delivery = { origin: { chatType: 'group' } }; },
+    f => { f.entries.get(f.context.sessionKey).delivery = { context: { chatType: 'channel' } }; },
+    f => { f.entries.get(f.context.sessionKey).incognito = true; },
+    f => { f.entries.get(f.context.sessionKey).archivedAt = now; },
+    f => { delete f.entries.get(f.context.sessionKey).lifecycleRevision; },
+    f => { f.config.plugins.entries['snfx-communications'].enabled = false; },
+    f => { f.config.tools.deny.pop(); },
+    f => { f.config.mcp.servers.whatsapp.enabled = false; },
+    f => { f.config.mcp.servers.whatsapp.url = 'file:///private'; },
+    f => { f.config.mcp.servers.whatsapp.url = 'https://secret:private@fixture.invalid'; },
+    f => { f.config.mcp.servers.whatsapp.headers = { authorization: 'private' }; },
+    f => { f.config.mcp.servers.whatsapp.toolFilter.include = ['list_messages']; },
+    f => { f.config.mcp.servers.whatsapp.toolFilter.exclude = ['get_*']; },
+    f => { f.config.mcp.servers.whatsapp.toolFilter.include.push('send_message'); },
+  ]) {
+    const f = await readinessFixture(); mutate(f);
+    await assert.rejects(f.readiness(f.context, {}));
+    assert.equal(f.requests.length, 0);
+  }
+});
+test('readiness fails closed on malformed/error evidence, unexpected protocol calls and source replay', async () => {
+  const prefix = 'Connected: Yes\n';
+  const atLimit = prefix + 'x'.repeat(16384 - Buffer.byteLength(prefix, 'utf8'));
+  const bounded = await readinessFixture({ result: { content: [{ type: 'text', text: atLimit }] } });
+  assert.equal((await bounded.readiness(bounded.context, {})).connected, true);
+  for (const result of [
+    {}, { isError: true, content: [{ type: 'text', text: 'Connected: Yes\nprivate error' }] },
+    { content: [{ type: 'text', text: 'quoted Connected: Yes' }] },
+    { content: [{ type: 'text', text: 'Connected: Yes\nConnected: No' }] },
+    { content: [{ type: 'text', text: 'Connected: unknown' }] },
+    { content: [{ type: 'text', text: atLimit + 'x' }] },
+    { content: [{ type: 'text', text: prefix + '\u{1f600}'.repeat(4093) }] },
+    { content: [{ type: 'text', text: 'Connected: Yes' }, { type: 'image', data: 'private' }] },
+    { structuredContent: { connected: true, account: 'private' } },
+  ]) {
+    const f = await readinessFixture({ result });
+    await assert.rejects(f.readiness(f.context, {}), /messaging-readiness-evidence-invalid/);
+    assert.equal(f.closed(), 1);
+  }
+  for (const options of [{ replay: true },
+    { request: { method: 'tools/call', params: { name: 'get_connection_status', arguments: { account: 'private' } } } },
+    { request: { method: 'tools/call', params: { name: 'list_messages', arguments: {} } } },
+    { request: { method: 'resources/read', params: {} } },
+    { request: { method: 'tools/call', params: { name: 'authenticate', arguments: {} } } },
+  ]) {
+    const f = await readinessFixture(options);
+    await assert.rejects(f.readiness(f.context, {}), /messaging-readiness-protocol-rejected/);
+    assert.equal(f.requests.length, options.replay ? 2 : 1);
+    assert.equal(f.closed(), 1);
+  }
+});
+test('readiness rechecks lifecycle, config and invocation across source I/O and cleanup; errors stay redacted', async () => {
+  for (const phase of ['beforeCall', 'afterCall', 'close']) {
+    for (const mutate of [
+      f => { f.entries.get(f.context.sessionKey).lifecycleRevision = 'replaced'; },
+      f => { f.config.mcp.servers.whatsapp.url = 'https://changed.invalid/mcp'; },
+      f => { f.config.plugins.entries['snfx-communications'].enabled = false; },
+      f => f.invalidate(),
+      f => { f.context.getRuntimeConfig = () => { throw new Error('private account source details'); }; },
+      () => { throw new Error('private account source details'); },
+      () => { throw Object.assign(new Error('private error'), { code: 'messaging-readiness-private-account-name' }); },
+    ]) {
+      const f = await readinessFixture({ [phase]: mutate });
+      await assert.rejects(f.readiness(f.context, {}), error => !/private|fixture\.invalid|changed\.invalid/.test(error.message));
+      assert.equal(f.closed(), 1);
+    }
+  }
+  const controller = new AbortController();
+  const f = await readinessFixture({ afterCall: () => controller.abort(new Error('private abort reason')) });
+  await assert.rejects(f.readiness(f.context, {}, controller.signal), /^Error: messaging-readiness-aborted$/);
+  assert.equal(f.closed(), 1);
+  const g = await readinessFixture({ close: () => { throw new Error('private cleanup details'); } });
+  await assert.rejects(g.readiness(g.context, {}), /^Error: messaging-readiness-cleanup-failed$/);
+  const h = await readinessFixture();
+  const aborted = new AbortController();
+  aborted.abort(new Error('private reason'));
+  await assert.rejects(h.readiness(h.context, {}, aborted.signal), /^Error: messaging-readiness-aborted$/);
+  assert.equal(h.requests.length, 0);
+  const stalled = await readinessFixture({ connect: () => new Promise(() => {}) });
+  await assert.rejects(stalled.readiness(stalled.context, {}), /^Error: messaging-readiness-source-timeout$/);
+  assert.equal(stalled.requests.length, 0);
+  assert.equal(stalled.closed(), 1);
+});
+test('plugin registers its real tools, scoped hook, trusted contract and native Admin grant methods', async () => {
+  const f = await fixture(), hooks = new Map(), methods = new Map(), tools = new Map(), policies = [];
+  let state, writes = 0, reads = 0;
+  const secretKey = '__communicationsTestSdk';
+  globalThis[secretKey] = {
+    withFileLock: async (_filePath, options, work) => {
+      assert.equal(options.staleRecovery, 'remove-if-definitely-stale');
+      return work();
+    },
+    readSecretFileSync() {
+      reads++;
+      if (state === undefined) throw Object.assign(new Error('missing fixture'), { code: 'ENOENT' });
+      return state;
+    },
+    async writePrivateSecretFileAtomic({ content }) { state = content; writes++; },
+    getSessionEntry: ({ agentId, sessionKey }) => f.getEntry(agentId, sessionKey),
+    sessionDeliveryChannel: entry => entry.channel, sessionDeliveryOrigin: entry => entry.origin,
+    readSessionTranscriptCatalogPage: async () => ({ items: [] }),
+    getRuntimeConfig: () => f.config,
+    normalizeChannelId: value => value.trim().toLowerCase(),
+    resolveSendPolicy: () => 'allow',
+  };
+  let sourceText = fs.readFileSync(path.join(root, 'index.mjs'), 'utf8')
+    .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';", 'const definePluginEntry = value => value;')
+    .replace(/import \{([^}]+)\} from 'openclaw\/plugin-sdk\/[^']+';/g, (_line, names) =>
+      `const {${names}} = globalThis.${secretKey};`)
+    .replace(/from '\.\/([^']+)'/g, (_line, file) => `from '${pathToFileURL(path.join(root, file)).href}'`);
+  try {
+    const plugin = (await import('data:text/javascript;base64,' + Buffer.from(sourceText).toString('base64'))).default;
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, 'openclaw.plugin.json'), 'utf8'));
+    const api = { config: { plugins: { entries: { 'snfx-communications': { enabled: true,
+      hooks: { allowConversationAccess: true } } } } }, logger: { warn() {} },
+    registerTrustedToolPolicy(policy) {
+      assert.ok(policy.description);
+      assert.ok(manifest.contracts.trustedToolPolicies.includes(policy.id));
+      policies.push(policy);
+    }, on: (name, handler) => hooks.set(name, handler),
+    registerTool: factory => { const tool = factory.create(f.context); tools.set(tool.name, tool); },
+    registerGatewayMethod: (name, handler, options) => { assert.equal(options.scope, 'operator.admin'); methods.set(name, handler); } };
+    plugin.register(api);
+    assert.equal(reads, 0, 'Registration must not read private grants');
+    assert.equal(writes, 0, 'Registration must not initialize or migrate private state');
+    assert.equal(policies.length, 1);
+    assert.equal(hooks.size, 1);
+    assert.equal(hooks.has('message_sending'), false);
+    assert.equal(hooks.has('before_tool_call'), false);
+    assert.equal(tools.size, 5);
+    assert.deepEqual([...tools.keys()].sort(), [...manifest.contracts.tools].sort());
+    assert.deepEqual(tools.get('messaging_readiness').parameters,
+      { type: 'object', additionalProperties: false, properties: {} });
+    await assert.rejects(tools.get('messaging_readiness').execute('readiness', { channel: 'signal' }),
+      /invalid-messaging-readiness-request/);
+    for (const role of ['operator', 'node']) {
+      let outcome;
+      await methods.get('snfx.communications.update')({ params: { expectedRevision: 'unconfigured', grant: f.grant },
+        client: { connect: { role, scopes: ['operator.read'] } }, hasCurrentClientAuthority: () => true,
+        respond: (...args) => { outcome = args; } });
+      assert.equal(outcome[0], false);
+      assert.equal(writes, 0);
+    }
+    let updated;
+    await methods.get('snfx.communications.update')({ params: { expectedRevision: 'unconfigured', grant: f.grant },
+      client: { connect: { role: 'operator', scopes: ['operator.admin'] } }, hasCurrentClientAuthority: () => true,
+      respond: (...args) => { updated = args; } });
+    assert.equal(updated[0], true);
+    assert.equal(updated[1].signalRead, true);
+    assert.equal(writes, 1);
+    const ui = { sessionKey: 'agent:main:snfx-web-plugin-fixture', sessionId: '00000000-0000-4000-8000-000000000004',
+      lifecycleRevision: 'plugin-ui-v1' };
+    f.entries.set(ui.sessionKey, { ...ui, parentSessionKey: caller.sessionKey, createdVia: 'operator',
+      spawnDepth: 0, chatType: 'direct' });
+    const uiGrant = { ...f.grant, callers: [caller, ui] };
+    await methods.get('snfx.communications.update')({ params: { expectedRevision: updated[1].revision, grant: uiGrant },
+      client: { connect: { role: 'operator', scopes: ['operator.admin'] } }, hasCurrentClientAuthority: () => true,
+      respond: (...args) => { updated = args; } });
+    assert.equal(updated[0], true);
+    assert.equal(updated[1].callerCount, 2);
+    assert.equal(writes, 2);
+    let refused;
+    f.entries.get(ui.sessionKey).createdVia = 'run';
+    await methods.get('snfx.communications.update')({ params: { expectedRevision: updated[1].revision, grant: uiGrant },
+      client: { connect: { role: 'operator', scopes: ['operator.admin'] } }, hasCurrentClientAuthority: () => true,
+      respond: (...args) => { refused = args; } });
+    assert.equal(refused[0], false);
+    assert.equal(refused[2].message, 'invalid-personal-caller');
+    assert.equal(writes, 2);
+    f.entries.get(ui.sessionKey).createdVia = 'operator';
+    Object.assign(f.context, { sessionKey: ui.sessionKey, sessionId: ui.sessionId });
+    assert.equal(hooks.get('before_prompt_build')({}, f.context).appendSystemContext, MESSAGING_DISCOVERY_POINTER);
+    const help = await tools.get('messaging_help').execute('help', {});
+    assert.equal(help.content[0].text, MESSAGING_TOOL_GUIDANCE);
+    const read = await tools.get('signal_history_read').execute('read', { metadataOnly: true });
+    assert.equal(read.structuredContent.count, 0);
+    assert.equal(read.structuredContent.coverage.missingHistory, true);
+    assert.equal(policies[0].evaluate({ toolName: 'signal__reply', params: {} }, f.context).block, true);
+  } finally { delete globalThis[secretKey]; }
+});
