@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.56.1](https://github.com/snfx-johaver/Athena/compare/v5.56.0...v5.56.1) (2026-11-15)
+
+
+### Fixed
+
+* **openclaw:** qualify native model readback and UniFi authority ([#357](https://github.com/snfx-johaver/Athena/issues/357)) ([44bfa64](https://github.com/snfx-johaver/Athena/commit/44bfa64825e7cd6dc1b469fc104d269a5d1ff5f9))
+
 ## [5.56.0](https://github.com/snfx-johaver/Athena/compare/v5.55.2...v5.56.0) (2026-11-14)
 
 
