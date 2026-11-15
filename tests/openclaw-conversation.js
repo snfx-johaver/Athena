@@ -14,7 +14,7 @@ const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic'
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
-  abortReceipt, failureError, progress = false, deltaEvents = [], acceptance } = {}) {
+  abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture') };
@@ -30,7 +30,7 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
       calls.push({ method, params });
       if (failure === method) throw failureError || new Error('inert transport failure');
       if (method === 'sessions.describe') return describe || { session: { key: native.sessionKey, sessionId: 'physical-session' } };
-      if (method === 'sessions.patch') return { ok: true, key: native.sessionKey, entry: { sessionId: 'physical-session' } };
+      if (method === 'sessions.patch') return preference || { ok: true, key: native.sessionKey, entry: { sessionId: 'physical-session' } };
       if (method === 'sessions.messages.subscribe') return { subscribed: true, key: native.sessionKey, agentId: 'main',
         approvalReplay: { sessionKey: native.sessionKey, approvals: pending, truncated: false, ...replay } };
       if (method === 'approval.resolve') return resolve || { applied: true, approval: {
@@ -86,6 +86,32 @@ let count = 0;
 async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`); }
 
 (async () => {
+  await check('model selection verifies canonical effective receipts and preserves Auto and identity controls', async () => {
+    const key = sessionKeyFor('official-fixture');
+    const entry = { sessionId: 'physical-session' };
+    const resolved = { modelProvider: 'fixture', model: 'selected' };
+    const cases = [
+      [{ ok: true, key, entry, resolved }, 'fixture/selected', true],
+      [{ ok: true, key, entry: { ...entry, providerOverride: 'fixture', modelOverride: 'selected' } },
+        'fixture/selected', true],
+      [{ ok: true, key, entry, resolved: { ...resolved, model: 'wrong' } }, 'fixture/selected', false],
+      [{ ok: true, key, entry, resolved: { ...resolved, modelProvider: 'wrong' } }, 'fixture/selected', false],
+      [{ ok: true, key, entry: { ...entry, providerOverride: 'fixture', modelOverride: 'selected' },
+        resolved: { ...resolved, model: 'wrong' } }, 'fixture/selected', false],
+      [{ ok: true, key, entry: { sessionId: 'foreign' }, resolved }, 'fixture/selected', false],
+      [{ ok: true, key: 'foreign', entry, resolved }, 'fixture/selected', false],
+      [{ ok: true, key, entry: { ...entry, modelOverride: 'selected' }, resolved }, null, false],
+    ];
+    for (const [preference, model, expected] of cases) {
+      const f = fixture({ preference });
+      const result = await runConversation({ ...f.options, model, sessionId: 'official-fixture',
+        reservedRunId: 'reserved-run', messages: [{ role: 'user', content: 'Original user intent' }] },
+      { readAgentConfig: () => ({ configured: true, password: 'fixture', timeoutMs: 20 }), sessionKeyFor });
+      assert.equal(result.ok, expected);
+      assert.equal(f.calls.some(call => call.method === 'chat.send'), expected);
+      if (!expected) assert.equal(result.code, 'native_model_setting_unverified');
+    }
+  });
   await check('conversation device storage defaults match the existing adapter without creating identities', async () => {
     const f = fixture();
     const dependencies = { readAgentConfig: () => ({ configured: true, password: 'fixture', timeoutMs: 20 }),

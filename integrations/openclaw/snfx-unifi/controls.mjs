@@ -72,7 +72,8 @@ export function createControlTool({ domain, context, client, enabled,
       assertOwner();
       if (!toolCallId || !ownsUnifi(hookContext?.agentId, configuration)
           || hookContext.sessionId !== context.sessionId || hookContext.sessionKey !== context.sessionKey
-          || !hookContext.runId || typeof hookContext.getPermissionMode !== 'function') denied();
+          || !hookContext.runId
+          || ('getPermissionMode' in hookContext && typeof hookContext.getPermissionMode !== 'function')) denied();
       const effect = Object.freeze(validateChange(domain, params));
       const deadline = now() + WINDOW_MS;
       const assertOwnerCurrent = () => {
@@ -82,6 +83,12 @@ export function createControlTool({ domain, context, client, enabled,
       };
       const assertAllowed = async action => {
         assertOwnerCurrent();
+        // Native v2 supplies current invocation authority, not the legacy permission-mode hook.
+        if (!('getPermissionMode' in hookContext)) {
+          assertOwnerCurrent();
+          action?.();
+          return;
+        }
         let consumed = false;
         const check = mode => {
           if (consumed) denied();

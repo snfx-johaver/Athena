@@ -30,6 +30,54 @@ of those by itself.
 
 ## Native Frost guidance
 
+### Standard-first runtime upgrades
+
+Prefer stock native runtime behavior, bundled skills and configured
+official/maintained integrations. Keep custom code only for a demonstrated
+capability gap or a thin Athena presentation/system-of-record bridge. Compare
+the installed pinned release and actual operation contracts, not a plugin name
+or a discovery score. Do not automatically install catalogue results, copy
+credentials into a second account store, widen permissions, switch local access
+to cloud, or discard externally effective receipts.
+
+The standard-first review of OpenClaw 2026.11.3 covers all eight Athena plugins:
+
+| Athena plugin | Standard path and remaining boundary |
+| --- | --- |
+| `snfx-unifi` | No bundled UniFi integration was found in the pinned release. [Baumus's integration](https://github.com/Baumus/openclaw-unifi) is a candidate, not a qualified swap: its documented host matrix names 2026.11.1/2, it uses cloud APIs and a Site Manager token, and it does not supply local-controller fallback or live camera streaming. Verify the exact artifact, 2026.11.3 compatibility and widget coverage before replacing local access. |
+| `snfx-media` | Bundled `sonoscli` and `spotify-player` already supply the underlying commands. Reuse the installed binaries and persistent authorization; retain only needed widget, device-selection, Cast/transfer and independently verified playback behavior. Bundled installation examples are not permission to fetch `latest`. |
+| `snfx-todo` | Evaluate the configured Graph integration first. [Softeria's Graph MCP server](https://github.com/Softeria/ms-365-mcp-server) supports personal/organization accounts, To Do and tool/scope filtering, but is a community alternative, not bundled OpenClaw. Preserve the current account, complete checklist/pagination handling, exact IDs, concurrency protection and post-write readback before replacing the task client. Athena widget/settings methods still need a bridge. |
+| `snfx-communications` | Use official Signal/WhatsApp channels for transport. Native transport availability alone does not replace private-history grants, exact readable draft approval, one-use dispatch consumption or uncertain-send recovery. Keep those protections until equivalent native behavior is demonstrated; never remove the raw-send deny merely to use a default tool. |
+| `snfx-portainer` | [Portainer's own MCP server](https://github.com/portainer/portainer-mcp) supports read-only filtering and disabling proxy tools, but its current README explicitly says it is unsupported and not recommended for production. Do not silently adopt it as a production replacement. Preserve bounded account-visible inventory and distinguish container running state from application health. |
+| `snfx-market-data` | [yahoo-finance2](https://github.com/gadicc/yahoo-finance2) offers maintained structured data, CLI/MCP and a skill, but is explicitly unofficial. Treat it as a candidate requiring a pinned artifact and quote timestamp/currency/coverage checks, not as a bundled or Yahoo-endorsed service. Search snippets are not an equivalent quote response. |
+| `snfx-keeper-native` | Use stock memory/knowledge for native conversational memory. Keeper is a separate external knowledge system of record; do not replace or roll back its entities, provenance, history and idempotent effects with conversational memory. Retain the thin native API bridge where needed. |
+| `snfx-board-publisher` | Prefer stock Workboard and native sessions/artifacts for runtime work. `nativePrimary: true` suppresses the legacy knowledge-tool/sync branch; it does not retire the external action consumer or settle its queue. Preserve Athena presentation, external queue/effect receipts and work/private separation until their replacement is qualified. |
+
+For Home Assistant, prefer its
+[first-party MCP server](https://www.home-assistant.io/integrations/mcp_server/)
+through OpenClaw's native MCP client. Select only the intended tool sets and
+entity exposure: the main URL can expose every tool, while the individual
+Assist URL does not inherit main-URL read-only settings. Audi can use that route
+only for actual configured/exposed vehicle entities; do not invent a bundled
+Audi integration or silently install/change the Home Assistant integration.
+GitHub/`gh` and Browser use their stock native capabilities with existing
+authorization and sandboxing.
+
+Keep Faster-Whisper, XTTS v2 and the existing local-service/privacy choice.
+The bundled `tts-local-cli` provider is an available native seam, not proof of
+Frost Talk, VAD, barge-in or voice parity. A hosted transcription example is not
+an equivalent local speech deployment.
+
+The nine legacy runtime patch families (deferred tools, compaction thinking,
+durable terminals, effect authority, native continuation, continuity journal,
+continuity reset, maintenance config and Browser dashboard scopes) must be
+tested against stock upstream before being carried forward. Passing isolated
+native dispatch, compaction, explicit worker recovery, approvals or sandboxed
+Browser tests supports only those measured guarantees; it does not certify
+automatic worker resume, live integrations or Athena dashboard bindings.
+Keep BLUE's image and rollback evidence intact. No candidate selection,
+production activation or blanket patch removal is authorized by this review.
+
 `native-guidance/` is the reusable ownership template for native workspace
 files: identity metadata in `IDENTITY.md`, local personality in `SOUL.md`,
 preferences in `USER.md`, architecture in `FROST.md`, minimal runtime
@@ -305,7 +353,9 @@ models, output/context budgets and unrelated configuration. It does not apply
 configuration or restart services.
 
 The generated workspace guidance explains schema discovery and exact
-`tool_call` envelopes; ordinary questions need no discovery. Directory mode
+ID/object-args envelopes through the dispatcher declared by the current
+runtime's function schemas, rather than prescribing an older dispatcher name;
+ordinary questions need no discovery. Directory mode
 is not a substitute: local-model qualification found that direct-name calls
 could flatten required nested arguments. Keep the existing native tool
 wrappers. The Frost conversation Thinking control uses native session
@@ -1126,6 +1176,17 @@ permission getter or removed checks. They are not intended read-only product
 limits, and this source observation does not establish the behavior of another
 installed version or a compatibility-adapted fixture.
 
+UniFi's native v2 controls now bind each prepared/finalized call to the owning
+session, trusted hook run/call, current runtime configuration and
+`assertInvocationCurrent` callback. Stock 2026.11.3 does not expose the legacy
+hook permission getter. Its absence does not synthesize a permission mode:
+native invocation/policy validation and native plugin approval remain the
+authority. If a runtime does supply that legacy getter, its current-mode
+and lease checks still apply; a supplied non-function is rejected.
+Cancellation, deadline, configuration changes and one-use execution remain
+checked immediately before the transport sends. Source tests are not
+installed-runtime approval or effect-revocation qualification.
+
 **A generated candidate is not a qualified production reset.** In an isolated
 runtime matching production, validate configuration and prove optional-plugin
 discovery, main reads, and denied/expired/changed/replayed effect controls with
@@ -1673,6 +1734,12 @@ required, not bypassed. No separate SDK sidecar, GitHub Models API key or
 desktop credential transfer is needed. See
 [`docs/openclaw-gateway.md`](../../docs/openclaw-gateway.md) for the bounded
 native account wizard and deployment controls.
+
+Conversation model readback accepts the native receipt's effective `resolved`
+provider/model after verifying its session identity. OpenClaw may remove
+redundant override fields when the selected model is already the configured
+default. Auto still requires both overrides to be cleared; a conflicting
+effective model or a foreign session receipt is rejected before inference.
 
 ## Isolated Talk evaluation
 
