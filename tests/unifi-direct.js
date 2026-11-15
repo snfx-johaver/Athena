@@ -580,6 +580,33 @@ async function main() {
       await assert.rejects(rewrite.invoke({ adjusted: { ...rewrite.params, targetId: 'fedcba987654321001234567' } }));
       assert.equal(rewrite.calls.length, 0);
     });
+  await test('Native v2 controls use current invocation authority without a legacy permission getter', async () => {
+    const f = controlsFixture('network', 'wifi-enable', undefined, {
+      configuration: { authorityMode: 'frost-primary' },
+      context: { agentId: 'main', sessionKey: 'agent:main:test' },
+    });
+    delete f.hookContext.getPermissionMode;
+    assert.equal((await f.invoke()).structuredContent.status, 'verified');
+    assert.equal(f.mutations().length, 1);
+    await assert.rejects(f.tool.execute('call', f.params));
+  });
+  await test('Native v2 approval never survives invocation, signal, configuration or deadline revocation', async () => {
+    for (const revoke of [
+      f => f.revoke(), f => f.controller.abort(), f => f.expire(),
+      f => { f.context.getRuntimeConfig = () => ({ plugins: { entries: {
+        'snfx-unifi': { config: { enableWrites: false, authorityMode: 'frost-primary' } },
+      } } }); },
+    ]) {
+      const f = controlsFixture('network', 'wifi-enable', undefined, {
+        configuration: { authorityMode: 'frost-primary' },
+        context: { agentId: 'main', sessionKey: 'agent:main:test' },
+      });
+      delete f.hookContext.getPermissionMode;
+      await assert.rejects(f.invoke({ onApproval: () => revoke(f) }));
+      assert.equal(f.calls.length, 0);
+      assert.equal(f.clientLoads(), 0);
+    }
+  });
   await test('Every bounded real mutation has exact transport and separate independent readback', async () => {
     const cases = [
       ['network', 'client-block', undefined, 'POST', 'cmd/stamgr', { cmd: 'block-sta', mac }],
