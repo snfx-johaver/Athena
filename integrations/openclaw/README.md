@@ -1674,6 +1674,12 @@ desktop credential transfer is needed. See
 [`docs/openclaw-gateway.md`](../../docs/openclaw-gateway.md) for the bounded
 native account wizard and deployment controls.
 
+Conversation model readback accepts the native receipt's effective `resolved`
+provider/model after verifying its session identity. OpenClaw may remove
+redundant override fields when the selected model is already the configured
+default. Auto still requires both overrides to be cleared; a conflicting
+effective model or a foreign session receipt is rejected before inference.
+
 ## Isolated Talk evaluation
 
 `isolated-talk-profile.cjs` builds configuration only; it does not write or apply
