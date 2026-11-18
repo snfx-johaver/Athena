@@ -295,6 +295,105 @@ function memoryRepository() {
 (async () => {
   console.log('Agent fabric\n');
 
+  await check('orphan reconciliation observes ownership only and rejects incomplete, active or recoverable work', async () => {
+    const { observeNativeOrphan, assertOrphanEvidence } = require('../lib/nativeOrphanReconciliation');
+    const binding = { runId: 'original', sessionKey: 'agent:main:orphan-fixture', agentId: 'main' };
+    for (const mutation of ['none', 'run', 'child', 'model', 'tool-custody', 'worker', 'pending-worker',
+      'missing-workers', 'missing-custody', 'degraded', 'incomplete', 'changed', 'pending-continuation',
+      'wrong-continuation', 'recoverable']) {
+      let describes = 0;
+      const calls = [];
+      const root = { key: binding.sessionKey, agentId: 'main', sessionId: 'physical',
+        lifecycleRevision: 'revision', sessionModelRevision: 'model', lastRunId: 'later-run',
+        status: 'done', childOwnerSessionKeys: [], hasActiveRun: false, activeRunIds: [] };
+      const observation = await observeNativeOrphan(async (method) => {
+        calls.push(method);
+        if (method === 'sessions.describe') return { session: { ...root,
+          ...(mutation === 'child' ? { childOwnerSessionKeys: ['child'] } : {}),
+          ...(mutation === 'changed' && describes++ ? { lifecycleRevision: 'changed' } : {}) } };
+        if (method === 'sessions.list') return {
+          sessions: [{ ...root, ...(mutation === 'run' ? { hasActiveRun: true, activeRunIds: ['active'] } : {}) }],
+          count: 1, totalCount: mutation === 'incomplete' ? 2 : 1, hasMore: false, nextOffset: null };
+        if (method === 'status') return { pid: 7, degradedPlugins: mutation === 'degraded' ? ['plugin'] : [],
+          workerPools: mutation === 'missing-workers' ? {} : { model: {
+            activeTasks: mutation === 'worker' ? 1 : 0, pendingTasks: mutation === 'pending-worker' ? 1 : 0 } },
+          shutdownBudget: { activeWork: { rootRequests: mutation === 'model' ? 1 : 0,
+            cronRuns: 0, sessionMutations: 0, terminalPersistence: 0, lifecycleWrites: 0 },
+          ...(mutation === 'missing-custody' ? {} : { writeCustody: mutation === 'tool-custody' ? [{}] : [] }) } };
+        if (method === 'agent.wait') return { runId: binding.runId, yielded: true,
+          continuation: { originalRunId: mutation === 'wrong-continuation' ? 'foreign' : binding.runId,
+            requester: { sessionKey: binding.sessionKey, sessionId: root.sessionId,
+              sessionLifecycleRevision: root.lifecycleRevision },
+            status: mutation === 'pending-continuation' ? 'pending' : 'unavailable' } };
+        throw new Error('Unexpected non-observation RPC');
+      }, binding, async () => ({ status: mutation === 'recoverable' ? 'reply_observed' : 'unknown',
+        reason: 'native_continuation_unavailable' }));
+      assert.equal(observation.status, mutation === 'none' ? 'orphaned'
+        : mutation === 'recoverable' ? 'recoverable' : 'unavailable', mutation);
+      assert(calls.every(method => ['sessions.describe', 'sessions.list', 'status', 'agent.wait'].includes(method)));
+      if (mutation === 'none') {
+        const task = { runtime_id: 'openclaw', status: 'cancellation_requested',
+          lifecycle_version: new Date().toISOString(), repository_context: { nativeAgent: {
+            origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
+            runId: binding.runId, sessionKey: binding.sessionKey } } };
+        observation.applicationWorkerOwnership = 'unowned';
+        assertOrphanEvidence(task, observation);
+        assert.equal(observation.nativeOutcome, 'unknown');
+        assert.equal(observation.effectOutcome, 'unknown');
+        assert.throws(() => assertOrphanEvidence(task, { ...observation, nativeOutcome: 'success' }));
+        assert.throws(() => assertOrphanEvidence(task, observation, Date.now() + 61000));
+        assert.throws(() => assertOrphanEvidence(task, { ...observation, runId: 'foreign' }));
+      }
+    }
+  });
+
+  await check('abandoned native tasks settle local ownership without dispatch or a fabricated result', async () => {
+    const repository = memoryRepository();
+    const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
+      runId: 'reserved', sessionKey: 'agent:main:orphan-fixture' };
+    const task = { id: 'orphan', owner: 'alice', runtime_id: 'openclaw', status: 'cancellation_requested',
+      error_code: 'native_continuation_unavailable', cancellation_state: 'unconfirmed',
+      lifecycle_version: new Date().toISOString(), repository_context: { nativeAgent: native } };
+    repository.tasks.set(task.id, task);
+    let settlements = 0;
+    const calls = [];
+    repository.settleNativeOrphan = async (current, evidence) => {
+      settlements++;
+      assert.equal(current.id, task.id);
+      assert.equal(evidence.nativeOutcome, 'unknown');
+      Object.assign(task, { status: 'cancelled', cancellation_state: 'orphaned',
+        error_code: 'orphaned_native_execution', repository_context: {
+          nativeAgent: native, nativeOrphanReconciliation: evidence } });
+      return { ...task };
+    };
+    const service = createAgentFabric({ repository, adapters: new Map([['openclaw', {
+      reconcileNativeTurn: async (_task, _context, action = { kind: 'snapshot' }) => {
+        calls.push(action.kind);
+        if (action.kind === 'snapshot') return { nativeProjection: { turn: { status: 'unknown' },
+          approvals: { status: 'available', complete: true, items: [] } } };
+        assert.equal(action.kind, 'orphan-observation');
+        return { ok: true, orphanObservation: { schemaVersion: 1, status: 'orphaned',
+          reason: 'orphaned_native_execution', localOnly: true, nativeOutcome: 'unknown',
+          effectOutcome: 'unknown', runId: native.runId, sessionKey: native.sessionKey, agentId: 'main',
+          observedAt: new Date().toISOString(), ownership: { pid: 7, sessionId: 'physical',
+            lifecycleRevision: 'revision', sessionStatus: 'done', activeRuns: 0, writeCustodyCount: 0,
+            activeWorkerTasks: 0, pendingWorkerTasks: 0, childOwnerCount: 0,
+            activeWork: { rootRequests: 0, cronRuns: 0, sessionMutations: 0, terminalPersistence: 0, lifecycleWrites: 0 } },
+          lastNativeState: { turnStatus: 'unknown', continuationStatus: 'unavailable' } } };
+      },
+    }]]) });
+    let workerOwned = true;
+    service.setDispatcher({ ownsTask: async () => workerOwned });
+    assert.equal((await service.readTask(task.id, task.owner)).status, 'cancellation_requested');
+    assert.equal(settlements, 0);
+    workerOwned = false;
+    assert.equal((await service.readTask(task.id, task.owner)).status, 'cancelled');
+    assert.equal((await service.readTask(task.id, task.owner)).cancellation_state, 'orphaned');
+    assert.equal(settlements, 1);
+    assert.deepEqual(calls, ['snapshot', 'snapshot', 'orphan-observation']);
+    assert.equal(repository.events.some(event => event.event_type === 'task.completed'), false);
+  });
+
   await check('native Agent origin bypasses Fabric planning and preserves owner/session/model/idempotency', async () => {
     const crypto = require('crypto');
     const repository = memoryRepository();
@@ -2628,6 +2727,9 @@ function memoryRepository() {
         service: { canDispatchTask: async () => { admissions += 1; return scenario.dispatchable; } },
         connection: {},
       });
+      if (scenario.state === 'unknown') await assert.rejects(dispatcher.ownsTask('child'), /ownership is unavailable/);
+      else assert.equal(await dispatcher.ownsTask('child'), !['failed', 'completed'].includes(scenario.state));
+      assert.equal(removes + adds, 0, 'Ownership observation cannot remove or enqueue a job');
       if (scenario.error) await assert.rejects(dispatcher.enqueue('child'), scenario.error);
       else await dispatcher.enqueue('child');
       if (scenario.replaced) {

@@ -8,6 +8,8 @@ const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
 const { prepareActionRequest } = require('../lib/frostActions');
 const { createFrostActionStore } = require('../lib/frostActionStore');
 const { CANONICAL_ACTIONS, catalogActionItems } = require('../lib/frostBoardActionCatalog');
+const { settleNativeOrphan } = require('../lib/nativeOrphanReconciliation');
+const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
 
 async function main() {
   const db = new PGlite({ extensions: { uuid_ossp } });
@@ -85,7 +87,46 @@ async function main() {
       assert.equal(stored.action_payload.target.operation, item.target.operation);
       assert.equal((await store.create(requested.action)).id, stored.id);
     }
-    console.log('Schema: repeatable migrations and boot upgrade, real observe-action persistence/deduplication, historical receipt preservation and rejecting controls passed');
+    const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
+      runId: 'native-orphan-fixture', sessionKey: 'agent:main:orphan-schema' };
+    const inserted = await db.query(`INSERT INTO frost_agent_tasks
+      (owner,title,objective,status,runtime_id,agent_id,correlation_id,repository_context,error_code,cancellation_state)
+      VALUES ('schema-fixture','Orphan','Private fixture','cancellation_requested','openclaw','main','orphan-schema',
+        $1,'native_continuation_unavailable','unconfirmed') RETURNING *,updated_at::text AS lifecycle_version`,
+    [JSON.stringify({ nativeAgent: native })]);
+    const task = inserted.rows[0];
+    await db.query("INSERT INTO frost_agent_runs(task_id,runtime_id) VALUES ($1,'openclaw')", [task.id]);
+    const evidence = { schemaVersion: 1, status: 'orphaned', reason: 'orphaned_native_execution',
+      runId: native.runId, sessionKey: native.sessionKey, agentId: 'main', observedAt: new Date().toISOString(),
+      nativeOutcome: 'unknown', effectOutcome: 'unknown', localOnly: true, applicationWorkerOwnership: 'unowned',
+      ownership: { pid: 7, sessionId: 'physical', lifecycleRevision: 'revision', sessionStatus: 'done',
+        activeRuns: 0, writeCustodyCount: 0, activeWorkerTasks: 0, pendingWorkerTasks: 0, childOwnerCount: 0,
+        activeWork: { rootRequests: 0, cronRuns: 0, sessionMutations: 0, terminalPersistence: 0, lifecycleWrites: 0 } },
+      lastNativeState: { turnStatus: 'unknown', continuationStatus: 'unavailable' } };
+    assert.equal(await settleNativeOrphan(db, { ...task, lifecycle_version: '2000-01-01' }, evidence), null);
+    await db.query("UPDATE frost_board_actions SET status='running' WHERE id=$1", [admitted.id]);
+    assert.equal(await settleNativeOrphan(db, task, evidence), null);
+    await db.query("UPDATE frost_board_actions SET status='queued' WHERE id=$1", [admitted.id]);
+    const orphan = await settleNativeOrphan(db, task, evidence);
+    assert.equal(orphan.status, 'cancelled');
+    assert.equal(orphan.cancellation_state, 'orphaned');
+    assert.equal(orphan.repository_context.nativeOrphanReconciliation.nativeOutcome, 'unknown');
+    assert.deepEqual(orphan.repository_context.nativeAgent, native);
+    const audit = (await db.query("SELECT metadata FROM frost_agent_events WHERE task_id=$1 AND event_type='task.cancelled_orphaned'", [task.id])).rows;
+    assert.equal(audit.length, 1);
+    assert.equal(audit[0].metadata.previousCancellationState, 'unconfirmed');
+    assert.equal(audit[0].metadata.effectOutcome, 'unknown');
+    assert.equal((await db.query('SELECT status,error_code,completed_at FROM frost_agent_runs WHERE task_id=$1', [task.id])).rows[0].status, 'cancelled');
+    assert.equal(await settleNativeOrphan(db, task, evidence), null);
+    assert.equal(await createAgentFabricRepository(db).updateTask(task.id, { status: 'running' }), null);
+    const repository = createAgentFabricRepository(db);
+    const persistedOrphan = await repository.getTask(task.id, task.owner);
+    const continuity = require('../lib/nativeTaskContinuity').nativeTaskContinuity(persistedOrphan,
+      await repository.readNativeContinuity(task.id, task.owner));
+    assert.equal(continuity.handoff.outcome, 'unknown');
+    assert.equal(continuity.handoff.lifecycleStatus, 'cancelled_orphaned');
+    assert.equal(continuity.handoff.effectOutcome, 'unknown');
+    console.log('Schema: repeatable migrations, action persistence and audited UNKNOWN-outcome orphan cancellation with rejecting controls passed');
   } finally {
     await db.close();
   }

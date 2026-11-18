@@ -1,0 +1,247 @@
+# Frost Navigator in Athena
+
+Navigator is an opt-in contextual widget in the existing Frost command center.
+It is not a site section, route, assistant or voice pipeline. Enable/use it in
+the existing widget catalogue. It starts removed from the layout and can open
+for a spatial request such as “Show me the route” or “When should I leave?”
+The existing Frost composer and microphone remain in the existing conversation.
+
+## Implemented surface
+
+- Collapsed, expanded, focused and minimized journey states, plus close/clear.
+- Driving, transit, walking and cycling routes through Google Routes; alternatives,
+  mode comparison, explicit waypoints and supported road restrictions.
+- Places search, exact selection IDs, retained ambiguous-place commands, route
+  selection and pointer/focus observations in the current native conversation.
+- Inspectable leave-by calculation with explicit arrival, parking, walking,
+  transfer, uncertainty and preparation buffers, supplied in seconds.
+- Journey stages and day-path/transition analysis from supplied accepted,
+  timezone-aware commitments. Private, online, declined, tentative, all-day,
+  missing-location and out-of-office commitments are excluded from routing.
+- An authenticated, CSRF-protected native gateway bridge. The native plugin
+  checks current invocation/operator authority and physical session identity.
+- Existing Weather capability consumption for a matching configured destination.
+  Current conditions are **not** presented as an arrival forecast.
+- Explicit location consent, lazy map loading, bounded overview geometry,
+  keyboard controls, reduced-motion styling and reviewed navigation handoff.
+- Icon-first action and travel-mode controls with accessible names/tooltips,
+  44-pixel touch targets, compact route metrics and graphical journey stages.
+  Provider provenance, errors and readiness warnings remain explicit text.
+- Explicit native/voice-controlled driving-safe presentation: larger controls,
+  suppressed planning/search/alternatives, disabled map gestures and camera
+  fitting, Eco visuals and a reviewed navigation handoff. It does not infer
+  that the user is driving or replace turn-by-turn navigation.
+- Temporary conversation state and explicitly saved journey intent. A different
+  conversation cannot reuse the prior selection or pointer context.
+
+These are source-level capabilities, not a claim of live deployment acceptance.
+`npm run test:navigator` exercises production calculation, storage, provider and
+widget code with isolated fixtures. It is enrolled in `test:unit` through
+`test:native-entry`. Fixture routes never appear in production.
+
+Focused docked layout reserves the existing conversation beside the journey
+on desktop; expanded/focused mobile layout keeps the composer above a bounded,
+scrollable Navigator. Leaving focus restores the other widgets without changing
+their saved placement. Isolated browser fixtures at 1440 × 900 and 390 × 844
+confirmed composer reachability, non-overlap and reversible focus, including a
+disabled-stylesheet rejecting control. These fixtures use no live map or voice
+service and do not qualify floating layouts or actual device keyboard behavior.
+
+## Native configuration and required APIs
+
+Follow [full-stack setup](full-stack-setup.md) first. Reuse an existing authorized
+Gateway; do not install another one for this feature. Fresh native source installs
+bundle `snfx-navigator`, but do not enable it or authorize Google.
+
+Navigator is a separately installable plugin package, not an OpenClaw fork.
+It imports public SDK subpaths and must be qualified against an unmodified
+upstream runtime before deployment. Tool execution uses the host's version-2
+invocation/session context; authenticated app RPC handlers alone use the
+SDK's authenticated Gateway dispatch bridge. No patched module names or
+synthetic operator credentials are required. OpenClaw plugin APIs are
+experimental: qualify host upgrades rather than assuming future compatibility.
+Disable/uninstall Navigator with the normal plugin CLI without removing
+unrelated plugins, tools, sessions or account configuration.
+
+An isolated unmodified upstream 2026.11.3 image qualified ordinary package
+installation, an actual tool-calling turn against a synthetic local model,
+authenticated journey/Admin RPCs, private key save/readback/clear, stale-save
+denial and wrong-session denial. Normal disable/re-enable/uninstall also
+preserved the Gateway PID, session keys, jobs and package-external private
+configuration. The successful fixture used fresh tmpfs.
+The same agent preparation on a NAS bind rejected staged hardlink publication,
+so this proof does not qualify an existing installation's storage or upgrade.
+No real model account, Google request or production state was used.
+
+Package `integrations/openclaw/snfx-navigator` with `npm pack`, then install the
+reviewed package using the installed OpenClaw plugin CLI and its explicit source
+and capability-consent controls. Enable `snfx-navigator` and authorize only the
+selected optional tool `frost_navigator` through native tool policy. Preserve
+existing allowlists, unrelated tools and account configuration. Use normal plugin
+inspect/reload/disable/uninstall commands, rather than copying into or patching
+OpenClaw's core. Validate configuration and qualify the live runtime registration;
+a cold plugin listing is not a successful tool invocation.
+
+Plugin configuration:
+
+| Field | Meaning |
+| --- | --- |
+| `serverKeyFile` | Private regular UTF-8 file containing a server-restricted Google API key; never in source or images |
+| `browserKey` | Separate Maps JavaScript key restricted to the exact authorized browser origins and Maps JavaScript API |
+| `vectorMapId` | Optional operator-created Google map ID with vector rendering enabled; required for the cinematic WebGL layer, not the standard map |
+| `symbolicPlaces` | Optional private symbolic names such as `HOME`, each with `latitude` and `longitude`; no default home |
+
+**Admin → Widgets → Navigator** provides separate icon-first setup controls for
+the two Google keys and optional vector map ID. It loads existing native Maps
+configuration if no Admin override exists, and saves an exact-readback-verified
+override in OpenClaw's private local `credentials/snfx-navigator/google-maps.json`
+using the native secret-file runtime. Status returns configured booleans, never
+keys. Blank key fields preserve existing values; explicit removal disables both
+keys without falling back to the old native config. Setup needs current native
+`operator.admin` authority and an installed/enabled plugin; it does not install
+the plugin, grant tools or authenticate Google billing. No Google search/model
+credentials are automatically repurposed.
+
+Required Google APIs: **Maps JavaScript API**, **Routes API** and **Places API
+(New)**. Text Search supplies bounded place resolution. Enable billing, quotas,
+API restrictions and server-origin/IP restrictions under the operator's account.
+The browser key is intentionally returned only through authenticated Navigator
+requests; the server key is never returned to Frost, the browser or diagnostics.
+Google Maps owns base-map attribution. Route cards also identify Google Maps.
+Review the provider's current licensing, regional rules and permitted caching
+before enabling the integration.
+
+Native gateway APIs: `sessions.describe`, `snfx.navigator.execute` and Admin-only
+`snfx.navigator.settings.get` / `snfx.navigator.settings.update`.
+The app requires native OpenClaw mode and an already established, owned
+OpenClaw conversation. Disabled plugins, expired sessions and unavailable
+credentials produce explicit errors rather than fixture or “ready” data.
+
+Voice manipulation uses the **existing** native Frost turn and `frost_navigator`.
+No browser speech recognition or new TTS is installed. The native tool exposes
+structured operations, not a second user-facing answer. The app supplies only
+bounded visible entity IDs/labels as untrusted turn context; snapshot/current
+revision remains authoritative before updates.
+
+## Privacy, retention and actions
+
+Route requests contain coordinates and routing options, not meeting subjects,
+customer names or calendar descriptions. Place searches explicitly send the
+entered address/query. Do not put confidential meeting text into a place query.
+Provider errors and app diagnostics log bounded error codes, not coordinates,
+queries, keys or raw upstream payloads.
+
+Temporary contexts are bounded to 128 native sessions and expire after 24 hours.
+Route estimates/geometry become unavailable after five minutes; recalculate.
+Calendar-transition route/slack estimates expire with their provider receipt.
+Explicit saves use private native state under `navigator/`, keyed by a hash of
+agent/session identity. Only journey intent is saved: provider route geometry,
+departure estimates, search results and calendar/day-path data are excluded.
+Saved intent expires on access after 24 hours; it is not a permanent history
+store. Native-state backups can still retain older intent and require the
+operator's normal private-state retention policy.
+
+Clearing a journey removes its saved intent. Closing/minimizing does not erase
+an active journey. Switching conversations resets the rendered selection and
+location consent context. Navigation handoff first presents a link warning that
+coordinates will be shared with Google Maps; it never opens or publishes a live
+location URL automatically.
+Reviewed handoff links are removed on journey updates and conversation changes;
+reviewing a link does not change the journey revision.
+
+## Remaining acceptance work
+
+### Cinematic layer
+
+The map layer uses Google's `WebGLOverlayView` and the **map's existing WebGL
+context**, with the existing Three.js import. It creates no second map canvas,
+global animation loop, voice renderer or post-processing pipeline. The SDK owns
+drawing; one cancellable redraw timer requests bounded active/idle frames.
+Route projection uses the SDK's exact latitude/longitude transformation rather
+than guessed local Cartesian coordinates. GPU ribbons and arclength-following
+particles use pooled buffers with the existing 1,500-point limit. Destination
+energy nodes replace conventional pin imagery. These indicate places in a
+**plan**, never observed vehicle movement or verified readiness.
+
+Fresh route receipts reveal route energy over 1,000 ms; replaced-route energy
+fades over 700 ms. Manual map manipulation suppresses automatic route fitting
+until six seconds of quiet. Eco, Balanced and Cinematic icon controls bound
+particles at 0, 128 and 256; Balanced requests 26 idle frames per second and
+60 during activity, and degrades after sustained expensive callbacks or missed
+frame budgets.
+These are requested budgets, **not measured live Google-map performance**.
+Reduced motion removes particle flow and redraw scheduling while idle;
+document hiding cancels redraws, and minimizing/closing releases the overlay.
+The compact orb remains a lightweight static icon surface, not a new renderer.
+
+`visualMetrics()` on the widget exposes local, coordinate-free development
+measurements: callback/frame timing, draw calls, triangles, particles and
+renderer resource counts. Native base-map cost is explicitly unavailable;
+overlay CPU time is not represented as GPU/base-map cost. Metrics are neither
+normal user-facing copy nor sent to a server.
+
+An absent vector ID, unavailable context or shader failure explicitly reports
+the cinematic layer unavailable and keeps the standard map and controls usable.
+Cloud map styling belongs to the operator's vector-map configuration; no demo
+map ID, key or instance style is supplied. Existing Weather/Audi observations
+do not currently provide qualified geospatial forecast/vehicle effects, so none
+are fabricated.
+
+This is the first cinematic map layer, **not completion of the cinematic
+addendum**. Spatial day-path/time scrubbing, full orb-to-map spatial continuity,
+source-qualified weather/Audi nodes, camera timing and live/mobile performance
+acceptance remain outstanding.
+
+**Audi is sourced from the existing Home Assistant integration.** No separate
+vehicle service or duplicate Audi visualization is introduced. Navigator reuses
+the existing Audi control widget's configured Home Assistant snapshot for
+driving journeys, honors its administrator availability and rejects stale or
+unknown readings. Only bounded range/battery observations are projected; entity
+IDs and raw attributes remain at the source. Range adequacy is never a vehicle
+readiness or preparation acknowledgement. Navigator opens the existing Audi or
+Home Assistant widget, and its preparation control drafts a request in
+Frost to resolve current Audi entities/capabilities, preserve native approval
+policy and verify the requested effect with fresh Home Assistant readings.
+That draft is not execution or a vehicle-readiness receipt. Journey-bound Audi
+observation/acknowledgement integration still needs qualification.
+
+**Calendar is sourced from the existing authorized OpenClaw M365 integration.**
+Native Frost must retrieve accepted commitments through that integration before
+passing their bounded times/locations to Navigator; no separate calendar
+service, Graph account or direct browser calendar access is introduced.
+The existing M365 account/resource policy and exact calendar-write approvals
+remain authoritative. Direct-source retrieval and travel-block proposal
+integration still need qualification against its actual native tool contracts.
+
+Governed travel watchers, direct calendar-source retrieval/travel-block proposals,
+destination-window weather qualification, cross-widget Awareness/Action Horizon
+observations and full natural-command qualification remain
+unimplemented. No perpetual timer is presented as an OpenClaw watcher. The
+widget's visible refresh only synchronizes native state; it does not poll traffic.
+The provider abstraction reports unsupported reverse-geocoding, place-detail,
+travel-time-area and whole-city avoidance operations explicitly.
+
+Live Google map rendering, actual pinned Gateway SDK loading/tool invocation,
+voice/barge-in acceptance, active-map performance and visual regression captures
+must still be qualified on an authorized instance. Offline tests or a syntax
+build do not establish those outcomes.
+
+## Migration, deployment and rollback
+
+No database migration, home default, account onboarding or new service topology
+is introduced. Generic app builds include the Navigator modules; native fresh
+installation packaging includes the opt-in plugin.
+
+For an existing deployment, first confirm its host, driver, selected services and
+private configuration. Use its reviewed app build/deploy lifecycle from
+[Athena lifecycle](athena-lifecycle.md), not the fresh installer. Update/install
+the native plugin separately at its existing owner. Do not publish an image or
+deploy to an inferred historical host. Run `npm run ci:fast` and the relevant
+full regression suites before promotion; this is JavaScript with no bundler or
+TypeScript build.
+
+Rollback: disable `snfx-navigator` and its optional native tool, close the
+Navigator widget, and restore the preceding app image through the deployment's
+reviewed rollback procedure. Existing Weather and conversation/voice services
+are not replaced. Preserve private journey state for review or remove only the
+exact native `navigator` directory through the operator's private-state process.

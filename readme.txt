@@ -1549,6 +1549,7 @@ snfx-online/
     nativeCancellationDiagnostic.js Native cancellation diagnostics
     nativeInventoryBridge.js  Native inventory bridge
     nativeTaskContinuity.js   Native task continuity
+    nativeOrphanReconciliation.js Observed-idle local cancellation with UNKNOWN native outcome
     boardFrameworkRouter.js   Board framework HTTP routes
     envoyDraftContract.js     ENVOY draft contract
     execPolicyRebuild.js      Native execution policy rebuild
@@ -1582,6 +1583,7 @@ snfx-online/
     shortLinks.js             Short-link slug/URL validation, 302 redirect; reserved list is derived once at module load, so a route or public/ file added later is not reserved until restart
     microsoftAuth.js          Microsoft OIDC settings and claim validation
     microsoftTodo.js          Native Microsoft To Do settings and validated receipts
+    navigator.js              Owned native journeys, private Maps setup and mapped Audi observations
     sessionGuard.js           Shared auth gate & 24h absolute session cap
     adminAccounts.js          First-login credential validation and database-backed restricted-session gate
     accountSecurity.js        Authenticator MFA, verified WebAuthn, recovery and scoped access-token issuance
@@ -2842,6 +2844,7 @@ snfx-online/
     metric-visuals.js         Shared chart, ring, and progress animation language
     microsoft-auth.js         Microsoft sign-in boundary
     microsoft-todo.js         Native To Do receipts, account setup and Graph checklist compatibility
+    navigator.js              Journey revisions, provider/privacy failures, native authority and icon-first UI
     music-logged-in.js        Music panel state for a signed-in visitor
     oauth-token-error.js      Token-exchange failures name a cause, safely
     section-heading-binding.js  Headings stay bound to their sections

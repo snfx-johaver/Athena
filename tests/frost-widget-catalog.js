@@ -329,7 +329,7 @@ function globalWidgetCommandHarness(source = frost, native = false) {
   const end = source.indexOf('    const handleWidgetCommand = text =>', start);
   assert.ok(start > 0 && end > start, 'global widget command extraction failed');
   const ids = CATALOG.map(item => item.id);
-  assert.equal(ids.length, 37, 'the registry includes unified music, Microsoft To Do, UniFi cameras and the five control widgets');
+  assert.equal(ids.length, 38, 'the registry includes unified music, Microsoft To Do, UniFi cameras, five control widgets and Navigator');
   const savedWidgetLayout = Object.fromEntries(ids.map(id => [id, {
     rail: id === 'activity' ? 'right' : 'left',
     column: 0,
@@ -441,6 +441,7 @@ check('every catalogue widget has an executable natural-language context', () =>
     network: 'show network health',
     audi: 'show Audi',
     'microsoft-todo': 'show the Microsoft To Do widget',
+    navigator: 'show the Navigator widget',
     'unifi-cameras': 'show cameras',
     'markdown-workspace': 'show the OpenClaw Markdown widget',
     spotify: 'show the Spotify widget',

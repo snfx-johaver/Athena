@@ -25,6 +25,7 @@ const suites = [
   'social-insights.js',
   'social-insights-admin.js',
   'whisper-clean-source.js',
+  'navigator.js',
 ];
 const start = performance.now();
 for (const suite of suites) {

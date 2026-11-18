@@ -35,7 +35,7 @@ const sessionGuard = require('./lib/sessionGuard');
 const { credentialError, createAccountSessionGate } = require('./lib/adminAccounts');
 const { createAccountSecurity } = require('./lib/accountSecurity');
 const { createAccountSecurityRouter, createPasskeyLoginRouter } = require('./lib/accountSecurityRouter');
-const { createUpdatesRouter, updateMaintenance } = require('./lib/platformUpdates');
+const { createUpdatesRouter, updateMaintenance, createAdministratorGuard } = require('./lib/platformUpdates');
 const { product: platformProduct } = require('./lib/platformRelease');
 const { platformSchema } = require('./lib/platformSchema');
 const postOrder = require('./lib/postOrder');
@@ -143,6 +143,7 @@ const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/native
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
 const { createMediaWidgetsRouter } = require('./lib/mediaWidgets');
 const { createMicrosoftTodoRouter } = require('./lib/microsoftTodo');
+const { createNavigator, createNavigatorRouter, createNavigatorAdminRouter } = require('./lib/navigator');
 const { createUnifiCameraRouter } = require('./lib/unifiCameraWidget');
 const { captureNativeBrowserFrame } = require('./lib/nativeBrowserFrame');
 const {
@@ -1052,14 +1053,14 @@ app.use(helmet({
       // --- SECURITY: Disable upgrade-insecure-requests (no HTTPS on local network) ---
       upgradeInsecureRequests: null,
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "cdn.jsdelivr.net", "cdn.quilljs.com", "https://www.googletagmanager.com"],
+      scriptSrc: ["'self'", "'unsafe-inline'", "'unsafe-eval'", "cdn.jsdelivr.net", "cdn.quilljs.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com"],
       scriptSrcAttr: ["'unsafe-inline'"],
       styleSrc: ["'self'", "'unsafe-inline'", "fonts.googleapis.com", "cdn.quilljs.com", "cdn.jsdelivr.net"],
       fontSrc: ["'self'", "fonts.gstatic.com"],
-      imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://www.googletagmanager.com",
+      imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com",
         req => aboutImageSource(readJSON('content.json'), req.session?.authenticated === true)],
       mediaSrc: ["'self'", "blob:"],
-      connectSrc: ["'self'", "blob:", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://analytics.google.com", "https://www.googletagmanager.com"],
+      connectSrc: ["'self'", "blob:", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://analytics.google.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com"],
       // --- SECURITY: Allow LinkedIn embed iframes ---
       frameSrc: ["'self'", "https://www.linkedin.com", "https://login.microsoftonline.com", "https://login.live.com", "https://www.facebook.com"],
       // --- SECURITY: Prevent embedding in iframes (clickjacking) ---
@@ -1517,6 +1518,54 @@ app.use('/api/frost/cameras', requireAuth, verifyCsrfUnsafe, createUnifiCameraRo
     scopes: ['operator.read', 'operator.write'], clientDisplayName: 'SNFX native UniFi camera viewer',
   }),
   onError: details => logger.warn('app', 'Native UniFi camera viewer failed', details),
+}));
+app.use('/api/admin/frost/navigator', requireAuth, createAdministratorGuard({
+  users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+}), verifyCsrfUnsafe, createNavigatorAdminRouter({
+  connect: () => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.read', 'operator.write', 'operator.admin'], clientDisplayName: 'Athena Navigator setup',
+  }),
+  onError: details => logger.warn('app', 'Native Navigator setup failed', details),
+}));
+app.use('/api/frost/navigator', requireAuth, verifyCsrfUnsafe, createNavigatorRouter({
+  navigator: createNavigator({
+    enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+    readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
+    connect: () => connectGateway({
+      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+      scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena Navigator widget',
+    }),
+    readVehicle: async (owner, signal) => {
+      signal?.throwIfAborted();
+      if (!frostEnabledWidgetIds().includes('audi')) return null;
+      try { return await controlWidgets.snapshot('audi', owner); }
+      catch {
+        logger.warn('app', 'Navigator Audi lookup failed', { code: 'navigator-audi-unavailable' });
+        return null;
+      }
+    },
+    readWeather: async (destination) => {
+      const normalized = normalizeSettingsStore(readJSON('settings.json')).settings;
+      const config = resolveWeatherConfig({ ...defaultIntegrations(normalized), ...(normalized.integrations || {}) });
+      const location = destination.coordinates;
+      if (!config.enabled || !location || Math.abs(Number(config.latitude) - location.latitude) > .003
+          || Math.abs(Number(config.longitude) - location.longitude) > .003) {
+        return { status: 'unavailable', journeyImpact: 'The Weather widget is not configured for this destination.' };
+      }
+      try {
+        const forecast = await loadWeatherForecast();
+        return { status: forecast.stale ? 'stale' : 'partial', sourceRef: 'existing-weather-widget',
+          dataFreshness: { checkedAt: forecast.fetchedAt },
+          journeyImpact: forecast.stale ? 'Configured-location forecast is stale. Arrival weather is unconfirmed.'
+            : `${forecast.current.condition} at the destination now. Arrival weather is unconfirmed.` };
+      } catch {
+        logger.warn('app', 'Navigator destination Weather lookup failed', { code: 'navigator-weather-unavailable' });
+        return { status: 'unavailable', journeyImpact: 'Weather could not be checked. No weather impact is assumed.' };
+      }
+    },
+  }),
+  onError: details => logger.warn('app', 'Native Navigator request failed', details),
 }));
 for (const admin of [false, true]) {
   app.use(admin ? '/api/admin/frost/todo' : '/api/frost/todo', requireAuth, verifyCsrfUnsafe, createMicrosoftTodoRouter({

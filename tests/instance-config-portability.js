@@ -224,14 +224,24 @@ async function widgetAdminContract() {
   const todoImports = loadWidgets.match(/await import\('\/js\/frost\/microsoftTodoAdmin\.js\?v=\d+'\)/g) || [];
   assert.equal(todoImports.length, 1, 'Inject only the versioned browser module-loader boundary');
   const [todoImport] = todoImports;
+  const navigatorImports = loadWidgets.match(/await import\('\/js\/frost\/navigatorAdmin\.js\?v=\d+'\)/g) || [];
+  assert.equal(navigatorImports.length, 1, 'Inject only the versioned Navigator module-loader boundary');
+  const [navigatorImport] = navigatorImports;
   let todoMounts = 0;
+  let navigatorMounts = 0;
   let todoHeaders;
+  let navigatorHeaders;
   ui.todoAdminModule = { mountMicrosoftTodoAdmin(root, headers) {
     assert.equal(root, byId('widgets-list'));
     todoHeaders = headers;
     todoMounts++;
   } };
-  vm.runInContext(loadWidgets.replace(todoImport, 'todoAdminModule'), ui);
+  ui.navigatorAdminModule = { mountNavigatorAdmin(root, headers) {
+    assert.equal(root, byId('widgets-list'));
+    navigatorHeaders = headers;
+    navigatorMounts++;
+  } };
+  vm.runInContext(loadWidgets.replace(todoImport, 'todoAdminModule').replace(navigatorImport, 'navigatorAdminModule'), ui);
   const start = admin.indexOf("  document.getElementById('save-widgets-btn').addEventListener");
   const end = admin.indexOf("\n  document.querySelectorAll('.sidebar-link", start);
   assert.ok(end > start);
@@ -239,8 +249,10 @@ async function widgetAdminContract() {
   await ui.loadWidgets();
   assert.equal(ui.widgetsLoaded, true);
   assert.equal(todoMounts, 1, 'Existing widget setup also mounts Microsoft account setup');
+  assert.equal(navigatorMounts, 1, 'Existing widget setup also mounts private Navigator setup');
   assert.equal((await todoHeaders())['X-CSRF-Token'], 'fixture');
   assert.equal((await todoHeaders(true))['X-CSRF-Token'], 'refreshed-fixture');
+  assert.equal((await navigatorHeaders())['X-CSRF-Token'], 'refreshed-fixture');
   assert.equal(byId('widget-home-assistant-mcp-url').value, '');
   assert.deepEqual(JSON.parse(byId('widget-home-assistant-mapping').value), { shoppingListEntity: 'todo.local' });
   assert.deepEqual(JSON.parse(byId('widget-control-settings').value), settings.frostWidgets.controlWidgets);

@@ -291,10 +291,20 @@ async function main() {
     const handler = frost.slice(contextStart, contextEnd);
     const intentSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'widgetContext.js'), 'utf8');
     const intents = await import('data:text/javascript;base64,' + Buffer.from(intentSource).toString('base64'));
+    const navigatorSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorWidget.js'), 'utf8');
+    const navigatorIntentSource = navigatorSource.match(/^export function navigatorPresentationIntent\([^]*?^}/m);
+    assert.ok(navigatorIntentSource, 'Execute the shipped Navigator presentation intent');
+    const navigatorPresentationIntent = vm.runInNewContext(
+      `${navigatorIntentSource[0].replace(/^export /, '')}; navigatorPresentationIntent`);
     const presentations = [];
+    const navigatorCommands = [];
+    const navigatorDisplays = [];
     let contextualListener;
     const context = vm.createContext({
       ...intents,
+      navigatorPresentationIntent,
+      applyTargetedWidgetCommand: command => navigatorCommands.push(command),
+      navigatorWidget: { setDisplay: display => navigatorDisplays.push(display) },
       ...Object.fromEntries([...new Set(handler.match(/\b\w+CoordinatorEnabled\b/g))].map(name => [name, false])),
       clockCoordinatorEnabled: true, weatherCoordinatorEnabled: true,
       modes: { mode: 'command-center' },
@@ -324,6 +334,13 @@ async function main() {
     for (const action of presentations) assert.deepEqual([...action.behavior], ['open', 'expand', 'focus', 'highlight']);
     contextualListener({ detail: { text: 'Do not open the clock', presentationOnly: true }, cancelable: false });
     assert.equal(presentations.length, 2, 'Negated presentation must not reveal the clock');
+    contextualListener({ detail: { text: 'Show me the route', presentationOnly: true }, cancelable: false });
+    assert.equal(navigatorCommands.length, 1);
+    assert.equal(navigatorCommands[0].action, 'open');
+    assert.deepEqual([...navigatorCommands[0].ids], ['navigator']);
+    assert.deepEqual(navigatorDisplays, ['expanded']);
+    contextualListener({ detail: { text: 'Do not open Navigator', presentationOnly: true }, cancelable: false });
+    assert.equal(navigatorCommands.length, 1, 'Negated presentation must not reveal Navigator');
     const oldHandler = handler.replace('event.detail?.presentationOnly ? null : ', '');
     assert.notEqual(oldHandler, handler);
     vm.runInContext(oldHandler, context);

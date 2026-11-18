@@ -1624,6 +1624,30 @@
                 <p class="block-desc">Explicit display privacy stays locked on across reopening and gateway restart until turned off. Viewing expires after ten minutes; hiding, minimizing, closing or signing out stops local streams. Display privacy does not change recording or device privacy. The native viewing mode and privacy are shared by authenticated operators; stream URLs are browser-session scoped. Requires native snfx-unifi 1.4.0, a trusted console certificate pin and already-enabled Protect RTSP channels. No audio or camera-configuration changes.</p>
               </div>
             </template>
+            <template id="widget-navigator-settings-template">
+              <div class="widget-admin-settings" data-navigator-admin>
+                <p class="block-desc">Navigator runs inside Frost using the existing OpenClaw Gateway. Install and enable snfx-navigator and authorize frost_navigator first. Setup saves separately from widget visibility into OpenClaw's private local credential store; keys are never returned by status or stored in source. Existing native Google Maps configuration is imported when no Admin override exists.</p>
+                <p class="block-desc">In your <a href="https://console.cloud.google.com/google/maps-apis" target="_blank" rel="noopener noreferrer">Google Cloud project</a>, enable billing and Maps JavaScript API, Routes API and Places API (New). Create separate keys: restrict the server key to Routes/Places and your server IP, and the browser key to Maps JavaScript and the exact HTTPS origins. A Google search/model key is not automatically authorized for Maps.</p>
+                <div class="form-group">
+                  <label for="widget-navigator-server-key">Server-restricted Routes / Places key</label>
+                  <input id="widget-navigator-server-key" name="serverKey" type="password" class="input" maxlength="250" autocomplete="new-password" />
+                </div>
+                <div class="form-group">
+                  <label for="widget-navigator-browser-key">Browser-restricted Maps JavaScript key</label>
+                  <input id="widget-navigator-browser-key" name="browserKey" type="password" class="input" maxlength="250" autocomplete="new-password" />
+                  <small class="form-hint">Blank key fields preserve existing values. The browser-restricted key is delivered only to an authenticated map viewer; the server key never reaches map receipts.</small>
+                </div>
+                <div class="form-group">
+                  <label for="widget-navigator-vector-map">Vector map ID (optional)</label>
+                  <input id="widget-navigator-vector-map" name="vectorMapId" type="text" class="input" maxlength="80" autocomplete="off" />
+                  <small class="form-hint">Create a JavaScript vector map ID in Google Maps Management. Configure its cloud style there. No demo map ID or default home location is supplied.</small>
+                </div>
+                <label class="checkbox-label"><input name="clearKeys" type="checkbox" /> Remove both configured Google keys and disable mapping</label>
+                <div class="btn-group" data-navigator-admin-controls></div>
+                <p class="status-msg" role="status" aria-live="polite">Load native Navigator setup.</p>
+                <p class="block-desc">Audi stays with Home Assistant and calendar stays with the existing OpenClaw Microsoft integration. Saving Google setup does not execute vehicle actions, write calendars, start watchers, grant tools or prove provider readiness.</p>
+              </div>
+            </template>
             <template id="widget-microsoft-todo-settings-template">
               <div class="widget-admin-settings" data-todo-admin>
                 <p class="block-desc">Direct Microsoft Graph integration through native OpenClaw. Register a Microsoft Entra public-client app with delegated Tasks.ReadWrite and offline_access, and enable public client flows. Supports personal or work/school accounts permitted by your app and tenant. No client secret or Microsoft password is required here. Tokens stay in OpenClaw's private local credential store, never in the browser or repository. Install and enable snfx-todo first; grant its microsoft_todo tool to Frost for chat and voice.</p>
@@ -2311,7 +2335,7 @@
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=2"></script>
   <script src="/js/account-security.js?v=1"></script>
-  <script src="/js/admin.js?v=125"></script>
+  <script src="/js/admin.js?v=126"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

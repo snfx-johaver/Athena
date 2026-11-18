@@ -95,6 +95,7 @@ function existingFixture(name, options = {}) {
     Mounts: mounts, State: { Running: true, StartedAt: startedAt },
     NetworkSettings: { Networks: { external: { NetworkID: '5'.repeat(64), IPAMConfig: null } } } };
   const identity = { systemIdentifier: '12345678', oid: '16384', name: 'application_db', owner: 'app_owner' };
+  if (options.environmentTransition) app.Config.Env.push('BROWSER_LLM_MODEL=fixture/old');
   const files = ['legacy.yml', 'environment'].map(file => {
     const full = path.join(root, file); fs.writeFileSync(full, 'reviewed ' + file);
     return { path: full, sha256: crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex') };
@@ -110,6 +111,18 @@ function existingFixture(name, options = {}) {
       policy: i < 2 ? 'checkpoint' : 'external',
       ...(i === 2 ? { reason: 'Independent operator resource; never restored or modified by updater' } : {}) })),
   } };
+  const native = { Id: nativeId, Image: `sha256:${'8'.repeat(64)}`,
+    State: { Running: true, StartedAt: startedAt, Health: { Status: 'healthy' } } };
+  const retained = { Id: '7'.repeat(64), Image: `sha256:${'9'.repeat(64)}`,
+    State: { Running: false, StartedAt: startedAt } };
+  if (options.retained) {
+    config.existing.nativeGate.imageId = native.Image;
+    config.existing.retainedContainers = [{ containerId: retained.Id, imageId: retained.Image,
+      startedAt, purpose: 'rollback', cleanupProtected: true }];
+  }
+  if (options.environmentTransition) {
+    config.existing.environmentTransition = { name: 'BROWSER_LLM_MODEL', from: 'fixture/old', to: 'fixture/new' };
+  }
   const reviewHash = crypto.createHash('sha256').update(JSON.stringify(config.existing)).digest('hex');
   const nativeCredentialFile = path.join(root, 'native-gate-secret.json');
   if (options.cache !== 'absent') {
@@ -133,6 +146,9 @@ function existingFixture(name, options = {}) {
     calls.push({ program, args, options });
     if (program === 'docker' && args[0] === 'inspect') {
       if ([appId, currentAppId].includes(args[1])) return JSON.stringify([{ ...app, Id: currentAppId }]);
+      if (args[1] === retained.Id) return JSON.stringify([retained]);
+      if (args[1] === nativeId) return JSON.stringify([{ ...native,
+        State: { ...native.State, StartedAt: observedStartedAt[nativeId] } }]);
       return JSON.stringify([{ Id: args[1], State: { Running: true,
         StartedAt: observedStartedAt[args[1]] } }]);
     }
@@ -163,7 +179,13 @@ function existingFixture(name, options = {}) {
     }
     if (program === 'docker' && args.includes('psql') && args.at(-1).startsWith('CREATE DATABASE')) changedOid = '16385';
     if (program === 'docker' && args[0] === 'compose') {
-      if (args.includes('up')) { currentAppId = '6'.repeat(64); app.State.Running = true; }
+      if (args.includes('up')) {
+        currentAppId = '6'.repeat(64); app.State.Running = true;
+        if (config.existing.environmentTransition) {
+          app.Config.Env = app.Config.Env.map(entry => entry.startsWith('BROWSER_LLM_MODEL=')
+            ? 'BROWSER_LLM_MODEL=fixture/new' : entry);
+        }
+      }
       if (args.includes('ps')) return currentAppId;
     }
     if (program === 'docker' && args[0] === 'stop' && args[1] === currentAppId) app.State.Running = false;
@@ -201,7 +223,7 @@ function existingFixture(name, options = {}) {
   },
     async (_c, _v, verify) => verify(), () => bridge);
   return { root, config, app, status, page, calls, run, driver, identity, observedStartedAt, applicationState,
-    nativeCredentialFile, nativeRequests, nativeInventoryAppRunning, nativeCacheRefreshes };
+    nativeCredentialFile, nativeRequests, nativeInventoryAppRunning, nativeCacheRefreshes, native, retained };
 }
 
 async function main() {
@@ -298,6 +320,54 @@ async function main() {
     fs.appendFileSync(f.config.existing.files[1].path, 'drift');
     assert.throws(() => driver.preflight(), /file drift/);
     assert.equal(f.calls.some(c => ['stop', 'up', 'run', 'pg_dump'].some(arg => c.args.includes(arg))), false);
+  });
+  check('active native identity and idle checks exclude but protect stopped rollback containers', () => {
+    const f = existingFixture('existing-retained-native', { retained: true }), driver = f.driver();
+    assert.equal(driver.preflight().version, product.version);
+    for (const [apply, revert] of [
+      [() => { f.native.Image = `sha256:${'a'.repeat(64)}`; },
+        () => { f.native.Image = f.config.existing.nativeGate.imageId; }],
+      [() => { f.native.State.Health.Status = 'unhealthy'; },
+        () => { f.native.State.Health.Status = 'healthy'; }],
+      [() => { f.retained.State.Running = true; }, () => { f.retained.State.Running = false; }],
+      [() => { f.retained.Image = `sha256:${'b'.repeat(64)}`; },
+        () => { f.retained.Image = f.config.existing.retainedContainers[0].imageId; }],
+      [() => { f.retained.State.StartedAt = '2026-10-25T10:00:00Z'; },
+        () => { f.retained.State.StartedAt = f.config.existing.retainedContainers[0].startedAt; }],
+      [() => { f.status.pid = 78; }, () => { f.status.pid = 77; }],
+    ]) {
+      apply(); assert.throws(() => driver.preflight()); revert();
+    }
+    assert.equal(driver.preflight().version, product.version);
+    assert(f.nativeRequests.length > 0);
+    assert(f.calls.every(call => !['start', 'stop', 'rm', 'restart'].includes(call.args[0])));
+    assert(f.calls.filter(call => call.args.includes(f.retained.Id)).every(call => call.args[0] === 'inspect'),
+      'Rollback material may only be inspected, never activated or removed');
+    for (const mutate of [
+      r => { r.retainedContainers[0].containerId = r.nativeGate.containerId; },
+      r => { r.retainedContainers[0].cleanupProtected = false; },
+      r => { r.retainedContainers[0].imageId = 'unverified'; },
+      r => { r.retainedContainers.push({ ...r.retainedContainers[0] }); },
+    ]) {
+      const copy = structuredClone(f.config); mutate(copy.existing);
+      assert.throws(() => validateReview(copy));
+    }
+  });
+  check('reviewed browser environment transition survives active-native reconciliation without accepting other drift', () => {
+    const f = existingFixture('existing-retained-transition', { retained: true, environmentTransition: true });
+    const driver = f.driver();
+    assert.equal(driver.preflight().version, product.version);
+    driver.select(release.image);
+    driver.start();
+    assert.equal(readJson(path.join(f.root, 'existing-runtime.json')).environmentTransitionApplied, true);
+    assert.equal(driver.preflight().version, product.version);
+    f.app.Config.Env.push('UNREVIEWED=changed');
+    assert.throws(() => driver.preflight(), /topology drift/);
+    f.app.Config.Env.pop();
+    f.app.Config.Env = f.app.Config.Env.map(entry => entry.startsWith('BROWSER_LLM_MODEL=')
+      ? 'BROWSER_LLM_MODEL=unreviewed/model' : entry);
+    assert.throws(() => driver.preflight(), /environment transition drift/);
+    assert.equal(f.retained.State.Running, false);
   });
   check('missing fixed native runner blocks existing-app preflight before any stop', () => {
     const f = existingFixture('existing-missing-native-runner');
@@ -428,7 +498,7 @@ async function main() {
     assert.equal(f.app.State.Running, false);
   });
   await test('existing driver checkpoints only app mounts and dedicated DB, preserves independent services through restore', async () => {
-    const f = existingFixture('existing-restore'), driver = f.driver();
+    const f = existingFixture('existing-restore', { retained: true, environmentTransition: true }), driver = f.driver();
     const installed = driver.preflight(), checkpoint = path.join(f.root, 'recovery/checkpoint');
     fs.mkdirSync(checkpoint);
     driver.stop(); driver.backup(checkpoint, installed); driver.snapshot(checkpoint);
@@ -448,6 +518,8 @@ async function main() {
     assert.equal(drops[0].args.at(-1), 'DROP DATABASE "application_db" WITH (FORCE)');
     assert.equal(f.calls.some(c => c.program === 'tar' && c.args.includes(path.join(f.root, 'operator'))), false);
     assert.ok(fs.readdirSync(f.root).some(name => name.startsWith('data.athena-displaced-')));
+    assert.equal(f.retained.State.Running, false);
+    assert(f.calls.filter(call => call.args.includes(f.retained.Id)).every(call => call.args[0] === 'inspect'));
   });
   check('single authoritative product version and numeric semantic comparison', () => {
     assert.equal(product.version, require('../package.json').version);

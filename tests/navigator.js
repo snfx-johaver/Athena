@@ -1,0 +1,590 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const { pathToFileURL } = require('node:url');
+const { randomUUID } = require('node:crypto');
+const { createGoogleProvider, decodePolyline } = require('../integrations/openclaw/snfx-navigator/provider.cjs');
+const { createJourneyEngine, validateInput, leaveBy, acceptedCommitments, vehicleReadiness } =
+  require('../integrations/openclaw/snfx-navigator/journey.cjs');
+const { createJourneyStore } = require('../integrations/openclaw/snfx-navigator/store.cjs');
+const { createNavigator, projectReceipt, projectNavigatorSettings, projectNavigatorVehicle } = require('../lib/navigator');
+const { createNavigatorSettings } = require('../integrations/openclaw/snfx-navigator/settings.cjs');
+const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+const at = Date.parse('2026-11-14T12:00:00Z');
+const origin = { name: 'Origin', coordinates: { latitude: 52, longitude: 4 } };
+const destination = { name: 'Destination', coordinates: { latitude: 53, longitude: 5 } };
+function fixture() {
+  let state = null;
+  let now = at;
+  let routeCalls = 0;
+  const provider = {
+    getMapConfiguration: () => ({ provider: 'google', configured: false, browserKey: '' }),
+    async searchPlaces(query) { return ['a', 'b'].map(id => ({
+      id, name: query + id, coordinates: origin.coordinates, source: 'isolated-test-fixture',
+    })); },
+    async geocode(query) { return this.searchPlaces(query); },
+    async calculateRoutes(from, to, options) {
+      routeCalls++;
+      if (options.avoidArea) throw Object.assign(new Error('unsupported'), { code: 'unsupported-route-constraint' });
+      return [1800, 2160].map((duration, index) => ({
+        id: options.mode + '-' + routeCalls + '-' + index, origin: from, destination: to, waypoints: options.waypoints || [],
+        mode: options.mode || 'driving', distanceMeters: 20000, expectedDurationSeconds: duration,
+        typicalDurationSeconds: duration - 300, liveTrafficAvailable: true, trafficKind: 'test fixture only',
+        confidence: 'isolated fixture', name: 'Fixture route', geometry: [from.coordinates, to.coordinates],
+        dataFreshness: { checkedAt: new Date(now).toISOString(), validUntil: new Date(now + 300000).toISOString() },
+        departureTime: new Date(now).toISOString(), arrivalTime: new Date(now + duration * 1000).toISOString(),
+      }));
+    },
+  };
+  const identity = { sessionId: 'fixture-session', sessionKey: 'agent:main:fixture', assertCurrent() {} };
+  const engine = createJourneyEngine({ provider, now: () => now, read: async () => state,
+    write: async (next, revision) => {
+      if (state && state.revision !== revision) throw new Error('conflict');
+      state = structuredClone(next);
+    } });
+  const execute = input => engine.execute(input, { ...identity,
+    ...(input.operation !== 'snapshot' ? { requireRevision: true } : {}) });
+  const change = input => execute({ ...input, ...(state ? { expectedRevision: state.revision } : {}) });
+  return { execute, change, engine, identity, provider, state: () => state, routes: () => routeCalls,
+    advance(ms) { now += ms; } };
+}
+test('map energy rejects invalid geometry and stops at the real freshness boundary', async () => {
+  const source = await fs.readFile(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorVisuals.js'), 'utf8');
+  const { navigatorRouteVisual } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const f = fixture();
+  const result = await f.change({ operation: 'calculate-route', origin, destination });
+  const route = result.state.journey.routeOptions[0];
+  const visual = navigatorRouteVisual(route, at);
+  assert.equal(visual.fresh, true);
+  assert.equal(visual.lengths[0], 0);
+  assert.equal(visual.lengths.at(-1), 1);
+  assert.equal(navigatorRouteVisual(route, at + 299999).fresh, true);
+  assert.equal(navigatorRouteVisual(route, at + 300000).fresh, false);
+  assert.equal(navigatorRouteVisual({ ...route, dataFreshness: { checkedAt: new Date(at + 60001).toISOString(),
+    validUntil: new Date(at + 300000).toISOString() } }, at).fresh, false);
+  assert.throws(() => navigatorRouteVisual({ ...route, geometry: Array(1501).fill(origin.coordinates) }, at), /geometry/);
+  assert.throws(() => navigatorRouteVisual({ ...route, geometry: [{ latitude: NaN, longitude: 0 }, destination.coordinates] }, at), /geometry/);
+  assert.equal(navigatorRouteVisual({ ...route, geometry: [] }, at), null);
+  const dateline = navigatorRouteVisual({ ...route, geometry: [
+    { latitude: 0, longitude: 179 }, { latitude: 0, longitude: 180 }, { latitude: 0, longitude: -179 },
+  ] }, at);
+  assert.ok(Math.abs(dateline.lengths[1] - .5) < .00001, 'arclength must not take the long way around the dateline');
+});
+test('Admin Google setup preserves private keys, refuses stale saves and requires exact readback', async () => {
+  const configured = { serverKeyFile: 'private-fixture-file', browserKey: 'browser-key-fixture-value', vectorMapId: 'fixture-vector' };
+  let saved = null, dropWrites = false;
+  const setup = createNavigatorSettings({ rootDir: path.join(os.tmpdir(), 'navigator-settings-fixture'), config: configured,
+    readFile(file) {
+      if (file === configured.serverKeyFile) return 'server-key-fixture-value';
+      if (saved) return saved;
+      throw Object.assign(Error('not found'), { code: 'ENOENT' });
+    },
+    async writeFile({ content, durable }) {
+      assert.equal(durable, true);
+      if (!dropWrites) saved = content;
+    },
+  });
+  const initial = await setup.settings('get', {}, () => {});
+  assert.equal(initial.configured, true);
+  assert.doesNotMatch(JSON.stringify(initial), /server-key-fixture|browser-key-fixture/);
+  const updated = await setup.settings('update', { expectedRevision: initial.revision,
+    values: { serverKey: '', browserKey: '', vectorMapId: 'new-map' } }, () => {});
+  assert.equal(setup.read().serverKey, 'server-key-fixture-value', 'blank preserves existing private configuration');
+  assert.equal(updated.vectorMapId, 'new-map');
+  assert.doesNotMatch(JSON.stringify(projectNavigatorSettings({ ...updated, serverKey: 'secret-tripwire' })), /secret-tripwire/);
+  await assert.rejects(setup.settings('update', { expectedRevision: initial.revision, values: {} }, () => {}), /changed/);
+  await assert.rejects(setup.settings('update', { expectedRevision: updated.revision,
+    values: { vectorMapId: 'https://not-a-map-id.invalid' } }, () => {}), /valid vector/);
+  await assert.rejects(setup.settings('update', { expectedRevision: updated.revision, values: {} }, () => { throw Error('revoked'); }), /revoked/);
+  dropWrites = true;
+  await assert.rejects(setup.settings('update', { expectedRevision: updated.revision,
+    values: { vectorMapId: 'noop-tripwire' } }, () => {}), /readback/);
+  dropWrites = false;
+  const removed = await setup.settings('update', { expectedRevision: updated.revision, values: {}, clearKeys: true }, () => {});
+  assert.equal(removed.configured, false);
+  assert.equal(setup.read().serverKey, '', 'removed keys must not fall back to the previous native key file');
+});
+test('Navigator Admin icon controls save through the real contract without rendering saved keys', async () => {
+  const dom = fixtureDom();
+  const form = dom.document.createElement('div'); form.setAttribute('data-navigator-admin', '');
+  const fields = {};
+  for (const name of ['serverKey', 'browserKey', 'vectorMapId', 'clearKeys']) {
+    fields[name] = dom.document.createElement('input'); fields[name].setAttribute('name', name); form.append(fields[name]);
+  }
+  const controls = dom.document.createElement('div'); controls.setAttribute('data-navigator-admin-controls', '');
+  const status = dom.document.createElement('p'); status.setAttribute('role', 'status');
+  form.append(controls, status); dom.document.body.append(form);
+  let saved;
+  const setup = createNavigatorSettings({ rootDir: path.join(os.tmpdir(), 'navigator-admin-fixture'),
+    readFile() { if (!saved) throw Object.assign(Error('missing'), { code: 'ENOENT' }); return saved; },
+    async writeFile({ content }) { saved = content; },
+  });
+  let calls = 0, rejectSave = false;
+  dom.globals.fetch = async (url, request) => {
+    calls++;
+    const action = url.endsWith('/get') ? 'get' : 'update';
+    assert.equal(request.cache, 'no-store'); assert.equal(request.credentials, 'same-origin');
+    if (action === 'update' && rejectSave) return { ok: false, json: async () => ({ message: 'Setup changed; reload before saving.' }) };
+    return { ok: true, json: async () => setup.settings(action, JSON.parse(request.body), () => {}) };
+  };
+  dom.globals.AbortSignal = AbortSignal;
+  const { mountNavigatorAdmin } = dom.load('navigatorAdmin.js', ['mountNavigatorAdmin']);
+  mountNavigatorAdmin(dom.document.body, async () => ({ 'Content-Type': 'application/json' })); await settle();
+  assert.equal(calls, 1);
+  assert.match(status.textContent, /not configured/);
+  fields.serverKey.value = 'fixture-admin-server-key'; fields.browserKey.value = 'fixture-admin-browser-key';
+  fields.vectorMapId.value = 'fixture-map';
+  const save = dom.button(form, 'Save Navigator setup');
+  assert.ok(save.querySelector('svg'));
+  save.fire('click'); await settle();
+  assert.equal(setup.read().vectorMapId, 'fixture-map');
+  assert.equal(fields.serverKey.value, ''); assert.equal(fields.browserKey.value, '');
+  assert.doesNotMatch(form.textContent, /fixture-admin-server-key|fixture-admin-browser-key/);
+  rejectSave = true; fields.vectorMapId.value = 'unsaved-draft';
+  save.fire('click'); await settle();
+  assert.match(status.textContent, /changed/);
+  assert.equal(fields.vectorMapId.value, 'unsaved-draft');
+  mountNavigatorAdmin(dom.document.body, async () => ({}));
+  assert.equal(calls, 3, 'repeated mounting must not duplicate requests or event handlers');
+});
+test('shared-map visuals surface shader failure, release resources and never destroy the map context', async () => {
+  const source = await fs.readFile(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorVisuals.js'), 'utf8');
+  const { createNavigatorVisuals } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const resources = new Set(), statuses = [], projections = [];
+  let overlay, shaderFailure = false, resets = 0, rendererOptions;
+  class Resource {
+    constructor() { resources.add(this); }
+    dispose() { resources.delete(this); }
+  }
+  class Attribute {
+    constructor(array, size) { this.array = array; this.size = size; }
+    set(index, ...values) { this.array.set(values, index * this.size); }
+    setX(index, x) { this.set(index, x); }
+    setXY(index, x, y) { this.set(index, x, y); }
+    setXYZ(index, x, y, z) { this.set(index, x, y, z); }
+    setXYZW(index, x, y, z, w) { this.set(index, x, y, z, w); }
+  }
+  class Geometry extends Resource {
+    constructor() { super(); this.attributes = {}; }
+    setAttribute(name, value) { this.attributes[name] = value; }
+    getAttribute(name) { return this.attributes[name]; }
+    setDrawRange() {}
+  }
+  class Material extends Resource {
+    constructor(options) { super(); Object.assign(this, options); }
+  }
+  class Mesh {
+    constructor(geometry, material) { Object.assign(this, { geometry, material }); }
+  }
+  class Value { set() {} copy() {} }
+  class Renderer {
+    constructor(options) {
+      rendererOptions = options; this.debug = {};
+      this.info = { render: { calls: 1, triangles: 2 }, memory: { geometries: 4, textures: 1 } };
+    }
+    setViewport() {}
+    render() { if (shaderFailure) this.debug.onShaderError(); }
+    resetState() { resets++; }
+    dispose() {}
+    forceContextLoss() { assert.fail('Navigator must not destroy the shared Google map context'); }
+  }
+  const THREE = { Scene: class { add() {} }, Camera: class {}, Color: Value, Vector2: Value,
+    BufferGeometry: Geometry, BufferAttribute: Attribute, ShaderMaterial: Material,
+    Mesh, Points: Mesh, DataTexture: Resource, WebGLRenderer: Renderer };
+  const doc = { hidden: false, defaultView: { matchMedia: () => ({
+    matches: true, addEventListener() {}, removeEventListener() {},
+  }) }, addEventListener() {}, removeEventListener() {} };
+  const visual = await createNavigatorVisuals({}, { WebGLOverlayView: class {
+    constructor() { overlay = this; }
+    setMap() {}
+    requestRedraw() {}
+  } }, { document: doc, loadThree: async () => THREE, onStatus: value => statuses.push(value), wallNow: () => at, now: () => 100 });
+  const gl = { canvas: { clientWidth: 800 }, drawingBufferWidth: 800, drawingBufferHeight: 400, getContextAttributes: () => ({}) };
+  const transformer = { fromLatLngAltitude(value) {
+    projections.push({ ...value });
+    const matrix = new Float64Array(16);
+    matrix[12] = value.lng; matrix[13] = value.lat; matrix[15] = 1;
+    return matrix;
+  } };
+  const f = fixture();
+  const receipt = await f.change({ operation: 'calculate-route', origin, destination });
+  overlay.onContextRestored({ gl });
+  visual.update(receipt.state.journey.routeOptions[0], [destination.coordinates]);
+  overlay.onDraw({ gl, transformer });
+  assert.equal(rendererOptions.context, gl);
+  assert.equal(rendererOptions.canvas, gl.canvas);
+  assert.equal(visual.metrics().ready, true);
+  assert.equal(visual.metrics().particles, 0, 'reduced motion must not render flowing particles');
+  assert.ok(projections.some(point => point.lat === destination.coordinates.latitude && point.lng === destination.coordinates.longitude));
+  shaderFailure = true;
+  overlay.onDraw({ gl, transformer });
+  assert.equal(visual.metrics().ready, false, 'a failed shader must not retain an earlier ready signal');
+  assert.equal(statuses.at(-1), 'unavailable');
+  assert.equal(resets, 2, 'shared GL state must reset even after shader failure');
+  visual.destroy();
+  assert.equal(resources.size, 0);
+  assert.equal(visual.metrics().ready, false);
+});
+test('route calculation, follow-ups, alternatives, modes and inspectable leave-by use the same journey', async () => {
+  const f = fixture();
+  await f.execute({ operation: 'snapshot' });
+  const first = await f.change({ operation: 'calculate-route', origin, destination,
+    appointmentStart: '2026-11-15T09:00:00+01:00', buffers: { arrival: 600, walk: 240, parking: 300, uncertainty: 180 } });
+  assert.equal(first.state.journey.leaveBy.recommendedDeparture, '2026-11-15T07:08:00.000Z');
+  const id = first.state.journey.id;
+  const alternative = first.state.journey.routeOptions[1];
+  await f.change({ operation: 'select-route', routeId: alternative.id });
+  assert.equal(f.state().journey.leaveBy.recommendedDeparture, '2026-11-15T07:02:00.000Z');
+  assert.equal(f.state().journey.id, id);
+  await f.change({ operation: 'calculate-route', mode: 'transit' });
+  assert.equal(f.state().journey.id, id);
+  assert.deepEqual(f.state().journey.origin.coordinates, origin.coordinates);
+  await f.change({ operation: 'compare-travel-modes' });
+  assert.deepEqual([...new Set(f.state().journey.routeOptions.map(route => route.mode))], ['driving', 'transit', 'walking']);
+  assert.equal(f.state().journey.id, id);
+  const beforeHandoff = structuredClone(f.state());
+  const handoff = await f.change({ operation: 'handoff-navigation' });
+  assert.equal(handoff.result.requiresUserGesture, true);
+  assert.deepEqual(f.state(), beforeHandoff, 'reviewing navigation must not mutate the journey revision');
+});
+test('missing data and unsupported constraints cannot return healthy success; stale revisions cannot act', async () => {
+  const f = fixture();
+  await assert.rejects(f.change({ operation: 'calculate-route' }), /origin and destination/);
+  await f.change({ operation: 'calculate-route', origin, destination });
+  const before = f.state();
+  await assert.rejects(f.execute({ operation: 'select-route', routeId: before.journey.selectedRouteId,
+    expectedRevision: 'stale' }), /journey changed/i);
+  await assert.rejects(f.change({ operation: 'calculate-route', avoidArea: 'City' }), /unsupported/);
+  assert.deepEqual(f.state(), before);
+  assert.throws(() => validateInput({ operation: 'snapshot', origin }), /Unsupported fields/);
+  assert.throws(() => validateInput({ operation: 'calculate-route', query: 'ignored' }), /Unsupported fields/);
+  await assert.rejects(f.change({ operation: 'update-journey' }), { code: 'invalid-navigator-request' });
+  assert.throws(() => leaveBy('tomorrow', { expectedDurationSeconds: 30 }), /timezone offset/);
+  assert.throws(() => leaveBy('2026-11-15T09:00:00Z', { expectedDurationSeconds: 30 }, { parking: -1 }), /parking/);
+});
+test('one ambiguous reference is retained and selecting a visible place resumes the original command', async () => {
+  const f = fixture();
+  const response = await f.change({ operation: 'calculate-route', origin, destination: 'Airport' });
+  assert.equal(response.result.clarificationRequired, true);
+  assert.equal(response.state.pendingReference.field, 'destination');
+  assert.equal(f.routes(), 0);
+  const resumed = await f.change({ operation: 'select-place', placeId: 'b' });
+  assert.equal(resumed.capability, 'select-place', 'resuming a route must retain the requested receipt operation');
+  assert.equal(resumed.state.selectedPlaceId, 'b');
+  assert.equal(resumed.state.journey.destination.name, 'Airportb');
+  assert.equal(resumed.state.pendingReference, null);
+  assert.deepEqual(resumed.state.journey.origin.coordinates, origin.coordinates);
+});
+test('display states preserve the journey; clear deletes temporary context and selected places', async () => {
+  const f = fixture();
+  await f.change({ operation: 'calculate-route', origin, destination });
+  const journey = f.state().journey;
+  for (const displayState of ['expanded', 'focused', 'collapsed', 'minimized', 'closed']) {
+    await f.change({ operation: 'update-journey', displayState });
+    assert.deepEqual(f.state().journey, journey);
+  }
+  await f.change({ operation: 'create-journey', persistent: true });
+  assert.equal(f.state().persistent, true);
+  await f.change({ operation: 'clear' });
+  assert.equal(f.state().journey, null);
+  assert.equal(f.state().persistent, false);
+  assert.deepEqual(f.state().places, []);
+});
+test('calendar analysis skips private, unaccepted, online and all-day events and detects impossible travel', async () => {
+  const base = { start: '2026-11-15T09:00:00+01:00', end: '2026-11-15T10:00:00+01:00', response: 'accepted', location: 'Place' };
+  const events = [
+    { ...base, id: 'private', private: true }, { ...base, id: 'online', online: true },
+    { ...base, id: 'declined', response: 'declined' }, { ...base, id: 'tentative', response: 'tentative' },
+    { ...base, id: 'all-day', allDay: true }, { ...base, id: 'missing', location: null },
+  ];
+  assert(acceptedCommitments(events).every(event => event.skipped && event.location === null));
+  const f = fixture();
+  const response = await f.change({ operation: 'build-day-path', events: [
+    { ...base, id: 'first', location: origin },
+    { ...base, id: 'second', start: '2026-11-15T10:10:00+01:00', end: '2026-11-15T11:00:00+01:00', location: destination },
+  ] });
+  assert.equal(response.result[1].status, 'impossible');
+  assert.equal(response.result[1].slackSeconds, -1200);
+  assert.equal(f.routes(), 1);
+});
+test('range sufficiency never becomes vehicle readiness and stale state cannot confirm range', () => {
+  const snapshot = { connectivity: 'connected', estimatedRangeKm: 100, batterySoc: 70,
+    dataFreshness: { checkedAt: new Date(at).toISOString() } };
+  assert.equal(vehicleReadiness(null, { distanceMeters: 10 }, at).status, 'unavailable');
+  assert.equal(vehicleReadiness(snapshot, { distanceMeters: 150000 }, at).status, 'insufficient-range');
+  assert.equal(vehicleReadiness(snapshot, { distanceMeters: 50000 }, at).status, 'range-sufficient');
+  assert.equal(vehicleReadiness(snapshot, { distanceMeters: 50000 }, at + 16 * 60000).status, 'stale');
+  const observed = { estimatedRangeKm: 100, batterySoc: 70, secret: 'fixture-private-tripwire',
+    freshness: { observedAt: new Date(at).toISOString(), state: 'current' } };
+  const route = { distanceMeters: 150000, dataFreshness: { validUntil: new Date(at + 300000).toISOString() } };
+  const context = projectNavigatorVehicle(observed, route, at);
+  assert.equal(context.status, 'insufficient-range');
+  assert.equal(context.readinessConfirmed, false);
+  assert.equal(context.sourceRef, 'existing-audi-widget-home-assistant');
+  assert.doesNotMatch(JSON.stringify(context), /fixture-private-tripwire/);
+  assert.equal(projectNavigatorVehicle(observed, route, at + 900000).status, 'unavailable');
+  assert.equal(projectNavigatorVehicle({ ...observed, estimatedRangeKm: -1 }, route, at).estimatedRangeKm, null);
+  assert.equal(projectNavigatorVehicle(observed, { ...route, distanceMeters: 50000 }, at).readinessConfirmed, false);
+  assert.equal(projectNavigatorVehicle({ ...observed, freshness: { state: 'stale', observedAt: new Date(at).toISOString() } }, route, at).status, 'unavailable');
+});
+test('Google requests are bounded and coordinate-only; no calendar titles or provider credentials enter receipts', async () => {
+  const calls = [];
+  const provider = createGoogleProvider({ readKey: () => 'fixture-key-not-live', now: () => at,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      return new Response(JSON.stringify({ routes: [{ distanceMeters: 1000, duration: '600s', staticDuration: '500s',
+        polyline: { encodedPolyline: '_p~iF~ps|U_ulLnnqC_mqNvxq`@' } }] }));
+    } });
+  const route = await provider.calculateRoutes({ ...origin, name: 'Confidential meeting' }, destination, { mode: 'driving', avoidTolls: true });
+  assert.deepEqual(JSON.parse(calls[0].init.body).origin.location.latLng, origin.coordinates);
+  assert.doesNotMatch(calls[0].init.body, /Confidential meeting|name|subject/);
+  assert.equal(calls[0].init.headers['X-Goog-Api-Key'], 'fixture-key-not-live');
+  assert.equal(JSON.parse(calls[0].init.body).routeModifiers.avoidTolls, true);
+  assert.equal(route[0].expectedDurationSeconds, 600);
+  assert.equal(route[0].geometry.length, 3);
+  await assert.rejects(provider.calculateRoutes(origin, destination, { avoidArea: 'City' }), /not supported/);
+  assert.equal(calls.length, 1);
+  await assert.rejects(createGoogleProvider({ readKey: () => '' }).calculateRoutes(origin, destination), /credentials/);
+  assert.throws(() => decodePolyline('abc'), /geometry/);
+  const longGeometry = decodePolyline('_p~iF~ps|U' + 'AC'.repeat(2999));
+  assert.equal(longGeometry.length, 1500, 'provider geometry must fit the actual map vertex ceiling');
+  assert.deepEqual(longGeometry[0], { latitude: 38.5, longitude: -120.2 });
+  assert.deepEqual(longGeometry.at(-1), { latitude: 38.52999, longitude: -120.14002 });
+});
+test('provider HTTP failures, overflow and cancellation do not produce route receipts', async () => {
+  for (const status of [429, 500]) {
+    const provider = createGoogleProvider({ readKey: () => 'fixture-key',
+      fetchImpl: async () => new Response('{}', { status }) });
+    await assert.rejects(provider.calculateRoutes(origin, destination), status === 429 ? /quota/ : /could not complete/);
+  }
+  const oversized = createGoogleProvider({ readKey: () => 'fixture-key', fetchImpl: async () => new Response(' '.repeat(1024 * 1024 + 1)) });
+  await assert.rejects(oversized.calculateRoutes(origin, destination), /exceeded/);
+  const controller = new AbortController(); controller.abort();
+  const provider = createGoogleProvider({ readKey: () => 'fixture-key', fetchImpl: async () => new Response('{}') });
+  await assert.rejects(provider.calculateRoutes(origin, destination, {}, controller.signal));
+});
+test('private saved journeys read back exactly, expire route data and do not leak across sessions', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-navigator-'));
+  let now = at;
+  try {
+    const identity = { agentId: 'main', sessionId: 'one', sessionKey: 'agent:main:one' };
+    const store = createJourneyStore({ root, now: () => now });
+    const bound = store.bind(identity);
+    const state = { schemaVersion: 1, sessionId: 'one', revision: 'one', persistent: true,
+      lastUpdated: new Date(now).toISOString(), journey: { lastUpdated: new Date(now).toISOString(), routeOptions: [{ id: 'route' }], leaveBy: {} },
+      dayPath: [{ id: 'event', status: 'feasible', slackSeconds: 600, leaveBy: {},
+        route: { dataFreshness: { validUntil: new Date(now + 300000).toISOString() } } }] };
+    await bound.write(state, null, undefined, () => {});
+    const saved = await createJourneyStore({ root, now: () => now }).bind(identity).read();
+    assert.equal(saved.revision, state.revision);
+    assert.deepEqual(saved.journey.routeOptions, []);
+    assert.equal(saved.journey.leaveBy, null);
+    assert.deepEqual(await bound.read(), state);
+    assert.equal(await store.bind({ ...identity, sessionId: 'two' }).read(), null);
+    now += 300001;
+    assert.equal((await bound.read()).journey.status, 'stale');
+    assert.deepEqual((await bound.read()).journey.routeOptions, []);
+    assert.deepEqual((await bound.read()).dayPath, [{ id: 'event', status: 'stale' }]);
+    await assert.rejects(bound.write({ ...state, revision: 'two' }, 'wrong', undefined, () => {}), /changed/);
+    now += 86400000;
+    assert.equal(await bound.read(), null);
+    assert.deepEqual(await fs.readdir(root), []);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});
+test('owned native conversation binding is checked before and after execution and connections are stopped', async () => {
+  const id = randomUUID();
+  let metadata = { mode: 'agent', provider: 'openclaw', native_agent_id: 'main',
+    native_session_id: 'fixture-session', native_session_key: 'agent:main:fixture' };
+  let stopped = 0, calls = 0, vehicleReads = 0, retireDuringWeather = false, retireDuringVehicle = false;
+  const f = fixture();
+  const bridge = createNavigator({ readConversation: async owner => owner === 'owner' ? metadata : null,
+    readWeather: async () => {
+      if (retireDuringWeather) metadata = { ...metadata, native_session_id: 'retired-session' };
+      return { status: 'unavailable' };
+    },
+    readVehicle: async owner => {
+      assert.equal(owner, 'owner');
+      vehicleReads++;
+      if (retireDuringVehicle) metadata = { ...metadata, native_session_id: 'retired-session' };
+      return { estimatedRangeKm: 100, batterySoc: 70,
+        freshness: { observedAt: new Date().toISOString(), state: 'current' } };
+    },
+    connect: async () => ({ methods: ['sessions.describe', 'snfx.navigator.execute'], stop() { stopped++; },
+      async request(method, params) {
+        calls++;
+        if (method === 'sessions.describe') return { session: { key: 'agent:main:fixture', sessionId: 'fixture-session' } };
+        const result = await f.execute(params.input);
+        result.completedAt = new Date().toISOString();
+        return result;
+      } }),
+  });
+  await assert.rejects(bridge.execute('other-owner', id, { operation: 'snapshot' }), /not found/);
+  assert.equal(calls, 0);
+  const receipt = await bridge.execute('owner', id, { operation: 'snapshot' });
+  assert.equal(receipt.conversationId, id); assert.equal(stopped, 1);
+  assert.equal(vehicleReads, 0, 'an empty journey must not read the vehicle source');
+  assert.throws(() => projectReceipt({ ...receipt, sessionId: 'different' },
+    { sessionId: 'fixture-session', sessionKey: 'agent:main:fixture' }, 'snapshot'), /current journey receipt/);
+  await f.change({ operation: 'calculate-route', origin, destination });
+  const driving = await bridge.execute('owner', id, { operation: 'snapshot' });
+  assert.equal(driving.journeyVehicle.status, 'observed');
+  assert.equal(driving.journeyVehicle.readinessConfirmed, false);
+  retireDuringWeather = true;
+  await assert.rejects(bridge.execute('owner', id, { operation: 'snapshot' }), /conversation changed/);
+  assert.equal(stopped, 3, 'retirement during Weather must still close the gateway connection');
+  retireDuringWeather = false;
+  retireDuringVehicle = true;
+  metadata = { ...metadata, native_session_id: 'fixture-session' };
+  await assert.rejects(bridge.execute('owner', id, { operation: 'snapshot' }), /conversation changed/);
+  assert.equal(stopped, 4, 'retirement during Audi loading must still close the gateway connection');
+  metadata = { ...metadata, provider: 'local' };
+  await assert.rejects(bridge.execute('owner', id, { operation: 'snapshot' }), /OpenClaw/);
+});
+test('real widget retains selected context, renders routes, clears on conversation switches and cleans up', async () => {
+  const dom = fixtureDom();
+  const { createNavigatorWidget, navigatorPresentationIntent } = dom.load('navigatorWidget.js',
+    ['createNavigatorWidget', 'navigatorPresentationIntent']);
+  assert.equal(navigatorPresentationIntent('Show me the route'), true);
+  assert.equal(navigatorPresentationIntent('Is New York in the USA?'), false);
+  assert.equal(navigatorPresentationIntent('Do not open Navigator'), false);
+  const f = fixture();
+  const unrelated = fixture();
+  let id = 'conversation-one', focusExits = 0;
+  const openedWidgets = [], proposals = [];
+  await f.change({ operation: 'calculate-route', origin, destination });
+  f.provider.geocode = async query => {
+    const place = [origin, destination].find(place => place.name === query);
+    assert.ok(place, 'the route form must resolve its explicit fixture address');
+    return [{ ...place, id: place.name.toLowerCase() }];
+  };
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
+    openWidget: value => openedWidgets.push(value),
+    propose: value => proposals.push(value),
+    onFocusExit: () => { focusExits++; dom.document.body.focus(); },
+    fetch: async (_url, init) => new Response(JSON.stringify({ ...await (id === 'conversation-one' ? f : unrelated)
+      .execute(JSON.parse(init.body)), conversationId: id })) });
+  dom.document.body.append(widget.element);
+  widget.start();
+  widget.setDisplay('focused');
+  await settle();
+  assert.equal(widget.context(id).displayState, 'focused', 'the first snapshot must preserve the requested presentation');
+  widget.setDisplay('expanded');
+  assert.equal(widget.context(id).activeJourneyId, f.state().journey.id);
+  for (const control of widget.element.querySelectorAll('.frost-native-icon-button')) {
+    assert.ok(control.querySelector('svg'), 'Navigator actions must render an icon');
+    assert.ok(control.getAttribute('aria-label') && control.title, 'icon-only actions keep accessible names and tooltips');
+    assert.equal(control.textContent, '', 'action buttons must not become text-heavy again');
+  }
+  dom.button(widget.element, 'Open Home Assistant widget').fire('click');
+  dom.button(widget.element, 'Open Audi widget').fire('click');
+  dom.button(widget.element, 'Prepare Audi through Frost').fire('click');
+  assert.deepEqual(openedWidgets, ['home-assistant', 'audi']);
+  assert.equal(proposals.length, 1);
+  assert.match(proposals[0], /existing Home Assistant integration/);
+  assert.match(proposals[0], /verify the requested effect/);
+  dom.button(widget.element, 'Travel mode: transit').fire('click');
+  assert.equal(dom.button(widget.element, 'Travel mode: transit').getAttribute('aria-pressed'), 'true');
+  assert.equal(dom.button(widget.element, 'Travel mode: driving').getAttribute('aria-pressed'), 'false');
+  widget.element.querySelector('form').fire('submit');
+  await settle();
+  assert.equal(f.state().journey.mode, 'transit', 'icon mode selection must reach the actual route calculation');
+  const routeButtons = widget.element.querySelector('.frost-navigator-routes').querySelectorAll('button');
+  assert.equal(routeButtons.length, 2);
+  routeButtons[1].fire('click'); await settle();
+  assert.equal(widget.context(id).selectedRouteId, f.state().journey.routeOptions[1].id);
+  widget.setDisplay('minimized');
+  assert.equal(widget.context(id).activeJourneyId, f.state().journey.id);
+  await widget.refresh();
+  assert.equal(widget.context(id).displayState, 'minimized', 'an unchanged snapshot must preserve local chrome state');
+  const input = widget.element.querySelector('input');
+  input.focus();
+  widget.setDisplay('expanded');
+  await widget.refresh();
+  assert.equal(dom.document.activeElement, input, 'routine refresh must not move keyboard focus');
+  assert.equal(focusExits, 0);
+  widget.setDisplay('focused');
+  widget.element.fire('keydown', { key: 'Escape' });
+  await settle();
+  assert.equal(widget.context(id).displayState, 'expanded');
+  assert.equal(focusExits, 1, 'Escape restores the existing Frost composer focus once');
+  dom.button(widget.element, 'Driving-safe presentation').fire('click'); await settle();
+  assert.equal(f.state().drivingSafe, true);
+  assert.equal(widget.context(id).drivingSafe, true);
+  assert.equal(widget.element.querySelector('form').hidden, true, 'driving-safe mode must suppress complex planning');
+  assert.equal(widget.element.querySelector('.frost-navigator-routes').hidden, true);
+  assert.equal(dom.button(widget.element, 'Prepare Audi through Frost').hidden, true);
+  assert.equal(dom.button(widget.element, 'Review navigation handoff').hidden, false);
+  dom.button(widget.element, 'Review navigation handoff').fire('click');
+  await settle();
+  assert.equal(widget.element.querySelectorAll('a').length, 1);
+  assert.equal(widget.context('unrelated'), null);
+  id = 'conversation-two'; widget.conversationChanged(); await settle();
+  assert.equal(widget.context('conversation-one'), null);
+  assert.equal(widget.context(id).activeJourneyId, null);
+  assert.equal(widget.context(id).drivingSafe, false, 'a different conversation must not inherit presentation state');
+  assert.equal(widget.element.querySelectorAll('a').length, 0, 'conversation switches remove previous navigation coordinates');
+  widget.clear();
+  assert.equal(widget.context(id), null, 'account reset must clear Navigator observations');
+  widget.stop(); widget.destroy();
+  assert.equal(widget.element.isConnected, false);
+});
+test('native tool and gateway require current invocation/operator authority and cannot expose provider secrets', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-navigator-native-'));
+  try {
+    const folder = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-navigator');
+    let source = (await fs.readFile(path.join(folder, 'index.mjs'), 'utf8'))
+      .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';", 'const definePluginEntry = value => value;')
+      .replace("import { readSecretFileSync, writePrivateSecretFileAtomic } from 'openclaw/plugin-sdk/secret-file-runtime';",
+        "const readSecretFileSync = () => { throw Object.assign(Error('missing private fixture'), { code: 'ENOENT' }); }; const writePrivateSecretFileAtomic = () => { throw Error('secret write tripwire'); };")
+      .replace("import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';",
+        "let authenticatedRequest = false; export function allowGatewayDispatch() { authenticatedRequest = true; } const dispatchGatewayMethod = async (_method, params) => { if (!authenticatedRequest) throw Error('Gateway dispatch requires authenticated RPC scope'); return { ok: true, payload: { session: { key: params.key, sessionId: 'fixture-native' } } }; };")
+      .replace("process.env.OPENCLAW_STATE_DIR || path.join(os.homedir(), '.openclaw')", JSON.stringify(root));
+    for (const file of ['provider.cjs', 'journey.cjs', 'store.cjs', 'settings.cjs']) {
+      source = source.replace("'./" + file + "'", JSON.stringify(pathToFileURL(path.join(folder, file)).href));
+    }
+    const loaded = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+    const plugin = loaded.default;
+    const tools = [], methods = new Map();
+    plugin.register({ pluginConfig: {}, registerTool: tool => tools.push(tool),
+      registerGatewayMethod: (name, callback) => methods.set(name, callback), logger: { warn() {} } });
+    await assert.rejects(tools[0].create({}).execute('call', { operation: 'snapshot' }), /invocation-required/);
+    const identity = { agentId: 'main', sessionId: 'fixture-native', sessionKey: 'agent:main:native-fixture' };
+    const tool = tools[0].create({ ...identity, assertInvocationCurrent() {} });
+    const receipt = await tool.execute('call', { operation: 'snapshot' });
+    assert.equal(receipt.structuredContent.state.sessionId, identity.sessionId);
+    assert.equal(receipt.structuredContent.mapConfiguration.configured, false);
+    await assert.rejects(tools[0].create({ ...identity, assertInvocationCurrent() { throw Error('revoked'); } })
+      .execute('call', { operation: 'snapshot' }), /revoked/);
+    loaded.allowGatewayDispatch();
+    const gateway = methods.get('snfx.navigator.execute');
+    for (const authority of [
+      { role: 'operator', scopes: ['operator.read'], current: true },
+      { role: 'operator', scopes: ['operator.write'], current: false },
+      { role: 'node', scopes: ['operator.write'], current: true },
+    ]) {
+      let response;
+      await gateway({ params: { ...identity, input: { operation: 'snapshot' } },
+        client: { connect: authority }, hasCurrentClientAuthority: () => authority.current,
+        respond: (...args) => { response = args; } });
+      assert.equal(response[0], false);
+      assert.doesNotMatch(JSON.stringify(response), /secret tripwire/);
+    }
+    let response;
+    await gateway({ params: { ...identity, input: { operation: 'snapshot' } },
+      client: { connect: { role: 'operator', scopes: ['operator.write'] } }, hasCurrentClientAuthority: () => true,
+      respond: (...args) => { response = args; } });
+    assert.equal(response[0], true);
+    assert.equal(response[1].state.sessionId, identity.sessionId);
+    const settingsMethod = methods.get('snfx.navigator.settings.get');
+    await settingsMethod({ params: {}, client: { connect: { role: 'operator', scopes: ['operator.write'] } },
+      hasCurrentClientAuthority: () => true, respond: (...args) => { response = args; } });
+    assert.equal(response[0], false, 'setup requires operator.admin, not ordinary journey authority');
+    await settingsMethod({ params: {}, client: { connect: { role: 'operator', scopes: ['operator.admin'] } },
+      hasCurrentClientAuthority: () => true, respond: (...args) => { response = args; } });
+    assert.equal(response[0], true);
+    assert.equal(response[1].configured, false);
+  } finally { await fs.rm(root, { recursive: true, force: true }); }
+});

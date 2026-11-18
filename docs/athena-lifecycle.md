@@ -24,6 +24,17 @@ failure.
 
 ## Supported boundary
 
+Native conversation reconciliation never replays a reserved turn. A recoverable
+native terminal receipt is reconciled normally; current native execution or
+write/effect custody keeps the task active. For an abandoned running or
+cancellation-requested conversation, two complete, stable native observations
+must show no active run, child owner, continuation claim, worker task or write
+custody before local ownership can settle as `cancelled` / `orphaned`.
+The original native binding, cancellation request and last native observation
+remain in private task history, with **native and effect outcome UNKNOWN**.
+This is not native completion, effect verification or permission to retry.
+Missing, partial, busy or changing observations cannot settle an orphan.
+
 The new lifecycle supports **Linux, Node >=24.20, Docker Compose v2, one app
 container and a dedicated PostgreSQL database**. Fresh instances use the managed
 driver. An existing deployment requires the explicit reviewed driver below;
@@ -83,7 +94,7 @@ The installer stages an explicit source allowlist into `native/build`,
 reuses the complete digest-pinned `integrations/openclaw/upgrade-runtime.Dockerfile`
 including native patches, and adds immutable `/opt/athena/guidance` and
 `/opt/athena/extensions`. Board Publisher uses its existing standalone packager;
-the media, To Do, UniFi, Portainer, Keeper-native and market-data plugin sources
+the media, To Do, Navigator, UniFi, Portainer, Keeper-native and market-data plugin sources
 retain their sibling dependency layout. `native/build-manifest.json`
 records each build input's full byte count and SHA-256. No installed container,
 volume, raw host configuration, OAuth token or live guidance is read.
@@ -391,6 +402,8 @@ that it belongs to this host. Configuration is host-owned, never request input.
 | `database` | `{containerId, systemIdentifier, oid, name, user, owner, dedicatedApplicationDatabase: true}`; full external DB container ID, server system identifier, exact dedicated application DB OID/name/owner and locally usable maintenance role |
 | `preservedContainers`, `preservedStartedAt` | Full IDs of all independent DB/cache/native/worker containers, and an object mapping each ID to its exact Docker `State.StartedAt`; they must remain running and unchanged |
 | `nativeGate` | `{containerId, pid}`; the existing native owner must be included in the preserved inventory |
+| `nativeGate.imageId` | Optional exact active native image ID; when pinned, its Docker health must remain `healthy` |
+| `retainedContainers` | Optional stopped rollback inventory: `{containerId, imageId, startedAt, purpose: "rollback", cleanupProtected: true}`; disjoint from the app and running preserved services |
 | `mounts` | Complete array of `{source, target, type, writable, policy, reason?}` matching actual Docker mounts; sources/targets are absolute |
 
 `applicationInvariant` hashes environment **values** without publishing them.
@@ -465,6 +478,18 @@ preservation and excluded operator-resource preservation. This is **not** proof
 of a particular production native runtime, scene assets, or an actually
 published release. Production adoption still requires the operator's real
 inventory/native-idle check, tested checkpoint and reviewed release.
+
+After an independently completed native cutover, a separately authorized,
+exact identity reconciliation can replace only the old native entry in the
+running inventory and `nativeGate`. Record the original stopped container in
+`retainedContainers`; it is rollback material, not an unhealthy active service.
+Normal app validation checks that retained material still exists with the
+reviewed image/start identity and remains stopped. App update/recovery never
+starts or removes it. Cleanup tooling must honor `cleanupProtected`; no Docker
+prune or retirement is authorized by reconciliation. Preserve every unrelated
+service, file pin, mount policy, application invariant and reviewed environment
+transition. Rebind the runtime review and native credential cache under the
+exclusive host lock; do not silently repin an unrelated mismatch.
 
 ## Host worker and Admin UI
 

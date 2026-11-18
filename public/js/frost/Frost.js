@@ -2,11 +2,12 @@ import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=8';
 import { createMediaWidget } from './mediaWidgets.js?v=3';
-import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=2';
-import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=2';
+import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=3';
+import { createNavigatorWidget, navigatorPresentationIntent } from './navigatorWidget.js?v=5';
+import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=3';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=3';
 import { createVisualWidgets } from './visualWidgets.js?v=10';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=34';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=35';
 import './widgetCoordinator.js?v=33';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=18';
@@ -1625,7 +1626,22 @@ async function setupVoice() {
     const mediaWidgets = [createMediaWidget('spotify')];
     const microsoftTodoWidget = createMicrosoftTodoWidget();
     const unifiCameraWidget = createUnifiCameraWidget();
-    const nativeDataWidgets = [...mediaWidgets, microsoftTodoWidget, unifiCameraWidget];
+    const navigatorWidget = createNavigatorWidget({
+      conversation: () => window._frostNavigatorConversation?.() || { id: '' },
+      openWidget: id => {
+        const result = applyTargetedWidgetCommand({ action: 'open', ids: [id] }, `Open ${id} widget`);
+        if (result?.message) contextNotice.textContent = result.message;
+      },
+      propose: text => {
+        const input = panel.querySelector('.frost-input');
+        if (input) { input.value = text; input.focus(); }
+      },
+      onFocusExit: () => panel.querySelector('.frost-input')?.focus(),
+    });
+    window._frostNavigatorContext = id => navigatorWidget.context(id);
+    window._frostNavigatorVoiceState = value => navigatorWidget.voiceState(value);
+    window._frostNavigatorConversationChanged = () => navigatorWidget.conversationChanged();
+    const nativeDataWidgets = [...mediaWidgets, microsoftTodoWidget, unifiCameraWidget, navigatorWidget];
 
     const browserTasksPanel = document.createElement('section');
     browserTasksPanel.className = 'frost-cc-panel';
@@ -1994,6 +2010,7 @@ async function setupVoice() {
     } catch (e) {
       savedWidgetLayout = {};
     }
+    if (!savedWidgetLayout.navigator) savedWidgetLayout.navigator = { removed: true };
 
     const widgetRegistry = new Map();
     let musicRequested = false;
@@ -2306,6 +2323,7 @@ async function setupVoice() {
 
     function setWidgetMinimized(panel, minimized) {
       panel.classList.toggle('is-minimized', minimized);
+      if (panel.dataset.widgetId === 'navigator') navigatorWidget.setDisplay(minimized ? 'minimized' : 'expanded');
       const button = panel.querySelector('[data-widget-action="toggle"]');
       if (!button) return;
       button.textContent = minimized ? '+' : '−';
@@ -3477,6 +3495,10 @@ async function setupVoice() {
     window.SNFXHandleWidgetCommand = handleWidgetCommand;
     window.addEventListener('frost:widget-context', event => {
       if (modes.mode !== 'command-center') return;
+      if (navigatorPresentationIntent(event.detail?.text)) {
+        applyTargetedWidgetCommand({ action: 'open', ids: ['navigator'] }, event.detail.text);
+        navigatorWidget.setDisplay('expanded');
+      }
       const commandResult = event.detail?.presentationOnly ? null : handleWidgetCommand(event.detail?.text);
       if (commandResult?.handled) {
         if (event.detail && typeof event.detail === 'object') event.detail.result = commandResult;
@@ -3751,6 +3773,7 @@ async function setupVoice() {
     registerWidget(mediaWidgets[0].element, 'spotify', 'right');
     registerWidget(microsoftTodoWidget.element, 'microsoft-todo', 'right');
     registerWidget(unifiCameraWidget.element, 'unifi-cameras', 'right');
+    registerWidget(navigatorWidget.element, 'navigator', 'right');
     const cameraLauncher = document.createElement('button');
     cameraLauncher.type = 'button';
     cameraLauncher.className = 'frost-cc-catalog-button';
@@ -5160,6 +5183,7 @@ async function setupVoice() {
       const micIcon = panel.querySelector('.frost-mic-icon');
       const stateFromFlags = resolveStateFromFlags();
       const visualState = stateFromFlags ? stateFromFlags(state) : null;
+      window._frostNavigatorVoiceState?.(visualState || 'idle');
 
       if (visualState === 'speaking') {
         setStatus('🔊 Speaking...');
