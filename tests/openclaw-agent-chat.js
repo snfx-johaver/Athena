@@ -376,6 +376,7 @@ function fakePackages(scenario = {}) {
 }
 
 async function httpTurnFixture(options = {}) {
+  const proxyIdleMs = 500;
   const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const marker = "} else if (provider === 'openclaw') {";
   const start = source.indexOf(marker);
@@ -421,10 +422,10 @@ async function httpTurnFixture(options = {}) {
           if (options.throwError) reject(new Error('fixture upstream error'));
           else resolve(options.result || {
             ok: true, text: 'measured reply', agentName: 'Frost', agentId: 'main',
-            timings: { connectMs: 2, historyMs: 3, dispatchMs: 4, agentRunMs: 450, resultReadMs: 5 },
+            timings: { connectMs: 2, historyMs: 3, dispatchMs: 4, agentRunMs: proxyIdleMs * 3, resultReadMs: 5 },
           });
         };
-        const timer = setTimeout(complete, 450);
+        const timer = setTimeout(complete, proxyIdleMs * 3);
         function abort() {
           cancelled = true;
           clearTimeout(timer);
@@ -463,7 +464,7 @@ async function httpTurnFixture(options = {}) {
         response.on('end', resolve);
       });
       // Accelerated proxy clock: the turn lasts three idle windows.
-      request.setTimeout(150, () => request.destroy(new Error('fixture proxy idle timeout')));
+      request.setTimeout(proxyIdleMs, () => request.destroy(new Error('fixture proxy idle timeout')));
       request.on('error', error => { transportError = error; resolve(); });
       request.end();
     });
@@ -4329,6 +4330,7 @@ async function httpTurnFixture(options = {}) {
       const outcome = await httpTurnFixture({ result: {
         ok: false, reason, pairingRequestId: reason === 'device_pairing_required' ? 'fixture-pair' : undefined,
       } });
+      assert.equal(outcome.transportError, undefined, 'Parser assertions require a complete HTTP fixture response');
       const parser = createChatStreamParser({ onDelta: () => assert.fail('failure must not emit model text') });
       assert.throws(() => parser.push(outcome.output), error => {
         assert.strictEqual(error.reason, reason);
