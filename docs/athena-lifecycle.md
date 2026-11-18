@@ -391,6 +391,8 @@ that it belongs to this host. Configuration is host-owned, never request input.
 | `database` | `{containerId, systemIdentifier, oid, name, user, owner, dedicatedApplicationDatabase: true}`; full external DB container ID, server system identifier, exact dedicated application DB OID/name/owner and locally usable maintenance role |
 | `preservedContainers`, `preservedStartedAt` | Full IDs of all independent DB/cache/native/worker containers, and an object mapping each ID to its exact Docker `State.StartedAt`; they must remain running and unchanged |
 | `nativeGate` | `{containerId, pid}`; the existing native owner must be included in the preserved inventory |
+| `nativeGate.imageId` | Optional exact active native image ID; when pinned, its Docker health must remain `healthy` |
+| `retainedContainers` | Optional stopped rollback inventory: `{containerId, imageId, startedAt, purpose: "rollback", cleanupProtected: true}`; disjoint from the app and running preserved services |
 | `mounts` | Complete array of `{source, target, type, writable, policy, reason?}` matching actual Docker mounts; sources/targets are absolute |
 
 `applicationInvariant` hashes environment **values** without publishing them.
@@ -465,6 +467,18 @@ preservation and excluded operator-resource preservation. This is **not** proof
 of a particular production native runtime, scene assets, or an actually
 published release. Production adoption still requires the operator's real
 inventory/native-idle check, tested checkpoint and reviewed release.
+
+After an independently completed native cutover, a separately authorized,
+exact identity reconciliation can replace only the old native entry in the
+running inventory and `nativeGate`. Record the original stopped container in
+`retainedContainers`; it is rollback material, not an unhealthy active service.
+Normal app validation checks that retained material still exists with the
+reviewed image/start identity and remains stopped. App update/recovery never
+starts or removes it. Cleanup tooling must honor `cleanupProtected`; no Docker
+prune or retirement is authorized by reconciliation. Preserve every unrelated
+service, file pin, mount policy, application invariant and reviewed environment
+transition. Rebind the runtime review and native credential cache under the
+exclusive host lock; do not silently repin an unrelated mismatch.
 
 ## Host worker and Admin UI
 

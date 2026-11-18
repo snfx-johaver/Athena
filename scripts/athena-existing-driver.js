@@ -45,6 +45,14 @@ function validateReview(config) {
   const r = config.existing;
   requireValue(r && /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$/.test(r.service)
     && ID.test(r.appContainerId) && HASH.test(r.applicationSha256), 'Invalid existing app review');
+  if (r.environmentTransition !== undefined) {
+    const transition = r.environmentTransition;
+    requireValue(transition && Object.keys(transition).sort().join(',') === 'from,name,to'
+      && transition.name === 'BROWSER_LLM_MODEL'
+      && [transition.from, transition.to].every(value =>
+        typeof value === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,255}$/.test(value))
+      && transition.from !== transition.to, 'Invalid reviewed browser model environment transition');
+  }
   requireValue(Array.isArray(r.files) && r.files.length > 0 && r.files.length <= 32
     && r.files.every(f => path.isAbsolute(f.path) && HASH.test(f.sha256))
     && new Set(r.files.map(f => f.path)).size === r.files.length, 'Invalid pinned configuration files');
@@ -64,6 +72,16 @@ function validateReview(config) {
   requireValue(r.preservedStartedAt && r.preservedContainers.every(id =>
     typeof r.preservedStartedAt[id] === 'string' && Number.isFinite(Date.parse(r.preservedStartedAt[id]))),
   'Independent service startup identities required');
+  if (r.retainedContainers !== undefined) {
+    requireValue(Array.isArray(r.retainedContainers) && r.retainedContainers.length <= 16
+      && new Set(r.retainedContainers.map(value => value?.containerId)).size === r.retainedContainers.length
+      && r.retainedContainers.every(value => value && ID.test(value.containerId)
+        && /^sha256:[a-f0-9]{64}$/.test(value.imageId)
+        && typeof value.startedAt === 'string' && Number.isFinite(Date.parse(value.startedAt))
+        && value.purpose === 'rollback' && value.cleanupProtected === true
+        && !r.preservedContainers.includes(value.containerId) && value.containerId !== r.appContainerId),
+    'Retained rollback containers must be independently pinned and cleanup-protected');
+  }
   requireValue(Array.isArray(r.mounts) && r.mounts.length > 0 && r.mounts.length <= 32
     && new Set(r.mounts.map(m => m.target)).size === r.mounts.length, 'Explicit mount inventory required');
   for (const m of r.mounts) {
@@ -95,6 +113,10 @@ function validateReview(config) {
   requireValue(r.nativeGate && ID.test(r.nativeGate.containerId)
     && Number.isInteger(r.nativeGate.pid) && r.nativeGate.pid > 0
     && r.preservedContainers.includes(r.nativeGate.containerId), 'Reviewed native idle gate required');
+  if (r.nativeGate.imageId !== undefined) {
+    requireValue(/^sha256:[a-f0-9]{64}$/.test(r.nativeGate.imageId),
+      'Invalid reviewed native image');
+  }
   return r;
 }
 
@@ -139,6 +161,16 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       const info = inspect(id);
       requireValue(info.Id === id && info.State.Running === true && info.State.StartedAt === r.preservedStartedAt[id],
         'Independent service missing, restarted, replaced or stopped');
+      if (id === r.nativeGate.containerId && r.nativeGate.imageId !== undefined) {
+        requireValue(info.Image === r.nativeGate.imageId && info.State.Health?.Status === 'healthy',
+          'Active native image or health drift');
+      }
+    }
+    for (const retained of r.retainedContainers || []) {
+      const info = inspect(retained.containerId);
+      requireValue(info.Id === retained.containerId && info.Image === retained.imageId
+        && info.State.Running === false && info.State.StartedAt === retained.startedAt,
+      'Retained rollback container missing, changed or unexpectedly running');
     }
   }
   function validateFiles() {
@@ -151,11 +183,23 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     requireValue(runtime().reviewHash === reviewHash, 'Existing deployment review changed');
     independentServices();
   }
-  function validateApp(id = runtime().appContainerId, recovering = false) {
+  function validateApp(id = runtime().appContainerId, recovering = false,
+    transitionApplied = runtime().environmentTransitionApplied ?? false) {
     const info = inspect(id);
     requireValue(info.Id === id && info.Config.Labels?.['com.docker.compose.project'] === config.project
       && info.Config.Labels?.['com.docker.compose.service'] === r.service, 'Existing app identity drift');
-    requireValue(seal(applicationInvariant(info)) === r.applicationSha256, 'Existing app mount/network/environment/topology drift');
+    requireValue(typeof transitionApplied === 'boolean' && (!transitionApplied || r.environmentTransition),
+      'Invalid reviewed environment transition state');
+    const invariant = applicationInvariant(info);
+    if (r.environmentTransition) {
+      const transition = r.environmentTransition;
+      const entry = invariant.config.Env.find(([name]) => name === transition.name);
+      requireValue(entry && entry[1] === (transitionApplied ? transition.to : transition.from),
+        'Reviewed browser model environment transition drift');
+      // Preserve the full original invariant except the exact reviewed phase transition.
+      entry[1] = transition.from;
+    }
+    requireValue(seal(invariant) === r.applicationSha256, 'Existing app mount/network/environment/topology drift');
     const mounts = info.Mounts.map(m => ({ source: m.Source, target: m.Destination, type: m.Type, writable: m.RW }));
     requireValue(isDeepStrictEqual(mounts.sort((a, b) => a.target.localeCompare(b.target)),
       r.mounts.map(({ source, target, type, writable }) => ({ source, target, type, writable }))
@@ -183,9 +227,10 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
         requireValue(transition.reviewHash === reviewHash, 'Interrupted app restart review mismatch');
         const candidate = compose('ps', '--all', '-q', r.service);
         requireValue(ID.test(candidate), 'Interrupted app restart requires one exact app');
-        const info = validateApp(candidate, true);
+        const info = validateApp(candidate, true, transition.environmentTransitionApplied ?? false);
         requireValue(info.Config.Image === transition.image, 'Interrupted app image drift');
-        atomicJson(identityFile, { ...runtime(), appContainerId: candidate });
+        atomicJson(identityFile, { ...runtime(), appContainerId: candidate,
+          environmentTransitionApplied: transition.environmentTransitionApplied ?? false });
         fs.unlinkSync(path.join(root, 'existing-restart.json'));
       }
     }
@@ -306,12 +351,13 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     appDeploymentReadiness();
     const selected = readJson(activeFile)?.services?.[r.service]?.image;
     requireValue(typeof selected === 'string' && selected, 'Reviewed app image selection required');
-    atomicJson(path.join(root, 'existing-restart.json'), { reviewHash, image: selected });
+    const environmentTransitionApplied = !!r.environmentTransition;
+    atomicJson(path.join(root, 'existing-restart.json'), { reviewHash, image: selected, environmentTransitionApplied });
     compose('up', '-d', '--no-deps', '--no-build', '--force-recreate', r.service);
     const id = compose('ps', '-q', r.service);
     requireValue(ID.test(id), 'Exactly one existing app required after restart');
-    validateApp(id);
-    atomicJson(identityFile, { ...runtime(), appContainerId: id });
+    validateApp(id, false, environmentTransitionApplied);
+    atomicJson(identityFile, { ...runtime(), appContainerId: id, environmentTransitionApplied });
     fs.unlinkSync(path.join(root, 'existing-restart.json'));
     independentServices();
   }
