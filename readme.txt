@@ -1549,6 +1549,7 @@ snfx-online/
     nativeCancellationDiagnostic.js Native cancellation diagnostics
     nativeInventoryBridge.js  Native inventory bridge
     nativeTaskContinuity.js   Native task continuity
+    nativeOrphanReconciliation.js Observed-idle local cancellation with UNKNOWN native outcome
     boardFrameworkRouter.js   Board framework HTTP routes
     envoyDraftContract.js     ENVOY draft contract
     execPolicyRebuild.js      Native execution policy rebuild

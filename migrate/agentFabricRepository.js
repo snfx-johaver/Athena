@@ -1,6 +1,7 @@
 'use strict';
 
 const { nativeContinuation } = require('../lib/nativeAgentProjection');
+const { settleNativeOrphan } = require('../lib/nativeOrphanReconciliation');
 
 const AGENT_ALIASES = Object.freeze({
   'nexus-life': 'nexus',
@@ -57,7 +58,8 @@ function createAgentFabricRepository(pool) {
         : `(${p}repository_context - 'handoffOutcome' - 'handoffChildCount') #- '{execution,handoffGrants}' AS repository_context`},
       ${p}sensitivity, ${p}current_activity, ${p}progress,
       ${p}result_summary, ${p}error_code, ${p}cancellation_state,
-      ${p}created_at, ${p}started_at, ${p}completed_at, ${p}updated_at, ${p}activity_hidden_at`;
+      ${p}created_at, ${p}started_at, ${p}completed_at, ${p}updated_at,
+      ${p}updated_at::text AS lifecycle_version, ${p}activity_hidden_at`;
   }
 
   function childProjection() {
@@ -71,6 +73,7 @@ function createAgentFabricRepository(pool) {
   }
 
   return {
+    settleNativeOrphan: (task, evidence) => settleNativeOrphan(pool, task, evidence),
     async listAgents() {
       const { rows } = await pool.query(
         `SELECT key AS id, name, tagline AS description,
@@ -325,6 +328,7 @@ function createAgentFabricRepository(pool) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_tasks SET ${fields.join(', ')}
          WHERE id = $1 ${cancellationGuard}
+           AND cancellation_state IS DISTINCT FROM 'orphaned'
            AND (status <> 'failed' OR error_code IS DISTINCT FROM 'native_cancellation_force_released')
          RETURNING ${taskProjection()}`,
         params
@@ -627,6 +631,20 @@ function createAgentFabricRepository(pool) {
       return rows;
     },
 
+    async listNativeOrphanCandidates(activeTaskIds = []) {
+      const { rows } = await pool.query(
+        `SELECT id FROM frost_agent_tasks
+         WHERE runtime_id = 'openclaw' AND parent_task_id IS NULL
+           AND repository_context->'nativeAgent'->>'origin' = 'openclaw-native-v1'
+           AND repository_context->'nativeAgent'->>'transport' = 'openclaw-chat-v1'
+           AND status IN ('running','cancellation_requested')
+           AND error_code IN ('native_continuation_unavailable','native_submission_unknown','cancellation_unconfirmed')
+           AND updated_at <= NOW() - INTERVAL '30 minutes'
+           AND NOT (id = ANY($1::uuid[]))
+         ORDER BY updated_at,id LIMIT 100`, [activeTaskIds]);
+      return rows;
+    },
+
     async recoverStaleTasks(activeTaskIds = []) {
       const { rows } = await pool.query(
         `WITH stale AS (
@@ -834,7 +852,7 @@ function createAgentFabricRepository(pool) {
       const { rows } = await pool.query(
         `UPDATE frost_agent_runs SET status = $2, result_summary = $3,
                 error_code = $4, completed_at = NOW()
-         WHERE id = $1 RETURNING *`,
+         WHERE id = $1 AND error_code IS DISTINCT FROM 'orphaned_native_execution' RETURNING *`,
         [runId, status, resultSummary, errorCode]
       );
       return rows[0] || null;

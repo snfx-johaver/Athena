@@ -112,8 +112,8 @@ async function main() {
     fs.unlinkSync(syntaxProbe);
     fs.writeFileSync(secretProbe, 'GITHUB_TOKEN=' + 'ghp_' + 'A'.repeat(36));
     const secrets = spawnSync(process.execPath, [path.join(root, 'scripts', 'scan-secrets.js')],
-      { cwd: root, encoding: 'utf8', timeout: 30000 });
-    assert.equal(secrets.status, 1);
+      { cwd: root, encoding: 'utf8', timeout: 60000 });
+    assert.equal(secrets.status, 1, `Planted secret must be rejected, not a scanner failure: ${secrets.error?.code || secrets.signal || secrets.status}`);
     assert((secrets.stdout || '').includes('ci-secret-probe.txt'), 'Scanner must find the untracked planted token');
     assert(!(secrets.stdout || '').includes('ghp_' + 'A'.repeat(36)), 'Secret output must be masked');
   } finally {

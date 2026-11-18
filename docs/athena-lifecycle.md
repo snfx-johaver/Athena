@@ -24,6 +24,17 @@ failure.
 
 ## Supported boundary
 
+Native conversation reconciliation never replays a reserved turn. A recoverable
+native terminal receipt is reconciled normally; current native execution or
+write/effect custody keeps the task active. For an abandoned running or
+cancellation-requested conversation, two complete, stable native observations
+must show no active run, child owner, continuation claim, worker task or write
+custody before local ownership can settle as `cancelled` / `orphaned`.
+The original native binding, cancellation request and last native observation
+remain in private task history, with **native and effect outcome UNKNOWN**.
+This is not native completion, effect verification or permission to retry.
+Missing, partial, busy or changing observations cannot settle an orphan.
+
 The new lifecycle supports **Linux, Node >=24.20, Docker Compose v2, one app
 container and a dedicated PostgreSQL database**. Fresh instances use the managed
 driver. An existing deployment requires the explicit reviewed driver below;
