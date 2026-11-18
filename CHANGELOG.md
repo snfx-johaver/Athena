@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.57.0](https://github.com/snfx-johaver/Athena/compare/v5.56.1...v5.57.0) (2026-11-18)
+
+
+### Added
+
+* **frost:** add optional Navigator and reconcile native lifecycle ([#358](https://github.com/snfx-johaver/Athena/issues/358)) ([e1126e4](https://github.com/snfx-johaver/Athena/commit/e1126e488a2ec68993f435046c82f93353e2a442))
+
 ## [5.56.1](https://github.com/snfx-johaver/Athena/compare/v5.56.0...v5.56.1) (2026-11-15)
 
 
