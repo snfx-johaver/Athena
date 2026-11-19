@@ -815,6 +815,11 @@ test('native request controls preserve composer drafts, bind current journey ide
   assert.match(composer.value, /existing authorized native M365/);
   assert.equal(reference().journeyId, null);
   assert.equal(requests, 1, 'a draft must not fetch calendar data or execute a tool');
+  const draftedNotice = widget.element.querySelector('[role="status"]').textContent;
+  widget.voiceState('listening');
+  await widget.refresh();
+  assert.equal(widget.element.querySelector('[role="status"]').textContent, draftedNotice,
+    'background updates must preserve the reviewed-draft acknowledgement');
   const saved = composer.value;
   click("Build today's Day Path through Frost");
   assert.equal(composer.value, saved, 'the existing user draft must survive a second request');
@@ -849,6 +854,47 @@ test('native request controls preserve composer drafts, bind current journey ide
   id = 'different-conversation';
   click('Prepare Audi through Frost');
   assert.equal(proposals, synchronizedCount, 'a conversation switch invalidates all old action references');
+  widget.destroy();
+  assert.equal(dom.timers.size, 0);
+});
+test('place clarification shows provider addresses and survives polling, voice and explicit refresh', async () => {
+  const dom = fixtureDom();
+  const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+  const f = fixture(), id = 'clarification-conversation';
+  f.provider.searchPlaces = async () => ['First Square 1', 'Second Square 2'].map((formattedAddress, index) => ({
+    id: 'station-' + index, name: 'Central Station', formattedAddress, coordinates: destination.coordinates,
+  }));
+  await f.change({ operation: 'calculate-route', origin, destination: 'Central Station' });
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
+    fetch: async (_url, init) => new Response(JSON.stringify({
+      ...await f.execute(JSON.parse(init.body)), conversationId: id,
+    })) });
+  dom.document.body.append(widget.element);
+  widget.start(); await settle();
+  const status = widget.element.querySelector('[role="status"]');
+  assert.match(status.textContent, /Choose one of the highlighted places/);
+  const choices = widget.element.querySelector('.frost-navigator-places').querySelectorAll('button');
+  assert.match(choices[0].textContent, /Central Station.*First Square 1/);
+  assert.match(choices[1].textContent, /Central Station.*Second Square 2/);
+  const clarification = status.textContent;
+  widget.voiceState('listening'); await widget.refresh();
+  assert.equal(status.textContent, clarification);
+  dom.button(widget.element, 'Refresh journey').fire('click'); await settle();
+  assert.equal(status.textContent, clarification, 'manual refresh must still explain the pending choice');
+  choices[1].fire('click'); await settle();
+  assert.equal(f.state().selectedPlaceId, 'station-1', 'the displayed choice resumes the original command');
+  assert.equal(f.state().journey.destination.name, 'Central Station');
+  dom.button(widget.element, 'Review calendar travel block').fire('click');
+  const error = status.textContent;
+  assert.equal(status.dataset.state, 'error');
+  widget.voiceState('degraded'); await widget.refresh();
+  assert.equal(status.textContent, error, 'background feedback must not hide an action error');
+  assert.equal(status.dataset.state, 'error');
+  assert.match(dom.button(widget.element, 'Expand Navigator journey orb').getAttribute('aria-description'),
+    /Microphone unavailable/);
+  dom.button(widget.element, 'Refresh journey').fire('click'); await settle();
+  assert.equal(status.dataset.state, 'ready', 'explicit refresh replaces the old error with current source state');
+  assert.match(status.textContent, /Journey synchronized/);
   widget.destroy();
   assert.equal(dom.timers.size, 0);
 });

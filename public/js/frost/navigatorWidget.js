@@ -199,7 +199,7 @@ export function createNavigatorWidget(options = {}) {
     ['Collapse Navigator', 'down', 'collapsed'], ['Minimize Navigator', 'hidden', 'minimized']]) {
     toolbar.append(widgetIconButton(label, icon, () => { setDisplay(value); void mutate({ operation: 'update-journey', displayState: value }); }, doc));
   }
-  toolbar.append(widgetIconButton('Refresh journey', 'refresh', () => void refresh(), doc));
+  toolbar.append(widgetIconButton('Refresh journey', 'refresh', () => void refresh(true), doc));
   controls.append(widgetIconButton('Load map', 'map', () => { mapRequested = true; void loadMap(); }, doc),
     widgetIconButton('Compare modes', 'compare', () => void mutate({ operation: 'compare-travel-modes' }), doc),
     widgetIconButton('Avoid tolls', 'toll', () => void mutate({ operation: 'calculate-route', avoidTolls: true }), doc),
@@ -327,7 +327,7 @@ export function createNavigatorWidget(options = {}) {
       map?.activity(panel.dataset.voiceState || 'idle');
     }
   }
-  async function refresh() {
+  async function refresh(announce = false) {
     if (!active || busy || !conversation().id) return;
     if (conversationId !== conversation().id) reset(conversation().id);
     busy = true;
@@ -335,11 +335,15 @@ export function createNavigatorWidget(options = {}) {
     try {
       const result = await request({ operation: 'snapshot' });
       if (!result) return;
-      if (state?.revision !== result.state.revision) handoffReview.replaceChildren();
+      const changed = state?.revision !== result.state.revision;
+      if (changed) handoffReview.replaceChildren();
       const nextDisplay = state?.revision === result.state.revision || !state && localDisplayRequested
         ? displayState : result.state.displayState;
       receipt = result; state = result.state; setDisplay(nextDisplay, true); render();
-      notice(state.journey?.status === 'stale' ? 'Route estimate expired. Recalculate before relying on departure.' : state.journey ? 'Journey synchronized with Frost.' : 'Ask Frost where you want to go.');
+      if (changed || announce) notice(state.pendingReference?.kind === 'place'
+        ? 'Choose one of the highlighted places, then complete the route.'
+        : state.journey?.status === 'stale' ? 'Route estimate expired. Recalculate before relying on departure.'
+          : state.journey ? 'Journey synchronized with Frost.' : 'Ask Frost where you want to go.');
     } catch (error) { if (current === generation) notice(error.message, true); }
     finally { busy = false; }
   }
@@ -453,7 +457,9 @@ export function createNavigatorWidget(options = {}) {
       routeList.append(control, node('small', '', `${option.trafficKind}; checked ${clock(option.dataFreshness.checkedAt)}. ${option.name}`));
     }
     for (const [index, place] of (state?.places || []).entries()) {
-      const control = button(`${index + 1}. ${place.name}`, () => select({ kind: 'place', id: place.id }));
+      const address = typeof place.formattedAddress === 'string' ? place.formattedAddress.trim() : '';
+      const control = button(`${index + 1}. ${place.name}${address ? ` - ${address}` : ''}`,
+        () => select({ kind: 'place', id: place.id }));
       control.classList.add('frost-navigator-place-option');
       const label = control.textContent;
       control.textContent = '';
@@ -550,7 +556,8 @@ export function createNavigatorWidget(options = {}) {
     voiceState(value) {
       panel.dataset.voiceState = value;
       map?.activity(busy && value !== 'interrupted' ? 'checking' : value);
-      if (!busy) notice(value === 'degraded' ? 'Microphone unavailable. Frost text input remains available.' : `Frost: ${value}`);
+      orb.setAttribute('aria-description', value === 'degraded'
+        ? 'Microphone unavailable. Frost text input remains available.' : `Frost: ${value}`);
     },
   };
 }

@@ -13,6 +13,9 @@ The existing Frost composer and microphone remain in the existing conversation.
   mode comparison, explicit waypoints and supported road restrictions.
 - Places search, exact selection IDs, retained ambiguous-place commands, route
   selection and pointer/focus observations in the current native conversation.
+  Place choices include available provider addresses. Unchanged background
+  snapshots and voice updates preserve clarification, request-draft and error
+  messages; explicit refresh reports the current journey state.
 - Inspectable leave-by calculation with explicit arrival, parking, walking,
   transfer, uncertainty and preparation buffers, supplied in seconds.
 - Journey stages and day-path/transition analysis from supplied accepted,
