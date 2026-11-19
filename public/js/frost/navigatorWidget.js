@@ -688,3 +688,128 @@ export function createNavigatorMorph(panel, orb, map, controls) {
     },
   };
 }
+
+export function navigatorMorphPaths(projection, orb, panel) {
+  const rect = projection?.rect, source = projection?.points;
+  if ([rect, orb, panel].some(value => !value || ![value.left, value.top, value.width, value.height].every(Number.isFinite)
+        || value.width <= 0 || value.height <= 0)
+      || orb.top < panel.top || orb.left < panel.left || orb.top + orb.height > panel.top + panel.height
+      || !Array.isArray(source) || source.length < 2 || source.length > 1500
+      || source.some(point => !Number.isFinite(point.x) || !Number.isFinite(point.y)
+        || point.x < 0 || point.x > rect.width || point.y < 0 || point.y > rect.height)) return null;
+  const points = [], divisions = Math.max(1, Math.ceil(24 / (source.length - 1)));
+  for (let index = 0; index < source.length - 1; index++) {
+    for (let part = 0; part < divisions; part++) {
+      const fraction = part / divisions, a = source[index], b = source[index + 1];
+      points.push({ x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction });
+    }
+  }
+  points.push(source.at(-1));
+  const compact = points.map((_, index) => {
+    const angle = -.78 * Math.PI + index / (points.length - 1) * Math.PI * 1.56;
+    const radius = Math.min(orb.width, orb.height) * .36;
+    return { x: orb.left - panel.left + orb.width / 2 + Math.cos(angle) * radius,
+      y: orb.top - panel.top + orb.height / 2 + Math.sin(angle) * radius };
+  });
+  const expanded = points.map(point => ({ x: rect.left - panel.left + point.x, y: rect.top - panel.top + point.y }));
+  const path = values => values.map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(2)},${point.y.toFixed(2)}`).join(' ');
+  return { compact: path(compact), expanded: path(expanded), compactEnd: compact.at(-1), expandedEnd: expanded.at(-1),
+    points: points.length };
+}
+
+export function createNavigatorMorph(panel, orb, map, controls) {
+  const doc = panel.ownerDocument, win = doc.defaultView || window;
+  const motion = win.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const svg = (tag, attributes = {}) => {
+    const element = doc.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    return element;
+  };
+  const compact = svg('svg', { viewBox: '0 0 40 40', 'aria-hidden': 'true', class: 'frost-navigator-orb-scene' });
+  const arc = svg('path', { d: 'M9.21,11.08 A14,14 0 1,1 9.21,28.92', class: 'frost-navigator-orb-arc' });
+  compact.append(svg('circle', { cx: 20, cy: 20, r: 18, class: 'frost-navigator-orb-ring' }),
+    svg('circle', { cx: 20, cy: 20, r: 9, class: 'frost-navigator-orb-ring' }),
+    arc, svg('circle', { cx: 20, cy: 20, r: 3, class: 'frost-navigator-orb-core' }));
+  orb.replaceChildren(compact);
+  const layer = svg('svg', { 'aria-hidden': 'true', class: 'frost-navigator-morph' });
+  const route = svg('path', { class: 'frost-navigator-morph-route' });
+  const destination = svg('circle', { cx: 0, cy: 0, r: 5, class: 'frost-navigator-morph-destination' });
+  layer.append(route, destination); layer.setAttribute('hidden', ''); panel.append(layer);
+  let animations = [], deadline = null, complete = null, routeId = null, disposed = false;
+  let inertControls = [];
+  let metrics = { state: 'idle', reason: null, points: 0, durationMilliseconds: 780 };
+  function cancel() {
+    clearTimeout(deadline); deadline = null;
+    const finish = complete; complete = null;
+    const previous = animations; animations = [];
+    for (const animation of previous) { animation.onfinish = animation.oncancel = null; animation.cancel(); }
+    for (const [control, wasInert] of inertControls) control.inert = wasInert;
+    inertControls = [];
+    layer.setAttribute('hidden', ''); delete panel.dataset.navigatorMorph;
+    metrics.state = 'idle';
+    finish?.();
+  }
+  const interrupt = () => cancel();
+  doc.addEventListener?.('visibilitychange', interrupt);
+  motion?.addEventListener?.('change', interrupt);
+  for (const name of ['pointerdown', 'wheel', 'keydown']) map.addEventListener(name, interrupt, { passive: true });
+  return {
+    running: () => animations.length > 0,
+    cancel,
+    update(selected, checking) {
+      if (routeId && routeId !== selected?.id) cancel();
+      routeId = selected?.id || null;
+      const fresh = Date.parse(selected?.dataFreshness?.checkedAt) <= Date.now() + 60000
+        && Date.now() < Math.min(Date.parse(selected?.dataFreshness?.validUntil), Date.parse(selected?.dataFreshness?.checkedAt) + 300000);
+      orb.dataset.journeyState = checking ? 'checking' : !selected ? 'empty' : fresh ? 'route' : 'stale';
+    },
+    run(direction, projection, onFinish) {
+      cancel();
+      metrics.reason = disposed ? 'disposed' : motion?.matches ? 'reduced-motion' : doc.hidden ? 'hidden'
+        : !route.animate || !win.CSS?.supports?.('d', 'path("M0,0 L1,1")') ? 'path-animation-unavailable' : null;
+      if (metrics.reason) return false;
+      layer.removeAttribute('hidden');
+      const bounds = layer.getBoundingClientRect();
+      const paths = navigatorMorphPaths(projection, compact.getBoundingClientRect(), bounds);
+      if (!paths) { layer.setAttribute('hidden', ''); metrics.reason = 'projection-unavailable'; return false; }
+      const expanding = direction === 'expanding';
+      layer.setAttribute('viewBox', `0 0 ${bounds.width} ${bounds.height}`);
+      panel.dataset.navigatorMorph = direction; routeId = projection.id;
+      layer.dataset.fresh = String(projection.fresh === true);
+      const from = expanding ? paths.compact : paths.expanded, to = expanding ? paths.expanded : paths.compact;
+      const a = expanding ? paths.compactEnd : paths.expandedEnd, b = expanding ? paths.expandedEnd : paths.compactEnd;
+      const settings = { duration: 780, easing: 'linear', fill: 'both' };
+      complete = onFinish || null;
+      metrics = { state: direction, reason: null, points: paths.points, durationMilliseconds: 780 };
+      inertControls = controls.map(control => [control, control.inert === true]);
+      for (const control of controls) control.inert = true;
+      const primary = route.animate([
+        { d: `path("${from}")`, opacity: 1, offset: 0 },
+        { d: `path("${from}")`, opacity: 1, offset: .16, easing: 'cubic-bezier(.22,.7,.2,1)' },
+        { d: `path("${to}")`, opacity: 1, offset: .86 },
+        { d: `path("${to}")`, opacity: 0, offset: 1 },
+      ], settings);
+      animations = [primary, destination.animate([
+        { transform: `translate(${a.x}px,${a.y}px)`, opacity: 1, offset: 0 },
+        { transform: `translate(${a.x}px,${a.y}px)`, opacity: 1, offset: .16, easing: 'cubic-bezier(.22,.7,.2,1)' },
+        { transform: `translate(${b.x}px,${b.y}px)`, opacity: 1, offset: .86 },
+        { transform: `translate(${b.x}px,${b.y}px)`, opacity: 0, offset: 1 },
+      ], settings), orb.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.12)', offset: expanding ? .16 : .86 },
+        { transform: 'scale(1)' }], settings),
+      map.animate(expanding ? [{ opacity: 0 }, { opacity: 0, offset: .3 }, { opacity: 1, offset: .86 }, { opacity: 1 }]
+        : [{ opacity: 1 }, { opacity: 0, offset: .7 }, { opacity: 0 }], settings),
+      ...controls.map(control => control.animate(expanding
+        ? [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 0, offset: .7 }, { opacity: 1, transform: 'translateY(0)' }]
+        : [{ opacity: 1 }, { opacity: 0, offset: .25 }, { opacity: 0 }], settings))];
+      primary.onfinish = primary.oncancel = cancel;
+      deadline = setTimeout(cancel, 900);
+      return true;
+    },
+    metrics: () => ({ ...metrics }),
+    destroy() {
+      disposed = true; cancel(); layer.remove();
+      doc.removeEventListener?.('visibilitychange', interrupt); motion?.removeEventListener?.('change', interrupt);
+      for (const name of ['pointerdown', 'wheel', 'keydown']) map.removeEventListener?.(name, interrupt);
+    },
+  };
+}

@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.57.2](https://github.com/snfx-johaver/Athena/compare/v5.57.1...v5.57.2) (2026-11-19)
+
+
+### Fixed
+
+* **frost:** stream native speech and preserve deployed Navigator baseline ([03583df](https://github.com/snfx-johaver/Athena/commit/03583df9dd4b4ef7105325ac741ed69d891b6605))
+
 ## [5.57.1](https://github.com/snfx-johaver/Athena/compare/v5.57.0...v5.57.1) (2026-11-19)
 
 
