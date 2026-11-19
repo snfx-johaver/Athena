@@ -1,8 +1,9 @@
 (function(root, factory) {
-  var api = factory();
+  var api = factory(typeof module === 'object' && module.exports
+    ? require('./agent-task-recovery') : root.SNFXAgentTaskRecovery);
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.SNFXNativeExecutionDetails = api;
-}(typeof self !== 'undefined' ? self : this, function() {
+}(typeof self !== 'undefined' ? self : this, function(recovery) {
   'use strict';
 
   function append(message, metadata, options) {
@@ -31,6 +32,8 @@
     var live = options && options.live === true;
     var timer = null;
     var finalRefresh = false;
+    var rateLimitedUntil = 0;
+    var now = options && options.now || Date.now;
     var schedule = options && options.setTimeout || setTimeout;
     var cancel = options && options.clearTimeout || clearTimeout;
     var updates = doc.createElement('ol');
@@ -71,7 +74,7 @@
       parent.append(heading, pre);
     }
     async function load() {
-      if (loading || live && !watching()) return;
+      if (loading || now() < rateLimitedUntil || live && !watching()) return;
       clearTimer();
       loading = true;
       refresh.disabled = true;
@@ -83,6 +86,13 @@
           : '/api/frost/tasks/' + encodeURIComponent(metadata.taskId) + '/execution';
         var response = await request(url,
           { credentials: 'same-origin', cache: 'no-store' });
+        if (response.status === 429) {
+          var delay = recovery.retryAfterMs(response, now());
+          rateLimitedUntil = now() + delay;
+          status.textContent = 'Activity was rate-limited (HTTP 429). Refresh activity after '
+            + Math.ceil(delay / 1000) + ' seconds; this does not change the task outcome.';
+          return;
+        }
         if (!response.ok) throw new Error('Activity could not be loaded (HTTP ' + response.status + ').');
         var payload = await response.json();
         var trace = payload && payload.trace;
@@ -118,7 +128,9 @@
       } finally {
         loading = false;
         refresh.disabled = false;
-        if (finalRefresh) {
+        if (now() < rateLimitedUntil) {
+          finalRefresh = false;
+        } else if (finalRefresh) {
           finalRefresh = false;
           if (details.open && message.isConnected !== false && details.isConnected !== false) load();
         } else scheduleLoad(2500);
@@ -146,7 +158,6 @@
       updates.appendChild(item);
       if (updates.children.length > 80) updates.removeChild(updates.children[0]);
       summary.textContent = 'OpenClaw activity - ' + label;
-      if (!loading) scheduleLoad(0);
     };
     details.finishLive = function() {
       if (!live) return;

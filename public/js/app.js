@@ -10283,10 +10283,13 @@
       // resolved, so render once from whatever grants are known by now.
       syncMcpToggle();
 
-      // Auto-resize textarea
-      inputEl.addEventListener('input', function() {
+      inputEl.addEventListener('input', function(event) {
         inputEl.style.height = 'auto';
         inputEl.style.height = Math.min(inputEl.scrollHeight, 80) + 'px';
+        var voice = window.Frost && window.Frost.voiceController;
+        if (event.isTrusted && /^insert/.test(event.inputType || '') && voice && voice.isSpeaking) {
+          voice.stopResponse();
+        }
       });
 
       // Send message
@@ -12117,10 +12120,14 @@
           var visibleNativeApproval = null;
           var nativeDecisionInFlight = false;
           var nativeDecisionNeedsRefresh = false;
+          var waitingForNativeContinuation = false;
+          var nativeContinuationNotice = 'The native turn ended, but its delegated reply has not been verified. Frost will keep checking without resending the request.';
           function renderNativeProgress(latest, progress) {
             var text = 'Thinking...';
             var metadata = progress && progress.metadata;
-            if (metadata && metadata.rootTerminal === true && typeof metadata.rootAnswer === 'string') {
+            if (waitingForNativeContinuation) {
+              text = nativeContinuationNotice;
+            } else if (metadata && metadata.rootTerminal === true && typeof metadata.rootAnswer === 'string') {
               text = metadata.rootAnswer + '\n\nFinishing delegated work...';
             } else if (latest && ['native_delegation_unreconciled', 'native_root_failed_unreconciled']
               .includes(latest.error_code)) {
@@ -12324,6 +12331,7 @@
             EventSource: EventSource,
             onSnapshot: function(latest) {
               cancelControl.updateTask(latest);
+              waitingForNativeContinuation = latest.error_code === 'native_continuation_unavailable';
               if (turn.interrupted || !latest.native_projection) return;
               var approvals = latest.native_pending_approvals || [];
               if (approvals.length) {
@@ -12455,7 +12463,8 @@
               if (visibleNativeApproval || nativeDecisionInFlight) return;
               if (nativeTurn) {
                 clearNativeAnswerPreview(true);
-                taskMessage.innerHTML = formatMarkdown('Connection interrupted; checking the existing reply without resending.', 'assistant');
+                taskMessage.innerHTML = formatMarkdown(waitingForNativeContinuation ? nativeContinuationNotice
+                  : 'Connection interrupted; checking the existing reply without resending.', 'assistant');
                 if (nativeActivity) taskMessage.appendChild(nativeActivity);
                 taskMessage.appendChild(cancelControl);
                 return;

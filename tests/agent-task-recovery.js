@@ -146,6 +146,9 @@ async function main() {
   assert.strictEqual(reconnecting.at(-1).status, 'running');
   assert.strictEqual(scheduled[0].delay, 1000, 'nonterminal recovery must use bounded backoff');
 
+  source.onerror();
+  await flush();
+  assert.strictEqual(fetches.length, 1, 'repeated stream errors must not bypass backoff');
   scheduled.shift().fn();
   await flush();
   assert.strictEqual(terminal.length, 1);
@@ -158,6 +161,52 @@ async function main() {
   await flush();
   assert.strictEqual(fetches.length, 2, 'late duplicate events must not trigger another reconciliation');
   assert.strictEqual(endCalls, 1, 'late duplicate events must not end the turn twice');
+
+  {
+    const timers = new Map();
+    let timerId = 0;
+    let requests = 0;
+    const outcomes = [];
+    const handle = create({
+      task,
+      EventSource: FakeEventSource,
+      fetch: async (url, settings) => {
+        assert.strictEqual(url, '/api/frost/tasks/' + task.id);
+        assert.strictEqual(settings.method, undefined, 'recovery never submits work again');
+        if (++requests === 1) return { ok: false, status: 429, headers: new Headers({ 'Retry-After': '45' }) };
+        const latest = requests === 2 ? { status: 'running', error_code: 'native_continuation_unavailable' }
+          : { status: 'completed', result_summary: 'Delegated reply' };
+        return { ok: true, json: async () => ({ task: { ...task, ...latest } }) };
+      },
+      schedule(fn, delay) { timers.set(++timerId, { fn, delay }); return timerId; },
+      cancelSchedule(id) { timers.delete(id); },
+      onProgress() {},
+      onReconnecting() {},
+      onTerminal(latest) { outcomes.push(latest.result_summary); },
+    }).start();
+    const liveSource = FakeEventSource.instances.at(-1);
+    async function tickAfter(delay) {
+      assert.strictEqual(timers.size, 1);
+      const [id, timer] = timers.entries().next().value;
+      assert.strictEqual(timer.delay, delay);
+      timers.delete(id);
+      timer.fn();
+      await flush();
+    }
+    liveSource.onerror();
+    await flush();
+    liveSource.onopen();
+    liveSource.onerror();
+    liveSource.emit('task.completed');
+    await handle.reconcile();
+    assert.strictEqual(requests, 1, 'reopen, errors and terminal hints cannot bypass Retry-After');
+    await tickAfter(45000);
+    assert.strictEqual(requests, 2);
+    assert.deepStrictEqual(outcomes, [], 'an unavailable native continuation remains nonterminal');
+    await tickAfter(30000);
+    assert.deepStrictEqual(outcomes, ['Delegated reply']);
+    assert.strictEqual(timers.size, 0);
+  }
 
   const immediateTerminal = [];
   FakeEventSource.instances = [];

@@ -224,6 +224,31 @@ async function main() {
   assert.equal(pending.length, 1, 'Completion during an in-flight read triggers exactly one final history read');
   pending.shift()({ ok: true, json: async () => ({ trace }) });
   await flush();
+
+  let time = 0;
+  let activityReads = 0;
+  const limited = append(new Node('div'), metadata, {
+    document: doc, live: true, now: () => time,
+    setTimeout() { throw new Error('Rate-limited activity must not schedule background reads'); },
+    fetch: async () => ++activityReads === 1
+      ? { ok: false, status: 429, headers: new Headers({ 'Retry-After': '60' }) }
+      : { ok: true, json: async () => ({ trace }) },
+  });
+  limited.open = true;
+  limited.listeners.toggle();
+  await flush();
+  assert.match(limited.children[1].children[0].textContent, /429.*60 seconds/);
+  limited.updateLive(progress(1000, 'tool_result_received'));
+  limited.finishLive();
+  const refreshLimited = limited.children[1].children[2].listeners.click;
+  time = 59999;
+  await refreshLimited();
+  assert.equal(activityReads, 1, 'progress, final refresh and clicks must honor Retry-After');
+  time = 60000;
+  await refreshLimited();
+  assert.equal(activityReads, 2);
+  assert.match(limited.children[1].children[0].textContent, /4 recorded operations/);
+
   const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
   assert(!app.includes('Native root response. Task and descendant status'));
   assert(app.includes('window.SNFXNativeExecutionDetails.append(div, metadata)'));

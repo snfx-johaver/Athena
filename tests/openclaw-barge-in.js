@@ -1516,7 +1516,37 @@ async function appPendingControls(source) {
   assert.strictEqual(normalAgent.sandbox.chatInFlight, false);
 }
 
+function composerInputControls(source) {
+  const listener = source.match(/      inputEl\.addEventListener\('input', function\([^)]*\) \{[\s\S]*?\n      \}\);/);
+  assert(listener, 'composer input listener must be extracted from the app');
+  let onInput;
+  let stops = 0;
+  const inputEl = {
+    value: 'new draft', style: {}, scrollHeight: 100,
+    addEventListener(_type, callback) { onInput = callback; },
+  };
+  const voice = { isSpeaking: true, isProcessing: false, stopResponse() { stops++; this.isSpeaking = false; } };
+  vm.runInNewContext(listener[0], { inputEl, window: { Frost: { voiceController: voice } } });
+  onInput({ isTrusted: false, inputType: 'insertText' });
+  onInput({ isTrusted: true, inputType: 'deleteContentBackward' });
+  assert.equal(stops, 0, 'synthetic input and deletion must not stop playback');
+  onInput({ isTrusted: true, inputType: 'insertText' });
+  onInput({ isTrusted: true, inputType: 'insertText' });
+  assert.equal(stops, 1, 'trusted typing must stop playback once');
+  assert.equal(inputEl.value, 'new draft', 'interruption must preserve the draft');
+  assert.equal(inputEl.style.height, '80px', 'input must still resize the composer');
+  voice.isProcessing = true;
+  onInput({ isTrusted: true, inputType: 'insertText' });
+  assert.equal(stops, 1, 'editing while only thinking must not stop the response');
+  voice.isSpeaking = true;
+  onInput({ isTrusted: true, inputType: 'insertFromPaste' });
+  assert.equal(stops, 2, 'pasting must also interrupt spoken playback');
+}
+
 async function runAppControls() {
+  composerInputControls(appSource);
+  assert.throws(() => composerInputControls(appSource.replace('          voice.stopResponse();', '')),
+    /trusted typing must stop playback once/);
   const routeContext = {
     window: { FrostPersona: { simpleCommandKind: () => '' },
       FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },
