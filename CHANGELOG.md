@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.57.1](https://github.com/snfx-johaver/Athena/compare/v5.57.0...v5.57.1) (2026-11-19)
+
+
+### Fixed
+
+* **frost:** compact Navigator controls and use dark maps ([#359](https://github.com/snfx-johaver/Athena/issues/359)) ([404475a](https://github.com/snfx-johaver/Athena/commit/404475aee7e02a2f15992778c1aa3be9e570db6d))
+
 ## [5.57.0](https://github.com/snfx-johaver/Athena/compare/v5.56.1...v5.57.0) (2026-11-18)
 
 
