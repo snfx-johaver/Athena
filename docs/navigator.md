@@ -25,7 +25,8 @@ The existing Frost composer and microphone remain in the existing conversation.
 - Explicit location consent, lazy map loading, bounded overview geometry,
   keyboard controls, reduced-motion styling and reviewed navigation handoff.
 - Icon-first action and travel-mode controls with accessible names/tooltips,
-  44-pixel touch targets, compact route metrics and graphical journey stages.
+  compact 32-pixel desktop buttons with 44-pixel touch targets on mobile/touch
+  screens, compact route metrics and graphical journey stages.
   Provider provenance, errors and readiness warnings remain explicit text.
 - Explicit native/voice-controlled driving-safe presentation: larger controls,
   suppressed planning/search/alternatives, disabled map gestures and camera
@@ -155,8 +156,10 @@ reviewing a link does not change the journey revision.
 
 The map layer uses Google's `WebGLOverlayView` and the **map's existing WebGL
 context**, with the existing Three.js import. It creates no second map canvas,
-global animation loop, voice renderer or post-processing pipeline. The SDK owns
-drawing; one cancellable redraw timer requests bounded active/idle frames.
+global animation loop, voice renderer or post-processing pipeline. Both standard
+and vector maps use Google's built-in dark color scheme. An explicit viewport
+height lets the SDK's percentage-height content render.
+The SDK owns drawing; one cancellable redraw timer requests bounded active/idle frames.
 Route projection uses the SDK's exact latitude/longitude transformation rather
 than guessed local Cartesian coordinates. GPU ribbons and arclength-following
 particles use pooled buffers with the existing 1,500-point limit. Destination

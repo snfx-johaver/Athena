@@ -150,6 +150,40 @@ test('Navigator Admin icon controls save through the real contract without rende
   mountNavigatorAdmin(dom.document.body, async () => ({}));
   assert.equal(calls, 3, 'repeated mounting must not duplicate requests or event handlers');
 });
+test('standard and vector maps initialize with the stock dark color scheme', async () => {
+  const dom = fixtureDom();
+  dom.document.head = dom.document.createElement('head');
+  const constructed = [], libraries = [];
+  dom.globals.globalThis = { google: { maps: {
+    importLibrary: async name => {
+      libraries.push(name);
+      return name === 'core' ? { ColorScheme: { DARK: 'fixture-dark-scheme' } } : {};
+    },
+    Map: class {
+      constructor(_host, options) { constructed.push(options); }
+      addListener() { return { remove() {} }; }
+    },
+    event: { clearInstanceListeners() {} },
+  } } };
+  dom.globals.createNavigatorVisuals = async (_map, _maps, options) => {
+    options.onStatus('unavailable');
+    return { destroy() {} };
+  };
+  const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
+  for (const vectorMapId of ['', 'fixture-vector']) {
+    const host = dom.document.createElement('div');
+    host.removeEventListener = () => {};
+    const pending = createNavigatorMap(host, { configured: true, browserKey: 'fixture-key', vectorMapId });
+    if (!constructed.length) dom.document.head.querySelector('script').onload();
+    const map = await pending;
+    assert.equal(constructed.at(-1).colorScheme, 'fixture-dark-scheme',
+      'the color scheme must be set at construction; changing it later has no effect');
+    assert.equal(constructed.at(-1).mapId, vectorMapId || undefined);
+    map.destroy();
+  }
+  assert.equal(constructed.length, 2);
+  assert.ok(libraries.includes('core'));
+});
 test('shared-map visuals surface shader failure, release resources and never destroy the map context', async () => {
   const source = await fs.readFile(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorVisuals.js'), 'utf8');
   const { createNavigatorVisuals } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
