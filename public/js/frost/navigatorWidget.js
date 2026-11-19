@@ -362,7 +362,7 @@ export function createNavigatorWidget(options = {}) {
     const version = ++mapGeneration;
     mapStatus.textContent = 'Loading map...';
     try {
-      const module = await import('./navigatorMap.js?v=6');
+      const module = await import('./navigatorMap.js?v=7');
       if (version !== mapGeneration || !active || body.hidden) return;
       const created = await module.createNavigatorMap(mapHost, receipt?.mapConfiguration, {
         onSelect: select, onView: value => { mapView = value; openMorph(); }, quality: visualQuality,
@@ -372,7 +372,9 @@ export function createNavigatorWidget(options = {}) {
             mapStatus.textContent = `Google vector map. Visual quality adapted to ${status.slice(8)} to reduce rendering cost.`;
             return;
           }
-          mapStatus.textContent = status === 'ready' ? 'Google vector map. Route energy shows a plan, not live vehicle tracking.'
+          mapStatus.textContent = status === 'initializing' ? 'Loading Google map. Cinematic visuals wait for its vector renderer.'
+            : status === 'raster' ? 'Google selected a standard raster map. Cinematic visuals need a supported vector renderer; standard route controls remain available.'
+              : status === 'ready' ? 'Google vector map. Route energy shows a plan, not live vehicle tracking.'
             : status === 'unconfigured' ? 'Google map. Cinematic visuals require a configured vector map ID.'
               : 'Google map. Cinematic WebGL layer unavailable; standard route controls remain available.';
           if (status === 'ready') openMorph();

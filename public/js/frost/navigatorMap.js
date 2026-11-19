@@ -38,11 +38,10 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
   let disposed = false;
   let viewTimer = null;
   let fittedJourney = '';
-  let manualUntil = 0, cameraTimer = null, pendingBounds = null, visuals = null, visualDeadline = null;
+  let manualUntil = 0, cameraTimer = null, pendingBounds = null, visuals = null;
   let gpuReady = false, drivingSafe = false;
   function visualStatus(status) {
     if (status.startsWith('quality:')) { onVisualStatus(status); return; }
-    clearTimeout(visualDeadline); visualDeadline = null;
     gpuReady = status === 'ready';
     for (const overlay of overlays) if (overlay.__navigatorNode) overlay.setOpacity(gpuReady ? .15 : 1);
     onVisualStatus(status);
@@ -75,17 +74,28 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
     for (const overlay of overlays) { maps.event.clearInstanceListeners(overlay); overlay.setMap(null); }
     overlays = [];
   }
-  if (configuration.vectorMapId) {
+  function renderingChanged() {
+    if (disposed || map.getRenderingType() !== RenderingType.RASTER) return;
+    visuals?.destroy(); visuals = null;
+    visualStatus('raster');
+  }
+  const renderingListener = configuration.vectorMapId
+    ? map.addListener('renderingtype_changed', renderingChanged) : null;
+  if (configuration.vectorMapId && map.getRenderingType() !== RenderingType.RASTER) {
+    visualStatus('initializing');
     try {
-      visuals = await createNavigatorVisuals(map, maps, { document: host.ownerDocument, quality, onStatus: visualStatus });
-      if (!gpuReady) visualDeadline = setTimeout(() => {
-        if (!disposed && !gpuReady) { visuals?.destroy(); visuals = null; visualStatus('unavailable'); }
-      }, 12000);
+      visuals = await createNavigatorVisuals(map, maps, { document: host.ownerDocument, quality,
+        onStatus: status => {
+          if (!disposed && map.getRenderingType() !== RenderingType.RASTER) visualStatus(status);
+        } });
+      renderingChanged();
     } catch (error) {
       console.warn('[Frost] Navigator vector-map layer could not initialize.', error.name);
-      visualStatus('unavailable');
+      if (map.getRenderingType() === RenderingType.RASTER) renderingChanged();
+      else visualStatus('unavailable');
     }
-  } else visualStatus('unconfigured');
+  } else if (configuration.vectorMapId) renderingChanged();
+  else visualStatus('unconfigured');
   return {
     update(journey, places = [], { dayPath = [], selectedDayEventId = null, weather } = {}) {
       if (disposed) return;
@@ -162,9 +172,9 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
     screenRoute() { return visuals?.screenRoute() || null; },
     metrics() { return visuals?.metrics() || { ready: false, sharedContext: false }; },
     destroy() {
-      disposed = true; clearTimeout(viewTimer); clearTimeout(cameraTimer); clearTimeout(visualDeadline); visuals?.destroy(); visuals = null;
+      disposed = true; clearTimeout(viewTimer); clearTimeout(cameraTimer); visuals?.destroy(); visuals = null;
       for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown']) host.removeEventListener(name, manual);
-      clear(); viewListener.remove();
+      clear(); viewListener.remove(); renderingListener?.remove();
       maps.event.clearInstanceListeners(map); viewport.remove();
     },
   };

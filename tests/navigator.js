@@ -230,11 +230,12 @@ test('standard and vector maps initialize with the stock dark color scheme', asy
     importLibrary: async name => {
       libraries.push(name);
       return name === 'core' ? { ColorScheme: { DARK: 'fixture-dark-scheme' } }
-        : name === 'maps' ? { RenderingType: { VECTOR: 'fixture-vector-rendering' } } : {};
+        : name === 'maps' ? { RenderingType: { VECTOR: 'fixture-vector-rendering', RASTER: 'fixture-raster-rendering' } } : {};
     },
     Map: class {
       constructor(_host, options) { constructed.push(options); }
       addListener() { return { remove() {} }; }
+      getRenderingType() { return 'fixture-vector-rendering'; }
     },
     event: { clearInstanceListeners() {} },
   } } };
@@ -257,6 +258,55 @@ test('standard and vector maps initialize with the stock dark color scheme', asy
   }
   assert.equal(constructed.length, 2);
   assert.ok(libraries.includes('core'));
+});
+test('deferred map rendering keeps its overlay alive and raster fallback releases it without disabling the map', async () => {
+  const dom = fixtureDom();
+  dom.document.head = dom.document.createElement('head');
+  const listeners = new Map(), statuses = [];
+  let rendering = 'UNINITIALIZED', visualCalls = 0, destroyed = 0, visualStatus;
+  dom.globals.globalThis = { google: { maps: {
+    importLibrary: async name => name === 'core' ? { ColorScheme: { DARK: 'dark' } }
+      : name === 'maps' ? { RenderingType: { VECTOR: 'VECTOR', RASTER: 'RASTER' } } : {},
+    Map: class {
+      getRenderingType() { return rendering; }
+      addListener(name, callback) {
+        listeners.set(name, callback);
+        return { remove() { listeners.delete(name); } };
+      }
+    },
+    event: { clearInstanceListeners() {} },
+  } } };
+  dom.globals.createNavigatorVisuals = async (_map, _maps, options) => {
+    visualCalls++; visualStatus = options.onStatus;
+    return { destroy() { destroyed++; } };
+  };
+  const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
+  const host = dom.document.createElement('div');
+  host.removeEventListener = () => {};
+  const configuration = { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture-vector' };
+  const pending = createNavigatorMap(host, configuration, { onVisualStatus: value => statuses.push(value) });
+  dom.document.head.querySelector('script').onload();
+  const map = await pending;
+  assert.equal(visualCalls, 1);
+  assert.equal(destroyed, 0);
+  assert.equal(dom.timers.size, 0, 'an off-screen map must not lose its overlay to an initialization deadline');
+  assert.equal(statuses.at(-1), 'initializing');
+  rendering = 'VECTOR'; listeners.get('renderingtype_changed')(); visualStatus('ready');
+  assert.equal(statuses.at(-1), 'ready');
+  rendering = 'RASTER'; listeners.get('renderingtype_changed')();
+  assert.equal(statuses.at(-1), 'raster');
+  assert.equal(destroyed, 1);
+  assert.equal(host.children.length, 1, 'raster fallback must preserve the Google viewport');
+  visualStatus('ready');
+  assert.equal(statuses.at(-1), 'raster', 'late overlay callbacks must not claim raster rendering is cinematic');
+  map.destroy();
+  assert.equal(destroyed, 1);
+  assert.equal(listeners.size, 0);
+  const raster = await createNavigatorMap(host, configuration, { onVisualStatus: value => statuses.push(value) });
+  assert.equal(visualCalls, 1, 'an already resolved raster map must not allocate a cinematic overlay');
+  assert.equal(statuses.at(-1), 'raster');
+  raster.destroy();
+  assert.equal(listeners.size, 0);
 });
 test('shared-map visuals surface shader failure, release resources and never destroy the map context', async () => {
   const source = await fs.readFile(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorVisuals.js'), 'utf8');

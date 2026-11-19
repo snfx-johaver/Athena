@@ -27,6 +27,10 @@ The existing Frost composer and microphone remain in the existing conversation.
   Current conditions are **not** presented as an arrival forecast.
 - Explicit location consent, lazy map loading, bounded overview geometry,
   keyboard controls, reduced-motion styling and reviewed navigation handoff.
+  Cinematic initialization follows Google's renderer lifecycle, not a deadline
+  that can expire while a map is off-screen. A confirmed raster fallback
+  releases the cinematic overlay and preserves standard map controls; it is
+  not reported as a successful WebGL initialization.
 - Icon-first action and travel-mode controls with accessible names/tooltips,
   compact 32-pixel desktop buttons with 44-pixel touch targets on mobile/touch
   screens, compact route metrics and graphical journey stages.
