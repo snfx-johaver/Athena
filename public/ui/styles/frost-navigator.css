@@ -63,6 +63,11 @@
 .frost-navigator-contexts { display: flex; flex-wrap: wrap; gap: 8px; }
 .frost-navigator-contexts p { flex-basis: 100%; }
 .frost-navigator-day { padding-left: 20px; font-size: .75rem; }
+.frost-navigator-day button { width: 100%; text-align: left; }
+.frost-navigator-day button[aria-pressed="true"] { border-color: var(--native-accent); }
+.frost-navigator-timeline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: .75rem; }
+.frost-navigator-timeline input { width: 100%; min-height: 44px; accent-color: var(--native-accent); }
+.frost-navigator-timeline output { flex: 1 1 160px; }
 .frost-navigator-focused { width: min(850px, 100%) !important; max-height: 75vh; overflow: auto; }
 .frost-navigator-focused .frost-navigator-map { --navigator-map-height: 360px; }
 .frost-navigator-widget[data-navigator-display="minimized"] .frost-navigator-summary { font-size: .7rem; }

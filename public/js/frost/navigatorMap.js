@@ -23,7 +23,7 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
   const maps = globalThis.google?.maps;
   if (!maps?.importLibrary) throw new Error('Mapping library did not become ready.');
   const { ColorScheme } = await maps.importLibrary('core');
-  await maps.importLibrary('maps');
+  const { RenderingType } = await maps.importLibrary('maps');
   await maps.importLibrary('marker');
   const viewport = host.ownerDocument.createElement('div');
   viewport.className = 'frost-navigator-map-viewport';
@@ -32,7 +32,7 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
     center: { lat: 0, lng: 0 }, zoom: 2, mapTypeControl: false, streetViewControl: false,
     fullscreenControl: false, gestureHandling: 'cooperative', keyboardShortcuts: true,
     colorScheme: ColorScheme.DARK,
-    ...(configuration.vectorMapId ? { mapId: configuration.vectorMapId } : {}),
+    ...(configuration.vectorMapId ? { mapId: configuration.vectorMapId, renderingType: RenderingType.VECTOR } : {}),
   });
   let overlays = [];
   let disposed = false;
@@ -87,35 +87,61 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
     }
   } else visualStatus('unconfigured');
   return {
-    update(journey, places = []) {
+    update(journey, places = [], { dayPath = [], selectedDayEventId = null, weather } = {}) {
       if (disposed) return;
       clear();
       const bounds = new maps.LatLngBounds();
-      for (const route of journey?.routeOptions || []) {
+      const selectedDay = dayPath.find(row => row.id === selectedDayEventId);
+      const dayColors = { impossible: '#ff8b89', tight: '#ffd27d', feasible: '#50d8ff' };
+      const displayed = [
+        ...dayPath.filter(row => row.route).map(row => ({ route: row.route, event: row })),
+        ...(!selectedDay ? journey?.routeOptions || [] : []).map(route => ({ route })),
+      ];
+      for (const { route, event } of displayed) {
         if (!Array.isArray(route.geometry) || route.geometry.length > 1500) throw new Error('Invalid route display geometry.');
         const path = route.geometry.map(point => ({ lat: point.latitude, lng: point.longitude }));
-        const selected = route.id === journey.selectedRouteId;
-        const line = new maps.Polyline({ map, path, strokeColor: selected ? '#50d8ff' : '#ad8dff',
-          strokeWeight: selected ? 5 : 3, strokeOpacity: selected ? 1 : .65, zIndex: selected ? 2 : 1 });
-        line.addListener('click', () => onSelect?.({ kind: 'route', id: route.id }));
-        line.addListener('mouseover', () => onSelect?.({ kind: 'route', id: route.id, hover: true }));
+        const selected = event ? event.id === selectedDayEventId : route.id === journey?.selectedRouteId;
+        const fresh = Date.parse(route.dataFreshness?.checkedAt) <= Date.now() + 60000
+          && Date.now() < Math.min(Date.parse(route.dataFreshness?.validUntil), Date.parse(route.dataFreshness?.checkedAt) + 300000);
+        const line = new maps.Polyline({ map, path,
+          strokeColor: !fresh ? '#8396a5' : event ? dayColors[event.status] || '#ad8dff' : selected ? '#50d8ff' : '#ad8dff',
+          strokeWeight: selected ? 5 : 3, strokeOpacity: !fresh ? .3 : selected ? 1 : .5, zIndex: selected ? 2 : 1 });
+        const target = event ? { kind: 'day-event', id: event.id } : { kind: 'route', id: route.id };
+        line.addListener('click', () => onSelect?.(target));
+        line.addListener('mouseover', () => onSelect?.({ ...target, hover: true }));
         overlays.push(line);
-        for (const point of path) bounds.extend(point);
+        if (!selectedDay || event?.id === selectedDayEventId) for (const point of path) bounds.extend(point);
       }
-      const markers = [...(journey ? [journey.origin, ...journey.waypoints, journey.destination] : []), ...places].slice(0, 20);
-      for (const place of markers) {
+      const markers = [...dayPath.filter(row => row.place).map(row => ({
+        place: row.place, target: { kind: 'day-event', id: row.id }, title: `${row.place.name}: ${row.status}` })),
+      ...(!selectedDay && journey ? [journey.origin, ...journey.waypoints, journey.destination] : []),
+      ...places].slice(0, 40);
+      const markerPoints = [];
+      for (const entry of markers) {
+        const place = entry.place || entry;
         if (!place.coordinates) continue;
         const position = { lat: place.coordinates.latitude, lng: place.coordinates.longitude };
-        const marker = new maps.Marker({ map, position, title: place.name, opacity: gpuReady ? .15 : 1,
+        let title = entry.title || place.name;
+        if (!selectedDay && place === journey?.destination && weather?.status === 'available'
+            && Date.parse(weather.dataFreshness?.checkedAt) <= Date.now() + 60000
+            && Date.now() < Date.parse(weather.dataFreshness.validUntil)) {
+          title += ` - Arrival forecast: ${weather.condition}, ${weather.temperatureC} C, ${weather.precipitationProbability}% rain probability`
+            + ` (${weather.sourceRef}; checked ${weather.dataFreshness.checkedAt})`;
+        }
+        const cinematicNode = markerPoints.length < 20;
+        const marker = new maps.Marker({ map, position, title, opacity: gpuReady && cinematicNode ? .15 : 1,
           icon: { path: maps.SymbolPath.CIRCLE, scale: 8, strokeColor: '#50d8ff', strokeWeight: 2,
             fillColor: '#101821', fillOpacity: .8 } });
-        marker.__navigatorNode = true;
-        marker.addListener('click', () => onSelect?.({ kind: 'place', id: place.id }));
-        overlays.push(marker); bounds.extend(position);
+        marker.__navigatorNode = cinematicNode;
+        marker.addListener('click', () => onSelect?.(entry.target || { kind: 'place', id: place.id }));
+        overlays.push(marker);
+        if (!selectedDay || entry.target?.id === selectedDayEventId) bounds.extend(position);
+        markerPoints.push(place.coordinates);
       }
-      const selected = journey?.routeOptions.find(route => route.id === journey.selectedRouteId);
-      visuals?.update(selected, markers.filter(place => place.coordinates).map(place => place.coordinates));
-      const signature = journey?.id + ':' + (selected?.id || places.map(place => place.id).join(','));
+      const selected = selectedDay ? selectedDay.route : journey?.routeOptions.find(route => route.id === journey.selectedRouteId);
+      visuals?.update(selected, markerPoints);
+      const signature = JSON.stringify([journey?.id, selected?.id, selectedDayEventId,
+        places.map(place => place.id), dayPath.map(row => [row.id, row.route?.id, row.place?.coordinates])]);
       if (!bounds.isEmpty() && signature !== fittedJourney) {
         pendingBounds = bounds; fittedJourney = signature; fit();
       } else if (bounds.isEmpty()) {

@@ -82,18 +82,40 @@ function vehicleReadiness(snapshot, route, now = Date.now()) {
     reason: 'Range estimate only; this does not confirm charging, climate or vehicle readiness.',
     batterySoc: snapshot.batterySoc, estimatedRangeKm: snapshot.estimatedRangeKm, dataFreshness: snapshot.dataFreshness };
 }
-function weatherContext(snapshot, arrival, locationMatches) {
+function weatherContext(snapshot, arrival, locationMatches, now = Date.now()) {
   if (!snapshot?.enabled || !locationMatches) return { status: 'unavailable', journeyImpact: 'Destination weather has not been checked.' };
-  if (snapshot.stale) return { status: 'stale', journeyImpact: 'Forecast is stale; journey weather cannot be confirmed.', dataFreshness: { checkedAt: snapshot.fetchedAt } };
-  const hour = snapshot.hours?.find(row => Date.parse(row.time + (/[Z+-]\d\d:?\d\d$/.test(row.time) ? '' : 'Z')) >= Date.parse(arrival));
-  // The existing hourly API uses local timestamps. Never interpret those as UTC at a different timezone.
+  const checkedAt = Date.parse(snapshot.fetchedAt);
+  if (!Number.isFinite(checkedAt) || checkedAt > now + 60000
+      || !Number.isFinite(snapshot.refreshMinutes) || snapshot.refreshMinutes < 5 || snapshot.refreshMinutes > 180) {
+    return { status: 'unavailable', journeyImpact: 'Forecast freshness could not be confirmed.' };
+  }
+  if (snapshot.stale || now - checkedAt >= snapshot.refreshMinutes * 60000) {
+    return { status: 'stale', journeyImpact: 'Forecast is stale; journey weather cannot be confirmed.',
+      dataFreshness: { checkedAt: snapshot.fetchedAt } };
+  }
+  const dataFreshness = { checkedAt: snapshot.fetchedAt,
+    validUntil: new Date(checkedAt + snapshot.refreshMinutes * 60000).toISOString() };
+  const arrivalAt = typeof arrival === 'string' && /(?:Z|[+-]\d\d:\d\d)$/.test(arrival) ? Date.parse(arrival) : NaN;
+  const hour = ['Etc/UTC', 'UTC'].includes(snapshot.timezone) && Number.isFinite(arrivalAt)
+    ? snapshot.hours?.find(row => {
+      const start = typeof row.time === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(row.time)
+        ? Date.parse(row.time + 'Z') : NaN;
+      return Number.isFinite(start) && start <= arrivalAt && arrivalAt < start + 3600000;
+    }) : null;
   if (snapshot.timezone !== 'Etc/UTC' && snapshot.timezone !== 'UTC' || !hour) {
-    return { status: 'partial', journeyImpact: 'Current configured-location weather only; arrival forecast unavailable.',
-      currentConditions: snapshot.current, sourceRef: 'existing-weather-widget', dataFreshness: { checkedAt: snapshot.fetchedAt } };
+    return { status: 'partial', journeyImpact: 'Current destination weather only; arrival forecast is outside the verified hourly window.',
+      currentConditions: snapshot.current, sourceRef: 'existing-weather-widget', dataFreshness };
+  }
+  if (!Number.isFinite(hour.precipitationPercent) || hour.precipitationPercent < 0 || hour.precipitationPercent > 100
+      || !Number.isFinite(hour.temperatureC) || typeof hour.condition !== 'string' || !hour.condition) {
+    return { status: 'unavailable', journeyImpact: 'Arrival forecast values could not be confirmed.' };
   }
   return { status: 'available', precipitationProbability: hour.precipitationPercent,
+    temperatureC: hour.temperatureC, condition: hour.condition,
+    arrivalTime: new Date(arrivalAt).toISOString(),
+    forecastWindow: { start: hour.time + ':00Z', end: new Date(Date.parse(hour.time + 'Z') + 3600000).toISOString() },
     journeyImpact: hour.precipitationPercent >= 50 ? 'Rain possible near arrival' : 'No rain indicated; other weather risks not evaluated',
-    sourceRef: 'existing-weather-widget', dataFreshness: { checkedAt: snapshot.fetchedAt } };
+    sourceRef: 'existing-weather-widget', dataFreshness };
 }
 function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPlaces = {} }) {
   async function execute(input, { sessionId, sessionKey, signal, assertCurrent, requireRevision = false }) {
@@ -266,20 +288,21 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
         for (const event of events) {
           const row = { id: event.id, start: event.start, end: event.end, status: event.skipped || 'first commitment',
             source: 'supplied commitments; calendar read authority remains with the calendar capability' };
-          if (!event.skipped && previous) {
-            const origin = await resolve(previous.location), destination = await resolve(event.location);
-            if (!origin || !destination) { row.status = 'location ambiguous'; }
-            else {
-              const routes = await provider.calculateRoutes(origin, destination, {
+          if (!event.skipped) {
+            const place = await resolve(event.location);
+            if (place) row.place = place;
+            if (!place || previous && !previous.place) row.status = 'location ambiguous';
+            else if (previous) {
+              const routes = await provider.calculateRoutes(previous.place, place, {
                 mode: input.mode || 'driving', departureTime: previous.end }, signal, assertCurrent);
               const plan = leaveBy(event.start, routes[0], input.buffers);
               const slackSeconds = (Date.parse(plan.recommendedDeparture) - Date.parse(previous.end)) / 1000;
               Object.assign(row, { status: slackSeconds < 0 ? 'impossible' : slackSeconds < 300 ? 'tight' : 'feasible',
                 slackSeconds, route: routes[0], leaveBy: plan });
             }
+            previous = { ...event, place };
           }
           next.dayPath.push(row);
-          if (!event.skipped) previous = event;
         }
         result = next.dayPath;
         break;

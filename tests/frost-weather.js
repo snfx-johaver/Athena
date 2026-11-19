@@ -120,6 +120,11 @@ ok(forecast.hours.length === 5 && forecast.hours[0].time === '2026-09-25T23:00'
 ok(forecast.hours[0].temperatureC === 13 && forecast.hours[0].precipitationPercent === 0
   && forecast.hours[0].icon === '🌙' && forecast.hourlyError === null,
   'hourly values retain zero rain and correct nighttime icon');
+const journeyForecast = normalizeForecastPayload(forecastPayload, { ...configured, timezone: 'Etc/UTC' },
+  Date.UTC(2026, 8, 25, 22, 15), { includeCurrentHour: true });
+ok(journeyForecast.hours.length === 5 && journeyForecast.hours[0].time === '2026-09-25T22:00'
+  && forecast.hours[0].time === '2026-09-25T23:00',
+  'journey normalization includes the current interval without changing the existing widget forecast');
 for (const mutate of [
   data => { delete data.hourly; },
   data => { delete data.current.time; },

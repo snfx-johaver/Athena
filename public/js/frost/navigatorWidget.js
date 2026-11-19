@@ -6,7 +6,7 @@ export function navigatorPresentationIntent(text) {
   if (/\b(?:do not|don't|never)\s+(?:open|show)\b/i.test(value)) return false;
   return /\b(?:open navigator|show (?:me )?(?:the |this )?(?:route|map)|when should I leave|how do I get there|compare (?:driving|travel modes)|take me home|prepare my route|watch traffic|can I make both meetings)\b/i.test(value);
 }
-export function spatialReference(state, pointerTarget, view) {
+export function spatialReference(state, pointerTarget, view, dayPreview = null) {
   const journey = state?.journey;
   return { sessionId: state?.sessionId || null, widgetInstanceId: state?.widgetInstanceId || null,
     displayState: state?.displayState || 'collapsed', activeJourneyId: journey?.id || null,
@@ -23,6 +23,9 @@ export function spatialReference(state, pointerTarget, view) {
     arrivalTime: journey?.leaveBy?.expectedArrival || null,
     mapBounds: view?.mapBounds || null, zoom: view?.zoom || null,
     pointerTarget: pointerTarget || null,
+    selectedDayEventId: dayPreview?.eventId || null,
+    previewTime: dayPreview?.time || null,
+    visibleDayEventIds: (state?.dayPath || []).filter(row => row.place).map(row => row.id),
     voiceReferenceCandidates: state?.pendingReference?.candidates || [],
     activeWatcherIds: journey?.watchers?.map(watcher => watcher.id) || [],
     lastUpdated: state?.lastUpdated || null };
@@ -82,6 +85,18 @@ export function createNavigatorWidget(options = {}) {
   contexts.append(vehicleContext, weatherContext);
   const day = node('ol', 'frost-navigator-day');
   day.setAttribute('aria-label', 'Day path');
+  const timeline = node('div', 'frost-navigator-timeline');
+  const scrubber = node('input');
+  scrubber.type = 'range'; scrubber.step = '60';
+  scrubber.setAttribute('aria-label', 'Preview day plan time');
+  const previewLabel = node('output');
+  previewLabel.setAttribute('aria-live', 'polite');
+  const returnToJourney = widgetIconButton('Return to journey', 'route', () => {
+    scrubAt = null;
+    if (pointerTarget?.kind === 'day-event') pointerTarget = null;
+    updateDaySelection(); updateMap();
+  }, doc);
+  timeline.append(scrubber, previewLabel, returnToJourney);
   const form = node('form', 'frost-navigator-plan');
   const origin = node('input'); origin.placeholder = 'Origin or HOME'; origin.maxLength = 250; origin.setAttribute('aria-label', 'Journey origin');
   const destination = node('input'); destination.placeholder = 'Destination'; destination.maxLength = 250; destination.setAttribute('aria-label', 'Journey destination');
@@ -116,12 +131,13 @@ export function createNavigatorWidget(options = {}) {
     { enableHighAccuracy: false, timeout: 10000, maximumAge: 0 });
   }, doc);
   controls.append(locationButton);
-  body.append(form, searchForm, controls, qualityControls, mapStatus, mapHost, routeList, places, path, calculation, contexts, day);
+  body.append(form, searchForm, controls, qualityControls, mapStatus, mapHost, routeList, places, path, calculation, contexts, timeline, day);
   panel.append(heading, summary, toolbar, progress, body);
   let active = false, busy = false, generation = 0, timer = null;
   let state = null, receipt = null, conversationId = '', pointerTarget = null, mapView = null, explicitOrigin = null;
   let displayState = 'collapsed', map = null, mapLoading = false, mapGeneration = 0;
   let mapRequested = false, localDisplayRequested = false;
+  let scrubAt = null;
   const controllers = new Set();
   function conversation() { return options.conversation?.() || win._frostNavigatorConversation?.() || { id: '' }; }
   function notice(text, error = false) { progress.textContent = text; progress.dataset.state = error ? 'error' : 'ready'; }
@@ -205,6 +221,7 @@ export function createNavigatorWidget(options = {}) {
     for (const controller of controllers) controller.abort();
     controllers.clear(); destroyMap(); state = null; receipt = null; conversationId = id;
     pointerTarget = null; mapView = null; explicitOrigin = null; origin.value = ''; destination.value = '';
+    scrubAt = null;
     selectMode('driving');
     handoffReview.replaceChildren();
     setDisplay('collapsed', true); render();
@@ -248,7 +265,10 @@ export function createNavigatorWidget(options = {}) {
   function select(target) {
     pointerTarget = target;
     if (target.hover) return;
-    if (target.kind === 'route') void mutate({ operation: 'select-route', routeId: target.id });
+    if (target.kind === 'day-event') {
+      const row = state?.dayPath.find(row => row.id === target.id && row.place);
+      if (row && !state.drivingSafe) { scrubAt = Date.parse(row.start); updateDaySelection(); updateMap(); }
+    } else if (target.kind === 'route') { scrubAt = null; void mutate({ operation: 'select-route', routeId: target.id }); }
     else if (state?.places.some(place => place.id === target.id)) void mutate({ operation: 'select-place', placeId: target.id });
   }
   async function loadMap() {
@@ -257,7 +277,7 @@ export function createNavigatorWidget(options = {}) {
     const version = ++mapGeneration;
     mapStatus.textContent = 'Loading map...';
     try {
-      const module = await import('./navigatorMap.js?v=4');
+      const module = await import('./navigatorMap.js?v=5');
       if (version !== mapGeneration || !active || body.hidden) return;
       const created = await module.createNavigatorMap(mapHost, receipt?.mapConfiguration, {
         onSelect: select, onView: value => { mapView = value; }, quality: visualQuality,
@@ -273,20 +293,48 @@ export function createNavigatorWidget(options = {}) {
         },
       });
       if (version !== mapGeneration || !active || body.hidden) { created.destroy(); return; }
-      map = created; map.update(state?.journey, state?.places);
+      map = created; updateMap();
       map.drivingSafe(state?.drivingSafe === true, visualQuality);
       map.activity(busy ? 'checking' : panel.dataset.voiceState || 'idle');
     } catch (error) { if (version === mapGeneration) mapStatus.textContent = error.message; }
     finally { if (version === mapGeneration) mapLoading = false; }
   }
+  function dayPreview() {
+    if (scrubAt === null || state?.drivingSafe) return null;
+    const rows = (state?.dayPath || []).filter(row => row.place);
+    const row = rows.find(row => Date.parse(row.end) > scrubAt) || rows.at(-1);
+    return row ? { eventId: row.id, time: new Date(scrubAt).toISOString() } : null;
+  }
+  function updateMap() {
+    map?.update(state?.journey, state?.places, { dayPath: state?.dayPath || [],
+      selectedDayEventId: dayPreview()?.eventId || null, weather: receipt?.journeyWeather });
+  }
+  function updateDaySelection() {
+    const preview = dayPreview();
+    previewLabel.textContent = preview ? `${clock(preview.time)} - plan preview, not live travel` : 'Day plan - select a time to preview';
+    scrubber.setAttribute('aria-valuetext', preview ? clock(preview.time) : 'No preview selected');
+    returnToJourney.hidden = !preview;
+    for (const control of day.querySelectorAll('button')) {
+      control.setAttribute('aria-pressed', String(control.dataset.eventId === preview?.eventId));
+    }
+  }
+  scrubber.addEventListener('input', () => {
+    const value = Number(scrubber.value) * 1000;
+    if (!Number.isFinite(value) || state?.drivingSafe || timeline.hidden) return;
+    const previousEvent = dayPreview()?.eventId;
+    scrubAt = Math.max(Number(scrubber.min) * 1000, Math.min(Number(scrubber.max) * 1000, value));
+    updateDaySelection();
+    if (previousEvent !== dayPreview()?.eventId) updateMap();
+  });
   function render() {
     routeList.replaceChildren(); places.replaceChildren(); path.replaceChildren(); components.replaceChildren(); day.replaceChildren();
     const journey = state?.journey;
     const drivingSafe = state?.drivingSafe === true;
+    if (drivingSafe) scrubAt = null;
     panel.dataset.drivingSafe = String(drivingSafe);
     safeMode.setAttribute('aria-pressed', String(drivingSafe));
     safeNotice.hidden = !drivingSafe;
-    for (const element of [form, searchForm, qualityControls, routeList, places, path, calculation, day]) element.hidden = drivingSafe;
+    for (const element of [form, searchForm, qualityControls, routeList, places, path, calculation, day, timeline]) element.hidden = drivingSafe;
     for (const element of controls.children) element.hidden = drivingSafe && element !== handoff && element !== handoffReview;
     for (const element of contexts.children) if (element.matches('button')) element.hidden = drivingSafe;
     updateQuality();
@@ -343,8 +391,31 @@ export function createNavigatorWidget(options = {}) {
     vehicleContext.textContent = receipt?.journeyVehicle?.reason || journey?.vehicleReadiness?.reason
       || 'Audi has not been checked through Home Assistant. No vehicle action has been sent.';
     weatherContext.textContent = receipt?.journeyWeather?.journeyImpact || journey?.weatherContext?.journeyImpact || 'Journey weather unavailable.';
-    for (const row of state?.dayPath || []) day.append(node('li', '', `${clock(row.start)}: ${row.status}${row.slackSeconds !== undefined ? ` (${Math.round(row.slackSeconds / 60)} min buffer)` : ''}`));
-    if (map) map.update(journey, state?.places);
+    if (receipt?.journeyWeather?.status === 'available') {
+      const weather = receipt.journeyWeather;
+      weatherContext.textContent += ` ${weather.condition}, ${weather.temperatureC} C; ${weather.precipitationProbability}% rain probability.`
+        + ` Arrival ${clock(weather.arrivalTime)}; Weather service checked ${clock(weather.dataFreshness?.checkedAt)}.`;
+    }
+    const located = (state?.dayPath || []).filter(row => row.place);
+    timeline.hidden = drivingSafe || !located.length;
+    if (located.length) {
+      scrubber.min = String(Math.floor(Date.parse(located[0].start) / 1000));
+      scrubber.max = String(Math.ceil(Math.max(...located.map(row => Date.parse(row.end))) / 1000));
+      if (scrubAt !== null && (scrubAt < Number(scrubber.min) * 1000 || scrubAt > Number(scrubber.max) * 1000)) scrubAt = null;
+      scrubber.value = String(scrubAt === null ? Number(scrubber.min) : scrubAt / 1000);
+    } else scrubAt = null;
+    for (const row of state?.dayPath || []) {
+      const item = node('li');
+      const label = `${clock(row.start)}: ${row.place?.name ? row.place.name + ' - ' : ''}${row.status}`
+        + (row.slackSeconds !== undefined ? ` (${Math.round(row.slackSeconds / 60)} min buffer)` : '');
+      if (row.place) {
+        const control = button(label, () => select({ kind: 'day-event', id: row.id }));
+        control.dataset.eventId = row.id;
+        item.append(control);
+      } else item.textContent = label;
+      day.append(item);
+    }
+    updateDaySelection(); updateMap();
   }
   async function reviewHandoff() {
     if (busy || !active) return;
@@ -376,11 +447,13 @@ export function createNavigatorWidget(options = {}) {
     conversationChanged() { reset(conversation().id); if (active) void refresh(); },
     context(id) {
       if (!state || id !== conversationId || id !== conversation().id) return null;
-      const context = spatialReference(state, pointerTarget, mapView);
+      const context = spatialReference(state, pointerTarget, mapView, dayPreview());
       // Bounds and exact coordinates never enter normal prompts or logs.
       delete context.mapBounds;
       return { ...context, conversationId, visibleRoutes: state.journey?.routeOptions.map(route =>
         ({ id: route.id, mode: route.mode, minutes: Math.ceil(route.expectedDurationSeconds / 60), name: route.name })) || [],
+        visibleDayEvents: state.dayPath.filter(row => row.place).map(row =>
+          ({ id: row.id, name: row.place.name, start: row.start, end: row.end, status: row.status, source: row.source })),
         visiblePlaces: state.places.map(place => ({ id: place.id, name: place.symbolicName || place.name })) };
     },
     visualMetrics() { return map?.metrics() || { ready: false, sharedContext: false }; },

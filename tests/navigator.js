@@ -7,7 +7,7 @@ const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 const { createGoogleProvider, decodePolyline } = require('../integrations/openclaw/snfx-navigator/provider.cjs');
-const { createJourneyEngine, validateInput, leaveBy, acceptedCommitments, vehicleReadiness } =
+const { createJourneyEngine, validateInput, leaveBy, acceptedCommitments, vehicleReadiness, weatherContext } =
   require('../integrations/openclaw/snfx-navigator/journey.cjs');
 const { createJourneyStore } = require('../integrations/openclaw/snfx-navigator/store.cjs');
 const { createNavigator, projectReceipt, projectNavigatorSettings, projectNavigatorVehicle } = require('../lib/navigator');
@@ -157,7 +157,8 @@ test('standard and vector maps initialize with the stock dark color scheme', asy
   dom.globals.globalThis = { google: { maps: {
     importLibrary: async name => {
       libraries.push(name);
-      return name === 'core' ? { ColorScheme: { DARK: 'fixture-dark-scheme' } } : {};
+      return name === 'core' ? { ColorScheme: { DARK: 'fixture-dark-scheme' } }
+        : name === 'maps' ? { RenderingType: { VECTOR: 'fixture-vector-rendering' } } : {};
     },
     Map: class {
       constructor(_host, options) { constructed.push(options); }
@@ -179,6 +180,7 @@ test('standard and vector maps initialize with the stock dark color scheme', asy
     assert.equal(constructed.at(-1).colorScheme, 'fixture-dark-scheme',
       'the color scheme must be set at construction; changing it later has no effect');
     assert.equal(constructed.at(-1).mapId, vectorMapId || undefined);
+    assert.equal(constructed.at(-1).renderingType, vectorMapId ? 'fixture-vector-rendering' : undefined);
     map.destroy();
   }
   assert.equal(constructed.length, 2);
@@ -262,6 +264,62 @@ test('shared-map visuals surface shader failure, release resources and never des
   assert.equal(resources.size, 0);
   assert.equal(visual.metrics().ready, false);
 });
+test('day map selection uses supplied geometry, preserves uncertain status and sends no route selection', async () => {
+  const dom = fixtureDom();
+  dom.document.head = dom.document.createElement('head');
+  const lines = [], markers = [], fits = [], selections = [];
+  class Overlay {
+    constructor(options) { Object.assign(this, options); this.listeners = {}; }
+    addListener(event, callback) { this.listeners[event] = callback; }
+    setMap(value) { this.map = value; }
+  }
+  dom.globals.globalThis = { google: { maps: {
+    importLibrary: async () => ({ ColorScheme: { DARK: 'dark' } }),
+    Map: class {
+      addListener() { return { remove() {} }; }
+      fitBounds(bounds) { fits.push(bounds.points); }
+    },
+    LatLngBounds: class {
+      constructor() { this.points = []; }
+      extend(point) { this.points.push(point); }
+      isEmpty() { return !this.points.length; }
+    },
+    Polyline: class extends Overlay { constructor(options) { super(options); lines.push(this); } },
+    Marker: class extends Overlay { constructor(options) { super(options); markers.push(this); } },
+    SymbolPath: { CIRCLE: 'circle' }, event: { clearInstanceListeners() {} },
+  } } };
+  const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
+  const host = dom.document.createElement('div');
+  host.removeEventListener = () => {};
+  const pending = createNavigatorMap(host, { configured: true, browserKey: 'fixture-key' },
+    { onSelect: value => selections.push(value) });
+  dom.document.head.querySelector('script').onload();
+  const map = await pending;
+  const f = fixture();
+  const response = await f.change({ operation: 'build-day-path', events: [
+    { id: 'one', response: 'accepted', location: origin, start: '2026-11-15T09:00:00Z', end: '2026-11-15T10:00:00Z' },
+    { id: 'two', response: 'accepted', location: destination, start: '2026-11-15T10:10:00Z', end: '2026-11-15T11:00:00Z' },
+  ] });
+  const dayPath = response.state.dayPath;
+  dayPath[1].route.dataFreshness = { checkedAt: new Date().toISOString(), validUntil: new Date(Date.now() + 300000).toISOString() };
+  map.update(null, [], { dayPath, selectedDayEventId: 'two' });
+  assert.equal(lines.length, 1, 'a real routed transition is drawn, not a fabricated straight line');
+  assert.equal(lines[0].strokeColor, '#ff8b89', 'an impossible transition must not be colored feasible');
+  assert.equal(lines[0].strokeWeight, 5);
+  lines[0].listeners.click();
+  markers[0].listeners.click();
+  assert.deepEqual(selections, [{ kind: 'day-event', id: 'two' }, { kind: 'day-event', id: 'one' }]);
+  assert.ok(markers[1].title.includes('impossible'));
+  map.update(null, [], { dayPath, selectedDayEventId: 'one' });
+  assert.deepEqual(fits.at(-1), [{ lat: origin.coordinates.latitude, lng: origin.coordinates.longitude }]);
+  dayPath[1].route.dataFreshness.validUntil = new Date(Date.now() - 1).toISOString();
+  map.update(null, [], { dayPath, selectedDayEventId: 'two' });
+  assert.equal(lines.at(-1).strokeColor, '#8396a5');
+  assert.equal(lines.at(-1).strokeOpacity, .3);
+  assert.equal(f.routes(), 1, 'map preview must not recalculate anything');
+  map.destroy();
+  assert.ok(lines.every(line => line.map === null) && markers.every(marker => marker.map === null));
+});
 test('route calculation, follow-ups, alternatives, modes and inspectable leave-by use the same journey', async () => {
   const f = fixture();
   await f.execute({ operation: 'snapshot' });
@@ -327,6 +385,109 @@ test('display states preserve the journey; clear deletes temporary context and s
   assert.equal(f.state().persistent, false);
   assert.deepEqual(f.state().places, []);
 });
+test('arrival weather uses the containing UTC interval and cannot turn gaps or stale readings into all-clear', () => {
+  const snapshot = { enabled: true, timezone: 'Etc/UTC', fetchedAt: new Date(at).toISOString(),
+    refreshMinutes: 30, current: { condition: 'Clear' }, hours: [
+      { time: '2026-11-14T12:00', precipitationPercent: 80, temperatureC: 9, condition: 'Rain' },
+      { time: '2026-11-14T13:00', precipitationPercent: 0, temperatureC: 11, condition: 'Clear' },
+    ] };
+  const rain = weatherContext(snapshot, '2026-11-14T13:30:00+01:00', true, at);
+  assert.equal(rain.status, 'available');
+  assert.equal(rain.precipitationProbability, 80);
+  assert.equal(rain.forecastWindow.start, '2026-11-14T12:00:00Z');
+  assert.equal(weatherContext(snapshot, '2026-11-14T13:00:00Z', true, at).precipitationProbability, 0);
+  for (const arrival of ['2026-11-14T14:00:00Z', '2026-11-14T12:30:00', 'invalid']) {
+    assert.equal(weatherContext(snapshot, arrival, true, at).status, 'partial');
+  }
+  assert.equal(weatherContext(snapshot, '2026-11-14T12:30:00Z', false, at).status, 'unavailable');
+  assert.equal(weatherContext({ ...snapshot, timezone: 'Europe/Amsterdam' },
+    '2026-11-14T12:30:00Z', true, at).status, 'partial');
+  assert.equal(weatherContext(snapshot, '2026-11-14T12:30:00Z', true, at + 1800000).status, 'stale');
+  assert.equal(weatherContext({ ...snapshot, fetchedAt: new Date(at + 120000).toISOString() },
+    '2026-11-14T12:30:00Z', true, at).status, 'unavailable');
+  assert.equal(weatherContext({ ...snapshot, hours: [{ ...snapshot.hours[0], precipitationPercent: NaN }] },
+    '2026-11-14T12:30:00Z', true, at).status, 'unavailable');
+});
+test('destination forecasts reuse the existing Weather owner without evicting the configured widget or bypassing disablement', async () => {
+  const weather = require('../lib/weather');
+  const vm = require('node:vm');
+  const server = await fs.readFile(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const start = server.indexOf('const weatherForecastCache = new Map();');
+  const end = server.indexOf("\napp.get('/api/frost/weather'", start);
+  assert.ok(start > 0 && end > start);
+  let enabled = true;
+  const requests = [];
+  const load = vm.runInNewContext(server.slice(start, end) + '\nloadWeatherForecast;', {
+    Date, Map, AbortSignal,
+    readJSON: () => ({}), normalizeSettingsStore: () => ({ settings: {} }),
+    defaultIntegrations: () => ({ weatherEnabled: enabled, weatherLocation: 'Configured location',
+      weatherLatitude: 52, weatherLongitude: 4, weatherTimezone: 'Europe/Amsterdam' }),
+    ...weather,
+    normalizeForecastPayload: (_payload, config, fetchedAt, options) => ({ enabled: true, ...config, fetchedAt, options }),
+    fetch: async (url, options) => { requests.push({ url: new URL(url), options }); return { ok: true, json: async () => ({}) }; },
+    logger: { warn() { assert.fail('Unexpected forecast failure'); } },
+  });
+  const baseline = await load();
+  const destinationForecast = await load(undefined, destination.coordinates);
+  assert.equal(destinationForecast.timezone, 'Etc/UTC');
+  assert.equal(destinationForecast.latitude, destination.coordinates.latitude);
+  assert.equal(destinationForecast.options.includeCurrentHour, true);
+  assert.equal(requests[1].url.hostname, 'api.open-meteo.com');
+  assert.equal(requests[1].url.searchParams.get('timezone'), 'Etc/UTC');
+  assert.equal(requests[1].url.searchParams.get('latitude'), String(destination.coordinates.latitude));
+  assert.equal((await load()).fetchedAt, baseline.fetchedAt);
+  await load(undefined, destination.coordinates);
+  assert.equal(requests.length, 2, 'both configured-location and destination forecasts must remain cached');
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(load(undefined, { latitude: 0, longitude: 0 }, controller.signal), { name: 'AbortError' });
+  await assert.rejects(load(undefined, { latitude: 91, longitude: 0 }), /valid destination coordinates/);
+  assert.equal(requests.length, 2);
+  for (let longitude = 10; longitude < 27; longitude++) await load(undefined, { latitude: 0, longitude });
+  await load(undefined, destination.coordinates);
+  assert.equal(requests.length, 20, 'bounded cache must evict old destination entries');
+  enabled = false;
+  assert.equal((await load(undefined, destination.coordinates)).enabled, false);
+  assert.equal(requests.length, 20, 'disabled Weather must not expose cached data or contact its provider');
+});
+test('arrival-weather callback requires a current route before and after the source read and propagates cancellation', async () => {
+  const vm = require('node:vm');
+  const source = await fs.readFile(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const start = source.indexOf('readWeather: async (destination, signal, route) => {');
+  const end = source.indexOf('\n    },\n  }),', start);
+  assert.ok(start > 0 && end > start);
+  let now = at, calls = 0, mode = 'normal';
+  const warnings = [];
+  const route = { arrivalTime: '2026-11-14T12:30:00Z',
+    dataFreshness: { checkedAt: new Date(at).toISOString(), validUntil: new Date(at + 300000).toISOString() } };
+  const controller = new AbortController();
+  const read = vm.runInNewContext('(' + source.slice(start + 'readWeather: '.length, end + 6) + ')', {
+    Date: class extends Date { static now() { return now; } },
+    navigatorWeatherContext: (forecast, arrival, matches) => weatherContext(forecast, arrival, matches, now),
+    logger: { warn: (...args) => warnings.push(args) },
+    loadWeatherForecast: async (_ip, coordinates, signal) => {
+      calls++;
+      assert.deepEqual(coordinates, destination.coordinates);
+      if (mode === 'expire') now = at + 300000;
+      if (mode === 'cancel') { assert.equal(signal, controller.signal); controller.abort(); }
+      if (mode === 'fail') throw new Error('upstream detail must not be logged');
+      return { enabled: true, timezone: 'Etc/UTC', fetchedAt: new Date(at).toISOString(), refreshMinutes: 30,
+        hours: [{ time: '2026-11-14T12:00', precipitationPercent: 80, temperatureC: 9, condition: 'Rain' }] };
+    },
+  });
+  assert.equal((await read({}, undefined, route)).status, 'unavailable');
+  assert.equal((await read(destination, undefined, {})).status, 'unavailable');
+  assert.equal(calls, 0);
+  assert.equal((await read(destination, undefined, route)).status, 'available');
+  mode = 'expire'; now = at + 299999;
+  assert.equal((await read(destination, undefined, route)).status, 'unavailable');
+  mode = 'fail'; now = at;
+  assert.equal((await read(destination, undefined, route)).status, 'unavailable');
+  assert.equal(warnings.length, 1);
+  assert.equal(JSON.stringify(warnings).includes('upstream detail'), false);
+  mode = 'cancel';
+  await assert.rejects(read(destination, controller.signal, route), { name: 'AbortError' });
+  assert.equal(warnings.length, 1, 'cancellation must not be disguised as an ordinary Weather failure');
+});
 test('calendar analysis skips private, unaccepted, online and all-day events and detects impossible travel', async () => {
   const base = { start: '2026-11-15T09:00:00+01:00', end: '2026-11-15T10:00:00+01:00', response: 'accepted', location: 'Place' };
   const events = [
@@ -342,6 +503,8 @@ test('calendar analysis skips private, unaccepted, online and all-day events and
   ] });
   assert.equal(response.result[1].status, 'impossible');
   assert.equal(response.result[1].slackSeconds, -1200);
+  assert.deepEqual(response.result[0].place.coordinates, origin.coordinates);
+  assert.deepEqual(response.result[1].place.coordinates, destination.coordinates);
   assert.equal(f.routes(), 1);
 });
 test('range sufficiency never becomes vehicle readiness and stale state cannot confirm range', () => {
@@ -435,7 +598,10 @@ test('owned native conversation binding is checked before and after execution an
   let stopped = 0, calls = 0, vehicleReads = 0, retireDuringWeather = false, retireDuringVehicle = false;
   const f = fixture();
   const bridge = createNavigator({ readConversation: async owner => owner === 'owner' ? metadata : null,
-    readWeather: async () => {
+    readWeather: async (place, _signal, route) => {
+      assert.deepEqual(place.coordinates, destination.coordinates);
+      assert.equal(route.arrivalTime, f.state().journey.routeOptions.find(row => row.id === f.state().journey.selectedRouteId).arrivalTime);
+      assert.ok(route.dataFreshness);
       if (retireDuringWeather) metadata = { ...metadata, native_session_id: 'retired-session' };
       return { status: 'unavailable' };
     },
@@ -476,6 +642,53 @@ test('owned native conversation binding is checked before and after execution an
   assert.equal(stopped, 4, 'retirement during Audi loading must still close the gateway connection');
   metadata = { ...metadata, provider: 'local' };
   await assert.rejects(bridge.execute('owner', id, { operation: 'snapshot' }), /OpenClaw/);
+});
+test('day time scrubbing is local, exposes bounded plan references and clears in driving-safe mode or another conversation', async () => {
+  const dom = fixtureDom();
+  const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+  const f = fixture();
+  await f.change({ operation: 'build-day-path', events: [
+    { id: 'one', response: 'accepted', location: origin, start: '2026-11-15T09:00:00Z', end: '2026-11-15T10:00:00Z' },
+    { id: 'two', response: 'accepted', location: destination, start: '2026-11-15T10:10:00Z', end: '2026-11-15T11:00:00Z' },
+    { id: 'private', private: true, location: 'Never reveal this', start: '2026-11-15T12:00:00Z', end: '2026-11-15T13:00:00Z' },
+  ] });
+  let requests = 0, id = 'day-conversation';
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
+    fetch: async (_url, init) => {
+      requests++;
+      return new Response(JSON.stringify({ ...await f.execute(JSON.parse(init.body)), conversationId: id }));
+    } });
+  dom.document.body.append(widget.element);
+  widget.start(); await settle(); widget.setDisplay('expanded');
+  const timeline = widget.element.querySelector('.frost-navigator-timeline');
+  const scrubber = timeline.querySelector('input');
+  scrubber.value = String(Date.parse('2026-11-15T10:05:00Z') / 1000);
+  scrubber.fire('input');
+  assert.equal(widget.context(id).selectedDayEventId, 'two', 'the travel gap previews the next commitment');
+  assert.equal(widget.context(id).previewTime, '2026-11-15T10:05:00.000Z');
+  assert.equal(requests, 1, 'scrubbing must not execute a task, calendar read or traffic refresh');
+  assert.equal(f.routes(), 1);
+  assert.deepEqual(widget.context(id).visibleDayEventIds, ['one', 'two']);
+  assert.equal(JSON.stringify(widget.context(id)).includes('Never reveal this'), false);
+  assert.equal(JSON.stringify(widget.context(id)).includes('coordinates'), false);
+  assert.match(timeline.querySelector('output').textContent, /plan preview, not live travel/);
+  const dayButtons = widget.element.querySelector('.frost-navigator-day').querySelectorAll('button');
+  dayButtons[0].fire('click');
+  assert.equal(widget.context(id).selectedDayEventId, 'one');
+  assert.equal(dayButtons[0].getAttribute('aria-pressed'), 'true');
+  timeline.querySelector('button').fire('click');
+  assert.equal(widget.context(id).selectedDayEventId, null);
+  dayButtons[1].fire('click');
+  dom.button(widget.element, 'Driving-safe presentation').fire('click'); await settle();
+  assert.equal(timeline.hidden, true);
+  assert.equal(widget.context(id).selectedDayEventId, null);
+  scrubber.fire('input');
+  assert.equal(widget.context(id).previewTime, null);
+  id = 'other-conversation'; widget.conversationChanged();
+  assert.equal(widget.context(id), null);
+  widget.destroy();
+  await settle();
+  assert.equal(dom.timers.size, 0);
 });
 test('real widget retains selected context, renders routes, clears on conversation switches and cleans up', async () => {
   const dom = fixtureDom();
