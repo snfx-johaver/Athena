@@ -67,7 +67,19 @@ function routeFixture({ enabled = true, admitted = true } = {}) {
   service.setDispatcher({ async enqueue(id) { queued.push(id); } });
   const router = createAgentRouter({ service, repository, audit() {} });
   return {
-    tasks, queued,
+    tasks, queued, service,
+    get(id, query = {}, owner = 'alice') {
+      return new Promise((resolve, reject) => {
+        const res = {
+          statusCode: 200,
+          set() { return this; },
+          status(code) { this.statusCode = code; return this; },
+          json(payload) { resolve({ status: this.statusCode, ...payload }); },
+        };
+        router.handle({ method: 'GET', url: '/tasks/' + id, query, session: { username: owner } }, res,
+          error => reject(error || new Error('The task receipt route did not respond')));
+      });
+    },
     post(body, owner = 'alice') {
       return new Promise((resolve, reject) => {
         const res = {
@@ -239,6 +251,29 @@ async function voiceTransportControl(source, native) {
       assert.equal(nativeAgentModeEnabled({ SNFX_NATIVE_AGENT_MODE_ENABLED: value }), false);
     }
     assert.equal(nativeAgentModeEnabled({ SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }), true);
+  });
+  await check('terminal hints read owned durable receipts without native RPCs; active tasks still reconcile', async () => {
+    const f = routeFixture();
+    const created = await f.post(nativeInput('A simple question'));
+    const task = f.tasks.get(created.task.id);
+    let reconciliations = 0;
+    f.service.readTask = async () => {
+      reconciliations++;
+      return { ...task, native_projection: { status: 'available' } };
+    };
+    for (const status of ['completed', 'failed', 'cancelled']) {
+      Object.assign(task, { status, result_summary: 'Recorded native reply' });
+      const result = await f.get(task.id, { terminal: 'true' });
+      assert.equal(result.task.result_summary, 'Recorded native reply');
+      assert.equal(reconciliations, 0, 'an already persisted terminal reply must not reconnect to the Gateway');
+    }
+    assert.equal((await f.get(task.id, { terminal: 'true' }, 'bob')).status, 404);
+    assert.equal(reconciliations, 0, 'a terminal hint never bypasses ownership');
+    assert.equal((await f.get(task.id)).task.native_projection.status, 'available');
+    assert.equal(reconciliations, 1, 'ordinary task reads retain approval and lifecycle reconciliation');
+    task.status = 'running';
+    assert.equal((await f.get(task.id, { terminal: 'true' })).task.status, 'running');
+    assert.equal(reconciliations, 2, 'a terminal event alone cannot establish completion');
   });
   await check('actual task POST admits original text/model to main without legacy execution or handoffs', async () => {
     const f = routeFixture();

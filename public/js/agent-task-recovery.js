@@ -189,7 +189,7 @@
       timer = null;
 
       let retryImmediately = false;
-      reconciliation = fetchImpl(taskUrl(), { cache: 'no-store' })
+      reconciliation = fetchImpl(taskUrl() + (terminalHint ? '?terminal=true' : ''), { cache: 'no-store' })
         .then(function(response) {
           if (response.status === 429) rateLimitDelay = retryAfterMs(response);
           if (!response.ok) throw new Error('Task reconciliation returned HTTP ' + response.status);
