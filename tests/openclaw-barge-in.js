@@ -1246,7 +1246,7 @@ vm.runInNewContext(responseHandler[0], {
 typedResponse({ detail: { text: 'Typed while voice is armed.' } });
 assert.equal(spokenOptions.length, 2, 'typed completion must speak even with an active voice conversation');
 
-function appHarness(source, cancellationFails = false) {
+function appHarness(source, cancellationFails = false, nativePlayback = false) {
   const agentStart = source.indexOf('      function doAgentTask(');
   const agentEnd = source.indexOf('      function showTyping()', agentStart);
   const chatStart = source.indexOf('      var chatInFlight = false;');
@@ -1257,6 +1257,10 @@ function appHarness(source, cancellationFails = false) {
   const events = [];
   const messages = [];
   const voiceTurns = [];
+  const speechUpdates = [];
+  const speechFinishes = [];
+  let speechStops = 0;
+  let releasePlayback;
   let recovery;
   let recoveryStops = 0;
   function element() {
@@ -1271,11 +1275,21 @@ function appHarness(source, cancellationFails = false) {
       return turn;
     },
   };
+  if (nativePlayback) voice.createNativeSpeech = options => ({
+    update(text) { speechUpdates.push({ text, options }); },
+    stop() { speechStops++; },
+    finish(text) {
+      speechFinishes.push(text);
+      return new Promise(resolve => { releasePlayback = resolve; });
+    },
+  });
   const sandbox = {
     console, AbortController, AbortSignal, Headers, Intl, performance,
     setInterval: () => 1, clearInterval() {}, setTimeout() {},
     window: {
       Frost: { voiceController: voice },
+      SNFXNativeAgentModeEnabled: nativePlayback,
+      SNFXNativeExecutionDetails: { append: () => ({ updateLive() {}, finishLive() {} }) },
       SNFXChatHistoryState: { buildAgentTaskObjective: (_history, objective) => objective },
       SNFXAgentTaskRecovery: {
         create(options) {
@@ -1294,6 +1308,7 @@ function appHarness(source, cancellationFails = false) {
     currentProvider: 'openclaw', currentModel: 'existing-model', openclawConfigured: true,
     selectedOpenclawModel: '',
     nativeConversationReadOnly: false, nativeModelWriteError: false, currentNativeAgentId: 'main', nativeAgents: [],
+    interactionMode: 'agent', createNativeTurnId: () => 'fixture-turn',
     isStreaming: false, pendingMcpTurnRoute: null, directCapabilityDefaults: [],
     isMcpEnabled: false, lifecycleProjector: null,
     chatHistory: [{ role: 'user', content: 'A model question.', channel: 'direct' }],
@@ -1338,7 +1353,9 @@ function appHarness(source, cancellationFails = false) {
     return fn[0];
   }).join('\n');
   vm.runInContext(visibility + source.slice(agentStart, agentEnd) + source.slice(chatStart, chatEnd), sandbox);
-  return { sandbox, requests, messages, voiceTurns, events,
+  return { sandbox, requests, messages, voiceTurns, events, speechUpdates, speechFinishes,
+    releasePlayback() { assert(releasePlayback, 'speech playback must have begun'); releasePlayback(); },
+    get speechStops() { return speechStops; },
     get recovery() { return recovery; }, get recoveryStops() { return recoveryStops; } };
 }
 
@@ -1381,6 +1398,53 @@ async function appPendingControls(source) {
     assert.equal(spoken.length, surface === 'text' ? 1 : 0,
       'native text must speak once and voice must not duplicate playback');
     if (spoken.length) assert.equal(spoken[0].detail.text, 'A native answer.');
+  }
+
+  for (const surface of ['text', 'voice']) {
+    for (const outcome of ['completed', 'failed', 'reconnect', 'interrupted', 'conversation-changed']) {
+      const native = appHarness(source, false, true);
+      let settled = false;
+      const started = native.sandbox.doAgentTask('A native question.', surface, 'openclaw')
+        .then(result => { settled = true; return result; });
+      await settle();
+      native.requests[0].resolve({ ok: true, json: async () => ({ task: {
+        id: 'spoken-task', status: 'queued',
+        repository_context: { nativeAgent: { runId: 'owned-run' } },
+      } }) });
+      await settle();
+      const preview = text => native.recovery.onEvent('task.answer_delta', { metadata: {
+        purpose: 'interactive_chat', callerComponent: 'openclawConversation',
+        correlationId: 'owned-run', runtimeRunId: 'owned-run',
+        sequence: native.speechUpdates.length + 1, replace: native.speechUpdates.length === 0, text,
+      } });
+      preview('A native answer. ');
+      assert.equal(native.speechUpdates.length, 1, 'owned native deltas must reach speech before terminal');
+      assert.equal(native.speechUpdates[0].options.voiceInput, surface === 'voice');
+      assert.equal(native.speechFinishes.length, 0, 'preview playback must not wait for final completion');
+      if (outcome === 'reconnect') {
+        native.recovery.onReconnecting();
+        preview('Not safe after a stream gap.');
+        assert.equal(native.speechUpdates.length, 1, 'reconnect cannot resume a partial speech stream');
+      }
+      if (outcome === 'interrupted') native.sandbox.activeClientTurn.interrupt();
+      if (outcome === 'conversation-changed') native.sandbox.browserConversationGeneration++;
+      native.recovery.onTerminal({ id: 'spoken-task',
+        status: outcome === 'failed' ? 'failed' : 'completed', result_summary: 'A native answer.' });
+      await settle();
+      if (['completed', 'reconnect'].includes(outcome)) {
+        assert.equal(native.speechFinishes.length, 1, 'terminal completes the existing speech owner once');
+        if (surface === 'voice') assert.equal(settled, false, 'voice transport must await playback completion');
+        native.releasePlayback();
+      } else {
+        assert.equal(native.speechFinishes.length, 0, 'failed or unowned results must stop, not finish speech');
+        assert(native.speechStops > 0);
+      }
+      await started;
+      assert.equal(native.events.filter(event => event.type === 'frost-response').length, 0,
+        'native streaming speech must never also dispatch whole-answer playback');
+      assert.equal(native.requests.filter(request => request.url === '/api/ai/chat').length, 0,
+        'speech integration must not start a legacy model turn');
+    }
   }
 
   const typed = appHarness(source);
@@ -1516,7 +1580,37 @@ async function appPendingControls(source) {
   assert.strictEqual(normalAgent.sandbox.chatInFlight, false);
 }
 
+function composerInputControls(source) {
+  const listener = source.match(/      inputEl\.addEventListener\('input', function\([^)]*\) \{[\s\S]*?\n      \}\);/);
+  assert(listener, 'composer input listener must be extracted from the app');
+  let onInput;
+  let stops = 0;
+  const inputEl = {
+    value: 'new draft', style: {}, scrollHeight: 100,
+    addEventListener(_type, callback) { onInput = callback; },
+  };
+  const voice = { isSpeaking: true, isProcessing: false, stopResponse() { stops++; this.isSpeaking = false; } };
+  vm.runInNewContext(listener[0], { inputEl, window: { Frost: { voiceController: voice } } });
+  onInput({ isTrusted: false, inputType: 'insertText' });
+  onInput({ isTrusted: true, inputType: 'deleteContentBackward' });
+  assert.equal(stops, 0, 'synthetic input and deletion must not stop playback');
+  onInput({ isTrusted: true, inputType: 'insertText' });
+  onInput({ isTrusted: true, inputType: 'insertText' });
+  assert.equal(stops, 1, 'trusted typing must stop playback once');
+  assert.equal(inputEl.value, 'new draft', 'interruption must preserve the draft');
+  assert.equal(inputEl.style.height, '80px', 'input must still resize the composer');
+  voice.isProcessing = true;
+  onInput({ isTrusted: true, inputType: 'insertText' });
+  assert.equal(stops, 1, 'editing while only thinking must not stop the response');
+  voice.isSpeaking = true;
+  onInput({ isTrusted: true, inputType: 'insertFromPaste' });
+  assert.equal(stops, 2, 'pasting must also interrupt spoken playback');
+}
+
 async function runAppControls() {
+  composerInputControls(appSource);
+  assert.throws(() => composerInputControls(appSource.replace('          voice.stopResponse();', '')),
+    /trusted typing must stop playback once/);
   const routeContext = {
     window: { FrostPersona: { simpleCommandKind: () => '' },
       FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },

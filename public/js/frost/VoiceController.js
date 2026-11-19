@@ -2857,6 +2857,7 @@ export class VoiceController {
           (typeof performance !== 'undefined' ? performance.now() : Date.now()) - chatStarted,
           agentResult?.status === 'completed',
         );
+        if (nativeAgentTurn && agentResult?.speechHandled) return;
         if (nativeAgentTurn && agentResult?.status === 'completed' && agentResult.result_summary) {
           speech = this._createStreamingSpeech({ syncText: false });
           speech.feed(agentResult.result_summary);
@@ -3069,6 +3070,51 @@ export class VoiceController {
 
   // ---- HTTP TTS (for greeting and fallback) ----
 
+  createNativeSpeech({ voiceInput = false } = {}) {
+    this.stopNativeSpeech();
+    const generation = this._speechGeneration || 0;
+    let text = '';
+    let speech = null;
+    let stopped = false;
+    let finished = false;
+    const current = () => !stopped && this._nativeSpeech === handle
+      && generation === (this._speechGeneration || 0);
+    const stop = () => {
+      stopped = true;
+      if (speech) speech.stop();
+    };
+    const update = (next) => {
+      if (!current() || finished || typeof next !== 'string') return;
+      if (!next.startsWith(text)) {
+        stop();
+        this.onError('The spoken response was revised. Read the updated answer in chat.');
+        return;
+      }
+      if (next.length === text.length) return;
+      if (!speech) speech = this._createStreamingSpeech({ syncText: false, voiceInput });
+      speech.feed(next.slice(text.length));
+      text = next;
+    };
+    const handle = {
+      update,
+      stop,
+      finish: async (finalText) => {
+        if (this._nativeSpeech !== handle || generation !== (this._speechGeneration || 0) || finished) return;
+        if (!stopped && finalText.trimEnd() !== text.trimEnd()) update(finalText);
+        finished = true;
+        if (!stopped && speech) await speech.finish();
+        else if (voiceInput) this._afterSpeaking();
+      },
+    };
+    this._nativeSpeech = handle;
+    return handle;
+  }
+
+  stopNativeSpeech() {
+    if (this._nativeSpeech) this._nativeSpeech.stop();
+    this._nativeSpeech = null;
+  }
+
   // Speak an answer as it is still being generated.
   //
   // Returns a handle whose `feed()` takes raw streamed text and `finish()`
@@ -3076,22 +3122,42 @@ export class VoiceController {
   // globals are unavailable -- they are loaded as classic scripts, and if that
   // ever fails, Frost must still talk rather than going silent. Slower is
   // acceptable; mute is not.
-  _createStreamingSpeech({ syncText } = {}) {
+  _createStreamingSpeech({ syncText, voiceInput = true } = {}) {
     const chunkerApi = typeof window !== 'undefined' ? window.FrostSpeechChunker : null;
     const pipelineApi = typeof window !== 'undefined' ? window.FrostSpeechPipeline : null;
 
     if (!chunkerApi || !pipelineApi) {
       console.warn('[Frost] streaming speech unavailable; falling back to buffered playback');
       let buffered = '';
+      let stopped = false;
+      let playing = false;
       return {
         streaming: false,
-        feed: (text) => { buffered += text; },
+        feed: (text) => { if (!stopped) buffered += text; },
         finish: async () => {
+          if (stopped) return;
           const clean = this._cleanForSpeech(buffered);
-          if (clean) await this.speak(clean, syncText ? { syncText: clean } : {});
-          else this._afterSpeaking();
+          if (clean) {
+            playing = true;
+            try {
+              await this.speak(clean, { voiceInput, ...(syncText ? { syncText: clean } : {}) });
+            } finally {
+              playing = false;
+            }
+          } else if (voiceInput) this._afterSpeaking();
         },
-        stop: () => { buffered = ''; },
+        stop: () => {
+          if (stopped) return;
+          stopped = true;
+          buffered = '';
+          if (playing) {
+            this._speechGeneration = (this._speechGeneration || 0) + 1;
+            if (this.currentAudio) this.currentAudio.pause();
+            this._stopAudioPlayback();
+            if (voiceInput) this._cancelHttpBargeInMonitor();
+            this._setState('isSpeaking', false);
+          }
+        },
       };
     }
 
@@ -3099,7 +3165,7 @@ export class VoiceController {
     // Give each synthesis phrase context, retaining a bounded first response
     // and the provider-safe ceiling rather than buffering the whole answer.
     const chunker = chunkerApi.createSpeechChunker({
-      firstMinChars: 64,
+      firstMinChars: 16,
       minChars: 120,
       maxChars: 220,
     });
@@ -3154,10 +3220,10 @@ export class VoiceController {
     // _pauseTriggerSources() -- this site and the one in speak() are the known
     // drift hazard, and tests/pre-listener-trigger.js asserts neither of them
     // pauses a single source directly.
-    this._pauseTriggerSources();
+    if (voiceInput) this._pauseTriggerSources();
     this._setState('isSpeaking', true);
     this._activeSpeech = pipeline;
-    this._armHttpBargeIn();
+    if (voiceInput) this._armHttpBargeIn();
 
     const enqueue = (raw) => {
       const clean = this._cleanForSpeech(raw);
@@ -3173,15 +3239,21 @@ export class VoiceController {
         const result = await pipeline.done;
         if (this._activeSpeech !== pipeline) return;
         this._activeSpeech = null;
-        this._cancelHttpBargeInMonitor();
+        if (voiceInput) this._cancelHttpBargeInMonitor();
         this._setState('isSpeaking', false);
         if (result.failed > 0) this.onError('Voice response could not be fully played. Please try again.');
-        this._afterSpeaking();
+        if (voiceInput) this._afterSpeaking();
       },
       stop: () => {
         chunker.reset();
         pipeline.stop();
-        this._cancelHttpBargeInMonitor();
+        if (this._activeSpeech === pipeline) {
+          this._activeSpeech = null;
+          if (this.currentAudio) this.currentAudio.pause();
+          this._stopAudioPlayback();
+          if (voiceInput) this._cancelHttpBargeInMonitor();
+          this._setState('isSpeaking', false);
+        }
       },
     };
   }

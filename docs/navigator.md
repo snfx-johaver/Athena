@@ -16,11 +16,11 @@ The existing Frost composer and microphone remain in the existing conversation.
 - Inspectable leave-by calculation with explicit arrival, parking, walking,
   transfer, uncertainty and preparation buffers, supplied in seconds.
 - Journey stages and day-path/transition analysis from supplied accepted,
-  timezone-aware commitments. Private, online, declined, tentative, all-day,
+  timezone-aware commitments. Private, cancelled, online, declined, tentative, all-day,
   missing-location and out-of-office commitments are excluded from routing.
 - An authenticated, CSRF-protected native gateway bridge. The native plugin
   checks current invocation/operator authority and physical session identity.
-- Existing Weather capability consumption for a matching configured destination.
+- Destination/arrival-window forecasts through the existing Weather capability.
   Current conditions are **not** presented as an arrival forecast.
 - Explicit location consent, lazy map loading, bounded overview geometry,
   keyboard controls, reduced-motion styling and reviewed navigation handoff.
@@ -34,6 +34,12 @@ The existing Frost composer and microphone remain in the existing conversation.
   that the user is driving or replace turn-by-turn navigation.
 - Temporary conversation state and explicitly saved journey intent. A different
   conversation cannot reuse the prior selection or pointer context.
+- Reviewed Frost request drafts for today's source-backed Day Path, a calendar
+  travel-block proposal, Audi preparation and native journey monitoring.
+  Journey-specific drafts bind the displayed conversation, session, journey,
+  route and revision; they neither execute tools nor overwrite an existing
+  composer draft. Pending synchronization, conversation changes and driving-safe
+  presentation prevent stale button requests. Missing prerequisites are explicit.
 
 These are source-level capabilities, not a claim of live deployment acceptance.
 `npm run test:navigator` exercises production calculation, storage, provider and
@@ -175,7 +181,39 @@ frame budgets.
 These are requested budgets, **not measured live Google-map performance**.
 Reduced motion removes particle flow and redraw scheduling while idle;
 document hiding cancels redraws, and minimizing/closing releases the overlay.
-The compact orb remains a lightweight static icon surface, not a new renderer.
+The compact orb uses lightweight SVG orbits and a plan core, not a new renderer.
+Its route/stale/checking states describe route data, not verified vehicle readiness.
+
+On supported browsers a 780 ms coordinated transition folds the actual projected
+route into the compact orb and unfolds it back into map space. The destination
+moves with the route, the map resolves underneath and controls resolve last.
+The existing map renderer supplies screen geometry; the transition preserves
+every projected route vertex and creates no separate WebGL context, JavaScript
+animation loop or source request. Closing retains the map until the fold ends,
+then releases it. Selection, day preview and journey identity remain in Frost.
+Map input, route replacement, conversation changes, hiding and reduced-motion
+changes cancel animations and release their timers. Reduced motion, an off-screen
+orb/route, absent projection or unsupported SVG path interpolation uses immediate
+presentation instead; it does not fabricate geometry or claim a cinematic pass.
+Coordinate-free visual metrics include local morph state, point count and the
+requested duration. Real Google-map alignment and device performance still need
+live supported-browser/mobile qualification. An isolated browser fixture checked
+actual SVG path interpolation, destination alignment and interruption cleanup in
+634- and 360-pixel panels. The embedded browser requested reduced motion, which
+the normal control honored; interpolation was tested with an explicit
+fixture-only motion preference. This is not a live Maps or mobile-device pass.
+
+Day-path calculations retain resolved locations for accepted, non-private
+commitments (plugin 1.0.1 or later). Older plugin receipts remain usable as
+text-only day paths. The map draws only provider-returned transition geometry, with
+distinct impossible/tight/feasible colors and muted expired estimates. Selecting
+a stage or using the keyboard-accessible time slider previews that part of the
+plan; it does not track a person, fetch calendar records, recalculate routes or
+activate monitoring. A travel gap previews the next commitment. Return to journey
+restores the current journey, and driving-safe mode or a conversation switch
+clears the preview. Skipped/private events never acquire spatial markers.
+Frost receives bounded event IDs, location labels, status and preview time, not
+map coordinates, as untrusted display context.
 
 `visualMetrics()` on the widget exposes local, coordinate-free development
 measurements: callback/frame timing, draw calls, triangles, particles and
@@ -186,14 +224,29 @@ normal user-facing copy nor sent to a server.
 An absent vector ID, unavailable context or shader failure explicitly reports
 the cinematic layer unavailable and keeps the standard map and controls usable.
 Cloud map styling belongs to the operator's vector-map configuration; no demo
-map ID, key or instance style is supplied. Existing Weather/Audi observations
-do not currently provide qualified geospatial forecast/vehicle effects, so none
-are fabricated.
+map ID, key or instance style is supplied. A configured vector map explicitly
+requests Google's stock vector rendering type; unsupported browsers still need
+real runtime qualification. Audi readings do not establish a current vehicle
+location, so no vehicle position or movement is fabricated.
+
+Destination weather reuses the existing enabled Weather service and its fixed
+Open-Meteo provider, without changing its configured widget location. Destination
+requests use UTC and include the current hourly interval. A fresh route and a
+forecast interval containing its arrival time are required; missing, expired,
+local-wall-time-only or out-of-window forecasts remain unavailable/partial.
+The next five intervals bound this view; it is not an unlimited future forecast.
+Available forecasts expose the condition, temperature, rain probability, actual
+observation time and interval. Only the matching current journey destination
+gets that forecast in its marker label, never a different day-path commitment.
+Rain probability alone is not an all-weather safety assessment.
+The shared in-memory Weather cache retains at most 16 location configurations;
+destination reads do not evict the configured widget after every fetch.
+Turning Weather off prevents both new destination requests and cached reads.
 
 This is the first cinematic map layer, **not completion of the cinematic
-addendum**. Spatial day-path/time scrubbing, full orb-to-map spatial continuity,
-source-qualified weather/Audi nodes, camera timing and live/mobile performance
-acceptance remain outstanding.
+addendum**. Spatial plan/time preview and a projected-route orb morph are
+implemented in source, but live spatial continuity, Audi acknowledgements, richer qualified weather/Audi
+visuals, camera timing and live/mobile performance acceptance remain outstanding.
 
 **Audi is sourced from the existing Home Assistant integration.** No separate
 vehicle service or duplicate Audi visualization is introduced. Navigator reuses
@@ -215,9 +268,24 @@ service, Graph account or direct browser calendar access is introduced.
 The existing M365 account/resource policy and exact calendar-write approvals
 remain authoritative. Direct-source retrieval and travel-block proposal
 integration still need qualification against its actual native tool contracts.
+Plugin 1.0.2 accepts source event IDs up to the calendar capability's 512-character
+limit and validates boolean privacy/status flags before any routing; malformed
+flags fail the whole calculation rather than exposing a private location.
+Cancelled events remain non-spatial. The new calendar controls draft requests
+through Frost; no browser-side Graph client or calendar write is introduced.
 
-Governed travel watchers, direct calendar-source retrieval/travel-block proposals,
-destination-window weather qualification, cross-widget Awareness/Action Horizon
+Stock native automation discovery advertises caller-scoped creation even where
+management visibility is restricted. Such a restriction is not evidence that
+creation is unavailable, nor permission to recreate a hidden known job.
+Navigator guidance now routes requested monitoring to that discovered native
+contract, requiring finite expiry, bounded headless read-only checks, visible
+journey/condition/check/response details and native pause/delete controls.
+It requires the actual native creation receipt before claiming activation and
+otherwise reports monitoring blocked. This is orchestration guidance and a
+reviewed request draft, **not an implemented or qualified travel watcher**.
+
+Governed travel watcher integration, direct calendar-source retrieval/travel-block proposals,
+cross-widget Awareness/Action Horizon
 observations and full natural-command qualification remain
 unimplemented. No perpetual timer is presented as an OpenClaw watcher. The
 widget's visible refresh only synchronizes native state; it does not poll traffic.

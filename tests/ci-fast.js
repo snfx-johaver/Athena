@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const vm = require('node:vm');
 const YAML = require('yaml');
 
 const root = path.join(__dirname, '..');
@@ -100,9 +101,35 @@ async function main() {
     assert.equal(result.status, 1, 'Caught network/process denial must still fail the suite');
   }
 
+  const fastRunner = new vm.Script(fs.readFileSync(path.join(root, 'scripts', 'fast-unit-tests.js'), 'utf8'));
+  const runFastControl = source => {
+    let calls = 0;
+    return fastRunner.runInNewContext({
+      __dirname: path.join(root, 'scripts'),
+      process,
+      console: { log() {} },
+      require(name) {
+        if (name !== 'node:child_process') return require(name);
+        return { spawnSync(program, args, options) {
+          assert.equal(program, process.execPath);
+          assert.equal(args[0], '--require');
+          assert.equal(args[1], guard);
+          assert(Number.isInteger(options.timeout) && options.timeout > 0 && options.timeout <= 30000,
+            'Fast suites must retain a finite, bounded deadline');
+          return spawnSync(program, ['--eval', calls++ === 0 ? source : 'process.exit(0)'],
+            { ...options, stdio: 'pipe', encoding: 'utf8' });
+        } };
+      },
+    });
+  };
+  runFastControl('setTimeout(() => {}, 11000)');
+  assert.throws(() => runFastControl('process.exit(7)'), /Fast unit suite failed: .*exit 7/);
+  assert.throws(() => runFastControl('setInterval(() => {}, 1000)'), error => error.code === 'ETIMEDOUT');
+
   const syntaxProbe = path.join(root, 'scripts', 'ci-syntax-probe.cjs');
-  const secretProbe = path.join(root, 'ci-secret-probe.txt');
-  assert(!fs.existsSync(syntaxProbe) && !fs.existsSync(secretProbe), 'Control paths must not overwrite existing files');
+  assert(!fs.existsSync(syntaxProbe), 'Control paths must not overwrite existing files');
+  const secretDirectory = fs.mkdtempSync(path.join(root, '.ci-secret-control-'));
+  const secretProbe = path.join(secretDirectory, 'ci-secret-probe.txt');
   try {
     fs.writeFileSync(syntaxProbe, 'const duplicate = 1; const duplicate = 2;');
     const syntax = spawnSync(process.execPath, [path.join(root, 'scripts', 'check-server-js.js')],
@@ -110,18 +137,30 @@ async function main() {
     assert.equal(syntax.status, 1);
     assert((syntax.stderr || '').includes('ci-syntax-probe.cjs'), 'Syntax runner must identify the planted file');
     fs.unlinkSync(syntaxProbe);
+    fs.mkdirSync(path.join(secretDirectory, 'scripts'));
+    for (const file of ['scripts/scan-secrets.js', '.secretlintrc.json']) {
+      fs.copyFileSync(path.join(root, file), path.join(secretDirectory, file));
+    }
+    fs.writeFileSync(path.join(secretDirectory, 'server.js'), "'use strict';\n");
+    fs.writeFileSync(path.join(secretDirectory, 'package.json'), '{"private":true}\n');
+    for (const args of [['init', '--quiet'], ['add', '--', 'server.js', 'package.json']]) {
+      const git = spawnSync('git', args, { cwd: secretDirectory, encoding: 'utf8' });
+      assert.equal(git.status, 0, `Disposable secret-scan repository failed: ${git.stderr}`);
+    }
+    const scanSecrets = () => spawnSync(process.execPath, [path.join(secretDirectory, 'scripts', 'scan-secrets.js')],
+      { cwd: secretDirectory, encoding: 'utf8', timeout: 60000 });
+    const clean = scanSecrets();
+    assert.equal(clean.status, 0, `Clean secret-scan fixture must pass: ${clean.error?.code || clean.stderr}`);
     fs.writeFileSync(secretProbe, 'GITHUB_TOKEN=' + 'ghp_' + 'A'.repeat(36));
-    const secrets = spawnSync(process.execPath, [path.join(root, 'scripts', 'scan-secrets.js')],
-      { cwd: root, encoding: 'utf8', timeout: 60000 });
+    const secrets = scanSecrets();
     assert.equal(secrets.status, 1, `Planted secret must be rejected, not a scanner failure: ${secrets.error?.code || secrets.signal || secrets.status}`);
     assert((secrets.stdout || '').includes('ci-secret-probe.txt'), 'Scanner must find the untracked planted token');
     assert(!(secrets.stdout || '').includes('ghp_' + 'A'.repeat(36)), 'Secret output must be masked');
   } finally {
-    for (const file of [syntaxProbe, secretProbe]) {
-      if (fs.existsSync(file)) fs.unlinkSync(file);
-    }
+    if (fs.existsSync(syntaxProbe)) fs.unlinkSync(syntaxProbe);
+    fs.rmSync(secretDirectory, { recursive: true, force: true });
   }
-  console.log('CI controls: workflow split, lint, syntax, offline enforcement and masked secrets rejected planted failures');
+  console.log('CI controls: workflow split, lint, syntax, bounded units, offline enforcement and masked secrets rejected planted failures');
 }
 main().catch(error => {
   console.error(error);

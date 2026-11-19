@@ -143,6 +143,10 @@ running; closing it or leaving the conversation stops those reads. The disclosur
 stays open across intermediate updates and the final reply. It shows execution
 activity, not private reasoning, and tool results are not independent proof of
 physical effects or delegated work completing.
+When the native parent yields without a verified delegated reply, Frost keeps
+the original task open and checks its status less often; it does not resend
+the request or treat the ended parent turn as completion. If Activity hits a
+rate limit, automatic Activity reads pause and the panel shows when to retry.
 
 ## How a voice turn moves through it
 
@@ -268,6 +272,9 @@ when the UI delays delivery. Quiet audio exceeding 150 ms resets the onset.
 The existing eleven-poll detector remains available when audio worklets are
 unavailable, with an explicit console warning. It does not change the chat,
 STT or TTS provider.
+Typing or pasting into the Frost composer also interrupts spoken playback.
+The draft stays in the composer until you send it; editing while Frost is
+only thinking does not cancel the pending response.
 The bottom-left transcription indicator uses shared theme surface and text
 tokens for pending, discarded, matched and error outcomes, so it remains
 readable in both light and dark mode.

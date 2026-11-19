@@ -1,6 +1,9 @@
 'use strict';
 
 const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const vm = require('vm');
 const { createChatStreamParser } = require('../public/js/frost/chatStream');
 const { createSpeechChunker } = require('../public/js/frost/speechChunker');
 const { createSpeechPipeline } = require('../public/js/frost/speechPipeline');
@@ -27,6 +30,139 @@ function splitBytes(text, widths) {
 
 async function main() {
   console.log('openclaw-talk-voice-pipeline');
+
+  const source = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
+  const nativeStart = source.indexOf('  createNativeSpeech(');
+  const nativeEnd = source.indexOf('\n  // THE speech-text', nativeStart);
+  assert(nativeStart > 0 && nativeEnd > nativeStart, 'execute the shipped native speech and chunking methods');
+  const browserWindow = {
+    FrostSpeechChunker: { createSpeechChunker },
+    FrostSpeechPipeline: { createSpeechPipeline },
+  };
+  const Controller = vm.runInNewContext(`(class { ${source.slice(nativeStart, nativeEnd)} })`, {
+    window: browserWindow,
+    console,
+  });
+  function nativeFixture() {
+    const synthesized = [];
+    const played = [];
+    const errors = [];
+    let armed = 0;
+    let resumed = 0;
+    const controller = new Controller();
+    Object.assign(controller, {
+      _setState() {}, _cleanForSpeech: text => text,
+      _pauseTriggerSources() { armed++; }, _armHttpBargeIn() {},
+      _cancelHttpBargeInMonitor() {}, _stopAudioPlayback() {},
+      _afterSpeaking() { resumed++; }, onError: error => errors.push(error),
+      _synthesizeSpeech: async text => { synthesized.push(text); return { text }; },
+      _playSynthesized: async handle => { played.push(handle.text); },
+    });
+    return { controller, synthesized, played, errors, get armed() { return armed; },
+      get resumed() { return resumed; } };
+  }
+  const tick = () => new Promise(resolve => setImmediate(resolve));
+  for (const voiceInput of [false, true]) {
+    const f = nativeFixture();
+    const speech = f.controller.createNativeSpeech({ voiceInput });
+    speech.update('The answer is forty-two. ');
+    await tick();
+    assert.deepStrictEqual(f.synthesized, ['The answer is forty-two.'],
+      'native text and voice must synthesize a short sentence before terminal reconciliation');
+    assert.deepStrictEqual(f.played, f.synthesized, 'playback must start before final, not just synthesis');
+    assert.strictEqual(f.armed, voiceInput ? 1 : 0, 'typed output must not arm microphone input');
+    speech.update('The answer is forty-two. ');
+    await speech.finish('The answer is forty-two. More detail only when needed.');
+    await speech.finish('The answer is forty-two. More detail only when needed.');
+    assert.deepStrictEqual(f.synthesized, ['The answer is forty-two.', 'More detail only when needed.'],
+      'cumulative updates and final reconciliation must speak each word exactly once');
+    assert.strictEqual(f.resumed, voiceInput ? 1 : 0, 'only a voice-input turn resumes recording');
+    assert.deepStrictEqual(f.errors, []);
+  }
+  {
+    const f = nativeFixture();
+    const speech = f.controller.createNativeSpeech();
+    speech.update('The answer is forty-two. ');
+    await speech.finish('The answer is forty-two.');
+    assert.deepStrictEqual(f.errors, [], 'trimming final whitespace is not a revised answer');
+    assert.deepStrictEqual(f.synthesized, ['The answer is forty-two.']);
+  }
+  {
+    const f = nativeFixture();
+    const speech = f.controller.createNativeSpeech({ voiceInput: true });
+    speech.update('The answer is forty-two. ');
+    await tick();
+    speech.update('A revised answer replaces the draft.');
+    speech.update('A revised answer replaces the draft. More text.');
+    await speech.finish('A revised answer replaces the draft. More text.');
+    assert.strictEqual(f.errors.length, 1, 'a revised spoken prefix must be surfaced, not silently replayed');
+    assert.deepStrictEqual(f.synthesized, ['The answer is forty-two.']);
+    assert.strictEqual(f.resumed, 1, 'a revised answer must not leave the voice loop stuck');
+  }
+  {
+    const f = nativeFixture();
+    const speech = f.controller.createNativeSpeech();
+    speech.update('Buffered');
+    speech.stop();
+    speech.update('Buffered words must not play.');
+    await speech.finish('Buffered words must not play.');
+    assert.deepStrictEqual(f.synthesized, [], 'reconnect or cancellation discards unsaid text');
+    const stale = f.controller.createNativeSpeech();
+    f.controller._speechGeneration = 1;
+    stale.update('An interrupted response must never play.');
+    await stale.finish('An interrupted response must never play.');
+    assert.deepStrictEqual(f.synthesized, [], 'late terminal callbacks cannot revive an interrupted turn');
+    const old = f.controller.createNativeSpeech({ voiceInput: true });
+    old.update('An older buffered response');
+    const next = f.controller.createNativeSpeech();
+    await old.finish('An older buffered response must not resume.');
+    await next.finish('The new response plays.');
+    assert.deepStrictEqual(f.synthesized, ['The new response plays.'],
+      'a new native response retires an older playback owner');
+    assert.strictEqual(f.resumed, 0, 'an older terminal cannot resume the microphone over its replacement');
+    f.controller.stopNativeSpeech();
+    assert.strictEqual(f.controller._nativeSpeech, null, 'conversation changes release the playback owner');
+  }
+  {
+    const f = nativeFixture();
+    let releasePlayback;
+    f.controller._playSynthesized = () => new Promise(resolve => { releasePlayback = resolve; });
+    const speech = f.controller.createNativeSpeech({ voiceInput: true });
+    speech.update('The answer is forty-two. ');
+    await tick();
+    let finished = false;
+    const completion = speech.finish('The answer is forty-two.').then(() => { finished = true; });
+    await tick();
+    assert.strictEqual(finished, false, 'voice turn completion must wait for actual playback');
+    releasePlayback();
+    await completion;
+    assert.strictEqual(f.resumed, 1);
+  }
+  {
+    const chunkerApi = browserWindow.FrostSpeechChunker;
+    browserWindow.FrostSpeechChunker = null;
+    try {
+      const f = nativeFixture();
+      const speech = f.controller.createNativeSpeech();
+      let releasePlayback;
+      let options;
+      f.controller.speak = (_text, inputOptions) => {
+        options = inputOptions;
+        return new Promise(resolve => { releasePlayback = resolve; });
+      };
+      const completion = speech.finish('A buffered fallback answer.');
+      assert.equal(options.voiceInput, false, 'buffered typed playback must not acquire microphone authority');
+      f.controller.stopNativeSpeech();
+      const generation = f.controller._speechGeneration;
+      assert.equal(generation, 1, 'stopping buffered playback invalidates any late TTS result');
+      speech.stop();
+      assert.equal(f.controller._speechGeneration, generation, 'repeated fallback cleanup cannot invalidate a new owner');
+      releasePlayback();
+      await completion;
+    } finally {
+      browserWindow.FrostSpeechChunker = chunkerApi;
+    }
+  }
 
   const synthesized = [];
   const played = [];
@@ -113,7 +249,9 @@ async function main() {
   console.log('  ok  split network frames are reassembled');
   console.log('  ok  streamed terminal failures remain explicit');
   console.log('  ok  truncated streams remain explicit');
-  console.log('\n4 passed, 0 failed');
+  console.log('  ok  native typed and voice previews play before final without duplication');
+  console.log('  ok  native revisions, interruption and playback ownership remain bounded');
+  console.log('\nAll voice pipeline checks passed');
 }
 
 main().catch((error) => {

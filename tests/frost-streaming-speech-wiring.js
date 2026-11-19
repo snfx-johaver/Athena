@@ -65,7 +65,8 @@ test('voice phrases avoid short sentence resets while retaining bounded streamin
   for (const deltaSize of [1, 7, text.length]) {
     const chunks = collect(settings, deltaSize);
     assert(chunks.length < baseline.length, 'phrase grouping must reduce independent prosody resets');
-    assert(chunks[0].length >= 64 && chunks[0].length <= 220);
+    assert(chunks[0].length >= 16 && chunks[0].length <= 64,
+      'the first phrase must not wait for 64 characters of answer text');
     assert(chunks.every(chunk => chunk.length <= 220), 'provider ceiling must remain enforced');
   }
   const chunker = createSpeechChunker(settings);
@@ -76,6 +77,9 @@ test('voice phrases avoid short sentence resets while retaining bounded streamin
     'Of course. I can help with that. Let me check the details first. The weather is clear tonight.',
     'emitted and buffered phrases must preserve every word exactly once');
   const short = createSpeechChunker(settings);
+  assert.deepEqual(short.push('The answer is forty-two. '), ['The answer is forty-two.'],
+    'a short factual answer must reach synthesis before the terminal event');
+  short.reset();
   short.push('All done.');
   assert.deepEqual(short.flush(), ['All done.'], 'short complete answers must still be spoken');
   const stopped = createSpeechChunker(settings);
@@ -170,7 +174,7 @@ test('THERE IS A FALLBACK IF THE MODULES FAIL TO LOAD', () => {
   assert.match(src, /window\.FrostSpeechPipeline/);
   // Anchored on the definition, not the call site in _doChat, which appears
   // earlier in the file.
-  const start = src.indexOf('_createStreamingSpeech({ syncText } = {}) {');
+  const start = src.indexOf('_createStreamingSpeech({ syncText, voiceInput = true } = {}) {');
   assert.ok(start !== -1, 'could not find the _createStreamingSpeech definition');
   const body = src.slice(start, start + 2000);
   assert.match(body, /if \(!chunkerApi \|\| !pipelineApi\)/,

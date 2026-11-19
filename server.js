@@ -144,6 +144,7 @@ const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./li
 const { createMediaWidgetsRouter } = require('./lib/mediaWidgets');
 const { createMicrosoftTodoRouter } = require('./lib/microsoftTodo');
 const { createNavigator, createNavigatorRouter, createNavigatorAdminRouter } = require('./lib/navigator');
+const { weatherContext: navigatorWeatherContext } = require('./integrations/openclaw/snfx-navigator/journey.cjs');
 const { createUnifiCameraRouter } = require('./lib/unifiCameraWidget');
 const { captureNativeBrowserFrame } = require('./lib/nativeBrowserFrame');
 const {
@@ -1545,21 +1546,24 @@ app.use('/api/frost/navigator', requireAuth, verifyCsrfUnsafe, createNavigatorRo
         return null;
       }
     },
-    readWeather: async (destination) => {
-      const normalized = normalizeSettingsStore(readJSON('settings.json')).settings;
-      const config = resolveWeatherConfig({ ...defaultIntegrations(normalized), ...(normalized.integrations || {}) });
-      const location = destination.coordinates;
-      if (!config.enabled || !location || Math.abs(Number(config.latitude) - location.latitude) > .003
-          || Math.abs(Number(config.longitude) - location.longitude) > .003) {
-        return { status: 'unavailable', journeyImpact: 'The Weather widget is not configured for this destination.' };
+    readWeather: async (destination, signal, route) => {
+      signal?.throwIfAborted();
+      if (!destination?.coordinates) {
+        return { status: 'unavailable', journeyImpact: 'Destination weather requires a resolved location.' };
+      }
+      const routeCurrent = () => Number.isFinite(Date.parse(route?.dataFreshness?.checkedAt))
+        && Date.parse(route.dataFreshness.checkedAt) <= Date.now() + 60000
+        && Date.now() < Math.min(Date.parse(route.dataFreshness.validUntil), Date.parse(route.dataFreshness.checkedAt) + 300000);
+      if (!routeCurrent()) {
+        return { status: 'unavailable', journeyImpact: 'Recalculate the route before checking arrival weather.' };
       }
       try {
-        const forecast = await loadWeatherForecast();
-        return { status: forecast.stale ? 'stale' : 'partial', sourceRef: 'existing-weather-widget',
-          dataFreshness: { checkedAt: forecast.fetchedAt },
-          journeyImpact: forecast.stale ? 'Configured-location forecast is stale. Arrival weather is unconfirmed.'
-            : `${forecast.current.condition} at the destination now. Arrival weather is unconfirmed.` };
+        const forecast = await loadWeatherForecast(undefined, destination.coordinates, signal);
+        signal?.throwIfAborted();
+        if (!routeCurrent()) return { status: 'unavailable', journeyImpact: 'The route expired while checking arrival weather. Recalculate.' };
+        return navigatorWeatherContext(forecast, route.arrivalTime, true);
       } catch {
+        signal?.throwIfAborted();
         logger.warn('app', 'Navigator destination Weather lookup failed', { code: 'navigator-weather-unavailable' });
         return { status: 'unavailable', journeyImpact: 'Weather could not be checked. No weather impact is assumed.' };
       }
@@ -5037,11 +5041,20 @@ app.get('/api/settings/public', (req, res) => {
 
 const weatherForecastCache = new Map();
 
-async function loadWeatherForecast(ip) {
+async function loadWeatherForecast(ip, destination, signal) {
   const normalized = normalizeSettingsStore(readJSON('settings.json')).settings;
   const integrations = { ...defaultIntegrations(normalized), ...(normalized.integrations || {}) };
-  const config = resolveWeatherConfig(integrations);
+  let config = resolveWeatherConfig(integrations);
   if (!config.enabled) return { enabled: false };
+  if (destination) {
+    if (!Number.isFinite(destination.latitude) || Math.abs(destination.latitude) > 90
+        || !Number.isFinite(destination.longitude) || Math.abs(destination.longitude) > 180) {
+      throw new RangeError('Journey weather requires valid destination coordinates');
+    }
+    config = { ...config, latitude: destination.latitude, longitude: destination.longitude,
+      location: 'Journey destination', timezone: 'Etc/UTC' };
+  }
+  signal?.throwIfAborted();
 
   const key = weatherCacheKey(config);
   const now = Date.now();
@@ -5053,17 +5066,23 @@ async function loadWeatherForecast(ip) {
   try {
     const upstream = await fetch(buildForecastUrl(config), {
       headers: { Accept: 'application/json' },
-      signal: AbortSignal.timeout(8000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(8000)]) : AbortSignal.timeout(8000),
     });
     if (!upstream.ok) throw new Error(`weather upstream HTTP ${upstream.status}`);
-    const data = normalizeForecastPayload(await upstream.json(), config, now);
-    weatherForecastCache.clear();
+    const data = normalizeForecastPayload(await upstream.json(), config, now, { includeCurrentHour: !!destination });
+    for (const [cacheKey, entry] of weatherForecastCache) {
+      if (entry.expiresAt <= now) weatherForecastCache.delete(cacheKey);
+    }
+    if (!weatherForecastCache.has(key) && weatherForecastCache.size >= 16) {
+      weatherForecastCache.delete(weatherForecastCache.keys().next().value);
+    }
     weatherForecastCache.set(key, {
       data,
       expiresAt: now + config.refreshMinutes * 60 * 1000,
     });
     return { ...data, stale: false };
   } catch (err) {
+    signal?.throwIfAborted();
     logger.warn('weather', 'Forecast refresh failed', { message: err.message }, ip);
     if (cached && cached.data) {
       return { ...cached.data, stale: true };

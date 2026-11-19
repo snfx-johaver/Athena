@@ -32,8 +32,16 @@
   ];
   const RETRY_DELAYS_MS = [1000, 2000, 4000, 8000, 15000];
   const TASK_RECONCILE_MS = 5000;
+  const CONTINUATION_RECONCILE_MS = 30000;
   const BROWSER_TASK_POLL_MS = 1500;
   const BROWSER_TASK_BACKGROUND_POLL_MS = 15000;
+
+  function retryAfterMs(response, now = Date.now()) {
+    const header = response.headers?.get('Retry-After')?.trim();
+    const delay = !header ? NaN : /^\d+$/.test(header)
+      ? Number(header) * 1000 : Date.parse(header) - now;
+    return Number.isFinite(delay) ? Math.min(2147483647, Math.max(1000, delay)) : 30000;
+  }
 
   function createPoller(options) {
     const schedule = options.schedule || setTimeout;
@@ -130,6 +138,11 @@
     let retryIndex = 0;
     let reconciliation = null;
     let reconnecting = false;
+    let streamDown = false;
+    let readFailed = false;
+    let latestTask = task;
+    let rateLimitDelay = 0;
+    let backingOff = false;
 
     function taskUrl() {
       return '/api/frost/tasks/' + encodeURIComponent(task.id);
@@ -151,12 +164,18 @@
 
     function scheduleReconciliation(immediate) {
       if (stopped || timer !== null) return;
-      const delay = immediate ? 0 : reconnecting
+      const awaitingContinuation = latestTask.error_code === 'native_continuation_unavailable';
+      const delay = Math.max(rateLimitDelay, immediate ? 0 : awaitingContinuation
+        ? CONTINUATION_RECONCILE_MS : reconnecting
         ? RETRY_DELAYS_MS[Math.min(retryIndex, RETRY_DELAYS_MS.length - 1)]
-        : TASK_RECONCILE_MS;
+        : TASK_RECONCILE_MS);
       if (reconnecting && !immediate) retryIndex += 1;
+      backingOff = delay > 0 && (rateLimitDelay > 0 || reconnecting || awaitingContinuation);
       timer = schedule(function() {
         timer = null;
+        backingOff = false;
+        rateLimitDelay = 0;
+        terminalHintSeen = false;
         void reconcile(false);
       }, delay);
     }
@@ -165,10 +184,14 @@
       if (stopped) return Promise.resolve(null);
       terminalHintSeen = terminalHintSeen || terminalHint;
       if (reconciliation) return reconciliation;
+      if (backingOff) return Promise.resolve(null);
+      if (timer !== null) cancelSchedule(timer);
+      timer = null;
 
       let retryImmediately = false;
-      reconciliation = fetchImpl(taskUrl(), { cache: 'no-store' })
+      reconciliation = fetchImpl(taskUrl() + (terminalHint ? '?terminal=true' : ''), { cache: 'no-store' })
         .then(function(response) {
+          if (response.status === 429) rateLimitDelay = retryAfterMs(response);
           if (!response.ok) throw new Error('Task reconciliation returned HTTP ' + response.status);
           return response.json();
         })
@@ -176,6 +199,10 @@
           if (stopped) return null;
           const latest = payload && payload.task;
           if (!latest) throw new Error('Task reconciliation returned no task');
+          latestTask = latest;
+          readFailed = false;
+          reconnecting = streamDown;
+          if (!reconnecting) retryIndex = 0;
           if (typeof options.onSnapshot === 'function') options.onSnapshot(latest);
           if (TERMINAL_STATUSES.has(latest.status)) {
             finish(latest);
@@ -192,8 +219,9 @@
           if (stopped) {
             console.error('[Agent task recovery] terminal callback failed:', error);
           } else {
+            readFailed = true;
             reconnecting = true;
-            options.onReconnecting(task, error);
+            options.onReconnecting(latestTask, error);
           }
           return null;
         })
@@ -204,7 +232,7 @@
             terminalHintSeen = false;
             if (timer !== null) cancelSchedule(timer);
             timer = null;
-            scheduleReconciliation(true);
+            scheduleReconciliation(!readFailed);
           } else {
             scheduleReconciliation();
           }
@@ -216,8 +244,11 @@
       source = new EventSourceImpl(taskUrl() + '/events/stream');
       source.onopen = function() {
         if (stopped) return;
-        reconnecting = false;
-        retryIndex = 0;
+        streamDown = false;
+        if (!readFailed) {
+          reconnecting = false;
+          retryIndex = 0;
+        }
         scheduleReconciliation();
       };
       PROGRESS_EVENTS.forEach(function(eventType) {
@@ -254,11 +285,10 @@
         });
       });
       source.onerror = function() {
-        if (stopped) return;
+        if (stopped || streamDown) return;
+        streamDown = true;
         reconnecting = true;
-        if (timer !== null) cancelSchedule(timer);
-        timer = null;
-        options.onReconnecting(task);
+        options.onReconnecting(latestTask);
         void reconcile(false);
       };
       return { stop, reconcile };
@@ -270,6 +300,7 @@
   return {
     create,
     createPoller,
+    retryAfterMs,
     TERMINAL_STATUSES,
     PROGRESS_EVENTS,
     PASSIVE_EVENTS,

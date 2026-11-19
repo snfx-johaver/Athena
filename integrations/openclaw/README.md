@@ -434,6 +434,17 @@ status and dispatch acceptance do not expose provider queue/generation timing;
 these measurements distinguish app-side setup from later native work without
 claiming a model-start timestamp.
 
+Validated native answer previews feed the existing browser speech pipeline for
+typed and voice-input turns; speech no longer waits for terminal reconciliation.
+The first phrase can start at a sentence boundary after 16 characters, with
+longer subsequent phrases and single-flight XTTS synthesis unchanged. Final
+text supplies only the unspoken suffix. Revisions, reconnects and conversation
+changes stop the old playback rather than replaying a potentially stale answer.
+Terminal event recovery reads an owned persisted terminal receipt directly;
+nonterminal and ordinary recovery reads still reconcile with the native runtime.
+These changes remove application-side waits, not model generation time; offline
+regressions do not establish live end-to-end latency.
+
 The experimental mid-turn schema-pressure patch is not part of the supported
 native image recipe. Its heuristic estimate is not the rendered request.
 Keep that optional precheck disabled: a production pilot
