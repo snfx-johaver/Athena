@@ -22,6 +22,7 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
   await loader;
   const maps = globalThis.google?.maps;
   if (!maps?.importLibrary) throw new Error('Mapping library did not become ready.');
+  const { ColorScheme } = await maps.importLibrary('core');
   await maps.importLibrary('maps');
   await maps.importLibrary('marker');
   const viewport = host.ownerDocument.createElement('div');
@@ -30,14 +31,8 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
   const map = new maps.Map(viewport, {
     center: { lat: 0, lng: 0 }, zoom: 2, mapTypeControl: false, streetViewControl: false,
     fullscreenControl: false, gestureHandling: 'cooperative', keyboardShortcuts: true,
-    ...(configuration.vectorMapId ? { mapId: configuration.vectorMapId } : { styles: [
-      { elementType: 'geometry', stylers: [{ color: '#101821' }] },
-      { elementType: 'labels.text.fill', stylers: [{ color: '#9eafbd' }] },
-      { elementType: 'labels.text.stroke', stylers: [{ color: '#101821' }] },
-      { featureType: 'water', stylers: [{ color: '#07111d' }] },
-      { featureType: 'road', elementType: 'geometry', stylers: [{ color: '#273846' }] },
-      { featureType: 'poi', elementType: 'labels', stylers: [{ visibility: 'off' }] },
-    ] }),
+    colorScheme: ColorScheme.DARK,
+    ...(configuration.vectorMapId ? { mapId: configuration.vectorMapId } : {}),
   });
   let overlays = [];
   let disposed = false;
