@@ -20,7 +20,7 @@ The existing Frost composer and microphone remain in the existing conversation.
   missing-location and out-of-office commitments are excluded from routing.
 - An authenticated, CSRF-protected native gateway bridge. The native plugin
   checks current invocation/operator authority and physical session identity.
-- Existing Weather capability consumption for a matching configured destination.
+- Destination/arrival-window forecasts through the existing Weather capability.
   Current conditions are **not** presented as an arrival forecast.
 - Explicit location consent, lazy map loading, bounded overview geometry,
   keyboard controls, reduced-motion styling and reviewed navigation handoff.
@@ -175,7 +175,27 @@ frame budgets.
 These are requested budgets, **not measured live Google-map performance**.
 Reduced motion removes particle flow and redraw scheduling while idle;
 document hiding cancels redraws, and minimizing/closing releases the overlay.
-The compact orb remains a lightweight static icon surface, not a new renderer.
+The compact orb uses lightweight SVG orbits and a plan core, not a new renderer.
+Its route/stale/checking states describe route data, not verified vehicle readiness.
+
+On supported browsers a 780 ms coordinated transition folds the actual projected
+route into the compact orb and unfolds it back into map space. The destination
+moves with the route, the map resolves underneath and controls resolve last.
+The existing map renderer supplies screen geometry; the transition preserves
+every projected route vertex and creates no separate WebGL context, JavaScript
+animation loop or source request. Closing retains the map until the fold ends,
+then releases it. Selection, day preview and journey identity remain in Frost.
+Map input, route replacement, conversation changes, hiding and reduced-motion
+changes cancel animations and release their timers. Reduced motion, an off-screen
+orb/route, absent projection or unsupported SVG path interpolation uses immediate
+presentation instead; it does not fabricate geometry or claim a cinematic pass.
+Coordinate-free visual metrics include local morph state, point count and the
+requested duration. Real Google-map alignment and device performance still need
+live supported-browser/mobile qualification. An isolated browser fixture checked
+actual SVG path interpolation, destination alignment and interruption cleanup in
+634- and 360-pixel panels. The embedded browser requested reduced motion, which
+the normal control honored; interpolation was tested with an explicit
+fixture-only motion preference. This is not a live Maps or mobile-device pass.
 
 Day-path calculations retain resolved locations for accepted, non-private
 commitments (plugin 1.0.1 or later). Older plugin receipts remain usable as
@@ -218,8 +238,8 @@ destination reads do not evict the configured widget after every fetch.
 Turning Weather off prevents both new destination requests and cached reads.
 
 This is the first cinematic map layer, **not completion of the cinematic
-addendum**. The spatial plan/time preview is implemented, but full orb-to-map
-spatial continuity, Audi acknowledgements, richer qualified weather/Audi
+addendum**. Spatial plan/time preview and a projected-route orb morph are
+implemented in source, but live spatial continuity, Audi acknowledgements, richer qualified weather/Audi
 visuals, camera timing and live/mobile performance acceptance remain outstanding.
 
 **Audi is sourced from the existing Home Assistant integration.** No separate

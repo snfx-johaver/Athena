@@ -31,7 +31,7 @@ export function navigatorRouteVisual(route, now = Date.now()) {
   for (let index = 1; index < lengths.length; index++) lengths[index] /= length;
   const checked = Date.parse(route.dataFreshness?.checkedAt);
   const valid = Date.parse(route.dataFreshness?.validUntil);
-  return { points, lengths, mode: route.mode,
+  return { points, lengths, mode: route.mode, routeId: route.id,
     signature: JSON.stringify([route.id, route.dataFreshness?.checkedAt, points]),
     fresh: Number.isFinite(checked) && Number.isFinite(valid) && checked <= now + 60000 &&
       now < Math.min(valid, checked + 300000),
@@ -134,6 +134,7 @@ export async function createNavigatorVisuals(map, maps, {
   const scene = new THREE.Scene(), camera = new THREE.Camera();
   const motion = doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)');
   let renderer = null, disposed = false, suspended = false, timer = null, activity = false;
+  let projectionCanvas = null;
   let level = Math.max(0, Math.min(2, quality)), autoLevel = level, expensiveFrames = 0;
   let current = null, previous = null, signature = '', nodes = [], projectionDirty = true;
   const cameraMatrix = new Float64Array(16);
@@ -240,6 +241,7 @@ export async function createNavigatorVisuals(map, maps, {
     try {
       renderer?.dispose();
       renderer = new THREE.WebGLRenderer({ canvas: gl.canvas, context: gl, ...gl.getContextAttributes() });
+      projectionCanvas = gl.canvas;
       renderer.autoClear = false;
       renderer.debug.onShaderError = () => fail(new Error('Navigator shader compilation failed.'));
       suspended = false; projectionDirty = true; wake();
@@ -354,12 +356,26 @@ export async function createNavigatorVisuals(map, maps, {
     },
     metrics() { return { ...telemetry, quality: NAVIGATOR_QUALITY[autoLevel].name,
       reducedMotion: motion.matches, hidden: doc.hidden, ready, sharedContext: true }; },
+    screenRoute() {
+      if (!ready || suspended || disposed || projectionDirty || !current || !projectionCanvas?.getBoundingClientRect) return null;
+      const rect = projectionCanvas.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      const points = [];
+      for (let index = 0; index < current.points.length; index++) {
+        const offset = index * 4;
+        if (!(textureData[CAPACITY * 4 + offset] > 0)) return null;
+        points.push({ x: (textureData[offset] + 1) * rect.width / 2,
+          y: (1 - textureData[offset + 1]) * rect.height / 2 });
+      }
+      return { id: current.routeId, fresh: current.fresh && wallNow() < current.expires,
+        points, rect: { left: rect.left, top: rect.top, width: rect.width, height: rect.height } };
+    },
     destroy() {
       if (disposed) return;
       disposed = true; ready = false; suspended = true; clearTimeout(timer); overlay.setMap(null);
       doc.removeEventListener('visibilitychange', visibility); motion.removeEventListener('change', wake);
       for (const mesh of meshes) { mesh.geometry.dispose(); mesh.material.dispose(); }
-      texture.dispose(); renderer?.dispose(); renderer = null; nodes = []; current = previous = null;
+      texture.dispose(); renderer?.dispose(); renderer = null; projectionCanvas = null; nodes = []; current = previous = null;
       telemetry.fps = telemetry.particles = telemetry.drawCalls = telemetry.triangles = telemetry.geometries = telemetry.textures = 0;
     },
   };

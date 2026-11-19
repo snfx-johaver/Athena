@@ -138,6 +138,8 @@ export function createNavigatorWidget(options = {}) {
   let displayState = 'collapsed', map = null, mapLoading = false, mapGeneration = 0;
   let mapRequested = false, localDisplayRequested = false;
   let scrubAt = null;
+  let openingMorph = false, openingDeadline = null;
+  const morph = createNavigatorMorph(panel, orb, mapHost, [form, searchForm, controls, qualityControls, routeList, places]);
   const controllers = new Set();
   function conversation() { return options.conversation?.() || win._frostNavigatorConversation?.() || { id: '' }; }
   function notice(text, error = false) { progress.textContent = text; progress.dataset.state = error ? 'error' : 'ready'; }
@@ -146,16 +148,42 @@ export function createNavigatorWidget(options = {}) {
     return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }).format(new Date(value));
   }
   function destroyMap() { mapGeneration++; map?.destroy(); map = null; mapLoading = false; }
+  function cancelMorph() {
+    openingMorph = false; clearTimeout(openingDeadline); openingDeadline = null;
+    morph.cancel();
+  }
+  function openMorph() {
+    const projection = openingMorph && map?.screenRoute();
+    if (!projection) return;
+    openingMorph = false; clearTimeout(openingDeadline); openingDeadline = null;
+    morph.run('expanding', projection);
+  }
   function setDisplay(value, fromReceipt = false) {
+    const changed = value !== displayState;
+    const wasOpen = ['expanded', 'focused'].includes(displayState);
+    const willOpen = ['expanded', 'focused'].includes(value);
     const wasFocused = displayState === 'focused';
+    const closingRoute = changed && wasOpen && !willOpen ? map?.screenRoute() : null;
+    if (changed) cancelMorph();
     localDisplayRequested = !fromReceipt;
     displayState = value;
     if (state) state.displayState = value;
-    panel.dataset.navigatorDisplay = value;
-    body.hidden = ['collapsed', 'minimized', 'closed'].includes(value);
-    toolbar.hidden = value === 'closed';
-    panel.classList.toggle('frost-navigator-focused', value === 'focused');
-    if (body.hidden) destroyMap(); else if (mapRequested) void loadMap();
+    const apply = () => {
+      panel.dataset.navigatorDisplay = value;
+      body.hidden = !willOpen;
+      toolbar.hidden = value === 'closed';
+      panel.classList.toggle('frost-navigator-focused', value === 'focused');
+      if (body.hidden) destroyMap(); else if (mapRequested) void loadMap();
+    };
+    const folding = changed && closingRoute && active && !state?.drivingSafe && morph.run('collapsing', closingRoute, apply);
+    if (!folding && (changed || !morph.running())) {
+      apply();
+      if (changed && !wasOpen && willOpen && mapRequested && (state?.journey || dayPreview()) && !state.drivingSafe) {
+        openingMorph = true;
+        openingDeadline = setTimeout(() => { openingMorph = false; openingDeadline = null; }, 18000);
+        openMorph();
+      }
+    }
     if (wasFocused && value !== 'focused' && doc.activeElement && panel.contains(doc.activeElement)) options.onFocusExit?.();
   }
   function button(label, handler) {
@@ -217,6 +245,7 @@ export function createNavigatorWidget(options = {}) {
     } finally { clearTimeout(timeout); controllers.delete(controller); }
   }
   function reset(id = '') {
+    cancelMorph();
     generation++; mapRequested = false;
     for (const controller of controllers) controller.abort();
     controllers.clear(); destroyMap(); state = null; receipt = null; conversationId = id;
@@ -230,6 +259,7 @@ export function createNavigatorWidget(options = {}) {
     if (busy || !active) return;
     if (conversationId !== conversation().id) reset(conversation().id);
     busy = true; panel.setAttribute('aria-busy', 'true');
+    updateOrb();
     map?.activity('checking');
     notice(['calculate-route', 'compare-travel-modes'].includes(input.operation) ? 'Checking routes...' : 'Updating journey...');
     const current = generation;
@@ -243,6 +273,7 @@ export function createNavigatorWidget(options = {}) {
       if (current === generation) notice(error.name === 'AbortError' ? 'Navigator request timed out or was cancelled. Refresh before retrying.' : error.message, true);
     } finally {
       busy = false; panel.setAttribute('aria-busy', 'false');
+      updateOrb();
       map?.activity(panel.dataset.voiceState || 'idle');
     }
   }
@@ -277,10 +308,10 @@ export function createNavigatorWidget(options = {}) {
     const version = ++mapGeneration;
     mapStatus.textContent = 'Loading map...';
     try {
-      const module = await import('./navigatorMap.js?v=5');
+      const module = await import('./navigatorMap.js?v=6');
       if (version !== mapGeneration || !active || body.hidden) return;
       const created = await module.createNavigatorMap(mapHost, receipt?.mapConfiguration, {
-        onSelect: select, onView: value => { mapView = value; }, quality: visualQuality,
+        onSelect: select, onView: value => { mapView = value; openMorph(); }, quality: visualQuality,
         onVisualStatus: status => {
           if (version !== mapGeneration) return;
           if (status.startsWith('quality:')) {
@@ -290,13 +321,15 @@ export function createNavigatorWidget(options = {}) {
           mapStatus.textContent = status === 'ready' ? 'Google vector map. Route energy shows a plan, not live vehicle tracking.'
             : status === 'unconfigured' ? 'Google map. Cinematic visuals require a configured vector map ID.'
               : 'Google map. Cinematic WebGL layer unavailable; standard route controls remain available.';
+          if (status === 'ready') openMorph();
+          else cancelMorph();
         },
       });
       if (version !== mapGeneration || !active || body.hidden) { created.destroy(); return; }
       map = created; updateMap();
       map.drivingSafe(state?.drivingSafe === true, visualQuality);
       map.activity(busy ? 'checking' : panel.dataset.voiceState || 'idle');
-    } catch (error) { if (version === mapGeneration) mapStatus.textContent = error.message; }
+    } catch (error) { if (version === mapGeneration) { cancelMorph(); mapStatus.textContent = error.message; } }
     finally { if (version === mapGeneration) mapLoading = false; }
   }
   function dayPreview() {
@@ -306,8 +339,15 @@ export function createNavigatorWidget(options = {}) {
     return row ? { eventId: row.id, time: new Date(scrubAt).toISOString() } : null;
   }
   function updateMap() {
+    updateOrb();
     map?.update(state?.journey, state?.places, { dayPath: state?.dayPath || [],
       selectedDayEventId: dayPreview()?.eventId || null, weather: receipt?.journeyWeather });
+  }
+  function updateOrb() {
+    const preview = dayPreview(), journey = state?.journey;
+    const route = preview ? state.dayPath.find(row => row.id === preview.eventId)?.route
+      : journey?.routeOptions.find(row => row.id === journey.selectedRouteId);
+    morph.update(route, panel.getAttribute('aria-busy') === 'true');
   }
   function updateDaySelection() {
     const preview = dayPreview();
@@ -330,7 +370,7 @@ export function createNavigatorWidget(options = {}) {
     routeList.replaceChildren(); places.replaceChildren(); path.replaceChildren(); components.replaceChildren(); day.replaceChildren();
     const journey = state?.journey;
     const drivingSafe = state?.drivingSafe === true;
-    if (drivingSafe) scrubAt = null;
+    if (drivingSafe) { scrubAt = null; cancelMorph(); }
     panel.dataset.drivingSafe = String(drivingSafe);
     safeMode.setAttribute('aria-pressed', String(drivingSafe));
     safeNotice.hidden = !drivingSafe;
@@ -439,8 +479,8 @@ export function createNavigatorWidget(options = {}) {
   return {
     element: panel,
     start() { if (!active) { active = true; tick(); } },
-    stop() { active = false; clearTimeout(timer); for (const controller of controllers) controller.abort(); destroyMap(); },
-    destroy() { this.stop(); reset(); panel.remove(); },
+    stop() { active = false; clearTimeout(timer); cancelMorph(); for (const controller of controllers) controller.abort(); destroyMap(); },
+    destroy() { this.stop(); reset(); morph.destroy(); panel.remove(); },
     refresh,
     setDisplay,
     clear() { reset(); },
@@ -456,11 +496,136 @@ export function createNavigatorWidget(options = {}) {
           ({ id: row.id, name: row.place.name, start: row.start, end: row.end, status: row.status, source: row.source })),
         visiblePlaces: state.places.map(place => ({ id: place.id, name: place.symbolicName || place.name })) };
     },
-    visualMetrics() { return map?.metrics() || { ready: false, sharedContext: false }; },
+    visualMetrics() { return { ...(map?.metrics() || { ready: false, sharedContext: false }), morph: morph.metrics() }; },
     voiceState(value) {
       panel.dataset.voiceState = value;
       map?.activity(busy && value !== 'interrupted' ? 'checking' : value);
       if (!busy) notice(value === 'degraded' ? 'Microphone unavailable. Frost text input remains available.' : `Frost: ${value}`);
+    },
+  };
+}
+
+export function navigatorMorphPaths(projection, orb, panel) {
+  const rect = projection?.rect, source = projection?.points;
+  if ([rect, orb, panel].some(value => !value || ![value.left, value.top, value.width, value.height].every(Number.isFinite)
+        || value.width <= 0 || value.height <= 0)
+      || orb.top < panel.top || orb.left < panel.left || orb.top + orb.height > panel.top + panel.height
+      || !Array.isArray(source) || source.length < 2 || source.length > 1500
+      || source.some(point => !Number.isFinite(point.x) || !Number.isFinite(point.y)
+        || point.x < 0 || point.x > rect.width || point.y < 0 || point.y > rect.height)) return null;
+  const points = [], divisions = Math.max(1, Math.ceil(24 / (source.length - 1)));
+  for (let index = 0; index < source.length - 1; index++) {
+    for (let part = 0; part < divisions; part++) {
+      const fraction = part / divisions, a = source[index], b = source[index + 1];
+      points.push({ x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction });
+    }
+  }
+  points.push(source.at(-1));
+  const compact = points.map((_, index) => {
+    const angle = -.78 * Math.PI + index / (points.length - 1) * Math.PI * 1.56;
+    const radius = Math.min(orb.width, orb.height) * .36;
+    return { x: orb.left - panel.left + orb.width / 2 + Math.cos(angle) * radius,
+      y: orb.top - panel.top + orb.height / 2 + Math.sin(angle) * radius };
+  });
+  const expanded = points.map(point => ({ x: rect.left - panel.left + point.x, y: rect.top - panel.top + point.y }));
+  const path = values => values.map((point, index) => `${index ? 'L' : 'M'}${point.x.toFixed(2)},${point.y.toFixed(2)}`).join(' ');
+  return { compact: path(compact), expanded: path(expanded), compactEnd: compact.at(-1), expandedEnd: expanded.at(-1),
+    points: points.length };
+}
+
+export function createNavigatorMorph(panel, orb, map, controls) {
+  const doc = panel.ownerDocument, win = doc.defaultView || window;
+  const motion = win.matchMedia?.('(prefers-reduced-motion: reduce)');
+  const svg = (tag, attributes = {}) => {
+    const element = doc.createElementNS('http://www.w3.org/2000/svg', tag);
+    for (const [name, value] of Object.entries(attributes)) element.setAttribute(name, value);
+    return element;
+  };
+  const compact = svg('svg', { viewBox: '0 0 40 40', 'aria-hidden': 'true', class: 'frost-navigator-orb-scene' });
+  const arc = svg('path', { d: 'M9.21,11.08 A14,14 0 1,1 9.21,28.92', class: 'frost-navigator-orb-arc' });
+  compact.append(svg('circle', { cx: 20, cy: 20, r: 18, class: 'frost-navigator-orb-ring' }),
+    svg('circle', { cx: 20, cy: 20, r: 9, class: 'frost-navigator-orb-ring' }),
+    arc, svg('circle', { cx: 20, cy: 20, r: 3, class: 'frost-navigator-orb-core' }));
+  orb.replaceChildren(compact);
+  const layer = svg('svg', { 'aria-hidden': 'true', class: 'frost-navigator-morph' });
+  const route = svg('path', { class: 'frost-navigator-morph-route' });
+  const destination = svg('circle', { cx: 0, cy: 0, r: 5, class: 'frost-navigator-morph-destination' });
+  layer.append(route, destination); layer.setAttribute('hidden', ''); panel.append(layer);
+  let animations = [], deadline = null, complete = null, routeId = null, disposed = false;
+  let inertControls = [];
+  let metrics = { state: 'idle', reason: null, points: 0, durationMilliseconds: 780 };
+  function cancel() {
+    clearTimeout(deadline); deadline = null;
+    const finish = complete; complete = null;
+    const previous = animations; animations = [];
+    for (const animation of previous) { animation.onfinish = animation.oncancel = null; animation.cancel(); }
+    for (const [control, wasInert] of inertControls) control.inert = wasInert;
+    inertControls = [];
+    layer.setAttribute('hidden', ''); delete panel.dataset.navigatorMorph;
+    metrics.state = 'idle';
+    finish?.();
+  }
+  const interrupt = () => cancel();
+  doc.addEventListener?.('visibilitychange', interrupt);
+  motion?.addEventListener?.('change', interrupt);
+  for (const name of ['pointerdown', 'wheel', 'keydown']) map.addEventListener(name, interrupt, { passive: true });
+  return {
+    running: () => animations.length > 0,
+    cancel,
+    update(selected, checking) {
+      if (routeId && routeId !== selected?.id) cancel();
+      routeId = selected?.id || null;
+      const fresh = Date.parse(selected?.dataFreshness?.checkedAt) <= Date.now() + 60000
+        && Date.now() < Math.min(Date.parse(selected?.dataFreshness?.validUntil), Date.parse(selected?.dataFreshness?.checkedAt) + 300000);
+      orb.dataset.journeyState = checking ? 'checking' : !selected ? 'empty' : fresh ? 'route' : 'stale';
+    },
+    run(direction, projection, onFinish) {
+      cancel();
+      metrics.reason = disposed ? 'disposed' : motion?.matches ? 'reduced-motion' : doc.hidden ? 'hidden'
+        : !route.animate || !win.CSS?.supports?.('d', 'path("M0,0 L1,1")') ? 'path-animation-unavailable' : null;
+      if (metrics.reason) return false;
+      layer.removeAttribute('hidden');
+      const bounds = layer.getBoundingClientRect();
+      const paths = navigatorMorphPaths(projection, compact.getBoundingClientRect(), bounds);
+      if (!paths) { layer.setAttribute('hidden', ''); metrics.reason = 'projection-unavailable'; return false; }
+      const expanding = direction === 'expanding';
+      layer.setAttribute('viewBox', `0 0 ${bounds.width} ${bounds.height}`);
+      panel.dataset.navigatorMorph = direction; routeId = projection.id;
+      layer.dataset.fresh = String(projection.fresh === true);
+      const from = expanding ? paths.compact : paths.expanded, to = expanding ? paths.expanded : paths.compact;
+      const a = expanding ? paths.compactEnd : paths.expandedEnd, b = expanding ? paths.expandedEnd : paths.compactEnd;
+      const settings = { duration: 780, easing: 'linear', fill: 'both' };
+      complete = onFinish || null;
+      metrics = { state: direction, reason: null, points: paths.points, durationMilliseconds: 780 };
+      inertControls = controls.map(control => [control, control.inert === true]);
+      for (const control of controls) control.inert = true;
+      const primary = route.animate([
+        { d: `path("${from}")`, opacity: 1, offset: 0 },
+        { d: `path("${from}")`, opacity: 1, offset: .16, easing: 'cubic-bezier(.22,.7,.2,1)' },
+        { d: `path("${to}")`, opacity: 1, offset: .86 },
+        { d: `path("${to}")`, opacity: 0, offset: 1 },
+      ], settings);
+      animations = [primary, destination.animate([
+        { transform: `translate(${a.x}px,${a.y}px)`, opacity: 1, offset: 0 },
+        { transform: `translate(${a.x}px,${a.y}px)`, opacity: 1, offset: .16, easing: 'cubic-bezier(.22,.7,.2,1)' },
+        { transform: `translate(${b.x}px,${b.y}px)`, opacity: 1, offset: .86 },
+        { transform: `translate(${b.x}px,${b.y}px)`, opacity: 0, offset: 1 },
+      ], settings), orb.animate([{ transform: 'scale(1)' }, { transform: 'scale(1.12)', offset: expanding ? .16 : .86 },
+        { transform: 'scale(1)' }], settings),
+      map.animate(expanding ? [{ opacity: 0 }, { opacity: 0, offset: .3 }, { opacity: 1, offset: .86 }, { opacity: 1 }]
+        : [{ opacity: 1 }, { opacity: 0, offset: .7 }, { opacity: 0 }], settings),
+      ...controls.map(control => control.animate(expanding
+        ? [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 0, offset: .7 }, { opacity: 1, transform: 'translateY(0)' }]
+        : [{ opacity: 1 }, { opacity: 0, offset: .25 }, { opacity: 0 }], settings))];
+      primary.onfinish = primary.oncancel = cancel;
+      deadline = setTimeout(cancel, 900);
+      return true;
+    },
+    metrics: () => ({ ...metrics }),
+    destroy() {
+      disposed = true; cancel(); layer.remove();
+      doc.removeEventListener?.('visibilitychange', interrupt); motion?.removeEventListener?.('change', interrupt);
+      for (const name of ['pointerdown', 'wheel', 'keydown']) map.removeEventListener?.(name, interrupt);
     },
   };
 }

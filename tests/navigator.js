@@ -73,6 +73,78 @@ test('map energy rejects invalid geometry and stops at the real freshness bounda
   ] }, at);
   assert.ok(Math.abs(dateline.lengths[1] - .5) < .00001, 'arclength must not take the long way around the dateline');
 });
+test('orb morph preserves every projected route vertex and rejects unrenderable geometry', () => {
+  const dom = fixtureDom();
+  const { navigatorMorphPaths } = dom.load('navigatorWidget.js', ['navigatorMorphPaths']);
+  const projection = { id: 'route', points: [{ x: 10, y: 10 }, { x: 100, y: 60 }, { x: 320, y: 180 }],
+    rect: { left: 20, top: 90, width: 350, height: 220 } };
+  const orb = { left: 10, top: 10, width: 28, height: 28 };
+  const panel = { left: 0, top: 0, width: 400, height: 400 };
+  const paths = navigatorMorphPaths(projection, orb, panel);
+  assert.equal(paths.points, 25);
+  assert.equal((paths.compact.match(/[ML]/g) || []).length, paths.points);
+  assert.equal((paths.expanded.match(/[ML]/g) || []).length, paths.points);
+  assert.ok(paths.expanded.includes('L120.00,150.00'), 'densification must not cut across an original route bend');
+  assert.deepEqual(paths.expandedEnd, { x: 340, y: 270 });
+  assert.equal(navigatorMorphPaths({ ...projection, points: [{ x: NaN, y: 0 }, { x: 1, y: 1 }] }, orb, panel), null);
+  assert.equal(navigatorMorphPaths({ ...projection, points: [{ x: -1, y: 0 }, { x: 1, y: 1 }] }, orb, panel), null);
+  assert.equal(navigatorMorphPaths({ ...projection, points: Array(1501).fill({ x: 1, y: 1 }) }, orb, panel), null);
+  assert.equal(navigatorMorphPaths(projection, orb, { ...panel, width: 0 }), null);
+  assert.equal(navigatorMorphPaths(projection, { ...orb, top: -20 }, panel), null, 'a scrolled-out orb must not fly in from outside');
+});
+test('orb morph coordinates real path, destination, map and controls, reverses and cleans up on interruption', () => {
+  const dom = fixtureDom(), animations = [], motion = { matches: false, addEventListener() {}, removeEventListener() {} };
+  dom.globals.window.CSS = { supports: () => true };
+  dom.globals.window.matchMedia = () => motion;
+  const { createNavigatorMorph } = dom.load('navigatorWidget.js', ['createNavigatorMorph']);
+  const panel = dom.document.createElement('section'), orb = dom.document.createElement('button');
+  const map = dom.document.createElement('div'), control = dom.document.createElement('button');
+  panel.append(orb, map, control);
+  panel.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 400 });
+  const morph = createNavigatorMorph(panel, orb, map, [control]);
+  orb.querySelector('svg').getBoundingClientRect = () => ({ left: 10, top: 10, width: 28, height: 28 });
+  panel.querySelectorAll('svg')[1].getBoundingClientRect = panel.getBoundingClientRect;
+  for (const element of panel.querySelectorAll('path,circle,button,div')) element.animate = (frames, options) => {
+    const animation = { frames, options, element, cancelled: false, cancel() { this.cancelled = true; } };
+    animations.push(animation); return animation;
+  };
+  const projection = { id: 'route', fresh: true, points: [{ x: 10, y: 10 }, { x: 320, y: 180 }],
+    rect: { left: 20, top: 90, width: 350, height: 220 } };
+  let closed = 0;
+  assert.equal(morph.run('expanding', projection), true);
+  assert.equal(morph.metrics().durationMilliseconds, 780);
+  assert.equal(morph.running(), true);
+  assert.equal(control.inert, true, 'faded controls must not receive invisible pointer or keyboard actions');
+  const expanded = animations[0].frames.at(-1).d, collapsed = animations[0].frames[0].d;
+  assert.notEqual(expanded, collapsed, 'the route shape must change; an opacity-only crossfade is not a morph');
+  assert.equal(animations.find(row => row.element === control).frames[1].offset, .7, 'controls resolve last');
+  assert.equal(animations.find(row => row.element === map).frames[1].offset, .3);
+  assert.ok(animations.every(row => row.options.duration >= 600 && row.options.duration <= 900));
+  animations[0].onfinish();
+  assert.equal(morph.running(), false); assert.equal(dom.timers.size, 0);
+  assert.equal(control.inert, false);
+  assert.ok(animations.every(row => row.cancelled));
+  const start = animations.length;
+  assert.equal(morph.run('collapsing', projection, () => { closed++; }), true);
+  assert.equal(animations[start].frames[0].d, expanded);
+  assert.equal(animations[start].frames.at(-1).d, collapsed);
+  assert.equal(closed, 0, 'map disposal must wait for the fold');
+  map.fire('pointerdown');
+  assert.equal(closed, 1, 'user map input interrupts without losing local lifecycle completion');
+  assert.equal(morph.running(), false);
+  morph.cancel(); assert.equal(closed, 1);
+  motion.matches = true;
+  const count = animations.length;
+  assert.equal(morph.run('expanding', projection), false);
+  assert.equal(morph.metrics().reason, 'reduced-motion');
+  assert.equal(animations.length, count);
+  motion.matches = false;
+  morph.run('collapsing', projection, () => { closed++; });
+  morph.update({ id: 'different-route' }, false);
+  assert.equal(closed, 2, 'a new selected route must not inherit the previous animation');
+  assert.equal(morph.running(), false); assert.equal(dom.timers.size, 0);
+  morph.destroy();
+});
 test('Admin Google setup preserves private keys, refuses stale saves and requires exact readback', async () => {
   const configured = { serverKeyFile: 'private-fixture-file', browserKey: 'browser-key-fixture-value', vectorMapId: 'fixture-vector' };
   let saved = null, dropWrites = false;
@@ -238,7 +310,8 @@ test('shared-map visuals surface shader failure, release resources and never des
     setMap() {}
     requestRedraw() {}
   } }, { document: doc, loadThree: async () => THREE, onStatus: value => statuses.push(value), wallNow: () => at, now: () => 100 });
-  const gl = { canvas: { clientWidth: 800 }, drawingBufferWidth: 800, drawingBufferHeight: 400, getContextAttributes: () => ({}) };
+  const gl = { canvas: { clientWidth: 800, getBoundingClientRect: () => ({ left: 12, top: 30, width: 800, height: 400 }) },
+    drawingBufferWidth: 800, drawingBufferHeight: 400, getContextAttributes: () => ({}) };
   const transformer = { fromLatLngAltitude(value) {
     projections.push({ ...value });
     const matrix = new Float64Array(16);
@@ -249,15 +322,20 @@ test('shared-map visuals surface shader failure, release resources and never des
   const receipt = await f.change({ operation: 'calculate-route', origin, destination });
   overlay.onContextRestored({ gl });
   visual.update(receipt.state.journey.routeOptions[0], [destination.coordinates]);
+  assert.equal(visual.screenRoute(), null, 'pending geometry must never borrow a previous projection');
   overlay.onDraw({ gl, transformer });
   assert.equal(rendererOptions.context, gl);
   assert.equal(rendererOptions.canvas, gl.canvas);
   assert.equal(visual.metrics().ready, true);
   assert.equal(visual.metrics().particles, 0, 'reduced motion must not render flowing particles');
+  assert.equal(visual.screenRoute().id, receipt.state.journey.selectedRouteId);
+  assert.equal(visual.screenRoute().points[0].x, (origin.coordinates.longitude + 1) * 400);
+  assert.equal(visual.screenRoute().fresh, true);
   assert.ok(projections.some(point => point.lat === destination.coordinates.latitude && point.lng === destination.coordinates.longitude));
   shaderFailure = true;
   overlay.onDraw({ gl, transformer });
   assert.equal(visual.metrics().ready, false, 'a failed shader must not retain an earlier ready signal');
+  assert.equal(visual.screenRoute(), null, 'an unavailable map context cannot supply morph geometry');
   assert.equal(statuses.at(-1), 'unavailable');
   assert.equal(resets, 2, 'shared GL state must reset even after shader failure');
   visual.destroy();

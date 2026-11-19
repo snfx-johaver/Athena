@@ -1,4 +1,4 @@
-import { createNavigatorVisuals } from './navigatorVisuals.js?v=2';
+import { createNavigatorVisuals } from './navigatorVisuals.js?v=3';
 
 let loader = null;
 let loadedKey = '';
@@ -159,6 +159,7 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
       else { visuals?.quality(quality); fit(); }
     },
     activity(value) { visuals?.activity(value); },
+    screenRoute() { return visuals?.screenRoute() || null; },
     metrics() { return visuals?.metrics() || { ready: false, sharedContext: false }; },
     destroy() {
       disposed = true; clearTimeout(viewTimer); clearTimeout(cameraTimer); clearTimeout(visualDeadline); visuals?.destroy(); visuals = null;
