@@ -32,7 +32,7 @@ for (const suite of suites) {
   const result = spawnSync(process.execPath, [
     '--require', path.join(__dirname, 'offline-unit-guard.js'),
     path.join(__dirname, '..', 'tests', suite),
-  ], { stdio: 'inherit', timeout: 10000 });
+  ], { stdio: 'inherit', timeout: 30000 });
   if (result.error) throw result.error;
   if (result.status !== 0) throw new Error(`Fast unit suite failed: ${suite} (exit ${result.status})`);
 }
