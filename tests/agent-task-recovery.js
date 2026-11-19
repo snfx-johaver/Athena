@@ -213,10 +213,14 @@ async function main() {
   create({
     task,
     EventSource: FakeEventSource,
-    fetch: () => Promise.resolve({
-      ok: true,
-      json: () => Promise.resolve({ task: { ...task, status: 'failed', error_code: 'runtime_failed' } }),
-    }),
+    fetch: url => {
+      assert.strictEqual(url, '/api/frost/tasks/' + task.id + '?terminal=true',
+        'terminal hints request the durable receipt without redundant native reconciliation');
+      return Promise.resolve({
+        ok: true,
+        json: () => Promise.resolve({ task: { ...task, status: 'failed', error_code: 'runtime_failed' } }),
+      });
+    },
     onProgress() {},
     onReconnecting() {},
     onTerminal(latest) { immediateTerminal.push(latest); },

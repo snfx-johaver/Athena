@@ -9180,6 +9180,7 @@
 
       function startNativeConversation(agentId) {
         if (historyClearing || chatInFlight) return Promise.resolve();
+        window.Frost?.voiceController?.stopNativeSpeech?.();
         browserConversationGeneration += 1;
         if (nativeBrowserView) nativeBrowserView.close();
         nativeComposer.reset();
@@ -9353,6 +9354,7 @@
                   if (body.ok !== true) throw new Error('Native archive was not confirmed.');
                   return refreshConversationList().then(function() {
                     if (currentConversationId !== conversation.id || browserConversationGeneration !== archiveGeneration) return;
+                    window.Frost?.voiceController?.stopNativeSpeech?.();
                     browserConversationGeneration += 1;
                     if (nativeBrowserView) nativeBrowserView.close();
                     nativeComposer.reset();
@@ -9479,6 +9481,7 @@
       function openConversation(id) {
         if (!id) return Promise.resolve();
         if (historyClearing) return Promise.resolve();
+        window.Frost?.voiceController?.stopNativeSpeech?.();
         if (nativeConversationMode) nativeConversationReadOnly = true;
         var clearGeneration = historyClearGeneration;
         if (nativeBrowserView) nativeBrowserView.close();
@@ -11925,14 +11928,30 @@
         var cancellationMessage = null;
         var taskRecovery;
         var nativeActivity = null;
+        var nativeSpeech = nativeTurn && window.Frost?.voiceController?.createNativeSpeech
+          ? window.Frost.voiceController.createNativeSpeech({ voiceInput: surface === 'voice' }) : null;
         var settleVoiceTask;
         var voiceTaskCompletion = surface === 'voice' ? new Promise(function(resolve) {
           settleVoiceTask = resolve;
         }) : null;
         function finishVoiceTask(result) {
+          var playback = Promise.resolve();
+          if (nativeSpeech) {
+            if (result?.status === 'completed' && ownsConversation() && turn.generation === clientTurnGeneration) {
+              playback = nativeSpeech.finish(result.result_summary || '');
+            } else nativeSpeech.stop();
+          }
+          playback = playback.catch(function(error) {
+            console.error('[Frost] Native speech failed:', error);
+            window.Frost.voiceController.onError('Voice response could not be played. Read the answer in chat.');
+          });
           if (!settleVoiceTask) return;
-          settleVoiceTask(result || null);
+          var settle = settleVoiceTask;
           settleVoiceTask = null;
+          playback.then(function() {
+            settle(result && nativeSpeech
+              ? { ...result, speechHandled: result.status === 'completed' } : result || null);
+          });
         }
         var turn = beginClientTurn(function() {
           hideTyping();
@@ -12145,6 +12164,7 @@
           var nativeAnswerLastSequence = -1;
           var nativeAnswerStreamGap = false;
           var nativeAnswerTruncated = false;
+          var nativeAnswerSpeechReady = false;
           function renderNativeAnswerPreview() {
             if (!nativeAnswerText && !nativeAnswerTruncated) return;
             if (!nativeAnswerPreview) {
@@ -12159,6 +12179,7 @@
             nativeAnswerPreview = null;
             nativeAnswerLastSequence = -1;
             nativeAnswerTruncated = false;
+            nativeAnswerSpeechReady = false;
             if (disableStream) nativeAnswerStreamGap = true;
           }
           function showNativeAnswerDelta(eventData) {
@@ -12174,6 +12195,7 @@
                 || typeof metadata.replace !== 'boolean') return;
             nativeAnswerLastSequence = metadata.sequence;
             if (metadata.replace) {
+              nativeAnswerSpeechReady = true;
               nativeAnswerText = metadata.text.slice(0, 32000);
               nativeAnswerTruncated = metadata.text.length > nativeAnswerText.length;
             } else if (!nativeAnswerTruncated) {
@@ -12183,6 +12205,10 @@
               nativeAnswerText += addition;
             }
             renderNativeAnswerPreview();
+            if (nativeSpeech) {
+              if (nativeAnswerTruncated) nativeSpeech.stop();
+              else if (nativeAnswerSpeechReady) nativeSpeech.update(nativeAnswerText);
+            }
           }
           function renderVisibleApproval(envelope) {
             var nativeSignature = envelope.nativeOwner ? JSON.stringify(envelope) : null;
@@ -12463,6 +12489,7 @@
               if (visibleNativeApproval || nativeDecisionInFlight) return;
               if (nativeTurn) {
                 clearNativeAnswerPreview(true);
+                if (nativeSpeech) nativeSpeech.stop();
                 taskMessage.innerHTML = formatMarkdown(waitingForNativeContinuation ? nativeContinuationNotice
                   : 'Connection interrupted; checking the existing reply without resending.', 'assistant');
                 if (nativeActivity) taskMessage.appendChild(nativeActivity);
@@ -12533,7 +12560,7 @@
                     privacyLabel: taskExecution.privacyLabel,
                     routingReason: taskExecution.routingReason,
                   }, conversationGeneration);
-                  if (surface !== 'voice' && latest.status === 'completed' && latest.result_summary) {
+                  if (surface !== 'voice' && !nativeSpeech && latest.status === 'completed' && latest.result_summary) {
                     document.dispatchEvent(new CustomEvent('frost-response', {
                       detail: { text: latest.result_summary },
                     }));

@@ -230,6 +230,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       && event.correlationId === 'reserved-run'
       && event.runtimeRunId === event.correlationId));
     assert(deltas.every(event => event.text.length <= 4096));
+    assert.equal(deltas[0].replace, true, 'the first preview identifies a complete starting prefix for speech');
     assert(deltas.every(event => !/[\uD800-\uDBFF]$/.test(event.text)
       && !/^[\uDC00-\uDFFF]/.test(event.text)),
     'Coalescing must not split UTF-16 surrogate pairs');
@@ -240,8 +241,11 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     const end = app.indexOf('          function renderVisibleApproval(', start);
     assert(start >= 0 && end > start);
     const appended = [];
+    const spoken = [];
+    let speechStops = 0;
     const context = vm.createContext({
       nativeTurn: true,
+      nativeSpeech: { update: text => spoken.push(text), stop: () => { speechStops++; } },
       ownsConversation: () => true,
       turn: { generation: 7 },
       clientTurnGeneration: 7,
@@ -260,18 +264,30 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       replace: false,
       ...overrides,
     } });
-    delta(1, '<img src=x onerror=alert(1)>');
-    assert.equal(appended[0].textContent, '<img src=x onerror=alert(1)>');
+    delta(0, 'A missed prefix must not become spoken tail content.');
+    assert.equal(spoken.length, 0, 'joining a transient stream late waits for an authoritative starting prefix');
+    delta(1, '<img src=x onerror=alert(1)>', { replace: true });
+    assert.equal(appended.at(-1).textContent, '<img src=x onerror=alert(1)>');
+    assert.deepEqual(spoken, ['<img src=x onerror=alert(1)>'],
+      'only the owned, validated preview may reach speech before completion');
     assert.equal(appended[0].innerHTML, undefined, 'untrusted stream text must never be rendered as markup');
     delta(2, 'foreign', { correlationId: 'foreign-run', runtimeRunId: 'foreign-run' });
     delta(2, 'mismatched runtime', { runtimeRunId: 'foreign-run' });
     delta(2, 'x'.repeat(4097));
-    assert.equal(appended.length, 1, 'foreign and oversized deltas are rejected');
+    assert.equal(appended.length, 2, 'foreign and oversized deltas are rejected');
+    assert.equal(spoken.length, 1, 'foreign or malformed deltas cannot be spoken');
     delta(2, 'replacement', { replace: true });
     assert.equal(appended.at(-1).textContent, 'replacement');
+    assert.equal(spoken.at(-1), 'replacement', 'native speech reconciles cumulative replacements, not duplicate deltas');
+    delta(3, 'x'.repeat(4096));
+    for (let sequence = 4; sequence < 12; sequence++) delta(sequence, 'x'.repeat(4096));
+    assert(speechStops > 0, 'a truncated preview must stop speech rather than skip words');
+    const rendered = appended.length;
     context.clearNativeAnswerPreview(true);
-    delta(3, 'must not reappear');
-    assert.equal(appended.length, 2, 'reconnect disables deltas until authoritative reconciliation');
+    const spokenCount = spoken.length;
+    delta(12, 'must not reappear');
+    assert.equal(appended.length, rendered, 'reconnect disables deltas until authoritative reconciliation');
+    assert.equal(spoken.length, spokenCount, 'disabled streams cannot restart speech');
     const terminal = app.slice(app.indexOf('            onTerminal: function(latest) {'));
     assert.match(terminal, /clearNativeAnswerPreview\(true\)/);
     assert.match(terminal, /var body = nativeTurn \? latest\.result_summary/);
