@@ -62,12 +62,18 @@ function leaveBy(appointmentStart, route, buffers = {}) {
 }
 function acceptedCommitments(events) {
   return events.map(event => {
-    if (!event || typeof event !== 'object' || typeof event.id !== 'string' || !event.id || event.id.length > 200) {
+    if (!event || typeof event !== 'object' || typeof event.id !== 'string' || !event.id || event.id.length > 512) {
       fail('invalid-calendar-event', 'Commitments need stable identifiers and timezone-aware times.');
+    }
+    if (!['accepted', 'tentative', 'declined', 'unknown'].includes(event.response)
+        || ['private', 'cancelled', 'allDay', 'online', 'outOfOffice'].some(key =>
+          event[key] !== undefined && typeof event[key] !== 'boolean')) {
+      fail('invalid-calendar-event', 'Commitments need an explicit attendance response and boolean privacy/status flags.');
     }
     const start = instant(event.start), end = instant(event.end);
     if (Date.parse(end) < Date.parse(start)) fail('invalid-calendar-event', 'Commitment end precedes its start.');
-    const skipped = event.private === true ? 'private event' : event.response !== 'accepted' ? 'attendance not confirmed'
+    const skipped = event.private === true ? 'private event' : event.cancelled === true ? 'cancelled event'
+      : event.response !== 'accepted' ? 'attendance not confirmed'
       : event.allDay === true ? 'all-day event' : event.online === true ? 'online event'
         : event.outOfOffice === true ? 'out of office' : !event.location ? 'missing location' : null;
     return { id: event.id, start, end, location: skipped ? null : event.location, skipped };

@@ -16,7 +16,7 @@ The existing Frost composer and microphone remain in the existing conversation.
 - Inspectable leave-by calculation with explicit arrival, parking, walking,
   transfer, uncertainty and preparation buffers, supplied in seconds.
 - Journey stages and day-path/transition analysis from supplied accepted,
-  timezone-aware commitments. Private, online, declined, tentative, all-day,
+  timezone-aware commitments. Private, cancelled, online, declined, tentative, all-day,
   missing-location and out-of-office commitments are excluded from routing.
 - An authenticated, CSRF-protected native gateway bridge. The native plugin
   checks current invocation/operator authority and physical session identity.
@@ -34,6 +34,12 @@ The existing Frost composer and microphone remain in the existing conversation.
   that the user is driving or replace turn-by-turn navigation.
 - Temporary conversation state and explicitly saved journey intent. A different
   conversation cannot reuse the prior selection or pointer context.
+- Reviewed Frost request drafts for today's source-backed Day Path, a calendar
+  travel-block proposal, Audi preparation and native journey monitoring.
+  Journey-specific drafts bind the displayed conversation, session, journey,
+  route and revision; they neither execute tools nor overwrite an existing
+  composer draft. Pending synchronization, conversation changes and driving-safe
+  presentation prevent stale button requests. Missing prerequisites are explicit.
 
 These are source-level capabilities, not a claim of live deployment acceptance.
 `npm run test:navigator` exercises production calculation, storage, provider and
@@ -262,8 +268,23 @@ service, Graph account or direct browser calendar access is introduced.
 The existing M365 account/resource policy and exact calendar-write approvals
 remain authoritative. Direct-source retrieval and travel-block proposal
 integration still need qualification against its actual native tool contracts.
+Plugin 1.0.2 accepts source event IDs up to the calendar capability's 512-character
+limit and validates boolean privacy/status flags before any routing; malformed
+flags fail the whole calculation rather than exposing a private location.
+Cancelled events remain non-spatial. The new calendar controls draft requests
+through Frost; no browser-side Graph client or calendar write is introduced.
 
-Governed travel watchers, direct calendar-source retrieval/travel-block proposals,
+Stock native automation discovery advertises caller-scoped creation even where
+management visibility is restricted. Such a restriction is not evidence that
+creation is unavailable, nor permission to recreate a hidden known job.
+Navigator guidance now routes requested monitoring to that discovered native
+contract, requiring finite expiry, bounded headless read-only checks, visible
+journey/condition/check/response details and native pause/delete controls.
+It requires the actual native creation receipt before claiming activation and
+otherwise reports monitoring blocked. This is orchestration guidance and a
+reviewed request draft, **not an implemented or qualified travel watcher**.
+
+Governed travel watcher integration, direct calendar-source retrieval/travel-block proposals,
 cross-widget Awareness/Action Horizon
 observations and full natural-command qualification remain
 unimplemented. No perpetual timer is presented as an OpenClaw watcher. The

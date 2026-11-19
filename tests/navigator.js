@@ -566,24 +566,43 @@ test('arrival-weather callback requires a current route before and after the sou
   await assert.rejects(read(destination, controller.signal, route), { name: 'AbortError' });
   assert.equal(warnings.length, 1, 'cancellation must not be disguised as an ordinary Weather failure');
 });
-test('calendar analysis skips private, unaccepted, online and all-day events and detects impossible travel', async () => {
+test('calendar analysis excludes cancelled/private commitments and retains full source IDs while detecting impossible travel', async () => {
   const base = { start: '2026-11-15T09:00:00+01:00', end: '2026-11-15T10:00:00+01:00', response: 'accepted', location: 'Place' };
   const events = [
     { ...base, id: 'private', private: true }, { ...base, id: 'online', online: true },
     { ...base, id: 'declined', response: 'declined' }, { ...base, id: 'tentative', response: 'tentative' },
     { ...base, id: 'all-day', allDay: true }, { ...base, id: 'missing', location: null },
+    { ...base, id: 'cancelled', cancelled: true },
   ];
   assert(acceptedCommitments(events).every(event => event.skipped && event.location === null));
   const f = fixture();
+  f.provider.geocode = async () => { throw Error('A cancelled commitment must never reach mapping'); };
   const response = await f.change({ operation: 'build-day-path', events: [
-    { ...base, id: 'first', location: origin },
+    { ...base, id: 'x'.repeat(512), location: origin },
+    { ...base, id: 'cancelled', cancelled: true, location: 'Must not reach the provider',
+      start: '2026-11-15T09:20:00+01:00', end: '2026-11-15T09:40:00+01:00' },
     { ...base, id: 'second', start: '2026-11-15T10:10:00+01:00', end: '2026-11-15T11:00:00+01:00', location: destination },
   ] });
-  assert.equal(response.result[1].status, 'impossible');
-  assert.equal(response.result[1].slackSeconds, -1200);
+  assert.equal(response.result[0].id, 'x'.repeat(512));
+  assert.equal(response.result[1].status, 'cancelled event');
+  assert.equal(response.result[1].place, undefined);
+  assert.equal(response.result[2].status, 'impossible');
+  assert.equal(response.result[2].slackSeconds, -1200);
   assert.deepEqual(response.result[0].place.coordinates, origin.coordinates);
-  assert.deepEqual(response.result[1].place.coordinates, destination.coordinates);
+  assert.deepEqual(response.result[2].place.coordinates, destination.coordinates);
   assert.equal(f.routes(), 1);
+});
+test('malformed calendar privacy/status flags fail the whole calculation before any routing or state write', async () => {
+  const f = fixture();
+  const base = { id: 'event', start: '2026-11-15T09:00:00Z', end: '2026-11-15T10:00:00Z',
+    response: 'accepted', location: origin };
+  for (const change of [{ id: 'x'.repeat(513) }, { response: undefined },
+    ...['private', 'cancelled', 'allDay', 'online', 'outOfOffice'].map(key => ({ [key]: 'true' }))]) {
+    await assert.rejects(f.change({ operation: 'build-day-path', events: [base, { ...base, ...change }] }),
+      { code: 'invalid-calendar-event' });
+    assert.equal(f.state(), null);
+    assert.equal(f.routes(), 0);
+  }
 });
 test('range sufficiency never becomes vehicle readiness and stale state cannot confirm range', () => {
   const snapshot = { connectivity: 'connected', estimatedRangeKm: 100, batterySoc: 70,
@@ -728,7 +747,7 @@ test('day time scrubbing is local, exposes bounded plan references and clears in
   await f.change({ operation: 'build-day-path', events: [
     { id: 'one', response: 'accepted', location: origin, start: '2026-11-15T09:00:00Z', end: '2026-11-15T10:00:00Z' },
     { id: 'two', response: 'accepted', location: destination, start: '2026-11-15T10:10:00Z', end: '2026-11-15T11:00:00Z' },
-    { id: 'private', private: true, location: 'Never reveal this', start: '2026-11-15T12:00:00Z', end: '2026-11-15T13:00:00Z' },
+    { id: 'private', response: 'unknown', private: true, location: 'Never reveal this', start: '2026-11-15T12:00:00Z', end: '2026-11-15T13:00:00Z' },
   ] });
   let requests = 0, id = 'day-conversation';
   const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
@@ -768,6 +787,71 @@ test('day time scrubbing is local, exposes bounded plan references and clears in
   await settle();
   assert.equal(dom.timers.size, 0);
 });
+test('native request controls preserve composer drafts, bind current journey identity and never execute effects', async () => {
+  const dom = fixtureDom();
+  const { createNavigatorWidget, draftNavigatorRequest } = dom.load('navigatorWidget.js',
+    ['createNavigatorWidget', 'draftNavigatorRequest']);
+  const composer = dom.document.createElement('input');
+  dom.document.body.append(composer);
+  const f = fixture();
+  let id = 'native-request-conversation', requests = 0, proposals = 0, pause = false, release;
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
+    propose(text) { proposals++; return draftNavigatorRequest(composer, text); },
+    fetch: async (_url, init) => {
+      requests++;
+      if (pause) await new Promise(resolve => { release = resolve; });
+      return new Response(JSON.stringify({ ...await f.execute(JSON.parse(init.body)), conversationId: id }));
+    } });
+  dom.document.body.append(widget.element);
+  const click = label => dom.button(widget.element, label).fire('click');
+  const reference = () => JSON.parse(composer.value.split('\n').at(-1));
+  click('Ask Frost to monitor');
+  assert.equal(proposals, 0, 'an inactive widget must not draft against an old conversation');
+  widget.start(); await settle();
+  click('Ask Frost to monitor');
+  assert.equal(proposals, 0, 'monitoring requires a journey');
+  click("Build today's Day Path through Frost");
+  assert.equal(proposals, 1, 'source retrieval can be requested before there is a journey');
+  assert.match(composer.value, /existing authorized native M365/);
+  assert.equal(reference().journeyId, null);
+  assert.equal(requests, 1, 'a draft must not fetch calendar data or execute a tool');
+  const saved = composer.value;
+  click("Build today's Day Path through Frost");
+  assert.equal(composer.value, saved, 'the existing user draft must survive a second request');
+  assert.match(widget.element.querySelector('[role="status"]').textContent, /was not drafted/);
+  await f.change({ operation: 'calculate-route', origin, destination });
+  await widget.refresh();
+  const before = requests;
+  for (const label of ['Prepare Audi through Frost', 'Ask Frost to monitor']) {
+    composer.value = ''; click(label);
+    assert.deepEqual(reference(), { conversationId: id, sessionId: f.state().sessionId,
+      widgetInstanceId: f.state().widgetInstanceId, revision: f.state().revision,
+      journeyId: f.state().journey.id, routeId: f.state().journey.selectedRouteId });
+    assert.doesNotMatch(composer.value, /latitude|longitude/);
+    assert.equal(requests, before, 'native effects and scheduling remain behind the reviewed Frost send');
+  }
+  const count = proposals;
+  composer.value = ''; click('Review calendar travel block');
+  assert.equal(proposals, count, 'a travel block needs an actual leave-by calculation');
+  await f.change({ operation: 'calculate-leave-by', appointmentStart: '2026-11-14T15:00:00Z' });
+  await widget.refresh();
+  click('Review calendar travel block');
+  assert.match(composer.value, /proposal for this journey, not a calendar write/);
+  assert.equal(reference().revision, f.state().revision);
+  pause = true;
+  const refreshing = widget.refresh();
+  await settle();
+  const synchronizedCount = proposals;
+  click('Prepare Audi through Frost');
+  assert.equal(proposals, synchronizedCount, 'pending synchronization must not draft stale effects');
+  assert.equal(typeof release, 'function');
+  release(); await refreshing;
+  id = 'different-conversation';
+  click('Prepare Audi through Frost');
+  assert.equal(proposals, synchronizedCount, 'a conversation switch invalidates all old action references');
+  widget.destroy();
+  assert.equal(dom.timers.size, 0);
+});
 test('real widget retains selected context, renders routes, clears on conversation switches and cleans up', async () => {
   const dom = fixtureDom();
   const { createNavigatorWidget, navigatorPresentationIntent } = dom.load('navigatorWidget.js',
@@ -787,7 +871,7 @@ test('real widget retains selected context, renders routes, clears on conversati
   };
   const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
     openWidget: value => openedWidgets.push(value),
-    propose: value => proposals.push(value),
+    propose: value => { proposals.push(value); return true; },
     onFocusExit: () => { focusExits++; dom.document.body.focus(); },
     fetch: async (_url, init) => new Response(JSON.stringify({ ...await (id === 'conversation-one' ? f : unrelated)
       .execute(JSON.parse(init.body)), conversationId: id })) });

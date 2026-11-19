@@ -3,7 +3,7 @@ import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2'
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=8';
 import { createMediaWidget } from './mediaWidgets.js?v=3';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=3';
-import { createNavigatorWidget, navigatorPresentationIntent } from './navigatorWidget.js?v=8';
+import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=9';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=3';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=3';
 import { createVisualWidgets } from './visualWidgets.js?v=10';
@@ -1632,10 +1632,7 @@ async function setupVoice() {
         const result = applyTargetedWidgetCommand({ action: 'open', ids: [id] }, `Open ${id} widget`);
         if (result?.message) contextNotice.textContent = result.message;
       },
-      propose: text => {
-        const input = panel.querySelector('.frost-input');
-        if (input) { input.value = text; input.focus(); }
-      },
+      propose: text => draftNavigatorRequest(panel.querySelector('.frost-input'), text),
       onFocusExit: () => panel.querySelector('.frost-input')?.focus(),
     });
     window._frostNavigatorContext = id => navigatorWidget.context(id);
