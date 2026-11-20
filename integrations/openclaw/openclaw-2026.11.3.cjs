@@ -86,7 +86,7 @@ const OUTPUTS = Object.freeze({
   'subagent-registry-CNgt32Tr.mjs': '868357a62c5b93303318201b496dde1e72c2ac9a63dcac6001817a1483bf2d32',
   'subagent-announce.requester-settle-wake-DI4F6XN7.mjs': 'dfd5b4c0795583b07f57aee739088d2929c99fedec656e732b44f7599ee119d4',
   'subagent-announce-delivery-CU46fhr_.mjs': '19a9996aeca259517069e457c25249d0c9e93d85081914e5cf80ae7992dfba03',
-  'subagent-completion-mutation.kernel-xxmbtVKz.mjs': '0d3dc8d8cf9113c6cf6ff52e709bb756849abe49cead9c6383b3f6d3c308666e',
+  'subagent-completion-mutation.kernel-xxmbtVKz.mjs': 'b7767b21f6d3532c8d99e9c0763fa57ca13b5a758b5d3bba6ddb970129e7e9c7',
   'session-request-targets-B779cLQY.mjs': 'bd15b933996b2c3c716b52680a69f4f9bbfadca346dca6e73a14fe65ac94ab86',
   'chat-send-handler-AW_x8mEX.mjs': '3d5cb5c1bdf6f1d1a1cfb8177007efc66acfa860ea698368a22ec8fc56fa22ef',
   'agent-runner-run-Cz9eRY7D.mjs': '0405bf95e0a42ddf1d6215fdf772afae601fb92484cf4fc378255ae0860f3206',
@@ -115,6 +115,17 @@ function sha256(bytes) {
 function replaceOnce(source, before, after) {
   if (source.split(before).length !== 2) throw new Error('OpenClaw 2026.11.3 import anchor missing or ambiguous');
   return source.replace(before, after);
+}
+
+function patchRetiringContinuationReceipts(source) {
+  const write = '\twriteSubagentRunValuesInDatabase(database, rows.map(({ row }) => row), retiredRunIds);';
+  return "import { archiveNativeContinuity } from './snfx-native-continuity-sql.mjs';\n"
+    + replaceOnce(source, write,
+      '\t// Retiring mutations are excluded from rows; archive their final state before deletion.\n'
+      + '\tconst retiringContinuations = mutations.filter(({ retire, subagent }) => retire && subagent.nativeContinuity);\n'
+      + '\tif (retiringContinuations.length) archiveNativeContinuity(database.db,\n'
+      + '\t\tretiringContinuations.map(({ subagent }) => bindSubagentRunRecord(subagent)), []);\n'
+      + write);
 }
 
 function prepareOpenClaw2026113Patch(root) {
@@ -217,7 +228,7 @@ function prepareOpenClaw2026113Patch(root) {
   for (const [name, target] of continuation) {
     const input = authority.get(name) ?? source.get(name);
     const content = target === 'subagent-completion-mutation.kernel-B8NByZr3.mjs'
-      ? patchNativeContinuityKernel2026111(input)
+      ? patchRetiringContinuationReceipts(patchNativeContinuityKernel2026111(input))
       : target === 'agent-runner-run-DG5k7lnU.mjs'
         ? patchNativeContinuationProducer2026111(target, input)
         : patchNativeContinuationProducer(target, input);

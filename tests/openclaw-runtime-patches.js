@@ -995,6 +995,66 @@ function checkOpenClawCandidate(root, candidate = {
   }
 }
 
+async function checkGreenContinuationRetirement(root) {
+  const { DatabaseSync } = require('node:sqlite');
+  const { createNativeContinuityJournal } =
+    await import('../integrations/openclaw/native-continuity-journal.mjs');
+  const { archiveNativeContinuity, readNativeContinuity } = createNativeContinuityJournal(() => false);
+  const file = path.join(root, 'dist', 'subagent-completion-mutation.kernel-xxmbtVKz.mjs');
+  const extract = source => {
+    const body = source.match(/^function commitCompletionMutations\(database, mutations\) \{[\s\S]*?^\}/m);
+    assert.ok(body, 'Expected one pinned native commit function');
+    return body[0];
+  };
+  const unpatched = extract(fs.readFileSync(file, 'utf8'));
+  const patched = extract(candidate2026113.prepareOpenClaw2026113Patch(root).get(file));
+  const requester = { sessionKey: 'agent:main:dashboard:test', sessionId: 'parent',
+    sessionLifecycleRevision: 'generation', agentId: 'main' };
+  const pending = { version: 1, originalRunId: 'root', requester,
+    batch: { runIds: ['child'], yieldGeneration: 1, attempt: 1 },
+    status: 'admitted', admission: { ...requester, runId: 'successor' } };
+  const visible = { ...pending, status: 'visible',
+    terminalReceipt: { runId: 'successor', sessionId: 'parent', terminalDisposition: 'visible' },
+    terminalReply: { disposition: 'visible', text: 'exact final' } };
+  const bind = subagent => ({ run_id: subagent.runId, child_session_key: 'agent:main:subagent:child',
+    requester_session_key: requester.sessionKey, payload_json: JSON.stringify(subagent) });
+  function run(source, record, failDelete = false) {
+    const db = new DatabaseSync(':memory:');
+    try {
+      db.exec(`CREATE TABLE subagent_runs (
+        run_id TEXT PRIMARY KEY, child_session_key TEXT, requester_session_key TEXT, payload_json TEXT);
+        BEGIN IMMEDIATE;`);
+      const old = bind({ runId: 'child', nativeContinuity: pending });
+      db.prepare('INSERT INTO subagent_runs VALUES (?, ?, ?, ?)').run(...Object.values(old));
+      archiveNativeContinuity(db, [old], []);
+      db.exec('COMMIT; BEGIN IMMEDIATE;');
+      const write = (database, rows, ids) => {
+        archiveNativeContinuity(database.db, rows, ids);
+        if (failDelete) throw new Error('planted registry delete failure');
+        for (const id of ids) db.prepare('DELETE FROM subagent_runs WHERE run_id = ?').run(id);
+      };
+      const commit = vm.compileFunction(`${source}\nreturn commitCompletionMutations;`,
+        ['archiveNativeContinuity', 'bindSubagentRunRecord', 'writeSubagentRunValuesInDatabase'])(
+        archiveNativeContinuity, bind, write);
+      const apply = () => commit({ db }, [{ retire: true, subagent: { runId: 'child', nativeContinuity: record } }]);
+      if (failDelete) {
+        assert.throws(apply, /planted registry delete failure/);
+        db.exec('ROLLBACK');
+      } else {
+        assert.deepEqual(apply().retiredRunIds, ['child']);
+        db.exec('COMMIT');
+      }
+      assert.equal(db.prepare('SELECT count(*) AS n FROM subagent_runs').get().n, failDelete ? 1 : 0);
+      return readNativeContinuity(db, { type: 'subagents.continuity', runId: 'root', requester }).continuation;
+    } finally { db.close(); }
+  }
+  assert.equal(run(unpatched, visible).status, 'unavailable', 'Old kernel loses the final receipt on retirement');
+  assert.equal(run(patched, visible).terminalReply?.text, 'exact final');
+  assert.equal(run(patched, pending).status, 'unavailable', 'Unfinished work must not become a visible reply');
+  assert.equal(run(patched, visible, true).status, 'pending', 'Failed retirement must roll back the receipt');
+  console.log('OpenClaw 2026.11.3 continuation retirement: exact receipt preserved, missing receipt and rollback stay fail-closed.');
+}
+
 (async () => {
   checkCompactionThinkingOverride();
   await checkDeferredSearch();
@@ -1019,7 +1079,9 @@ function checkOpenClawCandidate(root, candidate = {
   }
   if (process.argv[2] === '--openclaw-2026.11.3-root') {
     assert.ok(process.argv[3], 'Pass the extracted OpenClaw 2026.11.3 /app root');
-    checkOpenClawCandidate(path.resolve(process.argv[3]), {
+    const root = path.resolve(process.argv[3]);
+    await checkGreenContinuationRetirement(root);
+    checkOpenClawCandidate(root, {
       ...candidate2026113, prepare: candidate2026113.prepareOpenClaw2026113Patch,
     }, BROWSER_SCOPE_INPUTS_2026_11_3);
     console.log('OpenClaw 2026.11.3 candidate: source/output pins, browser scopes, import closure, syntax and rejecting no-write drift controls passed.');
