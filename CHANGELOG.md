@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.57.3](https://github.com/snfx-johaver/Athena/compare/v5.57.2...v5.57.3) (2026-11-20)
+
+
+### Fixed
+
+* **openclaw:** retain verified delegated replies on retirement ([#365](https://github.com/snfx-johaver/Athena/issues/365)) ([a7a73a7](https://github.com/snfx-johaver/Athena/commit/a7a73a784f9330d956f7122a4e8d7604eb1cb1bd))
+
 ## [5.57.2](https://github.com/snfx-johaver/Athena/compare/v5.57.1...v5.57.2) (2026-11-19)
 
 
