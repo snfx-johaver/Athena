@@ -616,7 +616,10 @@ The opt-in source qualifiers in `scripts/qualify-native-continuation.cjs`,
 `scripts/qualify-native-continuation-runtime.cjs` cover pinned actual owner
 functions and disposable installed SQLite/kernel/worker paths. Their synthetic
 inputs do not establish model execution, external effects or production
-readiness. The runtime recipe prepares every pinned owner before writing any
+readiness. In 2026.11.3, the completion kernel archives the post-settlement
+receipt for retiring children in the same transaction before deleting their
+registry rows. Deleting a child without a final receipt still cannot produce
+a visible result. The runtime recipe prepares every pinned owner before writing any
 output and composes caller changes with the existing native authority bridge.
 
 ## Native Home Assistant setup
