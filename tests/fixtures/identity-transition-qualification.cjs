@@ -267,6 +267,15 @@ async function main() {
     assert.throws(() => driver(next).restore(checkpointDir, checkpoint), /different reviewed deployment/);
     assert.equal(calls.length, count);
   });
+  check('blindly changing checkpoint manifest review still fails the archived review check', () => {
+    const before = Object.fromEntries(files.map(file => [file, hash(fs.readFileSync(path.join(checkpointDir, file)))]));
+    const start = calls.length;
+    assert.throws(() => driver(next).restore(checkpointDir, { ...checkpoint, existingReviewSha256: newHash }),
+      /Checkpoint inventory mismatch/);
+    assert.deepEqual(Object.fromEntries(files.map(file => [file, hash(fs.readFileSync(path.join(checkpointDir, file)))])), before);
+    assert(!calls.slice(start).some(args => args[0] === 'docker' &&
+      (args[1] === 'load' || args.some(arg => arg.startsWith('DROP DATABASE')))));
+  });
   check('changed independent identity, database identity and mount each refuse validation', () => {
     inventory[id('7')].State.StartedAt = stamp;
     assert.throws(() => driver(next).validateConfig(), /Independent service/);
