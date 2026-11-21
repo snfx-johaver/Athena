@@ -6,12 +6,16 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawn } = require('node:child_process');
 const EXPECTED = 'f674e593a8b02e46a8522ba1f221cdaba79223ca2bd380af6e56830798552acb';
+const WATCH = "process.on('disconnect',()=>process.kill(process.pid,'SIGKILL'));"
+  + "if(!process.connected)process.kill(process.pid,'SIGKILL');"
+  + "process.channel.unref();require('node:vm').runInThisContext(process.argv[1]);";
 const digest = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const same = (a, b) => a.dev === b.dev && a.ino === b.ino;
 
 function run(source, request) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['-e', source], { stdio: ['pipe', 'pipe', 'pipe'] });
+    const child = spawn(process.execPath, ['-e', WATCH, source],
+      { stdio: ['pipe', 'pipe', 'pipe', 'ipc'] });
     const chunks = [];
     let size = 0, settled = false;
     const finish = (error, output) => {

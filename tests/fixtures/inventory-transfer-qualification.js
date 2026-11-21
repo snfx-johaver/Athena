@@ -270,12 +270,15 @@ async function main() {
     assert.deepEqual(fs.readFileSync(activeLeftover), source);
     fs.writeFileSync(path.join(item.root, 'release'), '');
     const deadline = Date.now() + 5000;
-    while (fs.existsSync(path.join(item.root, 'recovery/host.lock'))) {
-      if (Date.now() > deadline) throw new Error('orphan runner did not settle');
+    while (fs.readFileSync(path.join(item.root, 'calls'), 'utf8').trim().split('\n').length < 6) {
+      if (Date.now() > deadline) throw new Error('orphan inventory worker did not settle');
       await new Promise(resolve => setTimeout(resolve, 10));
     }
+    await new Promise(resolve => setTimeout(resolve, 100));
     assert.deepEqual(fs.readFileSync(activeLeftover), source);
-    pass('bootstrap SIGKILL retains stage; orphan runner can continue and release its own locks');
+    assert.ok(fs.existsSync(path.join(item.root, 'recovery/host.lock')));
+    assert.ok(fs.existsSync(path.join(item.root, 'requests/pending.lock/owner.json')));
+    pass('bootstrap SIGKILL retains stage and guard locks; orphan read worker can still continue');
 
     console.log(`RESULT ${count} controls passed; synthetic fixture only`);
   } finally { fs.rmSync(base, { recursive: true }); }
