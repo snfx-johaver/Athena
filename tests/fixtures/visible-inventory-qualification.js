@@ -7,6 +7,7 @@ const { spawn } = require('node:child_process');
 const { enqueue } = require('../../lib/updateSpool');
 const { withHostLock } = require('../../scripts/athena-host');
 
+if (process.version !== 'v24.20.0') throw new Error('Node v24.20.0 is required for this qualification');
 const shell = path.join(__dirname, 'visible-inventory-transfer.sh');
 const entrypoint = fs.readFileSync(shell, 'utf8');
 const boot = fs.readFileSync(path.join(__dirname, 'visible-inventory-bootstrap.js'));
@@ -18,8 +19,14 @@ const root = process.env.FAKE_ROOT, args = process.argv.slice(2);
 const runnerPid = process.ppid;
 const status = fs.readFileSync('/proc/' + runnerPid + '/status', 'utf8');
 const bootstrapPid = Number(/^PPid:\\s+(\\d+)/m.exec(status)[1]);
+const bootStatus = fs.readFileSync('/proc/' + bootstrapPid + '/status', 'utf8');
+const transferPid = Number(/^PPid:\\s+(\\d+)/m.exec(bootStatus)[1]);
 const runnerArgs = fs.readFileSync('/proc/' + runnerPid + '/cmdline', 'utf8').split('\\0');
 const bootArgs = fs.readFileSync('/proc/' + bootstrapPid + '/cmdline', 'utf8').split('\\0');
+if (process.version !== 'v24.20.0') throw Error('fake runtime mismatch');
+for (const pid of [runnerPid, bootstrapPid, transferPid]) {
+  if (fs.realpathSync('/proc/' + pid + '/exe') !== fs.realpathSync(process.execPath)) throw Error('runtime mismatch');
+}
 if (!runnerArgs[1].endsWith('/runner.js') || runnerArgs.includes('-e')) throw Error('runner is not a file');
 if (!bootArgs[1].endsWith('/bootstrap.js') || bootArgs.includes('-e')) throw Error('bootstrap is not a file');
 if (!/^[1-9][0-9]*$/.test(fs.readFileSync(path.join(root, 'recovery/host.lock'), 'utf8'))) throw Error('lock');
@@ -77,26 +84,30 @@ if (['hold', 'hold-error'].includes(process.env.FAKE_MODE) && !fs.existsSync(pat
   }, 10);
 } else output();
 `;
-const siteSource = `import os, time
-original = os.open
-original_sync = os.fsync
-mode = os.environ.get("TRAP_KIND")
-def opened(path, flags, *args, **kwargs):
-    if path == "bootstrap.js" and mode == "symlink":
-        os.symlink(os.environ["TRAP_FOREIGN"], path, dir_fd=kwargs["dir_fd"])
-    if path == "bootstrap.js" and mode == "name":
-        fd = original(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=kwargs["dir_fd"])
-        os.write(fd, b"FOREIGN")
-        os.close(fd)
-    return original(path, flags, *args, **kwargs)
-def synced(fd):
-    original_sync(fd)
-    if mode == "crash":
-        with open(os.environ["TRAP_READY"], "w") as marker:
-            marker.write("ready")
-        time.sleep(30)
-os.open = opened
-os.fsync = synced
+const siteSource = `'use strict';
+const fs = require('node:fs');
+const open = fs.openSync, sync = fs.fsyncSync, kind = process.env.TRAP_KIND;
+delete process.env.NODE_OPTIONS;
+let stageFd;
+fs.openSync = function(file, ...args) {
+  if (typeof file === 'string' && file.endsWith('/bootstrap.js')) {
+    if (kind === 'symlink') fs.symlinkSync(process.env.TRAP_FOREIGN, file);
+    if (kind === 'name') {
+      const foreign = open(file, fs.constants.O_CREAT | fs.constants.O_EXCL | fs.constants.O_WRONLY, 0o600);
+      fs.writeSync(foreign, 'FOREIGN'); fs.closeSync(foreign);
+    }
+    stageFd = open(file, ...args);
+    return stageFd;
+  }
+  return open(file, ...args);
+};
+fs.fsyncSync = function(fd) {
+  sync(fd);
+  if (fd === stageFd && kind === 'crash') {
+    fs.writeFileSync(process.env.TRAP_READY, 'ready');
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30000);
+  }
+};
 `;
 function fixture(base) {
   const dir = fs.mkdtempSync(path.join(base, 'case-'));
@@ -104,13 +115,15 @@ function fixture(base) {
   fs.mkdirSync(root, { mode: 0o700 });
   fs.mkdirSync(path.join(root, 'recovery'));
   fs.mkdirSync(path.join(root, 'requests'));
-  fs.mkdirSync(temp, { mode: 0o700 });
+  fs.mkdirSync(temp, { mode: 0o777 });
+  fs.chmodSync(temp, 0o1777);
   return { dir, root, temp };
 }
 function run(item, fake, site, options = {}) {
-  const env = { ...process.env, FAKE_ROOT: item.root, FAKE_MODE: options.fakeMode || '' };
+  const env = { ...process.env, PATH: `${path.dirname(process.execPath)}:${process.env.PATH}`,
+    FAKE_ROOT: item.root, FAKE_MODE: options.fakeMode || '' };
   if (options.trap) {
-    env.PYTHONPATH = site;
+    env.NODE_OPTIONS = `--require=${site}`;
     env.TRAP_KIND = options.trap;
     env.TRAP_FOREIGN = options.foreign;
     env.TRAP_READY = path.join(item.dir, 'trap-ready');
@@ -123,8 +136,8 @@ function run(item, fake, site, options = {}) {
     child.on('error', reject);
     child.on('close', (code, signal) => resolve({ code, signal, stdout, stderr }));
   });
-  child.stdin.end(JSON.stringify({ tempBase: item.temp, root: item.root, docker: options.docker || fake,
-    node: process.execPath, bootstrapBase64: (options.boot || boot).toString('base64'),
+  child.stdin.end(JSON.stringify({ tempParent: item.temp, root: item.root, docker: options.docker || fake,
+    bootstrapBase64: (options.boot || boot).toString('base64'),
     runnerBase64: (options.runner || runner).toString('base64') }));
   return { child, done };
 }
@@ -142,14 +155,14 @@ async function waitFor(file) {
 }
 async function main() {
   const base = fs.mkdtempSync(path.join(__dirname, 'visible-check-'));
-  const fake = path.join(base, 'fake-docker'), site = path.join(base, 'hook');
+  const fake = path.join(base, 'fake-docker'), site = path.join(base, 'hook.cjs');
   fs.writeFileSync(fake, fakeSource, { mode: 0o700 });
-  fs.mkdirSync(site);
-  fs.writeFileSync(path.join(site, 'sitecustomize.py'), siteSource);
+  fs.writeFileSync(site, siteSource);
   let count = 0;
   const pass = message => { count++; console.log(`PASS ${message}`); };
   try {
     let item = fixture(base), result = await run(item, fake, site).done;
+    assert.equal(fs.statSync(item.temp).mode & 0o7777, 0o1777);
     assert.equal(result.code, 0, result.stderr);
     const output = JSON.parse(result.stdout);
     assert.deepEqual(output, { containers: [{
@@ -212,10 +225,20 @@ async function main() {
     pass('wrong bootstrap or runner hash refuses before stage and guard');
 
     item = fixture(base);
-    fs.chmodSync(item.temp, 0o755);
+    fs.chmodSync(item.temp, 0o777);
     refused(await run(item, fake, site).done);
     assert.deepEqual(fs.readdirSync(item.temp), []);
-    pass('non-private temporary parent refuses before staging');
+    pass('non-sticky world-writable temporary parent refuses before staging');
+
+    item = fixture(base);
+    const actualTemp = item.temp;
+    const tempLink = path.join(item.dir, 'temp-link');
+    fs.symlinkSync(actualTemp, tempLink, 'dir');
+    item.temp = tempLink;
+    refused(await run(item, fake, site).done);
+    assert.deepEqual(fs.readdirSync(actualTemp), []);
+    assert.deepEqual(fs.readdirSync(path.join(item.root, 'recovery')), []);
+    pass('symlinked temporary parent refuses before staging and guard');
 
     for (const trap of ['symlink', 'name']) {
       item = fixture(base);
@@ -361,6 +384,18 @@ async function main() {
     assert.equal(fs.readFileSync(path.join(stagedDir, 'FOREIGN'), 'utf8'), 'preserve');
     assert.ok(fs.existsSync(path.join(`${stagedDir}.displaced`, 'bootstrap.js')));
     pass('directory replacement before cleanup preserves foreign directory and original stage');
+
+    item = fixture(base);
+    holder = run(item, fake, site, { fakeMode: 'hold' });
+    await waitFor(path.join(item.root, 'ready'));
+    const retainedDir = path.join(item.temp, fs.readdirSync(item.temp)[0]);
+    fs.chmodSync(item.temp, 0o777);
+    fs.writeFileSync(path.join(item.root, 'release'), '');
+    result = await holder.done;
+    refused(result);
+    assert.ok(fs.existsSync(path.join(retainedDir, 'bootstrap.js')));
+    assert.ok(fs.existsSync(path.join(retainedDir, 'runner.js')));
+    pass('temporary parent mode change prevents cleanup and retains staged files');
 
     item = fixture(base);
     holder = run(item, fake, site, { trap: 'crash', foreign: '' });
