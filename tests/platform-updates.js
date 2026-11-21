@@ -141,7 +141,7 @@ function existingFixture(name, options = {}) {
   const status = { pid: 77, shutdownBudget: { activeWork: { rootRequests: 0, cronRuns: 0, sessionMutations: 0,
     terminalPersistence: 0, lifecycleWrites: 0 }, writeCustody: [] }, degradedPlugins: [] };
   const page = { sessions: [], count: 0, totalCount: 0, hasMore: false, nextOffset: null };
-  let changedOid = identity.oid, currentAppId = appId;
+  let changedOid = identity.oid, currentAppId = appId, archivedReview, archivedMembers;
   const run = (program, args, options = {}) => {
     calls.push({ program, args, options });
     if (program === 'docker' && args[0] === 'inspect') {
@@ -191,6 +191,13 @@ function existingFixture(name, options = {}) {
     if (program === 'docker' && args[0] === 'stop' && args[1] === currentAppId) app.State.Running = false;
     if (options.outputFile) fs.writeFileSync(options.outputFile, 'private checkpoint');
     if (program === 'tar' && args[0] === '-czf') fs.writeFileSync(args[1], 'private archive');
+    if (program === 'tar' && args[0] === '-tzf' && args[1].endsWith('state.tar.gz')) {
+      return archivedMembers === undefined ? 'review.json\nmount-0.tar.gz\nmount-1.tar.gz' : archivedMembers;
+    }
+    if (program === 'tar' && args[0] === '-xOzf' && args[2] === 'review.json') {
+      return archivedReview === undefined
+        ? fs.readFileSync(path.join(path.dirname(args[1]), 'mounts/review.json'), 'utf8') : archivedReview;
+    }
     if (program === 'tar' && args[0] === '-xzf' && args[1].endsWith('state.tar.gz')) {
       fs.copyFileSync(path.join(path.dirname(args[1]), 'mounts/review.json'), path.join(args[3], 'review.json'));
     }
@@ -223,7 +230,9 @@ function existingFixture(name, options = {}) {
   },
     async (_c, _v, verify) => verify(), () => bridge);
   return { root, config, app, status, page, calls, run, driver, identity, observedStartedAt, applicationState,
-    nativeCredentialFile, nativeRequests, nativeInventoryAppRunning, nativeCacheRefreshes, native, retained };
+    nativeCredentialFile, nativeRequests, nativeInventoryAppRunning, nativeCacheRefreshes, native, retained,
+    setArchivedReview(value) { archivedReview = value; },
+    setArchivedMembers(value) { archivedMembers = value; } };
 }
 
 async function main() {
@@ -520,6 +529,112 @@ async function main() {
     assert.ok(fs.readdirSync(f.root).some(name => name.startsWith('data.athena-displaced-')));
     assert.equal(f.retained.State.Running, false);
     assert(f.calls.filter(call => call.args.includes(f.retained.Id)).every(call => call.args[0] === 'inspect'));
+  });
+  for (const kind of ['manifest', 'archive', 'malformed', 'missing', 'duplicate', 'alias']) {
+    await test(`existing checkpoint ${kind} mismatch is rejected before validation or stopping`, async () => {
+      const f = existingFixture(`existing-restore-review-${kind}`), driver = f.driver();
+      const installed = driver.preflight(), dir = path.join(f.root, 'recovery/checkpoint');
+      fs.mkdirSync(dir);
+      driver.backup(dir, installed); driver.snapshot(dir);
+      const manifest = { name: 'checkpoint', ...installed,
+        sha256: Object.fromEntries(['app-image.tar', 'database.dump', 'state.tar.gz'].map(file => [
+          file, crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, file))).digest('hex'),
+        ])) };
+      if (kind === 'manifest') manifest.existingReviewSha256 = '0'.repeat(64);
+      if (kind === 'archive') f.setArchivedReview(JSON.stringify({ reviewHash: '0'.repeat(64) }));
+      if (kind === 'malformed') f.setArchivedReview('{"synthetic-private-value":');
+      if (kind === 'missing') f.setArchivedMembers('mount-0.tar.gz');
+      if (kind === 'duplicate') f.setArchivedMembers('review.json\nreview.json');
+      if (kind === 'alias') f.setArchivedMembers('review.json\n./review.json');
+      atomicJson(path.join(dir, 'checkpoint.json'), manifest);
+      const expected = kind === 'manifest' ? /different reviewed deployment/ :
+        kind === 'archive' ? /Checkpoint inventory mismatch/ :
+          kind === 'malformed' ? /^Invalid checkpoint inventory$/ : /^Invalid checkpoint inventory members$/;
+      f.calls.length = 0;
+      assert.throws(() => driver.restore(dir, manifest), error =>
+        expected.test(error.message) && !error.message.includes('synthetic-private-value'));
+      assert.equal(f.calls.some(call => call.program === 'docker'), false);
+      f.calls.length = 0;
+      const updater = createHostUpdater({ root: f.root }, driver);
+      await assert.rejects(updater.restore('checkpoint'), error =>
+        expected.test(error.message) && !error.message.includes('synthetic-private-value'));
+      assert.equal(f.app.State.Running, true);
+      assert.equal(f.calls.some(call => call.program === 'docker'), false);
+      const journal = readJson(path.join(f.root, 'status/operation.json'));
+      assert.equal(journal.state, 'rollback_failed');
+      assert(!JSON.stringify(journal).includes('synthetic-private-value'));
+      assert.equal(f.calls.filter(call => call.program === 'tar' && call.args[0] === '-xOzf').length,
+        ['archive', 'malformed'].includes(kind) ? 1 : 0);
+    });
+  }
+  await test('existing host restore rejects corrupt archives before review inspection or stop', async () => {
+    const f = existingFixture('existing-restore-review-checksum'), driver = f.driver();
+    const installed = driver.preflight(), dir = path.join(f.root, 'recovery/checkpoint');
+    fs.mkdirSync(dir);
+    driver.backup(dir, installed); driver.snapshot(dir);
+    atomicJson(path.join(dir, 'checkpoint.json'), { name: 'checkpoint', ...installed,
+      sha256: Object.fromEntries(['app-image.tar', 'database.dump', 'state.tar.gz'].map(file => [
+        file, crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, file))).digest('hex'),
+      ])) });
+    fs.appendFileSync(path.join(dir, 'state.tar.gz'), 'corrupt');
+    f.calls.length = 0;
+    await assert.rejects(createHostUpdater({ root: f.root }, driver).restore('checkpoint'), /Checkpoint checksum mismatch/);
+    assert.equal(f.app.State.Running, true);
+    assert.equal(f.calls.length, 0);
+  });
+  if (process.platform === 'linux') {
+    await test('real tar duplicate review rejects concatenation that otherwise parses before stopping', async () => {
+      const f = existingFixture('existing-restore-duplicate-real-tar');
+      const run = (program, args, options) => program === 'tar' && ['-tzf', '-xOzf'].includes(args[0])
+        ? command(program, args, options) : f.run(program, args, options);
+      const driver = createExistingDriver(f.config, run,
+        file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
+        {}, async (_config, _version, verify) => verify());
+      const dir = path.join(f.root, 'recovery/checkpoint'), first = path.join(f.root, 'first'), second = path.join(f.root, 'second');
+      fs.mkdirSync(dir); fs.mkdirSync(first); fs.mkdirSync(second);
+      const reviewHash = crypto.createHash('sha256').update(JSON.stringify(f.config.existing)).digest('hex');
+      fs.writeFileSync(path.join(first, 'review.json'), JSON.stringify({ reviewHash }));
+      fs.writeFileSync(path.join(second, 'review.json'), ' \n');
+      const raw = path.join(f.root, 'duplicate.tar'), archive = path.join(dir, 'state.tar.gz');
+      command('tar', ['-cf', raw, '-C', first, 'review.json']);
+      command('tar', ['-rf', raw, '-C', second, 'review.json']);
+      command('gzip', ['-c', raw], { outputFile: archive });
+      assert.equal(JSON.parse(command('tar', ['-xOzf', archive, 'review.json'])).reviewHash, reviewHash);
+      const manifest = { name: 'checkpoint', version: product.version, image: f.app.Image,
+        existingReviewSha256: reviewHash };
+      for (const file of ['app-image.tar', 'database.dump']) fs.writeFileSync(path.join(dir, file), 'synthetic');
+      manifest.sha256 = Object.fromEntries(['app-image.tar', 'database.dump', 'state.tar.gz'].map(file => [
+        file, crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, file))).digest('hex'),
+      ]));
+      atomicJson(path.join(dir, 'checkpoint.json'), manifest);
+      f.calls.length = 0;
+      assert.throws(() => driver.restore(dir, manifest), /Invalid checkpoint inventory members/);
+      await assert.rejects(createHostUpdater({ root: f.root }, driver).restore('checkpoint'),
+        /Invalid checkpoint inventory members/);
+      assert.equal(f.app.State.Running, true);
+      assert.equal(f.calls.some(call => call.program === 'docker'), false);
+    });
+  }
+  await test('existing host restore validates review before stop and again before direct restore', async () => {
+    const f = existingFixture('existing-host-restore-review'), driver = f.driver();
+    const installed = driver.preflight(), dir = path.join(f.root, 'recovery/checkpoint');
+    fs.mkdirSync(dir);
+    driver.backup(dir, installed); driver.snapshot(dir);
+    atomicJson(path.join(dir, 'checkpoint.json'), { name: 'checkpoint', ...installed,
+      sha256: Object.fromEntries(['app-image.tar', 'database.dump', 'state.tar.gz'].map(file => [
+        file, crypto.createHash('sha256').update(fs.readFileSync(path.join(dir, file))).digest('hex'),
+      ])) });
+    f.calls.length = 0;
+    await createHostUpdater({ root: f.root }, driver).restore('checkpoint');
+    const reads = f.calls.map((call, index) => call.program === 'tar' && call.args[0] === '-xOzf' ? index : -1)
+      .filter(index => index >= 0);
+    const stopped = f.calls.findIndex(call => call.program === 'docker' && call.args[0] === 'stop');
+    const extracted = f.calls.findIndex(call => call.program === 'tar' && call.args[0] === '-xzf'
+      && call.args[1].endsWith('state.tar.gz'));
+    assert.equal(reads.length, 2);
+    assert(reads[0] < stopped && stopped < reads[1] && reads[1] < extracted);
+    assert.equal(f.app.State.Running, true);
+    assert.equal(readJson(path.join(f.root, 'status/operation.json')).state, 'rolled_back');
   });
   check('single authoritative product version and numeric semantic comparison', () => {
     assert.equal(product.version, require('../package.json').version);

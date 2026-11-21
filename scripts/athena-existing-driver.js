@@ -361,8 +361,22 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     fs.unlinkSync(path.join(root, 'existing-restart.json'));
     independentServices();
   }
+  function validateRestore(dir, checkpoint) {
+    requireValue(checkpoint.existingReviewSha256 === reviewHash, 'Checkpoint belongs to a different reviewed deployment');
+    const archive = path.join(dir, 'state.tar.gz');
+    const members = run('tar', ['-tzf', archive]).split(/\r?\n/);
+    requireValue(members.filter(member => member === 'review.json').length === 1
+      && !members.some(member => member !== 'review.json'
+        && path.posix.normalize(member.replace(/^\/+/, '')).replace(/\/+$/, '') === 'review.json'),
+    'Invalid checkpoint inventory members');
+    const raw = run('tar', ['-xOzf', archive, 'review.json']);
+    let archived;
+    try { archived = JSON.parse(raw); }
+    catch { throw new Error('Invalid checkpoint inventory'); }
+    requireValue(archived?.reviewHash === reviewHash, 'Checkpoint inventory mismatch');
+  }
   return {
-    pull: base.pull, imageId: base.imageId, select, validateConfig, stop, start,
+    pull: base.pull, imageId: base.imageId, select, validateConfig, validateRestore, stop, start,
     validateRelease(release) {
       if (release.migrationRequired) appDeploymentReadiness({ requireNativeIdle: true });
     },
@@ -429,7 +443,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       fs.unlinkSync(migrationFile);
     },
     restore(dir, checkpoint) {
-      requireValue(checkpoint.existingReviewSha256 === reviewHash, 'Checkpoint belongs to a different reviewed deployment');
+      validateRestore(dir, checkpoint);
       validateConfig(true);
       const staging = path.join(dir, `restore-${crypto.randomUUID()}`);
       fs.mkdirSync(staging, { mode: 0o700 });

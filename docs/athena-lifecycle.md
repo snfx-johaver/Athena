@@ -453,7 +453,11 @@ services. Recovery stops only the exact reviewed app and any separately recorded
 owned migration one-off, not all containers carrying inherited Compose labels.
 Checkpoint manifests bind the deployment review, image and archive checksums.
 Archives include the exact dedicated DB, checkpointed directories and private
-configuration evidence. Full restore uses the host-created archive to recreate
+configuration evidence. Before stopping the app, restore checks the manifest
+and archived review against the current reviewed deployment; mismatches and
+invalid, missing or duplicate archived reviews require operator recovery rather
+than repinning.
+Full restore uses the host-created archive to recreate
 **only that verified dedicated application DB**, including its definition/ACLs;
 it never restores a cluster, drops roles, or touches unrelated databases.
 Successful recreation records the new DB OID under the host lock. Displaced

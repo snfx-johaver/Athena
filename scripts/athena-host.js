@@ -253,6 +253,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
     record({ state: 'running', phase: 'rollback', checkpoint: name });
     try {
       const { dir, manifest } = validateCheckpoint(name);
+      driver.validateRestore?.(dir, manifest);
       driver.validateConfig(true);
       driver.stop(true);
       driver.restore(dir, manifest);
