@@ -2,6 +2,12 @@
 
 const { spawn } = require('node:child_process');
 const path = require('node:path');
+const crypto = require('node:crypto');
+function uncertain(message) {
+  const error = new Error(message);
+  error.uncertain = true;
+  return error;
+}
 function run(executable, args, timeout, limit) {
   return new Promise((resolve, reject) => {
     const child = spawn(executable, args, { stdio: ['ignore', 'pipe', 'pipe'], shell: false });
@@ -18,20 +24,20 @@ function run(executable, args, timeout, limit) {
         reject(error);
       } else resolve(output);
     };
-    const timer = setTimeout(() => finish(new Error('timeout')), timeout);
-    child.on('error', () => finish(new Error('spawn')));
+    const timer = setTimeout(() => finish(uncertain('timeout')), timeout);
+    child.on('error', () => finish(uncertain('spawn')));
     child.stdout.on('data', chunk => {
       size += chunk.length;
-      if (size > limit) finish(new Error('output limit'));
+      if (size > limit) finish(uncertain('output limit'));
       else chunks.push(chunk);
     });
     child.stderr.on('data', chunk => {
       size += chunk.length;
-      if (size > limit) finish(new Error('output limit'));
+      if (size > limit) finish(uncertain('output limit'));
     });
-    child.on('close', code => code === 0
+    child.on('close', (code, signal) => code === 0
       ? finish(null, Buffer.concat(chunks).toString('utf8'))
-      : finish(new Error('exit')));
+      : finish(signal ? uncertain('signal') : new Error('exit')));
   });
 }
 async function main() {
@@ -75,26 +81,33 @@ async function main() {
     if (typeof startedAt !== 'string'
         || !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z$/.test(startedAt)
         || Number.isNaN(Date.parse(startedAt))) fail();
-    const icon = labels['net.unraid.docker.icon'] == null ? null : labels['net.unraid.docker.icon'];
-    if (icon !== null && (typeof icon !== 'string'
-        || !/^file:\/\/\/[A-Za-z0-9._/-]{1,2048}$/.test(icon))) fail();
-    return { id: id(item.Id), name: name(item.Name.slice(1)), imageId: image,
+    const rawIcon = labels['net.unraid.docker.icon'] == null ? null : labels['net.unraid.docker.icon'];
+    if (rawIcon !== null && typeof rawIcon !== 'string') fail();
+    const safeLocal = rawIcon !== null && /^file:\/\/\/[A-Za-z0-9._/-]{1,2048}$/.test(rawIcon)
+      && !rawIcon.slice(7).split('/').includes('..');
+    const icon = rawIcon === null ? null : safeLocal
+      ? { kind: 'local-file', path: rawIcon.slice(7) } : { kind: 'other' };
+    const record = { id: id(item.Id), name: name(item.Name.slice(1)), imageId: image,
       running: state.Running, health, startedAt,
       composeProject: optionalName(labels['com.docker.compose.project']),
       composeService: optionalName(labels['com.docker.compose.service']), icon, networks };
+    return { record, iconIdentity: rawIcon === null ? null : crypto.createHash('sha256').update(rawIcon).digest('hex') };
   }
   async function snapshot() {
     const before = await ids();
     const raw = before.length ? JSON.parse(await docker(['inspect', '--type', 'container', ...before])) : [];
     if (!Array.isArray(raw)) fail();
-    const items = raw.map(project).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
-    if (JSON.stringify(items.map(item => item.id)) !== JSON.stringify(before)) fail();
+    const items = raw.map(project).sort((a, b) => a.record.id < b.record.id ? -1 : a.record.id > b.record.id ? 1 : 0);
+    if (JSON.stringify(items.map(item => item.record.id)) !== JSON.stringify(before)) fail();
     if (JSON.stringify(await ids()) !== JSON.stringify(before)) fail();
     return items;
   }
   const first = await snapshot();
   const second = await snapshot();
   if (JSON.stringify(first) !== JSON.stringify(second)) fail();
-  process.stdout.write(JSON.stringify({ containers: first }));
+  process.stdout.write(JSON.stringify({ containers: first.map(item => item.record) }));
 }
-main().catch(() => { process.exitCode = 1; });
+main().catch(error => {
+  process.stderr.write(error.uncertain ? 'UNCERTAIN_FAILURE\n' : 'ROUTINE_FAILURE\n');
+  process.exitCode = error.uncertain ? 2 : 3;
+});

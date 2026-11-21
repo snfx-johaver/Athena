@@ -28,28 +28,49 @@ if (!fs.statSync(path.join(root, 'recovery/native-inventory.json')).isFile()) th
 fs.appendFileSync(path.join(root, 'calls'), JSON.stringify(args) + '\\n');
 const id = 'a'.repeat(64), calls = fs.readFileSync(path.join(root, 'calls'), 'utf8').trim().split('\\n').length;
 function output() {
-  if (process.env.FAKE_MODE === 'error') { process.stderr.write('SECRET_ERROR'); process.exitCode = 1; return; }
+  if (['error', 'hold-error'].includes(process.env.FAKE_MODE)) { process.stderr.write('SECRET_ERROR'); process.exitCode = 1; return; }
   if (process.env.FAKE_MODE === 'overlarge') return process.stdout.write('x'.repeat(4 * 1024 * 1024 + 1));
   if (process.env.FAKE_MODE === 'timeout') return setTimeout(() => {}, 60000);
+  if (process.env.FAKE_MODE === 'signal') return process.kill(process.pid, 'SIGKILL');
   if (args[0] === 'ps') {
     if (JSON.stringify(args) !== JSON.stringify(['ps','--all','--quiet','--no-trunc'])) throw Error('ps');
     if (process.env.FAKE_MODE === 'empty') return;
     if (process.env.FAKE_MODE === 'duplicate') return process.stdout.write(id + '\\n' + id + '\\n');
+    if (process.env.FAKE_MODE === 'mixed') return process.stdout.write(id + '\\n' + 'd'.repeat(64) + '\\n');
     return process.stdout.write((process.env.FAKE_MODE === 'pschange' && calls === 3 ? 'c'.repeat(64) : id) + '\\n');
   }
-  if (JSON.stringify(args) !== JSON.stringify(['inspect','--type','container',id])) throw Error('inspect');
+  const expected = ['inspect','--type','container',id];
+  if (process.env.FAKE_MODE === 'mixed') expected.push('d'.repeat(64));
+  if (JSON.stringify(args) !== JSON.stringify(expected)) throw Error('inspect');
   if (process.env.FAKE_MODE === 'malformed') return process.stdout.write('SECRET_MALFORMED');
-  const icon = process.env.FAKE_MODE === 'badicon' ? 'https://user:SECRET@invalid/x' : 'file:///icons/example.png';
-  process.stdout.write(JSON.stringify([{
+  const icons = {
+    'icon-http': 'http://example.invalid/icon.png',
+    'icon-https': 'https://example.invalid/icons/icon.png',
+    'icon-credentials': 'https://user:SECRET@example.invalid/icon.png?token=SECRET',
+    'icon-unsafe-local': 'file:///icons/../SECRET.png',
+    'icon-nonstring': 123,
+    'icon-change': calls === 5 ? 'https://example.invalid/other.png' : 'https://example.invalid/first.png',
+  };
+  const icon = Object.hasOwn(icons, process.env.FAKE_MODE) ? icons[process.env.FAKE_MODE] : 'file:///icons/example.png';
+  const first = {
     Id: id, Name: '/synthetic-one', Image: 'sha256:' + 'b'.repeat(64),
     State: { Running: !(process.env.FAKE_MODE === 'change' && calls === 5),
       StartedAt: '2026-01-01T00:00:00Z', Health: { Status: 'healthy', Log: [{ Output: 'SECRET_HEALTH' }] } },
     Config: { Env: ['SECRET_ENV'], Cmd: ['SECRET_COMMAND'], Labels: { private: 'SECRET_LABEL',
       'com.docker.compose.project': 'synthetic', 'com.docker.compose.service': 'test', 'net.unraid.docker.icon': icon } },
     NetworkSettings: { Networks: { synthetic_net: { Aliases: ['synthetic-one', 'service'], IPAddress: 'SECRET_IP' } } }
-  }]));
+  };
+  const items = [first];
+  if (process.env.FAKE_MODE === 'mixed') {
+    const second = JSON.parse(JSON.stringify(first));
+    second.Id = 'd'.repeat(64);
+    second.Name = '/synthetic-two';
+    second.Config.Labels['net.unraid.docker.icon'] = 'https://user:SECRET@example.invalid/icon.png?token=SECRET';
+    items.push(second);
+  }
+  process.stdout.write(JSON.stringify(items));
 }
-if (process.env.FAKE_MODE === 'hold' && !fs.existsSync(path.join(root, 'ready'))) {
+if (['hold', 'hold-error'].includes(process.env.FAKE_MODE) && !fs.existsSync(path.join(root, 'ready'))) {
   fs.writeFileSync(path.join(root, 'ready'), String(process.pid));
   const timer = setInterval(() => {
     if (fs.existsSync(path.join(root, 'release'))) { clearInterval(timer); output(); }
@@ -102,7 +123,7 @@ function run(item, fake, site, options = {}) {
     child.on('error', reject);
     child.on('close', (code, signal) => resolve({ code, signal, stdout, stderr }));
   });
-  child.stdin.end(JSON.stringify({ tempBase: item.temp, root: item.root, docker: fake,
+  child.stdin.end(JSON.stringify({ tempBase: item.temp, root: item.root, docker: options.docker || fake,
     node: process.execPath, bootstrapBase64: (options.boot || boot).toString('base64'),
     runnerBase64: (options.runner || runner).toString('base64') }));
   return { child, done };
@@ -134,7 +155,7 @@ async function main() {
     assert.deepEqual(output, { containers: [{
       id: 'a'.repeat(64), name: 'synthetic-one', imageId: 'sha256:' + 'b'.repeat(64),
       running: true, health: 'healthy', startedAt: '2026-01-01T00:00:00Z',
-      composeProject: 'synthetic', composeService: 'test', icon: 'file:///icons/example.png',
+      composeProject: 'synthetic', composeService: 'test', icon: { kind: 'local-file', path: '/icons/example.png' },
       networks: [{ name: 'synthetic_net', aliases: ['service', 'synthetic-one'] }],
     }] });
     assert.doesNotMatch(result.stdout + result.stderr, /SECRET/);
@@ -143,6 +164,27 @@ async function main() {
     assert.deepEqual(fs.readdirSync(path.join(item.root, 'recovery')), []);
     assert.deepEqual(fs.readdirSync(path.join(item.root, 'requests')), []);
     pass('JSON stdin executes both pinned visible files; both locks held during six fake reads; clean release');
+
+    for (const mode of ['icon-http', 'icon-https', 'icon-credentials', 'icon-unsafe-local']) {
+      item = fixture(base);
+      result = await run(item, fake, site, { fakeMode: mode }).done;
+      assert.equal(result.code, 0, result.stderr);
+      assert.deepEqual(JSON.parse(result.stdout).containers[0].icon, { kind: 'other' });
+      assert.doesNotMatch(result.stdout + result.stderr, /SECRET|https?:\/\/|example\.invalid/);
+      assert.deepEqual(fs.readdirSync(path.join(item.root, 'recovery')), []);
+      assert.deepEqual(fs.readdirSync(path.join(item.root, 'requests')), []);
+      pass(`${mode} produces only opaque classification and clean release`);
+    }
+
+    item = fixture(base);
+    result = await run(item, fake, site, { fakeMode: 'mixed' }).done;
+    assert.equal(result.code, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).containers.map(container => container.icon),
+      [{ kind: 'local-file', path: '/icons/example.png' }, { kind: 'other' }]);
+    assert.doesNotMatch(result.stdout + result.stderr, /SECRET|https?:\/\/|example\.invalid/);
+    assert.deepEqual(fs.readdirSync(path.join(item.root, 'recovery')), []);
+    assert.deepEqual(fs.readdirSync(path.join(item.root, 'requests')), []);
+    pass('mixed local and credential-bearing remote icons remain usable without URL or secret output');
 
     item = fixture(base);
     const other = fixture(base);
@@ -211,15 +253,68 @@ async function main() {
     pass('all five foreign marker types refuse before Docker and remain intact');
 
     for (const mode of ['error', 'change', 'pschange', 'empty', 'duplicate', 'malformed',
-      'badicon', 'overlarge', 'timeout']) {
+      'icon-nonstring', 'icon-change']) {
       item = fixture(base);
       result = await run(item, fake, site, { fakeMode: mode }).done;
+      refused(result);
+      assert.ok(fs.readdirSync(item.temp).length > 0);
+      assert.deepEqual(fs.readdirSync(path.join(item.root, 'recovery')), []);
+      assert.deepEqual(fs.readdirSync(path.join(item.root, 'requests')), []);
+      assert.doesNotMatch(result.stderr, /SECRET/);
+      if (mode === 'error') {
+        await withHostLock(item.root, async () => {});
+        assert.ok(enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(item.root, 'requests') },
+          { version: '0.0.0', image: 'synthetic' }).id);
+      }
+      pass(`${mode} refuses without output and releases verified-owned guard custody`);
+    }
+
+    for (const mode of ['overlarge', 'timeout', 'signal', 'spawn']) {
+      item = fixture(base);
+      result = await run(item, fake, site, mode === 'spawn'
+        ? { docker: path.join(item.dir, 'missing-executable') } : { fakeMode: mode }).done;
       refused(result);
       assert.ok(fs.readdirSync(item.temp).length > 0);
       assert.ok(fs.existsSync(path.join(item.root, 'recovery/host.lock')));
       assert.ok(fs.existsSync(path.join(item.root, 'requests/pending.lock/owner.json')));
       assert.doesNotMatch(result.stderr, /SECRET/);
-      pass(`${mode} refuses without output and retains stage and guard custody`);
+      pass(`${mode} refuses without output and retains uncertain guard custody`);
+    }
+
+    for (const disruption of ['pending-request', 'host-lock', 'pending-lock', 'inventory-marker', 'runner-file']) {
+      item = fixture(base);
+      const active = run(item, fake, site, { fakeMode: 'hold-error' });
+      await waitFor(path.join(item.root, 'ready'));
+      const host = path.join(item.root, 'recovery/host.lock');
+      const pending = path.join(item.root, 'requests/pending.lock');
+      const marker = path.join(item.root, 'recovery/native-inventory.json');
+      let foreign;
+      if (disruption === 'pending-request') {
+        foreign = path.join(item.root, 'requests/pending.json');
+        fs.writeFileSync(foreign, 'FOREIGN');
+      } else if (disruption === 'host-lock') {
+        fs.renameSync(host, `${host}.displaced`);
+        foreign = host;
+        fs.writeFileSync(foreign, 'FOREIGN');
+      } else if (disruption === 'pending-lock') {
+        fs.renameSync(pending, `${pending}.displaced`);
+        fs.mkdirSync(pending);
+        foreign = path.join(pending, 'FOREIGN');
+        fs.writeFileSync(foreign, 'FOREIGN');
+      } else if (disruption === 'inventory-marker') {
+        foreign = marker;
+        fs.writeFileSync(foreign, 'FOREIGN');
+      } else {
+        foreign = path.join(item.temp, fs.readdirSync(item.temp)[0], 'runner.js');
+        fs.writeFileSync(foreign, 'FOREIGN');
+      }
+      fs.writeFileSync(path.join(item.root, 'release'), '');
+      result = await active.done;
+      refused(result);
+      assert.equal(fs.readFileSync(foreign, 'utf8'), 'FOREIGN');
+      assert.ok(fs.existsSync(host));
+      assert.ok(fs.existsSync(pending));
+      pass(`routine error with ${disruption} retains uncertain or foreign custody`);
     }
 
     item = fixture(base);

@@ -5,7 +5,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const net = require('node:net');
 const { spawn } = require('node:child_process');
-const RUNNER_HASH = '347c32bd4ab61cc064078edb945b2a7a9124c40b4467e443c8ef5025f67063a8';
+const RUNNER_HASH = '522b9142d8b178672702691d54f094f63bcaa9e9058df7c947de2f2305748e23';
 const fdText = process.env.INVENTORY_PARENT_FD;
 if (!/^[0-9]+$/.test(fdText || '')) throw new Error('parent channel required');
 const watch = new net.Socket({ fd: Number(fdText), readable: true, writable: false });
@@ -51,7 +51,7 @@ function verifyPending(file, owned) {
 function inventory(file, docker) {
   return new Promise((resolve, reject) => {
     const child = spawn(process.execPath, [file], { stdio: ['pipe', 'pipe', 'pipe'] });
-    const chunks = [];
+    const chunks = [], stderr = [];
     let size = 0, settled = false;
     const finish = (error, output) => {
       if (settled) return;
@@ -75,11 +75,15 @@ function inventory(file, docker) {
     child.stderr.on('data', chunk => {
       size += chunk.length;
       if (size > 4 * 1024 * 1024) finish(new Error('output limit'));
+      else stderr.push(chunk);
     });
     child.stdin.on('error', () => finish(new Error('stdin')));
-    child.on('close', code => code === 0
-      ? finish(null, Buffer.concat(chunks).toString('utf8'))
-      : finish(new Error('exit')));
+    child.on('close', (code, signal) => {
+      if (code === 0) return finish(null, Buffer.concat(chunks).toString('utf8'));
+      const error = new Error('exit');
+      error.routine = !signal && code === 3 && Buffer.concat(stderr).toString('utf8') === 'ROUTINE_FAILURE\n';
+      finish(error);
+    });
     child.stdin.end(JSON.stringify({ docker }));
   });
 }
@@ -106,12 +110,34 @@ async function main() {
   const maintenance = path.join(recovery, 'native-maintenance.json');
   const priorStage = path.join(recovery, 'native-inventory-runner.js');
   const ownerFile = path.join(pending, 'owner.json');
-  let host, mutex, markerOwner, pendingMade = false, succeeded = false;
+  let host, mutex, markerOwner, runnerOwner, pendingMade = false, succeeded = false;
   const check = () => {
     verify(lock, host);
     verifyPending(pending, mutex);
     verify(marker, markerOwner);
     if (exists(pendingJson) || exists(maintenance) || exists(priorStage)) throw new Error('foreign marker');
+  };
+  const verifyRunner = () => {
+    verify(request.runner, runnerOwner);
+    const stat = fs.lstatSync(request.runner, { bigint: true });
+    if (!stat.isFile() || stat.uid !== BigInt(process.geteuid())
+        || (stat.mode & 0o777n) !== 0o600n || stat.nlink !== 1n) throw new Error('runner custody');
+  };
+  const release = () => {
+    check();
+    verifyRunner();
+    remove(marker, markerOwner);
+    verify(lock, host);
+    verifyPending(pending, mutex);
+    verifyRunner();
+    if ([pendingJson, marker, maintenance, priorStage].some(exists)) throw new Error('foreign marker');
+    remove(ownerFile, mutex.token);
+    verify(lock, host);
+    const stat = fs.lstatSync(pending, { bigint: true });
+    if (!stat.isDirectory() || stat.dev !== mutex.dev || stat.ino !== mutex.ino
+        || fs.readdirSync(pending).length !== 0) throw new Error('pending custody');
+    fs.rmdirSync(pending);
+    remove(lock, host);
   };
   try {
     host = create(lock, String(process.pid));
@@ -131,25 +157,20 @@ async function main() {
     if (!runnerStat.isFile() || runnerStat.uid !== BigInt(process.geteuid())
         || (runnerStat.mode & 0o777n) !== 0o600n || runnerStat.nlink !== 1n)
       throw new Error('runner custody');
-    const runnerOwner = snapshot(request.runner);
+    runnerOwner = snapshot(request.runner);
     if (crypto.createHash('sha256').update(runnerOwner.content).digest('hex') !== RUNNER_HASH)
       throw new Error('runner hash');
     check();
     const output = await inventory(request.runner, request.docker);
     check();
-    verify(request.runner, runnerOwner);
+    verifyRunner();
     JSON.parse(output);
     succeeded = true;
-    remove(marker, markerOwner);
-    verify(lock, host);
-    verifyPending(pending, mutex);
-    if ([pendingJson, marker, maintenance, priorStage].some(exists)) throw new Error('foreign marker');
-    remove(ownerFile, mutex.token);
-    fs.rmdirSync(pending);
-    remove(lock, host);
+    release();
     process.stdout.write(output + '\n');
   } catch (error) {
     if (host && !pendingMade && !succeeded) remove(lock, host);
+    else if (!succeeded && error.routine && host && mutex && markerOwner && runnerOwner) release();
     throw error;
   }
 }

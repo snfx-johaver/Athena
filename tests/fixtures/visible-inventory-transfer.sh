@@ -2,8 +2,8 @@
 exec python3 -c '
 import base64, hashlib, json, os, selectors, stat, subprocess, sys, tempfile, time
 
-BOOT = "86bcbd5e6d039aaaa42e90e98fdb36e6a73f6e14fd3b5fbb276b45d9da532b8e"
-RUNNER = "347c32bd4ab61cc064078edb945b2a7a9124c40b4467e443c8ef5025f67063a8"
+BOOT = "798a246416600ac35119fdf4d2835338a1d12e1cb3f9108a6ea3adc0e76534d3"
+RUNNER = "522b9142d8b178672702691d54f094f63bcaa9e9058df7c947de2f2305748e23"
 def fail():
     raise RuntimeError("refused")
 def identity(a, b):
