@@ -1,13 +1,21 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const YAML = require('yaml');
+const { packageRecord, descriptor } = require('../scripts/synthetic-control-image.cjs');
 const {
-  SCRIPTS, runnerGate, localDaemonGate, daemonGate, containerGate, outcomeGate,
+  SCRIPTS, runnerGate, localDaemonGate, daemonGate, imageAbsenceGate, containerAbsenceGate, imageGate,
+  containerGate, outcomeGate,
+  runContainerControls,
 } = require('../scripts/qualify-disposable-container-controls.cjs');
 
 const env = { ATHENA_DISPOSABLE_VM_ACK: 'fresh-github-hosted-ubuntu-24.04',
-  GITHUB_ACTIONS: 'true', RUNNER_ENVIRONMENT: 'github-hosted', ImageOS: 'ubuntu24',
-  GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1', ATHENA_PROBE_IMAGE_ID: `sha256:${'a'.repeat(64)}` };
+  RUNNER_ENVIRONMENT: 'github-hosted', RUNNER_OS: 'Linux', GITHUB_EVENT_NAME: 'workflow_dispatch',
+  GITHUB_RUN_ID: '123', GITHUB_RUN_ATTEMPT: '1' };
 const release = { ID: 'ubuntu', VERSION_ID: '24.04' };
 const socket = { isSocket: () => true, uid: 0 };
 if (process.platform === 'linux') {
@@ -15,7 +23,7 @@ if (process.platform === 'linux') {
 }
 for (const mutation of [
   { ATHENA_DISPOSABLE_VM_ACK: '' }, { RUNNER_ENVIRONMENT: 'self-hosted' },
-  { ImageOS: 'ubuntu22' }, { GITHUB_RUN_ID: 'invalid' }, { ATHENA_PROBE_IMAGE_ID: 'python:latest' },
+  { RUNNER_OS: 'Windows' }, { GITHUB_EVENT_NAME: 'push' }, { GITHUB_RUN_ID: 'invalid' },
 ]) {
   assert.throws(() => runnerGate({ ...env, ...mutation }, release, 'microsoft', socket, 0), /gates not satisfied/);
 }
@@ -29,25 +37,60 @@ assert.throws(() => localDaemonGate('321', '/usr/bin/dockerd', 'Uid:\t0\t0\t0\t0
 assert.throws(() => localDaemonGate('321', '/tmp/dockerd', 'Uid:\t0\t0\t0\t0', unix, ['socket:[123]']),
   /identity not established/);
 
-const image = { Id: env.ATHENA_PROBE_IMAGE_ID, Os: 'linux', Config: { Volumes: null } };
+const imageId = `sha256:${'a'.repeat(64)}`, imageLabel = 'c'.repeat(32);
+const image = { Id: imageId, Os: 'linux', Architecture: 'amd64',
+  Config: { Volumes: null, Labels: { 'org.athena.synthetic-image': imageLabel } },
+  RepoTags: null, RepoDigests: null };
 const info = { ID: 'synthetic-daemon', DockerRootDir: '/var/lib/docker', CgroupVersion: '2',
   DefaultRuntime: 'runc', SecurityOptions: ['name=seccomp,profile=default'] };
-assert.doesNotThrow(() => daemonGate(info, '', image));
+assert.doesNotThrow(() => daemonGate(info, ''));
 for (const bad of [
   { ...info, CgroupVersion: '1' }, { ...info, SecurityOptions: [] },
   { ...info, DefaultRuntime: 'other' }, { ...info, DockerRootDir: '/other' },
-]) assert.throws(() => daemonGate(bad, '', image), /not suitable/);
-assert.throws(() => daemonGate(info, 'foreign-container', image), /not suitable/);
-assert.throws(() => daemonGate(info, '', { ...image, Config: { Volumes: { '/data': {} } } }), /not suitable/);
+]) assert.throws(() => daemonGate(bad, ''), /not suitable/);
+assert.throws(() => daemonGate(info, 'foreign-container'), /not suitable/);
+assert.doesNotThrow(() => imageAbsenceGate(`sha256:${'d'.repeat(64)}\n`, imageId));
+assert.throws(() => imageAbsenceGate(`${imageId}\n`, imageId), /present or image inventory/);
+assert.throws(() => imageAbsenceGate('invalid', imageId), /present or image inventory/);
+assert.doesNotThrow(() => containerAbsenceGate('d'.repeat(64), 'b'.repeat(64)));
+assert.throws(() => containerAbsenceGate('b'.repeat(64), 'b'.repeat(64)), /removal was not verified/);
+assert.throws(() => containerAbsenceGate('bad', 'b'.repeat(64)), /removal was not verified/);
+assert.doesNotThrow(() => imageGate(image, imageId, imageLabel));
+assert.throws(() => imageGate(image, imageId, 'foreign'), /ownership or isolation changed/);
+assert.throws(() => imageGate({ ...image, RepoTags: ['other:latest'] }, imageId, imageLabel),
+  /ownership or isolation changed/);
+assert.throws(() => imageGate({ ...image, Config: { ...image.Config, Volumes: { '/data': {} } } },
+  imageId, imageLabel), /ownership or isolation changed/);
+
+const bytes = Buffer.from('synthetic-package-file');
+const stat = { isFile: () => true, uid: 0, mode: 0o755, size: bytes.length };
+const source = '/usr/lib/synthetic-fixture', owner = `fixture-package: ${source}`;
+const sums = `${crypto.createHash('md5').update(bytes).digest('hex')}  ${source.slice(1)}\n`;
+assert.doesNotThrow(() => packageRecord(source, stat, bytes, owner, sums));
+assert.throws(() => packageRecord(source, { ...stat, uid: 1 }, bytes, owner, sums), /not a trusted/);
+assert.throws(() => packageRecord(source, { ...stat, mode: 0o777 }, bytes, owner, sums), /not a trusted/);
+assert.throws(() => packageRecord(source, stat, bytes, `${owner}\n${owner}`, sums), /owner is ambiguous/);
+assert.throws(() => packageRecord(source, stat, bytes, owner,
+  sums.replace(/^./, char => char === '0' ? '1' : '0')), /checksum mismatch/);
+assert.throws(() => packageRecord(source, stat, bytes, owner, `${sums}${sums}`), /checksum mismatch/);
+const layer = Buffer.from('synthetic-layer'), built = descriptor(layer, imageLabel);
+assert.equal(built.id, `sha256:${crypto.createHash('sha256').update(built.bytes).digest('hex')}`);
+assert.deepEqual(JSON.parse(built.manifest), [{ Config: built.configName, RepoTags: null, Layers: ['layer.tar'] }]);
+assert.deepEqual(JSON.parse(built.bytes).rootfs.diff_ids,
+  [`sha256:${crypto.createHash('sha256').update(layer).digest('hex')}`]);
+assert.notEqual(descriptor(layer, 'e'.repeat(32)).id, built.id);
+assert.throws(() => descriptor(layer, 'invalid'), /Invalid synthetic image owner/);
 
 const id = 'b'.repeat(64), label = 'c'.repeat(32), name = 'synthetic';
 const container = {
-  Id: id, Name: `/${name}`, Path: '/usr/local/bin/python3',
-  Args: ['-u', '-c', SCRIPTS.pids], State: { Running: false }, Mounts: [],
+  Id: id, Name: `/${name}`, Image: image.Id, Path: '/usr/local/bin/python3',
+  Args: ['-I', '-S', '-u', '-c', SCRIPTS.pids], State: { Running: false }, Mounts: [],
+  NetworkSettings: { Networks: { none: {} } },
   Config: { Image: image.Id, User: '65534:65534', Labels: { 'org.athena.synthetic-control': label } },
   HostConfig: { NetworkMode: 'none', ReadonlyRootfs: true, Privileged: false, PidsLimit: 20,
     Memory: 100663296, MemorySwap: 100663296, ShmSize: 16777216, CgroupnsMode: 'private',
-    NanoCpus: 1000000000, LogConfig: { Type: 'none' }, CapDrop: ['ALL'],
+    NanoCpus: 1000000000, IpcMode: 'private', Runtime: 'runc', RestartPolicy: { Name: 'no' },
+    LogConfig: { Type: 'none' }, CapDrop: ['ALL'],
     SecurityOpt: ['no-new-privileges'], Tmpfs: { '/scratch': 'rw,noexec,nosuid,nodev,size=8m,mode=1777' } },
 };
 const check = value => containerGate(value, id, label, name, image.Id, SCRIPTS.pids);
@@ -56,6 +99,10 @@ for (const [field, value] of [
   ['NetworkMode', 'host'], ['ReadonlyRootfs', false], ['PidsLimit', 0], ['Memory', 0],
   ['MemorySwap', -1], ['CgroupnsMode', 'host'], ['Privileged', true],
   ['CapAdd', ['SYS_ADMIN']], ['Binds', ['/run/docker.sock:/run/docker.sock']],
+  ['SecurityOpt', ['no-new-privileges', 'seccomp=unconfined']],
+  ['IpcMode', 'host'], ['Runtime', 'other'], ['RestartPolicy', { Name: 'always' }],
+  ['CapDrop', ['ALL', 'NET_RAW']],
+  ['Tmpfs', { '/scratch': 'rw,noexec,nosuid,nodev,size=8m,mode=1777', '/extra': 'rw' }],
 ]) {
   const bad = structuredClone(container);
   bad.HostConfig[field] = value;
@@ -67,6 +114,12 @@ assert.throws(() => check(foreign), /confinement contract/);
 const volume = structuredClone(container);
 volume.Mounts.push({ Destination: '/data' });
 assert.throws(() => check(volume), /confinement contract/);
+const wrongImage = structuredClone(container);
+wrongImage.Image = `sha256:${'d'.repeat(64)}`;
+assert.throws(() => check(wrongImage), /confinement contract/);
+const extraNetwork = structuredClone(container);
+extraNetwork.NetworkSettings.Networks.bridge = {};
+assert.throws(() => check(extraNetwork), /confinement contract/);
 
 const result = { status: 0, stdout: 'PIDS_REJECTED\n', signal: null, error: null };
 const state = { Running: false, ExitCode: 0, OOMKilled: false };
@@ -79,4 +132,137 @@ assert.doesNotThrow(() => outcomeGate('memory', oom, oomState));
 assert.throws(() => outcomeGate('memory', oom, { ...oomState, OOMKilled: false }), /rejecting control failed/);
 assert.throws(() => outcomeGate('memory', { ...oom, stdout: '' }, oomState), /rejecting control failed/);
 assert.throws(() => outcomeGate('network', { ...result, signal: 'SIGTERM' }, state), /did not terminate/);
+
+const workflow = YAML.parse(fs.readFileSync(path.join(__dirname, '../.github/workflows/synthetic-container-controls.yml'), 'utf8'));
+assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch']);
+assert.deepEqual(workflow.permissions, {});
+const job = workflow.jobs['synthetic-controls'];
+assert.equal(job['runs-on'], 'ubuntu-24.04');
+assert.equal(job.services, undefined);
+assert.equal(job.container, undefined);
+assert.equal(job.steps.length, 1);
+assert.ok(job.steps.every(step => !step.uses));
+assert.match(job.steps[0].shell, /^env -i /);
+const workflowRun = job.steps[0].run;
+for (const [marker, file] of [['ATHENA_CONTROL_SOURCE', 'qualify-disposable-container-controls.cjs'],
+  ['ATHENA_IMAGE_SOURCE', 'synthetic-control-image.cjs']]) {
+  const match = workflowRun.match(new RegExp(`<<'${marker}'\\n([\\s\\S]*?)\\n${marker}`));
+  assert.ok(match, `${file} must be embedded`);
+  const source = Buffer.from(`${match[1]}\n`);
+  const expected = Buffer.from(fs.readFileSync(path.join(__dirname, '../scripts', file), 'utf8').replace(/\r\n/g, '\n'));
+  assert.deepEqual(source, expected);
+  assert.ok(workflowRun.includes(crypto.createHash('sha256').update(source).digest('hex')));
+}
+assert.doesNotMatch(workflowRun, /github\.token|GITHUB_TOKEN|git (clone|fetch)/);
+
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-controls-unit-'));
+try {
+  const archive = path.join(root, 'synthetic.tar');
+  fs.writeFileSync(archive, 'synthetic image archive');
+  const archiveSha256 = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');
+  function exercise(options = {}) {
+    const record = { image: null, containers: [], complete: false };
+    const events = [], created = new Map();
+    let imageInspections = 0, count = 0, removedImage = false, removedContainer;
+    const ok = (stdout = '') => ({ status: 0, stdout, signal: null, error: null });
+    const fail = () => ({ status: 1, stdout: '', signal: null, error: null });
+    function docker(args) {
+      events.push({ type: 'docker', args, record: structuredClone(record) });
+      if (args[0] === 'container' && args[1] === 'ls') {
+        return ok(options.foreignBeforeLoad ? 'foreign' : options.containerRmNoop && removedContainer || '');
+      }
+      if (args[0] === 'image' && args[1] === 'ls') {
+        return ok(options.existingImage || (options.imageRmNoop && removedImage) ? `${imageId}\n` : '');
+      }
+      if (args[0] === 'image' && args[1] === 'load') return options.failLoad ? fail() : ok();
+      if (args[0] === 'image' && args[1] === 'inspect') {
+        imageInspections++;
+        if (options.missingAfterLoad) return fail();
+        const fixture = structuredClone(image);
+        if (options.foreignImage && imageInspections > 1) fixture.Config.Labels['org.athena.synthetic-image'] = 'foreign';
+        return ok(JSON.stringify([fixture]));
+      }
+      if (args[0] === 'image' && args[1] === 'rm') { removedImage = true; return ok(); }
+      if (args[0] === 'create') {
+        if (options.unknownCreate) return fail();
+        const idValue = String(++count).repeat(64), fixture = structuredClone(container);
+        fixture.Id = idValue;
+        fixture.Name = `/${args[args.indexOf('--name') + 1]}`;
+        fixture.Args = args.slice(-5);
+        fixture.Config.Labels['org.athena.synthetic-control'] = imageLabel;
+        created.set(idValue, fixture);
+        return ok(idValue);
+      }
+      if (args[0] === 'container' && args[1] === 'inspect') {
+        const fixture = structuredClone(created.get(args[2]));
+        if (options.foreignContainer) fixture.Config.Labels['org.athena.synthetic-control'] = 'foreign';
+        return ok(JSON.stringify([fixture]));
+      }
+      if (args[0] === 'start') {
+        const fixture = created.get(args[2]), script = fixture.Args[4];
+        const kind = Object.keys(SCRIPTS).find(key => SCRIPTS[key] === script);
+        fixture.State = { Running: false, ExitCode: kind === 'memory' ? 137 : 0, OOMKilled: kind === 'memory' };
+        if (options.failPids && kind === 'pids') return fail();
+        return { ...ok(kind === 'memory' ? 'MEMORY_LIMIT_CONFIRMED\n' : `${kind.toUpperCase()}_REJECTED\n`),
+          status: kind === 'memory' ? 137 : 0 };
+      }
+      if (args[0] === 'container' && args[1] === 'rm') { removedContainer = args.at(-1); return ok(); }
+      throw new Error('Unexpected mocked Docker command');
+    }
+    let error;
+    try {
+      runContainerControls({ docker, daemonUnchanged: () => events.push({ type: 'identity' }),
+        record, persist: () => {
+          if (options.failJournal && record.image?.status === 'loading') throw new Error('synthetic journal failure');
+          events.push({ type: 'journal', record: structuredClone(record) });
+        },
+        image: { id: imageId, archive, archiveSha256: options.badArchive ? '0'.repeat(64) : archiveSha256 },
+        runToken: imageLabel, report: () => {} });
+    } catch (caught) { error = caught; }
+    return { record, events, error };
+  }
+  const successful = exercise();
+  assert.ifError(successful.error);
+  assert.equal(successful.record.complete, true);
+  const mutations = successful.events.filter(event => event.type === 'docker'
+    && (event.args[0] === 'create' || event.args[0] === 'start'
+      || (['image', 'container'].includes(event.args[0]) && ['load', 'rm'].includes(event.args[1]))));
+  assert.equal(mutations.filter(event => event.args[0] === 'create').length, 4);
+  assert.equal(mutations.filter(event => event.args[0] === 'container' && event.args[1] === 'rm').length, 4);
+  assert.deepEqual(mutations.at(-1).args, ['image', 'rm', imageId]);
+  for (const event of mutations) {
+    const journal = successful.events.slice(0, successful.events.indexOf(event))
+      .findLast(value => value.type === 'journal').record;
+    if (event.args[0] === 'image' && event.args[1] === 'load') assert.equal(journal.image.status, 'loading');
+    if (event.args[0] === 'create') assert.equal(journal.containers.at(-1).status, 'creating');
+    if (event.args[0] === 'start') assert.equal(journal.containers.at(-1).status, 'starting');
+    if (event.args[0] === 'container' && event.args[1] === 'rm') {
+      assert.equal(event.args.at(-1), event.record.containers.at(-1).id);
+    }
+  }
+  for (const option of ['foreignBeforeLoad', 'existingImage', 'badArchive', 'failJournal', 'failLoad',
+    'missingAfterLoad', 'unknownCreate',
+    'foreignContainer', 'foreignImage', 'failPids', 'containerRmNoop', 'imageRmNoop']) {
+    const test = exercise({ [option]: true });
+    assert.ok(test.error, `${option} must fail`);
+    const calls = test.events.filter(event => event.type === 'docker').map(event => event.args);
+    if (['foreignBeforeLoad', 'existingImage', 'badArchive', 'failJournal'].includes(option)) {
+      assert.equal(calls.some(args => args[0] === 'image' && args[1] === 'load'), false);
+    }
+    if (['failLoad', 'missingAfterLoad', 'unknownCreate', 'foreignContainer', 'foreignImage', 'containerRmNoop'].includes(option)) {
+      assert.equal(calls.some(args => args[0] === 'image' && args[1] === 'rm'), false);
+    }
+    if (['unknownCreate', 'foreignContainer'].includes(option)) {
+      assert.equal(calls.some(args => args[0] === 'container' && args[1] === 'rm'), false);
+    }
+    if (option === 'failPids') {
+      assert.ok(calls.some(args => args[0] === 'container' && args[1] === 'rm'));
+      assert.ok(calls.some(args => args[0] === 'image' && args[1] === 'rm'));
+      assert.equal(test.record.complete, false);
+    }
+    if (option === 'imageRmNoop') assert.equal(test.record.image.status, 'removing');
+  }
+} finally {
+  fs.rmSync(root, { recursive: true, force: true });
+}
 console.log('PASS disposable container control gates and rejecting outcomes');

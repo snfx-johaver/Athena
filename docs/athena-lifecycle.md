@@ -502,30 +502,44 @@ or use the probe for production based on its presence.
 
 Before any Docker mutation it requires an explicitly acknowledged fresh runner,
 the expected VM and OS, a root-owned local Docker socket held by the local
-systemd `dockerd`, a cgroup-v2 runc daemon with default seccomp and no existing
-containers, and an independently audited, locally available Python image pinned
-by image ID. It uses no pull, Compose, caller-supplied host mounts, external
-network access or credentials.
+systemd `dockerd`, and a cgroup-v2 runc daemon with default seccomp and no
+existing containers. After that preflight it builds an untagged synthetic
+Python image from a fixed list of root-owned Ubuntu system files, checking
+their installed-package MD5 records and running an isolated runtime smoke
+check. Those local records are not independent authenticity evidence; trusted
+runner and package custody remain prerequisites. Missing dependencies refuse
+the probe. It does not pull an image, use Compose, pass credentials to the
+probe, or use caller-supplied host mounts or external network access.
 It creates individually labelled containers with a read-only root, private
 network namespace, bounded memory/PIDs and tmpfs, and checks real rejection of
 process creation, memory allocation, storage writes and non-loopback connections.
 The tiny controlled over-limit attempts are infrastructure probes, not a way to
 execute untrusted historical SQL. It removes only the exact container ID after
 checking the daemon identity, container name and unique label. Its private
-root-owned private temporary journal records intent before creation and is retained; an
-interruption or missing returned ID requires manual inspection rather than
-guessing or deleting by name.
+root-owned temporary journal records image and container intent before creation
+and is retained. The unique, untagged image is removed only by its precomputed
+exact ID after verifying its label and all owned container removals. An
+interruption or unknown result requires manual inspection rather than guessing
+or deleting by name.
 
 Environment values and VM detection are not proof of fresh exclusive custody.
-An independent trusted GitHub-hosted runner assignment, audited image custody
+An independent trusted GitHub-hosted runner assignment, trusted package custody
 and exclusive daemon access are prerequisites; a same-privilege writer can race
-these checks. No workflow currently invokes this probe: in particular the
-existing Regression job starts a PostgreSQL service before its steps and cannot
-provide the required pre-Docker gate. A future dispatch must first have a
-reviewed service-free job definition and verify the actual run's ref and job
-definition. Passing these controls would still not establish persistent-output
-quota, safe archive extraction, interruption recovery, an isolated historical
-restore, or production readiness.
+these checks. The separately prepared `synthetic-container-controls.yml` is
+manual and service-free; it has not been dispatched. It embeds only the two
+synthetic scripts, verifies their SHA-256 digests and requires preinstalled Node
+24.20.0 or later. It does not check out the private repository. GitHub creates a
+job platform token even with empty permissions; the workflow grants it no
+permissions, uses no third-party actions or user-supplied secrets, and starts
+its shell with an empty environment plus only selected nonsecret runner values.
+The existing Regression job starts a PostgreSQL service before its steps and
+cannot provide the required pre-Docker gate. GitHub requires the manual workflow
+path on the default branch; before any future dispatch independently review the
+selected definition and verify the actual run's ref and job definition. The
+in-workflow digests detect accidental changes but are not independent provenance
+if the workflow itself changes. Passing these controls would still not establish
+persistent-output quota, safe archive extraction, interruption recovery, an
+isolated historical restore, or production readiness.
 
 Disposable qualification uses actual Docker, application, external PostgreSQL,
 authenticated Admin requests, signed synthetic manifests and a synthetic

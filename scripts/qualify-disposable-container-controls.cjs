@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
+const { LABEL: IMAGE_LABEL, buildSyntheticImage } = require('./synthetic-control-image.cjs');
 
 const LABEL = 'org.athena.synthetic-control';
 const IMAGE = /^sha256:[a-f0-9]{64}$/;
@@ -100,10 +101,10 @@ function requireCondition(condition, message) { if (!condition) fail(message); }
 
 function envGate(env) {
   requireCondition(env.ATHENA_DISPOSABLE_VM_ACK === 'fresh-github-hosted-ubuntu-24.04'
-    && env.GITHUB_ACTIONS === 'true' && env.RUNNER_ENVIRONMENT === 'github-hosted'
-    && env.ImageOS === 'ubuntu24' && /^\d+$/.test(env.GITHUB_RUN_ID || '')
-    && /^\d+$/.test(env.GITHUB_RUN_ATTEMPT || '') && IMAGE.test(env.ATHENA_PROBE_IMAGE_ID || ''),
-  'Disposable VM, runner and audited image gates not satisfied');
+    && env.RUNNER_ENVIRONMENT === 'github-hosted' && env.RUNNER_OS === 'Linux'
+    && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && /^\d+$/.test(env.GITHUB_RUN_ID || '')
+    && /^\d+$/.test(env.GITHUB_RUN_ATTEMPT || ''),
+  'Disposable VM and runner gates not satisfied');
 }
 
 function runnerGate(env, release, virtualization, socket, uid) {
@@ -127,33 +128,57 @@ function localDaemonGate(pid, exe, status, unix, fds) {
   'Local root-owned systemd Docker daemon/socket identity not established');
 }
 
-function daemonGate(info, containers, image) {
+function daemonGate(info, containers) {
   requireCondition(info && typeof info.ID === 'string' && info.ID.length > 10
     && info.DockerRootDir === '/var/lib/docker' && String(info.CgroupVersion) === '2'
     && info.DefaultRuntime === 'runc'
     && Array.isArray(info.SecurityOptions)
     && info.SecurityOptions.some(value => /^name=seccomp,profile=(builtin|default)$/.test(value))
-    && containers.trim() === '' && image && IMAGE.test(image.Id || '')
-    && image.Os === 'linux' && image.Config
-    && Object.keys(image.Config.Volumes || {}).length === 0,
-  'Docker daemon or image context is not suitable for the synthetic probe');
+    && containers.trim() === '',
+  'Docker daemon context is not suitable for the synthetic probe');
+}
+
+function imageAbsenceGate(output, id) {
+  const ids = output.trim() ? output.trim().split('\n') : [];
+  requireCondition(IMAGE.test(id) && ids.every(value => IMAGE.test(value)) && !ids.includes(id),
+    'Synthetic image identity is present or image inventory is ambiguous');
+}
+
+function containerAbsenceGate(output, id) {
+  const ids = output.trim() ? output.trim().split('\n') : [];
+  requireCondition(ID.test(id) && ids.every(value => ID.test(value)) && !ids.includes(id),
+    'Owned container removal was not verified');
+}
+
+function imageGate(image, id, label) {
+  const empty = value => value == null || (Array.isArray(value) && value.length === 0);
+  requireCondition(IMAGE.test(id) && image?.Id === id && image.Os === 'linux'
+    && image.Architecture === 'amd64' && image.Config?.Labels?.[IMAGE_LABEL] === label
+    && Object.keys(image.Config.Volumes || {}).length === 0
+    && empty(image.RepoTags) && empty(image.RepoDigests),
+  'Synthetic image ownership or isolation changed; retained for inspection');
 }
 
 function containerGate(value, id, label, name, image, script) {
   const c = value, h = c?.HostConfig, config = c?.Config;
-  requireCondition(c?.Id === id && c.Name === `/${name}` && config?.Image === image
+  requireCondition(c?.Id === id && c.Name === `/${name}` && c.Image === image && config?.Image === image
     && config.Labels?.[LABEL] === label && config.User === '65534:65534'
     && c.Path === '/usr/local/bin/python3'
-    && JSON.stringify(c.Args) === JSON.stringify(['-u', '-c', script])
+    && JSON.stringify(c.Args) === JSON.stringify(['-I', '-S', '-u', '-c', script])
     && !c.State.Running && Array.isArray(c.Mounts) && c.Mounts.length === 0
+    && JSON.stringify(Object.keys(c.NetworkSettings?.Networks || {})) === JSON.stringify(['none'])
     && h?.NetworkMode === 'none' && h.ReadonlyRootfs === true && h.Privileged === false
     && h.PidsLimit === PIDS && h.Memory === MEMORY && h.MemorySwap === MEMORY
     && h.ShmSize === 16 * 1024 * 1024 && h.CgroupnsMode === 'private'
+    && h.IpcMode === 'private' && h.Runtime === 'runc' && h.RestartPolicy?.Name === 'no'
     && h.NanoCpus === 1000000000 && h.LogConfig?.Type === 'none'
-    && h.CapDrop?.includes('ALL') && h.SecurityOpt?.includes('no-new-privileges')
-    && h.Tmpfs?.['/scratch'] === 'rw,noexec,nosuid,nodev,size=8m,mode=1777'
+    && JSON.stringify(h.CapDrop) === JSON.stringify(['ALL'])
+    && JSON.stringify(h.SecurityOpt) === JSON.stringify(['no-new-privileges'])
+    && JSON.stringify(h.Tmpfs) === JSON.stringify({ '/scratch': 'rw,noexec,nosuid,nodev,size=8m,mode=1777' })
     && (!h.CapAdd || h.CapAdd.length === 0) && (!h.Binds || h.Binds.length === 0)
     && (!h.Devices || h.Devices.length === 0) && (!h.DeviceRequests || h.DeviceRequests.length === 0)
+    && (!h.DeviceCgroupRules || h.DeviceCgroupRules.length === 0)
+    && (!h.Sysctls || Object.keys(h.Sysctls).length === 0)
     && (!h.VolumesFrom || h.VolumesFrom.length === 0) && !h.PidMode && !h.UTSMode,
   'Created container does not match the confinement contract');
 }
@@ -212,6 +237,105 @@ function localDaemon(safeEnv) {
   return `${pid}:${start}`;
 }
 
+function runContainerControls({ docker, daemonUnchanged, record, persist, image, runToken, report = console.log }) {
+  const json = (args, what) => JSON.parse(requireSuccess(docker(args), what));
+  function inspect(id) {
+    const rows = json(['container', 'inspect', id], 'container inspection');
+    requireCondition(Array.isArray(rows) && rows.length === 1, 'Container inspection ambiguous');
+    return rows[0];
+  }
+  function inspectImage() {
+    const rows = json(['image', 'inspect', image.id], 'synthetic image inspection');
+    requireCondition(Array.isArray(rows) && rows.length === 1, 'Synthetic image inspection ambiguous');
+    imageGate(rows[0], image.id, runToken);
+  }
+  record.image = { id: image.id, archiveSha256: image.archiveSha256, status: 'prepared' };
+  persist();
+  daemonUnchanged();
+  requireCondition(requireSuccess(docker(['container', 'ls', '-aq', '--no-trunc']), 'container inventory') === '',
+    'Foreign container appeared before image load');
+  imageAbsenceGate(requireSuccess(docker(['image', 'ls', '-aq', '--no-trunc']), 'image inventory'), image.id);
+  requireCondition(crypto.createHash('sha256').update(fs.readFileSync(image.archive)).digest('hex') === image.archiveSha256,
+    'Synthetic image archive changed before load');
+  record.image.status = 'loading';
+  persist();
+  requireSuccess(docker(['image', 'load', '--input', image.archive]), 'synthetic image load');
+  daemonUnchanged();
+  inspectImage();
+  record.image.status = 'loaded';
+  persist();
+  let failure;
+  try {
+    for (const [kind, script] of Object.entries(SCRIPTS)) {
+      const name = `athena-control-${runToken}-${kind}`;
+      const entry = { kind, name, id: null, status: 'creating' };
+      record.containers.push(entry);
+      persist();
+      daemonUnchanged();
+      const created = docker(['create', '--name', name, '--label', `${LABEL}=${runToken}`,
+        '--network', 'none', '--read-only', '--user', '65534:65534', '--cap-drop', 'ALL',
+        '--security-opt', 'no-new-privileges', '--pids-limit', String(PIDS),
+        '--memory', '96m', '--memory-swap', '96m', '--cpus', '1', '--shm-size', '16m',
+        '--cgroupns', 'private', '--ipc', 'private', '--restart', 'no',
+        '--log-driver', 'none', '--no-healthcheck',
+        '--tmpfs', '/scratch:rw,noexec,nosuid,nodev,size=8m,mode=1777',
+        '--entrypoint', '/usr/local/bin/python3', image.id, '-I', '-S', '-u', '-c', script]);
+      const id = requireSuccess(created, 'container creation');
+      requireCondition(ID.test(id), 'Container creation did not return an exact ID; inspect journal');
+      entry.id = id;
+      entry.status = 'created';
+      persist();
+      let controlError;
+      try {
+        daemonUnchanged();
+        containerGate(inspect(id), id, runToken, name, image.id, script);
+        entry.status = 'starting';
+        persist();
+        const result = docker(['start', '-a', id]);
+        daemonUnchanged();
+        const after = inspect(id);
+        outcomeGate(kind, result, after.State);
+        entry.status = 'passed';
+        persist();
+        report(`PASS ${kind} rejecting control`);
+      } catch (error) {
+        controlError = error;
+      }
+      daemonUnchanged();
+      const owned = inspect(id);
+      requireCondition(owned.Id === id && owned.Name === `/${name}` && owned.Config?.Labels?.[LABEL] === runToken,
+        'Container ownership changed; retained for inspection');
+      entry.status = 'removing';
+      persist();
+      requireSuccess(docker(['container', 'rm', '-f', id]), 'owned container removal');
+      daemonUnchanged();
+      containerAbsenceGate(requireSuccess(docker(['container', 'ls', '-aq', '--no-trunc']),
+        'container removal verification'), id);
+      entry.status = controlError ? 'failed-removed' : 'passed-removed';
+      persist();
+      if (controlError) throw controlError;
+    }
+  } catch (error) {
+    failure = error;
+  }
+  if (record.containers.every(entry => ['passed-removed', 'failed-removed'].includes(entry.status))) {
+    daemonUnchanged();
+    inspectImage();
+    record.image.status = 'removing';
+    persist();
+    requireSuccess(docker(['image', 'rm', image.id]), 'owned image removal');
+    daemonUnchanged();
+    imageAbsenceGate(requireSuccess(docker(['image', 'ls', '-aq', '--no-trunc']),
+      'image removal verification'), image.id);
+    record.image.status = 'removed';
+    persist();
+  }
+  if (failure) throw failure;
+  requireCondition(record.image.status === 'removed', 'Synthetic image retained for inspection');
+  record.complete = true;
+  persist();
+}
+
 function main() {
   const hostEnv = process.env;
   envGate(hostEnv);
@@ -233,12 +357,9 @@ function main() {
   const json = (args, what) => JSON.parse(requireSuccess(docker(args), what));
   const info = json(['info', '--format', '{{json .}}'], 'daemon inspection');
   const containers = requireSuccess(docker(['container', 'ls', '-aq', '--no-trunc']), 'container inventory');
-  const images = json(['image', 'inspect', hostEnv.ATHENA_PROBE_IMAGE_ID], 'local image inspection');
-  requireCondition(Array.isArray(images) && images.length === 1
-    && images[0].Id === hostEnv.ATHENA_PROBE_IMAGE_ID, 'Pinned local image identity mismatch');
-  daemonGate(info, containers, images[0]);
+  daemonGate(info, containers);
   const daemon = info.ID;
-  const record = { scope: 'synthetic-controls-only', runToken, daemon, containers: [], complete: false };
+  const record = { scope: 'synthetic-controls-only', runToken, daemon, image: null, containers: [], complete: false };
   function persist() {
     const data = JSON.stringify(record, null, 2) + '\n';
     const temp = path.join(work, 'journal.next');
@@ -254,57 +375,9 @@ function main() {
     requireCondition(current.ID === daemon, 'Docker daemon identity changed');
   }
   requireCondition(localDaemon(safeEnv) === daemonProcess, 'Docker daemon process changed');
-  function inspect(id) {
-    const rows = json(['container', 'inspect', id], 'container inspection');
-    requireCondition(Array.isArray(rows) && rows.length === 1, 'Container inspection ambiguous');
-    return rows[0];
-  }
   persist();
-  for (const [kind, script] of Object.entries(SCRIPTS)) {
-    const name = `athena-control-${runToken}-${kind}`;
-    const entry = { kind, name, id: null, status: 'creating' };
-    record.containers.push(entry);
-    persist();
-    daemonUnchanged();
-    const created = docker(['create', '--name', name, '--label', `${LABEL}=${runToken}`,
-      '--network', 'none', '--read-only', '--user', '65534:65534', '--cap-drop', 'ALL',
-      '--security-opt', 'no-new-privileges', '--pids-limit', String(PIDS),
-      '--memory', '96m', '--memory-swap', '96m', '--cpus', '1', '--shm-size', '16m',
-      '--cgroupns', 'private', '--log-driver', 'none', '--no-healthcheck',
-      '--tmpfs', '/scratch:rw,noexec,nosuid,nodev,size=8m,mode=1777',
-      '--entrypoint', '/usr/local/bin/python3', hostEnv.ATHENA_PROBE_IMAGE_ID, '-u', '-c', script]);
-    const id = requireSuccess(created, 'container creation');
-    requireCondition(ID.test(id), 'Container creation did not return an exact ID; inspect journal');
-    entry.id = id;
-    entry.status = 'created';
-    persist();
-    let controlError;
-    try {
-      daemonUnchanged();
-      containerGate(inspect(id), id, runToken, name, hostEnv.ATHENA_PROBE_IMAGE_ID, script);
-      entry.status = 'starting';
-      persist();
-      const result = docker(['start', '-a', id]);
-      daemonUnchanged();
-      const after = inspect(id);
-      outcomeGate(kind, result, after.State);
-      entry.status = 'passed';
-      persist();
-      console.log(`PASS ${kind} rejecting control`);
-    } catch (error) {
-      controlError = error;
-    }
-    daemonUnchanged();
-    const owned = inspect(id);
-    requireCondition(owned.Id === id && owned.Name === `/${name}` && owned.Config?.Labels?.[LABEL] === runToken,
-      'Container ownership changed; retained for inspection');
-    requireSuccess(docker(['container', 'rm', '-f', id]), 'owned container removal');
-    entry.status = controlError ? 'failed-removed' : 'passed-removed';
-    persist();
-    if (controlError) throw controlError;
-  }
-  record.complete = true;
-  persist();
+  const image = buildSyntheticImage(work, runToken, SCRIPTS);
+  runContainerControls({ docker, daemonUnchanged, record, persist, image, runToken });
   console.log(`PASS synthetic container controls only; journal: ${journal}`);
 }
 
@@ -315,4 +388,5 @@ if (require.main === module) {
   }
 }
 
-module.exports = { SCRIPTS, runnerGate, localDaemonGate, daemonGate, containerGate, outcomeGate };
+module.exports = { SCRIPTS, runnerGate, localDaemonGate, daemonGate, imageAbsenceGate, containerAbsenceGate,
+  imageGate, containerGate, outcomeGate, runContainerControls };
