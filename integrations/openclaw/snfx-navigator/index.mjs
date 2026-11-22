@@ -109,7 +109,7 @@ export default definePluginEntry({
               || typeof context.assertInvocationCurrent !== 'function') throw new Error('native-navigator-invocation-required');
           context.assertInvocationCurrent();
         };
-        const result = await run(input, context, signal, assertCurrent);
+        const result = journeys.projectToolReceipt(await run(input, context, signal, assertCurrent));
         return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
       },
     }) }, { optional: true, names: ['frost_navigator'] });

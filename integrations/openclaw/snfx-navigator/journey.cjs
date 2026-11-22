@@ -130,7 +130,7 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
     const stored = await read();
     if (stored && stored.sessionId !== sessionId) fail('journey-session-changed', 'The active journey belongs to a retired native session.', 409);
     const state = stored || { schemaVersion: 1, revision: randomUUID(), sessionId, sessionKey,
-      widgetInstanceId: randomUUID(), displayState: 'collapsed', persistent: false, drivingSafe: false,
+      widgetInstanceId: randomUUID(), displayState: 'expanded', persistent: false, drivingSafe: false,
       journey: null, places: [], dayPath: [], lastUpdated: new Date(now()).toISOString() };
     if (input.operation !== 'snapshot' && (input.expectedRevision !== undefined && input.expectedRevision !== state.revision
         || requireRevision && stored && input.expectedRevision === undefined)) {
@@ -350,4 +350,45 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
   }
   return { execute };
 }
-module.exports = { createJourneyEngine, validateInput, OPERATIONS, DISPLAY_STATES, leaveBy, acceptedCommitments, vehicleReadiness, weatherContext };
+function projectToolReceipt(receipt) {
+  const pick = (value, keys) => value == null ? null : Object.fromEntries(
+    keys.filter(key => value[key] !== undefined).map(key => [key, value[key]]));
+  const place = value => pick(value, ['id', 'name', 'symbolicName', 'formattedAddress', 'source']);
+  const route = value => value == null ? null : {
+    ...pick(value, ['id', 'name', 'mode', 'distanceMeters', 'expectedDurationSeconds',
+      'typicalDurationSeconds', 'liveTrafficAvailable', 'trafficKind', 'departureTime',
+      'arrivalTime', 'confidence', 'dataFreshness', 'attribution']),
+    disruptions: (value.disruptions || []).slice(0, 3).map(text => text.slice(0, 160)),
+    disruptionCount: value.disruptions?.length || 0,
+    disruptionsTruncated: (value.disruptions || []).some(text => text.length > 160) || (value.disruptions?.length || 0) > 3,
+  };
+  const state = receipt.state;
+  return {
+    ...pick(receipt, ['source', 'executionId', 'capability', 'sessionId', 'status', 'completedAt',
+      'approvalRequired', 'reversible']),
+    state: {
+      ...pick(state, ['schemaVersion', 'revision', 'sessionId', 'sessionKey', 'widgetInstanceId',
+        'displayState', 'persistent', 'drivingSafe', 'selectedPlaceId', 'lastUpdated']),
+      journey: state.journey ? {
+        ...pick(state.journey, ['id', 'mode', 'selectedRouteId', 'status', 'failures', 'leaveBy',
+          'vehicleReadiness', 'weatherContext', 'lastUpdated']),
+        origin: place(state.journey.origin), destination: place(state.journey.destination),
+        waypoints: state.journey.waypoints.map(place),
+        routeOptions: state.journey.routeOptions.map(route),
+      } : null,
+      places: state.places.map(place),
+      pendingReference: pick(state.pendingReference, ['kind', 'candidates', 'field', 'index']),
+      dayPath: state.dayPath.map(row => ({
+        ...pick(row, ['id', 'start', 'end', 'status', 'slackSeconds', 'source']),
+        place: place(row.place), route: route(row.route),
+        leaveBy: pick(row.leaveBy, ['recommendedDeparture', 'expectedArrival']),
+      })),
+    },
+    result: ['handoff-navigation', 'summarize-journey-change'].includes(receipt.capability)
+      ? receipt.result : receipt.result?.clarificationRequired ? { clarificationRequired: true }
+        : receipt.result?.cleared ? { cleared: true } : null,
+    mapConfiguration: { ...pick(receipt.mapConfiguration, ['provider', 'configured', 'attribution']),
+      vectorMapConfigured: !!receipt.mapConfiguration?.vectorMapId },
+  };
+}
+module.exports = { createJourneyEngine, projectToolReceipt, validateInput, OPERATIONS, DISPLAY_STATES, leaveBy, acceptedCommitments, vehicleReadiness, weatherContext };

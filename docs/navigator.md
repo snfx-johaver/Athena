@@ -4,7 +4,9 @@ Navigator is an opt-in contextual widget in the existing Frost command center.
 It is not a site section, route, assistant or voice pipeline. Enable/use it in
 the existing widget catalogue. It starts removed from the layout and can open
 for a spatial request such as “Show me the route” or “When should I leave?”
-The existing Frost composer and microphone remain in the existing conversation.
+Once enabled or opened, Navigator starts expanded and loads its configured map
+automatically; collapse/minimize still releases the map. The existing Frost
+composer and microphone remain in the existing conversation.
 
 ## Implemented surface
 
@@ -13,6 +15,9 @@ The existing Frost composer and microphone remain in the existing conversation.
   mode comparison, explicit waypoints and supported road restrictions.
 - Places search, exact selection IDs, retained ambiguous-place commands, route
   selection and pointer/focus observations in the current native conversation.
+  Place choices include available provider addresses. Unchanged background
+  snapshots and voice updates preserve clarification, request-draft and error
+  messages; explicit refresh reports the current journey state.
 - Inspectable leave-by calculation with explicit arrival, parking, walking,
   transfer, uncertainty and preparation buffers, supplied in seconds.
 - Journey stages and day-path/transition analysis from supplied accepted,
@@ -22,8 +27,12 @@ The existing Frost composer and microphone remain in the existing conversation.
   checks current invocation/operator authority and physical session identity.
 - Destination/arrival-window forecasts through the existing Weather capability.
   Current conditions are **not** presented as an arrival forecast.
-- Explicit location consent, lazy map loading, bounded overview geometry,
+- Explicit location consent, automatic map loading while expanded, bounded overview geometry,
   keyboard controls, reduced-motion styling and reviewed navigation handoff.
+  Cinematic initialization follows Google's renderer lifecycle, not a deadline
+  that can expire while a map is off-screen. A confirmed raster fallback
+  releases the cinematic overlay and preserves standard map controls; it is
+  not reported as a successful WebGL initialization.
 - Icon-first action and travel-mode controls with accessible names/tooltips,
   compact 32-pixel desktop buttons with 44-pixel touch targets on mobile/touch
   screens, compact route metrics and graphical journey stages.
@@ -129,6 +138,18 @@ No browser speech recognition or new TTS is installed. The native tool exposes
 structured operations, not a second user-facing answer. The app supplies only
 bounded visible entity IDs/labels as untrusted turn context; snapshot/current
 revision remains authoritative before updates.
+Plugin 1.0.3 returns compact model-facing journey facts, exact selection IDs and
+departure calculations, not route geometry, browser keys or a duplicate state
+in `result`. The authenticated widget gateway retains complete rendering data.
+Model-facing provider warning excerpts are bounded; counts and an explicit
+truncation flag identify incomplete warning text.
+The asynchronous Maps SDK loader waits for its readiness callback before
+initializing the map and its vector overlay. Cinematic graphics still require
+the operator's vector map ID and a supported WebGL browser.
+Google may reject a software-only or performance-caveated WebGL context and
+fall back to raster even with a valid vector map ID. Navigator reports that
+actual rendering mode, releases its vector overlay and retains standard routes;
+a configured ID or an ordinary WebGL context alone is not proof of vector support.
 
 ## Privacy, retention and actions
 
@@ -176,8 +197,10 @@ Fresh route receipts reveal route energy over 1,000 ms; replaced-route energy
 fades over 700 ms. Manual map manipulation suppresses automatic route fitting
 until six seconds of quiet. Eco, Balanced and Cinematic icon controls bound
 particles at 0, 128 and 256; Balanced requests 26 idle frames per second and
-60 during activity, and degrades after sustained expensive callbacks or missed
-frame budgets.
+60 during activity. Cinematic is the default on desktop and mobile, requesting
+30 idle frames per second and 60 during activity. Visual quality automatically
+degrades after sustained expensive callbacks or missed frame budgets; explicit
+Eco/Balanced choices remain available. Driving-safe presentation still uses Eco.
 These are requested budgets, **not measured live Google-map performance**.
 Reduced motion removes particle flow and redraw scheduling while idle;
 document hiding cancels redraws, and minimizing/closing releases the overlay.
