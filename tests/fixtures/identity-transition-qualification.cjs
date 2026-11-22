@@ -8,7 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { applicationInvariant, createExistingDriver } = require('../../scripts/athena-existing-driver');
-const { createHostUpdater } = require('../../scripts/athena-host');
+const { command, createHostUpdater } = require('../../scripts/athena-host');
 const { atomicJson } = require('../../lib/updateSpool');
 const { readCachedConnection } = require('../../scripts/openclaw-native-cli.cjs');
 
@@ -210,6 +210,8 @@ async function main() {
       assert(options.outputFile); put(options.outputFile, 'synthetic displaced database'); return '';
     }
     if (program === 'docker' && args[0] === 'load') return '';
+    if (program === 'tar' && args[0] === '-tzf') return 'review.json\nmount-0.tar.gz\nmount-1.tar.gz';
+    if (program === 'tar' && args[0] === '-xOzf') return JSON.stringify({ reviewHash: oldHash });
     if (program === 'tar' && args[0] === '-xzf') {
       if (args[1].endsWith('state.tar.gz')) atomicJson(path.join(args[3], 'review.json'), { reviewHash: oldHash });
       else put(path.join(args[3], 'canary'), args[1].includes('mount-0') ? 'data-before' : 'uploads-before');
@@ -235,6 +237,51 @@ async function main() {
   const checkpoint = { name: 'baseline', version: '1.2.3', image: app.Image, existingReviewSha256: oldHash,
     sha256: Object.fromEntries(files.map(file => [file, hash(fs.readFileSync(path.join(checkpointDir, file)))])) };
   atomicJson(path.join(checkpointDir, 'checkpoint.json'), checkpoint);
+
+  check('independent archived-review integrity evidence requires a separately pinned manifest and complete old review', () => {
+    const archived = path.join(root, 'archived'), archive = path.join(root, 'recovery/archived');
+    fs.mkdirSync(archived); fs.mkdirSync(archive);
+    atomicJson(path.join(archived, 'review.json'), { reviewHash: oldHash,
+      files: oldConfig.existing.files, mounts: oldConfig.existing.mounts,
+      database: oldConfig.existing.database, preservedContainers: oldConfig.existing.preservedContainers });
+    command('tar', ['-czf', path.join(archive, 'state.tar.gz'), '-C', archived, 'review.json']);
+    for (const file of ['app-image.tar', 'database.dump']) put(path.join(archive, file), 'synthetic archive');
+    const manifest = { name: 'archived', version: '1.2.3', image: app.Image, existingReviewSha256: oldHash,
+      sha256: Object.fromEntries(files.map(file => [file, hash(fs.readFileSync(path.join(archive, file)))])) };
+    const manifestFile = path.join(archive, 'checkpoint.json');
+    atomicJson(manifestFile, manifest);
+    const manifestBytes = fs.readFileSync(manifestFile), pinnedManifest = hash(manifestBytes);
+    const originals = Object.fromEntries([...files, 'checkpoint.json'].map(file =>
+      [file, hash(fs.readFileSync(path.join(archive, file)))]));
+    const verify = (anchor, historical) => {
+      assert.equal(hash(fs.readFileSync(manifestFile)), anchor, 'Independently reviewed manifest digest mismatch');
+      const { dir, manifest: saved } = createHostUpdater({ root }, {}).validateCheckpoint('archived');
+      const historicalDriver = createExistingDriver(historical, command,
+        file => hash(fs.readFileSync(file)), {}, async () => {});
+      historicalDriver.validateRestore(dir, saved);
+      assert.equal(hash(fs.readFileSync(manifestFile)), anchor, 'Manifest changed during inspection');
+      return { integrity: 'matched', provenance: 'external-anchor-required', restored: false };
+    };
+    assert.deepEqual(verify(pinnedManifest, oldConfig),
+      { integrity: 'matched', provenance: 'external-anchor-required', restored: false });
+    assert.throws(() => verify('0'.repeat(64), oldConfig), /manifest digest mismatch/);
+    const wrong = clone(oldConfig);
+    wrong.existing.nativeGate.pid++;
+    assert.throws(() => verify(pinnedManifest, wrong), /different reviewed deployment/);
+    const incomplete = clone(oldConfig);
+    delete incomplete.existing.preservedStartedAt;
+    assert.throws(() => verify(pinnedManifest, incomplete), /startup identities/);
+    atomicJson(manifestFile, { ...manifest, existingReviewSha256: '0'.repeat(64) });
+    assert.throws(() => verify(pinnedManifest, oldConfig), /manifest digest mismatch/);
+    fs.writeFileSync(manifestFile, manifestBytes);
+    fs.appendFileSync(path.join(archive, 'database.dump'), 'tamper');
+    assert.throws(() => verify(pinnedManifest, oldConfig), /checksum mismatch/);
+    put(path.join(archive, 'database.dump'), 'synthetic archive');
+    assert.deepEqual(Object.fromEntries([...files, 'checkpoint.json'].map(file =>
+      [file, hash(fs.readFileSync(path.join(archive, file)))])), originals);
+    assert.deepEqual(verify(pinnedManifest, oldConfig),
+      { integrity: 'matched', provenance: 'external-anchor-required', restored: false });
+  });
 
   const next = clone(oldConfig);
   next.existing.appContainerId = id('6');
@@ -292,14 +339,15 @@ async function main() {
   const actual = driver(next);
   const updater = createHostUpdater({ root }, {
     validateConfig: actual.validateConfig,
+    validateRestore: actual.validateRestore,
     stop() { stopped++; },
     restore: actual.restore,
     start() { assert.fail('must not start after review mismatch'); },
   });
   await assert.rejects(updater.restore('baseline'), /different reviewed deployment/);
-  assert.equal(stopped, 1);
+  assert.equal(stopped, 0);
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'status/operation.json'))).state, 'rollback_failed');
-  checks++; console.log('PASS actual updater stops before cross-review refusal; rollback_failed recorded');
+  checks++; console.log('PASS actual updater refuses cross-review restore before stop; rollback_failed recorded');
 
   check('old review permits its old checkpoint after exact synthetic identity rollback', () => {
     put(compose, JSON.stringify(initialCompose));
