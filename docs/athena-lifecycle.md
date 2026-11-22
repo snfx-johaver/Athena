@@ -494,6 +494,39 @@ not use it against production pending independent operational qualification.
 Historical archives and their review bindings must never be silently rewritten
 or removed.
 
+`scripts/qualify-disposable-container-controls.cjs` is an unqualified,
+synthetic-only preparation for a standard `ubuntu-24.04` GitHub-hosted VM.
+It is not a recovery executor. Its offline gates are tested; the actual Docker
+controls have not been run or independently reviewed. Do not dispatch a job
+or use the probe for production based on its presence.
+
+Before any Docker mutation it requires an explicitly acknowledged fresh runner,
+the expected VM and OS, a root-owned local Docker socket held by the local
+systemd `dockerd`, a cgroup-v2 runc daemon with default seccomp and no existing
+containers, and an independently audited, locally available Python image pinned
+by image ID. It uses no pull, Compose, caller-supplied host mounts, external
+network access or credentials.
+It creates individually labelled containers with a read-only root, private
+network namespace, bounded memory/PIDs and tmpfs, and checks real rejection of
+process creation, memory allocation, storage writes and non-loopback connections.
+The tiny controlled over-limit attempts are infrastructure probes, not a way to
+execute untrusted historical SQL. It removes only the exact container ID after
+checking the daemon identity, container name and unique label. Its private
+root-owned private temporary journal records intent before creation and is retained; an
+interruption or missing returned ID requires manual inspection rather than
+guessing or deleting by name.
+
+Environment values and VM detection are not proof of fresh exclusive custody.
+An independent trusted GitHub-hosted runner assignment, audited image custody
+and exclusive daemon access are prerequisites; a same-privilege writer can race
+these checks. No workflow currently invokes this probe: in particular the
+existing Regression job starts a PostgreSQL service before its steps and cannot
+provide the required pre-Docker gate. A future dispatch must first have a
+reviewed service-free job definition and verify the actual run's ref and job
+definition. Passing these controls would still not establish persistent-output
+quota, safe archive extraction, interruption recovery, an isolated historical
+restore, or production readiness.
+
 Disposable qualification uses actual Docker, application, external PostgreSQL,
 authenticated Admin requests, signed synthetic manifests and a synthetic
 two-page native CLI owner. It proves image update/version readback, named full
