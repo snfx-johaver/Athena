@@ -509,7 +509,8 @@ their installed-package MD5 records and running an isolated runtime smoke
 check. Those local records are not independent authenticity evidence; trusted
 runner and package custody remain prerequisites. Missing dependencies refuse
 the probe. It does not pull an image, use Compose, pass credentials to the
-probe, or use caller-supplied host mounts or external network access.
+probe, or use caller-supplied host mounts. Its control containers have no
+external network access.
 It creates individually labelled containers with a read-only root, private
 network namespace, bounded memory/PIDs and tmpfs, and checks real rejection of
 process creation, memory allocation, storage writes and non-loopback connections.
@@ -532,8 +533,17 @@ single-step definition exceeded an Actions expression limit. The revised
 multi-step definition staged both scripts on a hosted runner but its Bubblewrap
 smoke test failed before any container controls. Its original error omitted the
 subprocess cause; a missing binary and namespace denial are not distinguishable
-from that result. The revised diagnostic reports bounded failure categories,
-never raw stderr; it has not yet been run on a hosted runner. The workflow
+from that result. A subsequent diagnostic run reported `ENOENT` spawning
+Bubblewrap, which can also indicate a missing interpreter. The untested revised
+probe downloads one exact Ubuntu 24.04 Bubblewrap package over HTTPS after the
+runner and daemon checks, pins the package and executable SHA-256, and extracts
+only that executable into its private root-owned workspace. The package digest
+was independently checked against the signed Ubuntu noble-updates index;
+runner and key custody remain trusted, and a future package change refuses.
+It does not install the package, run maintainer scripts, modify the package
+database, or change sysctls. Missing executable dependencies or namespace
+setup fail the unchanged runtime smoke test before image loading. The diagnostic
+reports bounded failure categories, never raw stderr. The workflow
 embeds only the two synthetic scripts, verifies
 their SHA-256 digests and selects a complete cached Node 24.20.0 or later,
 requiring the executable's reported version to match its cache directory.

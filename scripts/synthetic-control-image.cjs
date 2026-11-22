@@ -8,6 +8,12 @@ const { spawnSync } = require('node:child_process');
 
 const LABEL = 'org.athena.synthetic-image';
 const HASH = /^[a-f0-9]{32}$/;
+const BWRAP_PACKAGE = {
+  url: 'https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_0.9.0-1ubuntu0.3_amd64.deb',
+  size: 50436,
+  sha256: '2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094',
+};
+const BWRAP_BINARY = { size: 72160, sha256: 'e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71' };
 const PYTHON = '/usr/bin/python3.12';
 const MODULES = [
   '_collections_abc.py', 'abc.py', 'codecs.py', 'collections/__init__.py', 'collections/abc.py',
@@ -49,7 +55,40 @@ function stepOutput(file, result) {
     throw new Error(`Synthetic image step failed: ${step} (exit ${status}${hints.length
       ? `; stderr contains ${hints.join(', ')}` : ''})`);
   }
-  return result.stdout.trim();
+  return Buffer.isBuffer(result.stdout) ? result.stdout : result.stdout.trim();
+}
+
+function requirePinnedBytes(bytes, pin, what) {
+  requireCondition(Buffer.isBuffer(bytes) && bytes.length === pin.size && sha(bytes) === pin.sha256,
+    `${what} size or SHA-256 mismatch`);
+}
+
+function requirePrivateWorkspace(work) {
+  const stat = fs.lstatSync(work);
+  requireCondition(path.isAbsolute(work) && fs.realpathSync(work) === work && stat.isDirectory()
+    && stat.uid === 0 && (stat.mode & 0o077) === 0, 'Private image workspace required');
+}
+
+function provisionBubblewrap(work, spawn = spawnSync) {
+  requirePrivateWorkspace(work);
+  const env = { PATH: '/usr/bin:/bin', LANG: 'C' };
+  function run(file, args, options = {}) {
+    return stepOutput(file, spawn(file, args, { env, timeout: 30000, maxBuffer: 2 * 1024 * 1024,
+      stdio: ['pipe', 'pipe', 'pipe'], ...options }));
+  }
+  const packageBytes = run('/usr/bin/curl', ['--disable', '--fail', '--silent', '--show-error',
+    '--proto', '=https', '--noproxy', '*', '--connect-timeout', '10', '--max-time', '25',
+    '--max-filesize', String(BWRAP_PACKAGE.size), BWRAP_PACKAGE.url], { maxBuffer: BWRAP_PACKAGE.size + 1 });
+  requirePinnedBytes(packageBytes, BWRAP_PACKAGE, 'Bubblewrap package');
+  const packagePath = path.join(work, 'bubblewrap.deb');
+  fs.writeFileSync(packagePath, packageBytes, { flag: 'wx', mode: 0o600 });
+  const archive = run('/usr/bin/dpkg-deb', ['--fsys-tarfile', packagePath]);
+  const bytes = run('/usr/bin/tar', ['-xOf', '-', './usr/bin/bwrap'], { input: archive });
+  requirePinnedBytes(bytes, BWRAP_BINARY, 'Bubblewrap executable');
+  const binary = path.join(work, 'bwrap');
+  fs.writeFileSync(binary, bytes, { flag: 'wx', mode: 0o500 });
+  fs.chmodSync(binary, 0o500);
+  return binary;
 }
 
 function packageRecord(real, stat, bytes, ownerText, sums) {
@@ -77,12 +116,17 @@ function descriptor(layer, token) {
   return { id, configName, bytes, manifest };
 }
 
-function buildSyntheticImage(work, token, scripts) {
+function buildSyntheticImage(work, token, scripts, bubblewrap) {
   requireCondition(process.platform === 'linux' && process.arch === 'x64'
     && process.getuid() === 0 && HASH.test(token), 'Synthetic image build requires Linux amd64 root');
-  const workStat = fs.lstatSync(work);
-  requireCondition(path.isAbsolute(work) && fs.realpathSync(work) === work && workStat.isDirectory()
-    && workStat.uid === 0 && (workStat.mode & 0o077) === 0, 'Private image workspace required');
+  requirePrivateWorkspace(work);
+  requireCondition(bubblewrap === path.join(work, 'bwrap') && fs.realpathSync(bubblewrap) === bubblewrap,
+    'Unexpected Bubblewrap executable path');
+  const binaryStat = fs.lstatSync(bubblewrap);
+  requireCondition(binaryStat.isFile() && binaryStat.uid === 0 && binaryStat.nlink === 1
+    && binaryStat.size === BWRAP_BINARY.size && (binaryStat.mode & 0o7777) === 0o500,
+  'Untrusted Bubblewrap executable');
+  requirePinnedBytes(fs.readFileSync(bubblewrap), BWRAP_BINARY, 'Bubblewrap executable');
   const env = { PATH: '/usr/bin:/bin', LANG: 'C' };
   function run(file, args, timeout = 30000) {
     const result = spawnSync(file, args, { env, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024,
@@ -144,7 +188,7 @@ p, _ = s.accept(); p.close(); c.close(); s.close()
 ${Object.entries(scripts).map(([name, code]) => `compile(${JSON.stringify(code)}, ${JSON.stringify(name)}, 'exec')`).join('\n')}
 print('SYNTHETIC_RUNTIME_OK')
 `;
-  const output = run('/usr/bin/bwrap', ['--unshare-all', '--new-session', '--die-with-parent',
+  const output = run(bubblewrap, ['--unshare-all', '--new-session', '--die-with-parent',
     '--uid', '65534', '--gid', '65534', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin',
     '--setenv', 'LANG', 'C', '--ro-bind', root, '/', '--proc', '/proc', '--dev', '/dev', '--',
     '/usr/local/bin/python3', '-I', '-S', '-c', smoke]);
@@ -166,4 +210,5 @@ print('SYNTHETIC_RUNTIME_OK')
   return { id: image.id, archive, archiveSha256: sha(archiveBytes) };
 }
 
-module.exports = { LABEL, packageRecord, descriptor, stepOutput, buildSyntheticImage };
+module.exports = { LABEL, packageRecord, descriptor, stepOutput, requirePinnedBytes,
+  provisionBubblewrap, buildSyntheticImage };

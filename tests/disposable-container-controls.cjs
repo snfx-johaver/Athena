@@ -7,9 +7,10 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const YAML = require('yaml');
-const { packageRecord, descriptor, stepOutput } = require('../scripts/synthetic-control-image.cjs');
+const { packageRecord, descriptor, stepOutput, requirePinnedBytes, provisionBubblewrap } =
+  require('../scripts/synthetic-control-image.cjs');
 const {
-  SCRIPTS, runnerGate, localDaemonGate, daemonGate, imageAbsenceGate, containerAbsenceGate, imageGate,
+  SCRIPTS, runnerGate, localDaemonGate, daemonGate, runGatedImageBuild, imageAbsenceGate, containerAbsenceGate, imageGate,
   containerGate, outcomeGate,
   runContainerControls,
 } = require('../scripts/qualify-disposable-container-controls.cjs');
@@ -50,6 +51,19 @@ for (const bad of [
   { ...info, DefaultRuntime: 'other' }, { ...info, DockerRootDir: '/other' },
 ]) assert.throws(() => daemonGate(bad, ''), /not suitable/);
 assert.throws(() => daemonGate(info, 'foreign-container'), /not suitable/);
+const events = [];
+const build = () => runGatedImageBuild(() => events.push('gate'), () => {
+  events.push('provision'); return 'pinned-executable';
+}, executable => { events.push(executable); return 'image'; });
+assert.equal(build(), 'image');
+assert.deepEqual(events, ['gate', 'provision', 'gate', 'pinned-executable']);
+assert.throws(() => runGatedImageBuild(() => { throw new Error('gate rejected'); },
+  () => { throw new Error('unexpected provision'); }, () => {}), /gate rejected/);
+let rechecks = 0;
+assert.throws(() => runGatedImageBuild(() => { if (++rechecks === 2) throw new Error('changed'); },
+  () => 'pinned-executable', () => { throw new Error('unexpected build'); }), /changed/);
+assert.throws(() => runGatedImageBuild(() => {}, () => { throw new Error('provision refused'); },
+  () => { throw new Error('unexpected build'); }), /provision refused/);
 assert.doesNotThrow(() => imageAbsenceGate(`sha256:${'d'.repeat(64)}\n`, imageId));
 assert.throws(() => imageAbsenceGate(`${imageId}\n`, imageId), /present or image inventory/);
 assert.throws(() => imageAbsenceGate('invalid', imageId), /present or image inventory/);
@@ -64,6 +78,11 @@ assert.throws(() => imageGate({ ...image, Config: { ...image.Config, Volumes: { 
   imageId, imageLabel), /ownership or isolation changed/);
 
 const bytes = Buffer.from('synthetic-package-file');
+const pin = { size: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') };
+assert.doesNotThrow(() => requirePinnedBytes(bytes, pin, 'fixture'));
+assert.throws(() => requirePinnedBytes(Buffer.from('foreign'), pin, 'fixture'), /size or SHA-256 mismatch/);
+assert.throws(() => requirePinnedBytes(Buffer.alloc(bytes.length), pin, 'fixture'), /size or SHA-256 mismatch/);
+assert.throws(() => requirePinnedBytes('synthetic-package-file', pin, 'fixture'), /size or SHA-256 mismatch/);
 const stepResult = { error: null, signal: null, status: 0, stdout: 'SYNTHETIC_RUNTIME_OK\n', stderr: '' };
 assert.equal(stepOutput('/usr/bin/bwrap', stepResult), 'SYNTHETIC_RUNTIME_OK');
 for (const code of ['ENOENT', 'EACCES', 'ETIMEDOUT', 'ENOBUFS']) {
@@ -211,6 +230,16 @@ try {
     assert.equal(select().stdout.trim(), path.join(cache, '25.0.0/x64/bin/node'));
     assert.equal(select().status, 0, 'newer major versions must be accepted');
     if (process.getuid() === 0) {
+      const downloads = [];
+      assert.throws(() => provisionBubblewrap(root, (file, args, options) => {
+        downloads.push({ file, args, options });
+        return { status: 0, stdout: Buffer.from('tampered'), stderr: Buffer.alloc(0) };
+      }), /Bubblewrap package size or SHA-256 mismatch/);
+      assert.equal(downloads.length, 1, 'tampered package must be rejected before extraction');
+      assert.equal(downloads[0].file, '/usr/bin/curl');
+      assert.deepEqual(downloads[0].options.env, { PATH: '/usr/bin:/bin', LANG: 'C' });
+      assert.ok(downloads[0].args.includes('--disable') && downloads[0].args.includes('--noproxy'));
+      assert.equal(fs.existsSync(path.join(root, 'bubblewrap.deb')), false);
       const custody = workflowRun.match(/check_custody\(\) \{\n[\s\S]*?\n\}/);
       assert.ok(custody, 'custody check must be present');
       const owned = path.join(root, 'owned');

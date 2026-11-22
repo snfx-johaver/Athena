@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
-const { LABEL: IMAGE_LABEL, buildSyntheticImage } = require('./synthetic-control-image.cjs');
+const { LABEL: IMAGE_LABEL, provisionBubblewrap, buildSyntheticImage } = require('./synthetic-control-image.cjs');
 
 const LABEL = 'org.athena.synthetic-control';
 const IMAGE = /^sha256:[a-f0-9]{64}$/;
@@ -98,6 +98,13 @@ print('NETWORK_REJECTED')
 
 function fail(message) { throw new Error(message); }
 function requireCondition(condition, message) { if (!condition) fail(message); }
+
+function runGatedImageBuild(recheck, provision, build) {
+  recheck();
+  const bubblewrap = provision();
+  recheck();
+  return build(bubblewrap);
+}
 
 function envGate(env) {
   requireCondition(env.ATHENA_DISPOSABLE_VM_ACK === 'fresh-github-hosted-ubuntu-24.04'
@@ -376,7 +383,13 @@ function main() {
   }
   requireCondition(localDaemon(safeEnv) === daemonProcess, 'Docker daemon process changed');
   persist();
-  const image = buildSyntheticImage(work, runToken, SCRIPTS);
+  const image = runGatedImageBuild(() => {
+    daemonUnchanged();
+    const current = json(['info', '--format', '{{json .}}'], 'daemon reinspection');
+    requireCondition(current.ID === daemon, 'Docker daemon identity changed');
+    daemonGate(current,
+      requireSuccess(docker(['container', 'ls', '-aq', '--no-trunc']), 'container inventory'));
+  }, () => provisionBubblewrap(work), bubblewrap => buildSyntheticImage(work, runToken, SCRIPTS, bubblewrap));
   runContainerControls({ docker, daemonUnchanged, record, persist, image, runToken });
   console.log(`PASS synthetic container controls only; journal: ${journal}`);
 }
@@ -388,5 +401,5 @@ if (require.main === module) {
   }
 }
 
-module.exports = { SCRIPTS, runnerGate, localDaemonGate, daemonGate, imageAbsenceGate, containerAbsenceGate,
+module.exports = { SCRIPTS, runnerGate, localDaemonGate, daemonGate, runGatedImageBuild, imageAbsenceGate, containerAbsenceGate,
   imageGate, containerGate, outcomeGate, runContainerControls };

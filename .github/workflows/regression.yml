@@ -48,7 +48,7 @@ jobs:
           const path = require('node:path');
           const crypto = require('node:crypto');
           const { spawnSync } = require('node:child_process');
-          const { LABEL: IMAGE_LABEL, buildSyntheticImage } = require('./synthetic-control-image.cjs');
+          const { LABEL: IMAGE_LABEL, provisionBubblewrap, buildSyntheticImage } = require('./synthetic-control-image.cjs');
 
           const LABEL = 'org.athena.synthetic-control';
           const IMAGE = /^sha256:[a-f0-9]{64}$/;
@@ -140,6 +140,13 @@ jobs:
 
           function fail(message) { throw new Error(message); }
           function requireCondition(condition, message) { if (!condition) fail(message); }
+
+          function runGatedImageBuild(recheck, provision, build) {
+            recheck();
+            const bubblewrap = provision();
+            recheck();
+            return build(bubblewrap);
+          }
 
           function envGate(env) {
             requireCondition(env.ATHENA_DISPOSABLE_VM_ACK === 'fresh-github-hosted-ubuntu-24.04'
@@ -418,7 +425,13 @@ jobs:
             }
             requireCondition(localDaemon(safeEnv) === daemonProcess, 'Docker daemon process changed');
             persist();
-            const image = buildSyntheticImage(work, runToken, SCRIPTS);
+            const image = runGatedImageBuild(() => {
+              daemonUnchanged();
+              const current = json(['info', '--format', '{{json .}}'], 'daemon reinspection');
+              requireCondition(current.ID === daemon, 'Docker daemon identity changed');
+              daemonGate(current,
+                requireSuccess(docker(['container', 'ls', '-aq', '--no-trunc']), 'container inventory'));
+            }, () => provisionBubblewrap(work), bubblewrap => buildSyntheticImage(work, runToken, SCRIPTS, bubblewrap));
             runContainerControls({ docker, daemonUnchanged, record, persist, image, runToken });
             console.log(`PASS synthetic container controls only; journal: ${journal}`);
           }
@@ -430,11 +443,11 @@ jobs:
             }
           }
 
-          module.exports = { SCRIPTS, runnerGate, localDaemonGate, daemonGate, imageAbsenceGate, containerAbsenceGate,
+          module.exports = { SCRIPTS, runnerGate, localDaemonGate, daemonGate, runGatedImageBuild, imageAbsenceGate, containerAbsenceGate,
             imageGate, containerGate, outcomeGate, runContainerControls };
           ATHENA_CONTROL_SOURCE
           sudo -n chmod 600 -- "$source_dir/qualify-disposable-container-controls.cjs"
-          printf '%s  %s\n' '56174c2e2a771d76c0aea567311d125585d9379ee894750500dba2f0f45f5ab6' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
+          printf '%s  %s\n' 'd772136a9317526f37e6090c4f3e09b90ec14f58abd0cbfd84f706bb96dd436e' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
           check_custody || { echo 'Source custody changed; retain directory' >&2; exit 1; }
       - name: stage-image
         id: stage-image
@@ -457,7 +470,7 @@ jobs:
             [[ $actual == "$run_id:$run_attempt:$identity" ]] || return 1
           }
           check_custody || { echo 'Source custody failed; retain directory' >&2; exit 1; }
-          printf '%s  %s\n' '56174c2e2a771d76c0aea567311d125585d9379ee894750500dba2f0f45f5ab6' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
+          printf '%s  %s\n' 'd772136a9317526f37e6090c4f3e09b90ec14f58abd0cbfd84f706bb96dd436e' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
           sudo -n test ! -e "$source_dir/synthetic-control-image.cjs"
           sudo -n tee "$source_dir/synthetic-control-image.cjs" > /dev/null <<'ATHENA_IMAGE_SOURCE'
           'use strict';
@@ -470,6 +483,12 @@ jobs:
 
           const LABEL = 'org.athena.synthetic-image';
           const HASH = /^[a-f0-9]{32}$/;
+          const BWRAP_PACKAGE = {
+            url: 'https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_0.9.0-1ubuntu0.3_amd64.deb',
+            size: 50436,
+            sha256: '2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094',
+          };
+          const BWRAP_BINARY = { size: 72160, sha256: 'e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71' };
           const PYTHON = '/usr/bin/python3.12';
           const MODULES = [
             '_collections_abc.py', 'abc.py', 'codecs.py', 'collections/__init__.py', 'collections/abc.py',
@@ -511,7 +530,40 @@ jobs:
               throw new Error(`Synthetic image step failed: ${step} (exit ${status}${hints.length
                 ? `; stderr contains ${hints.join(', ')}` : ''})`);
             }
-            return result.stdout.trim();
+            return Buffer.isBuffer(result.stdout) ? result.stdout : result.stdout.trim();
+          }
+
+          function requirePinnedBytes(bytes, pin, what) {
+            requireCondition(Buffer.isBuffer(bytes) && bytes.length === pin.size && sha(bytes) === pin.sha256,
+              `${what} size or SHA-256 mismatch`);
+          }
+
+          function requirePrivateWorkspace(work) {
+            const stat = fs.lstatSync(work);
+            requireCondition(path.isAbsolute(work) && fs.realpathSync(work) === work && stat.isDirectory()
+              && stat.uid === 0 && (stat.mode & 0o077) === 0, 'Private image workspace required');
+          }
+
+          function provisionBubblewrap(work, spawn = spawnSync) {
+            requirePrivateWorkspace(work);
+            const env = { PATH: '/usr/bin:/bin', LANG: 'C' };
+            function run(file, args, options = {}) {
+              return stepOutput(file, spawn(file, args, { env, timeout: 30000, maxBuffer: 2 * 1024 * 1024,
+                stdio: ['pipe', 'pipe', 'pipe'], ...options }));
+            }
+            const packageBytes = run('/usr/bin/curl', ['--disable', '--fail', '--silent', '--show-error',
+              '--proto', '=https', '--noproxy', '*', '--connect-timeout', '10', '--max-time', '25',
+              '--max-filesize', String(BWRAP_PACKAGE.size), BWRAP_PACKAGE.url], { maxBuffer: BWRAP_PACKAGE.size + 1 });
+            requirePinnedBytes(packageBytes, BWRAP_PACKAGE, 'Bubblewrap package');
+            const packagePath = path.join(work, 'bubblewrap.deb');
+            fs.writeFileSync(packagePath, packageBytes, { flag: 'wx', mode: 0o600 });
+            const archive = run('/usr/bin/dpkg-deb', ['--fsys-tarfile', packagePath]);
+            const bytes = run('/usr/bin/tar', ['-xOf', '-', './usr/bin/bwrap'], { input: archive });
+            requirePinnedBytes(bytes, BWRAP_BINARY, 'Bubblewrap executable');
+            const binary = path.join(work, 'bwrap');
+            fs.writeFileSync(binary, bytes, { flag: 'wx', mode: 0o500 });
+            fs.chmodSync(binary, 0o500);
+            return binary;
           }
 
           function packageRecord(real, stat, bytes, ownerText, sums) {
@@ -539,12 +591,17 @@ jobs:
             return { id, configName, bytes, manifest };
           }
 
-          function buildSyntheticImage(work, token, scripts) {
+          function buildSyntheticImage(work, token, scripts, bubblewrap) {
             requireCondition(process.platform === 'linux' && process.arch === 'x64'
               && process.getuid() === 0 && HASH.test(token), 'Synthetic image build requires Linux amd64 root');
-            const workStat = fs.lstatSync(work);
-            requireCondition(path.isAbsolute(work) && fs.realpathSync(work) === work && workStat.isDirectory()
-              && workStat.uid === 0 && (workStat.mode & 0o077) === 0, 'Private image workspace required');
+            requirePrivateWorkspace(work);
+            requireCondition(bubblewrap === path.join(work, 'bwrap') && fs.realpathSync(bubblewrap) === bubblewrap,
+              'Unexpected Bubblewrap executable path');
+            const binaryStat = fs.lstatSync(bubblewrap);
+            requireCondition(binaryStat.isFile() && binaryStat.uid === 0 && binaryStat.nlink === 1
+              && binaryStat.size === BWRAP_BINARY.size && (binaryStat.mode & 0o7777) === 0o500,
+            'Untrusted Bubblewrap executable');
+            requirePinnedBytes(fs.readFileSync(bubblewrap), BWRAP_BINARY, 'Bubblewrap executable');
             const env = { PATH: '/usr/bin:/bin', LANG: 'C' };
             function run(file, args, timeout = 30000) {
               const result = spawnSync(file, args, { env, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024,
@@ -606,7 +663,7 @@ jobs:
           ${Object.entries(scripts).map(([name, code]) => `compile(${JSON.stringify(code)}, ${JSON.stringify(name)}, 'exec')`).join('\n')}
           print('SYNTHETIC_RUNTIME_OK')
           `;
-            const output = run('/usr/bin/bwrap', ['--unshare-all', '--new-session', '--die-with-parent',
+            const output = run(bubblewrap, ['--unshare-all', '--new-session', '--die-with-parent',
               '--uid', '65534', '--gid', '65534', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin',
               '--setenv', 'LANG', 'C', '--ro-bind', root, '/', '--proc', '/proc', '--dev', '/dev', '--',
               '/usr/local/bin/python3', '-I', '-S', '-c', smoke]);
@@ -628,10 +685,11 @@ jobs:
             return { id: image.id, archive, archiveSha256: sha(archiveBytes) };
           }
 
-          module.exports = { LABEL, packageRecord, descriptor, stepOutput, buildSyntheticImage };
+          module.exports = { LABEL, packageRecord, descriptor, stepOutput, requirePinnedBytes,
+            provisionBubblewrap, buildSyntheticImage };
           ATHENA_IMAGE_SOURCE
           sudo -n chmod 600 -- "$source_dir/synthetic-control-image.cjs"
-          printf '%s  %s\n' '219d290deccbd419a9dc79475124e6b14a2236d6e51923f0f9a82091f8e6ae48' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
+          printf '%s  %s\n' '5c66e7718a628a5ef55c91dd9710a627cb770b280656ae2c1a2ff0828002a9ec' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
           check_custody || { echo 'Source custody changed; retain directory' >&2; exit 1; }
       - name: run-controls
         id: run-controls
@@ -654,8 +712,8 @@ jobs:
             [[ $actual == "$run_id:$run_attempt:$identity" ]] || return 1
           }
           check_custody || { echo 'Source custody failed; retain directory' >&2; exit 1; }
-          printf '%s  %s\n' '56174c2e2a771d76c0aea567311d125585d9379ee894750500dba2f0f45f5ab6' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
-          printf '%s  %s\n' '219d290deccbd419a9dc79475124e6b14a2236d6e51923f0f9a82091f8e6ae48' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
+          printf '%s  %s\n' 'd772136a9317526f37e6090c4f3e09b90ec14f58abd0cbfd84f706bb96dd436e' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
+          printf '%s  %s\n' '5c66e7718a628a5ef55c91dd9710a627cb770b280656ae2c1a2ff0828002a9ec' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
           export ATHENA_DISPOSABLE_VM_ACK=fresh-github-hosted-ubuntu-24.04
           export RUNNER_ENVIRONMENT='${{ runner.environment }}' RUNNER_OS='${{ runner.os }}'
           export GITHUB_EVENT_NAME='${{ github.event_name }}' GITHUB_RUN_ID="$run_id" GITHUB_RUN_ATTEMPT="$run_attempt"
@@ -706,8 +764,8 @@ jobs:
             [[ $actual == "$run_id:$run_attempt:$identity" ]] || return 1
           }
           check_custody || { echo 'Source custody failed; retain directory' >&2; exit 1; }
-          printf '%s  %s\n' '56174c2e2a771d76c0aea567311d125585d9379ee894750500dba2f0f45f5ab6' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
-          printf '%s  %s\n' '219d290deccbd419a9dc79475124e6b14a2236d6e51923f0f9a82091f8e6ae48' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
+          printf '%s  %s\n' 'd772136a9317526f37e6090c4f3e09b90ec14f58abd0cbfd84f706bb96dd436e' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
+          printf '%s  %s\n' '5c66e7718a628a5ef55c91dd9710a627cb770b280656ae2c1a2ff0828002a9ec' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
           entries=$(sudo -n find "$source_dir" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
           [[ $entries == $'.owner\nqualify-disposable-container-controls.cjs\nsynthetic-control-image.cjs' ]] || { echo 'Unexpected source entries; retain directory' >&2; exit 1; }
           check_custody || { echo 'Source custody changed; retain directory' >&2; exit 1; }
