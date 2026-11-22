@@ -1,463 +1,88 @@
-name: Synthetic container controls
+name: Synthetic loop storage controls (review draft only)
 
 on:
   workflow_dispatch:
+    inputs:
+      reviewed_sha:
+        description: Independently reviewed exact commit SHA
+        required: true
+        type: string
 
 permissions: {}
 
 jobs:
-  synthetic-controls:
+  validate-dispatch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Reject unreviewed dispatch
+        if: ${{ github.repository != 'snfx-johaver/Athena' || github.ref != 'refs/heads/snfx-johaver-automatic-giggle' || github.sha != inputs.reviewed_sha || github.event_name != 'workflow_dispatch' }}
+        shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
+        run: exit 1
+      - name: Require exact ref and repository
+        if: ${{ github.repository == 'snfx-johaver/Athena' && github.ref == 'refs/heads/snfx-johaver-automatic-giggle' && github.sha == inputs.reviewed_sha && github.event_name == 'workflow_dispatch' }}
+        shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
+        run: |
+          set -euo pipefail
+          actual_repository='${{ github.repository }}'
+          actual_ref='${{ github.ref }}'
+          [[ $actual_repository == 'snfx-johaver/Athena' ]]
+          [[ $actual_ref == 'refs/heads/snfx-johaver-automatic-giggle' ]]
+  synthetic-storage:
+    needs: validate-dispatch
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: stage-control
-        id: stage-control
+      - name: initialize
         shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
         run: |
           set -euo pipefail
           run_id='${{ github.run_id }}'
           run_attempt='${{ github.run_attempt }}'
-          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ ]] || { echo 'Invalid run identity' >&2; exit 1; }
-          source_dir="/tmp/athena-probe-source-$run_id-$run_attempt"
+          sha='${{ github.sha }}'
+          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]] || exit 1
+          source_dir="/tmp/athena-storage-source-$run_id-$run_attempt"
+          check_custody() {
+            sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
+            local identity owner actual
+            identity=$(sudo -n stat -c '%d:%i:%u:%a:%F' -- "$source_dir")
+            [[ $identity == *:0:700:directory ]] || return 1
+            sudo -n test -f "$source_dir/.owner" && ! sudo -n test -L "$source_dir/.owner" || return 1
+            owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
+            [[ $owner == '0:600:1:regular file' ]] || return 1
+            actual=$(sudo -n cat -- "$source_dir/.owner")
+            [[ $actual == "$run_id:$run_attempt:$sha:$identity" ]] || return 1
+          }
+          check_file() {
+            local name=$1 hash=$2 mode=$3 actual
+            sudo -n test -f "$source_dir/$name" && ! sudo -n test -L "$source_dir/$name" || return 1
+            actual=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/$name")
+            [[ $actual == "0:$mode:1:regular file" ]] || return 1
+            printf '%s  %s\n' "$hash" "$source_dir/$name" | sudo -n sha256sum --check --status
+          }
+          [[ $(sudo -n id -u) == 0 ]]
+          virt=$(sudo -n /usr/bin/systemd-detect-virt --vm)
+          [[ -n $virt && $virt != none ]]
+          grep -qx 'ID=ubuntu' /etc/os-release
+          grep -qx 'VERSION_ID="24.04"' /etc/os-release
+          [[ $(stat -c '%u:%a:%F' -- /tmp) == '0:1777:directory' && $(readlink -f -- /tmp) == /tmp ]]
           umask 077
-          echo "Source custody directory: $source_dir (retained on failure)"
+          echo "Synthetic staging directory: $source_dir (retained on failure)"
           sudo -n mkdir -m 700 -- "$source_dir"
           identity=$(sudo -n stat -c '%d:%i:%u:%a:%F' -- "$source_dir")
           [[ $identity == *:0:700:directory ]]
-          printf '%s\n' "$run_id:$run_attempt:$identity" | sudo -n tee "$source_dir/.owner" > /dev/null
+          printf '%s\n' "$run_id:$run_attempt:$sha:$identity" | sudo -n tee "$source_dir/.owner" > /dev/null
           sudo -n chmod 600 -- "$source_dir/.owner"
-          check_custody() {
-            sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
-            local identity owner actual
-            identity=$(sudo -n stat -c '%d:%i:%u:%a:%F' -- "$source_dir")
-            [[ $identity == *:0:700:directory ]] || return 1
-            sudo -n test -f "$source_dir/.owner" && ! sudo -n test -L "$source_dir/.owner" || return 1
-            owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
-            [[ $owner == '0:600:1:regular file' ]] || return 1
-            actual=$(sudo -n cat -- "$source_dir/.owner")
-            [[ $actual == "$run_id:$run_attempt:$identity" ]] || return 1
-          }
-          check_custody || { echo 'Source custody failed; retain directory' >&2; exit 1; }
-          sudo -n test ! -e "$source_dir/qualify-disposable-container-controls.cjs"
-          sudo -n tee "$source_dir/qualify-disposable-container-controls.cjs" > /dev/null <<'ATHENA_CONTROL_SOURCE'
-          #!/usr/bin/env node
-          'use strict';
-
-          // Infrastructure controls only. This does not restore or qualify a checkpoint.
-          const fs = require('node:fs');
-          const path = require('node:path');
-          const crypto = require('node:crypto');
-          const { spawnSync } = require('node:child_process');
-          const { LABEL: IMAGE_LABEL, provisionBubblewrap, buildSyntheticImage } = require('./synthetic-control-image.cjs');
-
-          const LABEL = 'org.athena.synthetic-control';
-          const IMAGE = /^sha256:[a-f0-9]{64}$/;
-          const ID = /^[a-f0-9]{64}$/;
-          const MEMORY = 96 * 1024 * 1024;
-          const PIDS = 20;
-          const SCRIPTS = {
-            pids: `import errno, os, signal, time
-          assert open('/sys/fs/cgroup/pids.max').read().strip() == '20'
-          before = int(dict(line.split() for line in open('/sys/fs/cgroup/pids.events'))['max'])
-          children = []
-          try:
-              for _ in range(40):
-                  try:
-                      pid = os.fork()
-                  except OSError as e:
-                      assert e.errno == errno.EAGAIN
-                      break
-                  if pid == 0:
-                      while True: time.sleep(1)
-                  children.append(pid)
-              else:
-                  raise AssertionError('fork was not rejected')
-              after = int(dict(line.split() for line in open('/sys/fs/cgroup/pids.events'))['max'])
-              assert after > before and children
-          finally:
-              for pid in children: os.kill(pid, signal.SIGKILL)
-              for pid in children: os.waitpid(pid, 0)
-          print('PIDS_REJECTED')
-          `,
-            memory: `import os
-          assert int(open('/sys/fs/cgroup/memory.max').read()) == 100663296
-          assert open('/sys/fs/cgroup/memory.swap.max').read().strip() == '0'
-          print('MEMORY_LIMIT_CONFIRMED', flush=True)
-          value = bytearray(256 * 1024 * 1024)
-          print(len(value))
-          `,
-            storage: `import errno, os
-          assert os.statvfs('/').f_flag & os.ST_RDONLY
-          assert os.stat('/tmp').st_mode & 0o002
-          try:
-              os.open('/tmp/must-not-be-writable', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-          except OSError as e:
-              assert e.errno == errno.EROFS
-          else:
-              raise AssertionError('root filesystem writable')
-          with open('/scratch/data', 'xb', buffering=0) as f:
-              block = bytes(1024 * 1024)
-              f.write(block)
-              try:
-                  for _ in range(16): f.write(block)
-              except OSError as e:
-                  assert e.errno == errno.ENOSPC
-              else:
-                  raise AssertionError('tmpfs did not reject full write')
-          print('STORAGE_REJECTED')
-          `,
-            network: `import errno, os, socket
-          assert socket.if_nameindex() == [(1, 'lo')]
-          assert len(open('/proc/net/route').read().splitlines()) == 1
-          for line in open('/proc/net/ipv6_route'):
-              fields = line.split()
-              assert fields[-1] == 'lo'
-              assert int(fields[8], 16) & 0x200 or (int(fields[0], 16) == 1 and int(fields[1], 16) == 128)
-          assert not os.path.exists('/run/docker.sock')
-          s = socket.socket()
-          s.bind(('127.0.0.1', 0))
-          s.listen(1)
-          c = socket.create_connection(s.getsockname(), timeout=1)
-          peer, _ = s.accept()
-          c.close()
-          peer.close()
-          s.close()
-          for family, address in [(socket.AF_INET, ('192.0.2.1', 9)), (socket.AF_INET6, ('2001:db8::1', 9))]:
-              try:
-                  s = socket.socket(family)
-              except OSError as e:
-                  assert family == socket.AF_INET6 and e.errno == errno.EAFNOSUPPORT
-                  continue
-              try:
-                  s.settimeout(1)
-                  try: s.connect(address)
-                  except OSError as e: assert e.errno == errno.ENETUNREACH
-                  else: raise AssertionError('non-loopback connection succeeded')
-              finally: s.close()
-          print('NETWORK_REJECTED')
-          `,
-          };
-
-          function fail(message) { throw new Error(message); }
-          function requireCondition(condition, message) { if (!condition) fail(message); }
-
-          function runGatedImageBuild(recheck, provision, build) {
-            recheck();
-            const bubblewrap = provision();
-            recheck();
-            return build(bubblewrap);
-          }
-
-          function envGate(env) {
-            requireCondition(env.ATHENA_DISPOSABLE_VM_ACK === 'fresh-github-hosted-ubuntu-24.04'
-              && env.RUNNER_ENVIRONMENT === 'github-hosted' && env.RUNNER_OS === 'Linux'
-              && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && /^\d+$/.test(env.GITHUB_RUN_ID || '')
-              && /^\d+$/.test(env.GITHUB_RUN_ATTEMPT || ''),
-            'Disposable VM and runner gates not satisfied');
-          }
-
-          function runnerGate(env, release, virtualization, socket, uid) {
-            envGate(env);
-            requireCondition(process.platform === 'linux' && uid === 0
-              && release.ID === 'ubuntu' && release.VERSION_ID === '24.04'
-              && virtualization && virtualization !== 'none'
-              && socket.isSocket() && socket.uid === 0,
-            'Disposable VM and local socket gates not satisfied');
-          }
-
-          function localDaemonGate(pid, exe, status, unix, fds) {
-            const uid = status.match(/^Uid:\s+(\d+)/m)?.[1];
-            const socketInodes = unix.split('\n').map(line => line.trim().split(/\s+/))
-              .filter(fields => fields.length === 8 && fields[4] === '0001' && fields[5] === '01'
-                && (parseInt(fields[3], 16) & 0x10000) !== 0
-                && ['/run/docker.sock', '/var/run/docker.sock'].includes(fields[7]))
-              .map(fields => fields[6]);
-            requireCondition(/^[1-9]\d*$/.test(pid) && exe === '/usr/bin/dockerd' && uid === '0'
-              && socketInodes.length === 1 && fds.includes(`socket:[${socketInodes[0]}]`),
-            'Local root-owned systemd Docker daemon/socket identity not established');
-          }
-
-          function daemonGate(info, containers) {
-            requireCondition(info && typeof info.ID === 'string' && info.ID.length > 10
-              && info.DockerRootDir === '/var/lib/docker' && String(info.CgroupVersion) === '2'
-              && info.DefaultRuntime === 'runc'
-              && Array.isArray(info.SecurityOptions)
-              && info.SecurityOptions.some(value => /^name=seccomp,profile=(builtin|default)$/.test(value))
-              && containers.trim() === '',
-            'Docker daemon context is not suitable for the synthetic probe');
-          }
-
-          function imageAbsenceGate(output, id) {
-            const ids = output.trim() ? output.trim().split('\n') : [];
-            requireCondition(IMAGE.test(id) && ids.every(value => IMAGE.test(value)) && !ids.includes(id),
-              'Synthetic image identity is present or image inventory is ambiguous');
-          }
-
-          function containerAbsenceGate(output, id) {
-            const ids = output.trim() ? output.trim().split('\n') : [];
-            requireCondition(ID.test(id) && ids.every(value => ID.test(value)) && !ids.includes(id),
-              'Owned container removal was not verified');
-          }
-
-          function imageGate(image, id, label) {
-            const empty = value => value == null || (Array.isArray(value) && value.length === 0);
-            requireCondition(IMAGE.test(id) && image?.Id === id && image.Os === 'linux'
-              && image.Architecture === 'amd64' && image.Config?.Labels?.[IMAGE_LABEL] === label
-              && Object.keys(image.Config.Volumes || {}).length === 0
-              && empty(image.RepoTags) && empty(image.RepoDigests),
-            'Synthetic image ownership or isolation changed; retained for inspection');
-          }
-
-          function containerGate(value, id, label, name, image, script) {
-            const c = value, h = c?.HostConfig, config = c?.Config;
-            requireCondition(c?.Id === id && c.Name === `/${name}` && c.Image === image && config?.Image === image
-              && config.Labels?.[LABEL] === label && config.User === '65534:65534'
-              && c.Path === '/usr/local/bin/python3'
-              && JSON.stringify(c.Args) === JSON.stringify(['-I', '-S', '-u', '-c', script])
-              && !c.State.Running && Array.isArray(c.Mounts) && c.Mounts.length === 0
-              && JSON.stringify(Object.keys(c.NetworkSettings?.Networks || {})) === JSON.stringify(['none'])
-              && h?.NetworkMode === 'none' && h.ReadonlyRootfs === true && h.Privileged === false
-              && h.PidsLimit === PIDS && h.Memory === MEMORY && h.MemorySwap === MEMORY
-              && h.ShmSize === 16 * 1024 * 1024 && h.CgroupnsMode === 'private'
-              && h.IpcMode === 'private' && h.Runtime === 'runc' && h.RestartPolicy?.Name === 'no'
-              && h.NanoCpus === 1000000000 && h.LogConfig?.Type === 'none'
-              && JSON.stringify(h.CapDrop) === JSON.stringify(['ALL'])
-              && JSON.stringify(h.SecurityOpt) === JSON.stringify(['no-new-privileges'])
-              && JSON.stringify(h.Tmpfs) === JSON.stringify({ '/scratch': 'rw,noexec,nosuid,nodev,size=8m,mode=1777' })
-              && (!h.CapAdd || h.CapAdd.length === 0) && (!h.Binds || h.Binds.length === 0)
-              && (!h.Devices || h.Devices.length === 0) && (!h.DeviceRequests || h.DeviceRequests.length === 0)
-              && (!h.DeviceCgroupRules || h.DeviceCgroupRules.length === 0)
-              && (!h.Sysctls || Object.keys(h.Sysctls).length === 0)
-              && (!h.VolumesFrom || h.VolumesFrom.length === 0) && !h.PidMode && !h.UTSMode,
-            'Created container does not match the confinement contract');
-          }
-
-          function outcomeGate(kind, result, state) {
-            requireCondition(!result.error && !result.signal && state && state.Running === false,
-              `${kind} control did not terminate normally`);
-            if (kind === 'memory') {
-              requireCondition(result.status === 137 && state.ExitCode === 137 && state.OOMKilled === true
-                && result.stdout.includes('MEMORY_LIMIT_CONFIRMED')
-                && !result.stdout.includes('268435456'), 'Memory rejecting control failed');
-            } else {
-              requireCondition(result.status === 0 && state.ExitCode === 0 && state.OOMKilled === false
-                && result.stdout.trim() === `${kind.toUpperCase()}_REJECTED`,
-              `${kind} rejecting control failed`);
-            }
-          }
-
-          function run(program, args, env, timeout = 30000) {
-            return spawnSync(program, args, { env, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024,
-              stdio: ['ignore', 'pipe', 'pipe'] });
-          }
-
-          function requireSuccess(result, description) {
-            if (result.error || result.signal || result.status !== 0) {
-              fail(`${description} failed (status ${result.status}, signal ${result.signal || 'none'})`);
-            }
-            return result.stdout.trim();
-          }
-
-          function readOsRelease() {
-            return Object.fromEntries(fs.readFileSync('/etc/os-release', 'utf8').split('\n')
-              .filter(line => /^[A-Z_]+=/.test(line))
-              .map(line => {
-                const i = line.indexOf('=');
-                return [line.slice(0, i), line.slice(i + 1).replace(/^"|"$/g, '')];
-              }));
-          }
-
-          function localDaemon(safeEnv) {
-            const pid = requireSuccess(run('/usr/bin/systemctl', ['show', 'docker.service', '-p', 'MainPID', '--value'],
-              safeEnv), 'daemon process inspection');
-            requireCondition(/^[1-9]\d*$/.test(pid), 'Invalid daemon process identity');
-            const base = `/proc/${pid}`;
-            const stat = fs.readFileSync(`${base}/stat`, 'utf8');
-            const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
-            const fds = fs.readdirSync(`${base}/fd`).map(fd => {
-              try { return fs.readlinkSync(`${base}/fd/${fd}`); } catch (error) {
-                if (error.code === 'ENOENT') return '';
-                throw error;
-              }
-            });
-            localDaemonGate(pid, fs.realpathSync(`${base}/exe`), fs.readFileSync(`${base}/status`, 'utf8'),
-              fs.readFileSync('/proc/net/unix', 'utf8'), fds);
-            requireCondition(/^\d+$/.test(start), 'Daemon process start identity missing');
-            return `${pid}:${start}`;
-          }
-
-          function runContainerControls({ docker, daemonUnchanged, record, persist, image, runToken, report = console.log }) {
-            const json = (args, what) => JSON.parse(requireSuccess(docker(args), what));
-            function inspect(id) {
-              const rows = json(['container', 'inspect', id], 'container inspection');
-              requireCondition(Array.isArray(rows) && rows.length === 1, 'Container inspection ambiguous');
-              return rows[0];
-            }
-            function inspectImage() {
-              const rows = json(['image', 'inspect', image.id], 'synthetic image inspection');
-              requireCondition(Array.isArray(rows) && rows.length === 1, 'Synthetic image inspection ambiguous');
-              imageGate(rows[0], image.id, runToken);
-            }
-            record.image = { id: image.id, archiveSha256: image.archiveSha256, status: 'prepared' };
-            persist();
-            daemonUnchanged();
-            requireCondition(requireSuccess(docker(['container', 'ls', '-aq', '--no-trunc']), 'container inventory') === '',
-              'Foreign container appeared before image load');
-            imageAbsenceGate(requireSuccess(docker(['image', 'ls', '-aq', '--no-trunc']), 'image inventory'), image.id);
-            requireCondition(crypto.createHash('sha256').update(fs.readFileSync(image.archive)).digest('hex') === image.archiveSha256,
-              'Synthetic image archive changed before load');
-            record.image.status = 'loading';
-            persist();
-            requireSuccess(docker(['image', 'load', '--input', image.archive]), 'synthetic image load');
-            daemonUnchanged();
-            inspectImage();
-            record.image.status = 'loaded';
-            persist();
-            let failure;
-            try {
-              for (const [kind, script] of Object.entries(SCRIPTS)) {
-                const name = `athena-control-${runToken}-${kind}`;
-                const entry = { kind, name, id: null, status: 'creating' };
-                record.containers.push(entry);
-                persist();
-                daemonUnchanged();
-                const created = docker(['create', '--name', name, '--label', `${LABEL}=${runToken}`,
-                  '--network', 'none', '--read-only', '--user', '65534:65534', '--cap-drop', 'ALL',
-                  '--security-opt', 'no-new-privileges', '--pids-limit', String(PIDS),
-                  '--memory', '96m', '--memory-swap', '96m', '--cpus', '1', '--shm-size', '16m',
-                  '--cgroupns', 'private', '--ipc', 'private', '--restart', 'no',
-                  '--log-driver', 'none', '--no-healthcheck',
-                  '--tmpfs', '/scratch:rw,noexec,nosuid,nodev,size=8m,mode=1777',
-                  '--entrypoint', '/usr/local/bin/python3', image.id, '-I', '-S', '-u', '-c', script]);
-                const id = requireSuccess(created, 'container creation');
-                requireCondition(ID.test(id), 'Container creation did not return an exact ID; inspect journal');
-                entry.id = id;
-                entry.status = 'created';
-                persist();
-                let controlError;
-                try {
-                  daemonUnchanged();
-                  containerGate(inspect(id), id, runToken, name, image.id, script);
-                  entry.status = 'starting';
-                  persist();
-                  const result = docker(['start', '-a', id]);
-                  daemonUnchanged();
-                  const after = inspect(id);
-                  outcomeGate(kind, result, after.State);
-                  entry.status = 'passed';
-                  persist();
-                  report(`PASS ${kind} rejecting control`);
-                } catch (error) {
-                  controlError = error;
-                }
-                daemonUnchanged();
-                const owned = inspect(id);
-                requireCondition(owned.Id === id && owned.Name === `/${name}` && owned.Config?.Labels?.[LABEL] === runToken,
-                  'Container ownership changed; retained for inspection');
-                entry.status = 'removing';
-                persist();
-                requireSuccess(docker(['container', 'rm', '-f', id]), 'owned container removal');
-                daemonUnchanged();
-                containerAbsenceGate(requireSuccess(docker(['container', 'ls', '-aq', '--no-trunc']),
-                  'container removal verification'), id);
-                entry.status = controlError ? 'failed-removed' : 'passed-removed';
-                persist();
-                if (controlError) throw controlError;
-              }
-            } catch (error) {
-              failure = error;
-            }
-            if (record.containers.every(entry => ['passed-removed', 'failed-removed'].includes(entry.status))) {
-              daemonUnchanged();
-              inspectImage();
-              record.image.status = 'removing';
-              persist();
-              requireSuccess(docker(['image', 'rm', image.id]), 'owned image removal');
-              daemonUnchanged();
-              imageAbsenceGate(requireSuccess(docker(['image', 'ls', '-aq', '--no-trunc']),
-                'image removal verification'), image.id);
-              record.image.status = 'removed';
-              persist();
-            }
-            if (failure) throw failure;
-            requireCondition(record.image.status === 'removed', 'Synthetic image retained for inspection');
-            record.complete = true;
-            persist();
-          }
-
-          function main() {
-            const hostEnv = process.env;
-            envGate(hostEnv);
-            const safeEnv = { PATH: '/usr/bin:/bin', LANG: 'C' };
-            const virt = requireSuccess(run('/usr/bin/systemd-detect-virt', ['--vm'], safeEnv), 'VM check');
-            const socket = fs.lstatSync('/run/docker.sock');
-            runnerGate(hostEnv, readOsRelease(), virt, socket, process.getuid());
-            const daemonProcess = localDaemon(safeEnv);
-            const tmp = fs.lstatSync('/tmp');
-            requireCondition(tmp.isDirectory() && tmp.uid === 0 && (tmp.mode & 0o7777) === 0o1777
-              && fs.realpathSync('/tmp') === '/tmp', 'Root-owned sticky temporary directory required');
-            const work = fs.mkdtempSync('/tmp/athena-controls-');
-            fs.chmodSync(work, 0o700);
-            console.log(`Synthetic control journal directory: ${work}`);
-            const runToken = crypto.randomBytes(16).toString('hex');
-            const journal = path.join(work, 'journal.json');
-            const dockerEnv = { ...safeEnv, HOME: work, DOCKER_CONFIG: work };
-            const docker = args => run('/usr/bin/docker', ['--host', 'unix:///run/docker.sock', ...args], dockerEnv, 120000);
-            const json = (args, what) => JSON.parse(requireSuccess(docker(args), what));
-            const info = json(['info', '--format', '{{json .}}'], 'daemon inspection');
-            const containers = requireSuccess(docker(['container', 'ls', '-aq', '--no-trunc']), 'container inventory');
-            daemonGate(info, containers);
-            const daemon = info.ID;
-            const record = { scope: 'synthetic-controls-only', runToken, daemon, image: null, containers: [], complete: false };
-            function persist() {
-              const data = JSON.stringify(record, null, 2) + '\n';
-              const temp = path.join(work, 'journal.next');
-              const fd = fs.openSync(temp, 'wx', 0o600);
-              try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-              fs.renameSync(temp, journal);
-              const dir = fs.openSync(work, 'r');
-              try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
-            }
-            function daemonUnchanged() {
-              requireCondition(localDaemon(safeEnv) === daemonProcess, 'Docker daemon process changed');
-              const current = json(['info', '--format', '{{json .}}'], 'daemon reinspection');
-              requireCondition(current.ID === daemon, 'Docker daemon identity changed');
-            }
-            requireCondition(localDaemon(safeEnv) === daemonProcess, 'Docker daemon process changed');
-            persist();
-            const image = runGatedImageBuild(() => {
-              daemonUnchanged();
-              const current = json(['info', '--format', '{{json .}}'], 'daemon reinspection');
-              requireCondition(current.ID === daemon, 'Docker daemon identity changed');
-              daemonGate(current,
-                requireSuccess(docker(['container', 'ls', '-aq', '--no-trunc']), 'container inventory'));
-            }, () => provisionBubblewrap(work), bubblewrap => buildSyntheticImage(work, runToken, SCRIPTS, bubblewrap));
-            runContainerControls({ docker, daemonUnchanged, record, persist, image, runToken });
-            console.log(`PASS synthetic container controls only; journal: ${journal}`);
-          }
-
-          if (require.main === module) {
-            try { main(); } catch (error) {
-              console.error(`Synthetic controls refused: ${error.message}`);
-              process.exitCode = 1;
-            }
-          }
-
-          module.exports = { SCRIPTS, runnerGate, localDaemonGate, daemonGate, runGatedImageBuild, imageAbsenceGate, containerAbsenceGate,
-            imageGate, containerGate, outcomeGate, runContainerControls };
-          ATHENA_CONTROL_SOURCE
-          sudo -n chmod 600 -- "$source_dir/qualify-disposable-container-controls.cjs"
-          printf '%s  %s\n' 'd772136a9317526f37e6090c4f3e09b90ec14f58abd0cbfd84f706bb96dd436e' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
-          check_custody || { echo 'Source custody changed; retain directory' >&2; exit 1; }
-      - name: stage-image
-        id: stage-image
+          check_custody
+      - name: stage-synthetic-loop-candidate.py
         shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
         run: |
           set -euo pipefail
           run_id='${{ github.run_id }}'
           run_attempt='${{ github.run_attempt }}'
-          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ ]] || { echo 'Invalid run identity' >&2; exit 1; }
-          source_dir="/tmp/athena-probe-source-$run_id-$run_attempt"
+          sha='${{ github.sha }}'
+          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]] || exit 1
+          source_dir="/tmp/athena-storage-source-$run_id-$run_attempt"
           check_custody() {
             sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
             local identity owner actual
@@ -467,239 +92,32 @@ jobs:
             owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
             [[ $owner == '0:600:1:regular file' ]] || return 1
             actual=$(sudo -n cat -- "$source_dir/.owner")
-            [[ $actual == "$run_id:$run_attempt:$identity" ]] || return 1
+            [[ $actual == "$run_id:$run_attempt:$sha:$identity" ]] || return 1
           }
-          check_custody || { echo 'Source custody failed; retain directory' >&2; exit 1; }
-          printf '%s  %s\n' 'd772136a9317526f37e6090c4f3e09b90ec14f58abd0cbfd84f706bb96dd436e' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
-          sudo -n test ! -e "$source_dir/synthetic-control-image.cjs"
-          sudo -n tee "$source_dir/synthetic-control-image.cjs" > /dev/null <<'ATHENA_IMAGE_SOURCE'
-          'use strict';
-
-          // Only Ubuntu 24.04's fixed system Python files are copied; no app or host configuration.
-          const fs = require('node:fs');
-          const path = require('node:path');
-          const crypto = require('node:crypto');
-          const { spawnSync } = require('node:child_process');
-
-          const LABEL = 'org.athena.synthetic-image';
-          const HASH = /^[a-f0-9]{32}$/;
-          const BWRAP_PACKAGE = {
-            url: 'https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_0.9.0-1ubuntu0.3_amd64.deb',
-            size: 50436,
-            sha256: '2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094',
-          };
-          const BWRAP_BINARY = { size: 72160, sha256: 'e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71' };
-          const PYTHON = '/usr/bin/python3.12';
-          const MODULES = [
-            '_collections_abc.py', 'abc.py', 'codecs.py', 'collections/__init__.py', 'collections/abc.py',
-            'copyreg.py', 'encodings/__init__.py', 'encodings/aliases.py', 'encodings/idna.py',
-            'encodings/utf_8.py', 'enum.py', 'functools.py', 'genericpath.py',
-            'importlib/_bootstrap_external.py', 'io.py', 'keyword.py', 'operator.py', 'os.py', 'posixpath.py',
-            're/__init__.py', 're/_casefix.py', 're/_compiler.py', 're/_constants.py', 're/_parser.py',
-            'reprlib.py', 'selectors.py', 'signal.py', 'socket.py', 'stat.py', 'stringprep.py',
-            'types.py', 'zipimport.py',
-          ];
-          const LIBRARIES = [
-            ['libm.so.6', '/lib/x86_64-linux-gnu/libm.so.6'],
-            ['libz.so.1', '/lib/x86_64-linux-gnu/libz.so.1'],
-            ['libexpat.so.1', '/lib/x86_64-linux-gnu/libexpat.so.1'],
-            ['libc.so.6', '/lib/x86_64-linux-gnu/libc.so.6'],
-            ['ld-linux-x86-64.so.2', '/lib64/ld-linux-x86-64.so.2'],
-          ];
-          const sha = value => crypto.createHash('sha256').update(value).digest('hex');
-          const md5 = value => crypto.createHash('md5').update(value).digest('hex');
-          function requireCondition(condition, message) { if (!condition) throw new Error(message); }
-
-          function stepOutput(file, result) {
-            const step = path.basename(file);
-            if (result.error) {
-              const knownCodes = ['ENOENT', 'EACCES', 'ETIMEDOUT', 'ENOBUFS'];
-              const code = knownCodes.includes(result.error.code) ? result.error.code : 'unknown';
-              throw new Error(`Synthetic image step failed: ${step} (spawn error ${code})`);
-            }
-            if (result.signal) {
-              const signal = /^SIG[A-Z0-9]+$/.test(result.signal) ? result.signal : 'unknown';
-              throw new Error(`Synthetic image step failed: ${step} (signal ${signal})`);
-            }
-            if (result.status !== 0) {
-              const status = Number.isInteger(result.status) && result.status >= 1 && result.status <= 255
-                ? String(result.status) : 'unknown';
-              const stderr = typeof result.stderr === 'string' ? result.stderr : '';
-              const hints = ['Operation not permitted', 'Permission denied', 'No such file or directory']
-                .filter(hint => stderr.includes(hint));
-              throw new Error(`Synthetic image step failed: ${step} (exit ${status}${hints.length
-                ? `; stderr contains ${hints.join(', ')}` : ''})`);
-            }
-            return Buffer.isBuffer(result.stdout) ? result.stdout : result.stdout.trim();
+          check_file() {
+            local name=$1 hash=$2 mode=$3 actual
+            sudo -n test -f "$source_dir/$name" && ! sudo -n test -L "$source_dir/$name" || return 1
+            actual=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/$name")
+            [[ $actual == "0:$mode:1:regular file" ]] || return 1
+            printf '%s  %s\n' "$hash" "$source_dir/$name" | sudo -n sha256sum --check --status
           }
-
-          function requirePinnedBytes(bytes, pin, what) {
-            requireCondition(Buffer.isBuffer(bytes) && bytes.length === pin.size && sha(bytes) === pin.sha256,
-              `${what} size or SHA-256 mismatch`);
-          }
-
-          function requirePrivateWorkspace(work) {
-            const stat = fs.lstatSync(work);
-            requireCondition(path.isAbsolute(work) && fs.realpathSync(work) === work && stat.isDirectory()
-              && stat.uid === 0 && (stat.mode & 0o077) === 0, 'Private image workspace required');
-          }
-
-          function provisionBubblewrap(work, spawn = spawnSync) {
-            requirePrivateWorkspace(work);
-            const env = { PATH: '/usr/bin:/bin', LANG: 'C' };
-            function run(file, args, options = {}) {
-              return stepOutput(file, spawn(file, args, { env, timeout: 30000, maxBuffer: 2 * 1024 * 1024,
-                stdio: ['pipe', 'pipe', 'pipe'], ...options }));
-            }
-            const packageBytes = run('/usr/bin/curl', ['--disable', '--fail', '--silent', '--show-error',
-              '--proto', '=https', '--noproxy', '*', '--connect-timeout', '10', '--max-time', '25',
-              '--max-filesize', String(BWRAP_PACKAGE.size), BWRAP_PACKAGE.url], { maxBuffer: BWRAP_PACKAGE.size + 1 });
-            requirePinnedBytes(packageBytes, BWRAP_PACKAGE, 'Bubblewrap package');
-            const packagePath = path.join(work, 'bubblewrap.deb');
-            fs.writeFileSync(packagePath, packageBytes, { flag: 'wx', mode: 0o600 });
-            const archive = run('/usr/bin/dpkg-deb', ['--fsys-tarfile', packagePath]);
-            const bytes = run('/usr/bin/tar', ['-xOf', '-', './usr/bin/bwrap'], { input: archive });
-            requirePinnedBytes(bytes, BWRAP_BINARY, 'Bubblewrap executable');
-            const binary = path.join(work, 'bwrap');
-            fs.writeFileSync(binary, bytes, { flag: 'wx', mode: 0o500 });
-            fs.chmodSync(binary, 0o500);
-            return binary;
-          }
-
-          function packageRecord(real, stat, bytes, ownerText, sums) {
-            requireCondition(path.posix.isAbsolute(real) && stat.isFile() && stat.uid === 0
-              && (stat.mode & 0o022) === 0 && stat.size > 0 && stat.size <= 32 * 1024 * 1024
-              && bytes.length === stat.size, 'System image input is not a trusted regular file');
-            const owners = ownerText.trim().split('\n');
-            requireCondition(owners.length === 1 && owners[0].endsWith(`: ${real}`),
-              'System image input package owner is ambiguous');
-            const matches = sums.split('\n').filter(line => line.slice(34) === real.slice(1));
-            requireCondition(matches.length === 1 && /^[a-f0-9]{32}  /.test(matches[0])
-              && md5(bytes) === matches[0].slice(0, 32), 'System image input package checksum mismatch');
-          }
-
-          function descriptor(layer, token) {
-            requireCondition(HASH.test(token), 'Invalid synthetic image owner');
-            const layerHash = sha(layer);
-            const config = { architecture: 'amd64', os: 'linux', config: { Labels: { [LABEL]: token } },
-              rootfs: { type: 'layers', diff_ids: [`sha256:${layerHash}`] },
-              history: [{ created_by: 'synthetic control fixture' }] };
-            const bytes = Buffer.from(JSON.stringify(config));
-            const id = `sha256:${sha(bytes)}`;
-            const configName = `${id.slice(7)}.json`;
-            const manifest = Buffer.from(JSON.stringify([{ Config: configName, RepoTags: null, Layers: ['layer.tar'] }]));
-            return { id, configName, bytes, manifest };
-          }
-
-          function buildSyntheticImage(work, token, scripts, bubblewrap) {
-            requireCondition(process.platform === 'linux' && process.arch === 'x64'
-              && process.getuid() === 0 && HASH.test(token), 'Synthetic image build requires Linux amd64 root');
-            requirePrivateWorkspace(work);
-            requireCondition(bubblewrap === path.join(work, 'bwrap') && fs.realpathSync(bubblewrap) === bubblewrap,
-              'Unexpected Bubblewrap executable path');
-            const binaryStat = fs.lstatSync(bubblewrap);
-            requireCondition(binaryStat.isFile() && binaryStat.uid === 0 && binaryStat.nlink === 1
-              && binaryStat.size === BWRAP_BINARY.size && (binaryStat.mode & 0o7777) === 0o500,
-            'Untrusted Bubblewrap executable');
-            requirePinnedBytes(fs.readFileSync(bubblewrap), BWRAP_BINARY, 'Bubblewrap executable');
-            const env = { PATH: '/usr/bin:/bin', LANG: 'C' };
-            function run(file, args, timeout = 30000) {
-              const result = spawnSync(file, args, { env, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024,
-                stdio: ['ignore', 'pipe', 'pipe'] });
-              return stepOutput(file, result);
-            }
-            function verified(source) {
-              const real = fs.realpathSync(source);
-              requireCondition(real.startsWith('/usr/bin/') || real.startsWith('/usr/lib/'),
-                'Unexpected system image input path');
-              const fd = fs.openSync(real, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-              try {
-                const stat = fs.fstatSync(fd);
-                requireCondition(stat.isFile() && stat.size > 0 && stat.size <= 32 * 1024 * 1024,
-                  'Invalid system image input size');
-                const bytes = fs.readFileSync(fd);
-                const ownerText = run('/usr/bin/dpkg-query', ['-S', real]);
-                const owners = ownerText.split('\n');
-                requireCondition(owners.length === 1 && owners[0].endsWith(`: ${real}`),
-                  'System image input package owner is ambiguous');
-                const packageName = owners[0].slice(0, -(`: ${real}`.length));
-                const sums = fs.realpathSync(run('/usr/bin/dpkg-query', ['--control-path', packageName, 'md5sums']));
-                requireCondition(sums.startsWith('/var/lib/dpkg/info/'), 'Unexpected system package manifest');
-                const sumStat = fs.lstatSync(sums);
-                requireCondition(sumStat.isFile() && sumStat.uid === 0 && (sumStat.mode & 0o022) === 0,
-                  'Untrusted system package manifest');
-                packageRecord(real, stat, bytes, ownerText, fs.readFileSync(sums, 'utf8'));
-                const after = fs.fstatSync(fd);
-                requireCondition(stat.dev === after.dev && stat.ino === after.ino && stat.size === after.size
-                  && stat.mtimeMs === after.mtimeMs && stat.ctimeMs === after.ctimeMs,
-                'System image input changed during inspection');
-                return { bytes, mode: stat.mode & 0o111 ? 0o755 : 0o644 };
-              } finally { fs.closeSync(fd); }
-            }
-            const root = path.join(work, 'image-root');
-            fs.mkdirSync(root, { mode: 0o755 });
-            const entries = [
-              [PYTHON, '/usr/local/bin/python3'],
-              ...MODULES.map(file => [`/usr/lib/python3.12/${file}`, `/usr/lib/python3.12/${file}`]),
-              ...LIBRARIES.map(([source, destination]) => [`/usr/lib/x86_64-linux-gnu/${source}`, destination]),
-            ];
-            for (const [source, destination] of entries) {
-              const input = verified(source);
-              const target = path.join(root, destination);
-              fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o755 });
-              fs.writeFileSync(target, input.bytes, { flag: 'wx', mode: input.mode });
-              fs.chmodSync(target, input.mode);
-            }
-            for (const directory of ['tmp', 'scratch', 'proc', 'dev']) {
-              fs.mkdirSync(path.join(root, directory), { mode: directory === 'tmp' ? 0o1777 : 0o755 });
-            }
-            fs.chmodSync(path.join(root, 'tmp'), 0o1777);
-            const smoke = `import errno, os, signal, time, socket, encodings.idna
-          assert socket.if_nameindex() == [(1, 'lo')]
-          assert len(open('/proc/net/route').read().splitlines()) == 1
-          s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(1)
-          c = socket.create_connection(s.getsockname(), timeout=1)
-          p, _ = s.accept(); p.close(); c.close(); s.close()
-          ${Object.entries(scripts).map(([name, code]) => `compile(${JSON.stringify(code)}, ${JSON.stringify(name)}, 'exec')`).join('\n')}
-          print('SYNTHETIC_RUNTIME_OK')
-          `;
-            const output = run(bubblewrap, ['--unshare-all', '--new-session', '--die-with-parent',
-              '--uid', '65534', '--gid', '65534', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin',
-              '--setenv', 'LANG', 'C', '--ro-bind', root, '/', '--proc', '/proc', '--dev', '/dev', '--',
-              '/usr/local/bin/python3', '-I', '-S', '-c', smoke]);
-            requireCondition(output === 'SYNTHETIC_RUNTIME_OK', 'Synthetic runtime smoke check failed');
-            const layerPath = path.join(work, 'layer.tar');
-            run('/usr/bin/tar', ['--format=ustar', '--numeric-owner', '--owner=0', '--group=0',
-              '-cf', layerPath, '-C', root, '.']);
-            const layer = fs.readFileSync(layerPath);
-            requireCondition(layer.length > 0 && layer.length <= 64 * 1024 * 1024, 'Invalid synthetic image layer size');
-            const image = descriptor(layer, token);
-            fs.writeFileSync(path.join(work, image.configName), image.bytes, { flag: 'wx', mode: 0o600 });
-            fs.writeFileSync(path.join(work, 'manifest.json'), image.manifest, { flag: 'wx', mode: 0o600 });
-            const archive = path.join(work, 'image.tar');
-            run('/usr/bin/tar', ['--format=ustar', '-cf', archive, '-C', work, 'manifest.json',
-              image.configName, 'layer.tar']);
-            const archiveBytes = fs.readFileSync(archive);
-            requireCondition(archiveBytes.length > 0 && archiveBytes.length <= 65 * 1024 * 1024,
-              'Invalid synthetic image archive size');
-            return { id: image.id, archive, archiveSha256: sha(archiveBytes) };
-          }
-
-          module.exports = { LABEL, packageRecord, descriptor, stepOutput, requirePinnedBytes,
-            provisionBubblewrap, buildSyntheticImage };
-          ATHENA_IMAGE_SOURCE
-          sudo -n chmod 600 -- "$source_dir/synthetic-control-image.cjs"
-          printf '%s  %s\n' '5c66e7718a628a5ef55c91dd9710a627cb770b280656ae2c1a2ff0828002a9ec' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
-          check_custody || { echo 'Source custody changed; retain directory' >&2; exit 1; }
-      - name: run-controls
-        id: run-controls
+          check_custody
+          sudo -n test ! -e "$source_dir/synthetic-loop-candidate.py" && sudo -n test ! -L "$source_dir/synthetic-loop-candidate.py"
+          base64 --decode <<'SYNTHETIC_SOURCE' | gzip -dc | sudo -n tee "$source_dir/synthetic-loop-candidate.py" > /dev/null
+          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
+          SYNTHETIC_SOURCE
+          sudo -n chmod 600 -- "$source_dir/synthetic-loop-candidate.py"
+          check_custody
+          check_file "synthetic-loop-candidate.py" "d178e35b36a24f0fd6c6860193e289b3db1c3f6549c834cf8532075594cc4e04" "600"
+      - name: stage-test-synthetic-loop-offline.py
         shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
         run: |
           set -euo pipefail
           run_id='${{ github.run_id }}'
           run_attempt='${{ github.run_attempt }}'
-          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ ]] || { echo 'Invalid run identity' >&2; exit 1; }
-          source_dir="/tmp/athena-probe-source-$run_id-$run_attempt"
+          sha='${{ github.sha }}'
+          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]] || exit 1
+          source_dir="/tmp/athena-storage-source-$run_id-$run_attempt"
           check_custody() {
             sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
             local identity owner actual
@@ -709,49 +127,32 @@ jobs:
             owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
             [[ $owner == '0:600:1:regular file' ]] || return 1
             actual=$(sudo -n cat -- "$source_dir/.owner")
-            [[ $actual == "$run_id:$run_attempt:$identity" ]] || return 1
+            [[ $actual == "$run_id:$run_attempt:$sha:$identity" ]] || return 1
           }
-          check_custody || { echo 'Source custody failed; retain directory' >&2; exit 1; }
-          printf '%s  %s\n' 'd772136a9317526f37e6090c4f3e09b90ec14f58abd0cbfd84f706bb96dd436e' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
-          printf '%s  %s\n' '5c66e7718a628a5ef55c91dd9710a627cb770b280656ae2c1a2ff0828002a9ec' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
-          export ATHENA_DISPOSABLE_VM_ACK=fresh-github-hosted-ubuntu-24.04
-          export RUNNER_ENVIRONMENT='${{ runner.environment }}' RUNNER_OS='${{ runner.os }}'
-          export GITHUB_EVENT_NAME='${{ github.event_name }}' GITHUB_RUN_ID="$run_id" GITHUB_RUN_ATTEMPT="$run_attempt"
-          select_cached_node() {
-            local cache=$1 marker version major minor candidate actual
-            for marker in "$cache"/*/x64.complete; do
-              [[ -f $marker && ! -L $marker ]] || continue
-              version=${marker#"$cache"/}
-              version=${version%/x64.complete}
-              [[ $version =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]] || continue
-              major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]}
-              (( major > 24 || (major == 24 && minor >= 20) )) || continue
-              candidate="$cache/$version/x64/bin/node"
-              [[ -f $candidate && -x $candidate && ! -L $candidate ]] || {
-                echo "Cached Node binary is missing or unsafe: $version" >&2; return 1;
-              }
-              actual=$("$candidate" -p 'process.versions.node') || return 1
-              [[ $actual == "$version" ]] || {
-                echo "Cached Node version mismatch: $version" >&2; return 1;
-              }
-              printf '%s\n' "$candidate"
-              return 0
-            done
-            echo 'No complete cached Node >=24.20.0' >&2
-            return 1
+          check_file() {
+            local name=$1 hash=$2 mode=$3 actual
+            sudo -n test -f "$source_dir/$name" && ! sudo -n test -L "$source_dir/$name" || return 1
+            actual=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/$name")
+            [[ $actual == "0:$mode:1:regular file" ]] || return 1
+            printf '%s  %s\n' "$hash" "$source_dir/$name" | sudo -n sha256sum --check --status
           }
-          node_bin=$(select_cached_node /opt/hostedtoolcache/node)
-          sudo -n --preserve-env=ATHENA_DISPOSABLE_VM_ACK,RUNNER_ENVIRONMENT,RUNNER_OS,GITHUB_EVENT_NAME,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT \
-            "$node_bin" "$source_dir/qualify-disposable-container-controls.cjs"
-      - name: cleanup
-        id: cleanup
+          check_custody
+          sudo -n test ! -e "$source_dir/test-synthetic-loop-offline.py" && sudo -n test ! -L "$source_dir/test-synthetic-loop-offline.py"
+          base64 --decode <<'SYNTHETIC_SOURCE' | gzip -dc | sudo -n tee "$source_dir/test-synthetic-loop-offline.py" > /dev/null
+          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
+          SYNTHETIC_SOURCE
+          sudo -n chmod 600 -- "$source_dir/test-synthetic-loop-offline.py"
+          check_custody
+          check_file "test-synthetic-loop-offline.py" "6789780ce3790362698ba74f5a233ed2613b4af70c1bbc504524f2d1f839c427" "600"
+      - name: stage-synthetic-storage-writer.py
         shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
         run: |
           set -euo pipefail
           run_id='${{ github.run_id }}'
           run_attempt='${{ github.run_attempt }}'
-          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ ]] || { echo 'Invalid run identity' >&2; exit 1; }
-          source_dir="/tmp/athena-probe-source-$run_id-$run_attempt"
+          sha='${{ github.sha }}'
+          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]] || exit 1
+          source_dir="/tmp/athena-storage-source-$run_id-$run_attempt"
           check_custody() {
             sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
             local identity owner actual
@@ -761,13 +162,222 @@ jobs:
             owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
             [[ $owner == '0:600:1:regular file' ]] || return 1
             actual=$(sudo -n cat -- "$source_dir/.owner")
-            [[ $actual == "$run_id:$run_attempt:$identity" ]] || return 1
+            [[ $actual == "$run_id:$run_attempt:$sha:$identity" ]] || return 1
           }
-          check_custody || { echo 'Source custody failed; retain directory' >&2; exit 1; }
-          printf '%s  %s\n' 'd772136a9317526f37e6090c4f3e09b90ec14f58abd0cbfd84f706bb96dd436e' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
-          printf '%s  %s\n' '5c66e7718a628a5ef55c91dd9710a627cb770b280656ae2c1a2ff0828002a9ec' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
+          check_file() {
+            local name=$1 hash=$2 mode=$3 actual
+            sudo -n test -f "$source_dir/$name" && ! sudo -n test -L "$source_dir/$name" || return 1
+            actual=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/$name")
+            [[ $actual == "0:$mode:1:regular file" ]] || return 1
+            printf '%s  %s\n' "$hash" "$source_dir/$name" | sudo -n sha256sum --check --status
+          }
+          check_custody
+          sudo -n test ! -e "$source_dir/synthetic-storage-writer.py" && sudo -n test ! -L "$source_dir/synthetic-storage-writer.py"
+          base64 --decode <<'SYNTHETIC_SOURCE' | gzip -dc | sudo -n tee "$source_dir/synthetic-storage-writer.py" > /dev/null
+          H4sIAAAAAAACA8VXS2/jNhC++1dw1YvUdWxnN5tDUBdIHW+xqBEv7BRpkQYCLVE2sTIpkPRr2/73zpCUI9mK6+2lOiQUNRzOzPfNw9+96a606s646DKxJsXOLKR43wqCYLoTZsEMT8hGccMUSaQwSuaaSJHvOuROMk2ENKRQcs1TRijRVKQzuSVSEbkRRDEtVyphugPqWnxZSGUIU0rI8kXqcqV3utV6/PRwP5xOSZ/Mglu4XIDKvRXaSEXnjGy4EUzrP0TQ+mk0HvxipbcB+Z6E11fw97L37ipqfRzd/oyKpO6M48fJ+H70O/nLvQ0mw9uH8mX422BUru/HH8ej0fix1WqlLCOJYtSw2N8XplyxBGzYRTctAk+WOvWyYCIMvFTQJvbmNunJ616vTeBUnKX9l8P2rFE7pwQfnqEaG+QwS9vERyEib/okB93l+8sJfBTlmpHJShi+ZEOlpAoDvcBQelMcbEG0PwWXZBDOBC5xmxkXNM8rloBEkkvN9hL7IxX7XXDWTPFs983BsXGe3FXhKKN+Vqy0ocZpznC5N9THEfc62sQi5+ILxu8SuVjuav6VfXtQuVjTnKf7sALV4bPZWc2gsRLhlBrqrAPqpBbM6l3kLbmsmWvlwSAv8O+2lDYkCyrmLA3OwdHhxbYLuoIYzHKZfKng1SbUGLYsjG5EzopfZDzPz2Q2Q0NBw70UzG4gCw0TsNU7hrP2Ym+HwzHhUDvQwfDAtlp42JJywcUcNC/ZEgxYc7YJbUmIjqQ3C56zlzPH6vARzvOXTNzLR43ygKAgP4BjzepeA/ErU/ICeDE3C4KRPUrUmuE+fG/7RDQKVOOwXz+Jm+ea9FHuW6y2CSsMGU+tYYRq3Kn7wpE5SccWbWSqXXSG9+Pp50EDJuhtbbekAyhppuoRA45q0P9kKeqzW1xbMmO677kMmNsm58vQOqtWwE4Wz+ia8hzNqHCjiQs2v4izkmyoa6hypplas5TQDPsuNMFVAl1UZ6s6VxQzKyVKqw4SnQuZspOJjr6dTLXj7KzWhiywV1z8yW96V+nfZ9aH/4Jmv44mgSkDLP8RMMDVqyBkDoR+Y4L62PHW66w4YmJzd4AYvAZgUFZfTMvQRxZcw6YAA0+Hqvnatvl3tpn4nafLZ6sFoIGKb/Fuk8A1XFy5Eo4rh3EQHXJsutMA5nDLTRgMtwWEBMiEHM74FlcFU9RwKTyP3AAyh4jwNLT2XH/48P7KMxz257X904z+VbDyRj83lg3T34ZYrTQSyXaYLoyPSVezPOu6L+AYE4lMoYz1A6oTzoPI9dOoo4ucG+jtQGynLKEFqnrCPfc1jDB+SG7cwyD6CzHuVspQZTR00kUYDGgxzLKbIHouA2EVgqdPQe/gCZ5PO/7ovAViAdgaFdEZB4M4IlSqp2IXQkwLahYdtuXa6LCIrLWFw7urVgKh7SopjV0s5NISoAv8sP9Ttu7mUhYXfiAPouhsSBZSm4s113wG7RCteDENSVmFRDADRqws+84CxDLk8mxTQP9Gqi/E3RE1DB9dnI+ah8a7T5Ph4GE8OZoiG2ZGmiDXQXElwapTWPm9T3y21avFwc+AWlvK68d9jtbPH0zKp877zK6fLxQXmMeuxMx2humy5N8gNPXBDscW+wuoeotmp1S6KuL9TKs6fQ9p0Ok1fL6dTkHeuXDeMAoex7GgSxbH1uc4xuIYx95rVylb/wBXKt+flw4AAA==
+          SYNTHETIC_SOURCE
+          sudo -n chmod 644 -- "$source_dir/synthetic-storage-writer.py"
+          check_custody
+          check_file "synthetic-storage-writer.py" "2e3950e670fe1e34b94691851eed89cac993b5bf58f835d15d44883d66aa805f" "644"
+      - name: stage-test-synthetic-storage-writer.py
+        shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
+        run: |
+          set -euo pipefail
+          run_id='${{ github.run_id }}'
+          run_attempt='${{ github.run_attempt }}'
+          sha='${{ github.sha }}'
+          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]] || exit 1
+          source_dir="/tmp/athena-storage-source-$run_id-$run_attempt"
+          check_custody() {
+            sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
+            local identity owner actual
+            identity=$(sudo -n stat -c '%d:%i:%u:%a:%F' -- "$source_dir")
+            [[ $identity == *:0:700:directory ]] || return 1
+            sudo -n test -f "$source_dir/.owner" && ! sudo -n test -L "$source_dir/.owner" || return 1
+            owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
+            [[ $owner == '0:600:1:regular file' ]] || return 1
+            actual=$(sudo -n cat -- "$source_dir/.owner")
+            [[ $actual == "$run_id:$run_attempt:$sha:$identity" ]] || return 1
+          }
+          check_file() {
+            local name=$1 hash=$2 mode=$3 actual
+            sudo -n test -f "$source_dir/$name" && ! sudo -n test -L "$source_dir/$name" || return 1
+            actual=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/$name")
+            [[ $actual == "0:$mode:1:regular file" ]] || return 1
+            printf '%s  %s\n' "$hash" "$source_dir/$name" | sudo -n sha256sum --check --status
+          }
+          check_custody
+          sudo -n test ! -e "$source_dir/test-synthetic-storage-writer.py" && sudo -n test ! -L "$source_dir/test-synthetic-storage-writer.py"
+          base64 --decode <<'SYNTHETIC_SOURCE' | gzip -dc | sudo -n tee "$source_dir/test-synthetic-storage-writer.py" > /dev/null
+          H4sIAAAAAAACA91WXW/bNhR9169gtRdplRVnewhgwA9F4wIFAjuIAxRFVxCUdGlzkUiBpFyr2/57L0l/O+margOG+cESKd7Dw3O/+NOLi87oi0LIC5Ar0vZ2qeSvURzHM85rIYFYMNaMiFSkUZ20JiO1Ui2pYCVKwJHSRAOrCayXrDNWKJmjdSSaVmlLwqMWRd5ZUW9nQWuptgNltm8ts0tcuh1aaFouaoi4Vg2xfQtmg0fm+KxhyhowLSs3KzoprGObN6p8IHvMchlFRnW6BDLe7pHf4jOh1OFTmuafhF1SiXhJbHppl2BFOTBWabaAwSctLOi87eM0Mi2UCHN8rtzNUkciANaqZE6JJA6mcUYCgTQKE+cIjao6tPQYDi1xf2G7vFaswv1hjZuEdUmASaMoqoATzkRtkpLVdUYehKzSUUTwZ3UfXtzPfU1SP4R1Ca31K/ffNdhOSz/UTBggr4wB7U4x0VrphMewRjIWKvKHs8yp14vSv2JHwwm481h+D+50TPfXQqON0n3SauBiPY6PRR2gNJXQ4yBP3jIN0qaEGY8V2PEK5VImVy3IxE1nbjSjd9ez6c178mcYXb+9m7y+n93tJqazN7Obm9m79FyLjUNLDFwLFKlLMCbhVbpbgQhlrQwcTf4QIgf7r0AL3j+6f/BozZqiYqOn+WbkDco9WQvMUe+mPcJRoAey8cYyxnh3iLToMV82sZS/e3s/ncznH0aDy4/kJSniF/Hf8Dnnn5E7rBGigRMyj5pvKgYtMF0enHlGLn8IwpOafBVESFXBP6JxgvCdrukk1t2H5FuXm75x66lVSex1GGAG1t/jutn8gCcXEgvGQc4cZcR/Pt1dS6J+zwDmX6NtHTQ4OYz80JVPs8RKTLHoS8o7rJLov4pZlu4Pv6hVgT3O2x5VVENejsnlbkrwLT7O7s339fWA2HabD6PLj3tvhdq7cUXiG2U+mc7mt6/R67vWRIT8HYXG4uyK73l9c97xnS9XhVu4zXFlXOy4d9eSRAUUOMfv4xMJMBp+O2L/NBo3ltkVNwgYjkhXrO5gfNKiE04LtsJQHA/T9FgZ5hvNV3Pa6/m/iUuHsMfax6GSEGrIQSy6HpsRXrMFio3NH8ZDdXV1lZGfPWPKq/EU7Q4kxRh0Rk6y2KMNhsPhZXwSjc8Ps8cC2WtxRnHHLDyeH6EO9iRAH9HmXwlS/qwgPaj4v3xzkLZaSJvEt6/mc6I2t+xNIc6IZU2LtVkuUFGlQSwkwVDUwl21mawIKwyOB/vbNikVflc19oIj5OA6vK351A7EM7L1sYP6DFoNuAYYlO5m7/uMIYlU9vRGnyL2F/zEWu4qDAAA
+          SYNTHETIC_SOURCE
+          sudo -n chmod 600 -- "$source_dir/test-synthetic-storage-writer.py"
+          check_custody
+          check_file "test-synthetic-storage-writer.py" "866818c4c087777feecbb7ede146ccd1c35a2d532a0bae32c3b9226a9163ef8f" "600"
+      - name: offline-rejecting-controls
+        shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
+        run: |
+          set -euo pipefail
+          run_id='${{ github.run_id }}'
+          run_attempt='${{ github.run_attempt }}'
+          sha='${{ github.sha }}'
+          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]] || exit 1
+          source_dir="/tmp/athena-storage-source-$run_id-$run_attempt"
+          check_custody() {
+            sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
+            local identity owner actual
+            identity=$(sudo -n stat -c '%d:%i:%u:%a:%F' -- "$source_dir")
+            [[ $identity == *:0:700:directory ]] || return 1
+            sudo -n test -f "$source_dir/.owner" && ! sudo -n test -L "$source_dir/.owner" || return 1
+            owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
+            [[ $owner == '0:600:1:regular file' ]] || return 1
+            actual=$(sudo -n cat -- "$source_dir/.owner")
+            [[ $actual == "$run_id:$run_attempt:$sha:$identity" ]] || return 1
+          }
+          check_file() {
+            local name=$1 hash=$2 mode=$3 actual
+            sudo -n test -f "$source_dir/$name" && ! sudo -n test -L "$source_dir/$name" || return 1
+            actual=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/$name")
+            [[ $actual == "0:$mode:1:regular file" ]] || return 1
+            printf '%s  %s\n' "$hash" "$source_dir/$name" | sudo -n sha256sum --check --status
+          }
+          check_custody
+          check_file "synthetic-loop-candidate.py" "d178e35b36a24f0fd6c6860193e289b3db1c3f6549c834cf8532075594cc4e04" "600"
+          check_file "test-synthetic-loop-offline.py" "6789780ce3790362698ba74f5a233ed2613b4af70c1bbc504524f2d1f839c427" "600"
+          check_file "synthetic-storage-writer.py" "2e3950e670fe1e34b94691851eed89cac993b5bf58f835d15d44883d66aa805f" "644"
+          check_file "test-synthetic-storage-writer.py" "866818c4c087777feecbb7ede146ccd1c35a2d532a0bae32c3b9226a9163ef8f" "600"
+          sudo -n /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LC_ALL=C /usr/bin/python3 -I -B "$source_dir/test-synthetic-loop-offline.py"
+          sudo -n /usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent LC_ALL=C /usr/bin/python3 -I -B "$source_dir/test-synthetic-storage-writer.py"
+          check_custody
+          check_file "synthetic-loop-candidate.py" "d178e35b36a24f0fd6c6860193e289b3db1c3f6549c834cf8532075594cc4e04" "600"
+          check_file "test-synthetic-loop-offline.py" "6789780ce3790362698ba74f5a233ed2613b4af70c1bbc504524f2d1f839c427" "600"
+          check_file "synthetic-storage-writer.py" "2e3950e670fe1e34b94691851eed89cac993b5bf58f835d15d44883d66aa805f" "644"
+          check_file "test-synthetic-storage-writer.py" "866818c4c087777feecbb7ede146ccd1c35a2d532a0bae32c3b9226a9163ef8f" "600"
+      - name: stage-pinned-bubblewrap
+        shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
+        run: |
+          set -euo pipefail
+          run_id='${{ github.run_id }}'
+          run_attempt='${{ github.run_attempt }}'
+          sha='${{ github.sha }}'
+          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]] || exit 1
+          source_dir="/tmp/athena-storage-source-$run_id-$run_attempt"
+          check_custody() {
+            sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
+            local identity owner actual
+            identity=$(sudo -n stat -c '%d:%i:%u:%a:%F' -- "$source_dir")
+            [[ $identity == *:0:700:directory ]] || return 1
+            sudo -n test -f "$source_dir/.owner" && ! sudo -n test -L "$source_dir/.owner" || return 1
+            owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
+            [[ $owner == '0:600:1:regular file' ]] || return 1
+            actual=$(sudo -n cat -- "$source_dir/.owner")
+            [[ $actual == "$run_id:$run_attempt:$sha:$identity" ]] || return 1
+          }
+          check_file() {
+            local name=$1 hash=$2 mode=$3 actual
+            sudo -n test -f "$source_dir/$name" && ! sudo -n test -L "$source_dir/$name" || return 1
+            actual=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/$name")
+            [[ $actual == "0:$mode:1:regular file" ]] || return 1
+            printf '%s  %s\n' "$hash" "$source_dir/$name" | sudo -n sha256sum --check --status
+          }
+          check_custody
+          check_file "synthetic-loop-candidate.py" "d178e35b36a24f0fd6c6860193e289b3db1c3f6549c834cf8532075594cc4e04" "600"
+          check_file "test-synthetic-loop-offline.py" "6789780ce3790362698ba74f5a233ed2613b4af70c1bbc504524f2d1f839c427" "600"
+          check_file "synthetic-storage-writer.py" "2e3950e670fe1e34b94691851eed89cac993b5bf58f835d15d44883d66aa805f" "644"
+          check_file "test-synthetic-storage-writer.py" "866818c4c087777feecbb7ede146ccd1c35a2d532a0bae32c3b9226a9163ef8f" "600"
+          sudo -n test ! -e "$source_dir/bubblewrap.deb" && sudo -n test ! -L "$source_dir/bubblewrap.deb"
+          curl --disable --fail --silent --show-error --proto '=https' --noproxy '*' --connect-timeout 10 --max-time 25 --max-filesize 50436 'https://archive.ubuntu.com/ubuntu/pool/main/b/bubblewrap/bubblewrap_0.9.0-1ubuntu0.3_amd64.deb' | sudo -n tee "$source_dir/bubblewrap.deb" > /dev/null
+          sudo -n chmod 600 -- "$source_dir/bubblewrap.deb"
+          [[ $(sudo -n stat -c '%s' -- "$source_dir/bubblewrap.deb") == 50436 ]]
+          check_file "bubblewrap.deb" "2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094" "600"
+          sudo -n test ! -e "$source_dir/bwrap" && sudo -n test ! -L "$source_dir/bwrap"
+          sudo -n dpkg-deb --fsys-tarfile "$source_dir/bubblewrap.deb" | tar -xOf - './usr/bin/bwrap' | sudo -n tee "$source_dir/bwrap" > /dev/null
+          sudo -n chmod 500 -- "$source_dir/bwrap"
+          [[ $(sudo -n stat -c '%s' -- "$source_dir/bwrap") == 72160 ]]
+          check_file "bwrap" "e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71" "500"
+          check_custody
+      - name: run-synthetic-storage
+        shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
+        run: |
+          set -euo pipefail
+          run_id='${{ github.run_id }}'
+          run_attempt='${{ github.run_attempt }}'
+          sha='${{ github.sha }}'
+          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]] || exit 1
+          source_dir="/tmp/athena-storage-source-$run_id-$run_attempt"
+          check_custody() {
+            sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
+            local identity owner actual
+            identity=$(sudo -n stat -c '%d:%i:%u:%a:%F' -- "$source_dir")
+            [[ $identity == *:0:700:directory ]] || return 1
+            sudo -n test -f "$source_dir/.owner" && ! sudo -n test -L "$source_dir/.owner" || return 1
+            owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
+            [[ $owner == '0:600:1:regular file' ]] || return 1
+            actual=$(sudo -n cat -- "$source_dir/.owner")
+            [[ $actual == "$run_id:$run_attempt:$sha:$identity" ]] || return 1
+          }
+          check_file() {
+            local name=$1 hash=$2 mode=$3 actual
+            sudo -n test -f "$source_dir/$name" && ! sudo -n test -L "$source_dir/$name" || return 1
+            actual=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/$name")
+            [[ $actual == "0:$mode:1:regular file" ]] || return 1
+            printf '%s  %s\n' "$hash" "$source_dir/$name" | sudo -n sha256sum --check --status
+          }
+          check_custody
+          check_file "synthetic-loop-candidate.py" "d178e35b36a24f0fd6c6860193e289b3db1c3f6549c834cf8532075594cc4e04" "600"
+          check_file "test-synthetic-loop-offline.py" "6789780ce3790362698ba74f5a233ed2613b4af70c1bbc504524f2d1f839c427" "600"
+          check_file "synthetic-storage-writer.py" "2e3950e670fe1e34b94691851eed89cac993b5bf58f835d15d44883d66aa805f" "644"
+          check_file "test-synthetic-storage-writer.py" "866818c4c087777feecbb7ede146ccd1c35a2d532a0bae32c3b9226a9163ef8f" "600"
+          check_file "bubblewrap.deb" "2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094" "600"
+          check_file "bwrap" "e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71" "500"
+          sudo -n /usr/bin/env -i PATH=/usr/bin:/sbin:/bin LC_ALL=C HOME=/nonexistent \
+            ATHENA_DISPOSABLE_VM_ACK=fresh-github-hosted-ubuntu-24.04 RUNNER_ENVIRONMENT=github-hosted \
+            RUNNER_OS=Linux GITHUB_EVENT_NAME=workflow_dispatch GITHUB_RUN_ID="$run_id" GITHUB_RUN_ATTEMPT="$run_attempt" \
+            /usr/bin/python3 -I -B "$source_dir/synthetic-loop-candidate.py" "$source_dir"
+          check_custody
+          check_file "synthetic-loop-candidate.py" "d178e35b36a24f0fd6c6860193e289b3db1c3f6549c834cf8532075594cc4e04" "600"
+          check_file "test-synthetic-loop-offline.py" "6789780ce3790362698ba74f5a233ed2613b4af70c1bbc504524f2d1f839c427" "600"
+          check_file "synthetic-storage-writer.py" "2e3950e670fe1e34b94691851eed89cac993b5bf58f835d15d44883d66aa805f" "644"
+          check_file "test-synthetic-storage-writer.py" "866818c4c087777feecbb7ede146ccd1c35a2d532a0bae32c3b9226a9163ef8f" "600"
+          check_file "bubblewrap.deb" "2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094" "600"
+          check_file "bwrap" "e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71" "500"
+      - name: cleanup-staged-source
+        if: success()
+        shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
+        run: |
+          set -euo pipefail
+          run_id='${{ github.run_id }}'
+          run_attempt='${{ github.run_attempt }}'
+          sha='${{ github.sha }}'
+          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ && $sha =~ ^[0-9a-f]{40}$ ]] || exit 1
+          source_dir="/tmp/athena-storage-source-$run_id-$run_attempt"
+          check_custody() {
+            sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
+            local identity owner actual
+            identity=$(sudo -n stat -c '%d:%i:%u:%a:%F' -- "$source_dir")
+            [[ $identity == *:0:700:directory ]] || return 1
+            sudo -n test -f "$source_dir/.owner" && ! sudo -n test -L "$source_dir/.owner" || return 1
+            owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
+            [[ $owner == '0:600:1:regular file' ]] || return 1
+            actual=$(sudo -n cat -- "$source_dir/.owner")
+            [[ $actual == "$run_id:$run_attempt:$sha:$identity" ]] || return 1
+          }
+          check_file() {
+            local name=$1 hash=$2 mode=$3 actual
+            sudo -n test -f "$source_dir/$name" && ! sudo -n test -L "$source_dir/$name" || return 1
+            actual=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/$name")
+            [[ $actual == "0:$mode:1:regular file" ]] || return 1
+            printf '%s  %s\n' "$hash" "$source_dir/$name" | sudo -n sha256sum --check --status
+          }
+          check_custody
+          check_file "synthetic-loop-candidate.py" "d178e35b36a24f0fd6c6860193e289b3db1c3f6549c834cf8532075594cc4e04" "600"
+          check_file "test-synthetic-loop-offline.py" "6789780ce3790362698ba74f5a233ed2613b4af70c1bbc504524f2d1f839c427" "600"
+          check_file "synthetic-storage-writer.py" "2e3950e670fe1e34b94691851eed89cac993b5bf58f835d15d44883d66aa805f" "644"
+          check_file "test-synthetic-storage-writer.py" "866818c4c087777feecbb7ede146ccd1c35a2d532a0bae32c3b9226a9163ef8f" "600"
+          check_file "bubblewrap.deb" "2461f1beee9cb04c8942739fe1a2b37e7b7c2a3d518f0779dc75f9245baa3094" "600"
+          check_file "bwrap" "e318903862396f96de3df57264e0158682b952fd3fb53ac23d876413e7b30f71" "500"
           entries=$(sudo -n find "$source_dir" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
-          [[ $entries == $'.owner\nqualify-disposable-container-controls.cjs\nsynthetic-control-image.cjs' ]] || { echo 'Unexpected source entries; retain directory' >&2; exit 1; }
-          check_custody || { echo 'Source custody changed; retain directory' >&2; exit 1; }
-          sudo -n rm -- "$source_dir/qualify-disposable-container-controls.cjs" "$source_dir/synthetic-control-image.cjs" "$source_dir/.owner"
+          [[ $entries == $'.owner\nbubblewrap.deb\nbwrap\nsynthetic-loop-candidate.py\nsynthetic-storage-writer.py\ntest-synthetic-loop-offline.py\ntest-synthetic-storage-writer.py' ]]
+          check_custody
+          sudo -n rm -- "$source_dir/synthetic-loop-candidate.py" "$source_dir/synthetic-storage-writer.py" "$source_dir/test-synthetic-loop-offline.py" "$source_dir/test-synthetic-storage-writer.py" "$source_dir/bubblewrap.deb" "$source_dir/bwrap" "$source_dir/.owner"
           sudo -n rmdir -- "$source_dir"
