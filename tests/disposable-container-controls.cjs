@@ -141,10 +141,11 @@ const job = workflow.jobs['synthetic-controls'];
 assert.equal(job['runs-on'], 'ubuntu-24.04');
 assert.equal(job.services, undefined);
 assert.equal(job.container, undefined);
-assert.equal(job.steps.length, 1);
+assert.deepEqual(job.steps.map(step => step.id), ['stage-control', 'stage-image', 'run-controls', 'cleanup']);
 assert.ok(job.steps.every(step => !step.uses));
-assert.match(job.steps[0].shell, /^env -i /);
-const workflowRun = job.steps[0].run;
+assert.ok(job.steps.every(step => /^env -i /.test(step.shell)));
+assert.ok(job.steps.every(step => step.run.length < 21000), 'every run block must fit the Actions expression limit');
+const workflowRun = job.steps.map(step => step.run).join('\n');
 for (const [marker, file] of [['ATHENA_CONTROL_SOURCE', 'qualify-disposable-container-controls.cjs'],
   ['ATHENA_IMAGE_SOURCE', 'synthetic-control-image.cjs']]) {
   const match = workflowRun.match(new RegExp(`<<'${marker}'\\n([\\s\\S]*?)\\n${marker}`));
@@ -186,6 +187,54 @@ try {
     installNode('25.0.0');
     assert.equal(select().stdout.trim(), path.join(cache, '25.0.0/x64/bin/node'));
     assert.equal(select().status, 0, 'newer major versions must be accepted');
+    if (process.getuid() === 0) {
+      const custody = workflowRun.match(/check_custody\(\) \{\n[\s\S]*?\n\}/);
+      assert.ok(custody, 'custody check must be present');
+      const owned = path.join(root, 'owned');
+      fs.mkdirSync(owned, { mode: 0o700 });
+      const identity = fs.statSync(owned);
+      const marker = `123:1:${identity.dev}:${identity.ino}:0:700:directory\n`;
+      fs.writeFileSync(path.join(owned, '.owner'), marker, { mode: 0o600 });
+      const check = () => spawnSync('/bin/bash', ['-c',
+        `sudo() { shift; "$@"; }\nrun_id=123 run_attempt=1 source_dir="$1"\n${custody[0]}\ncheck_custody`,
+        'custody', owned], { encoding: 'utf8' });
+      assert.equal(check().status, 0, 'owned source directory must be accepted');
+      fs.writeFileSync(path.join(owned, '.owner'), 'foreign\n');
+      assert.notEqual(check().status, 0, 'changed owner marker must be rejected');
+      fs.writeFileSync(path.join(owned, '.owner'), marker);
+      fs.renameSync(owned, path.join(root, 'original-owned'));
+      fs.mkdirSync(owned, { mode: 0o700 });
+      fs.writeFileSync(path.join(owned, '.owner'), marker, { mode: 0o600 });
+      assert.notEqual(check().status, 0, 'replacement directory inode must be rejected');
+
+      const sourceDir = path.join(root, 'workflow-owned');
+      const step = index => {
+        const body = job.steps[index].run
+          .replace('${{ github.run_id }}', '123')
+          .replace('${{ github.run_attempt }}', '1')
+          .replace('source_dir="/tmp/athena-probe-source-$run_id-$run_attempt"', 'source_dir="$1"');
+        return spawnSync('/bin/bash', ['-c', `sudo() { shift; "$@"; }\n${body}`, 'step', sourceDir],
+          { encoding: 'utf8' });
+      };
+      fs.mkdirSync(sourceDir, { mode: 0o700 });
+      fs.writeFileSync(path.join(sourceDir, 'foreign'), 'retain');
+      assert.notEqual(step(0).status, 0, 'existing directory must not be claimed');
+      assert.equal(fs.readFileSync(path.join(sourceDir, 'foreign'), 'utf8'), 'retain');
+      fs.unlinkSync(path.join(sourceDir, 'foreign'));
+      fs.rmdirSync(sourceDir);
+      for (const index of [0, 1]) {
+        const result = step(index);
+        assert.equal(result.status, 0, result.stderr);
+      }
+      fs.writeFileSync(path.join(sourceDir, 'foreign'), 'retain');
+      assert.notEqual(step(3).status, 0, 'unexpected entry must block cleanup');
+      assert.equal(fs.readFileSync(path.join(sourceDir, 'foreign'), 'utf8'), 'retain');
+      assert.ok(fs.existsSync(path.join(sourceDir, 'qualify-disposable-container-controls.cjs')));
+      fs.unlinkSync(path.join(sourceDir, 'foreign'));
+      const cleaned = step(3);
+      assert.equal(cleaned.status, 0, cleaned.stderr);
+      assert.equal(fs.existsSync(sourceDir), false);
+    }
   }
   const archive = path.join(root, 'synthetic.tar');
   fs.writeFileSync(archive, 'synthetic image archive');

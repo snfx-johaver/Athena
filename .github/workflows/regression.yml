@@ -10,20 +10,35 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - name: Synthetic container controls only
+      - name: stage-control
+        id: stage-control
         shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
         run: |
           set -euo pipefail
-          export ATHENA_DISPOSABLE_VM_ACK=fresh-github-hosted-ubuntu-24.04
-          export RUNNER_ENVIRONMENT='${{ runner.environment }}' RUNNER_OS='${{ runner.os }}'
-          export GITHUB_EVENT_NAME='${{ github.event_name }}' GITHUB_RUN_ID='${{ github.run_id }}'
-          export GITHUB_RUN_ATTEMPT='${{ github.run_attempt }}'
-          source_dir=$(sudo -n mktemp -d /tmp/athena-probe-source-XXXXXXXX)
-          cleanup() {
-            sudo -n rm -f -- "$source_dir/qualify-disposable-container-controls.cjs" "$source_dir/synthetic-control-image.cjs"
-            sudo -n rmdir -- "$source_dir"
+          run_id='${{ github.run_id }}'
+          run_attempt='${{ github.run_attempt }}'
+          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ ]] || { echo 'Invalid run identity' >&2; exit 1; }
+          source_dir="/tmp/athena-probe-source-$run_id-$run_attempt"
+          umask 077
+          echo "Source custody directory: $source_dir (retained on failure)"
+          sudo -n mkdir -m 700 -- "$source_dir"
+          identity=$(sudo -n stat -c '%d:%i:%u:%a:%F' -- "$source_dir")
+          [[ $identity == *:0:700:directory ]]
+          printf '%s\n' "$run_id:$run_attempt:$identity" | sudo -n tee "$source_dir/.owner" > /dev/null
+          sudo -n chmod 600 -- "$source_dir/.owner"
+          check_custody() {
+            sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
+            local identity owner actual
+            identity=$(sudo -n stat -c '%d:%i:%u:%a:%F' -- "$source_dir")
+            [[ $identity == *:0:700:directory ]] || return 1
+            sudo -n test -f "$source_dir/.owner" && ! sudo -n test -L "$source_dir/.owner" || return 1
+            owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
+            [[ $owner == '0:600:1:regular file' ]] || return 1
+            actual=$(sudo -n cat -- "$source_dir/.owner")
+            [[ $actual == "$run_id:$run_attempt:$identity" ]] || return 1
           }
-          trap cleanup EXIT
+          check_custody || { echo 'Source custody failed; retain directory' >&2; exit 1; }
+          sudo -n test ! -e "$source_dir/qualify-disposable-container-controls.cjs"
           sudo -n tee "$source_dir/qualify-disposable-container-controls.cjs" > /dev/null <<'ATHENA_CONTROL_SOURCE'
           #!/usr/bin/env node
           'use strict';
@@ -418,6 +433,32 @@ jobs:
           module.exports = { SCRIPTS, runnerGate, localDaemonGate, daemonGate, imageAbsenceGate, containerAbsenceGate,
             imageGate, containerGate, outcomeGate, runContainerControls };
           ATHENA_CONTROL_SOURCE
+          sudo -n chmod 600 -- "$source_dir/qualify-disposable-container-controls.cjs"
+          printf '%s  %s\n' '56174c2e2a771d76c0aea567311d125585d9379ee894750500dba2f0f45f5ab6' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
+          check_custody || { echo 'Source custody changed; retain directory' >&2; exit 1; }
+      - name: stage-image
+        id: stage-image
+        shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
+        run: |
+          set -euo pipefail
+          run_id='${{ github.run_id }}'
+          run_attempt='${{ github.run_attempt }}'
+          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ ]] || { echo 'Invalid run identity' >&2; exit 1; }
+          source_dir="/tmp/athena-probe-source-$run_id-$run_attempt"
+          check_custody() {
+            sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
+            local identity owner actual
+            identity=$(sudo -n stat -c '%d:%i:%u:%a:%F' -- "$source_dir")
+            [[ $identity == *:0:700:directory ]] || return 1
+            sudo -n test -f "$source_dir/.owner" && ! sudo -n test -L "$source_dir/.owner" || return 1
+            owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
+            [[ $owner == '0:600:1:regular file' ]] || return 1
+            actual=$(sudo -n cat -- "$source_dir/.owner")
+            [[ $actual == "$run_id:$run_attempt:$identity" ]] || return 1
+          }
+          check_custody || { echo 'Source custody failed; retain directory' >&2; exit 1; }
+          printf '%s  %s\n' '56174c2e2a771d76c0aea567311d125585d9379ee894750500dba2f0f45f5ab6' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
+          sudo -n test ! -e "$source_dir/synthetic-control-image.cjs"
           sudo -n tee "$source_dir/synthetic-control-image.cjs" > /dev/null <<'ATHENA_IMAGE_SOURCE'
           'use strict';
 
@@ -568,8 +609,35 @@ jobs:
 
           module.exports = { LABEL, packageRecord, descriptor, buildSyntheticImage };
           ATHENA_IMAGE_SOURCE
+          sudo -n chmod 600 -- "$source_dir/synthetic-control-image.cjs"
+          printf '%s  %s\n' '8becac5921c66d71149d6fcb62bcb7103547699e436bd9faee239e6c66ef2eb0' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
+          check_custody || { echo 'Source custody changed; retain directory' >&2; exit 1; }
+      - name: run-controls
+        id: run-controls
+        shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
+        run: |
+          set -euo pipefail
+          run_id='${{ github.run_id }}'
+          run_attempt='${{ github.run_attempt }}'
+          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ ]] || { echo 'Invalid run identity' >&2; exit 1; }
+          source_dir="/tmp/athena-probe-source-$run_id-$run_attempt"
+          check_custody() {
+            sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
+            local identity owner actual
+            identity=$(sudo -n stat -c '%d:%i:%u:%a:%F' -- "$source_dir")
+            [[ $identity == *:0:700:directory ]] || return 1
+            sudo -n test -f "$source_dir/.owner" && ! sudo -n test -L "$source_dir/.owner" || return 1
+            owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
+            [[ $owner == '0:600:1:regular file' ]] || return 1
+            actual=$(sudo -n cat -- "$source_dir/.owner")
+            [[ $actual == "$run_id:$run_attempt:$identity" ]] || return 1
+          }
+          check_custody || { echo 'Source custody failed; retain directory' >&2; exit 1; }
           printf '%s  %s\n' '56174c2e2a771d76c0aea567311d125585d9379ee894750500dba2f0f45f5ab6' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
           printf '%s  %s\n' '8becac5921c66d71149d6fcb62bcb7103547699e436bd9faee239e6c66ef2eb0' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
+          export ATHENA_DISPOSABLE_VM_ACK=fresh-github-hosted-ubuntu-24.04
+          export RUNNER_ENVIRONMENT='${{ runner.environment }}' RUNNER_OS='${{ runner.os }}'
+          export GITHUB_EVENT_NAME='${{ github.event_name }}' GITHUB_RUN_ID="$run_id" GITHUB_RUN_ATTEMPT="$run_attempt"
           select_cached_node() {
             local cache=$1 marker version major minor candidate actual
             for marker in "$cache"/*/x64.complete; do
@@ -596,3 +664,31 @@ jobs:
           node_bin=$(select_cached_node /opt/hostedtoolcache/node)
           sudo -n --preserve-env=ATHENA_DISPOSABLE_VM_ACK,RUNNER_ENVIRONMENT,RUNNER_OS,GITHUB_EVENT_NAME,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT \
             "$node_bin" "$source_dir/qualify-disposable-container-controls.cjs"
+      - name: cleanup
+        id: cleanup
+        shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
+        run: |
+          set -euo pipefail
+          run_id='${{ github.run_id }}'
+          run_attempt='${{ github.run_attempt }}'
+          [[ $run_id =~ ^[0-9]+$ && $run_attempt =~ ^[0-9]+$ ]] || { echo 'Invalid run identity' >&2; exit 1; }
+          source_dir="/tmp/athena-probe-source-$run_id-$run_attempt"
+          check_custody() {
+            sudo -n test -d "$source_dir" && ! sudo -n test -L "$source_dir" || return 1
+            local identity owner actual
+            identity=$(sudo -n stat -c '%d:%i:%u:%a:%F' -- "$source_dir")
+            [[ $identity == *:0:700:directory ]] || return 1
+            sudo -n test -f "$source_dir/.owner" && ! sudo -n test -L "$source_dir/.owner" || return 1
+            owner=$(sudo -n stat -c '%u:%a:%h:%F' -- "$source_dir/.owner")
+            [[ $owner == '0:600:1:regular file' ]] || return 1
+            actual=$(sudo -n cat -- "$source_dir/.owner")
+            [[ $actual == "$run_id:$run_attempt:$identity" ]] || return 1
+          }
+          check_custody || { echo 'Source custody failed; retain directory' >&2; exit 1; }
+          printf '%s  %s\n' '56174c2e2a771d76c0aea567311d125585d9379ee894750500dba2f0f45f5ab6' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
+          printf '%s  %s\n' '8becac5921c66d71149d6fcb62bcb7103547699e436bd9faee239e6c66ef2eb0' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
+          entries=$(sudo -n find "$source_dir" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
+          [[ $entries == $'.owner\nqualify-disposable-container-controls.cjs\nsynthetic-control-image.cjs' ]] || { echo 'Unexpected source entries; retain directory' >&2; exit 1; }
+          check_custody || { echo 'Source custody changed; retain directory' >&2; exit 1; }
+          sudo -n rm -- "$source_dir/qualify-disposable-container-controls.cjs" "$source_dir/synthetic-control-image.cjs" "$source_dir/.owner"
+          sudo -n rmdir -- "$source_dir"
