@@ -29,6 +29,29 @@ const sha = value => crypto.createHash('sha256').update(value).digest('hex');
 const md5 = value => crypto.createHash('md5').update(value).digest('hex');
 function requireCondition(condition, message) { if (!condition) throw new Error(message); }
 
+function stepOutput(file, result) {
+  const step = path.basename(file);
+  if (result.error) {
+    const knownCodes = ['ENOENT', 'EACCES', 'ETIMEDOUT', 'ENOBUFS'];
+    const code = knownCodes.includes(result.error.code) ? result.error.code : 'unknown';
+    throw new Error(`Synthetic image step failed: ${step} (spawn error ${code})`);
+  }
+  if (result.signal) {
+    const signal = /^SIG[A-Z0-9]+$/.test(result.signal) ? result.signal : 'unknown';
+    throw new Error(`Synthetic image step failed: ${step} (signal ${signal})`);
+  }
+  if (result.status !== 0) {
+    const status = Number.isInteger(result.status) && result.status >= 1 && result.status <= 255
+      ? String(result.status) : 'unknown';
+    const stderr = typeof result.stderr === 'string' ? result.stderr : '';
+    const hints = ['Operation not permitted', 'Permission denied', 'No such file or directory']
+      .filter(hint => stderr.includes(hint));
+    throw new Error(`Synthetic image step failed: ${step} (exit ${status}${hints.length
+      ? `; stderr contains ${hints.join(', ')}` : ''})`);
+  }
+  return result.stdout.trim();
+}
+
 function packageRecord(real, stat, bytes, ownerText, sums) {
   requireCondition(path.posix.isAbsolute(real) && stat.isFile() && stat.uid === 0
     && (stat.mode & 0o022) === 0 && stat.size > 0 && stat.size <= 32 * 1024 * 1024
@@ -64,9 +87,7 @@ function buildSyntheticImage(work, token, scripts) {
   function run(file, args, timeout = 30000) {
     const result = spawnSync(file, args, { env, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024,
       stdio: ['ignore', 'pipe', 'pipe'] });
-    requireCondition(!result.error && !result.signal && result.status === 0,
-      `Synthetic image step failed: ${path.basename(file)}`);
-    return result.stdout.trim();
+    return stepOutput(file, result);
   }
   function verified(source) {
     const real = fs.realpathSync(source);
@@ -145,4 +166,4 @@ print('SYNTHETIC_RUNTIME_OK')
   return { id: image.id, archive, archiveSha256: sha(archiveBytes) };
 }
 
-module.exports = { LABEL, packageRecord, descriptor, buildSyntheticImage };
+module.exports = { LABEL, packageRecord, descriptor, stepOutput, buildSyntheticImage };

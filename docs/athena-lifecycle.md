@@ -529,7 +529,12 @@ these checks. The prepared branch-only replacement of `regression.yml` is manual
 and service-free; it must not be merged into main as a regression replacement.
 A dispatch attempt was rejected before run creation because the earlier
 single-step definition exceeded an Actions expression limit. The revised
-multi-step definition is untested on a hosted runner. It embeds only the two synthetic scripts, verifies
+multi-step definition staged both scripts on a hosted runner but its Bubblewrap
+smoke test failed before any container controls. Its original error omitted the
+subprocess cause; a missing binary and namespace denial are not distinguishable
+from that result. The revised diagnostic reports bounded failure categories,
+never raw stderr; it has not yet been run on a hosted runner. The workflow
+embeds only the two synthetic scripts, verifies
 their SHA-256 digests and selects a complete cached Node 24.20.0 or later,
 requiring the executable's reported version to match its cache directory.
 The runner's cache custody is trusted, not independently authenticated.

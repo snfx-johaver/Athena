@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const YAML = require('yaml');
-const { packageRecord, descriptor } = require('../scripts/synthetic-control-image.cjs');
+const { packageRecord, descriptor, stepOutput } = require('../scripts/synthetic-control-image.cjs');
 const {
   SCRIPTS, runnerGate, localDaemonGate, daemonGate, imageAbsenceGate, containerAbsenceGate, imageGate,
   containerGate, outcomeGate,
@@ -64,6 +64,29 @@ assert.throws(() => imageGate({ ...image, Config: { ...image.Config, Volumes: { 
   imageId, imageLabel), /ownership or isolation changed/);
 
 const bytes = Buffer.from('synthetic-package-file');
+const stepResult = { error: null, signal: null, status: 0, stdout: 'SYNTHETIC_RUNTIME_OK\n', stderr: '' };
+assert.equal(stepOutput('/usr/bin/bwrap', stepResult), 'SYNTHETIC_RUNTIME_OK');
+for (const code of ['ENOENT', 'EACCES', 'ETIMEDOUT', 'ENOBUFS']) {
+  assert.throws(() => stepOutput('/usr/bin/bwrap', { ...stepResult, error: { code } }),
+    new RegExp(`spawn error ${code}`));
+}
+assert.throws(() => stepOutput('/usr/bin/bwrap', { ...stepResult, error: { code: 'private-value' } }),
+  /spawn error unknown/);
+assert.throws(() => stepOutput('/usr/bin/bwrap', { ...stepResult, signal: 'SIGKILL', status: null }),
+  /signal SIGKILL/);
+assert.throws(() => stepOutput('/usr/bin/bwrap', { ...stepResult, status: 1,
+  stderr: 'private-value: Operation not permitted' }), error =>
+  /exit 1; stderr contains Operation not permitted/.test(error.message) && !error.message.includes('private-value'));
+assert.throws(() => stepOutput('/usr/bin/bwrap', { ...stepResult, status: null, stderr: 'private-value' }),
+  error => /exit unknown/.test(error.message) && !error.message.includes('private-value'));
+if (process.platform === 'linux') {
+  const missing = spawnSync('/nonexistent-athena-fixture/bwrap', [], { encoding: 'utf8' });
+  assert.throws(() => stepOutput('/usr/bin/bwrap', missing), /spawn error ENOENT/);
+  const denied = spawnSync('/bin/sh', ['-c', "printf 'private-value: Permission denied\\n' >&2; exit 7"],
+    { encoding: 'utf8' });
+  assert.throws(() => stepOutput('/usr/bin/bwrap', denied), error =>
+    /exit 7; stderr contains Permission denied/.test(error.message) && !error.message.includes('private-value'));
+}
 const stat = { isFile: () => true, uid: 0, mode: 0o755, size: bytes.length };
 const source = '/usr/lib/synthetic-fixture', owner = `fixture-package: ${source}`;
 const sums = `${crypto.createHash('md5').update(bytes).digest('hex')}  ${source.slice(1)}\n`;

@@ -491,6 +491,29 @@ jobs:
           const md5 = value => crypto.createHash('md5').update(value).digest('hex');
           function requireCondition(condition, message) { if (!condition) throw new Error(message); }
 
+          function stepOutput(file, result) {
+            const step = path.basename(file);
+            if (result.error) {
+              const knownCodes = ['ENOENT', 'EACCES', 'ETIMEDOUT', 'ENOBUFS'];
+              const code = knownCodes.includes(result.error.code) ? result.error.code : 'unknown';
+              throw new Error(`Synthetic image step failed: ${step} (spawn error ${code})`);
+            }
+            if (result.signal) {
+              const signal = /^SIG[A-Z0-9]+$/.test(result.signal) ? result.signal : 'unknown';
+              throw new Error(`Synthetic image step failed: ${step} (signal ${signal})`);
+            }
+            if (result.status !== 0) {
+              const status = Number.isInteger(result.status) && result.status >= 1 && result.status <= 255
+                ? String(result.status) : 'unknown';
+              const stderr = typeof result.stderr === 'string' ? result.stderr : '';
+              const hints = ['Operation not permitted', 'Permission denied', 'No such file or directory']
+                .filter(hint => stderr.includes(hint));
+              throw new Error(`Synthetic image step failed: ${step} (exit ${status}${hints.length
+                ? `; stderr contains ${hints.join(', ')}` : ''})`);
+            }
+            return result.stdout.trim();
+          }
+
           function packageRecord(real, stat, bytes, ownerText, sums) {
             requireCondition(path.posix.isAbsolute(real) && stat.isFile() && stat.uid === 0
               && (stat.mode & 0o022) === 0 && stat.size > 0 && stat.size <= 32 * 1024 * 1024
@@ -526,9 +549,7 @@ jobs:
             function run(file, args, timeout = 30000) {
               const result = spawnSync(file, args, { env, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024,
                 stdio: ['ignore', 'pipe', 'pipe'] });
-              requireCondition(!result.error && !result.signal && result.status === 0,
-                `Synthetic image step failed: ${path.basename(file)}`);
-              return result.stdout.trim();
+              return stepOutput(file, result);
             }
             function verified(source) {
               const real = fs.realpathSync(source);
@@ -607,10 +628,10 @@ jobs:
             return { id: image.id, archive, archiveSha256: sha(archiveBytes) };
           }
 
-          module.exports = { LABEL, packageRecord, descriptor, buildSyntheticImage };
+          module.exports = { LABEL, packageRecord, descriptor, stepOutput, buildSyntheticImage };
           ATHENA_IMAGE_SOURCE
           sudo -n chmod 600 -- "$source_dir/synthetic-control-image.cjs"
-          printf '%s  %s\n' '8becac5921c66d71149d6fcb62bcb7103547699e436bd9faee239e6c66ef2eb0' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
+          printf '%s  %s\n' '219d290deccbd419a9dc79475124e6b14a2236d6e51923f0f9a82091f8e6ae48' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
           check_custody || { echo 'Source custody changed; retain directory' >&2; exit 1; }
       - name: run-controls
         id: run-controls
@@ -634,7 +655,7 @@ jobs:
           }
           check_custody || { echo 'Source custody failed; retain directory' >&2; exit 1; }
           printf '%s  %s\n' '56174c2e2a771d76c0aea567311d125585d9379ee894750500dba2f0f45f5ab6' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
-          printf '%s  %s\n' '8becac5921c66d71149d6fcb62bcb7103547699e436bd9faee239e6c66ef2eb0' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
+          printf '%s  %s\n' '219d290deccbd419a9dc79475124e6b14a2236d6e51923f0f9a82091f8e6ae48' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
           export ATHENA_DISPOSABLE_VM_ACK=fresh-github-hosted-ubuntu-24.04
           export RUNNER_ENVIRONMENT='${{ runner.environment }}' RUNNER_OS='${{ runner.os }}'
           export GITHUB_EVENT_NAME='${{ github.event_name }}' GITHUB_RUN_ID="$run_id" GITHUB_RUN_ATTEMPT="$run_attempt"
@@ -686,7 +707,7 @@ jobs:
           }
           check_custody || { echo 'Source custody failed; retain directory' >&2; exit 1; }
           printf '%s  %s\n' '56174c2e2a771d76c0aea567311d125585d9379ee894750500dba2f0f45f5ab6' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
-          printf '%s  %s\n' '8becac5921c66d71149d6fcb62bcb7103547699e436bd9faee239e6c66ef2eb0' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
+          printf '%s  %s\n' '219d290deccbd419a9dc79475124e6b14a2236d6e51923f0f9a82091f8e6ae48' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
           entries=$(sudo -n find "$source_dir" -mindepth 1 -maxdepth 1 -printf '%f\n' | sort)
           [[ $entries == $'.owner\nqualify-disposable-container-controls.cjs\nsynthetic-control-image.cjs' ]] || { echo 'Unexpected source entries; retain directory' >&2; exit 1; }
           check_custody || { echo 'Source custody changed; retain directory' >&2; exit 1; }
