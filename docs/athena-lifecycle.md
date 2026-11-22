@@ -473,6 +473,27 @@ missing checkpoint directory during directory restoration have explicit
 host-owned transition records. All failed rollback validation/stop/restore
 phases remain `rollback_failed`, keeping unsafe HTTP writes blocked.
 
+For an existing-deployment historical checkpoint, the host-only library
+`scripts/athena-archive-evidence.cjs` exports `admitArchiveEvidence`. Its
+caller must provide a private, canonical checkpoint directory, a manifest
+SHA-256 obtained independently from trusted historical custody, and the complete
+historical host configuration containing its original `existing` review. It
+checks the anchored manifest, artifact checksums and embedded review binding
+without extracting or restoring the archive. It requires the canonical JSON
+format produced by the host checkpoint writer and private owner-only files.
+The result explicitly says `restored: false` and `recoveryVerified: false`.
+The anchor's authenticity and source custody remain the caller's responsibility;
+missing history or an unavailable independent anchor is a refusal, not a reason
+to hash the present file and call it proven. Keep the files and directories
+under trusted exclusive custody throughout; a same-privilege writer can race
+pathname checks, and read access may update filesystem access times. This
+Linux-only admission uses GNU tar from trusted system paths and is not a
+recovery route, a PostgreSQL/image validation, or permission to migrate or
+restore a live installation. It is qualified only on synthetic archives; do
+not use it against production pending independent operational qualification.
+Historical archives and their review bindings must never be silently rewritten
+or removed.
+
 Disposable qualification uses actual Docker, application, external PostgreSQL,
 authenticated Admin requests, signed synthetic manifests and a synthetic
 two-page native CLI owner. It proves image update/version readback, named full
