@@ -5,6 +5,7 @@ const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { spawnSync } = require('node:child_process');
 const YAML = require('yaml');
 const { packageRecord, descriptor } = require('../scripts/synthetic-control-image.cjs');
 const {
@@ -133,7 +134,7 @@ assert.throws(() => outcomeGate('memory', oom, { ...oomState, OOMKilled: false }
 assert.throws(() => outcomeGate('memory', { ...oom, stdout: '' }, oomState), /rejecting control failed/);
 assert.throws(() => outcomeGate('network', { ...result, signal: 'SIGTERM' }, state), /did not terminate/);
 
-const workflow = YAML.parse(fs.readFileSync(path.join(__dirname, '../.github/workflows/synthetic-container-controls.yml'), 'utf8'));
+const workflow = YAML.parse(fs.readFileSync(path.join(__dirname, '../.github/workflows/regression.yml'), 'utf8'));
 assert.deepEqual(Object.keys(workflow.on), ['workflow_dispatch']);
 assert.deepEqual(workflow.permissions, {});
 const job = workflow.jobs['synthetic-controls'];
@@ -157,6 +158,35 @@ assert.doesNotMatch(workflowRun, /github\.token|GITHUB_TOKEN|git (clone|fetch)/)
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-controls-unit-'));
 try {
+  if (process.platform === 'linux') {
+    const selector = workflowRun.match(/select_cached_node\(\) \{\n[\s\S]*?\n\}/);
+    assert.ok(selector, 'cached Node selector must be present');
+    const cache = path.join(root, 'cache');
+    function installNode(version, reported = version, complete = true) {
+      const bin = path.join(cache, version, 'x64/bin');
+      fs.mkdirSync(bin, { recursive: true });
+      fs.writeFileSync(path.join(bin, 'node'), `#!/bin/sh\nprintf '%s\\n' '${reported}'\n`, { mode: 0o755 });
+      if (complete) fs.writeFileSync(path.join(cache, version, 'x64.complete'), '');
+    }
+    const select = () => spawnSync('/bin/bash', ['-c', `${selector[0]}\nselect_cached_node "$1"`, 'selector', cache],
+      { encoding: 'utf8' });
+    assert.notEqual(select().status, 0, 'missing cache must be rejected');
+    installNode('24.19.0');
+    installNode('24.23.0', '24.23.0', false);
+    assert.notEqual(select().status, 0, 'old and incomplete cached versions must be rejected');
+    installNode('24.22.3');
+    const selected = select();
+    assert.equal(selected.status, 0, selected.stderr);
+    assert.equal(selected.stdout.trim(), path.join(cache, '24.22.3/x64/bin/node'));
+    installNode('24.22.3', '22.0.0');
+    assert.notEqual(select().status, 0, 'version mismatch must be rejected');
+    fs.unlinkSync(path.join(cache, '24.22.3/x64/bin/node'));
+    assert.notEqual(select().status, 0, 'missing binary must be rejected');
+    fs.unlinkSync(path.join(cache, '24.22.3/x64.complete'));
+    installNode('25.0.0');
+    assert.equal(select().stdout.trim(), path.join(cache, '25.0.0/x64/bin/node'));
+    assert.equal(select().status, 0, 'newer major versions must be accepted');
+  }
   const archive = path.join(root, 'synthetic.tar');
   fs.writeFileSync(archive, 'synthetic image archive');
   const archiveSha256 = crypto.createHash('sha256').update(fs.readFileSync(archive)).digest('hex');

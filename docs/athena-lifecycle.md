@@ -525,17 +525,20 @@ or deleting by name.
 Environment values and VM detection are not proof of fresh exclusive custody.
 An independent trusted GitHub-hosted runner assignment, trusted package custody
 and exclusive daemon access are prerequisites; a same-privilege writer can race
-these checks. The separately prepared `synthetic-container-controls.yml` is
-manual and service-free; it has not been dispatched. It embeds only the two
-synthetic scripts, verifies their SHA-256 digests and requires preinstalled Node
-24.20.0 or later. It does not check out the private repository. GitHub creates a
+these checks. The prepared branch-only replacement of `regression.yml` is manual
+and service-free; it has not been dispatched and must not be merged into main
+as a regression replacement. It embeds only the two synthetic scripts, verifies
+their SHA-256 digests and selects a complete cached Node 24.20.0 or later,
+requiring the executable's reported version to match its cache directory.
+The runner's cache custody is trusted, not independently authenticated.
+It does not check out the private repository. GitHub creates a
 job platform token even with empty permissions; the workflow grants it no
 permissions, uses no third-party actions or user-supplied secrets, and starts
 its shell with an empty environment plus only selected nonsecret runner values.
-The existing Regression job starts a PostgreSQL service before its steps and
-cannot provide the required pre-Docker gate. GitHub requires the manual workflow
-path on the default branch; before any future dispatch independently review the
-selected definition and verify the actual run's ref and job definition. The
+The default-branch Regression job starts a PostgreSQL service before its steps
+and cannot provide the required pre-Docker gate. GitHub requires the manual
+workflow path on the default branch; before any future dispatch independently
+review the branch replacement and verify the actual run's ref and job definition. The
 in-workflow digests detect accidental changes but are not independent provenance
 if the workflow itself changes. Passing these controls would still not establish
 persistent-output quota, safe archive extraction, interruption recovery, an

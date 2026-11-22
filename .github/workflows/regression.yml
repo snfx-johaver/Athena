@@ -1,324 +1,598 @@
-# Full offline regression and disposable local-server integration, never a PR gate.
-name: Regression
+name: Synthetic container controls
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-
-# Read-only regression is cancellable; release.yml writes refs and is not.
-# Release has no dependency on this expensive post-merge/manual workflow.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+permissions: {}
 
 jobs:
-  full-regression:
-    runs-on: ubuntu-latest
-    # A normal run is ~8.5 minutes. This is not a performance target, it is a
-    # ceiling on a HUNG run: without it a wedged job inherits the GitHub default
-    # of 360 minutes, which is 12% of the monthly quota burned by one incident.
-    timeout-minutes: 20
-
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: testuser
-          POSTGRES_PASSWORD: testpass
-          POSTGRES_DB: snfx_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready"
-          --health-interval=10s
-          --health-timeout=5s
-          --health-retries=5
-
+  synthetic-controls:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      # v6, not v5 and not v7. v4 declares `runs.using: node20` and only still
-      # works because the runner force-upgrades it; v5 is the LOWEST major that
-      # declares node24, but it is not the lowest that preserves BEHAVIOUR. The
-      # v5 line still carries actions/checkout#290, where annotated tags are
-      # fetched by commit hash and arrive LIGHTWEIGHT. tests/deploy-drift-rule.js
-      # asserts the opposite by name ("every release tag is annotated, so the
-      # rev-parse hazard is uniform") and would go red. v6.0.2 (#2356, "preserve
-      # annotations and explicit fetch-tags") is the fix, so v6 is the floor
-      # here. v7 is an ESM rewrite whose one behavioural change -- blocking fork
-      # checkouts for pull_request_target/workflow_run -- is already backported
-      # to v6.1.0, so it buys new code paths and no input we use behaves
-      # differently. `fetch-depth` is unchanged across v4..v7: same description,
-      # same default of 1, same full-history branch, and `fetch-tags` still
-      # defaults to false.
-      - uses: actions/checkout@v6
-        with:
-          # Complete regression includes merge-base and annotated-tag guards.
-          fetch-depth: 0
-          # Judge the selected branch's current snapshot, not a queued event
-          # SHA whose package version may predate an independent release bump.
-          ref: ${{ github.ref }}
-
-      # v6 for the same reason as the checkout above: v5 clears node20 but does
-      # not preserve behaviour. v5's release notes carry a "Breaking Changes"
-      # section that auto-enables caching whenever package.json declares a
-      # `packageManager` field; v6 (#1374) narrows that back to npm only. This
-      # job sets `cache: npm` explicitly, so v6 is the tighter, more predictable
-      # of the two rather than merely the newer.
-      #
-      # The cache key is the thing that would fail QUIETLY here -- a changed
-      # derivation shows up as slower runs, not as a red run -- so it was read
-      # from src/cache-restore.ts at each tag rather than from release notes. It
-      # is character-identical in v4, v5, v6 and v7:
-      #   node-cache-${platform}-${arch}-${packageManager}-${fileHash}
-      # restoring against the same `node-cache-...` prefix. v7 only ADDS an
-      # output exporting the value it already computed. Existing caches stay
-      # addressable across this bump.
-      - uses: actions/setup-node@v6
-        with:
-          node-version: '24.20.0'
-          cache: npm
-
-      - run: npm ci --no-audit --no-fund
-
-      # Full enrolled regression includes mocked action/publishing contracts.
-      # No live Scout/SNFX or actual actions/publishing are invoked here.
-      - name: Unit tests
-        run: npm test
-
-      # A registry 503 and a real advisory both exited 1 here, so an npm
-      # infrastructure outage was INDISTINGUISHABLE from a vulnerability -- and
-      # because this step gated the two below, an outage also silently SKIPPED
-      # the security integration suite. It has now happened twice in one night.
-      #
-      # This is the same defect as the one just fixed in scripts/deploy-drift.js:
-      # a failure of the MEASUREMENT must not wear the same colour as a failure
-      # of the thing measured. There, "the instrument did not run" was scored as
-      # agreement; here it is scored as a vulnerability. Both are wrong in the
-      # same way and for the same reason -- the outcome was read off a single
-      # exit code that could mean either.
-      #
-      # A real report always carries "metadata"; the endpoint-error response
-      # never does. That is the discriminator, and it is applied BEFORE the
-      # exit-code branch so that no outcome can route around it.
-      #
-      # It used to sit only on the failure arm, which is the wrong half. The
-      # arm that needed it most is the one that lets a release through: `exit 0`
-      # was read off the exit code alone, so an npm that answered 0 while
-      # emitting nothing -- a stub on PATH, a wrapper, a future change in exit
-      # semantics -- printed "audit clean" and passed. The same zero means "no
-      # advisories" and "the instrument did not run", and only one of those is
-      # a reason to ship.
-      #
-      # Both shapes measured before relying on either (2025-09-03): a clean
-      # report is exit 0 / 380 B / auditReportVersion 2 with "metadata" and
-      # total 0; the proxy's 500 is exit 1 / 2385 B with no "metadata" at all.
-      - name: Audit production dependencies
+      - name: Synthetic container controls only
+        shell: env -i PATH=/usr/bin:/bin HOME=/nonexistent /bin/bash --noprofile --norc -e {0}
         run: |
-          set +e
-          for attempt in 1 2 3; do
-            OUT=$(npm audit --omit=dev --audit-level=high --json 2>audit.err)
-            CODE=$?
-            if ! printf '%s' "$OUT" | grep -q '"metadata"'; then
-              echo "audit endpoint did not answer (attempt $attempt of 3, exit $CODE):"
-              cat audit.err
-              printf '%s' "$OUT" | head -c 2000
-              [ "$attempt" -lt 3 ] && sleep $((attempt * 20))
-              continue
-            fi
-            # COVERAGE. The guard above proves npm ANSWERED. It cannot prove npm
-            # LOOKED. A registry answering 200 with an empty-but-perfect report
-            # -- correct auditReportVersion, correct metadata, total 0 -- is
-            # structurally indistinguishable from a real clean audit, so no
-            # amount of shape checking separates them. Validating structure
-            # proves the instrument replied, never that it measured.
-            #
-            # The permanently reachable version needs no hostile registry at
-            # all: `--omit=dev` audits the production closure, so if a refactor
-            # moves packages into devDependencies or the closure otherwise
-            # collapses, this step passes vacuously and keeps passing.
-            #
-            # So the floor is an INVARIANT rather than a threshold: the prod
-            # closure necessarily CONTAINS every dependency package.json
-            # declares, so `prod < declared` means the report is not describing
-            # this project. Measured 2026-09-04: 14 declared, 97 in the closure.
-            # Deriving the floor from package.json at runtime is deliberate --
-            # a literal here would be a number people bump until it means
-            # nothing, and this one never needs raising.
-            printf '%s' "$OUT" > audit.json
-            COV=$(node -e 'const r=require("./audit.json"),p=require("./package.json");const ver=r&&typeof r.auditReportVersion==="number"&&r.auditReportVersion>=1;const vuln=r&&typeof r.vulnerabilities==="object"&&r.vulnerabilities!==null&&!Array.isArray(r.vulnerabilities);const meta=r&&typeof r.metadata==="object"&&r.metadata!==null;const mv=meta&&typeof r.metadata.vulnerabilities==="object"?r.metadata.vulnerabilities:null;const mvCounts=mv&&typeof mv.high==="number"&&typeof mv.critical==="number";const noErr=r&&!r.error&&!r.message;const structValid=ver&&vuln&&meta&&mv&&mvCounts&&noErr?1:0;const isClean=structValid&&mv.high===0&&mv.critical===0?1:0;const m=meta&&r.metadata.dependencies;const prod=m&&typeof m.prod==="number"&&Number.isFinite(m.prod)?m.prod:-1;const declared=Object.keys(p.dependencies||{}).length;console.log(prod+" "+declared+" "+structValid+" "+isClean);')
-            rm -f audit.json
-            set -- $COV
-            if [ "$2" -lt 1 ]; then
-              echo "::error::audit coverage floor is vacuous -- package.json declares no production dependencies, so the floor would admit any report at all. Refusing to certify."
-              rm -f audit.err
-              exit 1
-            fi
-            if [ "$1" -lt "$2" ]; then
-              echo "::error::npm audit reported $1 production dependencies but package.json declares $2. A report cannot cover fewer packages than are declared, so this is a well-formed report of the wrong thing -- an INSTRUMENT failure, NOT a clean audit."
-              rm -f audit.err
-              exit 1
-            fi
-            if [ "$3" -ne 1 ]; then
-              echo "::error::npm audit report is malformed, suppressed, or invalid -- an INSTRUMENT failure, NOT a clean audit."
-              rm -f audit.err
-              exit 1
-            fi
-            echo "audit coverage: $1 production dependencies audited (floor $2 declared)"
-            if [ "$CODE" -eq 0 ]; then
-              if [ "$4" -eq 1 ]; then
-                echo "audit clean (attempt $attempt)"
-                rm -f audit.err
-                exit 0
-              fi
-              echo "::error::npm audit exited 0 but report contains advisories or is not clean -- an INSTRUMENT failure, NOT a clean audit."
-              rm -f audit.err
-              exit 1
-            fi
-            printf '%s' "$OUT" > audit.json
-            if node scripts/audit-exceptions.js audit.json; then
-              rm -f audit.json audit.err
-              exit 0
-            fi
-            rm -f audit.json
-            echo "::error::npm audit found advisories at high or above"
-            printf '%s' "$OUT" | head -c 20000
-            rm -f audit.err
-            exit 1
-          done
-          rm -f audit.err
-          echo "::error::npm audit could not run -- the registry was unreachable after 3 attempts. This is an INSTRUMENT failure and NOT a clean audit; re-run when the registry recovers."
-          exit 1
-
-      # !cancelled() rather than the default success(): a failure above must not
-      # decide whether the security suite runs. Actions has no per-step
-      # dependency, so this is the available way to stop an npm outage from
-      # costing us the integration coverage as well.
-      - name: Run migrations
-        if: ${{ !cancelled() }}
-        env:
-          PG_HOST: localhost
-          PG_PORT: 5432
-          PG_DATABASE: snfx_test
-          PG_USER: testuser
-          PG_PASSWORD: testpass
-          PGPASSWORD: testpass
-        run: |
-          psql -h localhost -U testuser -d snfx_test -v ON_ERROR_STOP=1 -f migrate/schema.sql
-          psql -h localhost -U testuser -d snfx_test -v ON_ERROR_STOP=1 -f migrate/002_auth_audit.sql
-
-      - name: Integration suites (site + security)
-        if: ${{ !cancelled() }}
-        env:
-          PG_HOST: localhost
-          PG_PORT: 5432
-          PG_DATABASE: snfx_test
-          PG_USER: testuser
-          PG_PASSWORD: testpass
-          SESSION_SECRET: ci-test-secret-not-real
-          INITIAL_ADMIN_PASSWORD: CiTest!2024
-          INITIAL_ADMIN_USERNAME: admin
-          NODE_ENV: test
-          ADMIN_USER: ci-admin
-          ADMIN_PASS: CiRotated!2024
-          BASE_URL: http://localhost:3000
-          # Must be >= 32 characters. Below that server.js disables ingest
-          # altogether and the Frost assertions get 503 where they expect 401.
-          FROST_INGEST_TOKEN: ci-ingest-token-not-real-000000000000
-          # There is no bind mount here, and there should not be: this runner is
-          # exactly the disposable filesystem the uploads gate exists to refuse.
-          # But the gate refuses BEFORE the extension whitelist and the magic-byte
-          # check, so with it armed no upload ever reaches them and three
-          # pre-existing security contracts stop being observed while looking
-          # green in principle -- they only went red because they assert the exact
-          # status (400), not merely "not 200". A looser assertion would have
-          # switched off SVG and magic-byte coverage silently.
-          #
-          # So the hatch is opened HERE and only here, for the one step that needs
-          # uploads to reach their validators. It is deliberately NOT set on the
-          # unit-test step above, and tests/uploads-durability.js asserts both
-          # halves of that placement, plus a must-fail control proving the gate
-          # still refuses this very directory when the hatch is unset. Relaxing
-          # those three assertions to accept 503 would have been the dangerous
-          # repair: green, and permanently blind.
-          UPLOADS_REQUIRE_MOUNT: '0'
-        run: |
-          node server.js &
-          SERVER_PID=$!
-          for _ in $(seq 1 30); do
-            curl -fsS http://localhost:3000 >/dev/null 2>&1 && break
-            sleep 1
-          done
-          curl -f http://localhost:3000 >/dev/null || { kill $SERVER_PID 2>/dev/null || true; exit 1; }
-          # Exercise first-login rotation on this disposable DB before normal integration tests.
-          node <<'NODE'
-          const assert = require('node:assert/strict');
-          const base = process.env.BASE_URL;
-          let cookie = '';
-          async function request(route, method = 'GET', body, token) {
-            const response = await fetch(base + route, {
-              method, headers: { Cookie: cookie, 'Content-Type': 'application/json',
-                ...(token ? { 'X-CSRF-Token': token } : {}) },
-              ...(body ? { body: JSON.stringify(body) } : {}),
-            });
-            const saved = response.headers.get('set-cookie');
-            if (saved) cookie = saved.split(';')[0];
-            assert.equal(response.status, 200, 'Disposable bootstrap request failed: ' + route);
-            return response.json();
+          set -euo pipefail
+          export ATHENA_DISPOSABLE_VM_ACK=fresh-github-hosted-ubuntu-24.04
+          export RUNNER_ENVIRONMENT='${{ runner.environment }}' RUNNER_OS='${{ runner.os }}'
+          export GITHUB_EVENT_NAME='${{ github.event_name }}' GITHUB_RUN_ID='${{ github.run_id }}'
+          export GITHUB_RUN_ATTEMPT='${{ github.run_attempt }}'
+          source_dir=$(sudo -n mktemp -d /tmp/athena-probe-source-XXXXXXXX)
+          cleanup() {
+            sudo -n rm -f -- "$source_dir/qualify-disposable-container-controls.cjs" "$source_dir/synthetic-control-image.cjs"
+            sudo -n rmdir -- "$source_dir"
           }
-          (async () => {
-            const { token } = await request('/api/csrf');
-            const login = await request('/api/login', 'POST', {
-              username: process.env.INITIAL_ADMIN_USERNAME, password: process.env.INITIAL_ADMIN_PASSWORD,
-            }, token);
-            assert.equal(login.mustChangeCredentials, true);
-            await request('/api/admin/credentials', 'PUT', {
-              currentPassword: process.env.INITIAL_ADMIN_PASSWORD,
-              newUsername: process.env.ADMIN_USER, newPassword: process.env.ADMIN_PASS,
-            }, token);
-            const state = await request('/api/auth/check');
-            assert.equal(state.authenticated, true);
-            assert.equal(state.mustChangeCredentials, false);
-          })().catch(() => { console.error('Disposable first-login credential rotation failed'); process.exitCode = 1; });
-          NODE
-          # A fresh instance ships no site content or public URL by design;
-          # the site/security suites assert on a populated document.
-          node <<'SEED' || { kill $SERVER_PID 2>/dev/null || true; exit 1; }
-          const base = process.env.BASE_URL;
-          let cookie = '';
-          async function request(route, method = 'GET', body, token) {
-            const response = await fetch(base + route, {
-              method, headers: { Cookie: cookie, 'Content-Type': 'application/json',
-                ...(token ? { 'X-CSRF-Token': token } : {}) },
-              ...(body ? { body: JSON.stringify(body) } : {}),
-            });
-            const saved = response.headers.get('set-cookie');
-            if (saved) cookie = saved.split(';')[0];
-            if (response.status !== 200) throw new Error(route + ' -> ' + response.status);
-            return response.json();
+          trap cleanup EXIT
+          sudo -n tee "$source_dir/qualify-disposable-container-controls.cjs" > /dev/null <<'ATHENA_CONTROL_SOURCE'
+          #!/usr/bin/env node
+          'use strict';
+
+          // Infrastructure controls only. This does not restore or qualify a checkpoint.
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const crypto = require('node:crypto');
+          const { spawnSync } = require('node:child_process');
+          const { LABEL: IMAGE_LABEL, buildSyntheticImage } = require('./synthetic-control-image.cjs');
+
+          const LABEL = 'org.athena.synthetic-control';
+          const IMAGE = /^sha256:[a-f0-9]{64}$/;
+          const ID = /^[a-f0-9]{64}$/;
+          const MEMORY = 96 * 1024 * 1024;
+          const PIDS = 20;
+          const SCRIPTS = {
+            pids: `import errno, os, signal, time
+          assert open('/sys/fs/cgroup/pids.max').read().strip() == '20'
+          before = int(dict(line.split() for line in open('/sys/fs/cgroup/pids.events'))['max'])
+          children = []
+          try:
+              for _ in range(40):
+                  try:
+                      pid = os.fork()
+                  except OSError as e:
+                      assert e.errno == errno.EAGAIN
+                      break
+                  if pid == 0:
+                      while True: time.sleep(1)
+                  children.append(pid)
+              else:
+                  raise AssertionError('fork was not rejected')
+              after = int(dict(line.split() for line in open('/sys/fs/cgroup/pids.events'))['max'])
+              assert after > before and children
+          finally:
+              for pid in children: os.kill(pid, signal.SIGKILL)
+              for pid in children: os.waitpid(pid, 0)
+          print('PIDS_REJECTED')
+          `,
+            memory: `import os
+          assert int(open('/sys/fs/cgroup/memory.max').read()) == 100663296
+          assert open('/sys/fs/cgroup/memory.swap.max').read().strip() == '0'
+          print('MEMORY_LIMIT_CONFIRMED', flush=True)
+          value = bytearray(256 * 1024 * 1024)
+          print(len(value))
+          `,
+            storage: `import errno, os
+          assert os.statvfs('/').f_flag & os.ST_RDONLY
+          assert os.stat('/tmp').st_mode & 0o002
+          try:
+              os.open('/tmp/must-not-be-writable', os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+          except OSError as e:
+              assert e.errno == errno.EROFS
+          else:
+              raise AssertionError('root filesystem writable')
+          with open('/scratch/data', 'xb', buffering=0) as f:
+              block = bytes(1024 * 1024)
+              f.write(block)
+              try:
+                  for _ in range(16): f.write(block)
+              except OSError as e:
+                  assert e.errno == errno.ENOSPC
+              else:
+                  raise AssertionError('tmpfs did not reject full write')
+          print('STORAGE_REJECTED')
+          `,
+            network: `import errno, os, socket
+          assert socket.if_nameindex() == [(1, 'lo')]
+          assert len(open('/proc/net/route').read().splitlines()) == 1
+          for line in open('/proc/net/ipv6_route'):
+              fields = line.split()
+              assert fields[-1] == 'lo'
+              assert int(fields[8], 16) & 0x200 or (int(fields[0], 16) == 1 and int(fields[1], 16) == 128)
+          assert not os.path.exists('/run/docker.sock')
+          s = socket.socket()
+          s.bind(('127.0.0.1', 0))
+          s.listen(1)
+          c = socket.create_connection(s.getsockname(), timeout=1)
+          peer, _ = s.accept()
+          c.close()
+          peer.close()
+          s.close()
+          for family, address in [(socket.AF_INET, ('192.0.2.1', 9)), (socket.AF_INET6, ('2001:db8::1', 9))]:
+              try:
+                  s = socket.socket(family)
+              except OSError as e:
+                  assert family == socket.AF_INET6 and e.errno == errno.EAFNOSUPPORT
+                  continue
+              try:
+                  s.settimeout(1)
+                  try: s.connect(address)
+                  except OSError as e: assert e.errno == errno.ENETUNREACH
+                  else: raise AssertionError('non-loopback connection succeeded')
+              finally: s.close()
+          print('NETWORK_REJECTED')
+          `,
+          };
+
+          function fail(message) { throw new Error(message); }
+          function requireCondition(condition, message) { if (!condition) fail(message); }
+
+          function envGate(env) {
+            requireCondition(env.ATHENA_DISPOSABLE_VM_ACK === 'fresh-github-hosted-ubuntu-24.04'
+              && env.RUNNER_ENVIRONMENT === 'github-hosted' && env.RUNNER_OS === 'Linux'
+              && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && /^\d+$/.test(env.GITHUB_RUN_ID || '')
+              && /^\d+$/.test(env.GITHUB_RUN_ATTEMPT || ''),
+            'Disposable VM and runner gates not satisfied');
           }
-          (async () => {
-            const { token } = await request('/api/csrf');
-            await request('/api/login', 'POST', {
-              username: process.env.ADMIN_USER, password: process.env.ADMIN_PASS,
-            }, token);
-            const seeded = await request('/api/csrf');
-            await request('/api/admin/content', 'PUT', {
-              hero: { mainTitle: 'CI', title: 'CI Site', subtitle: 'Disposable regression fixture' },
-              seo: { siteUrl: 'https://ci.example.test' },
-              sections: [
-                { id: 'about', label: 'About', visible: true, authOnly: false, sortOrder: 1, template: 'text', title: 'About', body: 'Public fixture' },
-                { id: 'private-fixture', label: 'Private', visible: true, authOnly: true, sortOrder: 2, template: 'text', title: 'Private', body: 'Private fixture' },
-              ],
-            }, seeded.token);
-          })().catch((error) => { console.error('Disposable content seed failed: ' + error.message); process.exitCode = 1; });
-          SEED
-          set +e
-          npm run test:site;     SITE=$?
-          npm run test:security; SEC=$?
-          set -e
-          kill $SERVER_PID 2>/dev/null || true
-          echo "test:site exit=$SITE  test:security exit=$SEC"
-          [ "$SITE" -eq 0 ] && [ "$SEC" -eq 0 ]
+
+          function runnerGate(env, release, virtualization, socket, uid) {
+            envGate(env);
+            requireCondition(process.platform === 'linux' && uid === 0
+              && release.ID === 'ubuntu' && release.VERSION_ID === '24.04'
+              && virtualization && virtualization !== 'none'
+              && socket.isSocket() && socket.uid === 0,
+            'Disposable VM and local socket gates not satisfied');
+          }
+
+          function localDaemonGate(pid, exe, status, unix, fds) {
+            const uid = status.match(/^Uid:\s+(\d+)/m)?.[1];
+            const socketInodes = unix.split('\n').map(line => line.trim().split(/\s+/))
+              .filter(fields => fields.length === 8 && fields[4] === '0001' && fields[5] === '01'
+                && (parseInt(fields[3], 16) & 0x10000) !== 0
+                && ['/run/docker.sock', '/var/run/docker.sock'].includes(fields[7]))
+              .map(fields => fields[6]);
+            requireCondition(/^[1-9]\d*$/.test(pid) && exe === '/usr/bin/dockerd' && uid === '0'
+              && socketInodes.length === 1 && fds.includes(`socket:[${socketInodes[0]}]`),
+            'Local root-owned systemd Docker daemon/socket identity not established');
+          }
+
+          function daemonGate(info, containers) {
+            requireCondition(info && typeof info.ID === 'string' && info.ID.length > 10
+              && info.DockerRootDir === '/var/lib/docker' && String(info.CgroupVersion) === '2'
+              && info.DefaultRuntime === 'runc'
+              && Array.isArray(info.SecurityOptions)
+              && info.SecurityOptions.some(value => /^name=seccomp,profile=(builtin|default)$/.test(value))
+              && containers.trim() === '',
+            'Docker daemon context is not suitable for the synthetic probe');
+          }
+
+          function imageAbsenceGate(output, id) {
+            const ids = output.trim() ? output.trim().split('\n') : [];
+            requireCondition(IMAGE.test(id) && ids.every(value => IMAGE.test(value)) && !ids.includes(id),
+              'Synthetic image identity is present or image inventory is ambiguous');
+          }
+
+          function containerAbsenceGate(output, id) {
+            const ids = output.trim() ? output.trim().split('\n') : [];
+            requireCondition(ID.test(id) && ids.every(value => ID.test(value)) && !ids.includes(id),
+              'Owned container removal was not verified');
+          }
+
+          function imageGate(image, id, label) {
+            const empty = value => value == null || (Array.isArray(value) && value.length === 0);
+            requireCondition(IMAGE.test(id) && image?.Id === id && image.Os === 'linux'
+              && image.Architecture === 'amd64' && image.Config?.Labels?.[IMAGE_LABEL] === label
+              && Object.keys(image.Config.Volumes || {}).length === 0
+              && empty(image.RepoTags) && empty(image.RepoDigests),
+            'Synthetic image ownership or isolation changed; retained for inspection');
+          }
+
+          function containerGate(value, id, label, name, image, script) {
+            const c = value, h = c?.HostConfig, config = c?.Config;
+            requireCondition(c?.Id === id && c.Name === `/${name}` && c.Image === image && config?.Image === image
+              && config.Labels?.[LABEL] === label && config.User === '65534:65534'
+              && c.Path === '/usr/local/bin/python3'
+              && JSON.stringify(c.Args) === JSON.stringify(['-I', '-S', '-u', '-c', script])
+              && !c.State.Running && Array.isArray(c.Mounts) && c.Mounts.length === 0
+              && JSON.stringify(Object.keys(c.NetworkSettings?.Networks || {})) === JSON.stringify(['none'])
+              && h?.NetworkMode === 'none' && h.ReadonlyRootfs === true && h.Privileged === false
+              && h.PidsLimit === PIDS && h.Memory === MEMORY && h.MemorySwap === MEMORY
+              && h.ShmSize === 16 * 1024 * 1024 && h.CgroupnsMode === 'private'
+              && h.IpcMode === 'private' && h.Runtime === 'runc' && h.RestartPolicy?.Name === 'no'
+              && h.NanoCpus === 1000000000 && h.LogConfig?.Type === 'none'
+              && JSON.stringify(h.CapDrop) === JSON.stringify(['ALL'])
+              && JSON.stringify(h.SecurityOpt) === JSON.stringify(['no-new-privileges'])
+              && JSON.stringify(h.Tmpfs) === JSON.stringify({ '/scratch': 'rw,noexec,nosuid,nodev,size=8m,mode=1777' })
+              && (!h.CapAdd || h.CapAdd.length === 0) && (!h.Binds || h.Binds.length === 0)
+              && (!h.Devices || h.Devices.length === 0) && (!h.DeviceRequests || h.DeviceRequests.length === 0)
+              && (!h.DeviceCgroupRules || h.DeviceCgroupRules.length === 0)
+              && (!h.Sysctls || Object.keys(h.Sysctls).length === 0)
+              && (!h.VolumesFrom || h.VolumesFrom.length === 0) && !h.PidMode && !h.UTSMode,
+            'Created container does not match the confinement contract');
+          }
+
+          function outcomeGate(kind, result, state) {
+            requireCondition(!result.error && !result.signal && state && state.Running === false,
+              `${kind} control did not terminate normally`);
+            if (kind === 'memory') {
+              requireCondition(result.status === 137 && state.ExitCode === 137 && state.OOMKilled === true
+                && result.stdout.includes('MEMORY_LIMIT_CONFIRMED')
+                && !result.stdout.includes('268435456'), 'Memory rejecting control failed');
+            } else {
+              requireCondition(result.status === 0 && state.ExitCode === 0 && state.OOMKilled === false
+                && result.stdout.trim() === `${kind.toUpperCase()}_REJECTED`,
+              `${kind} rejecting control failed`);
+            }
+          }
+
+          function run(program, args, env, timeout = 30000) {
+            return spawnSync(program, args, { env, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024,
+              stdio: ['ignore', 'pipe', 'pipe'] });
+          }
+
+          function requireSuccess(result, description) {
+            if (result.error || result.signal || result.status !== 0) {
+              fail(`${description} failed (status ${result.status}, signal ${result.signal || 'none'})`);
+            }
+            return result.stdout.trim();
+          }
+
+          function readOsRelease() {
+            return Object.fromEntries(fs.readFileSync('/etc/os-release', 'utf8').split('\n')
+              .filter(line => /^[A-Z_]+=/.test(line))
+              .map(line => {
+                const i = line.indexOf('=');
+                return [line.slice(0, i), line.slice(i + 1).replace(/^"|"$/g, '')];
+              }));
+          }
+
+          function localDaemon(safeEnv) {
+            const pid = requireSuccess(run('/usr/bin/systemctl', ['show', 'docker.service', '-p', 'MainPID', '--value'],
+              safeEnv), 'daemon process inspection');
+            requireCondition(/^[1-9]\d*$/.test(pid), 'Invalid daemon process identity');
+            const base = `/proc/${pid}`;
+            const stat = fs.readFileSync(`${base}/stat`, 'utf8');
+            const start = stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19];
+            const fds = fs.readdirSync(`${base}/fd`).map(fd => {
+              try { return fs.readlinkSync(`${base}/fd/${fd}`); } catch (error) {
+                if (error.code === 'ENOENT') return '';
+                throw error;
+              }
+            });
+            localDaemonGate(pid, fs.realpathSync(`${base}/exe`), fs.readFileSync(`${base}/status`, 'utf8'),
+              fs.readFileSync('/proc/net/unix', 'utf8'), fds);
+            requireCondition(/^\d+$/.test(start), 'Daemon process start identity missing');
+            return `${pid}:${start}`;
+          }
+
+          function runContainerControls({ docker, daemonUnchanged, record, persist, image, runToken, report = console.log }) {
+            const json = (args, what) => JSON.parse(requireSuccess(docker(args), what));
+            function inspect(id) {
+              const rows = json(['container', 'inspect', id], 'container inspection');
+              requireCondition(Array.isArray(rows) && rows.length === 1, 'Container inspection ambiguous');
+              return rows[0];
+            }
+            function inspectImage() {
+              const rows = json(['image', 'inspect', image.id], 'synthetic image inspection');
+              requireCondition(Array.isArray(rows) && rows.length === 1, 'Synthetic image inspection ambiguous');
+              imageGate(rows[0], image.id, runToken);
+            }
+            record.image = { id: image.id, archiveSha256: image.archiveSha256, status: 'prepared' };
+            persist();
+            daemonUnchanged();
+            requireCondition(requireSuccess(docker(['container', 'ls', '-aq', '--no-trunc']), 'container inventory') === '',
+              'Foreign container appeared before image load');
+            imageAbsenceGate(requireSuccess(docker(['image', 'ls', '-aq', '--no-trunc']), 'image inventory'), image.id);
+            requireCondition(crypto.createHash('sha256').update(fs.readFileSync(image.archive)).digest('hex') === image.archiveSha256,
+              'Synthetic image archive changed before load');
+            record.image.status = 'loading';
+            persist();
+            requireSuccess(docker(['image', 'load', '--input', image.archive]), 'synthetic image load');
+            daemonUnchanged();
+            inspectImage();
+            record.image.status = 'loaded';
+            persist();
+            let failure;
+            try {
+              for (const [kind, script] of Object.entries(SCRIPTS)) {
+                const name = `athena-control-${runToken}-${kind}`;
+                const entry = { kind, name, id: null, status: 'creating' };
+                record.containers.push(entry);
+                persist();
+                daemonUnchanged();
+                const created = docker(['create', '--name', name, '--label', `${LABEL}=${runToken}`,
+                  '--network', 'none', '--read-only', '--user', '65534:65534', '--cap-drop', 'ALL',
+                  '--security-opt', 'no-new-privileges', '--pids-limit', String(PIDS),
+                  '--memory', '96m', '--memory-swap', '96m', '--cpus', '1', '--shm-size', '16m',
+                  '--cgroupns', 'private', '--ipc', 'private', '--restart', 'no',
+                  '--log-driver', 'none', '--no-healthcheck',
+                  '--tmpfs', '/scratch:rw,noexec,nosuid,nodev,size=8m,mode=1777',
+                  '--entrypoint', '/usr/local/bin/python3', image.id, '-I', '-S', '-u', '-c', script]);
+                const id = requireSuccess(created, 'container creation');
+                requireCondition(ID.test(id), 'Container creation did not return an exact ID; inspect journal');
+                entry.id = id;
+                entry.status = 'created';
+                persist();
+                let controlError;
+                try {
+                  daemonUnchanged();
+                  containerGate(inspect(id), id, runToken, name, image.id, script);
+                  entry.status = 'starting';
+                  persist();
+                  const result = docker(['start', '-a', id]);
+                  daemonUnchanged();
+                  const after = inspect(id);
+                  outcomeGate(kind, result, after.State);
+                  entry.status = 'passed';
+                  persist();
+                  report(`PASS ${kind} rejecting control`);
+                } catch (error) {
+                  controlError = error;
+                }
+                daemonUnchanged();
+                const owned = inspect(id);
+                requireCondition(owned.Id === id && owned.Name === `/${name}` && owned.Config?.Labels?.[LABEL] === runToken,
+                  'Container ownership changed; retained for inspection');
+                entry.status = 'removing';
+                persist();
+                requireSuccess(docker(['container', 'rm', '-f', id]), 'owned container removal');
+                daemonUnchanged();
+                containerAbsenceGate(requireSuccess(docker(['container', 'ls', '-aq', '--no-trunc']),
+                  'container removal verification'), id);
+                entry.status = controlError ? 'failed-removed' : 'passed-removed';
+                persist();
+                if (controlError) throw controlError;
+              }
+            } catch (error) {
+              failure = error;
+            }
+            if (record.containers.every(entry => ['passed-removed', 'failed-removed'].includes(entry.status))) {
+              daemonUnchanged();
+              inspectImage();
+              record.image.status = 'removing';
+              persist();
+              requireSuccess(docker(['image', 'rm', image.id]), 'owned image removal');
+              daemonUnchanged();
+              imageAbsenceGate(requireSuccess(docker(['image', 'ls', '-aq', '--no-trunc']),
+                'image removal verification'), image.id);
+              record.image.status = 'removed';
+              persist();
+            }
+            if (failure) throw failure;
+            requireCondition(record.image.status === 'removed', 'Synthetic image retained for inspection');
+            record.complete = true;
+            persist();
+          }
+
+          function main() {
+            const hostEnv = process.env;
+            envGate(hostEnv);
+            const safeEnv = { PATH: '/usr/bin:/bin', LANG: 'C' };
+            const virt = requireSuccess(run('/usr/bin/systemd-detect-virt', ['--vm'], safeEnv), 'VM check');
+            const socket = fs.lstatSync('/run/docker.sock');
+            runnerGate(hostEnv, readOsRelease(), virt, socket, process.getuid());
+            const daemonProcess = localDaemon(safeEnv);
+            const tmp = fs.lstatSync('/tmp');
+            requireCondition(tmp.isDirectory() && tmp.uid === 0 && (tmp.mode & 0o7777) === 0o1777
+              && fs.realpathSync('/tmp') === '/tmp', 'Root-owned sticky temporary directory required');
+            const work = fs.mkdtempSync('/tmp/athena-controls-');
+            fs.chmodSync(work, 0o700);
+            console.log(`Synthetic control journal directory: ${work}`);
+            const runToken = crypto.randomBytes(16).toString('hex');
+            const journal = path.join(work, 'journal.json');
+            const dockerEnv = { ...safeEnv, HOME: work, DOCKER_CONFIG: work };
+            const docker = args => run('/usr/bin/docker', ['--host', 'unix:///run/docker.sock', ...args], dockerEnv, 120000);
+            const json = (args, what) => JSON.parse(requireSuccess(docker(args), what));
+            const info = json(['info', '--format', '{{json .}}'], 'daemon inspection');
+            const containers = requireSuccess(docker(['container', 'ls', '-aq', '--no-trunc']), 'container inventory');
+            daemonGate(info, containers);
+            const daemon = info.ID;
+            const record = { scope: 'synthetic-controls-only', runToken, daemon, image: null, containers: [], complete: false };
+            function persist() {
+              const data = JSON.stringify(record, null, 2) + '\n';
+              const temp = path.join(work, 'journal.next');
+              const fd = fs.openSync(temp, 'wx', 0o600);
+              try { fs.writeFileSync(fd, data); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+              fs.renameSync(temp, journal);
+              const dir = fs.openSync(work, 'r');
+              try { fs.fsyncSync(dir); } finally { fs.closeSync(dir); }
+            }
+            function daemonUnchanged() {
+              requireCondition(localDaemon(safeEnv) === daemonProcess, 'Docker daemon process changed');
+              const current = json(['info', '--format', '{{json .}}'], 'daemon reinspection');
+              requireCondition(current.ID === daemon, 'Docker daemon identity changed');
+            }
+            requireCondition(localDaemon(safeEnv) === daemonProcess, 'Docker daemon process changed');
+            persist();
+            const image = buildSyntheticImage(work, runToken, SCRIPTS);
+            runContainerControls({ docker, daemonUnchanged, record, persist, image, runToken });
+            console.log(`PASS synthetic container controls only; journal: ${journal}`);
+          }
+
+          if (require.main === module) {
+            try { main(); } catch (error) {
+              console.error(`Synthetic controls refused: ${error.message}`);
+              process.exitCode = 1;
+            }
+          }
+
+          module.exports = { SCRIPTS, runnerGate, localDaemonGate, daemonGate, imageAbsenceGate, containerAbsenceGate,
+            imageGate, containerGate, outcomeGate, runContainerControls };
+          ATHENA_CONTROL_SOURCE
+          sudo -n tee "$source_dir/synthetic-control-image.cjs" > /dev/null <<'ATHENA_IMAGE_SOURCE'
+          'use strict';
+
+          // Only Ubuntu 24.04's fixed system Python files are copied; no app or host configuration.
+          const fs = require('node:fs');
+          const path = require('node:path');
+          const crypto = require('node:crypto');
+          const { spawnSync } = require('node:child_process');
+
+          const LABEL = 'org.athena.synthetic-image';
+          const HASH = /^[a-f0-9]{32}$/;
+          const PYTHON = '/usr/bin/python3.12';
+          const MODULES = [
+            '_collections_abc.py', 'abc.py', 'codecs.py', 'collections/__init__.py', 'collections/abc.py',
+            'copyreg.py', 'encodings/__init__.py', 'encodings/aliases.py', 'encodings/idna.py',
+            'encodings/utf_8.py', 'enum.py', 'functools.py', 'genericpath.py',
+            'importlib/_bootstrap_external.py', 'io.py', 'keyword.py', 'operator.py', 'os.py', 'posixpath.py',
+            're/__init__.py', 're/_casefix.py', 're/_compiler.py', 're/_constants.py', 're/_parser.py',
+            'reprlib.py', 'selectors.py', 'signal.py', 'socket.py', 'stat.py', 'stringprep.py',
+            'types.py', 'zipimport.py',
+          ];
+          const LIBRARIES = [
+            ['libm.so.6', '/lib/x86_64-linux-gnu/libm.so.6'],
+            ['libz.so.1', '/lib/x86_64-linux-gnu/libz.so.1'],
+            ['libexpat.so.1', '/lib/x86_64-linux-gnu/libexpat.so.1'],
+            ['libc.so.6', '/lib/x86_64-linux-gnu/libc.so.6'],
+            ['ld-linux-x86-64.so.2', '/lib64/ld-linux-x86-64.so.2'],
+          ];
+          const sha = value => crypto.createHash('sha256').update(value).digest('hex');
+          const md5 = value => crypto.createHash('md5').update(value).digest('hex');
+          function requireCondition(condition, message) { if (!condition) throw new Error(message); }
+
+          function packageRecord(real, stat, bytes, ownerText, sums) {
+            requireCondition(path.posix.isAbsolute(real) && stat.isFile() && stat.uid === 0
+              && (stat.mode & 0o022) === 0 && stat.size > 0 && stat.size <= 32 * 1024 * 1024
+              && bytes.length === stat.size, 'System image input is not a trusted regular file');
+            const owners = ownerText.trim().split('\n');
+            requireCondition(owners.length === 1 && owners[0].endsWith(`: ${real}`),
+              'System image input package owner is ambiguous');
+            const matches = sums.split('\n').filter(line => line.slice(34) === real.slice(1));
+            requireCondition(matches.length === 1 && /^[a-f0-9]{32}  /.test(matches[0])
+              && md5(bytes) === matches[0].slice(0, 32), 'System image input package checksum mismatch');
+          }
+
+          function descriptor(layer, token) {
+            requireCondition(HASH.test(token), 'Invalid synthetic image owner');
+            const layerHash = sha(layer);
+            const config = { architecture: 'amd64', os: 'linux', config: { Labels: { [LABEL]: token } },
+              rootfs: { type: 'layers', diff_ids: [`sha256:${layerHash}`] },
+              history: [{ created_by: 'synthetic control fixture' }] };
+            const bytes = Buffer.from(JSON.stringify(config));
+            const id = `sha256:${sha(bytes)}`;
+            const configName = `${id.slice(7)}.json`;
+            const manifest = Buffer.from(JSON.stringify([{ Config: configName, RepoTags: null, Layers: ['layer.tar'] }]));
+            return { id, configName, bytes, manifest };
+          }
+
+          function buildSyntheticImage(work, token, scripts) {
+            requireCondition(process.platform === 'linux' && process.arch === 'x64'
+              && process.getuid() === 0 && HASH.test(token), 'Synthetic image build requires Linux amd64 root');
+            const workStat = fs.lstatSync(work);
+            requireCondition(path.isAbsolute(work) && fs.realpathSync(work) === work && workStat.isDirectory()
+              && workStat.uid === 0 && (workStat.mode & 0o077) === 0, 'Private image workspace required');
+            const env = { PATH: '/usr/bin:/bin', LANG: 'C' };
+            function run(file, args, timeout = 30000) {
+              const result = spawnSync(file, args, { env, encoding: 'utf8', timeout, maxBuffer: 1024 * 1024,
+                stdio: ['ignore', 'pipe', 'pipe'] });
+              requireCondition(!result.error && !result.signal && result.status === 0,
+                `Synthetic image step failed: ${path.basename(file)}`);
+              return result.stdout.trim();
+            }
+            function verified(source) {
+              const real = fs.realpathSync(source);
+              requireCondition(real.startsWith('/usr/bin/') || real.startsWith('/usr/lib/'),
+                'Unexpected system image input path');
+              const fd = fs.openSync(real, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+              try {
+                const stat = fs.fstatSync(fd);
+                requireCondition(stat.isFile() && stat.size > 0 && stat.size <= 32 * 1024 * 1024,
+                  'Invalid system image input size');
+                const bytes = fs.readFileSync(fd);
+                const ownerText = run('/usr/bin/dpkg-query', ['-S', real]);
+                const owners = ownerText.split('\n');
+                requireCondition(owners.length === 1 && owners[0].endsWith(`: ${real}`),
+                  'System image input package owner is ambiguous');
+                const packageName = owners[0].slice(0, -(`: ${real}`.length));
+                const sums = fs.realpathSync(run('/usr/bin/dpkg-query', ['--control-path', packageName, 'md5sums']));
+                requireCondition(sums.startsWith('/var/lib/dpkg/info/'), 'Unexpected system package manifest');
+                const sumStat = fs.lstatSync(sums);
+                requireCondition(sumStat.isFile() && sumStat.uid === 0 && (sumStat.mode & 0o022) === 0,
+                  'Untrusted system package manifest');
+                packageRecord(real, stat, bytes, ownerText, fs.readFileSync(sums, 'utf8'));
+                const after = fs.fstatSync(fd);
+                requireCondition(stat.dev === after.dev && stat.ino === after.ino && stat.size === after.size
+                  && stat.mtimeMs === after.mtimeMs && stat.ctimeMs === after.ctimeMs,
+                'System image input changed during inspection');
+                return { bytes, mode: stat.mode & 0o111 ? 0o755 : 0o644 };
+              } finally { fs.closeSync(fd); }
+            }
+            const root = path.join(work, 'image-root');
+            fs.mkdirSync(root, { mode: 0o755 });
+            const entries = [
+              [PYTHON, '/usr/local/bin/python3'],
+              ...MODULES.map(file => [`/usr/lib/python3.12/${file}`, `/usr/lib/python3.12/${file}`]),
+              ...LIBRARIES.map(([source, destination]) => [`/usr/lib/x86_64-linux-gnu/${source}`, destination]),
+            ];
+            for (const [source, destination] of entries) {
+              const input = verified(source);
+              const target = path.join(root, destination);
+              fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o755 });
+              fs.writeFileSync(target, input.bytes, { flag: 'wx', mode: input.mode });
+              fs.chmodSync(target, input.mode);
+            }
+            for (const directory of ['tmp', 'scratch', 'proc', 'dev']) {
+              fs.mkdirSync(path.join(root, directory), { mode: directory === 'tmp' ? 0o1777 : 0o755 });
+            }
+            fs.chmodSync(path.join(root, 'tmp'), 0o1777);
+            const smoke = `import errno, os, signal, time, socket, encodings.idna
+          assert socket.if_nameindex() == [(1, 'lo')]
+          assert len(open('/proc/net/route').read().splitlines()) == 1
+          s = socket.socket(); s.bind(('127.0.0.1', 0)); s.listen(1)
+          c = socket.create_connection(s.getsockname(), timeout=1)
+          p, _ = s.accept(); p.close(); c.close(); s.close()
+          ${Object.entries(scripts).map(([name, code]) => `compile(${JSON.stringify(code)}, ${JSON.stringify(name)}, 'exec')`).join('\n')}
+          print('SYNTHETIC_RUNTIME_OK')
+          `;
+            const output = run('/usr/bin/bwrap', ['--unshare-all', '--new-session', '--die-with-parent',
+              '--uid', '65534', '--gid', '65534', '--clearenv', '--setenv', 'PATH', '/usr/bin:/bin',
+              '--setenv', 'LANG', 'C', '--ro-bind', root, '/', '--proc', '/proc', '--dev', '/dev', '--',
+              '/usr/local/bin/python3', '-I', '-S', '-c', smoke]);
+            requireCondition(output === 'SYNTHETIC_RUNTIME_OK', 'Synthetic runtime smoke check failed');
+            const layerPath = path.join(work, 'layer.tar');
+            run('/usr/bin/tar', ['--format=ustar', '--numeric-owner', '--owner=0', '--group=0',
+              '-cf', layerPath, '-C', root, '.']);
+            const layer = fs.readFileSync(layerPath);
+            requireCondition(layer.length > 0 && layer.length <= 64 * 1024 * 1024, 'Invalid synthetic image layer size');
+            const image = descriptor(layer, token);
+            fs.writeFileSync(path.join(work, image.configName), image.bytes, { flag: 'wx', mode: 0o600 });
+            fs.writeFileSync(path.join(work, 'manifest.json'), image.manifest, { flag: 'wx', mode: 0o600 });
+            const archive = path.join(work, 'image.tar');
+            run('/usr/bin/tar', ['--format=ustar', '-cf', archive, '-C', work, 'manifest.json',
+              image.configName, 'layer.tar']);
+            const archiveBytes = fs.readFileSync(archive);
+            requireCondition(archiveBytes.length > 0 && archiveBytes.length <= 65 * 1024 * 1024,
+              'Invalid synthetic image archive size');
+            return { id: image.id, archive, archiveSha256: sha(archiveBytes) };
+          }
+
+          module.exports = { LABEL, packageRecord, descriptor, buildSyntheticImage };
+          ATHENA_IMAGE_SOURCE
+          printf '%s  %s\n' '56174c2e2a771d76c0aea567311d125585d9379ee894750500dba2f0f45f5ab6' "$source_dir/qualify-disposable-container-controls.cjs" | sudo -n sha256sum --check --status
+          printf '%s  %s\n' '8becac5921c66d71149d6fcb62bcb7103547699e436bd9faee239e6c66ef2eb0' "$source_dir/synthetic-control-image.cjs" | sudo -n sha256sum --check --status
+          select_cached_node() {
+            local cache=$1 marker version major minor candidate actual
+            for marker in "$cache"/*/x64.complete; do
+              [[ -f $marker && ! -L $marker ]] || continue
+              version=${marker#"$cache"/}
+              version=${version%/x64.complete}
+              [[ $version =~ ^(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$ ]] || continue
+              major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]}
+              (( major > 24 || (major == 24 && minor >= 20) )) || continue
+              candidate="$cache/$version/x64/bin/node"
+              [[ -f $candidate && -x $candidate && ! -L $candidate ]] || {
+                echo "Cached Node binary is missing or unsafe: $version" >&2; return 1;
+              }
+              actual=$("$candidate" -p 'process.versions.node') || return 1
+              [[ $actual == "$version" ]] || {
+                echo "Cached Node version mismatch: $version" >&2; return 1;
+              }
+              printf '%s\n' "$candidate"
+              return 0
+            done
+            echo 'No complete cached Node >=24.20.0' >&2
+            return 1
+          }
+          node_bin=$(select_cached_node /opt/hostedtoolcache/node)
+          sudo -n --preserve-env=ATHENA_DISPOSABLE_VM_ACK,RUNNER_ENVIRONMENT,RUNNER_OS,GITHUB_EVENT_NAME,GITHUB_RUN_ID,GITHUB_RUN_ATTEMPT \
+            "$node_bin" "$source_dir/qualify-disposable-container-controls.cjs"
