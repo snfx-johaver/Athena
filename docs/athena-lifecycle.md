@@ -12,7 +12,8 @@ PRIVATE_JSON`, `--instance NAME` and `--icon-path ABSOLUTE_PNG`. The
 [setup guide](full-stack-setup.md#module-selection-and-dependency-recipes)
 defines their private input shapes. Core remains app/PostgreSQL16/Redis;
 TubeQR/Social/Media/Architecture backends run in the app. Selected Native AI uses
-the `gateway` service and unchanged native state/policy contracts.
+the internal `gateway` service, visibly named `athena-<instance>-openclaw-1`,
+and unchanged native state/policy contracts.
 
 `scripts/athena-compose.cjs` exports `generateModuleCompose({project, modules,
 media, operator, images, iconPath})`, returning `{compose, operatorConfig}`.

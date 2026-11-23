@@ -114,6 +114,7 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
     fs.writeFileSync(path.join(root, 'state', 'secrets', 'native.env'),
       `SNFX_FROST_INGEST_TOKEN=${presentationToken}\n`, { flag: 'wx', mode: 0o600 });
     compose.services.gateway = require('./frost-install.cjs').prepareFrost(root, { model: frostModel, password: frostPassword });
+    compose.services.gateway.container_name = `${project}-openclaw-1`;
     compose.services.app.depends_on.gateway = { condition: 'service_healthy' };
   }
   if (browser) {

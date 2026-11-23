@@ -19,6 +19,7 @@ try {
   generateInstall({ root, source: true, withFrost: true, frostModel: 'fixture/model' });
   const compose = json(path.join(root, 'compose.yaml'));
   const native = compose.services.gateway;
+  assert.equal(native.container_name, `${compose.name}-openclaw-1`, 'Visible native container names identify OpenClaw');
   assert.deepEqual(Object.keys(compose.services).sort(), ['app', 'db', 'gateway', 'redis']);
   assert.equal(compose.services.db.image, 'postgres:16.6-alpine', 'no database topology upgrade');
   assert.equal(compose.services.app.depends_on.gateway.condition, 'service_healthy');
