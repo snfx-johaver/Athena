@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.60.2](https://github.com/snfx-johaver/Athena/compare/v5.60.1...v5.60.2) (2026-11-23)
+
+
+### Fixed
+
+* **widgets:** compact controls and correct routing layouts ([#373](https://github.com/snfx-johaver/Athena/issues/373)) ([e1793af](https://github.com/snfx-johaver/Athena/commit/e1793afa4d8b2ebaf24c3ff4ae9a342bd99bb800))
+
 ## [5.60.1](https://github.com/snfx-johaver/Athena/compare/v5.60.0...v5.60.1) (2026-11-23)
 
 
