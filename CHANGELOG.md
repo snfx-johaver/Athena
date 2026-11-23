@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.58.1](https://github.com/snfx-johaver/Athena/compare/v5.58.0...v5.58.1) (2026-11-23)
+
+
+### Fixed
+
+* **ci:** align disposable regression with optional modules ([#367](https://github.com/snfx-johaver/Athena/issues/367)) ([cab7440](https://github.com/snfx-johaver/Athena/commit/cab744061ce39c49d86cb66929ccc575488a0292))
+
 ## [5.58.0](https://github.com/snfx-johaver/Athena/compare/v5.57.3...v5.58.0) (2026-11-23)
 
 
