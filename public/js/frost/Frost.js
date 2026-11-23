@@ -3,7 +3,7 @@ import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2'
 import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=9';
 import { createMediaWidget } from './mediaWidgets.js?v=4';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=3';
-import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=14';
+import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=15';
 import { widgetIcon } from './widgetIcons.js?v=2';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=4';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=3';
@@ -1695,6 +1695,10 @@ async function setupVoice() {
       },
       propose: text => draftNavigatorRequest(panel.querySelector('.frost-input'), text),
       onFocusExit: () => panel.querySelector('.frost-input')?.focus(),
+      onDisplayChange: () => {
+        refreshWidgetColumns();
+        if (widgetPreferencesReady) persistWidgetLayout();
+      },
     });
     window._frostNavigatorContext = id => navigatorWidget.context(id);
     window._frostNavigatorVoiceState = value => navigatorWidget.voiceState(value);

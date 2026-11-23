@@ -143,7 +143,7 @@ check('Navigator centers unchanged-size icons inside compact buttons without pad
   assert.match(source,
     /@media \(pointer: coarse\), \(max-width: 900px\)\s*\{[^]*?--navigator-orb-size:\s*48px/);
   for (const entry of ['public/index.html', 'public/frost/index.html']) {
-    assert.match(read(entry), /frost-navigator\.css\?v=9/);
+    assert.match(read(entry), /frost-navigator\.css\?v=10/);
   }
 });
 
