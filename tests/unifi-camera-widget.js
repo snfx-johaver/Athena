@@ -299,6 +299,10 @@ test('actual camera widget has all six selections, grid, icon controls and clear
   assert.equal(widget.element.querySelectorAll('option').length, 6);
   assert.equal(calls.filter(input => input.operation === 'snapshot').length, 0);
   assert.equal(widget.element.dataset.privacy, 'false');
+  const message = widget.element.querySelector('.frost-native-message');
+  assert.equal(widget.element.querySelectorAll('.frost-native-message').length, 1);
+  assert.equal(message.textContent, '');
+  assert.equal(message.hidden, true);
   assert.deepEqual(defaultCameraFloatingGeometry(1400, 900), { x: 250, y: 40, width: 900, height: 720 });
   const runCycle = async () => {
     const timer = [...dom.timers.values()].find(timer => timer.delay === 0 || timer.delay === 5000);
@@ -309,10 +313,14 @@ test('actual camera widget has all six selections, grid, icon controls and clear
   await runCycle();
   assert.equal(widget.element.querySelectorAll('.frost-camera-tile').length, 6);
   assert.equal(widget.element.querySelectorAll('video').filter(image => image.src).length, 6);
+  assert.equal(message.textContent, '');
+  assert.equal(message.hidden, true);
   assert.equal(calls.filter(input => input.operation === 'snapshot').length, 0, 'Live playback never polls JPEG snapshots');
   dom.button(widget.element, 'Hide camera previews: turn display privacy on').fire('click');
   assert.equal(widget.element.querySelectorAll('video').some(image => image.src), false, 'privacy clears immediately, before acknowledgment');
   await settle();
+  assert.match(message.textContent, /Display privacy is on/);
+  assert.equal(message.hidden, false);
   widget.stop();
   assert.equal(widget.element.querySelectorAll('video').some(image => image.src), false);
   widget.clear();
