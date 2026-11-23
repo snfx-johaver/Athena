@@ -44,7 +44,7 @@ async function main() {
     const root = path.resolve(__dirname, '..'), image = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-operator-image-'));
     try {
       const inputs = [
-        'package.json', 'lib/updateSpool.js', 'lib/platformRelease.js', 'lib/kometaLog.js',
+        'package.json', 'lib/updateSpool.js', 'lib/platformRelease.js', 'lib/platformReleaseArchive.js', 'lib/kometaLog.js',
         'scripts/athena-host.js', 'scripts/athena-existing-driver.js', 'scripts/app-deployment-readiness.cjs',
         'scripts/openclaw-native-cli.cjs', 'scripts/openclaw-native-cli-runner.cjs',
         'integrations/openclaw/guidance-sync.cjs', 'integrations/openclaw/configure-model-efficiency.cjs',
@@ -61,6 +61,7 @@ async function main() {
       assert.equal(typeof requireImage(path.join(image, 'scripts/athena-existing-driver.js')).createExistingDriver, 'function');
       assert.equal(typeof requireImage(path.join(image, 'scripts/openclaw-native-cli.cjs')).mainCached, 'function');
       assert.equal(typeof requireImage(path.join(image, 'apps/operator/telemetry.js')).run, 'function');
+      assert.equal(typeof requireImage(path.join(image, 'lib/platformReleaseArchive.js')).prepareReleaseImage, 'function');
       const recipe = await fs.readFile(path.join(root, 'apps/operator/Dockerfile'), 'utf8');
       assert.match(recipe, /FROM node:24\.22\.1-bookworm-slim/);
       assert.match(recipe, /cli-plugins/);
