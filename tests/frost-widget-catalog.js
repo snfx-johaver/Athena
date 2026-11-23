@@ -113,6 +113,23 @@ check('Navigator registers its whole heading so card controls reserve space besi
   assert(heading.contains(orb));
 });
 
+check('Navigator centers unchanged-size icons inside compact buttons without padding overflow', () => {
+  const source = read('public/ui/styles/frost-navigator.css');
+  const controls = source.match(
+    /\.frost-navigator-widget\.frost-native-widget\.frost-cc-panel \.frost-native-icon-button\s*\{([^}]+)\}/);
+  assert.ok(controls);
+  assert.match(controls[1], /padding:\s*0\s*;/);
+  assert.match(controls[1], /place-items:\s*center\s*;/);
+  assert.match(source,
+    /\.frost-native-icon-button\.frost-navigator-orb\s*\{[^}]*padding:\s*6px/);
+  assert.match(source, /\.frost-navigator-plan\s*\{[^}]*align-items:\s*center/);
+  assert.match(source,
+    /@media \(pointer: coarse\), \(max-width: 900px\)\s*\{[^]*?--navigator-orb-size:\s*48px/);
+  for (const entry of ['public/index.html', 'public/frost/index.html']) {
+    assert.match(read(entry), /frost-navigator\.css\?v=9/);
+  }
+});
+
 check('ordinary expanded Navigator cannot shrink stacked rails into overlapping cards', () => {
   const source = read('public/ui/styles/frost-navigator.css');
   assert.doesNotMatch(source, /\.frost-cc-(?:surface|rail|widget-column)[^{}]*\[data-navigator-display="expanded"\]/);
