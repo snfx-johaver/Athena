@@ -2350,7 +2350,7 @@ async function setupVoice() {
       const title = panel.querySelector('.frost-cc-title');
       panel.setAttribute('aria-label', title ? title.textContent : id);
       if (title) {
-        const heading = title.parentElement?.matches('.frost-cc-weather-head, .frost-cc-ha-header, .frost-cc-browser-heading')
+        const heading = title.parentElement?.matches('.frost-cc-weather-head, .frost-cc-ha-header, .frost-cc-browser-heading, .frost-navigator-heading')
           ? title.parentElement
           : title;
         heading.classList.add('frost-cc-widget-heading');

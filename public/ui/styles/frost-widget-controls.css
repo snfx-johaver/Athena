@@ -1,8 +1,8 @@
 :is(.frost-cc-widget, .frost-native-browser) button:not(.frost-cc-widget-control):not(.frost-native-browser-screen),
 .frost-cc-widget a.frost-cc-widget-link {
   box-sizing: border-box;
-  min-height: 32px;
-  padding: 6px 9px;
+  min-height: var(--widget-control-size, 32px);
+  padding: 4px 8px;
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--surface-control, var(--card-bg));
@@ -29,25 +29,51 @@
   cursor: not-allowed;
   opacity: .5;
 }
-:is(.frost-cc-widget, .frost-native-browser) button[data-widget-icon],
-.frost-cc-widget button.frost-media-icon-button {
+:is(.frost-cc-widget, .frost-native-browser) button[data-widget-icon]:not(.frost-cc-widget-control),
+:is(.frost-cc-widget, .frost-native-browser) button:is(.frost-native-icon-button, .frost-media-icon-button):not(.frost-cc-widget-control),
+.frost-cc-widget .kmt-galaxy-controls button[data-kmt-galaxy-control] {
   display: inline-grid;
   place-items: center;
-  flex-shrink: 0;
-  width: 44px;
-  height: 44px;
-  padding: 0;
+  flex: 0 0 var(--widget-control-size, 32px);
+  width: var(--widget-control-size, 32px);
+  height: var(--widget-control-size, 32px);
+  min-width: var(--widget-control-size, 32px);
+  padding: 6px;
+  border-radius: 7px;
 }
-.frost-cc-widget .frost-media-content button.frost-media-icon-button {
-  height: 32px;
-  padding: 0;
+:is(.frost-cc-widget, .frost-native-browser) button:is(.frost-native-icon-button, .frost-media-icon-button) > svg {
+  width: var(--widget-icon-size, 18px);
+  height: var(--widget-icon-size, 18px);
 }
-button[data-widget-icon]::before {
+.frost-cc-widget .kmt-galaxy-controls button[data-kmt-galaxy-control] { font-size: 0; }
+button[data-widget-icon]::before,
+.frost-cc-widget button[data-kmt-galaxy-control]::before {
   content: '';
-  width: 20px;
-  height: 20px;
+  width: var(--widget-icon-size, 18px);
+  height: var(--widget-icon-size, 18px);
   background: currentColor;
   mask: var(--widget-icon) center / contain no-repeat;
+}
+.frost-cc-widget [data-kmt-galaxy-control="rotate-left"] { --widget-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M3 10V4m0 6h6M3 10a9 9 0 1 1 2 9'/%3E%3C/svg%3E"); }
+.frost-cc-widget [data-kmt-galaxy-control="rotate-right"] { --widget-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M21 10V4m0 6h-6m6 0a9 9 0 1 0-2 9'/%3E%3C/svg%3E"); }
+.frost-cc-widget [data-kmt-galaxy-control="zoom-in"] { --widget-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='10' cy='10' r='7'/%3E%3Cpath d='m15 15 6 6M7 10h6M10 7v6'/%3E%3C/svg%3E"); }
+.frost-cc-widget [data-kmt-galaxy-control="zoom-out"] { --widget-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='10' cy='10' r='7'/%3E%3Cpath d='m15 15 6 6M7 10h6'/%3E%3C/svg%3E"); }
+.frost-cc-widget [data-kmt-galaxy-control="center"] { --widget-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='6'/%3E%3Cpath d='M12 2v4M12 18v4M2 12h4M18 12h4'/%3E%3C/svg%3E"); }
+:is(.frost-cc-widget, .frost-native-browser) :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]):not([type="color"]),
+  select:not([multiple])
+) {
+  box-sizing: border-box;
+  height: var(--widget-control-size, 32px);
+  min-height: var(--widget-control-size, 32px);
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  color: var(--text);
+  background: var(--surface-control, var(--card-bg));
+  font: var(--widget-field-font-size, .8rem)/1.4 var(--font-mono, ui-monospace, monospace);
 }
 button[data-widget-icon="close"] { --widget-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='m6 6 12 12M18 6 6 18'/%3E%3C/svg%3E"); }
 button[data-widget-icon="open"] { --widget-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M14 3h7v7M21 3 10 14M10 3H3v18h18v-7'/%3E%3C/svg%3E"); }
@@ -71,8 +97,28 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
 .frost-cc-widget {
   container-name: frost-widget;
   min-width: 0;
-  --widget-control-size: 24px;
+  --widget-control-size: 32px;
+  --widget-icon-size: 18px;
   --widget-heading-reserve: calc(2 * var(--widget-control-size) + 14px);
+}
+.frost-cc-widget:not(.frost-cc-agent-card) > .frost-cc-widget-controls {
+  top: 16px;
+  right: 16px;
+}
+.frost-cc-widget > .frost-cc-widget-controls > .frost-cc-widget-control {
+  box-sizing: border-box;
+  flex: 0 0 var(--widget-control-size);
+  width: var(--widget-control-size);
+  height: var(--widget-control-size);
+  min-width: var(--widget-control-size);
+  min-height: var(--widget-control-size);
+  padding: 0;
+  border-radius: 7px;
+  font: 12px/1 var(--font-mono, ui-monospace, monospace);
+}
+.frost-cc-widget > .frost-cc-widget-controls > .frost-cc-widget-control:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .frost-cc-widget:has(> .frost-cc-widget-controls > :nth-child(3)) {
   --widget-heading-reserve: calc(3 * var(--widget-control-size) + 17px);
@@ -218,7 +264,11 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
 }
 
 @media (pointer: coarse), (max-width: 900px) {
-  .frost-cc-widget { --widget-control-size: 44px; }
+  :is(.frost-cc-widget, .frost-native-browser) {
+    --widget-control-size: 44px;
+    --widget-icon-size: 20px;
+    --widget-field-font-size: 16px;
+  }
   .frost-cc-widget.frost-media-float > button.frost-widget-resize-handle {
     width: 44px;
     height: 44px;

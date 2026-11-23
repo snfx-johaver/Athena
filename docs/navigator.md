@@ -55,13 +55,18 @@ These are source-level capabilities, not a claim of live deployment acceptance.
 widget code with isolated fixtures. It is enrolled in `test:unit` through
 `test:native-entry`. Fixture routes never appear in production.
 
-Focused docked layout reserves the existing conversation beside the journey
-on desktop; expanded/focused mobile layout keeps the composer above a bounded,
-scrollable Navigator. Leaving focus restores the other widgets without changing
-their saved placement. Isolated browser fixtures at 1440 × 900 and 390 × 844
-confirmed composer reachability, non-overlap and reversible focus, including a
-disabled-stylesheet rejecting control. These fixtures use no live map or voice
-service and do not qualify floating layouts or actual device keyboard behavior.
+Expanded Navigator stays in the normal widget flow, including stacked mobile
+rails. Only focused layout reserves the existing conversation beside the journey
+on desktop or above a bounded, scrollable Navigator on mobile.
+Shared card controls, single-line inputs and dropdowns use the same compact
+32-pixel desktop height and 44-pixel mobile/touch targets; multiline content
+and driving-safe controls retain their larger layouts.
+Leaving focus restores the other widgets without changing
+their saved placement. Isolated browser checks cover expanded, focused and
+minimized layouts from 320 to 1920 pixels wide, including both widget rails,
+mixed card types and matching control heights. The released styles reproduce
+the mobile overlap as a rejecting control. These checks use no live map or voice
+service and do not qualify actual device keyboard behavior.
 
 ## Native configuration and required APIs
 
