@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=46" />
+  <link rel="stylesheet" href="/css/admin.css?v=47" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
@@ -288,11 +288,17 @@
     <!-- Main Content Area -->
     <main class="admin-main" id="admin-main">
       <section class="panel" id="panel-modules" aria-labelledby="modules-heading">
-        <h2 id="modules-heading">Modules</h2>
-        <p>Install product modules, then enable them. Visibility and provider settings do not install a module. Disable or uninstall preserves data and history.</p>
-        <button type="button" class="btn" id="modules-refresh">Refresh modules</button>
-        <p id="modules-status" role="status" aria-live="polite"></p>
-        <div id="modules-list"></div>
+        <div class="module-toolbar">
+          <div>
+            <h2 id="modules-heading">Modules</h2>
+            <p class="panel-desc">Your capabilities, at a glance. Removing a module preserves its data.</p>
+          </div>
+          <button type="button" class="btn module-icon-button" id="modules-refresh" aria-label="Refresh modules" title="Refresh modules" data-tooltip="Refresh modules">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M5 15a8 8 0 0 0 13 3"/></svg>
+          </button>
+        </div>
+        <p id="modules-status" class="status-msg" role="status" aria-live="polite"></p>
+        <div id="modules-list" class="module-cards"></div>
       </section>
       <!-- Dashboard Panel -->
       <div class="panel active" id="panel-dashboard">
@@ -2373,7 +2379,7 @@
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=2"></script>
   <script src="/js/account-security.js?v=1"></script>
-  <script src="/js/admin.js?v=127"></script>
+  <script src="/js/admin.js?v=128"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

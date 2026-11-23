@@ -16,6 +16,46 @@
 
   function moduleInstalled(id) { return productModuleStates[id]?.installed === true; }
 
+  function moduleHealthPresentation(module) {
+    const health = module.health || {};
+    if (health.error || health.status === 'degraded') return { state: 'degraded', label: 'Needs attention' };
+    if (!module.installed) return { state: 'standby', label: 'Not installed' };
+    if (!module.enabled) return { state: 'disabled', label: 'Disabled' };
+    const states = {
+      ready: { state: 'live', label: 'Ready' },
+      healthy: { state: 'live', label: 'Healthy' },
+      down: { state: 'down', label: 'Unavailable' },
+      unavailable: { state: 'down', label: 'Unavailable' },
+      stale: { state: 'stale', label: 'Stale' },
+      configured: { state: 'configured', label: 'Configured' },
+    };
+    return Object.hasOwn(states, health.status) ? states[health.status] : { state: 'unknown', label: 'Not checked' };
+  }
+
+  function moduleControlIcon(element, action, label) {
+    const paths = {
+      install: 'M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4',
+      enable: 'm8 5 11 7-11 7Z',
+      disable: 'M9 5v14m6-14v14',
+      uninstall: 'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6m4-6v6',
+      configure: 'M4 7h10m4 0h2M4 17h2m4 0h10M14 4v6M10 14v6',
+      retry: 'M20 7v5h-5M4 17v-5h5M6 6a8 8 0 0 1 13 3M5 15a8 8 0 0 0 13 3',
+      details: 'M12 11v6m0-10v.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+    };
+    element.setAttribute('aria-label', label);
+    element.setAttribute('title', label);
+    element.dataset.tooltip = label;
+    const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    for (const [name, value] of Object.entries({ viewBox: '0 0 24 24', fill: 'none', stroke: 'currentColor',
+      'stroke-width': '1.8', 'stroke-linecap': 'round', 'stroke-linejoin': 'round', 'aria-hidden': 'true' })) {
+      icon.setAttribute(name, value);
+    }
+    const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+    path.setAttribute('d', paths[action]);
+    icon.appendChild(path);
+    element.appendChild(icon);
+  }
+
   async function loadProductModules() {
     const response = await fetch('/api/admin/modules', { headers: headers(), cache: 'no-store' });
     const result = await response.json();
@@ -25,22 +65,94 @@
     const list = document.getElementById('modules-list');
     list.replaceChildren();
     for (const module of result.modules) {
-      const card = document.createElement('section');
-      card.className = 'content-block';
+      const card = document.createElement('article');
+      card.className = 'module-card';
+      card.dataset.module = module.id;
+      card.setAttribute('aria-labelledby', `module-title-${module.id}`);
+      const top = document.createElement('div');
+      top.className = 'module-card-top';
+      const version = document.createElement('span');
+      version.className = 'module-version';
+      version.textContent = `v${module.version}`;
+      const state = document.createElement('span');
+      state.className = 'module-state';
+      state.dataset.enabled = String(module.enabled);
+      state.textContent = !module.installed ? 'Not installed' : module.enabled ? 'Enabled' : 'Disabled';
+      top.append(version, state);
+      const artwork = document.createElement('div');
+      artwork.className = 'module-artwork';
+      artwork.setAttribute('aria-hidden', 'true');
+      const image = document.createElement('img');
+      image.className = 'module-artwork-image';
+      image.alt = '';
+      image.width = 160;
+      image.height = 160;
+      image.src = '/images/modules/' + (['tubeqr', 'social', 'media', 'architecture'].includes(module.id) ? module.id : 'architecture') + '.svg';
+      artwork.appendChild(image);
       const title = document.createElement('h3');
-      title.textContent = `${module.name} ${module.version} - ${module.state}`;
+      title.id = `module-title-${module.id}`;
+      title.className = 'module-card-title';
+      title.textContent = module.name;
       const description = document.createElement('p');
+      description.className = 'module-card-description';
       description.textContent = module.description;
-      const details = document.createElement('p');
-      details.textContent = `Dependencies: ${module.dependencies.join(', ')}. ${module.prerequisites.join(' ')} Health: ${module.health.status}${module.health.error ? ' - ' + module.health.error : ''}${module.health.missing?.length ? ' - missing ' + module.health.missing.join(', ') : ''}. Data: ${module.persistentState.join(', ')} (preserved on uninstall).`;
-      card.append(title, description, details);
+      const health = moduleHealthPresentation(module);
+      const healthBadge = document.createElement('div');
+      healthBadge.className = 'module-health';
+      const healthIcon = document.createElement('span');
+      healthIcon.className = 'snfx-status-indicator module-health-icon';
+      healthIcon.dataset.statusState = health.state;
+      healthIcon.dataset.statusAnimated = String(health.state === 'live');
+      healthIcon.setAttribute('aria-hidden', 'true');
+      const healthText = document.createElement('div');
+      const healthLabel = document.createElement('span');
+      healthLabel.className = 'module-health-label';
+      healthLabel.textContent = 'Health';
+      const healthValue = document.createElement('span');
+      healthValue.className = 'module-health-value';
+      healthValue.textContent = health.label;
+      healthText.append(healthLabel, healthValue);
+      healthBadge.append(healthIcon, healthText);
+      card.append(top, artwork, title, description, healthBadge);
+      const healthNote = [module.health.error, ...(module.health.missing || []).map(item => `Missing: ${item}`)].filter(Boolean);
+      if (healthNote.length) {
+        const note = document.createElement('p');
+        note.className = 'module-health-note';
+        note.textContent = healthNote.join('. ');
+        card.appendChild(note);
+      }
+      const details = document.createElement('details');
+      details.className = 'module-card-details';
+      const summary = document.createElement('summary');
+      moduleControlIcon(summary, 'details', `${module.name} requirements and preserved data`);
+      const summaryLabel = document.createElement('span');
+      summaryLabel.textContent = 'Details';
+      summary.appendChild(summaryLabel);
+      const facts = document.createElement('dl');
+      for (const [label, value] of [
+        ['Requires', module.dependencies.join(', ')],
+        ['Setup', module.prerequisites.join(' ')],
+        ['Preserved on uninstall', module.persistentState.join(', ')],
+      ]) {
+        const term = document.createElement('dt'), definition = document.createElement('dd');
+        term.textContent = label;
+        definition.textContent = value;
+        facts.append(term, definition);
+      }
+      details.append(summary, facts);
+      card.appendChild(details);
+      const controls = document.createElement('div');
+      controls.className = 'module-card-actions';
       const actions = !module.installed ? ['install'] : [module.enabled ? 'disable' : 'enable', 'uninstall'];
       if (module.enabled && module.health.status === 'degraded') actions.unshift('enable');
       for (const action of actions) {
         const button = document.createElement('button');
         button.type = 'button';
-        button.className = 'btn';
-        button.textContent = action === 'enable' && module.enabled ? 'Retry activation' : action[0].toUpperCase() + action.slice(1);
+        button.className = 'btn module-icon-button' + (['install', 'enable'].includes(action) ? ' btn-primary' : '')
+          + (action === 'uninstall' ? ' module-action-remove' : '');
+        const retry = action === 'enable' && module.enabled;
+        const label = retry ? `Retry ${module.name} activation` : `${action[0].toUpperCase() + action.slice(1)} ${module.name}`;
+        moduleControlIcon(button, retry ? 'retry' : action, label);
         button.addEventListener('click', async () => {
           if (action === 'uninstall' && !window.confirm(`Uninstall ${module.name}? Data and history are preserved.`)) return;
           button.disabled = true;
@@ -59,16 +171,17 @@
             try { await loadProductModules(); } catch (refreshError) { status.textContent += '. ' + refreshError.message; }
           } finally { button.disabled = false; }
         });
-        card.appendChild(button);
+        controls.appendChild(button);
       }
       if (module.installed) {
         const configure = document.createElement('a');
-        configure.className = 'btn';
+        configure.className = 'btn module-icon-button' + (module.enabled ? ' btn-primary' : '');
         configure.href = module.id === 'tubeqr' ? '#layout'
           : module.id === 'architecture' ? '#integrations/tools' : '#integrations/' + module.configuration;
-        configure.textContent = 'Configure';
-        card.appendChild(configure);
+        moduleControlIcon(configure, 'configure', `Configure ${module.name}`);
+        controls.prepend(configure);
       }
+      card.appendChild(controls);
       list.appendChild(card);
     }
     document.querySelectorAll('.integration-section-nav [data-integration-group]').forEach(link => {

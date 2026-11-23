@@ -289,22 +289,32 @@ function admissionCases(lifecycle) {
 async function moduleUiCases() {
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
   const body = source.match(/^  async function loadProductModules\([^]*?^  \}/m)?.[0];
+  const healthHelper = source.match(/^  function moduleHealthPresentation\([^]*?^  \}/m)?.[0];
+  const iconHelper = source.match(/^  function moduleControlIcon\([^]*?^  \}/m)?.[0];
   assert.ok(body, 'test the shipped Admin module controls');
   class Element {
-    constructor() { this.children = []; this.dataset = {}; this.listeners = {}; this.classList = { toggle() {} }; }
+    constructor(tagName) {
+      this.tagName = tagName;
+      this.children = []; this.dataset = {}; this.listeners = {}; this.attributes = {};
+      this.classList = { toggle() {} };
+    }
     append(...children) { this.children.push(...children); }
     appendChild(child) { this.append(child); }
+    prepend(child) { this.children.unshift(child); }
     replaceChildren() { this.children = []; }
     addEventListener(name, callback) { this.listeners[name] = callback; }
+    setAttribute(name, value) { this.attributes[name] = value; }
+    getAttribute(name) { return this.attributes[name]; }
   }
   const nodes = new Map();
   const node = id => { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id); };
   const lifecycle = createProductModuleLifecycle({ repository: repository() });
   await lifecycle.initialize({ fresh: true });
   const requests = [];
-  let failRequest = false, contentLoads = 0;
+  let failRequest = false, contentLoads = 0, viewModules = null;
   const context = {
-    document: { getElementById: node, createElement: () => new Element(), querySelectorAll: () => [] },
+    document: { getElementById: node, createElement: tag => new Element(tag),
+      createElementNS: (_namespace, tag) => new Element(tag), querySelectorAll: () => [] },
     window: { confirm: () => true }, headers: () => ({ 'X-CSRF-Token': 'fixture' }),
     loadContent: async () => { contentLoads++; },
     fetch: async (url, init) => {
@@ -315,14 +325,22 @@ async function moduleUiCases() {
         await lifecycle.transition(id, action);
         return { ok: true, json: async () => ({ dataPreserved: true }) };
       }
-      return { ok: true, json: async () => ({ modules: await lifecycle.list(), selection: lifecycle.snapshot() }) };
+      return { ok: true, json: async () => ({ modules: viewModules || await lifecycle.list(), selection: lifecycle.snapshot() }) };
     },
   };
   vm.createContext(context);
   vm.runInContext(`let productModuleStates={},productModuleDefinitions=[],csrfToken='fixture';
-    function moduleInstalled(id) { return productModuleStates[id]?.installed === true; }\n${body}`, context);
-  const button = text => node('modules-list').children[0].children.find(child => child.textContent === text);
+    function moduleInstalled(id) { return productModuleStates[id]?.installed === true; }
+    ${healthHelper}\n${iconHelper}\n${body}`, context);
+  const descendants = element => element.children.flatMap(child => [child, ...descendants(child)]);
+  const button = action => descendants(node('modules-list').children[0])
+    .find(child => child.getAttribute('aria-label') === `${action} TubeQR`);
   await context.loadProductModules();
+  assert.equal(node('modules-list').children.length, 4);
+  assert(node('modules-list').children.every(card => card.tagName === 'article'));
+  assert.equal(new Set(node('modules-list').children.map(card =>
+    descendants(card).find(child => child.tagName === 'img').src)).size, 4, 'each module has distinct dimensional artwork');
+  assert.equal(button('Install').children[0].tagName, 'svg', 'lifecycle buttons are graphical with accessible names');
   await button('Install').listeners.click();
   assert.equal(lifecycle.isEnabled('tubeqr'), false, 'install is not implicit enable');
   assert.equal(button('Configure').href, '#layout');
@@ -339,6 +357,19 @@ async function moduleUiCases() {
   await button('Install').listeners.click();
   assert.match(node('modules-status').textContent, /UNKNOWN/);
   assert.equal(lifecycle.isInstalled('tubeqr'), false, 'a failed receipt must not produce installed UI state');
+  viewModules = (await lifecycle.list()).map((module, index) => ({ ...module, installed: true, enabled: true,
+    health: [{ status: 'ready' }, { status: 'unverified' }, { status: 'degraded', error: 'Worker not confirmed' },
+      { status: 'down' }][index] }));
+  await context.loadProductModules();
+  const indicators = node('modules-list').children.map(card =>
+    descendants(card).find(child => child.className === 'snfx-status-indicator module-health-icon'));
+  assert.deepEqual(indicators.map(icon => icon.dataset.statusState), ['live', 'unknown', 'degraded', 'down']);
+  assert.deepEqual(indicators.map(icon => icon.dataset.statusAnimated), ['true', 'false', 'false', 'false'],
+    'unknown or unverified health must not animate as a verified live check');
+  assert.equal(context.moduleHealthPresentation({ installed: true, enabled: false, health: { status: 'ready' } }).state, 'disabled');
+  assert.equal(context.moduleHealthPresentation({ installed: true, enabled: true, health: { status: 'new-status' } }).state, 'unknown');
+  assert.match(descendants(node('modules-list').children[2]).find(child => child.className === 'module-health-note').textContent,
+    /Worker not confirmed/, 'health errors remain visible, not hidden behind the artwork');
 }
 
 async function tubeqrCases() {
