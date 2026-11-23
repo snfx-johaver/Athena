@@ -41,10 +41,11 @@
 
 const fs = require('fs');
 const path = require('path');
-const { skipGlobalRateLimit } = require('../lib/globalRateLimitPolicy');
+const { skipGlobalRateLimit, isSiteBootstrapRequest, createSiteBootstrapLimiter } = require('../lib/globalRateLimitPolicy');
 const http = require('http');
 const express = require('express');
 const session = require('express-session');
+const rateLimit = require('express-rate-limit');
 
 const canonical = require('../lib/canonicalHost');
 const fixtureConfig = canonical.resolveCanonicalConfig({
@@ -238,6 +239,20 @@ eq(skipGlobalRateLimit({ method: 'POST', path: '/api/ai/chat' }), false,
   'API writes remain globally rate limited');
 eq(skipGlobalRateLimit({ method: 'GET', path: '/api/kometa/plex/poster' }), true,
   'Plex posters remain delegated to their dedicated limiter');
+eq(skipGlobalRateLimit({ method: 'GET', path: '/API/FROST/TASKS/' }), false,
+  'case-insensitive Express API routes cannot bypass the general budget');
+eq(skipGlobalRateLimit({ method: 'PUT', path: '/api/content' }), false,
+  'bootstrap read isolation does not exempt content writes');
+eq(isSiteBootstrapRequest({ method: 'GET', path: '/api/content/private' }), false,
+  'only exact bootstrap routes receive the separate budget');
+eq(serverCode.includes('app.use(siteBootstrapLimiter)'), true,
+  'the server installs the bounded bootstrap limiter');
+eq(serverCode.indexOf('app.use(siteBootstrapLimiter)') < idxLimiter, true,
+  'bootstrap requests reach their independent limiter before the general guard');
+for (const endpoint of ['/api/login', '/api/auth/microsoft']) {
+  eq(serverCode.includes(`app.post('${endpoint}', authLimiter, verifyCsrf`), true,
+    `${endpoint} retains its authentication limiter and CSRF guard`);
+}
 
 // --- SECURITY: the module must not be able to see request input at all when
 // building the destination. Comments are stripped here too, so that this scan
@@ -305,6 +320,39 @@ function request(server, { host, url = '/', method = 'GET', headers = {} }) {
     req.on('error', reject);
     req.end();
   });
+}
+
+async function probeRateLimitIsolation() {
+  const limitedApp = express();
+  limitedApp.use(createSiteBootstrapLimiter(options => rateLimit({ ...options, max: 8 })));
+  limitedApp.use(rateLimit({ windowMs: 60000, max: 2, skip: skipGlobalRateLimit }));
+  const auth = rateLimit({ windowMs: 60000, max: 2 });
+  limitedApp.post(['/api/login', '/api/auth/microsoft', '/api/auth/passkey/options', '/api/auth/passkey/verify'],
+    auth, (req, res) => res.status(401).json({ error: 'Invalid credentials' }));
+  limitedApp.use((req, res) => res.json({ ok: true }));
+  const server = await new Promise(resolve => {
+    const listener = limitedApp.listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  const hit = (url, method = 'GET') => request(server, { host: 'localhost', url, method });
+  try {
+    eq((await hit('/api/admin/dashboard')).status, 200, 'ordinary API requests initially pass');
+    await hit('/api/admin/dashboard');
+    eq((await hit('/api/admin/dashboard')).status, 429, 'the general API budget really exhausts');
+    for (const url of ['/api/settings/public', '/api/content', '/api/posts',
+      '/api/instance/presentation', '/api/csrf', '/api/auth/check', '/API/CONTENT/?editor=1']) {
+      eq((await hit(url)).status, 200, `${url} still loads after the general budget exhausts`);
+    }
+    eq((await hit('/api/content', 'PUT')).status, 429, 'content writes remain blocked by the exhausted general budget');
+    eq((await hit('/api/settings/public/private')).status, 429, 'similar API paths do not escape the general guard');
+    eq((await hit('/api/login', 'POST')).status, 401, 'sign-in still reaches authentication after general API exhaustion');
+    eq((await hit('/api/auth/passkey/options', 'POST')).status, 401, 'passkey sign-in uses the same authentication budget');
+    eq((await hit('/api/auth/microsoft', 'POST')).status, 429, 'the independent authentication budget still exhausts');
+    eq((await hit('/api/content')).status, 200, 'the bootstrap budget does not count general traffic or sign-in attempts');
+    eq((await hit('/api/content')).status, 429, 'bootstrap reads also have a finite enforced budget');
+    eq((await hit('/')).status, 200, 'documents remain available after both API budgets exhaust');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
 }
 
 async function main() {
@@ -442,6 +490,8 @@ async function main() {
   } finally {
     server.close();
   }
+
+  await probeRateLimitIsolation();
 
   console.log('\u2500'.repeat(52));
   console.log(`passed ${pass}   failed ${fail}`);

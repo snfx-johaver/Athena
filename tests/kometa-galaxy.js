@@ -956,7 +956,7 @@ for (const r of ['/api/kometa/plex/status', '/api/kometa/plex/items', '/api/kome
 }
 const posterAt = serverSrc.indexOf("app.get('/api/kometa/plex/poster'");
 const posterBody = serverSrc.slice(posterAt, posterAt + 2600);
-ok(/const \{ skipGlobalRateLimit \} = require\('\.\/lib\/globalRateLimitPolicy'\)/.test(serverSrc)
+ok(/const \{ skipGlobalRateLimit, createSiteBootstrapLimiter \} = require\('\.\/lib\/globalRateLimitPolicy'\)/.test(serverSrc)
     && /const globalLimiter = rateLimit\(\{[\s\S]{0,420}?skip:\s*skipGlobalRateLimit/.test(serverSrc),
   'poster fan-out does not consume the global navigation rate-limit pool');
 ok(/const plexPosterLimiter = rateLimit\(\{[\s\S]{0,220}?max:\s*5000/.test(serverSrc),
