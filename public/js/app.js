@@ -3977,15 +3977,15 @@
           '</div>' +
           '<div class="kmt-galaxy-controls" role="group" aria-label="Galaxy camera controls">' +
             '<button class="kmt-btn" type="button" data-kmt-galaxy-control="rotate-left"' +
-              ' aria-label="Rotate galaxy left">\u21b6 Rotate</button>' +
+              ' title="Rotate galaxy left" aria-label="Rotate galaxy left">\u21b6 Rotate</button>' +
             '<button class="kmt-btn" type="button" data-kmt-galaxy-control="rotate-right"' +
-              ' aria-label="Rotate galaxy right">Rotate \u21b7</button>' +
+              ' title="Rotate galaxy right" aria-label="Rotate galaxy right">Rotate \u21b7</button>' +
             '<button class="kmt-btn" type="button" data-kmt-galaxy-control="zoom-in"' +
-              ' aria-label="Zoom in">+\u00a0Zoom</button>' +
+              ' title="Zoom in" aria-label="Zoom in">+\u00a0Zoom</button>' +
             '<button class="kmt-btn" type="button" data-kmt-galaxy-control="zoom-out"' +
-              ' aria-label="Zoom out">\u2212\u00a0Zoom</button>' +
+              ' title="Zoom out" aria-label="Zoom out">\u2212\u00a0Zoom</button>' +
             '<button class="kmt-btn" type="button" data-kmt-galaxy-control="center"' +
-              ' aria-label="Center the full galaxy">Center</button>' +
+              ' title="Center the full galaxy" aria-label="Center the full galaxy">Center</button>' +
           '</div>' +
         '</div>' +
         '<div class="kmt-galaxy is-3d kmt-galaxy-stage">' +
