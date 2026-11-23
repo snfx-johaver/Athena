@@ -233,6 +233,12 @@ trusted proxy; the server trusts one proxy hop. Do not expose DB, Redis, Gateway
 model or worker ports publicly. A containerized proxy needs an explicitly
 configured private network route; its loopback is not the Docker host's.
 
+Page-loading reads (settings, content, posts, presentation and sign-in session
+bootstrap) have their own 1,000-request/IP/15-minute budget. General API traffic
+uses a separate budget of the same size; sign-in retains its existing
+10-attempt/IP/15-minute limit. A general API `Too many requests` response must
+not prevent loading the site or reaching sign-in.
+
 After editing runtime environment files, recreate the app (a restart alone does
 not reload Compose `env_file` values). From the installation directory:
 

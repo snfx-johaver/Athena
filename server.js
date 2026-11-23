@@ -16,7 +16,7 @@ const net = require('net');
 const os = require('os');
 const { readFile, writeFile, mkdir } = require('fs/promises');
 const rateLimit = require('express-rate-limit');
-const { skipGlobalRateLimit } = require('./lib/globalRateLimitPolicy');
+const { skipGlobalRateLimit, createSiteBootstrapLimiter } = require('./lib/globalRateLimitPolicy');
 const compression = require('compression');
 let tubeqrRouter = null;
 const getTubeqrRouter = () => tubeqrRouter || (tubeqrRouter = require('./apps/tubeqr/router'));
@@ -483,6 +483,10 @@ const frostIngestLimiter = rateLimit({
 // lib/architectureService.js.
 const architectureRefreshLimiter = architectureService.createRefreshLimiter(rateLimit);
 
+// Page/bootstrap reads and authentication retain independent bounded budgets.
+// General API polling must not prevent the next page load or sign-in.
+const siteBootstrapLimiter = createSiteBootstrapLimiter(rateLimit);
+app.use(siteBootstrapLimiter);
 // --- SECURITY: Apply global rate limiter ---
 app.use(globalLimiter);
 
