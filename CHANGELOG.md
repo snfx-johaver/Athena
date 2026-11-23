@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.60.0](https://github.com/snfx-johaver/Athena/compare/v5.59.1...v5.60.0) (2026-11-23)
+
+
+### Added
+
+* **navigator:** fix map defaults and pin saved locations ([04925cc](https://github.com/snfx-johaver/Athena/commit/04925cc4af4fd36eb312c975e6745c84f315cf14))
+
 ## [5.59.1](https://github.com/snfx-johaver/Athena/compare/v5.59.0...v5.59.1) (2026-11-23)
 
 
