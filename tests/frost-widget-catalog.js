@@ -58,7 +58,7 @@ check('widget content reflows by card width, not just screen width', () => {
   assert.match(widgetControlsCss, /frost-request-flow-track\s*\{[^}]*repeat\(auto-fit, minmax\(min\(120px, 100%\), 1fr\)\)/);
   assert.match(widgetControlsCss, /:has\(> \.frost-cc-widget-controls > :nth-child\(3\)\)/);
   for (const entry of ['public/index.html', 'public/frost/index.html']) {
-    assert.match(read(entry), /frost-widget-controls\.css\?v=6/);
+    assert.match(read(entry), /frost-widget-controls\.css\?v=7/);
   }
 });
 
@@ -71,14 +71,17 @@ check('shared card chrome owns button geometry instead of inheriting native cont
   }
   assert.match(chrome[1], /padding:\s*0/);
   assert.match(chrome[1], /font:\s*12px\/1 var\(--font-mono/);
+  assert.match(chrome[1], /border:\s*1px solid color-mix/);
+  assert.match(chrome[1], /background:\s*color-mix/);
+  assert.match(chrome[1], /color:\s*var\(--muted\)/);
   const navigatorCss = read('public/ui/styles/frost-navigator.css');
   assert.doesNotMatch(navigatorCss, /button:not\(\.frost-native-icon-button\)(?!:not\(\.frost-cc-widget-control\))/);
 });
 
 check('single-line fields and icon actions share compact desktop and accessible touch sizing', () => {
-  assert.match(widgetControlsCss, /--widget-control-size:\s*32px/);
+  assert.match(widgetControlsCss, /--widget-control-size:\s*20px/);
   assert.match(widgetControlsCss, /@media \(pointer: coarse\), \(max-width: 900px\)[^]*?--widget-control-size:\s*44px/);
-  assert.match(widgetControlsCss, /select:not\(\[multiple\]\)[^]*?height:\s*var\(--widget-control-size, 32px\)/);
+  assert.match(widgetControlsCss, /select:not\(\[multiple\]\)[^]*?height:\s*var\(--widget-control-size, 20px\)/);
   const fields = widgetControlsCss.match(/:is\(\.frost-cc-widget, \.frost-native-browser\) :is\(\s*(input[^]*?)\)\s*\{/);
   assert.ok(fields);
   for (const type of ['checkbox', 'radio', 'range', 'file', 'hidden', 'color']) {

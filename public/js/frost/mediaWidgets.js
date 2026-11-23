@@ -100,7 +100,9 @@ export function createMediaWidget(provider, options = {}) {
   button('Pause', 'pause', () => void control('pause'));
   button('Next', 'next', () => void control('next'));
   const volumeRow = node('div', 'frost-media-volume');
-  const volumeLabel = node('label', '', 'Volume');
+  const volumeLabel = node('label');
+  const volumeHeading = node('span', 'frost-media-volume-heading');
+  const volumeText = node('span', '', 'Volume');
   const volume = node('input');
   volume.type = 'range';
   volume.min = '0';
@@ -108,7 +110,8 @@ export function createMediaWidget(provider, options = {}) {
   volume.value = '0';
   volume.setAttribute('aria-label', provider + ' volume');
   const volumeValue = node('output', '', 'Unknown');
-  volumeLabel.append(volume, volumeValue);
+  volumeHeading.append(volumeText, volumeValue);
+  volumeLabel.append(volumeHeading, volume);
   volume.addEventListener('input', () => { volumeValue.textContent = volume.value + '%'; });
   volume.addEventListener('change', () => void control('volume', { value: Number(volume.value) }));
   volumeRow.append(volumeLabel);

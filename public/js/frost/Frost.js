@@ -1,7 +1,7 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=8';
-import { createMediaWidget } from './mediaWidgets.js?v=3';
+import { createMediaWidget } from './mediaWidgets.js?v=4';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=3';
 import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=14';
 import { widgetIcon } from './widgetIcons.js?v=2';

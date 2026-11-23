@@ -660,7 +660,14 @@ test('real Spotify widget loads playlists by default and applies slider changes 
     release(); pending = null; await settle();
     const volumeRow = panel.querySelectorAll('.frost-media-volume')[0];
     const volume = volumeRow.querySelectorAll('input')[0];
+    const volumeHeading = volumeRow.querySelectorAll('.frost-media-volume-heading')[0];
+    const volumeValue = volumeRow.querySelectorAll('output')[0];
+    assert.equal(volumeHeading.children[0].textContent, 'Volume');
+    assert.equal(volumeHeading.children[1], volumeValue);
+    assert.equal(volumeValue.textContent, '20%');
+    assert.equal(volumeRow.querySelectorAll('label')[0].children[1], volume);
     volume.value = '38'; volume.fire('input');
+    assert.equal(volumeValue.textContent, '38%');
     assert.equal(calls.filter(call => call.operation === 'control').length, 1, 'Drag input only previews; release commits');
     volume.fire('change'); await settle();
     assert.equal(calls.at(-1).body.action, 'volume');
