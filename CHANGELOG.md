@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.59.0](https://github.com/snfx-johaver/Athena/compare/v5.58.2...v5.59.0) (2026-11-23)
+
+
+### Added
+
+* **admin:** add graphical module cards ([43051fe](https://github.com/snfx-johaver/Athena/commit/43051fe333f8cee801b8086012b02c36c9d42139))
+
 ## [5.58.2](https://github.com/snfx-johaver/Athena/compare/v5.58.1...v5.58.2) (2026-11-23)
 
 
