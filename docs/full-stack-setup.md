@@ -239,6 +239,13 @@ uses a separate budget of the same size; sign-in retains its existing
 10-attempt/IP/15-minute limit. A general API `Too many requests` response must
 not prevent loading the site or reaching sign-in.
 
+Live camera playlists and video segments use a separate bounded pool of 6,000
+requests/IP/minute, sized for the existing 24-stream server ceiling and
+one-second segments. Playback cannot consume the general API budget or block
+Curator. Stream creation, shutdown and camera controls still use the general
+API budget; authentication, session ownership and native privacy authorization
+remain required for video delivery.
+
 After editing runtime environment files, recreate the app (a restart alone does
 not reload Compose `env_file` values). From the installation directory:
 
