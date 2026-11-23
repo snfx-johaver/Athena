@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.60.3](https://github.com/snfx-johaver/Athena/compare/v5.60.2...v5.60.3) (2026-11-23)
+
+
+### Fixed
+
+* **models:** enable confirmed deletion of unused Ollama tags ([4ed67ad](https://github.com/snfx-johaver/Athena/commit/4ed67ad773263af40835f37c69dacf5e40440272))
+
 ## [5.60.2](https://github.com/snfx-johaver/Athena/compare/v5.60.1...v5.60.2) (2026-11-23)
 
 
