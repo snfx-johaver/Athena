@@ -32,7 +32,10 @@ ENV NODE_ENV=production \
 # required, and the container does not mutate its packaged executable.
 ARG YTDLP_VERSION=2026.10.26
 RUN apk add --no-cache python3 py3-pip ffmpeg wget \
-    && pip3 install --break-system-packages "yt-dlp==${YTDLP_VERSION}"
+    && pip3 install --break-system-packages "yt-dlp==${YTDLP_VERSION}" \
+    && test -x /usr/bin/yt-dlp \
+    && ln -s /usr/bin/yt-dlp /usr/local/bin/yt-dlp \
+    && /usr/local/bin/yt-dlp --version
 
 WORKDIR /app
 

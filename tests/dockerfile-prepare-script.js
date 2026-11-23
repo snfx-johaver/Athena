@@ -223,26 +223,24 @@ check('every production install hook is covered by the explicit Docker policy', 
 check('new production hooks cannot be silently omitted', !reviewedHooks({
   ...lock.packages, 'node_modules/planted-native-addon': { hasInstallScript: true },
 }));
-check('Docker wrapper uses the pinned system executable',
+check('Docker uses the pinned system executable',
   /YTDLP_BINARY_PATH=\/usr\/local\/bin\/yt-dlp/.test(dockerfile));
 
 const router = fs.readFileSync(path.join(ROOT, 'apps', 'tubeqr', 'router.js'), 'utf8');
 const binarySource = router.slice(router.indexOf('const isWindows ='), router.indexOf('const FFMPEG_LOCAL ='));
-const wrapperSource = router.slice(router.indexOf('let ytdlp;'), router.indexOf('// Set env for child processes'));
-check('actual wrapper initializer is present', binarySource.length > 100 && wrapperSource.length > 100);
+check('actual direct video-tool selection is present',
+  binarySource.length > 100 && /spawnTool\(YTDLP_PATH,/.test(router));
 for (const [platform, env, localExists, expected] of [
   ['linux', { YTDLP_BINARY_PATH: '/usr/local/bin/yt-dlp' }, false, '/usr/local/bin/yt-dlp'],
   ['win32', {}, true, path.join('fixture-bin', 'yt-dlp.exe')],
-  ['linux', {}, false, undefined],
+  ['linux', {}, false, 'yt-dlp'],
 ]) {
-  let selected;
   const context = {
     process: { platform, env }, path, fs: { existsSync: () => localExists }, BIN_DIR: 'fixture-bin',
-    YtDlp: class { constructor(options) { selected = options.binaryPath; } },
-    console: { warn() { throw new Error('Unexpected wrapper initialization failure'); } },
+    selected: null,
   };
-  vm.runInNewContext(`${binarySource}\n${wrapperSource}`, context);
-  check(`wrapper binary selection preserves ${platform} ${expected || 'package default'}`, selected === expected);
+  vm.runInNewContext(`${binarySource}\nselected = YTDLP_PATH;`, context);
+  check(`binary selection preserves ${platform} ${expected}`, context.selected === expected);
 }
 
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-install-hooks-'));
