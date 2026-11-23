@@ -79,6 +79,7 @@ function inject(id, exports) {
 class FakeWorker {
   constructor(name, processor) { capturedProcessor = processor; }
   on() { return this; }
+  async pause() {}
   async close() {}
 }
 inject(require.resolve('bullmq'), {
@@ -88,7 +89,7 @@ inject(require.resolve('bullmq'), {
 });
 inject(require.resolve('../social/db'), { getPool: () => currentDb });
 
-const { publishCrossPostedBlog, startWorker } = require('../social/queue');
+const { publishCrossPostedBlog, startWorker, close } = require('../social/queue');
 
 const BLOG_ID = 'd9bb5177-0000-4000-8000-000000000000';
 
@@ -250,6 +251,7 @@ async function main() {
   }
 
   async function runJob(db, providers) {
+    await close();
     currentDb = db;
     capturedProcessor = null;
     startWorker(providers);

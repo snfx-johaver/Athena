@@ -32,6 +32,8 @@ class SocialWs {
     this.wss = null;
     this.clients = new Map(); // userId -> Set<ws>
     this.resolveUserId = null;
+    this.server = null;
+    this.upgradeHandler = null;
   }
 
   /**
@@ -39,13 +41,15 @@ class SocialWs {
    * Must be called with the session middleware for auth validation.
    */
   init(server, sessionParser, resolveUserId) {
+    if (this.wss) throw new Error('Social WebSocket listener is already active');
     if (typeof resolveUserId !== 'function') {
       throw new TypeError('resolveUserId must be provided');
     }
     this.resolveUserId = resolveUserId;
     this.wss = new WebSocketServer({ noServer: true });
 
-    server.on('upgrade', (req, socket, head) => {
+    this.server = server;
+    this.upgradeHandler = (req, socket, head) => {
       const url = new URL(req.url, `http://${req.headers.host}`);
       if (url.pathname !== '/social/ws') return; // Let other handlers deal with it
 
@@ -76,6 +80,7 @@ class SocialWs {
 
         try {
           const userId = await this.resolveUserId(req.session.username);
+          if (!this.wss) throw new Error('Social disabled during connection');
           if (!userId) throw new Error('Social user ID was empty');
           req.socialUserId = String(userId);
           this.wss.handleUpgrade(req, socket, head, (ws) => {
@@ -87,7 +92,8 @@ class SocialWs {
           socket.destroy();
         }
       });
-    });
+    };
+    server.on('upgrade', this.upgradeHandler);
 
     this.wss.on('connection', (ws, req) => {
       const username = req.session.username;
@@ -142,6 +148,18 @@ class SocialWs {
    */
   getEmitter() {
     return (userId, event, data) => this.emit(userId, event, data);
+  }
+
+  async stop() {
+    if (this.server && this.upgradeHandler) this.server.removeListener('upgrade', this.upgradeHandler);
+    this.server = null;
+    this.upgradeHandler = null;
+    const wss = this.wss;
+    this.wss = null;
+    for (const clients of this.clients.values()) for (const ws of clients) ws.terminate();
+    this.clients.clear();
+    wsUserMessageCounts.clear();
+    if (wss) await new Promise((resolve, reject) => wss.close(error => error ? reject(error) : resolve()));
   }
 }
 

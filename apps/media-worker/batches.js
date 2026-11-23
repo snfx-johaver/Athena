@@ -120,7 +120,7 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
     if (closed || fault) return;
     let changed = await refreshReceipts();
     const running = state.batches.some(batch => batch.items.some(item => item.status === 'running'));
-    if (!running && (state.policy.dailyLimit === null || usedToday() < state.policy.dailyLimit)) {
+    if ((!worker.enabled || worker.enabled()) && !running && (state.policy.dailyLimit === null || usedToday() < state.policy.dailyLimit)) {
       const batch = state.batches.find(value => !value.paused
         && (value.mode === 'manual' || state.overrideUntil > now()
           || state.policy.automatic && inWindow(state.policy, now()))
@@ -245,6 +245,7 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
   }
   async function submit(request, owner) {
     return locked(async () => {
+      worker.assertEnabled?.();
       authorize(owner);
       if (fault) throw reject('Scheduler inspection and explicit recovery required before adding work', 409);
       if (!request || Object.keys(request).some(key => !['requestId', 'inputs', 'mode', 'confirm'].includes(key))
@@ -300,6 +301,7 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
         throw reject('Confirm a supported batch action');
       }
       if (fault && ['resume', 'override'].includes(input.action)) throw reject('Scheduler recovery required before arming work', 409);
+      if (['resume', 'override'].includes(input.action)) worker.assertEnabled?.();
       if (input.action === 'recover') {
         if (!fault) throw reject('No scheduler fault requires recovery', 409);
         await refreshReceipts();
@@ -342,6 +344,7 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
   }
   return { init, preview, submit, action,
     start: (input, owner) => locked(async () => {
+      worker.assertEnabled?.();
       authorize(owner);
       if (closed || fault) throw reject('Scheduler inspection and explicit recovery required before starting work', 409);
       worker.validateInput(input, owner);
@@ -375,6 +378,12 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
       return inventory();
     }),
     tick: () => locked(tick),
+    pauseAll: () => locked(async () => {
+      for (const batch of state.batches) batch.paused = true;
+      state.overrideUntil = 0;
+      plans.clear();
+      await save();
+    }),
     close: () => { closed = true; clearTimeout(timer); },
   };
 }

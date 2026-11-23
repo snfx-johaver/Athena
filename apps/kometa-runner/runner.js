@@ -1,6 +1,6 @@
 'use strict';
 
-const { spawn } = require('child_process');
+const { spawn, execFile } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
@@ -14,7 +14,7 @@ const LOG_TRUNCATED = '\n=== Runner log limit reached; further output discarded 
 if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(CONTAINER)) {
   throw new Error('KOMETA_CONTAINER must be a Docker container name, not a command');
 }
-const LIBRARIES = process.env.KOMETA_LIBRARIES || 'HN-Movies';
+const LIBRARIES = process.env.KOMETA_LIBRARIES || 'Movies';
 if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,127}$/.test(LIBRARIES)) {
   throw new Error('KOMETA_LIBRARIES must be a Plex library name, not a flag or command');
 }
@@ -59,13 +59,64 @@ async function atomicJson(filePath, value) {
   }
 }
 
-async function execute(filePath) {
+const REMOTE_CONTROL = process.env.KOMETA_REMOTE_CONTROL === 'true';
+const REMOTE_START = `import os,sys,subprocess,signal
+f="/tmp/athena-kometa-"+sys.argv[1]+".pid"
+c=f+".cancel"
+if os.path.exists(c): sys.exit(1)
+with os.fdopen(os.open(f,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),"w") as h:
+ p=subprocess.Popen(sys.argv[2:],start_new_session=True)
+ with open("/proc/"+str(p.pid)+"/stat") as s: started=s.read().rsplit(")",1)[1].split()[19]
+ h.write(str(p.pid)+":"+started); h.flush(); os.fsync(h.fileno())
+try:
+ if os.path.exists(c): os.killpg(p.pid,signal.SIGTERM)
+ sys.exit(p.wait())
+finally:
+ os.unlink(f)
+ if os.path.exists(c): os.unlink(c)`;
+const REMOTE_STOP = `import os,sys,signal,time
+f="/tmp/athena-kometa-"+sys.argv[1]+".pid"
+os.close(os.open(f+".cancel",os.O_WRONLY|os.O_CREAT,0o600))
+for attempt in range(50):
+ try:
+  with open(f) as h: value=h.read()
+ except FileNotFoundError: sys.exit(0)
+ if value: break
+ time.sleep(0.1)
+else: raise RuntimeError("Kometa PID publication unconfirmed")
+identity=value.split(":")
+pid=int(identity[0])
+def verify():
+ with open("/proc/"+str(pid)+"/stat") as h: started=h.read().rsplit(")",1)[1].split()[19]
+ if len(identity)!=2 or started!=identity[1]: raise RuntimeError("Kometa process lifetime changed")
+try:
+ verify()
+ with open("/proc/"+str(pid)+"/cmdline","rb") as h: cmd=h.read().split(b"\\x00")
+ if b"kometa.py" not in cmd: raise RuntimeError("Kometa process identity changed")
+ os.killpg(pid,signal.SIGTERM)
+ time.sleep(2)
+ if os.path.exists("/proc/"+str(pid)):
+  verify()
+  os.killpg(pid,signal.SIGKILL)
+except (ProcessLookupError,FileNotFoundError): pass`;
+
+async function execute(filePath, { signal, admitted = () => true } = {}) {
   const job = JSON.parse(await fs.promises.readFile(filePath, 'utf8'));
   const args = COMMANDS[job.kind];
-  if (job.status !== 'queued' || !args) return;
+  if (job.status !== 'queued' || !args || signal?.aborted || !await admitted()) return;
+  if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(job.id || '')
+      || path.basename(filePath) !== job.id + '.json') throw new Error('Kometa job identity changed');
   job.status = 'running';
   job.startedAt = now();
   await atomicJson(filePath, job);
+  const mayStart = await admitted();
+  if (!mayStart || signal?.aborted) {
+    job.status = 'canceled';
+    job.finishedAt = now();
+    job.message = 'Controller stopped or module disabled before remote execution; nothing was launched.';
+    await atomicJson(filePath, job);
+    return;
+  }
 
   const logPath = path.join(STATE_DIR, `${job.id}.log`);
   const cancelPath = path.join(STATE_DIR, `${job.id}.cancel`);
@@ -87,7 +138,9 @@ async function execute(filePath) {
     logTruncated = true;
   };
   writeLog(`=== Kometa ${job.kind} run started at ${job.startedAt} ===\n\n`);
-  const child = spawn('docker', args, { shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
+  const command = REMOTE_CONTROL
+    ? ['exec', CONTAINER, 'python3', '-c', REMOTE_START, job.id, ...args.slice(2)] : args;
+  const child = spawn('docker', command, { shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
   // Classify all output, including lines beyond the persisted log's size cap.
   const logStats = createStats();
   for (const input of [child.stdout, child.stderr]) {
@@ -99,16 +152,37 @@ async function execute(filePath) {
 
   let timedOut = false;
   let canceled = false;
+  let stopping, stopError;
+  const stop = () => {
+    if (stopping) return stopping;
+    stopping = (REMOTE_CONTROL ? new Promise((resolve, reject) => {
+      execFile('docker', ['exec', CONTAINER, 'python3', '-c', REMOTE_STOP, job.id],
+        { timeout: 15000, maxBuffer: 4096 }, error => error ? reject(error) : resolve());
+    }) : Promise.resolve()).catch(error => {
+      stopError = error;
+      writeLog(`\n=== Remote Kometa stop unconfirmed: ${error.message} ===\n`);
+    }).finally(() => child.kill('SIGTERM'));
+    return stopping;
+  };
+  const abort = () => { canceled = true; void stop(); };
+  signal?.addEventListener('abort', abort, { once: true });
+  if (signal?.aborted) abort();
   const timeout = setTimeout(() => {
     timedOut = true;
-    child.kill('SIGTERM');
+    void stop();
   }, TIMEOUT_MS);
   const cancelTimer = setInterval(async () => {
     try {
+      if (!await admitted()) { canceled = true; await stop(); return; }
       await fs.promises.access(cancelPath);
       canceled = true;
-      child.kill('SIGTERM');
-    } catch {}
+      await stop();
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        stopError = error; canceled = true; await stop();
+        writeLog(`\n=== Cancellation evidence unreadable: ${error.message} ===\n`);
+      }
+    }
   }, 1000);
 
   const exitCode = await new Promise((resolve) => {
@@ -119,9 +193,11 @@ async function execute(filePath) {
   });
   clearTimeout(timeout);
   clearInterval(cancelTimer);
+  signal?.removeEventListener('abort', abort);
+  if (stopping) await stopping;
   await fs.promises.unlink(cancelPath).catch(() => {});
 
-  job.status = canceled ? 'canceled'
+  job.status = stopError ? 'interrupted' : canceled ? 'canceled'
     : timedOut ? 'timed_out'
       : exitCode === 0 && finalizeStats(logStats).errors === 0 ? 'succeeded' : 'failed';
   job.exitCode = exitCode;
@@ -135,17 +211,41 @@ async function execute(filePath) {
 async function loop() {
   await fs.promises.mkdir(STATE_DIR, { recursive: true });
   await fs.promises.chmod(STATE_DIR, 0o777);
-  while (true) {
+  const abort = new AbortController();
+  const stop = () => abort.abort();
+  for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, stop);
+  const admitted = async () => {
+    try { await fs.promises.access(path.join(STATE_DIR, '.disabled')); return false; }
+    catch (error) { if (error.code === 'ENOENT') return true; throw error; }
+  };
+  for (const name of await fs.promises.readdir(STATE_DIR)) {
+    if (!/^[A-Za-z0-9_.-]+\.json$/.test(name)) continue;
+    const file = path.join(STATE_DIR, name);
+    const job = JSON.parse(await fs.promises.readFile(file, 'utf8'));
+    if (job.status !== 'running') continue;
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/.test(job.id || '') || name !== job.id + '.json') {
+      throw new Error('Interrupted Kometa job identity changed');
+    }
+    if (REMOTE_CONTROL) await new Promise((resolve, reject) => {
+      execFile('docker', ['exec', CONTAINER, 'python3', '-c', REMOTE_STOP, job.id],
+        { timeout: 15000, maxBuffer: 4096 }, error => error ? reject(error) : resolve());
+    });
+    job.status = 'interrupted';
+    job.finishedAt = now();
+    job.message = 'Controller restarted. Previous remote outcome and effects remain UNKNOWN. Nothing was replayed.';
+    await atomicJson(file, job);
+  }
+  while (!abort.signal.aborted) {
     const files = (await fs.promises.readdir(STATE_DIR))
       .filter((name) => /^[A-Za-z0-9_.-]+\.json$/.test(name)).sort();
     for (const name of files) {
       try {
-        await execute(path.join(STATE_DIR, name));
+        await execute(path.join(STATE_DIR, name), { signal: abort.signal, admitted });
       } catch (error) {
         console.error(`Unable to process ${name}: ${error.message}`);
       }
     }
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    if (!abort.signal.aborted) await new Promise((resolve) => setTimeout(resolve, 2000));
   }
 }
 

@@ -510,6 +510,11 @@
   }
 
   function renderSections(content) {
+    window.SNFXProductModules = content.productModules || {};
+    socialInitialized = false;
+    if (!window.SNFXProductModules.social?.enabled) window.SNFXSocialInsights?.stop();
+    if (!window.SNFXProductModules.media?.enabled && typeof window.resetKometa === 'function') window.resetKometa();
+    if (!window.SNFXProductModules.architecture?.enabled && typeof window.resetArchitecture === 'function') window.resetArchitecture();
     const sections = requireContentSections(content);
     // The server only sends authOnly sections to authenticated callers, so
     // remember which view the DOM currently reflects.
@@ -2853,8 +2858,17 @@
   let kometaState = kometaInitial();
   let kometaTimer = null;
 
-  function kometaFetch(url, options) {
-    return fetch(url, Object.assign({ cache: 'no-store', credentials: 'same-origin' }, options || {}));
+  async function kometaFetch(url, options) {
+    const response = await fetch(url, Object.assign({ cache: 'no-store', credentials: 'same-origin' }, options || {}));
+    if ([404, 409].includes(response.status)) {
+      const error = await response.clone().json();
+      if (['MODULE_DISABLED', 'MODULE_NOT_INSTALLED'].includes(error.code)) {
+        if (window.SNFXProductModules?.media) window.SNFXProductModules.media.enabled = false;
+        resetKometa();
+        throw new Error(error.error);
+      }
+    }
+    return response;
   }
 
   function kometaNotice() {
@@ -4692,6 +4706,7 @@
   // browser tab is in the background, or the section is hidden. The old
   // dashboard polled unconditionally every 15s.
   function kometaTick() {
+    if (!window.SNFXProductModules?.media?.enabled) { resetKometa(); return; }
     if (kometaState.tab !== 'activity') return;
     if (document.visibilityState !== 'visible') return;
     if (!kometaState.autoRefresh) return;
@@ -5407,6 +5422,7 @@
   }
 
   async function loadKometa(force) {
+    if (!window.SNFXProductModules?.media?.enabled) return;
     const hosts = document.querySelectorAll('.custom-body--kometa');
     if (!hosts.length) return;
     if (kometaState.loaded && !force) return;
@@ -7535,6 +7551,7 @@
   // ---- SOCIAL SCHEDULER SECTION ----
   var socialInitialized = false;
   window.initSocialSection = function initSocialSection() {
+    if (!window.SNFXProductModules?.social?.enabled) return;
     if (window.SNFXSocialInsights) window.SNFXSocialInsights.mount();
     if (socialInitialized) return;
     socialInitialized = true;

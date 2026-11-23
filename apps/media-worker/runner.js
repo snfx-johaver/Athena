@@ -82,6 +82,9 @@ function configuration(value) {
       || !['cpu', 'nvenc-1080-sdr'].includes(value.profile)) {
     throw reject('Invalid private media-worker configuration');
   }
+  if (value.project !== undefined && !/^athena-[a-z0-9][a-z0-9_-]{0,40}$/.test(value.project)
+      || value.icon !== undefined && (typeof value.icon !== 'string' || !value.icon.startsWith('/')
+        || /[\0\r\n]/.test(value.icon))) throw reject('Invalid private media deployment identity');
   if (value.roots.some(root => inside(root.local, value.scratch) || root.local === value.scratch
       || inside(root.host, value.hostScratch) || root.host === value.hostScratch)) {
     throw reject('Media scratch must be isolated from original media');
@@ -98,6 +101,18 @@ async function hostMemoryAvailable() {
 function createWorker(rawConfig, { command = execute, launch = spawn, now = () => new Date().toISOString(),
   memoryAvailable = hostMemoryAvailable, clock = () => Number(process.hrtime.bigint() / 1000000n) } = {}) {
   const config = configuration(rawConfig);
+  const containerName = (id, inspection = false) => config.project
+    ? `${config.project}-media-${inspection ? 'inspect' : 'processor'}-${id}`
+    : `athena-media-${inspection ? 'inspect-' : ''}${id}`;
+  const labels = component => config.project ? [
+    '--label', 'com.docker.compose.project=' + config.project,
+    '--label', 'athena.product=athena', '--label', 'athena.component=' + component,
+    ...(config.icon ? ['--label', 'net.unraid.docker.icon=' + config.icon] : []),
+  ] : [];
+  let enabled = process.env.MEDIA_REQUIRE_ENABLE !== 'true';
+  function assertEnabled() {
+    if (!enabled) throw reject('Media processing is disabled; no new work admitted', 409);
+  }
   const records = new Map();
   const remember = job => {
     if (records.size >= 128 && !records.has(job.id)) records.delete(records.keys().next().value);
@@ -151,7 +166,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     try {
       const marker = JSON.parse(await fs.readFile(inspectionMarker, 'utf8'));
       if (!ID.test(marker.id || '')) throw reject('Stored inspection identity changed', 409);
-      await command('docker', ['rm', '-f', '-v', 'athena-media-inspect-' + marker.id], { timeout: 20000, maxBuffer: 4096 })
+      await command('docker', ['rm', '-f', '-v', containerName(marker.id, true)], { timeout: 20000, maxBuffer: 4096 })
         .catch(error => { if (!String(error.stderr).includes('No such container')) throw error; });
       await fs.unlink(inspectionMarker);
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
@@ -160,7 +175,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       if (!/^[a-f0-9]{32}\.json$/.test(name)) continue;
       const job = await read(name.slice(0, -5));
       if (['running', 'starting', 'canceling', 'accepting'].includes(job.status)) {
-        await command('docker', ['rm', '-f', '-v', 'athena-media-' + job.id], { timeout: 20000, maxBuffer: 4096 })
+        await command('docker', ['rm', '-f', '-v', containerName(job.id)], { timeout: 20000, maxBuffer: 4096 })
           .catch(error => {
             if (!String(error.stderr).includes('No such container')) throw error;
           });
@@ -211,7 +226,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       if (!refresh && JSON.stringify(cached.sourcePin) === JSON.stringify(sourcePin)) return cached;
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
     if (active) throw reject('A media operation is active; inspect after it completes', 409);
-    const current = { id: crypto.randomBytes(16).toString('hex') };
+    const current = { id: crypto.randomBytes(16).toString('hex'), abort: new AbortController() };
     active = current;
     let cleaned = false, attempted = false;
     try {
@@ -219,11 +234,12 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       await atomic(inspectionMarker, { id: current.id });
       attempted = true;
       const result = await command('docker', ['run', '--rm', '--pull', 'never',
-        '--name', 'athena-media-inspect-' + current.id, '--network', 'none', '--read-only',
+        '--name', containerName(current.id, true), ...labels('media-inspect'), '--network', 'none', '--read-only',
         '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges', '--cpus', '0.5', '--memory', '256m',
         '--pids-limit', '64', '--mount', bind(source.host, '/input/source', true),
         '--entrypoint', 'ffprobe', config.image, '-v', 'error', '-threads', '1', '-show_format', '-show_streams', '-of', 'json', '/input/source'],
-      { timeout: 65000, maxBuffer: 1024 * 1024, signal });
+      { timeout: 65000, maxBuffer: 1024 * 1024,
+        signal: signal ? AbortSignal.any([signal, current.abort.signal]) : current.abort.signal });
       const info = JSON.parse(result.stdout);
       if (!info || !Array.isArray(info.streams) || info.streams.length > 200 || !info.format
           || JSON.stringify(await pin(providerPath)) !== JSON.stringify(sourcePin)) {
@@ -238,7 +254,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       if (!attempted) {
         if (active === current) active = null;
       } else try {
-        await command('docker', ['rm', '-f', '-v', 'athena-media-inspect-' + current.id], { timeout: 15000, maxBuffer: 4096 });
+        await command('docker', ['rm', '-f', '-v', containerName(current.id, true)], { timeout: 15000, maxBuffer: 4096 });
         cleaned = true;
       } catch (error) {
         if (String(error.stderr).includes('No such container')) cleaned = true;
@@ -299,12 +315,14 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     }
   }
   async function start(input, owner, expectedSource, expectedTrackPlan, expectedSubtitle, executionPolicy = DEFAULT_POLICY) {
+    assertEnabled();
     if (catalogue.running()) throw reject('A read-only inventory scan is active; stop it or wait before processing', 409);
     if (active) throw reject('One media operation is already active; no second job started', 409);
     validateInput(input, owner);
     const policy = validatePolicy(executionPolicy);
     const cleanupPlan = input.operation === 'remuxclean' ? await trackPlan(input.source, input.keepLanguages, input.originalLanguage) : null;
     if (expectedTrackPlan && cleanupPlan?.sha256 !== expectedTrackPlan) throw reject('Track preview changed; no processing started', 409);
+    assertEnabled();
     if (active) throw reject('One media operation is already active; no second job started', 409);
     active = { id: crypto.randomBytes(16).toString('hex'), canceled: false, abort: new AbortController() };
     const current = active;
@@ -353,7 +371,9 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         source, expectedSource: expectedSource || cleanupPlan?.sourcePin, trackPlan: cleanupPlan,
         subtitle, expectedSubtitle, subtitleLanguage: input.subtitleLanguage,
         sourceLanguage: input.sourceLanguage, stages: input.stages, directory, target,
-        expectedTargetSha256: existing ? await hash(target) : null };
+        expectedTargetSha256: existing ? await hash(target, undefined, current.abort.signal) : null };
+      assertEnabled();
+      current.abort.signal.throwIfAborted();
       await save(job);
       current.job = job;
       current.promise = processJob(current);
@@ -362,7 +382,8 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     } catch (error) { active = null; throw error; }
   }
   function dockerArgs(job) {
-    const args = ['create', '--pull', 'never', '--name', 'athena-media-' + job.id, '--label', 'athena.media.job=' + job.id,
+    const args = ['create', '--pull', 'never', '--name', containerName(job.id), '--label', 'athena.media.job=' + job.id,
+      ...labels('media-processor'),
       '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges',
       '--cpus', '2', '--memory', '6g', '--pids-limit', '128', '--tmpfs', '/tmp:size=256m,noexec,nosuid',
       '--mount', bind(path.posix.join(config.hostScratch, job.id, 'source'), '/input/source', true),
@@ -385,7 +406,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     current.reason = reason;
     current.abort.abort();
     if (current.containerCreated) {
-      await command('docker', ['rm', '-f', '-v', 'athena-media-' + current.id], { timeout: 15000, maxBuffer: 4096 });
+      await command('docker', ['rm', '-f', '-v', containerName(current.id)], { timeout: 15000, maxBuffer: 4096 });
     }
   }
   async function processJob(current) {
@@ -459,7 +480,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       await command('docker', dockerArgs(job), { timeout: 30000, maxBuffer: 4096 });
       current.containerCreated = true;
       current.abort.signal.throwIfAborted();
-      const child = launch('docker', ['start', '--attach', 'athena-media-' + job.id],
+      const child = launch('docker', ['start', '--attach', containerName(job.id)],
         { shell: false, stdio: ['ignore', 'pipe', 'pipe'] });
       child.stderr.on('data', chunk => {
         if (diagnostic < 1024 * 1024) {
@@ -521,7 +542,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       await saving.catch(error => { cleanupFailed = true; console.error('Progress persistence failed:', error.message); });
       if (log) await log.close();
       try {
-        await command('docker', ['rm', '-f', '-v', 'athena-media-' + job.id], { timeout: 20000, maxBuffer: 4096 });
+        await command('docker', ['rm', '-f', '-v', containerName(job.id)], { timeout: 20000, maxBuffer: 4096 });
       } catch (error) {
         if (!String(error.stderr).includes('No such container')) {
           cleanupFailed = true;
@@ -558,8 +579,9 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     return project(await read(id));
   }
   async function review(id, action, expectedSha256, owner) {
+    if (action === 'accept') assertEnabled();
     if (active) throw reject('Another media operation is active', 409);
-    const lock = { id };
+    const lock = { id, abort: new AbortController() };
     active = lock;
     try {
       const job = await authorized(id, owner);
@@ -571,7 +593,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         job.status = 'declined'; job.message = 'Output discarded. Original unchanged.';
       } else {
         const source = await resolveSource(job.source.provider);
-        if (source.local !== job.source.local || await hash(source.local) !== job.result.sourceSha256) {
+        if (source.local !== job.source.local || await hash(source.local, undefined, lock.abort.signal) !== job.result.sourceSha256) {
           throw reject('Original changed since processing; acceptance refused', 409);
         }
         const target = ENCODERS.has(job.operation) || ['remux', 'remuxclean', 'dv7-to-p8'].includes(job.operation) ? source.local
@@ -581,13 +603,13 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         }
         const output = path.join(job.directory, job.result.output);
         await regular(output);
-        if (await hash(output) !== expectedSha256) throw reject('Reviewed output changed; acceptance refused', 409);
+        if (await hash(output, undefined, lock.abort.signal) !== expectedSha256) throw reject('Reviewed output changed; acceptance refused', 409);
         const existing = await fs.lstat(job.target).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
         const replacingSource = job.target === job.source.local;
         if (existing) await regular(job.target);
         const expected = replacingSource ? job.result.sourceSha256 : job.expectedTargetSha256;
         if (Boolean(existing) !== Boolean(replacingSource || expected)
-            || existing && await hash(job.target) !== expected) throw reject('Destination changed; acceptance refused', 409);
+            || existing && await hash(job.target, undefined, lock.abort.signal) !== expected) throw reject('Destination changed; acceptance refused', 409);
         job.status = 'accepting';
         await save(job);
         const backup = path.basename(job.target) + '.athena-' + job.id + '.original';
@@ -595,7 +617,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
           directory: path.dirname(job.target), source: path.basename(job.source.local),
           target: path.basename(job.target), output, backup,
           sourceSha256: job.result.sourceSha256, outputSha256: expectedSha256, targetSha256: expected,
-        })], { timeout: 3600000, maxBuffer: 4096 });
+        })], { timeout: 3600000, maxBuffer: 4096, signal: lock.abort.signal });
         if (JSON.parse(committed.stdout).applied !== true) throw reject('Acceptance not confirmed', 409);
         job.backup = existing ? path.join(path.dirname(job.target), backup, 'original') : null;
         job.status = 'accepted';
@@ -634,7 +656,30 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     return { profile: config.profile, operations: [...OPERATIONS],
       cpuTranscription: await installed(path.join(config.models, 'whisper', 'model.bin')) };
   }
+  async function setEnabled(value) {
+    if (typeof value !== 'boolean') throw reject('Lifecycle enabled must be boolean');
+    enabled = value;
+    if (!value) {
+      if (catalogue.running()) catalogue.stop();
+      const current = active;
+      if (current?.job) {
+        await stopContainer(current, 'Module disabled or worker stopped; original preserved');
+        await current.promise;
+      } else current?.abort?.abort();
+    }
+    return { enabled };
+  }
+  async function shutdown() {
+    await setEnabled(false);
+    const deadline = Date.now() + 20000;
+    while (active || catalogue.running()) {
+      if (Date.now() >= deadline) throw reject('Worker shutdown not settled; retained receipts require inspection', 503);
+      await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    catalogue.close();
+  }
   return { init, start, list, read, cancel, review, preview, gpu, dockerArgs, resolveSource, capabilities,
+    enabled: () => enabled, assertEnabled, setEnabled, shutdown,
     validateInput, pin, inspect, trackPlan, catalogue,
     inspectionBusy: () => catalogue.running(), setBatchGuard: guard => { batchPending = guard; } };
 }
@@ -662,7 +707,19 @@ async function serve(configFile, token, { port = 9084, host = '0.0.0.0' } = {}) 
       const url = new URL(req.url, 'http://worker');
       let result;
       const owner = req.headers['x-media-owner'];
-      if (url.pathname.startsWith('/catalogue')) {
+      if (url.pathname === '/lifecycle') {
+        if (req.method !== 'POST' || req.headers['x-media-confirm'] !== 'true'
+            || !/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Confirmed operator lifecycle action required', 403);
+        let body = '';
+        for await (const chunk of req) {
+          body += chunk;
+          if (Buffer.byteLength(body) > 128) throw reject('Lifecycle request exceeds its bound', 413);
+        }
+        const input = JSON.parse(body);
+        if (!input || Object.keys(input).length !== 1 || typeof input.enabled !== 'boolean') throw reject('Choose a fixed lifecycle state');
+        result = await worker.setEnabled(input.enabled);
+        if (!input.enabled) await batches.pauseAll();
+      } else if (url.pathname.startsWith('/catalogue')) {
         if (!/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Authenticated operator required', 403);
         if (req.method === 'GET') {
           if (url.pathname === '/catalogue/status') result = worker.catalogue.status();
@@ -681,7 +738,7 @@ async function serve(configFile, token, { port = 9084, host = '0.0.0.0' } = {}) 
           }
           const input = JSON.parse(body);
           if (!input || input.confirm !== true || Object.keys(input).some(key => !['action', 'full', 'options', 'confirm'].includes(key))) throw reject('Confirm a fixed inventory action');
-          if (input.action === 'scan') result = await worker.catalogue.scan(input);
+          if (input.action === 'scan') { worker.assertEnabled(); result = await worker.catalogue.scan(input); }
           else if (input.action === 'stop') result = worker.catalogue.stop();
           else if (input.action === 'purge-missing') result = worker.catalogue.purge();
           else throw reject('Unknown inventory action');
@@ -703,7 +760,7 @@ async function serve(configFile, token, { port = 9084, host = '0.0.0.0' } = {}) 
             body += chunk;
           }
           const input = JSON.parse(body);
-          if (url.pathname === '/batches') result = await batches.submit(input, owner);
+          if (url.pathname === '/batches') { worker.assertEnabled(); result = await batches.submit(input, owner); }
           else if (url.pathname === '/batches/action') result = await batches.action(input, owner);
           else if (url.pathname === '/batches/policy') result = await batches.setPolicy(input, owner);
           else {
@@ -763,7 +820,22 @@ async function serve(configFile, token, { port = 9084, host = '0.0.0.0' } = {}) 
       res.end(JSON.stringify({ error: error.status ? error.message : 'Media worker operation failed; inspect private diagnostics' }));
     }
   });
-  server.listen(port, host);
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, host, () => { server.removeListener('error', reject); resolve(); });
+    });
+  } catch (error) { batches.close(); await worker.shutdown(); throw error; }
+  let stopping;
+  server.operatorStop = () => {
+    if (stopping) return stopping;
+    batches.close();
+    stopping = worker.shutdown().then(() => new Promise((resolve, reject) => {
+      server.close(error => error ? reject(error) : resolve());
+      server.closeIdleConnections();
+    }));
+    return stopping;
+  };
   server.once('close', () => { batches.close(); if (!worker.catalogue.running()) worker.catalogue.close(); });
   return server;
 }
@@ -771,5 +843,10 @@ async function serve(configFile, token, { port = 9084, host = '0.0.0.0' } = {}) 
 module.exports = { createWorker, configuration, hash, project, serve, OPERATIONS, bind };
 if (require.main === module) {
   serve(process.env.MEDIA_WORKER_CONFIG || '/config/worker.json', process.env.MEDIA_WORKER_TOKEN)
+    .then(server => {
+      for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, () => {
+        server.operatorStop().catch(error => { console.error('Media shutdown failed:', error.message); process.exitCode = 1; });
+      });
+    })
     .catch(error => { console.error(error.message); process.exitCode = 1; });
 }

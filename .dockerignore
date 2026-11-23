@@ -1,3 +1,36 @@
+# Source allowlist: a new top-level private directory never enters the context.
+**
+!Dockerfile
+!package.json
+!package-lock.json
+!server.js
+!config.js
+!readme.txt
+!THIRD_PARTY_NOTICES.md
+!CHANGELOG.md
+!apps/
+!apps/**
+!config/
+!config/**
+!docs/
+!docs/**
+!integrations/
+integrations/*
+!integrations/openclaw/
+!integrations/openclaw/**
+!lib/
+!lib/**
+!social/
+!social/**
+!migrate/
+!migrate/**
+!public/
+!public/**
+!scripts/
+!scripts/**
+# The retained, explicitly selected browser alternative uses this root context.
+!browser-worker/
+!browser-worker/**
 node_modules
 .git
 .gitignore
@@ -136,6 +169,19 @@ tests/
 bin/
 .env
 .env.*
+# Private files are excluded recursively, including inside allowed source trees.
+**/.env
+**/.env.*
+**/node_modules
+**/appdata
+**/secrets
+**/credentials
+**/auth-profiles.json
+**/openclaw.json
+**/*.pem
+**/*.key
+**/worker.json
+**/operator.json
 # public/uploads is bind-mounted at runtime (docker-compose.yml, the
 # `./public/uploads:/app/public/uploads` line), and a bind mount REPLACES
 # whatever the image holds at that path. So every byte the build bakes in here

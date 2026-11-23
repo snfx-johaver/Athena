@@ -33,6 +33,7 @@ function applicationInvariant(info) {
     config: { Env: environment.sort(([a], [b]) => a.localeCompare(b)), Entrypoint: c.Entrypoint, Cmd: c.Cmd, User: c.User,
       WorkingDir: c.WorkingDir, ExposedPorts: c.ExposedPorts, StopSignal: c.StopSignal },
     host: { ...info.HostConfig, Binds: info.HostConfig.Binds ? [...info.HostConfig.Binds].sort() : info.HostConfig.Binds,
+      Mounts: info.HostConfig.Mounts ? [...info.HostConfig.Mounts].sort((a, b) => a.Target.localeCompare(b.Target)) : info.HostConfig.Mounts,
       OomKillDisable: Boolean(info.HostConfig.OomKillDisable) },
     mounts: info.Mounts.map(m => ({ type: m.Type, source: m.Source, target: m.Destination,
       writable: m.RW, propagation: m.Propagation, name: m.Name || null })).sort((a, b) => a.target.localeCompare(b.target)),
@@ -362,7 +363,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     independentServices();
   }
   return {
-    pull: base.pull, imageId: base.imageId, select, validateConfig, stop, start,
+    pull: base.pull, prepareRelease: release => base.prepareRelease(release), imageId: base.imageId, select, validateConfig, stop, start,
     validateRelease(release) {
       if (release.migrationRequired) appDeploymentReadiness({ requireNativeIdle: true });
     },

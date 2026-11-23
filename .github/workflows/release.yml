@@ -65,6 +65,9 @@ jobs:
     # Only run if the commit was NOT made by this action (prevent loops)
     if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
     runs-on: ubuntu-latest
+    # Packaging now includes two image builds and compressed signed archives.
+    # The 60-minute ceiling covers this work; the figures below describe the
+    # older metadata-only job, not the current image-publishing duration.
     # Ceiling on a HUNG run, not a performance target: the default is 360
     # minutes, 12% of the monthly quota. Measured runs are 66-347 seconds, so 15
     # minutes cannot trip on a normal release -- including the slow tail.
@@ -94,7 +97,7 @@ jobs:
     #
     # The concurrency block above is untouched and `cancel-in-progress` remains
     # FALSE by design; read its comment before altering it.
-    timeout-minutes: 15
+    timeout-minutes: 60
 
     steps:
       # v6, not v5 and not v7 -- see the matching comment in ci.yml. v4 is
@@ -128,6 +131,11 @@ jobs:
           cache: npm
 
       - run: npm ci
+
+      - name: Require existing Ed25519 publisher authority
+        env:
+          ATHENA_RELEASE_SIGNING_KEY: ${{ secrets.ATHENA_RELEASE_SIGNING_KEY }}
+        run: node -e "const k=require('node:crypto').createPrivateKey(process.env.ATHENA_RELEASE_SIGNING_KEY || ''); if(k.asymmetricKeyType !== 'ed25519') throw Error('Ed25519 publisher key required')"
 
       - name: Configure Git
         run: |
@@ -187,6 +195,11 @@ jobs:
           echo "$NOTES" > .release-notes.md
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Build and sign registry-free release archives
+        env:
+          ATHENA_RELEASE_SIGNING_KEY: ${{ secrets.ATHENA_RELEASE_SIGNING_KEY }}
+        run: node scripts/package-release.cjs .release-notes.md release-output
+
       # v2 -> v3 is not a choice: v2 is the last `node20` line (upstream says so
       # explicitly -- "if you still need the last Node 20-compatible line, stay
       # on v2.6.2") and v3 is `node24`. There is no intermediate major.
@@ -215,5 +228,18 @@ jobs:
           name: v${{ steps.notes.outputs.version }}
           body_path: .release-notes.md
           generate_release_notes: false
+          files: |
+            release-output/athena-release.json
+            release-output/release-public.pem
+            release-output/athena-app.tar.gz
+            release-output/athena-operator.tar.gz
+          fail_on_unmatched_files: true
+          draft: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish only the complete signed release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_VERSION: ${{ steps.notes.outputs.version }}
+        run: gh release edit "v$RELEASE_VERSION" --draft=false --latest

@@ -5,6 +5,65 @@ configuration and native workspace layout, start with the
 [full-stack setup guide](full-stack-setup.md). This document owns the installer,
 update and recovery lifecycle; optional services are not implicitly provisioned.
 
+## Module deployment packaging
+
+The fresh installer accepts `--modules-file PRIVATE_JSON`, `--deployment-file
+PRIVATE_JSON`, `--instance NAME` and `--icon-path ABSOLUTE_PNG`. The
+[setup guide](full-stack-setup.md#module-selection-and-dependency-recipes)
+defines their private input shapes. Core remains app/PostgreSQL16/Redis;
+TubeQR/Social/Media/Architecture backends run in the app. Selected Native AI uses
+the internal `gateway` service, visibly named `athena-<instance>-openclaw-1`,
+and unchanged native state/policy contracts.
+
+`scripts/athena-compose.cjs` exports `generateModuleCompose({project, modules,
+media, operator, images, iconPath})`, returning `{compose, operatorConfig}`.
+It resolves only supported selected dependencies from authoritative module
+state; a library-only Media module adds no service. The processor is an immutable
+ephemeral image, never an always-running Compose service. Existing providers
+are connected in Admin before provisioning replacements is considered.
+
+The host-only `scripts/athena-module-deployment.cjs dispatch|tick PRIVATE_CONFIG`
+implements the fixed recipe lane. The optional operator supervises `dispatch`;
+a named, bounded, networkless one-shot performs `tick`, including operator
+recreation without killing its own receipt writer. It shares the existing
+exclusive `recovery/host.lock` with signed updates; no blanket pull/upgrade or
+new release authority is introduced. App requests under `requests/modules`
+contain exactly `{id,kind:"module-compose",moduleId,action}`; `id` is 32 lowercase
+hex characters and actions are install/enable/disable/uninstall. App-readable
+receipts under `status/modules` are running/succeeded/failed. An interrupted
+running receipt is UNKNOWN and is never automatically replayed.
+
+`compose-base.json` records the reviewed Core/native/browser topology.
+`host.json.moduleBaseSha256` and the existing Compose digest guard regeneration;
+only the trusted executor repins a successful change. Signed update selection
+remains solely in `active-image.json`. The generated private
+`module-deployment.json` holds trusted recipe/image/path inputs, not another
+module-state store. `deployment/manifest.json` is a sanitized derived inventory;
+the single DB `modules/selection` row remains authoritative. Config/state/roots
+and dependency data are retained on disable/uninstall, without volume deletion.
+
+Every provisioned service/one-shot belongs to `athena-<instance>` and has the
+same verified local fox icon. The root source context is allowlisted and excludes
+private runtime state, appdata, credentials and signing material recursively.
+The app never receives a Docker socket or original-library mounts.
+
+This is **not an existing-instance adoption tool**. Migration must explicitly
+map private module state, worker receipts/roots, native identities, Compose roles
+and the existing database image/extensions. In particular, an existing
+PostgreSQL17/AGE/vector deployment keeps that image/data/extensions; do not attach
+its data to the fresh PostgreSQL16 recipe. Preserve native stock contracts and
+keep a live isolated Browser alternative until the actual native flow replaces it.
+Only selected disposable helper/upstream images are loaded/pulled; managed app
+release/update/recovery boundaries remain unchanged.
+
+Existing-instance `module-deployment.json` may specify
+`database: {user: "<existing-role>", name: "<existing-database>"}` for the bounded
+read-only module-selection query; omission uses the fresh `athena` identity.
+Existing driver review/preserved-container fingerprints remain independently
+authoritative. Regenerate those through the reviewed existing-install owner
+when its independent-service inventory changes; the module helper does not
+weaken or silently replace that release/recovery review.
+
 ATHENA OS means **AI Tool-enabled Human-centric Network Architecture OS**.
 It is the platform, not the configured instance name. `package.json.version`
 is the single authoritative semantic product version.
@@ -186,10 +245,59 @@ against offline synthetic packages, including a rejecting downloader control.
 
 ## Release trust, not an invented release feed
 
-No GitHub release or image is published by these tools. There is no default
-"latest" version. A release publisher/operator must supply a real image and
-manifest, a pinned image repository, and an independently verified Ed25519
-public key. Keep the signing private key away from the instance and app.
+The main release workflow publishes signed app and operator Docker archives
+alongside the changelog in GitHub Releases. It requires the publisher's existing
+Ed25519 private key in the `ATHENA_RELEASE_SIGNING_KEY` Actions secret. It builds
+the exact release-tag tree, verifies image package versions, signs image IDs,
+archive SHA-256 and exact compressed byte counts, uploads all assets to a draft,
+and only then publishes the release. Failed packaging does not publish an
+incomplete "latest" release. Keep the signing key away from the app and instance.
+
+No local feed, registry, release container or GitHub Actions runner is required
+on installations. Configure the repository API and an independently verified
+public key:
+
+```dotenv
+ATHENA_RELEASE_URL=https://api.github.com/repos/OWNER/REPOSITORY/releases/latest
+ATHENA_RELEASE_REPOSITORY=github.com/owner/repository
+ATHENA_RELEASE_PUBLIC_KEY_FILE=/etc/athena/release-public.pem
+```
+
+Private repositories use the app's enabled GitHub integration credential or
+`ATHENA_RELEASE_GITHUB_TOKEN_FILE`, a private read-only token-file mount. The
+host executor independently needs `githubTokenFile` under its private lifecycle
+root. The managed installer copies a supplied token file into private state and
+mounts just that file read-only for the app. Neither a URL nor the signed
+manifest contains a token. Public repositories need no credential or source
+change; remove private credential configuration when no longer needed.
+
+The app checks at startup and **once per hour**, single-flight. This discovers
+updates; it never schedules installation. Manual checks remain available.
+Apply still requires a fresh verified manifest and explicit administrator
+request, with independent host validation, backup, health and recovery.
+Athena updates the app only: PostgreSQL, Redis and OpenClaw remain separately
+maintained Docker/Compose services. Athena does not select or install their
+upgrades. Keep PostgreSQL extension/major-version compatibility and native
+image build requirements with those service owners. An existing installation's
+pinned safety review must be deliberately refreshed after an independent
+service replacement; it must not silently accept a changed identity.
+
+GitHub schema-version 2 manifests bind `repository`, immutable Docker
+`image` (`sha256:...`), and `archive` (`name`, `bytes`, `sha256`), plus the
+optional operator image/archive. Names are fixed `athena-app.tar.gz` and
+`athena-operator.tar.gz`; no arbitrary download URL or command is accepted.
+Image archives are bounded to 2 GiB and 15 minutes, streamed to a private
+temporary file, checksum/size verified before `docker load`, and then checked
+against the signed Docker image ID and package version. Temporary downloads
+are removed on completion or failure. Operator replacement remains a separately
+reviewed installation operation, not an app-controlled Docker capability.
+
+Before moving an existing installation, qualify the archive-capable executor,
+preserve recovery images/data, migrate both app and host trust configuration,
+and verify the actual signed GitHub assets before retiring the old publisher.
+Fresh signed installs accept the same GitHub API URL/repository arguments.
+
+Existing schema-version 1 external signed feeds/registries remain supported:
 
 Configure all of:
 
@@ -199,9 +307,11 @@ ATHENA_RELEASE_REPOSITORY=registry.example.org/athena/app
 ATHENA_RELEASE_PUBLIC_KEY_FILE=/etc/athena/release-public.pem
 ```
 
-The HTTPS URL cannot contain credentials, query or fragment and redirects are
-rejected. Requests have an **8-second total header/body deadline and 64 KiB
-body limit**. A check is single-flight and throttled to once per 30 seconds.
+The HTTPS URL cannot contain credentials, query or fragment. Generic feed
+redirects are rejected. GitHub asset downloads allow one redirect only to
+GitHub's approved HTTPS asset storage, without forwarding API credentials.
+Manifest checks have an **8-second total header/body deadline and 64 KiB
+per-response body limit**. Manual checks are throttled to once per 30 seconds.
 Errors clear latest/update availability and appear in the panel; an unconfigured
 feed is unavailable, not "up to date". Cached release preflight expires after
 15 minutes. The host independently re-fetches/revalidates before every update.
@@ -401,7 +511,7 @@ that it belongs to this host. Configuration is host-owned, never request input.
 | `files` | Array of `{path, sha256}` for every Compose/environment/configuration input, including transitively referenced env/config files; no automatic repinning |
 | `database` | `{containerId, systemIdentifier, oid, name, user, owner, dedicatedApplicationDatabase: true}`; full external DB container ID, server system identifier, exact dedicated application DB OID/name/owner and locally usable maintenance role |
 | `preservedContainers`, `preservedStartedAt` | Full IDs of all independent DB/cache/native/worker containers, and an object mapping each ID to its exact Docker `State.StartedAt`; they must remain running and unchanged |
-| `nativeGate` | `{containerId, pid}`; the existing native owner must be included in the preserved inventory |
+| `nativeGate` | `{containerId, pid}`; the existing native owner must be included in the preserved inventory. Qualify `pid` from authenticated native `status` and its gateway process inside that container, not the host-coordinate Docker `State.Pid`. |
 | `nativeGate.imageId` | Optional exact active native image ID; when pinned, its Docker health must remain `healthy` |
 | `retainedContainers` | Optional stopped rollback inventory: `{containerId, imageId, startedAt, purpose: "rollback", cleanupProtected: true}`; disjoint from the app and running preserved services |
 | `mounts` | Complete array of `{source, target, type, writable, policy, reason?}` matching actual Docker mounts; sources/targets are absolute |
@@ -490,6 +600,18 @@ prune or retirement is authorized by reconciliation. Preserve every unrelated
 service, file pin, mount policy, application invariant and reviewed environment
 transition. Rebind the runtime review and native credential cache under the
 exclusive host lock; do not silently repin an unrelated mismatch.
+
+Application fingerprints canonicalize Docker's unordered environment, bind
+and typed-mount arrays without discarding mount options. Review the running
+container after its networks are attached. Adopting changed fingerprint logic
+requires an independently checked review rebind, not acceptance of arbitrary
+configuration drift.
+
+The containerized existing-install updater also requires an explicit
+`existing.checkpointParents` array: exactly the unique parent directories of
+mounts with `policy: "checkpoint"`. These are temporary helper mounts, not
+additional long-lived supervisor access. Review their scope before adoption;
+recovery needs parent-directory access to retain displaced state.
 
 ## Host worker and Admin UI
 

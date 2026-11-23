@@ -9,12 +9,20 @@ const path = require('path');
 const { PassThrough } = require('stream');
 const vm = require('vm');
 const log = require('../lib/kometaLog');
+const { spawnSync } = require('node:child_process');
 
 const root = path.join(__dirname, '..');
 const runnerPath = path.join(root, 'apps', 'kometa-runner', 'runner.js');
 const runnerSource = fs.readFileSync(runnerPath, 'utf8');
 const fixture = (name) => fs.readFileSync(path.join(__dirname, 'fixtures', name), 'utf8');
 let passed = 0;
+function compileRemote(source) {
+  if (!process.argv.includes('--integration')) return;
+  const result = spawnSync(process.platform === 'win32' ? 'python' : 'python3',
+    ['-c', 'import sys;compile(sys.argv[1], "<remote-kometa>", "exec")', source], { encoding: 'utf8' });
+  assert.ifError(result.error);
+  assert.equal(result.status, 0, result.stderr);
+}
 
 async function check(name, fn) {
   await fn();
@@ -23,7 +31,7 @@ async function check(name, fn) {
 }
 
 async function run({ stdout = '', stderr = '', exitCode = 0, canceled = false,
-  timedOut = false, chunks = null, spawnError = false } = {}) {
+  timedOut = false, chunks = null, spawnError = false, remoteControl = false, remoteStopError = false } = {}) {
   const state = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'snfx-runner-'));
   try {
     const filePath = path.join(state, 'test.json');
@@ -41,10 +49,19 @@ async function run({ stdout = '', stderr = '', exitCode = 0, canceled = false,
       require: (name) => {
         if (name === '../../lib/kometaLog') return log;
         if (name !== 'child_process') return require(name);
-        return { spawn: (command, args, options) => {
+        return { execFile: (command, args, options, callback) => {
+          assert.equal(command, 'docker');
+          assert.deepEqual(args.slice(0, 4), ['exec', 'kometa', 'python3', '-c']);
+          assert.match(args[4], /os\.killpg/);
+          compileRemote(args[4]);
+          assert.equal(args[5], 'test');
+          assert.equal(options.timeout, 15000);
+          callback(remoteStopError ? new Error('Planted remote stop failure') : null);
+        }, spawn: (command, args, options) => {
           assert.strictEqual(command, 'docker');
           assert.strictEqual(options.shell, false);
           assert.ok(args.includes('--collections-only'));
+          if (remoteControl) compileRemote(args[4]);
           setImmediate(async () => {
             try {
               if (canceled) {
@@ -71,7 +88,7 @@ async function run({ stdout = '', stderr = '', exitCode = 0, canceled = false,
         } };
       },
       module: { exports: {} },
-      process: { env: { KOMETA_JOB_DIR: state }, pid: process.pid },
+      process: { env: { KOMETA_JOB_DIR: state, KOMETA_REMOTE_CONTROL: String(remoteControl) }, pid: process.pid },
       Buffer,
       console,
       setTimeout: (fn) => { timeout = fn; return 1; },
@@ -166,6 +183,13 @@ async function main() {
       assert.strictEqual(job.status, status);
       assert.strictEqual(job.exitCode, 0);
     }
+  });
+
+  await check('operator cancellation terminates the remote process group and never reports an unconfirmed stop as canceled', async () => {
+    assert.equal((await run({ remoteControl: true, canceled: true })).job.status, 'canceled');
+    const result = await run({ remoteControl: true, canceled: true, remoteStopError: true });
+    assert.equal(result.job.status, 'interrupted');
+    assert.match(result.output, /Remote Kometa stop unconfirmed/);
   });
 
   await check('Compose supplies the shared authoritative parser with targeted image copies', async () => {

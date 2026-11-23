@@ -39,7 +39,7 @@ test('database storage names wrap without colliding with fixed row counts', () =
   assert.match(rule('\\.dash-storage-chip-val'), /font-variant-numeric:\s*tabular-nums/);
 });
 
-test('old appearance links activate Theme on initial load and direct navigation', () => {
+async function checkAppearanceNavigation() {
   const nodes = new Map();
   function node() {
     return { dataset: {}, classList: { toggle() {}, add() {}, remove() {} },
@@ -70,16 +70,17 @@ test('old appearance links activate Theme on initial load and direct navigation'
     },
     closeMobileMenu() {}, adminPanelGroups: { design: 'appearance' }, panelLabels: { design: 'Theme' },
     loadDashboard() {}, loadContent() {}, loadPosts() {}, loadSettings() {}, loadIntegrations() {}, loadDatabaseSettings() {},
+    loadProductModules: async () => {},
     activateIntegrationGroup() {},
     refreshCopilotAccount() {}, loadWidgets() {}, loadUsers() {},
   };
   const activate = js.match(/^  function activateAdminPanel\([^]*?^  \}/m)?.[0];
-  const dashboard = js.match(/^  function showDashboard\([^]*?^  \}/m)?.[0];
+  const dashboard = js.match(/^  async function showDashboard\([^]*?^  \}/m)?.[0];
   const navigate = js.match(/^  function navigateAdminHash\([^]*?^  \}/m)?.[0];
   assert(activate && dashboard && navigate);
   vm.runInNewContext(activate + '\n' + navigate + '\n' + dashboard, context);
   for (const link of links) link.click = () => context.activateAdminPanel(link.dataset.panel);
-  context.showDashboard();
+  await context.showDashboard();
   assert.strictEqual(securityLoads, 1);
   assert.strictEqual(hash, '#design');
   assert.strictEqual(nodes.get('admin-current-panel').textContent, 'Theme');
@@ -87,7 +88,9 @@ test('old appearance links activate Theme on initial load and direct navigation'
   context.activateAdminPanel('appearance');
   assert.strictEqual(hash, '#design');
   assert.strictEqual(nodes.has('panel-appearance'), false);
-});
+  passed++;
+  console.log('  ✓ old appearance links activate Theme after module discovery and on direct navigation');
+}
 
 test('admin pages are excluded from search indexing without hiding the public site', () => {
   assert.match(html, /<meta name="robots" content="noindex, nofollow, noarchive, nosnippet"\s*\/>/);
@@ -154,12 +157,13 @@ test('integrations use seven complete categories without a redundant Connections
   const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Frost Widgets Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
   const blocks = Array.from(integrationPanel[1].matchAll(/<(?:div|section) class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 21, 'all original service and database cards remain present');
+  assert.strictEqual(blocks.length, 22, 'original service/database cards and the Core monitoring card remain present');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
   assert.doesNotMatch(html, /id="panel-database"|data-admin-tabs="connections"/);
   for (const [id, group] of [['int-tts-provider', 'voice'], ['int-writing-url', 'assistant'],
     ['db-emb-enabled', 'assistant'], ['db-li-client-id', 'social'], ['db-ig-client-id', 'social'],
-    ['int-ga-id', 'analytics'], ['db-pg-host', 'database'], ['db-redis-host', 'database']]) {
+    ['int-ga-id', 'analytics'], ['db-pg-host', 'database'], ['db-redis-host', 'database'],
+    ['int-connections-enabled', 'tools'], ['int-sabnzbd-monitoring', 'media']]) {
     const before = html.slice(0, html.indexOf(`id="${id}"`));
     const card = [...before.matchAll(/<(?:div|section) class="content-block"[^>]*data-integration-section="([^"]+)"/g)].at(-1);
     assert.strictEqual(card?.[1], group, id + ' belongs to its functional category');
@@ -224,6 +228,7 @@ test('all integration tabs preserve field values and legacy links resolve to the
     window: { location: { get hash() { return hash; } },
       history: { replaceState(_s, _t, value) { hash = value; } }, scrollTo() {} },
     closeMobileMenu() {},
+    moduleInstalled: () => true,
     fetch() { assert.fail('Navigation must never fetch or write settings'); },
   };
   const lift = regex => {
@@ -296,7 +301,7 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
     'Layout &amp; Theme': ['design'],
     Integrations: ['integrations'],
     Operations: ['logs', 'audit'],
-    Administration: ['users', 'identity', 'music', 'settings', 'updates'],
+    Administration: ['users', 'identity', 'music', 'settings', 'updates', 'modules'],
   };
   const drawer = html.match(/<nav class="sidebar-nav"[^>]*>([\s\S]*?)<\/nav>/);
   assert(drawer, 'mobile sidebar navigation is missing');
@@ -618,6 +623,7 @@ async function checkDatabaseSettingsRetention() {
   const context = {
     document: { getElementById: node }, headers: () => ({ 'X-CSRF-Token': 'fixture-csrf' }),
     loadSocialReportAccess() {}, checkDbStatus: async () => {},
+    moduleInstalled: () => true,
     console: { error() {} }, setTimeout: fn => fn(),
     fetch: async (url, init) => {
       requests.push({ url, ...init });
@@ -694,5 +700,5 @@ async function checkDatabaseSettingsRetention() {
   passed++;
   console.log('  ✓ reorganized settings retain all stored fields, masked secrets, independent report access and unsaved values; failed reads cannot overwrite them');
 }
-checkDatabaseStorage().then(checkDatabaseSettingsRetention).then(checkSplitDefaults)
+checkAppearanceNavigation().then(checkDatabaseStorage).then(checkDatabaseSettingsRetention).then(checkSplitDefaults)
   .catch(error => { console.error(error); process.exitCode = 1; });

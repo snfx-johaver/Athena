@@ -5,7 +5,6 @@
 
 const express = require('express');
 const QRCode = require('qrcode');
-const { YtDlp } = require('ytdlp-nodejs');
 const { spawn, spawnSync } = require('child_process');
 const crypto = require('crypto');
 const path = require('path');
@@ -14,12 +13,10 @@ const fs = require('fs');
 const router = express.Router();
 const dal = require('../../migrate/dal');
 
-// Create temp dirs for yt-dlp downloads
+// Private tool directories are created only when the module is enabled.
 const BIN_DIR = path.join(__dirname, '..', '..', 'bin');
 const LOCAL_TEMP = path.join(BIN_DIR, 'temp');
 const DOWNLOAD_TEMP = path.join(BIN_DIR, 'downloads');
-if (!fs.existsSync(LOCAL_TEMP)) fs.mkdirSync(LOCAL_TEMP, { recursive: true });
-if (!fs.existsSync(DOWNLOAD_TEMP)) fs.mkdirSync(DOWNLOAD_TEMP, { recursive: true });
 
 // yt-dlp binary: prefer local exe (Windows), fall back to system PATH (Linux/Docker)
 const isWindows = process.platform === 'win32';
@@ -60,37 +57,91 @@ const FFPROBE_PATH = FFMPEG_TOOLS.ffprobe;
 const FFMPEG_LOCATION = FFMPEG_TOOLS.location;
 const YTDLP_JS_RUNTIME = process.env.YTDLP_JS_RUNTIME || `node:${process.execPath}`;
 
-let ytdlp;
-try {
-  const opts = process.env.YTDLP_BINARY_PATH || (isWindows && fs.existsSync(YTDLP_LOCAL))
-    ? { binaryPath: YTDLP_PATH } : {};
-  ytdlp = new YtDlp(opts);
-} catch (err) {
-  console.warn('[TubeQR] yt-dlp not available:', err.message);
-  ytdlp = null;
+let active = false;
+let activityGeneration = 0;
+let activityController = null;
+const processes = new Set();
+const progressStreams = new Set();
+const cleanupTimers = new Set();
+
+function start() {
+  if (active) return;
+  fs.mkdirSync(LOCAL_TEMP, { recursive: true });
+  fs.mkdirSync(DOWNLOAD_TEMP, { recursive: true });
+  active = true;
+  activityGeneration++;
+  activityController = new AbortController();
 }
 
-// Set env for child processes so PyInstaller extracts to allowed location
-process.env.TEMP = LOCAL_TEMP;
-process.env.TMP = LOCAL_TEMP;
+function spawnTool(command, args, options = {}) {
+  if (!active) throw new Error('TubeQR is disabled; no tool started');
+  const proc = spawn(command, args, {
+    ...options, env: { ...process.env, TEMP: LOCAL_TEMP, TMP: LOCAL_TEMP }, windowsHide: true, detached: !isWindows,
+  });
+  processes.add(proc);
+  proc.once('close', () => processes.delete(proc));
+  return proc;
+}
+
+async function terminateProcess(proc) {
+  let timer, onClose;
+  const closed = new Promise((resolve, reject) => {
+    timer = setTimeout(() => reject(new Error('TubeQR process termination not confirmed')), 5000);
+    onClose = resolve;
+    proc.once('close', onClose);
+  });
+  const killTree = async () => {
+    if (!Number.isSafeInteger(proc.pid) || proc.pid < 1) {
+      if (!proc.kill('SIGKILL')) throw new Error('TubeQR process cancellation failed');
+      return;
+    }
+    if (!isWindows) {
+      try { process.kill(-proc.pid, 'SIGKILL'); }
+      catch (error) { if (error.code !== 'ESRCH') throw error; }
+      return;
+    }
+    await new Promise((resolve, reject) => {
+      const killer = spawn('taskkill.exe', ['/PID', String(proc.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
+      const deadline = setTimeout(() => {
+        killer.kill('SIGKILL');
+        reject(new Error('TubeQR process-tree cancellation not confirmed'));
+      }, 5000);
+      killer.once('error', error => { clearTimeout(deadline); reject(error); });
+      killer.once('close', code => {
+        clearTimeout(deadline);
+        if (code !== 0) reject(new Error('TubeQR process-tree cancellation failed'));
+        else resolve();
+      });
+    });
+  };
+  try { await Promise.all([closed, killTree()]); }
+  finally { clearTimeout(timer); proc.removeListener('close', onClose); }
+}
+
+async function stop() {
+  active = false;
+  activityGeneration++;
+  activityController?.abort();
+  for (const { interval, res } of progressStreams) { clearInterval(interval); res.end(); }
+  progressStreams.clear();
+  for (const timer of cleanupTimers) clearTimeout(timer);
+  cleanupTimers.clear();
+  for (const job of downloadJobs.values()) {
+    if (!['done', 'error'].includes(job.status)) {
+      job.status = 'error';
+      job.error = 'Module disabled; download interrupted, not replayed';
+    }
+  }
+  await Promise.all([...processes].map(terminateProcess));
+}
+
+router.use((req, res, next) => active ? next() : res.status(409).json({
+  error: 'TubeQR is disabled', code: 'MODULE_DISABLED',
+}));
 
 // Active download jobs: jobId -> { progress, status, filePath, title, ext, error }
 const downloadJobs = new Map();
 
-// Clean up old PyInstaller extraction dirs on startup
-try {
-  fs.readdirSync(LOCAL_TEMP).forEach(name => {
-    if (name.startsWith('_MEI')) {
-      fs.rmSync(path.join(LOCAL_TEMP, name), { recursive: true, force: true });
-    }
-  });
-} catch {}
-// Clean up old downloads on startup
-try {
-  fs.readdirSync(DOWNLOAD_TEMP).forEach(name => {
-    fs.rmSync(path.join(DOWNLOAD_TEMP, name), { force: true });
-  });
-} catch {}
 
 // Allowed YouTube hostnames
 const ALLOWED_HOSTS = ['www.youtube.com', 'youtube.com', 'youtu.be', 'm.youtube.com'];
@@ -145,7 +196,7 @@ function findLatestJobFile(jobId, predicate) {
 function toolAvailable(command, versionArgs = ['-version']) {
   try {
     const result = spawnSync(command, versionArgs, { stdio: 'ignore', windowsHide: true });
-    return !result.error;
+    return !result.error && result.status === 0;
   } catch {
     return false;
   }
@@ -183,7 +234,7 @@ function formatFfmpegError(stderr, fallback) {
 
 function runFfmpeg(args, outputPath, action) {
   return new Promise((resolve, reject) => {
-    const proc = spawn(FFMPEG_PATH, args, { windowsHide: true });
+    const proc = spawnTool(FFMPEG_PATH, args);
     let stderr = '';
     proc.stderr.on('data', data => { stderr += data.toString(); });
     proc.on('error', err => reject(new Error(`${action} failed to start: ${err.message}`)));
@@ -288,13 +339,44 @@ function cleanupJobFiles(jobId, keepPath = null) {
 
 // ─── YouTube Video Info ───────────────────────────────────────────────────────
 router.post('/api/video/info', async (req, res) => {
+  const generation = activityGeneration;
+  const signal = activityController?.signal;
   try {
     const { url } = req.body;
     if (!url) return res.status(400).json({ error: 'URL is required' });
     if (!isYouTubeURL(url)) return res.status(400).json({ error: 'Only YouTube URLs are allowed' });
 
-    const info = await ytdlp.getInfoAsync(url);
+    const info = await new Promise((resolve, reject) => {
+      const proc = spawnTool(YTDLP_PATH, ['--dump-single-json', '--skip-download', '--js-runtimes', YTDLP_JS_RUNTIME, url]);
+      const chunks = [];
+      let bytes = 0, error = '', stopping = false;
+      const cancel = message => {
+        if (stopping) return;
+        stopping = true;
+        void terminateProcess(proc).then(() => reject(new Error(message)),
+          failure => reject(new Error(`${message}; ${failure.message}`)));
+      };
+      const timer = setTimeout(() => cancel('Video information timed out'), 20000);
+      const clearDeadline = () => { clearTimeout(timer); cleanupTimers.delete(timer); };
+      cleanupTimers.add(timer);
+      proc.stdout.on('data', chunk => {
+        if (stopping) return;
+        const data = Buffer.from(chunk);
+        bytes += data.length;
+        if (bytes > 8 * 1024 * 1024) return cancel('Video information exceeded its bound');
+        chunks.push(data);
+      });
+      proc.stderr.on('data', chunk => { error = (error + chunk.toString()).slice(-16384); });
+      proc.once('error', failure => { clearDeadline(); reject(failure); });
+      proc.once('close', code => {
+        clearDeadline();
+        if (stopping) return;
+        if (code !== 0) return reject(new Error(error.slice(-500) || 'Video information failed'));
+        try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch (parseError) { reject(parseError); }
+      });
+    });
 
+    if (!active || generation !== activityGeneration) return res.status(409).json({ error: 'TubeQR disabled during video request' });
     res.json({
       title: info.title || '',
       thumbnail: info.thumbnail || `https://i.ytimg.com/vi/${extractVideoId(url)}/hqdefault.jpg`,
@@ -302,13 +384,15 @@ router.post('/api/video/info', async (req, res) => {
       uploader: info.uploader || info.channel || '',
     });
   } catch (err) {
+    if (!active || generation !== activityGeneration) return res.status(409).json({ error: 'TubeQR disabled during video request' });
     // Fallback to oEmbed if yt-dlp fails
     try {
       const videoId = extractVideoId(req.body.url);
       const oembedUrl = `https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}&format=json`;
-      const response = await fetch(oembedUrl);
+      const response = await fetch(oembedUrl, { signal: AbortSignal.any([signal, AbortSignal.timeout(10000)]) });
       if (response.ok) {
         const data = await response.json();
+        if (!active || generation !== activityGeneration) return res.status(409).json({ error: 'TubeQR disabled during video request' });
         return res.json({
           title: data.title,
           thumbnail: `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
@@ -317,6 +401,7 @@ router.post('/api/video/info', async (req, res) => {
         });
       }
     } catch {}
+    if (!active || generation !== activityGeneration) return res.status(409).json({ error: 'TubeQR disabled during video request' });
     res.status(500).json({ error: String(err.message || 'Failed to fetch video info').slice(0, 500) });
   }
 });
@@ -325,6 +410,7 @@ router.post('/api/video/info', async (req, res) => {
 
 // Start a download job
 router.post('/api/video/download/start', async (req, res) => {
+  const generation = activityGeneration;
   try {
     const { url, quality, type, title: clientTitle } = req.body;
     if (!url) return res.status(400).json({ error: 'URL is required' });
@@ -375,7 +461,7 @@ router.post('/api/video/download/start', async (req, res) => {
     args.push(url);
 
     // Spawn yt-dlp process
-    const proc = spawn(YTDLP_PATH, args, {
+    const proc = spawnTool(YTDLP_PATH, args, {
       cwd: DOWNLOAD_TEMP,
       env: { ...process.env, TEMP: LOCAL_TEMP, TMP: LOCAL_TEMP },
       windowsHide: true,
@@ -389,6 +475,7 @@ router.post('/api/video/download/start', async (req, res) => {
     });
 
     function parseOutput(data) {
+      if (!active || generation !== activityGeneration) return;
       const line = data.toString();
       // Parse progress: [download]  45.2% of ~10.00MiB ...
       const match = line.match(/\[download\]\s+([\d.]+)%/);
@@ -406,12 +493,12 @@ router.post('/api/video/download/start', async (req, res) => {
     proc.stdout.on('data', parseOutput);
     proc.stderr.on('data', (data) => {
       parseOutput(data);
-      stderrBuf += data.toString();
+      stderrBuf = (stderrBuf + data.toString()).slice(-16384);
     });
 
     proc.on('close', async (code) => {
       const job = downloadJobs.get(jobId);
-      if (!job) return;
+      if (!job || !active || generation !== activityGeneration) return;
 
       const completedPath = isAudio
         ? findCompletedDownload(jobId, ext)
@@ -434,11 +521,13 @@ router.post('/api/video/download/start', async (req, res) => {
           await createPlayableMp4(completedPath, outputPath);
           job.filePath = outputPath;
         }
+        if (!active || generation !== activityGeneration) return;
         job.ext = ext;
         cleanupJobFiles(jobId, job.filePath);
         job.status = 'done';
         job.progress = 100;
       } catch (err) {
+        if (!active || generation !== activityGeneration) return;
         cleanupJobFiles(jobId);
         job.status = 'error';
         job.error = String(err.message || 'Media conversion failed').slice(-800);
@@ -477,8 +566,9 @@ router.get('/api/video/download/progress/:jobId', (req, res) => {
       res.end();
     }
   }, 500);
-
-  req.on('close', () => clearInterval(interval));
+  const progress = { interval, res };
+  progressStreams.add(progress);
+  res.on('close', () => { clearInterval(interval); progressStreams.delete(progress); });
 });
 
 // JSON poll endpoint (fallback for proxies that buffer SSE)
@@ -509,10 +599,12 @@ router.get('/api/video/download/file/:jobId', (req, res) => {
   stream.on('end', () => {
     dal.audit.log(req.session?.username || 'anonymous', 'tubeqr_download', { title: job.title, ext: job.ext }, req.ip);
     // Clean up file and job after serving
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      cleanupTimers.delete(timer);
       try { fs.unlinkSync(job.filePath); } catch {}
       downloadJobs.delete(jobId);
     }, 5000);
+    cleanupTimers.add(timer);
   });
 });
 
@@ -554,3 +646,9 @@ function formatDuration(seconds) {
 }
 
 module.exports = router;
+module.exports.start = start;
+module.exports.stop = stop;
+module.exports.readiness = () => {
+  const missing = getMissingMediaTools();
+  return { status: missing.length ? 'degraded' : 'ready', missing, qrReady: true };
+};

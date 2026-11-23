@@ -29,6 +29,24 @@ let queue = null;
 let worker = null;
 let queueEvents = null;
 let wsEmitter = null; // Set externally for WebSocket notifications
+let activityAllowed = () => true;
+let activityGeneration = 0;
+const activePosts = new Set();
+
+function setActivityGuard(guard) {
+  if (typeof guard !== 'function') throw new TypeError('Social activity guard required');
+  activityAllowed = guard;
+}
+
+function assertActivity() {
+  if (!activityAllowed()) throw Object.assign(
+    new UnrecoverableError('Social module disabled; publishing was not started or replayed'), { permanent: true });
+}
+
+function assertRetryable(postId) {
+  assertActivity();
+  if (activePosts.has(postId)) throw new Error('Publishing is still settling; inspect provider receipts before retrying');
+}
 
 const SETTINGS_FILE = path.join(__dirname, '..', 'data', 'social-settings.json');
 
@@ -285,7 +303,8 @@ async function publishedPlatforms(db, postId) {
  *
  * Returns the provider's result: { platform, postId }.
  */
-async function publishToPlatform(db, providers, post, platform, userId, postId, attemptNumber) {
+async function publishToPlatform(db, providers, post, platform, userId, postId, attemptNumber, assertCurrentActivity = assertActivity) {
+  assertCurrentActivity();
   // Get the connected account for this platform
   const accountResult = await db.query(
     `SELECT * FROM social_accounts WHERE user_id = $1 AND provider = $2 LIMIT 1`,
@@ -336,6 +355,7 @@ async function publishToPlatform(db, providers, post, platform, userId, postId, 
       // token, then reported "Token refresh failed" -- naming a mechanism this
       // application does not have. This path is now only reached when a real
       // refresh token exists, because decidePublishToken checks that first.
+      assertCurrentActivity();
       const refreshed = await refreshProvider.refreshToken(account.refresh_token);
       await db.query(
         `UPDATE social_accounts SET access_token = $1, refresh_token = COALESCE($2, refresh_token), 
@@ -348,6 +368,7 @@ async function publishToPlatform(db, providers, post, platform, userId, postId, 
     }
   }
 
+  assertCurrentActivity();
   // Publish
   const provider = providers[platform];
   if (!provider) throw new Error(`Unknown provider: ${platform}`);
@@ -367,6 +388,7 @@ async function publishToPlatform(db, providers, post, platform, userId, postId, 
 
   let result;
   try {
+    assertCurrentActivity();
     result = await provider.publishPost(account, post, mediaBuffer);
   } catch (err) {
     // A 401/403 from the provider is described but NOT marked permanent. The
@@ -403,6 +425,7 @@ function getRedisConfig() {
  * Initialize the publish queue
  */
 function initQueue() {
+  assertActivity();
   if (queue) return queue;
 
   const connection = getRedisConfig();
@@ -427,6 +450,7 @@ function initQueue() {
  * Schedule a post for publishing
  */
 async function schedulePost(postId, scheduledAt, userId) {
+  assertRetryable(postId);
   const q = initQueue();
   const delay = Math.max(0, new Date(scheduledAt).getTime() - Date.now());
 
@@ -454,26 +478,34 @@ async function schedulePost(postId, scheduledAt, userId) {
  * Cancel a scheduled post
  */
 async function cancelPost(postId) {
-  const q = initQueue();
-  const job = await q.getJob(`publish-${postId}`);
-  if (job) {
-    await job.remove();
-  }
-
-  const db = getPool();
-  await db.query(
-    `UPDATE social_posts SET status = 'draft', updated_at = NOW() WHERE id = $1`,
-    [postId]
-  );
+  const temporary = !activityAllowed();
+  const q = temporary ? new Queue(QUEUE_NAME, { connection: getRedisConfig() }) : initQueue();
+  try {
+    const job = await q.getJob(`publish-${postId}`);
+    if (job) await job.remove();
+    const db = getPool();
+    await db.query(
+      `UPDATE social_posts SET status = 'draft', updated_at = NOW() WHERE id = $1`,
+      [postId]
+    );
+  } finally { if (temporary) await q.close(); }
 }
 
 /**
  * Start the worker that processes publish jobs
  */
 function startWorker(providers) {
+  if (worker) return worker;
+  const generation = activityGeneration;
+  const assertWorkerActivity = () => {
+    assertActivity();
+    if (generation !== activityGeneration) throw Object.assign(
+      new UnrecoverableError('Social worker superseded; no further platform was published'), { permanent: true });
+  };
   const connection = getRedisConfig();
 
-  worker = new Worker(QUEUE_NAME, async (job) => {
+  async function processJob(job) {
+    assertWorkerActivity();
     const { postId, userId } = job.data;
     const db = getPool();
 
@@ -491,6 +523,8 @@ function startWorker(providers) {
     );
     if (postResult.rows.length === 0) throw new Error('Post not found');
     const post = postResult.rows[0];
+    if (post.metadata?.moduleInterrupted === true) throw Object.assign(
+      new UnrecoverableError('Interrupted Social effect is UNKNOWN; explicit review/retry required'), { permanent: true });
 
     // Publish to each platform
     const platforms = post.platforms || [];
@@ -505,6 +539,7 @@ function startWorker(providers) {
     const alreadyPublished = await publishedPlatforms(db, postId);
 
     for (const platform of platforms) {
+      assertWorkerActivity();
       let result = null;
 
       const provenPostId = alreadyPublished.get(platform);
@@ -520,7 +555,7 @@ function startWorker(providers) {
         result = { platform, postId: provenPostId, alreadyPublished: true };
       } else {
         try {
-          result = await publishToPlatform(db, providers, post, platform, userId, postId, job.attemptsMade + 1);
+          result = await publishToPlatform(db, providers, post, platform, userId, postId, job.attemptsMade + 1, assertWorkerActivity);
         } catch (err) {
           // PER-PLATFORM CONTAINMENT. Without this the first failing platform
           // aborts the loop, so a post to [instagram, linkedin] with a revoked
@@ -603,6 +638,7 @@ function startWorker(providers) {
     }
 
     // Mark post as published
+    assertWorkerActivity();
     await db.query(
       `UPDATE social_posts SET status = 'published', published_at = NOW(), updated_at = NOW() WHERE id = $1`,
       [postId]
@@ -610,6 +646,13 @@ function startWorker(providers) {
 
     emitEvent(userId, 'post_published', { postId, results });
     return results;
+  }
+  worker = new Worker(QUEUE_NAME, async job => {
+    assertWorkerActivity();
+    const postId = job.data.postId;
+    activePosts.add(postId);
+    try { return await processJob(job); }
+    finally { activePosts.delete(postId); }
   }, {
     connection,
     concurrency: 3,
@@ -638,7 +681,10 @@ function startWorker(providers) {
 
     await db.query(
       `UPDATE social_posts
-       SET metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb,
+       SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+             'lastError', ($2::jsonb->'lastError') ||
+             CASE WHEN metadata->>'moduleInterrupted' = 'true'
+               THEN '{"effectState":"UNKNOWN"}'::jsonb ELSE '{}'::jsonb END),
            updated_at = NOW()
        WHERE id = $1`,
       [postId, JSON.stringify({ lastError: diagnostics })]
@@ -711,9 +757,25 @@ async function getQueueStats() {
  * Close queue and worker gracefully
  */
 async function close() {
-  if (worker) await worker.close();
-  if (queueEvents) await queueEvents.close();
-  if (queue) await queue.close();
+  activityGeneration++;
+  if (worker) {
+    const current = worker;
+    await current.pause(true);
+    for (const postId of activePosts) {
+      await getPool().query(
+        `UPDATE social_posts SET status = 'failed',
+           metadata = COALESCE(metadata, '{}'::jsonb) || $2::jsonb, updated_at = NOW()
+         WHERE id = $1 AND status = 'processing'`,
+        [postId, JSON.stringify({ moduleInterrupted: true,
+          lastError: { message: 'Module disabled during publishing; inspect provider receipts before retrying',
+            effectState: 'UNKNOWN', at: new Date().toISOString() } })],
+      );
+    }
+    await current.close(true);
+    worker = null;
+  }
+  if (queueEvents) { await queueEvents.close(); queueEvents = null; }
+  if (queue) { await queue.close(); queue = null; }
 }
 
 module.exports = {
@@ -729,4 +791,6 @@ module.exports = {
   publishedPlatforms,
   publishToPlatform,
   close,
+  setActivityGuard,
+  assertRetryable,
 };

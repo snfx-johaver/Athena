@@ -158,6 +158,13 @@
 
   async function getJSON(url) {
     const r = await fetch(url, { cache: 'no-store', credentials: 'same-origin', signal: AbortSignal.timeout(15000) });
+    if (!r.ok && [404, 409].includes(r.status) && url === STATUS_URL) {
+      const error = await r.json();
+      if (['MODULE_DISABLED', 'MODULE_NOT_INSTALLED'].includes(error.code)) {
+        resetArchitecture();
+        throw new Error(error.error);
+      }
+    }
     if (!r.ok) throw new Error('HTTP ' + r.status);
     return r.json();
   }
@@ -2034,6 +2041,7 @@
   }
 
   async function loadArchitecture(force) {
+    if (!window.SNFXProductModules?.architecture?.enabled) return;
     const list = hosts();
     if (!list.length) return;
     if (state.loaded && !force) { paintAll(); return; }
@@ -2091,6 +2099,7 @@
     if (pollTimer) clearInterval(pollTimer);
     let pollPending = false;
     pollTimer = setInterval(async () => {
+      if (!window.SNFXProductModules?.architecture?.enabled) { resetArchitecture(); return; }
       if (pollPending || current.busy || document.hidden || !Array.from(hosts()).some(host => host.getClientRects().length)) return;
       pollPending = true;
       try {

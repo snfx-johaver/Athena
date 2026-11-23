@@ -11,6 +11,85 @@
   let heroSubtitleEditor = null;
   const customEditors = {};  // { pageId: { title: QuillInstance, body: QuillInstance } }
   let msClientId = '';
+  let productModuleStates = {};
+  let productModuleDefinitions = [];
+
+  function moduleInstalled(id) { return productModuleStates[id]?.installed === true; }
+
+  async function loadProductModules() {
+    const response = await fetch('/api/admin/modules', { headers: headers(), cache: 'no-store' });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || 'Module status unavailable');
+    productModuleStates = result.selection.modules;
+    productModuleDefinitions = result.modules;
+    const list = document.getElementById('modules-list');
+    list.replaceChildren();
+    for (const module of result.modules) {
+      const card = document.createElement('section');
+      card.className = 'content-block';
+      const title = document.createElement('h3');
+      title.textContent = `${module.name} ${module.version} - ${module.state}`;
+      const description = document.createElement('p');
+      description.textContent = module.description;
+      const details = document.createElement('p');
+      details.textContent = `Dependencies: ${module.dependencies.join(', ')}. ${module.prerequisites.join(' ')} Health: ${module.health.status}${module.health.error ? ' - ' + module.health.error : ''}${module.health.missing?.length ? ' - missing ' + module.health.missing.join(', ') : ''}. Data: ${module.persistentState.join(', ')} (preserved on uninstall).`;
+      card.append(title, description, details);
+      const actions = !module.installed ? ['install'] : [module.enabled ? 'disable' : 'enable', 'uninstall'];
+      if (module.enabled && module.health.status === 'degraded') actions.unshift('enable');
+      for (const action of actions) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'btn';
+        button.textContent = action === 'enable' && module.enabled ? 'Retry activation' : action[0].toUpperCase() + action.slice(1);
+        button.addEventListener('click', async () => {
+          if (action === 'uninstall' && !window.confirm(`Uninstall ${module.name}? Data and history are preserved.`)) return;
+          button.disabled = true;
+          const status = document.getElementById('modules-status');
+          status.textContent = `${action} in progress; waiting for confirmed lifecycle/deployment...`;
+          try {
+            if (!csrfToken) await fetchCsrf();
+            const res = await fetch(`/api/admin/modules/${module.id}/${action}`, { method: 'POST', headers: headers(), body: '{}' });
+            const value = await res.json();
+            if (!res.ok) throw new Error(value.error || 'Module action not confirmed');
+            await loadProductModules();
+            await loadContent();
+            status.textContent = `${module.name}: ${action} confirmed; data preserved.`;
+          } catch (error) {
+            status.textContent = error.message;
+            try { await loadProductModules(); } catch (refreshError) { status.textContent += '. ' + refreshError.message; }
+          } finally { button.disabled = false; }
+        });
+        card.appendChild(button);
+      }
+      if (module.installed) {
+        const configure = document.createElement('a');
+        configure.className = 'btn';
+        configure.href = module.id === 'tubeqr' ? '#layout'
+          : module.id === 'architecture' ? '#integrations/tools' : '#integrations/' + module.configuration;
+        configure.textContent = 'Configure';
+        card.appendChild(configure);
+      }
+      list.appendChild(card);
+    }
+    document.querySelectorAll('.integration-section-nav [data-integration-group]').forEach(link => {
+      if (['social', 'media'].includes(link.dataset.integrationGroup)) link.hidden = !moduleInstalled(link.dataset.integrationGroup);
+    });
+    document.querySelectorAll('.template-card').forEach(card => {
+      const owner = productModuleDefinitions.find(module => module.siteTemplates.includes(card.dataset.template));
+      card.classList.toggle('hidden', !!owner && !moduleInstalled(owner.id));
+    });
+    document.getElementById('int-arch-refresh').disabled = !productModuleStates.architecture?.enabled;
+    document.getElementById('int-arch-save-overlays').disabled = !moduleInstalled('architecture');
+    for (const id of ['pe-share-linkedin', 'pe-share-instagram']) {
+      const input = document.getElementById(id);
+      input.disabled = !productModuleStates.social?.enabled;
+      if (input.disabled) input.checked = false;
+    }
+  }
+
+  document.getElementById('modules-refresh').addEventListener('click', () => {
+    void loadProductModules().catch(error => { document.getElementById('modules-status').textContent = error.message; });
+  });
   const publicSettingsReady = fetch('/api/settings/public', { cache: 'no-store' })
     .then(res => res.json())
     .then(settings => {
@@ -219,11 +298,13 @@
     return false;
   }
 
-  function showDashboard() {
+  async function showDashboard() {
     document.getElementById('credential-setup-screen').classList.add('hidden');
     document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: true } }));
     document.getElementById('login-screen').classList.add('hidden');
     document.getElementById('admin-dashboard').classList.remove('hidden');
+    try { await loadProductModules(); }
+    catch (error) { document.getElementById('modules-status').textContent = error.message; }
     loadDashboard();
     loadContent();
     loadPosts();
@@ -473,6 +554,7 @@
     music: 'administration',
     settings: 'administration',
     updates: 'administration',
+    modules: 'administration',
   };
 
   const panelLabels = {
@@ -493,6 +575,7 @@
     music: 'Music',
     settings: 'Settings',
     updates: 'Updates',
+    modules: 'Modules',
   };
 
   function activateAdminPanel(panel, updateLocation = true) {
@@ -601,7 +684,8 @@
       else button.removeAttribute('aria-current');
     });
     document.querySelectorAll('[data-integration-section]').forEach(section => {
-      section.hidden = section.dataset.integrationSection !== group;
+      section.hidden = section.dataset.integrationSection !== group
+        || ['social', 'media'].includes(group) && !moduleInstalled(group);
     });
     const summary = document.getElementById('integration-group-summary');
     if (summary) summary.textContent = integrationGroupCopy[group];
@@ -947,7 +1031,7 @@
     if (!pgEl) return;
 
     try {
-      const res = await fetch('/social/api/status', { headers: headers() });
+      const res = await fetch(moduleInstalled('social') ? '/social/api/status' : '/api/admin/storage/status', { headers: headers() });
       if (!res.ok) throw new Error('Failed');
       const status = await res.json();
 
@@ -1393,7 +1477,9 @@
   const refreshSocialPreviewImage = setupSocialPreviewImage();
 
   async function loadContent() {
-    const content = await (await fetch('/api/content')).json();
+    const response = await fetch('/api/content?editor=1', { cache: 'no-store' });
+    if (!response.ok) throw new Error('Site Editor content unavailable');
+    const content = await response.json();
     sectionTitleFallbacks = content.titleFallbacks || {};
     sectionVersions = content.sectionVersions || {};
     const hero = content.hero || {};
@@ -1900,6 +1986,8 @@
     if (!card) return;
     {
       const template = card.dataset.template;
+      const owner = productModuleDefinitions.find(module => module.siteTemplates.includes(template));
+      if (owner && !owner.installed) { message(`Install ${owner.name} in Admin Modules before adding its page.`); return; }
       const builtinId = card.dataset.builtinId; // e.g. 'blog', 'tubeqr', 'infra', 'social'
       const builtinTemplates = new Set(['blog', 'tubeqr', 'infra', 'social']);
       // The Command cockpit and the Kometa page are private-first — neither may
@@ -3234,12 +3322,17 @@
             }),
           });
           const socialPost = await socialRes.json();
+          if (!socialRes.ok) throw new Error(socialPost.error || 'Social scheduling was not confirmed');
           if (socialPost.id) {
-            await fetch(`/social/api/posts/${socialPost.id}/publish-now`, { method: 'POST', headers: headers() });
-            statusEl.textContent = '✓ Post saved & shared to ' + platforms.join(', ');
+            const scheduled = await fetch(`/social/api/posts/${socialPost.id}/publish-now`, { method: 'POST', headers: headers() });
+            const receipt = await scheduled.json();
+            if (!scheduled.ok) throw new Error(receipt.error || 'Social publishing was not queued');
+            statusEl.textContent = '✓ Post saved; social publishing queued for ' + platforms.join(', ') + ' (not yet confirmed)';
+          } else {
+            throw new Error('Social scheduling returned no post identity');
           }
         } catch (e) {
-          statusEl.textContent = '✓ Post saved (social share failed)';
+          statusEl.textContent = 'Post saved; social share not confirmed: ' + e.message;
         }
       }
 
@@ -3777,7 +3870,7 @@
   applyFrostIntegrationMode(null);
 
   async function loadIntegrations() {
-    void loadSocialReportAccess('google');
+    if (moduleInstalled('social')) void loadSocialReportAccess('google');
     void loadNativeInventorySettings();
     integrationsLoaded = false;
     await refreshFrostRuntime();
@@ -3852,6 +3945,14 @@
       document.getElementById('int-sonarr-key').value = '';
       document.getElementById('int-sonarr-key').placeholder = data.sonarrApiKey || '(not set)';
       applyAdditionalCuratorFields(data);
+      document.getElementById('int-sabnzbd-monitoring').checked = data.sabnzbdMonitoringEnabled === true;
+      const monitoring = data.connectionMonitoring || {};
+      document.getElementById('int-connections-enabled').checked = monitoring.enabled === true;
+      document.getElementById('int-connections-groups').value = (monitoring.groupIds || []).join(', ');
+      document.getElementById('int-connections-interval').value = monitoring.intervalMs ?? 300000;
+      document.getElementById('int-connections-host').value = monitoring.host || '';
+      document.getElementById('int-connections-signal').checked = monitoring.signalEnabled === true;
+      document.getElementById('int-connections-whatsapp-mux').checked = monitoring.whatsappMultiplexed === true;
 
       applyMcpToForm(data);
 
@@ -4264,6 +4365,9 @@
 
     const result = document.createElement('div');
     result.className = 'mcp-server-result';
+    const idHint = document.createElement('small');
+    idHint.className = 'mcp-server-result';
+    idHint.textContent = server.id ? 'Monitoring ID: ' + server.id : 'Save and reload to get this server monitoring ID.';
 
     testBtn.addEventListener('click', () => testMcpServer(url.value.trim(), result, testBtn));
     removeBtn.addEventListener('click', () => {
@@ -4272,7 +4376,7 @@
       if (!list.querySelector('.mcp-server-row')) renderMcpServers([]);
     });
 
-    row.append(name, url, enableLabel, testBtn, removeBtn, result);
+    row.append(name, url, enableLabel, testBtn, removeBtn, result, idHint);
     return row;
   }
 
@@ -4487,6 +4591,15 @@
       radarrApiKey: document.getElementById('int-radarr-key').value.trim(),
       sonarrUrl: document.getElementById('int-sonarr-url').value.trim(),
       sonarrApiKey: document.getElementById('int-sonarr-key').value.trim(),
+      sabnzbdMonitoringEnabled: document.getElementById('int-sabnzbd-monitoring').checked,
+      connectionMonitoring: {
+        enabled: document.getElementById('int-connections-enabled').checked,
+        groupIds: document.getElementById('int-connections-groups').value.split(',').map(id => id.trim()).filter(Boolean),
+        intervalMs: Number(document.getElementById('int-connections-interval').value),
+        host: document.getElementById('int-connections-host').value.trim(),
+        signalEnabled: document.getElementById('int-connections-signal').checked,
+        whatsappMultiplexed: document.getElementById('int-connections-whatsapp-mux').checked,
+      },
       mcpServers: collectMcpServers(),
       lokiUrl: document.getElementById('int-arch-loki').value.trim(),
       grafanaUrl: document.getElementById('int-arch-grafana').value.trim(),
@@ -4825,12 +4938,12 @@
     databaseSettingsLoaded = false;
     document.getElementById('db-save-btn').disabled = true;
     document.getElementById('db-reload-btn').disabled = true;
-    void loadSocialReportAccess('linkedin');
+    if (moduleInstalled('social')) void loadSocialReportAccess('linkedin');
     const statusEl = document.getElementById('db-save-status');
     statusEl.className = 'status-msg';
     statusEl.textContent = 'Loading database and social settings...';
     try {
-      const res = await fetch('/social/api/admin/settings', { headers: headers(), cache: 'no-store' });
+      const res = await fetch('/api/admin/storage/settings', { headers: headers(), cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
       const settings = await res.json();
       if (!settings || typeof settings !== 'object' || Array.isArray(settings)
@@ -4954,7 +5067,7 @@
     const liStatus = document.getElementById('db-li-status');
     const embStatus = document.getElementById('db-emb-status');
     try {
-      const res = await fetch('/social/api/status', { headers: headers() });
+      const res = await fetch(moduleInstalled('social') ? '/social/api/status' : '/api/admin/storage/status', { headers: headers() });
       if (!res.ok) throw new Error('Status check failed');
       const status = await res.json();
 
@@ -5032,7 +5145,7 @@
           user: document.getElementById('db-pg-user').value,
           password: document.getElementById('db-pg-password').value || '••••••••',
         };
-        const res = await fetch('/social/api/admin/test-db', {
+        const res = await fetch('/api/admin/storage/test-db', {
           method: 'POST',
           headers: headers(),
           body: JSON.stringify(body),
@@ -5125,8 +5238,9 @@
         },
       };
 
+      if (!moduleInstalled('social')) { delete settings.linkedin; delete settings.instagram; }
       try {
-        const res = await fetch('/social/api/admin/settings', {
+        const res = await fetch('/api/admin/storage/settings', {
           method: 'PUT',
           headers: headers(),
           body: JSON.stringify(settings),
@@ -5183,7 +5297,7 @@
       statusEl.textContent = 'Validating settings and starting the site knowledge rebuild...';
       statusEl.className = 'integration-status warning';
       try {
-        const saveRes = await fetch('/social/api/admin/settings', {
+        const saveRes = await fetch('/api/admin/storage/settings', {
           method: 'PUT',
           headers: headers(),
           body: JSON.stringify({ embeddings: embeddingSettings }),
@@ -5192,7 +5306,7 @@
         if (!saveRes.ok) throw new Error(saveResult.error || 'Embedding settings could not be saved');
 
         if (!saveResult.embeddingsRebuildStarted) {
-          const rebuildRes = await fetch('/social/api/admin/embeddings/rebuild', {
+          const rebuildRes = await fetch('/api/admin/storage/embeddings/rebuild', {
             method: 'POST',
             headers: headers(),
             body: JSON.stringify({ limit: 500 }),

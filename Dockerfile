@@ -7,7 +7,7 @@
 FROM node:24.22.1-alpine AS deps
 WORKDIR /app
 ENV NODE_ENV=production
-COPY package*.json ./
+COPY package.json package-lock.json ./
 # Skip ytdlp-nodejs's unverified "latest" binary download, not required native
 # module setup or our prepare lifecycle. The production hook inventory is
 # guarded by tests/dockerfile-prepare-script.js; review it when dependencies change.
@@ -28,11 +28,14 @@ ENV NODE_ENV=production \
 # failures. The fix is not to unpin it -- unpinning is what caused the freeze --
 # but to bump this ARG deliberately, which invalidates the layer below it.
 #
-# The `update-yt-dlp` User Script upgrades the running container daily, so this
-# pin is only the floor a fresh build starts from. Bump it occasionally.
+# Update this pin through a reviewed image build. No private host updater is
+# required, and the container does not mutate its packaged executable.
 ARG YTDLP_VERSION=2026.10.26
 RUN apk add --no-cache python3 py3-pip ffmpeg wget \
-    && pip3 install --break-system-packages "yt-dlp==${YTDLP_VERSION}"
+    && pip3 install --break-system-packages "yt-dlp==${YTDLP_VERSION}" \
+    && test -x /usr/bin/yt-dlp \
+    && ln -s /usr/bin/yt-dlp /usr/local/bin/yt-dlp \
+    && /usr/local/bin/yt-dlp --version
 
 WORKDIR /app
 
@@ -57,6 +60,7 @@ COPY integrations/openclaw/contracts/FORGE.md integrations/openclaw/contracts/GR
 COPY lib/ ./lib/
 COPY social/ ./social/
 COPY migrate/ ./migrate/
+COPY scripts/athena-module-seed.cjs ./scripts/athena-module-seed.cjs
 COPY public/ ./public/
 
 # Create data directory (will be mounted as volume)

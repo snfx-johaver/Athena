@@ -37,7 +37,7 @@ async function main() {
       assert.equal(program, 'docker');
       assert.equal(fs.readFileSync(lock, 'utf8'), String(process.pid), 'use the actual updater lock throughout native operations');
       calls.push(args);
-      assert(args.includes(root) && args.includes('-T') && args.includes('frost'));
+      assert(args.includes(root) && args.includes('-T') && args.includes('gateway'));
       const name = args[args.indexOf('--name') + 1];
       return JSON.stringify({ id: `native-${name}`, name, enabled: false, agentId: 'main', sessionTarget: 'isolated',
         schedule: { kind: 'cron', expr: args[args.indexOf('--cron') + 1], tz: args[args.indexOf('--tz') + 1] },

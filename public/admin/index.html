@@ -202,6 +202,7 @@
         <a href="#music" class="sidebar-link" data-panel="music">Music</a>
         <a href="#settings" class="sidebar-link" data-panel="settings">Settings</a>
         <a href="#updates" class="sidebar-link" data-panel="updates">Updates</a>
+        <a href="#modules" class="sidebar-link" data-panel="modules">Modules</a>
       </div>
     </nav>
 
@@ -279,12 +280,20 @@
           <span class="icon" aria-hidden="true">⚙️</span> Settings
         </a>
         <a href="#updates" class="sidebar-link" data-panel="updates">Updates</a>
+        <a href="#modules" class="sidebar-link" data-panel="modules">Modules</a>
         </div>
       </nav>
     </aside>
 
     <!-- Main Content Area -->
     <main class="admin-main" id="admin-main">
+      <section class="panel" id="panel-modules" aria-labelledby="modules-heading">
+        <h2 id="modules-heading">Modules</h2>
+        <p>Install product modules, then enable them. Visibility and provider settings do not install a module. Disable or uninstall preserves data and history.</p>
+        <button type="button" class="btn" id="modules-refresh">Refresh modules</button>
+        <p id="modules-status" role="status" aria-live="polite"></p>
+        <div id="modules-list"></div>
+      </section>
       <!-- Dashboard Panel -->
       <div class="panel active" id="panel-dashboard">
         <!-- Animated mesh background -->
@@ -1177,6 +1186,35 @@
               </div>
             </div>
             <small class="form-hint">Leave a URL blank to use its environment variable. Leave a key blank to keep the saved key unchanged. The configured count is not a connection test. Media Pulse refreshes read evidence only; every provider action requires separate confirmation. Profilarr requires its v2 API with appropriate read/write permissions.</small>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-sabnzbd-monitoring" /> Collect SABnzbd queue/history evidence while Media is enabled</label>
+              <small class="form-hint">Off by default. Uses the configured URL/key above; retained history deduplication survives module disable and uninstall.</small>
+            </div>
+          </div>
+
+          <div class="content-block" data-integration-section="tools">
+            <h3>Platform connection monitoring</h3>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-connections-enabled" /> Collect configured connection evidence</label>
+              <small class="form-hint">Core monitoring is independent of optional modules. The Media group is excluded while Media is disabled. Failures remain UNKNOWN.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-connections-groups">Configured MCP server IDs (comma-separated)</label>
+              <input type="text" id="int-connections-groups" class="input" placeholder="IDs from the MCP server list" />
+              <small class="form-hint">Explicit monitoring selection does not enable these servers for chat tools.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-connections-interval">Interval (milliseconds)</label>
+              <input type="number" id="int-connections-interval" class="input" min="15000" max="604800000" value="300000" />
+            </div>
+            <div class="form-group">
+              <label for="int-connections-host">Optional monitoring host label</label>
+              <input type="text" id="int-connections-host" class="input" maxlength="120" />
+            </div>
+            <div class="form-group">
+              <label><input type="checkbox" id="int-connections-whatsapp-mux" /> The selected WhatsApp endpoint is its multiplexing proxy</label>
+              <label><input type="checkbox" id="int-connections-signal" /> Observe Signal through private SIGNAL_API_URL / SIGNAL_API_TOKEN configuration</label>
+            </div>
           </div>
 
           <!-- Architecture discovery -->
@@ -2335,7 +2373,7 @@
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=2"></script>
   <script src="/js/account-security.js?v=1"></script>
-  <script src="/js/admin.js?v=126"></script>
+  <script src="/js/admin.js?v=127"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

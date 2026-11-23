@@ -1,9 +1,14 @@
 {
-  "name": "athena",
+  "name": "athena-${ATHENA_INSTANCE:-local}",
   "services": {
     "app": {
       "build": ".",
       "image": "athena-local:source",
+      "labels": {
+        "org.athena.product": "athena",
+        "org.athena.component": "app",
+        "net.unraid.docker.icon": "file://${ATHENA_ICON_PATH:?Install the bundled Athena fox PNG locally}"
+      },
       "restart": "unless-stopped",
       "init": true,
       "stop_grace_period": "30s",
@@ -41,6 +46,11 @@
     },
     "db": {
       "image": "postgres:16.6-alpine",
+      "labels": {
+        "org.athena.product": "athena",
+        "org.athena.component": "db",
+        "net.unraid.docker.icon": "file://${ATHENA_ICON_PATH:?Install the bundled Athena fox PNG locally}"
+      },
       "restart": "unless-stopped",
       "env_file": ["./state/secrets/database.env"],
       "volumes": ["./database:/var/lib/postgresql/data"],
@@ -54,6 +64,11 @@
     },
     "redis": {
       "image": "redis:7.4.2-alpine",
+      "labels": {
+        "org.athena.product": "athena",
+        "org.athena.component": "redis",
+        "net.unraid.docker.icon": "file://${ATHENA_ICON_PATH:?Install the bundled Athena fox PNG locally}"
+      },
       "restart": "unless-stopped",
       "command": ["redis-server", "--save", "", "--appendonly", "no"],
       "networks": ["backend"],
