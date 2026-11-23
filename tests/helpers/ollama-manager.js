@@ -22,6 +22,7 @@ module.exports = async function ollamaManagerContracts() {
     let installed = [{ name: 'active:latest', digest: 'original', size: 1024 }];
     let signal;
     const fetchImpl = async (url, init = {}) => {
+      init.signal?.throwIfAborted();
       calls.push({ path: new URL(url).pathname, method: init.method || 'GET', body: init.body });
       assert.equal(init.redirect, 'error');
       assert.equal(init.headers.Authorization, 'Bearer fixture-private-key');
