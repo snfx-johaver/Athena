@@ -19,9 +19,7 @@ const WIDGET_CONTEXT_PATTERNS = [
   ['agent-tasks', /\b(agent tasks?|agent jobs?|delegated tasks?|openclaw tasks?|copilot tasks?)\b/i],
   ['curator-galaxy', /\b(curator galaxy|movie galaxy|plex galaxy|movie librar|filmcollectie|film galaxy)\b/i],
   ['infrastructure', /\b(infrastructure|cpu|gpu|disk|storage|nas|unraid|synology|host uptime)\b/i],
-  ['service', /\b(agent services?|service status|runtime status|openclaw status|hermes status)\b/i],
-  ['site', /\b(site status|website status|website availability|snfx status|public site)\b/i],
-  ['pulse', /\b(stack pulse|host load|system load|speech queue)\b/i],
+  ['pulse', /\b(stack pulse|host load|system load|speech queue|agent services?|service status|runtime status|openclaw status|hermes status|site status|website status|website availability|snfx status|public site)\b/i],
   ['activity', /\b(frost activity|recent activity|model activity|recent actions?)\b/i],
   ['section-metrics', /\b(social(?: widget|metrics|stats|scheduler)?|website sections?|website actions?|section metrics|blog metrics|site sections?)\b/i],
   ['github', /\b(github|repository activity|repo activity)\b/i],
@@ -55,9 +53,7 @@ const WIDGET_COMMAND_TARGETS = [
   ['curator-galaxy', 'Curator Galaxy', ['movie galaxy', 'plex galaxy']],
   ['clock', 'Clock', ['time']],
   ['weather', 'Weather', ['forecast']],
-  ['site', 'Site status', ['website status']],
-  ['service', 'Agent services', ['services']],
-  ['pulse', 'Stack pulse', []],
+  ['pulse', 'Stack pulse', ['site', 'site status', 'website status', 'service', 'service status', 'agent services', 'services']],
   ['activity', 'Activity', ['frost activity']],
   ['section-metrics', 'Social', ['social widget', 'social metrics', 'social stats', 'social scheduler', 'website sections', 'website actions', 'section metrics']],
   ['infrastructure', 'Infrastructure', []],
@@ -439,6 +435,9 @@ function parseExplicitWidgetSyntax(input) {
     const suffix = ['open', 'expand'].includes(action) ? keepOpen : '';
     const match = new RegExp(
       `^${politePrefix}${verbs}\\s+(?:the\\s+)?(.+?)\\s+widget${suffix}\\s*[.!?]*$`,
+      'i'
+    ).exec(input) || new RegExp(
+      `^${politePrefix}${verbs}\\s+(?:the\\s+)?(site|services?)${suffix}\\s*[.!?]*$`,
       'i'
     ).exec(input);
     if (!match) continue;

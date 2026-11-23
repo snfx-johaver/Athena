@@ -62,7 +62,7 @@ async function main() {
   const imports = original.match(/'\.\/floatingWidgets\.js\?v=\d+'/g);
   assert.equal(imports?.length, 1, 'floating module substitution must match exactly once');
   const source = original.replace(imports[0], JSON.stringify(floatingUrl));
-  const { createWidgetLayoutStore, validWidgetLayout } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const { createWidgetLayoutStore, validWidgetLayout, pulseWidgetLayout } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   const serverSource = read('server.js');
   const csrfStart = serverSource.indexOf('function verifyCsrfUnsafe(');
   const csrfEnd = serverSource.indexOf('\n}', serverSource.indexOf('function verifyCsrf(', csrfStart)) + 2;
@@ -155,6 +155,26 @@ async function main() {
         ...['column', 'order', 'minimized', 'removed', 'rail'].map(key => ({
           ...layout(), widgets: { clock: { ...layout().widgets.clock, [key]: 'invalid' } },
         }))]) assert.throws(() => validateWidgetLayout(value));
+    });
+    await check('unified pulse preserves and persists canonical placement or the first former card without duplicates', async () => {
+      const site = { rail: 'left', column: 2, order: 3, minimized: false, removed: false };
+      const service = { rail: 'right', column: 1, order: 4, minimized: true, removed: false };
+      const pulse = { ...service, removed: true, span: 2,
+        floating: { x: 20, y: 40, width: 520, height: 600 } };
+      for (const [widgets, expected] of [
+        [{ site, service, pulse }, { pulse }],
+        [{ pulse, service, site }, { pulse }],
+        [{ site, service }, { pulse: site }],
+        [{ service }, { pulse: service }],
+        [{ clock: site }, { clock: site }],
+      ]) {
+        assert.deepEqual(pulseWidgetLayout(widgets), expected);
+        assert.deepEqual(validateWidgetLayout({ columns: { left: 3, right: 2 }, widgets }).widgets, expected);
+        assert.deepEqual(pulseWidgetLayout(expected), expected, 'migration must be idempotent');
+        const repository = createWidgetLayoutRepository(new MemoryPool());
+        await repository.save('pulse-migration-fixture', 0, { columns: { left: 3, right: 2 }, widgets });
+        assert.deepEqual((await repository.get('pulse-migration-fixture')).layout.widgets, expected);
+      }
     });
     await check('six-column layouts validate and round-trip while seventh columns are rejected', async () => {
         const value = { columns: { left: 6, right: 6 },
@@ -620,6 +640,7 @@ async function main() {
         const { document, window, localStorage, panel, heading, controls, node, agentWidgets, visualWidgets, mediaWidgets } = deps;
         const nativeDataWidgets = mediaWidgets;
         const activityWidgetLayout = deps.activityWidgetLayout;
+        const pulseWidgetLayout = deps.pulseWidgetLayout;
         const nativeActivityEnabled = false, nativeRequestView = null;
         const actList = { replaceChildren() {} }, agentTasksList = { replaceChildren() {} }, agentTasksSummary = {};
         const agentTaskFlow = { reset() {} };
@@ -651,6 +672,7 @@ async function main() {
           get ready() { return widgetPreferencesReady; }
         };
       `)(factory, {
+        pulseWidgetLayout,
         activityWidgetLayout: new Function(read('public/js/frost/nativeActivity.js').replace(/^export /gm, '')
           + '; return activityWidgetLayout;')(),
         agentWidgets: { start() {}, stop() { agentResets++; } },
