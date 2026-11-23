@@ -15,6 +15,7 @@ const suites = [
   'media-workbench.js',
   'media-processing.js',
   'service-collectors.js',
+  'product-modules.js',
   'frost-simple-commands.js',
   'frost-native-entry.js',
   'openclaw-conversation.js',

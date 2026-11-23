@@ -154,10 +154,11 @@ async function main() {
   const missing = { ...report, website: { state: 'setup_required', message: 'Configure reports' }, linkedin: { state: 'permission_required', message: 'Reconnect' } };
   for (const tab of ['overview', 'linkedin', 'website', 'articles']) assert.ok(!view.buildView(missing, tab, false).includes('NaN'));
 
-  for (const [query, hash, expectedScroll] of [
+  for (const [query, hash, expectedScroll, socialEnabled = true] of [
     ['?socialView=insights&insightTab=website', '#social', 1],
     ['?socialView=insights&insightTab=website', '#blog', 0],
     ['?socialView=scheduling', '#social', 0],
+    ['?socialView=insights&insightTab=website', '#social', 0, false],
   ]) {
     const frames = [], nodes = new Map(), events = new Map(), input = new Map(), refresh = new Map();
     const node = () => ({ dataset: {}, hidden: false, textContent: '', value: '',
@@ -176,7 +177,8 @@ async function main() {
       scrolls++;
     } };
     const context = {
-      window: { addEventListener(name, fn) { input.set(name, fn); },
+      window: { SNFXProductModules: { social: { installed: true, enabled: socialEnabled } },
+        addEventListener(name, fn) { input.set(name, fn); },
         ScrollTrigger: {
           addEventListener(name, fn) { refresh.set(name, fn); },
           removeEventListener(name, fn) { if (refresh.get(name) === fn) refresh.delete(name); },
@@ -214,7 +216,8 @@ async function main() {
     } else {
       assert.equal(refresh.size, 0, 'unrelated views never subscribe to layout-driven scrolling');
     }
-    events.get('snfx-auth')({ detail: { authenticated: false } });
+    if (socialEnabled) events.get('snfx-auth')({ detail: { authenticated: false } });
+    else assert.equal(events.has('snfx-auth'), false, 'disabled Social registers no listener');
     assert.equal(refresh.size, 0, 'auth teardown removes the global layout listener');
   }
 
