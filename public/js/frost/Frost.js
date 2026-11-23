@@ -4866,7 +4866,7 @@ async function setupVoice() {
         && typeof q.depth === 'number' && isFinite(q.depth)
         && typeof q.maxDepth === 'number' && isFinite(q.maxDepth);
       if (qOk) {
-        rows.queue.set(`${q.depth} now · ${q.maxDepth} peak`);
+        rows.queue.set(`${q.depth} now · ${q.maxDepth} peak since restart`);
         surfaceEls.renderMarks(surfaceEls.queueMarks, q.depth, 39, true);
         measured = true;
       } else {
