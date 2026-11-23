@@ -1,5 +1,4 @@
 .frost-control-widget {
-  --text-muted: color-mix(in srgb, var(--text) 72%, var(--bg));
   --control-muted: #8196ab;
   --control-blue: #67b6ff;
   --control-healthy: #5ac6d2;
@@ -22,7 +21,6 @@
 }
 .frost-control-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
 .frost-control-freshness { flex: 1 1 100%; font-size: .64rem; color: var(--text-muted); }
-.frost-cc-widget .frost-control-widget[data-kind] :is(button.frost-control-button, select) { padding: 5px 8px; font-size: .66rem; min-height: 30px; }
 .frost-control-composition { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: center; }
 .frost-control-graphic { position: relative; min-width: 0; width: 100%; height: 180px; overflow: hidden; }
 .frost-control-widget[data-kind="frost-awareness"] .frost-control-graphic { height: 150px; }

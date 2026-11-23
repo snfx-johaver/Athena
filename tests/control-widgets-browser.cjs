@@ -200,6 +200,121 @@ async function main() {
     await client.wait('document.querySelectorAll(".frost-control-widget").length === 5 && [...document.querySelectorAll(".frost-control-widget")].every(x=>x.getAttribute("aria-busy")==="false")', 'five native cards');
     await client.evaluate(badge);
     assert.equal(await client.evaluate('document.querySelectorAll(".frost-control-widget").length'), 5);
+    const typography = async theme => {
+      await client.evaluate(`document.documentElement.dataset.theme=${JSON.stringify(theme)}`);
+      await client.wait(`[...document.querySelectorAll('[data-widget-id] .frost-cc-title')].every(x=>
+        getComputedStyle(x).color===${JSON.stringify(theme === 'light' ? 'rgb(86, 97, 118)' : 'rgb(102, 102, 102)')})`,
+      'mounted headings finish their theme transition');
+      await client.evaluate(`(()=>{
+        const probe=document.createElement('section');
+        probe.id='typography-fixture';
+        probe.className='frost-cc-widget frost-cc-panel';
+        probe.style.cssText='position:fixed;left:24px;top:24px;width:360px;z-index:99998;padding:16px;background:var(--card-bg)';
+        probe.innerHTML=\`
+          <h2 class="frost-cc-title">Synthetic typography fixture</h2>
+          <div class="frost-cc-widget-heading"><h2 class="frost-cc-title">Widget heading</h2></div>
+          <div class="frost-cc-system"><h3>Infrastructure item</h3></div>
+          <a class="frost-cc-github-repo-link">Repository item</a>
+          <div class="frost-todo-row"><button class="frost-todo-task-copy"><span class="frost-todo-task-title">Task item</span><small>Task subitem</small></button></div>
+          <div class="frost-media-widget"><div class="frost-media-result"><div><strong>Music item</strong><span>Music subitem</span></div></div></div>
+          <div class="frost-cc-agent-metrics"><div class="frost-cc-agent-metric"><span class="frost-cc-agent-metric-value">Agent value</span></div></div>
+          <div class="frost-cc-agent-briefing"><span class="frost-cc-agent-metric-value">Supporting agent briefing</span></div>
+          <dl class="frost-cc-kv"><dt>Field label</dt><dd>Field value</dd></dl>
+          <p class="frost-request-flow-request">Actual model was not reported in this request evidence. No native tool calls were observed. This does not confirm that a requested action ran.</p>
+          <p class="frost-media-help">Supporting playback text</p>
+          <div class="frost-media-track"><span class="frost-media-album">Album subitem</span></div>
+          <p class="frost-native-message" data-state="error">Visible error</p>
+          <div class="frost-cc-weather-view"><button>Daily</button><button aria-pressed="true">Hourly</button></div>
+          <div class="frost-control-widget" data-kind="network"><div class="frost-control-toolbar"><button class="frost-control-button">Refresh</button><select><option>Balanced</option></select></div></div>
+          <div class="frost-native-toolbar"><input aria-label="Synthetic field" placeholder="Search"><select><option>List</option></select><button data-widget-icon="refresh" aria-label="Synthetic refresh"></button></div>
+          <div class="frost-native-field"><textarea aria-label="Synthetic multiline field"></textarea></div>
+          <pre><code>const sample = true;</code></pre>\`;
+        document.querySelector('.frost-cc-surface').append(probe);
+      })()`);
+      const readTypography = () => client.evaluate(`(()=>{
+        const root=document.getElementById('typography-fixture');
+        const style=x=>{const s=getComputedStyle(x);return {className:x.className,family:s.fontFamily,size:s.fontSize,weight:s.fontWeight,
+          style:s.fontStyle,line:s.lineHeight,color:s.color,opacity:s.opacity,tracking:s.letterSpacing,transform:s.textTransform,
+          height:s.height,border:s.borderTopWidth,background:s.backgroundColor}};
+        return {
+          headings:[...document.querySelectorAll('[data-widget-id] .frost-cc-title, #typography-fixture .frost-cc-title')].map(style),
+          primary:[...root.querySelectorAll('.frost-cc-system h3,.frost-cc-github-repo-link,.frost-todo-task-title,.frost-media-result strong,.frost-cc-agent-metric-value,.frost-cc-kv dd')].filter(x=>!x.closest('.frost-cc-agent-briefing')).map(style),
+          secondary:[...root.querySelectorAll('.frost-todo-task-copy small,.frost-media-result span,.frost-cc-kv dt,.frost-media-album')].map(style),
+          supporting:[...root.querySelectorAll('.frost-request-flow-request,.frost-media-help,.frost-cc-agent-briefing .frost-cc-agent-metric-value')].map(style),
+          buttons:[...root.querySelectorAll('.frost-cc-weather-view button,.frost-control-button')].map(style),
+          fields:[...root.querySelectorAll('input,select')].map(style),
+          textarea:style(root.querySelector('textarea')),code:style(root.querySelector('code')),
+          error:style(root.querySelector('.frost-native-message')),
+          selected:style(root.querySelector('[aria-pressed="true"]')),
+          icon:style(root.querySelector('[data-widget-icon]')),
+          supportingWidth:root.querySelector('.frost-request-flow-request').scrollWidth,
+          cardWidth:root.clientWidth
+        };
+      })()`);
+      const assertTypography = (result, mobile = false) => {
+        const heading = result.headings[0];
+        assert.equal(heading.weight, '700', 'Clock heading weight remains the baseline');
+        for (const h of result.headings) for (const key of ['family', 'size', 'weight', 'style', 'line', 'color', 'tracking', 'transform']) {
+          assert.equal(h[key], heading[key], 'Every mounted widget heading matches Clock: ' + key);
+        }
+        for (const item of result.primary) {
+          assert.equal(item.family, result.primary[0].family, 'Primary items share one UI family');
+          assert.equal(item.size, '13px'); assert.equal(item.weight, '500');
+          assert.equal(item.style, 'normal'); assert.equal(item.color, result.primary[0].color);
+        }
+        for (const item of [...result.secondary, ...result.supporting]) {
+          assert.equal(item.family, result.primary[0].family);
+          assert.equal(item.size, '12px', item.className); assert.equal(item.weight, '400');
+          assert.equal(item.color, heading.color, 'Subitems and supporting evidence use header grey');
+          assert.equal(item.style, 'normal'); assert.equal(item.opacity, '1');
+        }
+        for (const item of result.supporting) assert.equal(item.line, '19.2px', 'Supporting evidence has consistent reading leading');
+        for (const button of result.buttons) {
+          assert.equal(button.family, result.primary[0].family);
+          assert.equal(button.size, '13px'); assert.equal(button.weight, '500');
+          assert.equal(button.tracking, 'normal'); assert.equal(button.transform, 'none');
+          assert.equal(button.height, mobile ? '44px' : '28px');
+        }
+        for (const field of [...result.fields, result.textarea]) {
+          assert.equal(field.family, result.primary[0].family);
+          assert.equal(field.size, mobile ? '16px' : '13px');
+          assert.equal(field.background, result.fields[0].background);
+        }
+        for (const field of result.fields) assert.equal(field.height, mobile ? '44px' : '28px');
+        assert.notEqual(result.code.family, result.primary[0].family, 'Native/code text stays monospace');
+        assert.notEqual(result.error.color, heading.color, 'Errors are not demoted to supporting grey');
+        assert.notEqual(result.selected.background, result.buttons[0].background, 'Selected state stays visible');
+        assert.equal(result.icon.height, mobile ? '44px' : '20px', 'Icon geometry is independent from text fields');
+        assert(result.supportingWidth <= result.cardWidth, 'Evidence wraps within the card');
+        assert.equal(heading.color, theme === 'light' ? 'rgb(86, 97, 118)' : 'rgb(102, 102, 102)',
+          'Clock grey remains unchanged in each theme');
+      };
+      try {
+        assertTypography(await readTypography());
+        await capture('typography-' + theme);
+        await client.evaluate(`document.querySelector('#typography-fixture .frost-todo-task-title').style.fontSize='9px'`);
+        await client.wait(`getComputedStyle(document.querySelector('#typography-fixture .frost-todo-task-title')).fontSize==='9px'`,
+          'planted typography mutation reaches computed style');
+        const broken = await readTypography();
+        assert.equal(broken.primary.find(x => x.className === 'frost-todo-task-title')?.size, '9px',
+          'CONTROL: the planted size must reach the measured element');
+        assert.throws(() => assertTypography(broken), /13px/, 'CONTROL: actual cascade inconsistency must fail');
+        await client.evaluate(`document.querySelector('#typography-fixture .frost-todo-task-title').style.removeProperty('font-size')`);
+        await client.wait(`getComputedStyle(document.querySelector('#typography-fixture .frost-todo-task-title')).fontSize==='13px'`,
+          'typography restored after control');
+        await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        assertTypography(await readTypography(), true);
+        await capture('typography-mobile-' + theme);
+      } finally {
+        await client.evaluate(`document.getElementById('typography-fixture')?.remove()`);
+        await client.send('Emulation.setDeviceMetricsOverride', { width: 1920, height: 1200, deviceScaleFactor: 1, mobile: false });
+      }
+    };
+    await typography('dark');
+    await typography('light');
+    await client.evaluate(`document.documentElement.dataset.theme='dark'`);
+    await client.wait(`getComputedStyle(document.querySelector('[data-widget-id="clock"] .frost-cc-title')).color==='rgb(102, 102, 102)'`,
+      'restore dark theme before labelled dashboard captures');
     const navigation = await client.evaluate(`(async()=>{
       const calls=[], dashboard={name:'fixture-browser',instanceId:'fixture-instance',running:true,paused:false,url:'https://fixture.invalid/'};
       const view=SNFXNativeBrowser.mount({document,accountScope:'fixture',fetch:async(url,options)=>{

@@ -2266,15 +2266,15 @@
 .frost-cc-metric-value {
   color: var(--text) !important;
   font-family: var(--font-mono);
-  font-size: 0.68rem !important;
-  font-weight: 700;
+  font-size: var(--widget-text-size, 0.68rem) !important;
+  font-weight: 500;
 }
 
 .frost-cc-metric-label {
   max-width: 100%;
   color: var(--muted);
-  font-size: 0.62rem !important;
-  line-height: 1.2;
+  font-size: var(--widget-secondary-size, 0.62rem) !important;
+  line-height: 1.5;
   text-align: center;
 }
 

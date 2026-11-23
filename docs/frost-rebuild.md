@@ -1,5 +1,34 @@
 # Frost architecture rebuild
 
+## Widget typography
+
+`public/ui/styles/frost-widget-controls.css` owns shared text roles for Frost
+rail cards, detached cards, the widget catalogue and native browser/detail
+windows. Component styles own layout, not separate typography scales.
+
+| Role | Treatment |
+| --- | --- |
+| Widget heading | Clock baseline: Space Grotesk, 12px, bold, uppercase, 0.08em tracking, secondary grey |
+| Primary list item or value | Inter, 13px, medium, primary text colour |
+| Label or subitem | Inter, 12px, regular, the same grey as headings |
+| Supporting evidence or empty state | Inter, 12px, regular, grey, 1.6 line height; wrap rather than truncate important caveats |
+| Text button | Inter, 13px, medium, 1.25 line height; shared control surface and padding |
+| Input or select | Inter, 13px, regular; shared field surface; 16px text on small/touch screens |
+
+Ordinary rows use 1.5 line height. Secondary text preserves the Clock's existing
+`--muted` colour (`#666` in dark mode, `#566176` in light mode); do not brighten
+headers independently. Do not dim supporting copy with opacity or use
+italics as decoration. Reserve bold and italics for meaningful content emphasis,
+monospace for code/native Markdown, and tabular numerals for compared values.
+Large weather readings and visual diagram labels retain their data-driven scale.
+Semantic status/error colours, selected states, focus rings and touch target
+sizes remain distinct from text hierarchy.
+
+New widget copy can use `frost-text-heading`, `frost-text-primary`,
+`frost-text-secondary` or `frost-text-supporting`; existing components are mapped
+to those same roles centrally. Both Frost entry pages load the shared stylesheet
+after component CSS. Keep its cache version current when changing it.
+
 ## Target architecture contract
 
 The revised six-layer "One Frost, Many Personas, All Your Digital Estate"
