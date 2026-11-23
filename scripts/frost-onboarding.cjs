@@ -38,7 +38,7 @@ function installedConfig(root) {
   }
   if (digest(path.join(root, 'compose.yaml')) !== config.composeSha256) throw new Error('Compose changed; operator review and repin required');
   const compose = JSON.parse(fs.readFileSync(path.join(root, 'compose.yaml'), 'utf8'));
-  if (!compose.services?.frost || !fs.existsSync(path.join(root, 'native', 'build-manifest.json'))) {
+  if (!compose.services?.gateway || !fs.existsSync(path.join(root, 'native', 'build-manifest.json'))) {
     throw new Error('Install with --with-frost first');
   }
   return config;
@@ -47,7 +47,7 @@ function installedConfig(root) {
 function nativeCommand(config, args, run = command) {
   const output = run('docker', ['compose', '--project-name', config.project, '--project-directory', config.root,
     '-f', path.join(config.root, 'compose.yaml'), '-f', path.join(config.root, 'active-image.json'),
-    'exec', '-T', 'frost', ...args], { timeout: 90000 });
+    'exec', '-T', 'gateway', ...args], { timeout: 90000 });
   try { return JSON.parse(output); }
   catch { throw new Error('Native command returned non-JSON output; inspect it privately, never replay an uncertain write'); }
 }

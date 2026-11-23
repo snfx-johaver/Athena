@@ -173,6 +173,12 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
     'public/uploads/.gitkeep survives so the empty mount point exists after checkout');
   eq(isExcluded('Deployment/server.js', rules), true, 'a legacy Deployment/ copy is excluded from the build context');
   eq(isExcluded('server.js', rules), false, 'an ordinary source file is not excluded');
+  for (const file of ['private-deployment/account.json', 'appdata/database/PG_VERSION',
+    'apps/operator/operator.json', 'apps/media-worker/worker.json', 'lib/secrets/provider.json',
+    'public/credentials/account.json', 'integrations/openclaw/.env', 'apps/operator/signing.key']) {
+    eq(isExcluded(file, rules), true, `unreviewed private input is excluded: ${file}`);
+  }
+  eq(isExcluded('public/images/athena-fox.png', rules), false, 'the exact reusable fox asset survives the source allowlist');
 
   // -------------------------------------------------------------------------
   // The actual regression guard: every path the Dockerfile COPYs out of the

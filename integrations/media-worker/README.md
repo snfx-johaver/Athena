@@ -1,6 +1,6 @@
-# Optional Media worker
+# Optional Media processing
 
-The native Media tabs reuse Radarr, Sonarr and Bazarr. This separate worker adds
+The native Media tabs reuse Radarr, Sonarr and Bazarr. The shared bounded operator adds
 explicit processing and durable, manually selected batches; it is not another
 library manager or AI gateway.
 It never changes Frost/OpenClaw configuration, models, grants or schedules.
@@ -93,10 +93,10 @@ Build from the narrow, allowlisted context, then record the actual image IDs:
 
 ```sh
 docker build --memory=3g --cpu-period=100000 --cpu-quota=200000 \
-  -f apps/media-worker/Dockerfile -t athena-media-runner:qualified apps/media-worker
+  -f apps/operator/Dockerfile -t athena-operator:qualified .
 docker build --memory=3g --cpu-period=100000 --cpu-quota=200000 \
   -f apps/media-worker/processor.Dockerfile -t athena-media-processor:qualified apps/media-worker
-docker image inspect --format '{{.Id}}' athena-media-runner:qualified
+docker image inspect --format '{{.Id}}' athena-operator:qualified
 docker image inspect --format '{{.Id}}' athena-media-processor:qualified
 ```
 
@@ -104,32 +104,63 @@ Qualify those exact images before enabling a processing profile. An encoder name
 in `ffmpeg -encoders` is not an execution test. Build resource flags above require
 the classic Docker builder; use equivalent explicit limits with another builder.
 
-Copy `worker.example.json` into private deployment storage. Set its processor
-`image` to the verified immutable image ID/digest, never a floating tag. Map only
-verified provider paths to their canonical host roots and the sidecar's two
-library mounts. Scratch, model and receipt directories must be separate from
-original media. Do not copy another installation's paths, credentials or devices.
-Additional verified provider roots can use a private Compose override with another
-explicit library mount and matching private `roots` entry.
+Provide private `worker.json` (or fresh installer `operator.workerConfig`) using
+the existing worker contract. Replace the image placeholder with its qualified
+immutable ID/digest, never a floating tag:
 
-Create a private 32-byte hexadecimal token, restrict configuration/state/scratch
-permissions, and provide the required `MEDIA_*` variables in a private environment
-file. `ATHENA_PRIVATE_NETWORK` is the application's existing private network.
-The separate Compose file publishes no host port:
-
-```sh
-docker compose --env-file /private/media-worker.env \
-  -f integrations/media-worker/compose.yaml up -d --no-build
+```json
+{
+  "image": "sha256:<64-lowercase-hex-digest>",
+  "profile": "cpu",
+  "roots": [{"provider": "/media/movies", "local": "/library/movies", "host": "/srv/media/movies"}],
+  "state": "/srv/athena/media-state",
+  "scratch": "/scratch",
+  "hostScratch": "/srv/athena/media-scratch",
+  "models": "/models",
+  "hostModels": "/srv/athena/media-models",
+  "project": "athena-home",
+  "icon": "/srv/athena/branding/athena-fox.png"
+}
 ```
 
-Set the verified worker URL, token and target language in **Admin > Integrations >
+Map only verified provider paths to their canonical host roots and selected
+library mount targets. Scratch, model and receipt directories must be separate
+from original media. Do not copy another installation's paths, credentials or
+devices. The generator accepts only matching explicit `media.roots` entries;
+it does not assume movie and series roots are both selected. The project/icon
+fields scope all ephemeral processors and inspection containers too.
+
+Create a private 32-byte hexadecimal token, restrict configuration/state/scratch
+permissions. Use the
+[module deployment inputs](../../docs/full-stack-setup.md#module-selection-and-dependency-recipes):
+`media.processing: true`, `images.operator`, `images["media-processor"]`,
+`operator.config.media.config` and `operator.config.media.token`. The
+[operator](../../apps/operator/README.md) alone owns Docker access and its private
+port 9084. The old standalone `integrations/media-worker/compose.yaml` is retired;
+do not start a second controller, Kometa runner or collector.
+
+```sh
+node scripts/athena-install.js --local /srv/athena 9900 --start \
+  --instance home --modules-file /private/modules.json \
+  --deployment-file /private/recipes.json
+```
+
+This command is for a fresh empty root only. Existing-instance migration maps
+the retained configuration, receipts/catalogue and roots explicitly; never run
+the fresh installer over them. The shared operator configuration is generated
+with media admission disabled when the module is disabled/uninstalled.
+The app's module lifecycle handshake enables selected admission, not a startup
+scan or processing run. CPU provisioning adds no NVIDIA device/reservation;
+select the GPU profile only with explicit host toolkit/capacity prerequisites.
+
+Set the verified URL `http://operator:9084`, token and target language in **Admin > Integrations >
 Media**. The token uses the existing encrypted integration-settings store.
 The application has no Docker socket. Only the authenticated private sidecar
 accepts fixed operations, fixed argv and an operator-configured immutable image.
 Caller-selected commands, environments, images, mounts and networks are refused.
 All existing authenticated deployment operators retain shared inspect/stop/review
 authority; attribution does not create per-user tenancy.
-The sidecar retains only `CHOWN` to preserve an existing media file's UID/GID on
+The media controller retains only `CHOWN` to preserve an existing media file's UID/GID on
 accepted replacement. Its configured filesystem identity still needs normal
 read/write access to the selected directories. Disposable processors drop all
 capabilities and never receive the original library mounts or Docker socket.

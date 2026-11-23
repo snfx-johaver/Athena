@@ -18,10 +18,10 @@ try {
   const root = path.join(temp, 'fresh');
   generateInstall({ root, source: true, withFrost: true, frostModel: 'fixture/model' });
   const compose = json(path.join(root, 'compose.yaml'));
-  const native = compose.services.frost;
-  assert.deepEqual(Object.keys(compose.services).sort(), ['app', 'db', 'frost', 'redis']);
+  const native = compose.services.gateway;
+  assert.deepEqual(Object.keys(compose.services).sort(), ['app', 'db', 'gateway', 'redis']);
   assert.equal(compose.services.db.image, 'postgres:16.6-alpine', 'no database topology upgrade');
-  assert.equal(compose.services.app.depends_on.frost.condition, 'service_healthy');
+  assert.equal(compose.services.app.depends_on.gateway.condition, 'service_healthy');
   assert.equal(native.ports, undefined, 'Gateway is not exposed on the host');
   assert.deepEqual(native.volumes, ['./native/state:/home/node/.openclaw']);
   assert.deepEqual(native.networks, ['application']);
@@ -49,7 +49,7 @@ try {
   assert.equal(config.gateway.auth.mode, 'password');
   const runtime = fs.readFileSync(path.join(root, 'state', 'secrets', 'runtime.env'), 'utf8');
   assert(runtime.includes(`OPENCLAW_GATEWAY_PASSWORD=${config.gateway.auth.password}\n`));
-  assert(runtime.includes('OPENCLAW_GATEWAY_URL=ws://frost:18789/\n'));
+  assert(runtime.includes('OPENCLAW_GATEWAY_URL=ws://gateway:18789/\n'));
   assert(runtime.includes('SNFX_NATIVE_AGENT_MODE_ENABLED=true\n'));
   const presentationToken = /^FROST_INGEST_TOKEN=([a-f0-9]{64})$/m.exec(runtime)?.[1];
   assert(presentationToken);

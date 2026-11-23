@@ -24,10 +24,12 @@ An AI helping with deployment must establish:
   will this instance use? Ask for missing choices; never infer private values
   from historical reports, fixtures, legacy Compose or another installation.
 
-Choose **core only**, **core + native AI**, or **core + native AI + selected
-capabilities**. The last is the full-stack route: work through every selected
-row below. Selection is a deployment checklist, **not an implemented Compose
-profile or an all-services installer flag**.
+Choose **Core + selected modules**, optionally adding **Native AI** and selected
+platform capabilities. TubeQR, Social, Media and Architecture run their backends
+in the app; installing a website module does not require AI or a module container.
+Module installation/enabled state is authoritative in Admin and PostgreSQL.
+The source installer resolves supported selected dependencies through fixed
+recipes; it has no all-services flag or arbitrary package/command input.
 
 | Selection | Required services / infrastructure | Provisioning and configuration owner |
 | --- | --- | --- |
@@ -41,9 +43,9 @@ profile or an all-services installer flag**.
 | Home / infrastructure widgets | Your Home Assistant, UniFi, Portainer or other supported services; selected native plugins/MCP servers | Operator-owned services and private native configuration; enable relevant widgets in Admin |
 | Music / tasks | Spotify/Sonos/Cast or Microsoft To Do accounts, native plugins and optional CLIs | Private account authorization; no new model server required |
 | Contextual travel / Navigator | Existing native Gateway; authorized Google Maps JavaScript, Routes and Places (New) APIs | Opt-in `snfx-navigator` plugin and separate restricted browser/server keys; see [Navigator prerequisites and acceptance status](navigator.md) |
-| Media processing | Radarr/Sonarr/Bazarr as needed, optional isolated media worker and processor, explicit library/scratch mounts | Separate worker Compose recipe and Admin integration |
+| Media module | Existing selected Radarr/Sonarr/Bazarr/SABnzbd first; optional shared operator and ephemeral processor, explicit library/scratch mounts | Selected module recipes and private operator configuration; only selected dependencies are provisioned |
 | Isolated browser tasks (alternative path) | Separate browser-worker and planner model | Not needed for native Browser; existing isolated-worker deployment contract only |
-| NAS metrics / Kometa | Optional metrics helper or Kometa runner, explicit host paths and source services | Operator-managed sidecars, not core requirements |
+| Host metrics / Kometa | Optional shared bounded operator, explicit host paths and an existing Kometa runtime | Selected deterministic operator capabilities, not standalone collectors/runners |
 | Observability / remote access / updates | Optional Loki/Grafana/Alloy, operator-owned DNS/TLS reverse proxy, backups; signed release source and host executor for managed updates | External infrastructure; not automatically deployed by Athena |
 
 Omitted capabilities must remain disabled or visibly unconfigured. Bundled
@@ -76,7 +78,7 @@ sudo node scripts/athena-install.js --local /srv/athena 9900 --start
 ```
 
 Core + native AI: replace `provider/model` with the exact native provider/model
-you intend to authorize. Keep `--with-frost` last:
+you intend to authorize:
 
 ```sh
 sudo env FROST_MODEL='provider/model' node scripts/athena-install.js \
@@ -87,8 +89,9 @@ The installer generates distinct private database/session/admin credentials,
 prepares persistent storage ownership, builds images, applies the app schema
 and checks service health. The native option also generates a private Gateway
 password, native configuration and generic workspace guidance. It does **not**
-authenticate your model, activate optional plugins or deploy the other rows in
-the selection table. It is source-only; signed app updates do not upgrade the
+authenticate your model, activate optional plugins or provision unselected
+dependencies. Selected module recipes control their supported dependencies.
+The native option is source-only; signed app updates do not upgrade the
 Gateway. An existing independently managed Gateway should stay with its owner;
 install core only and connect that Gateway in Admin instead.
 
@@ -105,6 +108,8 @@ The generated layout is:
 ```text
 /srv/athena/
   compose.yaml                   generated service topology
+  compose-base.json              reviewed Core/native/browser topology
+  module-deployment.json         private fixed dependency-recipe inputs
   active-image.json              app image selection overlay
   host.json                      host lifecycle metadata
   database/                      dedicated app PostgreSQL data
@@ -119,6 +124,8 @@ The generated layout is:
   requests/                      app-to-host update requests
   status/                        host-owned, read-only to the app
   recovery/                      private app checkpoints
+  branding/athena-fox.png         verified reusable local container icon
+  deployment/                    private operator/worker config and derived inventory
   native/                        only with --with-frost
     build/                       allowlisted native image inputs; no secrets
     build-manifest.json          input byte counts and SHA-256 hashes
@@ -127,9 +134,79 @@ The generated layout is:
       workspace/                 guidance files described below
 ```
 
-The native state mount is `/home/node/.openclaw` inside `frost`; the workspace
+The native state mount is `/home/node/.openclaw` inside `gateway`; the workspace
 is `/home/node/.openclaw/workspace`. The app never mounts that state. Back it up
 separately: the app lifecycle's `state/` checkpoints do not include `native/`.
+
+### Module selection and dependency recipes
+
+Supply `--instance home` for Compose project `athena-home`; otherwise the
+installer derives a stable instance ID from the private root. Container names
+are generated by Compose (`athena-home-app-1`, `-db-1`, `-redis-1`, `-gateway-1`,
+`-operator-1`), never globally fixed `container_name` values.
+
+`--modules-file /private/modules.json` takes the same versioned state as Admin:
+
+```json
+{"version":1,"modules":{"tubeqr":{"installed":true,"enabled":false},"media":{"installed":true,"enabled":false}}}
+```
+
+Omitted modules are uninstalled/disabled. The installer seeds the single
+`instance_settings` row (`modules`, `selection`) with `setIfAbsent` after schema
+creation and before app boot; a seed never replaces existing state. The seed
+file is not a second runtime flag. Installation is disabled by default; enable
+only after configuring prerequisites. Social reuses Core DB/cache; TubeQR uses
+the image's pinned shared yt-dlp/FFmpeg tools; neither adds a container.
+
+`--deployment-file /private/recipes.json` contains private `media`, `operator`
+and `images` inputs. For example, provider-only Media can provision **just**
+Radarr using this shape (replace the placeholder with a qualified digest):
+
+```json
+{
+  "media": {"provision": ["radarr"], "roots": [{"host": "/srv/media/movies", "target": "/library/movies"}]},
+  "images": {"radarr": "lscr.io/linuxserver/radarr@sha256:<64-lowercase-hex-digest>"}
+}
+```
+
+The supported stock repositories are `lscr.io/linuxserver/radarr`, `sonarr`,
+`bazarr` and `sabnzbd`; only explicitly selected `media.provision` entries are
+created. Existing configured providers need no entry and remain independently
+owned. Configure provider URLs/authentication in Admin; generation does not
+manufacture subscriptions, installed models, provider credentials or readiness.
+`media.downloads` is an explicit host directory mounted only into selected
+download/manager services. Library roots are mounted only into selected consumers.
+
+`media.processing` and `media.kometa` resolve the shared operator, not a standalone
+media/Kometa controller. Set `operator.config` to the versioned private
+[operator configuration](../apps/operator/README.md), and `images.operator` to
+its qualified immutable image ID/digest. Processing also requires
+`images["media-processor"]`, the exact `worker.json` image, selected roots and
+private worker state/scratch/models. An initial `operator.workerConfig` object
+may provide that worker JSON inline; alternatively `operator.config.media.config`
+names its private source file. Fresh generation copies it into
+`deployment/worker.json`, adds the project/icon identity and preserves the
+original private input. Model caches are not image inputs. CPU is the portable
+default; NVIDIA utility/device reservations are added only for an explicitly
+qualified `nvenc-1080-sdr` worker profile.
+
+For Admin-driven provisioning, select operator capability `moduleDeployment`
+and `provisioning.config: "/srv/athena/module-deployment.json"`. The operator
+launches the fixed, named one-shot from its own pinned image; this survives an
+operator recreation when module mounts change. Requests contain only module ID
+and lifecycle action, never commands/images/paths. Installed/enabled state stays
+in PostgreSQL; `deployment/manifest.json` is a derived sanitized inventory.
+Failed/interrupted receipts remain explicit; uncertain work is not replayed.
+Uninstall withdraws active services but preserves dependency directories and data.
+
+Every generated service/provisioner uses the verified bundled
+`public/images/athena-fox.png`. The installer copies and reads it back at
+`branding/athena-fox.png` before creating containers. On Unraid, select a durable
+local destination such as
+`--icon-path /boot/config/plugins/dockerMan/images/athena-fox.png`.
+The `net.unraid.docker.icon` label uses that local `file://` PNG; no authenticated
+repository download, SVG replacement or private historical host path is needed.
+Other Docker UIs need not support Unraid labels.
 
 ### First sign-in and remote access
 
@@ -184,11 +261,11 @@ From the installation directory, use the installed CLI, not an unrelated host
 version. These commands do not print the full credential-bearing config:
 
 ```sh
-sudo docker compose -f compose.yaml -f active-image.json exec frost \
+sudo docker compose -f compose.yaml -f active-image.json exec gateway \
   node /app/openclaw.mjs config validate
-sudo docker compose -f compose.yaml -f active-image.json exec frost \
+sudo docker compose -f compose.yaml -f active-image.json exec gateway \
   node /app/openclaw.mjs models status
-sudo docker compose -f compose.yaml -f active-image.json exec frost \
+sudo docker compose -f compose.yaml -f active-image.json exec gateway \
   node /app/openclaw.mjs health --json
 ```
 
@@ -207,7 +284,7 @@ providers to silence an unavailable-tool error.
 
 In Athena Admin, configure/enable the OpenClaw integration and select OpenClaw as
 the conversation provider. The generated private app environment already has
-`OPENCLAW_GATEWAY_URL=ws://frost:18789/` and its matching
+`OPENCLAW_GATEWAY_URL=ws://gateway:18789/` and its matching
 `OPENCLAW_GATEWAY_PASSWORD`. For a separate Gateway use its authorized
 `ws://`/`wss://` address and password, not `/v1/chat/completions` or a token
 substituted for a password. Saved Admin values take precedence over environment
@@ -458,19 +535,24 @@ compatible vector storage and embeddings.
 
 ### Workers and operator infrastructure
 
-Use the [media-worker guide](../integrations/media-worker/README.md) and its
-separate `compose.yaml` for the optional runner/processor pair. Configure an
+Use the [media processing guide](../integrations/media-worker/README.md) and
+the module generator for the optional shared operator/ephemeral processor. Configure an
 immutable processor image, dedicated token, persistent receipts/catalogue,
 scratch storage and exact media roots. Only that explicitly selected host-owned
-sidecar has the documented Docker access; never mount the Docker socket into
+operator has the documented Docker access; never mount the Docker socket into
 Athena or OpenClaw. Provider/library access and processing start remain explicit.
 
 Native Browser is the default native capability, not a reason to deploy the
 separate `browser-worker`. That alternative requires a planner model, dedicated
 token and the existing network-isolation contract, plus app
-`FROST_BROWSER_WORKER_CUTOVER_ENABLED=true`. Do not enable the flag without the
-worker. The legacy Compose's worker/metrics/Kometa definitions explain their
-existing contracts but are not a safe full-stack template to copy wholesale.
+`FROST_BROWSER_WORKER_CUTOVER_ENABLED=true`. For an explicitly retained alternative,
+`browserWorker` in the private deployment input takes `baseUrl`, `model`, a
+dedicated 64-hex `token` and optional `apiKey` for an **existing** model endpoint.
+The installer reuses the repository's isolated Browser recipe and private env
+file, not another planner service. Do not remove a live cutover-enabled worker
+until its native replacement's actual UI path is accepted. The legacy Compose
+is not a fresh-install template and its retired collector/controller starts
+must not be resurrected after migration.
 
 Monitoring backends, home automation, media managers, reverse proxies and
 release publishing are operator infrastructure, not hidden core dependencies.

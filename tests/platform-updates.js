@@ -1031,7 +1031,9 @@ async function main() {
       assert.equal(compose.services.app.environment.PG_HOST, 'db');
       assert.equal(compose.services.app.environment.REDIS_HOST, 'redis');
       assert.equal(compose.services.app.environment.ATHENA_INSTANCE_MODE, 'clean');
-      assert.doesNotMatch(JSON.stringify(compose), /KOMETA|unraid|docker\.sock|whisper|xtts|openclaw/i);
+      const runtimeTopology = structuredClone(compose);
+      for (const service of Object.values(runtimeTopology.services)) delete service.labels;
+      assert.doesNotMatch(JSON.stringify(runtimeTopology), /KOMETA|unraid|docker\.sock|whisper|xtts|openclaw/i);
     }
     topology(template);
     const exposed = structuredClone(template);

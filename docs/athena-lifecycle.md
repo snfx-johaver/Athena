@@ -5,6 +5,64 @@ configuration and native workspace layout, start with the
 [full-stack setup guide](full-stack-setup.md). This document owns the installer,
 update and recovery lifecycle; optional services are not implicitly provisioned.
 
+## Module deployment packaging
+
+The fresh installer accepts `--modules-file PRIVATE_JSON`, `--deployment-file
+PRIVATE_JSON`, `--instance NAME` and `--icon-path ABSOLUTE_PNG`. The
+[setup guide](full-stack-setup.md#module-selection-and-dependency-recipes)
+defines their private input shapes. Core remains app/PostgreSQL16/Redis;
+TubeQR/Social/Media/Architecture backends run in the app. Selected Native AI uses
+the `gateway` service and unchanged native state/policy contracts.
+
+`scripts/athena-compose.cjs` exports `generateModuleCompose({project, modules,
+media, operator, images, iconPath})`, returning `{compose, operatorConfig}`.
+It resolves only supported selected dependencies from authoritative module
+state; a library-only Media module adds no service. The processor is an immutable
+ephemeral image, never an always-running Compose service. Existing providers
+are connected in Admin before provisioning replacements is considered.
+
+The host-only `scripts/athena-module-deployment.cjs dispatch|tick PRIVATE_CONFIG`
+implements the fixed recipe lane. The optional operator supervises `dispatch`;
+a named, bounded, networkless one-shot performs `tick`, including operator
+recreation without killing its own receipt writer. It shares the existing
+exclusive `recovery/host.lock` with signed updates; no blanket pull/upgrade or
+new release authority is introduced. App requests under `requests/modules`
+contain exactly `{id,kind:"module-compose",moduleId,action}`; `id` is 32 lowercase
+hex characters and actions are install/enable/disable/uninstall. App-readable
+receipts under `status/modules` are running/succeeded/failed. An interrupted
+running receipt is UNKNOWN and is never automatically replayed.
+
+`compose-base.json` records the reviewed Core/native/browser topology.
+`host.json.moduleBaseSha256` and the existing Compose digest guard regeneration;
+only the trusted executor repins a successful change. Signed update selection
+remains solely in `active-image.json`. The generated private
+`module-deployment.json` holds trusted recipe/image/path inputs, not another
+module-state store. `deployment/manifest.json` is a sanitized derived inventory;
+the single DB `modules/selection` row remains authoritative. Config/state/roots
+and dependency data are retained on disable/uninstall, without volume deletion.
+
+Every provisioned service/one-shot belongs to `athena-<instance>` and has the
+same verified local fox icon. The root source context is allowlisted and excludes
+private runtime state, appdata, credentials and signing material recursively.
+The app never receives a Docker socket or original-library mounts.
+
+This is **not an existing-instance adoption tool**. Migration must explicitly
+map private module state, worker receipts/roots, native identities, Compose roles
+and the existing database image/extensions. In particular, an existing
+PostgreSQL17/AGE/vector deployment keeps that image/data/extensions; do not attach
+its data to the fresh PostgreSQL16 recipe. Preserve native stock contracts and
+keep a live isolated Browser alternative until the actual native flow replaces it.
+Only selected disposable helper/upstream images are loaded/pulled; managed app
+release/update/recovery boundaries remain unchanged.
+
+Existing-instance `module-deployment.json` may specify
+`database: {user: "<existing-role>", name: "<existing-database>"}` for the bounded
+read-only module-selection query; omission uses the fresh `athena` identity.
+Existing driver review/preserved-container fingerprints remain independently
+authoritative. Regenerate those through the reviewed existing-install owner
+when its independent-service inventory changes; the module helper does not
+weaken or silently replace that release/recovery review.
+
 ATHENA OS means **AI Tool-enabled Human-centric Network Architecture OS**.
 It is the platform, not the configured instance name. `package.json.version`
 is the single authoritative semantic product version.
