@@ -562,6 +562,18 @@ async function main() {
       assert(calls.some(call => call.args[0] === 'rm' && call.args.at(-1) === 'athena-media-' + next.id));
       assert.equal(await fs.readFile(source, 'utf8'), 'reviewed smaller fixture');
     });
+    await check('module disable cancels active work and refuses subsequent launches without touching source', async () => {
+      const before = launchCount;
+      const job = await worker.start(input, owner);
+      await wait(job.id, 'running');
+      for (let count = 0; count < 200 && launchCount === before; count++) await new Promise(resolve => setTimeout(resolve, 5));
+      assert.deepEqual(await worker.setEnabled(false), { enabled: false });
+      assert.equal((await worker.read(job.id)).status, 'canceled');
+      await assert.rejects(worker.start(input, owner), /disabled/);
+      assert.equal(launchCount, before + 1);
+      assert.equal(await fs.readFile(source, 'utf8'), 'reviewed smaller fixture');
+      await worker.setEnabled(true);
+    });
     await check('jobs pin policy into both execution layers; repeated progress cannot evade the stall guard and an optional deadline stops only its job', async () => {
       const originalInterval = global.setInterval, originalTimeout = global.setTimeout;
       let monitor, deadlineCallback, elapsed = 0;
