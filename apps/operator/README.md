@@ -72,7 +72,13 @@ those mounts and the controller lane.
 
 Update recovery remains the existing fixed `scripts/athena-host.js` CLI:
 use its reviewed `restore`, `recover-original` and `unlock` operations inside
-the operator image rather than relying on the host's Node runtime. Interrupted
+the operator image rather than relying on the host's Node runtime. Existing
+deployment ticks run in a temporary helper using the supervisor's immutable
+image and host networking. `existing.checkpointParents` in the host review
+must explicitly approve exactly the parents of checkpointed state directories;
+only that helper mounts them, at their same absolute paths. Parent mounts
+are needed to preserve displaced state during recovery, not just read archives.
+Manual recovery needs this same reviewed helper filesystem context. Interrupted
 update journals and locks still require explicit recovery. Operator replacement
 is separately installation-owned; module provisioning uses a fixed ephemeral
 helper that survives operator recreation.

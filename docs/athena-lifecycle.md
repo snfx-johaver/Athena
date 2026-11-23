@@ -555,6 +555,12 @@ container after its networks are attached. Adopting changed fingerprint logic
 requires an independently checked review rebind, not acceptance of arbitrary
 configuration drift.
 
+The containerized existing-install updater also requires an explicit
+`existing.checkpointParents` array: exactly the unique parent directories of
+mounts with `policy: "checkpoint"`. These are temporary helper mounts, not
+additional long-lived supervisor access. Review their scope before adoption;
+recovery needs parent-directory access to retain displaced state.
+
 ## Host worker and Admin UI
 
 Run the host CLI from the separately maintained trusted checkout, not a

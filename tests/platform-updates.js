@@ -308,6 +308,27 @@ async function main() {
     f.app.Config.Env.push('PG_DATABASE=other');
     assert.throws(() => applicationInvariant(f.app), /Duplicate/);
   });
+  check('containerized existing updates require exact reviewed parent mounts and a pinned operator', () => {
+    const { updateJob } = require('../apps/operator/updates');
+    const f = existingFixture('existing-operator-context');
+    const parent = { Image: `sha256:${'a'.repeat(64)}`, Config: { Labels: {
+      'com.docker.compose.project': f.config.project, 'com.docker.compose.service': 'operator',
+      'net.unraid.docker.icon': 'file:///private/fox.png',
+    } } };
+    const file = path.join(f.root, 'host.json');
+    assert.throws(() => updateJob(f.config, file, parent), /checkpoint parent/);
+    f.config.existing.checkpointParents = [f.root];
+    const job = updateJob(f.config, file, parent);
+    assert.deepEqual(job.args.slice(-4), [parent.Image, '/opt/athena/scripts/athena-host.js', 'tick', file]);
+    assert(job.args.includes(`type=bind,source=${f.root},target=${f.root}`));
+    assert.equal(job.args.filter(arg => arg.startsWith('type=bind')).length, 2);
+    assert(job.args.includes('host'));
+    f.config.existing.checkpointParents.push(path.dirname(f.root));
+    assert.throws(() => updateJob(f.config, file, parent), /checkpoint parent/);
+    f.config.existing.checkpointParents = [f.root];
+    parent.Image = 'mutable:latest';
+    assert.throws(() => updateJob(f.config, file, parent), /installed operator image/);
+  });
   check('existing preflight rejects configuration, mounts, networks, database and incomplete native inventory before writes', () => {
     const f = existingFixture('existing-drift'), driver = f.driver();
     assert.equal(driver.preflight().version, product.version);
