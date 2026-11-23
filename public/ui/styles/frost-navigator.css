@@ -39,11 +39,15 @@
 .frost-navigator-morph-route { fill: none; stroke: var(--native-accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .frost-navigator-morph-destination { fill: var(--native-accent); stroke: #101821; stroke-width: 2; transform-origin: 0 0; }
 .frost-navigator-widget[data-navigator-morph] .frost-navigator-orb-scene { opacity: .35; }
-.frost-navigator-plan { display: flex; gap: 8px; flex-wrap: wrap; }
+.frost-navigator-plan { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .frost-navigator-plan input { flex: 1 1 140px; width: 100%; }
 .frost-navigator-widget.frost-native-widget.frost-cc-panel .frost-native-icon-button {
   width: var(--navigator-button-size); height: var(--navigator-button-size);
-  min-height: var(--navigator-button-size); flex-basis: var(--navigator-button-size); padding: 6px;
+  min-height: var(--navigator-button-size); flex-basis: var(--navigator-button-size);
+  padding: 0; place-items: center;
+}
+.frost-navigator-widget.frost-native-widget.frost-cc-panel .frost-native-icon-button.frost-navigator-orb {
+  padding: 6px;
 }
 .frost-navigator-widget .frost-native-icon-button svg {
   width: var(--navigator-icon-size); height: var(--navigator-icon-size);
@@ -108,7 +112,7 @@
   .frost-navigator-widget button:not(.frost-native-icon-button):not(.frost-cc-widget-control), .frost-navigator-widget a { min-height: 44px; }
   .frost-navigator-map { --navigator-map-height: 220px; }
 }
-@media (pointer: coarse), (max-width: 700px) {
+@media (pointer: coarse), (max-width: 900px) {
   .frost-navigator-widget {
     --navigator-button-size: 44px;
     --navigator-icon-size: 20px;
