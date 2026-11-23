@@ -12,6 +12,16 @@ const same = (a, b) => {
 };
 const scopeValid = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 
+export function pulseWidgetLayout(widgets) {
+  const result = {};
+  for (const [storedId, entry] of Object.entries(widgets)) {
+    const id = ['site', 'service'].includes(storedId) ? 'pulse' : storedId;
+    if (storedId !== id && Object.hasOwn(widgets, id)) continue;
+    if (!Object.hasOwn(result, id)) result[id] = entry;
+  }
+  return result;
+}
+
 export function validWidgetLayout(layout) {
   if (!layout || !layout.columns || !layout.widgets || Array.isArray(layout.widgets)) return false;
   if (!['left', 'right'].every(side => Number.isInteger(layout.columns[side])

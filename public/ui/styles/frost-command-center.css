@@ -2728,26 +2728,129 @@
 
 .frost-cc-pulse {
   --frost-cc-pulse-neon: var(--accent, #6cf1ff);
-  padding: 13px 14px;
+  position: relative;
+  isolation: isolate;
+  padding: 14px;
+  background:
+    radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 55%),
+    var(--card-bg);
+}
+
+.frost-cc-pulse-intro {
+  margin: 0 0 12px;
+}
+
+.frost-cc-pulse-body {
+  display: grid;
+  gap: 12px;
+}
+
+.frost-cc-pulse-section {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--card-bg) 88%, transparent);
+}
+
+.frost-cc-pulse-section-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 10px;
+}
+
+.frost-cc-pulse-section-title::before {
+  content: '';
+  width: 12px;
+  height: 12px;
+  flex: 0 0 12px;
+  border: 1px solid var(--muted);
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 3px var(--card-bg);
+  background: var(--muted);
+}
+
+.frost-cc-pulse-section[data-reading='measured'] .frost-cc-pulse-section-title::before {
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.frost-cc-pulse-section .frost-cc-data-checked {
+  margin: 10px 0 0;
+}
+
+.frost-cc-pulse-legend {
+  display: flex;
+  justify-content: space-around;
+  gap: 8px;
+  margin: 0 0 14px;
+}
+
+.frost-cc-pulse-legend > span {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.frost-cc-pulse-legend > span::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border: 1px dashed var(--muted);
+  border-radius: 50%;
+}
+
+.frost-cc-pulse-legend > [data-reading='measured']::before {
+  border-style: solid;
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.frost-cc-pulse-legend > [data-reading='measured'][data-health='issue']::before {
+  border-color: var(--danger);
+  background: var(--danger);
+  border-radius: 1px;
+}
+
+@container frost-widget (min-width: 520px) {
+  .frost-cc-pulse-body {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .frost-cc-pulse-section[data-pulse-feed='vitals'] {
+    grid-column: 1 / -1;
+  }
 }
 
 .frost-cc-pulse-svg {
   display: block;
   width: 100%;
-  height: 42px;
+  height: 88px;
   margin: 0 0 7px;
 }
 
-.frost-cc-pulse .frost-cc-kv {
-  gap: 3px 8px;
-  font-size: 0.72rem;
+.frost-cc-pulse-section .frost-cc-kv {
+  gap: 6px 10px;
 }
 
 .frost-cc-pulse-frame {
   fill: none;
   stroke: var(--muted);
   stroke-width: 0.5;
-  opacity: 0.35;
+  opacity: 0.5;
+}
+
+.frost-cc-pulse-node {
+  fill: var(--card-bg);
+  stroke: var(--muted);
+  stroke-width: 0.7;
+  stroke-dasharray: 2 2;
+}
+
+.frost-cc-pulse-node[data-reading='measured'] {
+  stroke: var(--accent);
+  stroke-dasharray: none;
 }
 
 .frost-cc-pulse-mark {
@@ -2772,6 +2875,25 @@
 
 .frost-cc-pulse.is-glitching .frost-cc-pulse-marks[data-reading='measured'] {
   animation: frost-cc-pulse-glitch 420ms steps(4, end) 1;
+}
+
+.frost-cc-pulse.is-glitching .frost-cc-pulse-marks[data-reading='measured'] .frost-cc-pulse-mark {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: frost-cc-pulse-arrival 420ms var(--frost-cc-ease) both;
+  animation-delay: calc(var(--pulse-mark-index, 0) * 25ms);
+}
+
+.frost-cc-pulse.is-glitching .frost-cc-pulse-node[data-reading='measured'] {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: frost-cc-pulse-arrival 700ms var(--frost-cc-ease) both;
+}
+
+@keyframes frost-cc-pulse-arrival {
+  0% { transform: scale(0.75); opacity: 0.35; }
+  45% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1); opacity: 1; }
 }
 
 @keyframes frost-cc-pulse-glitch {
@@ -2832,6 +2954,10 @@
      reduced-motion reader sees exactly the same data, just without the jolt
      when it arrives. */
   .frost-cc-pulse.is-glitching .frost-cc-pulse-marks[data-reading='measured'] {
+    animation: none;
+  }
+  .frost-cc-pulse.is-glitching .frost-cc-pulse-mark,
+  .frost-cc-pulse.is-glitching .frost-cc-pulse-node[data-reading='measured'] {
     animation: none;
   }
 

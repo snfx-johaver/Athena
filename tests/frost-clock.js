@@ -641,7 +641,8 @@ check('Infrastructure coordinator presents measured status behind its own flag',
 check('Agent Services coordinator presents status without changing service lifecycle', () => {
   assert.match(server, /process\.env\.FROST_SERVICE_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
-  assert.match(frost, /data\.presentation\?\.serviceEnabled === true \? \['service'\] : \[\]/);
+  assert.match(frost, /data\.presentation\?\.serviceEnabled, data\.presentation\?\.siteEnabled/);
+  assert.match(frost, /function presentService\(reason\)[^]*?widgetId: 'pulse'/);
   assert.match(frost, /servicePresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentService\('service_status_request'\)/);
   assert.match(frost, /serviceCoordinatorEnabled = data\.presentation\?\.serviceEnabled === true/);
@@ -649,7 +650,7 @@ check('Agent Services coordinator presents status without changing service lifec
 check('Site Status coordinator presents availability without deployment authority', () => {
   assert.match(server, /process\.env\.FROST_SITE_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
-  assert.match(frost, /data\.presentation\?\.siteEnabled === true \? \['site'\] : \[\]/);
+  assert.match(frost, /function presentSite\(reason\)[^]*?widgetId: 'pulse'/);
   assert.match(frost, /sitePresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentSite\('site_status_request'\)/);
   assert.match(frost, /siteCoordinatorEnabled = data\.presentation\?\.siteEnabled === true/);
@@ -657,7 +658,7 @@ check('Site Status coordinator presents availability without deployment authorit
 check('Stack Pulse coordinator presents status without queue mutation authority', () => {
   assert.match(server, /process\.env\.FROST_PULSE_COORDINATOR_ENABLED/);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
-  assert.match(frost, /data\.presentation\?\.pulseEnabled === true \? \['pulse'\] : \[\]/);
+  assert.match(frost, /data\.presentation\?\.pulseEnabled\]\.includes\(true\) \? \['pulse'\] : \[\]/);
   assert.match(frost, /pulsePresentationIntent\(event\.detail\?\.text\)/);
   assert.match(frost, /presentPulse\('stack_pulse_status_request'\)/);
   assert.match(frost, /pulseCoordinatorEnabled = data\.presentation\?\.pulseEnabled === true/);

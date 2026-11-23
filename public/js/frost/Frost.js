@@ -1,6 +1,6 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
-import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=8';
+import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=9';
 import { createMediaWidget } from './mediaWidgets.js?v=4';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=3';
 import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=14';
@@ -8,7 +8,7 @@ import { widgetIcon } from './widgetIcons.js?v=2';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=3';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=3';
 import { createVisualWidgets } from './visualWidgets.js?v=10';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=36';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=37';
 import './widgetCoordinator.js?v=33';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=18';
@@ -526,11 +526,13 @@ async function setupVoice() {
     let widgetManager = null;
 
     const svcPanel = document.createElement('section');
-    svcPanel.className = 'frost-cc-panel';
+    svcPanel.className = 'frost-cc-pulse-section';
+    svcPanel.dataset.pulseFeed = 'services';
+    svcPanel.dataset.reading = 'absent';
 
-    const svcTitle = document.createElement('h2');
-    svcTitle.className = 'frost-cc-title';
-    svcTitle.textContent = 'Service';
+    const svcTitle = document.createElement('h3');
+    svcTitle.className = 'frost-text-heading frost-cc-pulse-section-title';
+    svcTitle.textContent = 'Services';
     svcPanel.appendChild(svcTitle);
 
     const kv = document.createElement('dl');
@@ -541,7 +543,7 @@ async function setupVoice() {
       const dt = document.createElement('dt');
       dt.textContent = label;
       const dd = document.createElement('dd');
-      dd.textContent = '';
+      dd.textContent = 'Awaiting reading';
       kv.appendChild(dt);
       kv.appendChild(dd);
       return {
@@ -736,7 +738,7 @@ async function setupVoice() {
     function attachWeather() {
       if (weatherPanel.isConnected) return;
       if (widgetManager) widgetManager.attach(weatherPanel, 'left');
-      else railLeft.insertBefore(weatherPanel, sitePanel);
+      else railLeft.appendChild(weatherPanel);
     }
 
     function renderWeather(data) {
@@ -842,10 +844,12 @@ async function setupVoice() {
     // counts, no host metrics, nothing shelled out -- if a candidate metric
     // is not already tracked in-process it is simply not a row here.
     const sitePanel = document.createElement('section');
-    sitePanel.className = 'frost-cc-panel';
+    sitePanel.className = 'frost-cc-pulse-section';
+    sitePanel.dataset.pulseFeed = 'site';
+    sitePanel.dataset.reading = 'absent';
 
-    const siteTitle = document.createElement('h2');
-    siteTitle.className = 'frost-cc-title';
+    const siteTitle = document.createElement('h3');
+    siteTitle.className = 'frost-text-heading frost-cc-pulse-section-title';
     siteTitle.textContent = 'Site';
     sitePanel.appendChild(siteTitle);
 
@@ -857,7 +861,7 @@ async function setupVoice() {
       const dt = document.createElement('dt');
       dt.textContent = label;
       const dd = document.createElement('dd');
-      dd.textContent = '';
+      dd.textContent = 'Awaiting reading';
       siteKv.appendChild(dt);
       siteKv.appendChild(dd);
       return {
@@ -875,9 +879,6 @@ async function setupVoice() {
       uptime: siteRow('Uptime'),
       db: siteRow('Database'),
     };
-
-    railLeft.appendChild(sitePanel);
-    railLeft.appendChild(svcPanel);
 
     // ---- Stack Pulse: live vitals -----------------------------------------
     //
@@ -905,15 +906,30 @@ async function setupVoice() {
     //    populated stops reading as information and teaches the eye to skip
     //    the blanks that do mean something.
     //
-    // Built detached and attached on the first real reading, exactly like
-    // actPanel below. An empty panel with a title reads as broken.
+    // Site and Services remain visible even when authenticated vitals are absent.
     const pulsePanel = document.createElement('section');
     pulsePanel.className = 'frost-cc-panel frost-cc-pulse';
 
     const pulseTitle = document.createElement('h2');
-    pulseTitle.className = 'frost-cc-title';
+    pulseTitle.className = 'frost-cc-title frost-text-heading';
     pulseTitle.textContent = 'Stack Pulse';
     pulsePanel.appendChild(pulseTitle);
+
+    const pulseIntro = document.createElement('p');
+    pulseIntro.className = 'frost-text-supporting frost-cc-pulse-intro';
+    pulseIntro.textContent = 'Site, services & live vitals';
+    pulsePanel.appendChild(pulseIntro);
+
+    const pulseBody = document.createElement('div');
+    pulseBody.className = 'frost-cc-pulse-body';
+    const vitalsPanel = document.createElement('section');
+    vitalsPanel.className = 'frost-cc-pulse-section';
+    vitalsPanel.dataset.pulseFeed = 'vitals';
+    vitalsPanel.dataset.reading = 'absent';
+    const vitalsTitle = document.createElement('h3');
+    vitalsTitle.className = 'frost-text-heading frost-cc-pulse-section-title';
+    vitalsTitle.textContent = 'Live vitals';
+    vitalsPanel.appendChild(vitalsTitle);
 
     const SVG_NS = 'http://www.w3.org/2000/svg';
     const pulseSvg = document.createElementNS(SVG_NS, 'svg');
@@ -926,8 +942,19 @@ async function setupVoice() {
     // misrepresent any.
     const pulseFrame = document.createElementNS(SVG_NS, 'path');
     pulseFrame.setAttribute('class', 'frost-cc-pulse-frame');
-    pulseFrame.setAttribute('d', 'M1 1 H119 V53 H1 Z M1 19 H119 M1 37 H119');
+    pulseFrame.setAttribute('d', 'M20 10 H100 M20 10 V18 M60 10 V18 M100 10 V18 M6 19 H114 M6 37 H114 M6 53 H114');
     pulseSvg.appendChild(pulseFrame);
+    const feedNodes = {};
+    for (const [id, x] of [['site', 20], ['services', 60], ['vitals', 100]]) {
+      const node = document.createElementNS(SVG_NS, 'circle');
+      node.setAttribute('cx', String(x));
+      node.setAttribute('cy', '10');
+      node.setAttribute('r', '5');
+      node.setAttribute('class', 'frost-cc-pulse-node');
+      node.setAttribute('data-reading', 'absent');
+      feedNodes[id] = node;
+      pulseSvg.appendChild(node);
+    }
 
     // One group per vital. Contents are rebuilt per sample.
     const agentMarks = document.createElementNS(SVG_NS, 'g');
@@ -940,15 +967,51 @@ async function setupVoice() {
     pulseSvg.appendChild(queueMarks);
     pulsePanel.appendChild(pulseSvg);
 
+    const pulseLegend = document.createElement('div');
+    pulseLegend.className = 'frost-cc-pulse-legend';
+    pulseLegend.setAttribute('aria-hidden', 'true');
+    const feedIndicators = {};
+    for (const [id, label] of [['site', 'Site'], ['services', 'Services'], ['vitals', 'Vitals']]) {
+      const indicator = document.createElement('span');
+      indicator.className = 'frost-text-secondary';
+      indicator.dataset.reading = 'absent';
+      indicator.textContent = label;
+      feedIndicators[id] = indicator;
+      pulseLegend.appendChild(indicator);
+    }
+    pulsePanel.appendChild(pulseLegend);
+    pulseBody.append(sitePanel, svcPanel, vitalsPanel);
+    pulsePanel.appendChild(pulseBody);
+    const feedPanels = { site: sitePanel, services: svcPanel, vitals: vitalsPanel };
+    const feedChecked = {};
+    for (const [id, panel] of Object.entries(feedPanels)) {
+      const checked = document.createElement('p');
+      checked.className = 'frost-cc-data-checked frost-text-secondary';
+      checked.textContent = 'Awaiting reading';
+      feedChecked[id] = checked;
+      panel.appendChild(checked);
+    }
+    function recordPulseSample(feed, measured) {
+      const panel = feedPanels[feed];
+      panel.dataset.reading = measured ? 'measured' : 'absent';
+      feedIndicators[feed].dataset.reading = panel.dataset.reading;
+      feedIndicators[feed].dataset.health = panel.querySelector('[data-bad="true"]') ? 'issue' : 'ok';
+      feedNodes[feed].setAttribute('data-reading', panel.dataset.reading);
+      feedChecked[feed].textContent = `${measured ? 'Checked' : 'No data'} · ${new Date().toLocaleTimeString([], {
+        hour: '2-digit', minute: '2-digit', second: '2-digit',
+      })}`;
+      if (measured && feed !== 'vitals') pulseGlitch();
+    }
+
     const pulseKv = document.createElement('dl');
     pulseKv.className = 'frost-cc-kv';
-    pulsePanel.appendChild(pulseKv);
+    vitalsPanel.insertBefore(pulseKv, feedChecked.vitals);
 
     function pulseRow(label) {
       const dt = document.createElement('dt');
       dt.textContent = label;
       const dd = document.createElement('dd');
-      dd.textContent = '';
+      dd.textContent = 'Awaiting reading';
       pulseKv.appendChild(dt);
       pulseKv.appendChild(dd);
       return {
@@ -1008,15 +1071,12 @@ async function setupVoice() {
         mark.setAttribute('width', '5');
         mark.setAttribute('height', '8');
         mark.setAttribute('class', 'frost-cc-pulse-mark');
+        mark.style.setProperty('--pulse-mark-index', String(i));
         group.appendChild(mark);
       }
     }
 
-    // The glitch. It fires ON ARRIVAL of a sample and then stops -- it is a
-    // transition, not a loop. Nothing animates between samples, because a poll
-    // every 30s gives two points a minute and motion tracing a path between
-    // them would be drawing data that was never measured. The class is removed
-    // on the next frame so a subsequent sample can retrigger it.
+    // Bounded sample-arrival animation, never a fabricated heartbeat.
     let pulseGlitchTimer = null;
     function pulseGlitch() {
       pulsePanel.classList.remove('is-glitching');
@@ -1028,7 +1088,7 @@ async function setupVoice() {
       pulseGlitchTimer = setTimeout(function () {
         pulsePanel.classList.remove('is-glitching');
         pulseGlitchTimer = null;
-      }, 420);
+      }, 900);
     }
 
     function attachPulse() {
@@ -2716,7 +2776,7 @@ async function setupVoice() {
         type: 'widget.present',
         version: 1,
         requestId: presentationRequestId(),
-        widgetId: 'service',
+        widgetId: 'pulse',
         behavior: ['open', 'expand', 'focus', 'highlight'],
         reason,
         source: 'local-intent',
@@ -2728,7 +2788,7 @@ async function setupVoice() {
         type: 'widget.present',
         version: 1,
         requestId: presentationRequestId(),
-        widgetId: 'site',
+        widgetId: 'pulse',
         behavior: ['open', 'expand', 'focus', 'highlight'],
         reason,
         source: 'local-intent',
@@ -3194,47 +3254,12 @@ async function setupVoice() {
         }
         command.ids = remainingIds;
       }
-      if (serviceCoordinatorEnabled
-          && ['open', 'expand'].includes(command.action)
-          && command.ids.includes('service')) {
-        const remainingIds = command.ids.filter(id => id !== 'service');
-        if (servicePresentationIntent(text)) {
-          const result = presentService('explicit_service_status_request');
-          if (!remainingIds.length) {
-            if (result.ok) return { handled: true, message: 'Opened Agent Services.' };
-            const message = result.error?.code === 'disabled_widget'
-              ? 'Agent Services is disabled by the site configuration.'
-              : 'Agent Services is unavailable.';
-            return { handled: true, message };
-          }
-        } else if (!remainingIds.length) {
-          return null;
-        }
-        command.ids = remainingIds;
-      }
-      if (siteCoordinatorEnabled
-          && ['open', 'expand'].includes(command.action)
-          && command.ids.includes('site')) {
-        const remainingIds = command.ids.filter(id => id !== 'site');
-        if (sitePresentationIntent(text)) {
-          const result = presentSite('explicit_site_status_request');
-          if (!remainingIds.length) {
-            if (result.ok) return { handled: true, message: 'Opened Site Status.' };
-            const message = result.error?.code === 'disabled_widget'
-              ? 'Site Status is disabled by the site configuration.'
-              : 'Site Status is unavailable.';
-            return { handled: true, message };
-          }
-        } else if (!remainingIds.length) {
-          return null;
-        }
-        command.ids = remainingIds;
-      }
       if (pulseCoordinatorEnabled
           && ['open', 'expand'].includes(command.action)
           && command.ids.includes('pulse')) {
         const remainingIds = command.ids.filter(id => id !== 'pulse');
-        if (pulsePresentationIntent(text)) {
+        if (pulsePresentationIntent(text) || sitePresentationIntent(text) || servicePresentationIntent(text)
+            || isExplicitWidgetCommand(text)) {
           const result = presentPulse('explicit_stack_pulse_request');
           if (!remainingIds.length) {
             if (result.ok) return { handled: true, message: 'Opened Stack Pulse.' };
@@ -3754,12 +3779,9 @@ async function setupVoice() {
       columnSettings.appendChild(label);
     }
     weatherPanel.dataset.widgetReady = 'false';
-    pulsePanel.dataset.widgetReady = 'false';
     actPanel.dataset.widgetReady = 'false';
     registerWidget(clockPanel, 'clock', 'left');
     registerWidget(weatherPanel, 'weather', 'left');
-    registerWidget(sitePanel, 'site', 'left');
-    registerWidget(svcPanel, 'service', 'left');
     registerWidget(pulsePanel, 'pulse', 'left');
     registerWidget(actPanel, 'activity', 'right');
     registerWidget(infrastructurePanel, 'infrastructure', 'left');
@@ -4012,9 +4034,8 @@ async function setupVoice() {
               || data.presentation?.aiRequestFlowEnabled === true) ? ['agent-tasks'] : []),
             ...(data.presentation?.curatorGalaxyEnabled === true ? ['curator-galaxy'] : []),
             ...(data.presentation?.infrastructureEnabled === true ? ['infrastructure'] : []),
-            ...(data.presentation?.serviceEnabled === true ? ['service'] : []),
-            ...(data.presentation?.siteEnabled === true ? ['site'] : []),
-            ...(data.presentation?.pulseEnabled === true ? ['pulse'] : []),
+            ...([data.presentation?.serviceEnabled, data.presentation?.siteEnabled,
+              data.presentation?.pulseEnabled].includes(true) ? ['pulse'] : []),
             ...(data.presentation?.activityEnabled === true ? ['activity'] : []),
             ...(data.presentation?.sectionMetricsEnabled === true ? ['section-metrics'] : []),
             ...(data.presentation?.githubEnabled === true ? ['github'] : []),
@@ -4057,7 +4078,8 @@ async function setupVoice() {
         infrastructureCoordinatorEnabled = data.presentation?.infrastructureEnabled === true;
         serviceCoordinatorEnabled = data.presentation?.serviceEnabled === true;
         siteCoordinatorEnabled = data.presentation?.siteEnabled === true;
-        pulseCoordinatorEnabled = data.presentation?.pulseEnabled === true;
+        pulseCoordinatorEnabled = data.presentation?.pulseEnabled === true
+          || serviceCoordinatorEnabled || siteCoordinatorEnabled;
         activityCoordinatorEnabled = data.presentation?.activityEnabled === true;
         sectionMetricsCoordinatorEnabled = data.presentation?.sectionMetricsEnabled === true;
         githubCoordinatorEnabled = data.presentation?.githubEnabled === true;
@@ -4339,7 +4361,7 @@ async function setupVoice() {
 
     function applyWidgetPreferences(layout) {
       const focused = document.activeElement;
-      savedWidgetLayout = activityWidgetLayout(layout.widgets, nativeActivityEnabled);
+      savedWidgetLayout = activityWidgetLayout(pulseWidgetLayout(layout.widgets), nativeActivityEnabled);
       if (!Object.hasOwn(savedWidgetLayout, 'unifi-cameras')) {
         savedWidgetLayout['unifi-cameras'] = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
           floating: defaultCameraFloatingGeometry(window.innerWidth, window.innerHeight) };
@@ -4453,7 +4475,7 @@ async function setupVoice() {
       micMeter, wakeMeter, linkMeter, replyMeter, thinkMeter,
       rows, siteRows, renderClock,
       renderWeather, renderWeatherError,
-      pulseRows, renderMarks, pulseGlitch, attachPulse, agentMarks, queueMarks,
+      pulseRows, renderMarks, pulseGlitch, attachPulse, agentMarks, queueMarks, recordPulseSample,
       refreshWidgetCatalog, refreshWidgetData, refreshAgentTasks, closeCatalog,
       restoreMobileChatPosition,
       agentWidgets,
@@ -4702,6 +4724,7 @@ async function setupVoice() {
   async function refreshServiceStatus() {
     if (!surfaceEls) return;
     const rows = surfaceEls.rows;
+    let measured = false;
 
     // The browser's own opinion first, because it needs no network and it
     // explains a failed fetch below instead of leaving it unexplained.
@@ -4721,6 +4744,7 @@ async function setupVoice() {
       const health = await res.json();
       rows.status.set(health.status || 'unknown', health.status !== 'ok');
       rows.uptime.set(formatUptime(health.uptime));
+      measured = typeof health.status === 'string' || typeof health.uptime === 'number';
     } catch (err) {
       // Reporting the absence of a response rather than standing in for one --
       // and now reporting *which* absence, because "refused" and "down" are
@@ -4735,6 +4759,7 @@ async function setupVoice() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const info = await res.json();
       rows.build.set(info.version || null);
+      measured = measured || typeof info.version === 'string' && info.version.length > 0;
     } catch (err) {
       rows.build.set(null);
     }
@@ -4757,10 +4782,12 @@ async function setupVoice() {
       const payload = await res.json();
       const list = payload && Array.isArray(payload.data) ? payload.data : null;
       rows.provider.set(list ? `reachable, ${list.length} models` : 'reachable');
+      measured = true;
     } catch (err) {
       const d = describeProbeFailure(providerStatus);
       rows.provider.set(d.text, d.warn);
     }
+    surfaceEls.recordPulseSample?.('services', measured);
   }
 
   // Site telemetry: same honesty rule and same polling discipline as
@@ -4780,11 +4807,14 @@ async function setupVoice() {
         info.db && info.db.connected ? 'connected' : 'disconnected',
         !(info.db && info.db.connected),
       );
+      surfaceEls.recordPulseSample?.('site', Boolean(info.version || info.node
+        || typeof info.uptime === 'number' || typeof info.db?.connected === 'boolean'));
     } catch (err) {
       rows.version.set(null);
       rows.node.set(null);
       rows.uptime.set(null);
       rows.db.set('no data', true);
+      surfaceEls.recordPulseSample?.('site', false);
     }
   }
 
@@ -4795,9 +4825,7 @@ async function setupVoice() {
   // behind requireAuth (host load is not public information), so a 401 is an
   // expected answer rather than a fault -- it renders "no data" like any other
   // absence, because being logged out is not a stack failure. Second, the
-  // panel is not attached until a sample actually carries a real reading: a
-  // 200 whose every field is missing leaves it out of the document entirely,
-  // the same rule the activity rail follows.
+  // missing vital never hides the public Site and Services readings.
   async function refreshStackPulse() {
     if (!surfaceEls) return;
     const rows = surfaceEls.pulseRows;
@@ -4838,7 +4866,7 @@ async function setupVoice() {
         && typeof q.depth === 'number' && isFinite(q.depth)
         && typeof q.maxDepth === 'number' && isFinite(q.maxDepth);
       if (qOk) {
-        rows.queue.set(`${q.depth} now · ${q.maxDepth} peak since restart`);
+        rows.queue.set(`${q.depth} now · ${q.maxDepth} peak`);
         surfaceEls.renderMarks(surfaceEls.queueMarks, q.depth, 39, true);
         measured = true;
       } else {
@@ -4874,6 +4902,7 @@ async function setupVoice() {
         surfaceEls.attachPulse();
         surfaceEls.pulseGlitch();
       }
+      surfaceEls.recordPulseSample?.('vitals', measured);
     } catch (err) {
       rows.load.set('no data', true);
       rows.queue.set('no data', true);
@@ -4881,6 +4910,7 @@ async function setupVoice() {
       rows.gateway.set('no data', true);
       surfaceEls.renderMarks(surfaceEls.agentMarks, 0, 21, false);
       surfaceEls.renderMarks(surfaceEls.queueMarks, 0, 39, false);
+      surfaceEls.recordPulseSample?.('vitals', false);
     }
   }
 
