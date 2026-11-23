@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.58.2](https://github.com/snfx-johaver/Athena/compare/v5.58.1...v5.58.2) (2026-11-23)
+
+
+### Fixed
+
+* **release:** preserve signed image identity across Docker stores ([#368](https://github.com/snfx-johaver/Athena/issues/368)) ([7d84f6e](https://github.com/snfx-johaver/Athena/commit/7d84f6e1ec95b2925edaab352342b7d590d4d0b2))
+
 ## [5.58.1](https://github.com/snfx-johaver/Athena/compare/v5.58.0...v5.58.1) (2026-11-23)
 
 
