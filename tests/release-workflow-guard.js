@@ -38,6 +38,7 @@
 const fs = require('fs');
 const path = require('path');
 const yaml = require('js-yaml');
+const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
 const WF = path.join(ROOT, '.github', 'workflows', 'release.yml');
@@ -116,6 +117,24 @@ ok(on && on.push && Array.isArray(on.push.branches) && on.push.branches.includes
 ok(on && on.push && on.push.paths === undefined && on.push['paths-ignore'] === undefined,
   'the release trigger has no path filter that could silently skip a required release',
   JSON.stringify(on && on.push));
+
+function shouldRelease(message) {
+  return vm.runInNewContext(doc.jobs.release.if, {
+    github: { event: { head_commit: { message } } },
+    startsWith: (text, prefix) => text.toLowerCase().startsWith(prefix.toLowerCase()),
+    contains: (text, fragment) => text.toLowerCase().includes(fragment.toLowerCase()),
+  }, { timeout: 1000 });
+}
+ok(shouldRelease('feat(web): update music catalogue') === true,
+  'CONTROL: normal main merges still release');
+ok(shouldRelease('chore(release): 5.60.5') === false,
+  'release-generated commits do not loop');
+ok(shouldRelease('feat(web): update music catalogue\n\n[skip release]') === false,
+  'an explicit merge-body marker suppresses the release job');
+ok(shouldRelease('feat(web): update music catalogue [SKIP RELEASE]') === false,
+  'the marker follows GitHub expression case-insensitive matching');
+ok(shouldRelease('feat(web): update music catalogue [skip releases]') === true,
+  'similar text is not an explicit skip-release marker');
 
 // --- the claim ---------------------------------------------------------------
 const v = serialisationVerdict(doc);
