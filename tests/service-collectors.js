@@ -69,15 +69,17 @@ async function main() {
         const input = JSON.parse(options.body);
         methods.push(input.method);
         if (input.method === 'initialize') {
-          return json({ jsonrpc: '2.0', result: { protocolVersion: '2024-11-05' } },
+          return json({ jsonrpc: '2.0', id: input.id, result: { protocolVersion: '2024-11-05' } },
             { headers: { 'mcp-session-id': 'fixture-session' } });
         }
         assert.equal(options.headers['Mcp-Session-Id'], 'fixture-session');
         if (input.method === 'notifications/initialized') return new Response(null, { status: 202 });
         if (input.method === 'tools/list') {
-          return new Response('event: message\ndata: {"result":{"tools":[{"name":"get_connection_status","inputSchema":{}}]}}\n\n');
+          return new Response(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: input.id,
+            result: { tools: [{ name: 'get_connection_status', inputSchema: {} }] } })}\n\n`);
         }
-        return json({ result: { content: [{ type: 'text', text: 'Connected: Yes\nChats: 3' }] } });
+        return json({ jsonrpc: '2.0', id: input.id,
+          result: { content: [{ type: 'text', text: 'Connected: Yes\nChats: 3' }] } });
       } });
       assert.deepEqual(methods, ['initialize', 'notifications/initialized', 'tools/list', 'tools/call', 'DELETE']);
       assert.deepEqual(result, { routes: 1, connection: { connected: 'yes', detail: 'linked' } });
@@ -100,7 +102,8 @@ async function main() {
           assert.notEqual(options.method, 'DELETE');
           if (url.includes('signal.')) return json({ error: 'not account evidence' });
           if (url.includes('wa-proxy.')) throw new Error('Connection refused');
-          return json({ result: JSON.parse(options.body).method === 'initialize'
+          const input = JSON.parse(options.body);
+          return json({ jsonrpc: '2.0', id: input.id, result: input.method === 'initialize'
             ? { protocolVersion: '2024-11-05' } : { tools: [] } });
         },
       });
@@ -118,10 +121,11 @@ async function main() {
           fetchImpl: async (_url, options) => {
             methods.push(options.method);
             if (options.method === 'DELETE') return new Response(null, { status: malformed ? 204 : 500 });
-            const method = JSON.parse(options.body).method;
-            if (method === 'initialize') return json({ result: {} }, { headers: { 'mcp-session-id': 'session' } });
+            const { method, id } = JSON.parse(options.body);
+            if (method === 'initialize') return json({ jsonrpc: '2.0', id, result: {} },
+              { headers: { 'mcp-session-id': 'session' } });
             if (method === 'notifications/initialized') return new Response(null, { status: 202 });
-            return json({ result: malformed ? {} : { tools: [] } });
+            return json({ jsonrpc: '2.0', id, result: malformed ? {} : { tools: [] } });
           },
         }), malformed ? /catalogue/ : /cleanup/);
         assert.equal(methods.at(-1), 'DELETE');
@@ -147,6 +151,30 @@ async function main() {
       await collector.poll();
       assert.deepEqual(lines, []);
       await assert.rejects(fs.stat(path.join(directory, 'cancelled')), { code: 'ENOENT' });
+    });
+    await test('MCP response identity must match the current probe', async () => {
+      await assert.rejects(probeMcpGroup({ id: 'media', url: 'https://proxy.example.invalid/mcp' }, {
+        fetchImpl: async () => json({ jsonrpc: '2.0', id: 'unrelated', result: {} }),
+      }), /invalid evidence/);
+    });
+    await test('persisted disable suppresses a failed in-flight Core probe without a stop hook', async () => {
+      let available = true, began, fail;
+      const started = new Promise(resolve => { began = resolve; });
+      const errors = [], lines = [];
+      const collector = createConnectionCollector({
+        enabled: () => available, mediaEnabled: () => false,
+        readConfig: () => ({ groups: [{ id: 'postgres', url: 'https://proxy.example.invalid/mcp' }] }),
+        emit: value => lines.push(value), logError: error => errors.push(error),
+        fetchImpl: () => new Promise((_resolve, reject) => { fail = reject; began(); }),
+      });
+      collector.start();
+      await started;
+      available = false;
+      fail(new Error('Probe failed after disable'));
+      await new Promise(resolve => setImmediate(resolve));
+      await collector.stop();
+      assert.deepEqual(errors, []);
+      assert.deepEqual(lines, []);
     });
   } finally { await fs.rm(directory, { recursive: true, force: true }); }
   console.log(`${passed} collector groups passed`);
