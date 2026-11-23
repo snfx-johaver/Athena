@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.60.4](https://github.com/snfx-johaver/Athena/compare/v5.60.3...v5.60.4) (2026-11-23)
+
+
+### Fixed
+
+* **navigator:** center icons within compact controls ([#374](https://github.com/snfx-johaver/Athena/issues/374)) ([39ce697](https://github.com/snfx-johaver/Athena/commit/39ce6977d4d2c473995423d5fd5b29f829ec03e3))
+
 ## [5.60.3](https://github.com/snfx-johaver/Athena/compare/v5.60.2...v5.60.3) (2026-11-23)
 
 
