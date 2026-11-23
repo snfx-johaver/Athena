@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.59.1](https://github.com/snfx-johaver/Athena/compare/v5.59.0...v5.59.1) (2026-11-23)
+
+
+### Fixed
+
+* **admin:** clarify module health and Social widget ownership ([#370](https://github.com/snfx-johaver/Athena/issues/370)) ([7f7e030](https://github.com/snfx-johaver/Athena/commit/7f7e0308bc1d2416a22b48a8e97054f569ecb3fa))
+
 ## [5.59.0](https://github.com/snfx-johaver/Athena/compare/v5.58.2...v5.59.0) (2026-11-23)
 
 
