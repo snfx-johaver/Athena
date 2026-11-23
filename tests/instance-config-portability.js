@@ -110,7 +110,7 @@ async function adminContentContract() {
   let writes = 0;
   const context = vm.createContext({
     app: { put: (...args) => { handler = args.at(-1); } },
-    requireAuth() {}, verifyCsrf() {}, contentSections,
+    requireAuth() {}, verifyCsrf() {}, contentSections, productModules: { compositionError: () => null },
     readJSON: () => stored, writeJSON: (_name, value) => { stored = plain(value); writes++; },
     dal: { audit: { log() {} } }, console: { log() {} },
     syncSiteContentEmbeddings: async () => {}, previewPublicScrub: () => [],
@@ -135,7 +135,7 @@ async function adminContentContract() {
     createSectionEditors: (_selector, values) => values.map(value => ({ root: { innerHTML: value.content || '' } })),
     setTimeout() {}, refreshSocialPreviewImage() {},
     fetch: async (url, options) => {
-      if (url === '/api/content') return { json: async () => structuredClone(stored) };
+      if (url === '/api/content?editor=1') return { ok: true, json: async () => structuredClone(stored) };
       assert.equal(url, '/api/admin/content');
       assert.equal(options.method, 'PUT');
       assert.equal(options.headers['X-CSRF-Token'], 'fixture');

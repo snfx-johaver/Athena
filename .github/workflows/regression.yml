@@ -305,6 +305,12 @@ jobs:
               username: process.env.ADMIN_USER, password: process.env.ADMIN_PASS,
             }, token);
             const seeded = await request('/api/csrf');
+            // These suites exercise installed Social/TubeQR/Architecture.
+            // Fresh deployments intentionally leave optional modules absent.
+            for (const id of ['social', 'tubeqr', 'architecture']) {
+              await request('/api/admin/modules/' + id + '/install', 'POST', {}, seeded.token);
+              await request('/api/admin/modules/' + id + '/enable', 'POST', {}, seeded.token);
+            }
             await request('/api/admin/content', 'PUT', {
               hero: { mainTitle: 'CI', title: 'CI Site', subtitle: 'Disposable regression fixture' },
               seo: { siteUrl: 'https://ci.example.test' },
