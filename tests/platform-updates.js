@@ -8,7 +8,7 @@ const crypto = require('node:crypto');
 const vm = require('node:vm');
 const express = require('express');
 const { product, compareVersions, validateManifest, readBoundedJson, trustFromEnv, fetchRelease } = require('../lib/platformRelease');
-const { downloadArchive, prepareReleaseImage } = require('../lib/platformReleaseArchive');
+const { archiveImageId, releaseImageId, downloadArchive, prepareReleaseImage } = require('../lib/platformReleaseArchive');
 const { createUpdateService, createUpdatesRouter, updateMaintenance } = require('../lib/platformUpdates');
 const { atomicJson, executorStatus, enqueue, readJson } = require('../lib/updateSpool');
 const { createHostUpdater, command, createDockerDriver, healthOrigin, waitForHealth, loadConfig } = require('../scripts/athena-host');
@@ -631,10 +631,11 @@ async function main() {
     assert.throws(() => validateManifest(envelope({ ...archiveRelease,
       repository: 'github.com/attacker/athena' }), github));
     const commands = [];
+    let loaded = false;
     const run = (program, args) => {
       commands.push(args);
-      if (args[1] === 'ls') return '';
-      if (args[0] === 'load') return '';
+      if (args[1] === 'ls') return loaded ? verified.image : '';
+      if (args[0] === 'load') { loaded = true; return ''; }
       if (args[0] === 'image' && args[1] === 'inspect') return verified.image;
       if (args[0] === 'run') return verified.version;
       throw new Error('Unexpected image import command');
@@ -643,6 +644,53 @@ async function main() {
     assert(commands.some(args => args[0] === 'load'));
     assert(!commands.some(args => args[0] === 'pull'), 'Archive releases must not depend on a registry');
     assert.equal(fs.readdirSync(temp).some(name => name.startsWith('.athena-release-')), false);
+  });
+  check('published archive identities come from the exported configuration, not the builder image store', () => {
+    const config = Buffer.from('{"architecture":"amd64","os":"linux","config":{}}');
+    const hash = crypto.createHash('sha256').update(config).digest('hex');
+    const tag = 'athena-release-app:1.0.0';
+    for (const entry of [`${hash}.json`, `blobs/sha256/${hash}`]) {
+      const readEntry = name => name === 'manifest.json'
+        ? Buffer.from(JSON.stringify([{ Config: entry, RepoTags: [tag] }])) : config;
+      assert.equal(archiveImageId('archive.tar.gz', tag, readEntry), `sha256:${hash}`);
+      assert.throws(() => archiveImageId('archive.tar.gz', 'wrong:tag', readEntry), /selected Docker image/);
+    }
+    assert.throws(() => archiveImageId('archive.tar.gz', tag, name => name === 'manifest.json'
+      ? Buffer.from(JSON.stringify([{ Config: `${'0'.repeat(64)}.json`, RepoTags: [tag] }])) : config), /digest mismatch/);
+    assert.throws(() => archiveImageId('archive.tar.gz', tag, name => {
+      assert.equal(name, 'manifest.json', 'Invalid member paths must never be extracted');
+      return Buffer.from(JSON.stringify([{ Config: '../private.json', RepoTags: [tag] }]));
+    }), /selected Docker image/);
+  });
+  await test('classic and containerd imports use only their exact signed identities through deployment', async () => {
+    const github = { url: 'https://api.github.com/repos/example/athena/releases/latest',
+      repository: 'github.com/example/athena', publicKey: key };
+    const signedRelease = { ...release, schemaVersion: 2, repository: github.repository,
+      image: `sha256:${'c'.repeat(64)}`, archive: { name: 'athena-app.tar.gz',
+        image: `sha256:${'d'.repeat(64)}`, bytes: 10, sha256: 'e'.repeat(64) } };
+    const verified = validateManifest(envelope(signedRelease), github);
+    assert.throws(() => validateManifest(envelope({ ...signedRelease,
+      archive: { ...signedRelease.archive, image: 'unsigned:tag' } }), github), /schema/);
+    for (const image of [verified.image, verified.archive.image]) {
+      const run = (program, args) => {
+        assert.equal(program, 'docker');
+        if (args[1] === 'ls') return image;
+        if (args[1] === 'inspect') { assert.equal(args.at(-1), image); return image; }
+        assert.equal(args[0], 'run');
+        assert(args.includes(image));
+        return verified.version;
+      };
+      assert.equal(await prepareReleaseImage({ root: temp }, verified, run), verified.version);
+      assert.equal(releaseImageId(verified, run), image);
+    }
+    assert.throws(() => releaseImageId(verified, () => `sha256:${'f'.repeat(64)}`), /signed release identities/);
+    const i = instance('archive-host-selection', null, { release: verified });
+    i.driver.prepareRelease = async () => verified.version;
+    i.driver.releaseImageId = () => verified.archive.image;
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, verified);
+    await i.updater.tick();
+    assert.equal(i.selected(), verified.archive.image, 'The signed request must deploy the resolved immutable image');
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'succeeded');
   });
   await test('hourly background discovery is single-flight, stoppable and never queues an installation', async () => {
     let time = Date.now(), loads = 0, scheduled, interval, cancellations = 0;

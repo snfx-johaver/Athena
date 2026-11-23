@@ -7,6 +7,7 @@ const { spawn, execFileSync } = require('node:child_process');
 const { pipeline } = require('node:stream/promises');
 const { createGzip } = require('node:zlib');
 const { validateManifest } = require('../lib/platformRelease');
+const { archiveImageId } = require('../lib/platformReleaseArchive');
 
 async function main() {
   const [notesFile, output] = process.argv.slice(2);
@@ -44,7 +45,8 @@ async function main() {
       fs.createWriteStream(file, { flags: 'wx', mode: 0o600 }))]);
     const hash = crypto.createHash('sha256');
     for await (const chunk of fs.createReadStream(file)) hash.update(chunk);
-    return { image: id, archive: { name, bytes: fs.statSync(file).size, sha256: hash.digest('hex') } };
+    return { image: id, archive: { name, bytes: fs.statSync(file).size, sha256: hash.digest('hex'),
+      image: archiveImageId(file, tag) } };
   }
   const app = await image('app', 'Dockerfile', '/app/package.json');
   const operator = await image('operator', 'apps/operator/Dockerfile', '/opt/athena/package.json');

@@ -286,6 +286,12 @@ GitHub schema-version 2 manifests bind `repository`, immutable Docker
 `image` (`sha256:...`), and `archive` (`name`, `bytes`, `sha256`), plus the
 optional operator image/archive. Names are fixed `athena-app.tar.gz` and
 `athena-operator.tar.gz`; no arbitrary download URL or command is accepted.
+Each archive also signs its exported configuration identity as `archive.image`:
+classic Docker stores use that configuration digest, while containerd stores
+can retain the publisher's index digest. The executor selects only an exact
+signed local identity, never an imported mutable tag. Packaging reads and hashes
+the actual exported configuration instead of assuming Docker's local ID survives
+an image-store change.
 Image archives are bounded to 2 GiB and 15 minutes, streamed to a private
 temporary file, checksum/size verified before `docker load`, and then checked
 against the signed Docker image ID and package version. Temporary downloads
