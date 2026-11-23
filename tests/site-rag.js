@@ -516,11 +516,11 @@ async function withFetch(fake, fn) {
     adminSource.indexOf("document.getElementById('db-emb-rebuild-btn').addEventListener"),
     adminSource.indexOf('// A Link button', adminSource.indexOf("document.getElementById('db-emb-rebuild-btn').addEventListener"))
   );
-  assert.match(rebuildHandler, /\/social\/api\/admin\/settings/);
+  assert.match(rebuildHandler, /\/api\/admin\/storage\/settings/);
   assert.match(rebuildHandler, /JSON\.stringify\(\{ embeddings: embeddingSettings \}\)/);
   assert(
-    rebuildHandler.indexOf('/social/api/admin/settings')
-      < rebuildHandler.indexOf('/social/api/admin/embeddings/rebuild'),
+    rebuildHandler.indexOf('/api/admin/storage/settings')
+      < rebuildHandler.indexOf('/api/admin/storage/embeddings/rebuild'),
     'rebuild must save visible embedding settings before reading persisted state'
   );
   assert.match(serverSource, /syncFrostBoardEmbedding\(saved\.slug\)/);
