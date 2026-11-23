@@ -281,6 +281,7 @@ const {
   resolveTheme,
 } = require('./lib/instancePresentation');
 const { createInstancePresentationRouter } = require('./lib/instancePresentationRouter');
+const { listMusicTracks, songFilename, createMusicAdmission } = require('./lib/instanceMusic');
 const { switchDesign, rememberDesign, effectiveModels } = require('./lib/instanceThemeSettings');
 const { loadHomeAssistantSnapshot, loadHomeAssistantStates } = require('./lib/homeAssistantWidget');
 const { controlWidgetSettings } = require('./lib/controlWidgetModels');
@@ -1291,6 +1292,7 @@ app.get(['/', '/index.html'], (req, res) => {
   res.type('html').send(renderSiteIndex(template, moduleContentView(readJSON('content.json')), instancePresentationSettings?.identity));
 });
 
+app.use(createMusicAdmission(() => instancePresentationSettings?.music));
 app.use(express.static(path.join(__dirname, 'public'), {
   dotfiles: 'deny',
   maxAge: process.env.NODE_ENV === 'production' ? '7d' : '0',
@@ -5346,15 +5348,13 @@ app.get('/api/infra', requireAuth, (req, res) => {
 app.get('/api/songs', (req, res) => {
   const audioDir = path.join(__dirname, 'public', 'audio');
   try {
-    const files = fs.readdirSync(audioDir).filter(f => /\.mp3$/i.test(f));
-    const uploaded = instancePresentationSettings?.music?.uploadedTracks || [];
-    res.json([
-      ...files,
-      ...uploaded
-        .filter(track => fs.existsSync(path.join(UPLOADS_DIR, 'music', track.id)))
-        .map(track => `instance-${track.id}`),
-    ]);
-  } catch { res.json([]); }
+    const music = normalizeMusic(instancePresentationSettings?.music);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(listMusicTracks(audioDir, UPLOADS_DIR, music).map(songFilename));
+  } catch (error) {
+    logger.error('app', 'Failed to load music catalogue', { message: error.message });
+    res.status(500).json({ error: 'Failed to load music catalogue' });
+  }
 });
 
 app.get('/audio/instance-:trackId', (req, res, next) => {

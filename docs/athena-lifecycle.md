@@ -5,6 +5,12 @@ configuration and native workspace layout, start with the
 [full-stack setup guide](full-stack-setup.md). This document owns the installer,
 update and recovery lifecycle; optional services are not implicitly provisioned.
 
+A main merge normally publishes a new signed release. When intentionally
+merging source changes without releasing, include `[skip release]` in the final
+merge commit message. This skips only the Release job, not CI or regression.
+It does not change the installed app; delivery still requires a later signed
+release and the normal update procedure.
+
 ## Module deployment packaging
 
 The fresh installer accepts `--modules-file PRIVATE_JSON`, `--deployment-file

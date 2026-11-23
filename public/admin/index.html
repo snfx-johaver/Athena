@@ -2052,11 +2052,12 @@
             <div id="instance-music-status" class="status-msg" role="status"></div>
           </div>
           <div class="content-block">
-            <h3>Uploaded Tracks</h3>
+            <h3>Music Catalogue</h3>
             <div class="form-group">
               <label for="instance-music-upload">Add an audio track</label>
               <input type="file" id="instance-music-upload" class="input" accept="audio/mpeg,audio/wav,audio/ogg,audio/webm,audio/mp4,audio/aac,.mp3,.wav,.ogg,.webm,.m4a,.aac" />
               <p class="block-desc">MP3, WAV, OGG, WebM, M4A, or AAC, up to 25 MB per file.</p>
+              <p class="block-desc">Remove any track below, including built-in tracks. Built-in removals persist across updates; use Add to restore one, or upload your own audio.</p>
             </div>
             <div id="instance-music-tracks" class="instance-music-tracks"></div>
             <div id="instance-music-upload-status" class="status-msg" role="status"></div>
@@ -2384,7 +2385,8 @@
   <!-- SNFX Design System modules -->
   <script src="/ui/theme.js?v=3"></script>
   <script src="/ui/animations.js?v=2"></script>
-  <script src="/ui/audio.js?v=1"></script>
+  <script src="/ui/musicTracks.js?v=1"></script>
+  <script src="/ui/audio.js?v=2"></script>
   <!-- Admin application -->
   <script src="/utils/linkedinFormatter.js?v=2"></script>
   <script src="/utils/linkUrl.js?v=1"></script>
@@ -2395,11 +2397,11 @@
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=2"></script>
   <script src="/js/account-security.js?v=1"></script>
-  <script src="/js/admin.js?v=131"></script>
+  <script src="/js/admin.js?v=132"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
-  <script src="/js/instance-admin.js?v=5"></script>
+  <script src="/js/instance-admin.js?v=6"></script>
   <script src="/js/instance-presentation.js?v=3"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->

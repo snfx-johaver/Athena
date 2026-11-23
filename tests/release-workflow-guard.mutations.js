@@ -51,6 +51,14 @@ function runGuard() {
 
 // [label, RegExp anchor, replacement]. The anchor must match exactly once.
 const MUTATIONS = [
+  ['the explicit skip-release opt-out is disabled',
+    /!contains\(github\.event\.head_commit\.message, '\[skip release\]'\)/,
+    'true'],
+
+  ['the skip-release opt-out is inverted and suppresses normal releases',
+    /!contains\(github\.event\.head_commit\.message, '\[skip release\]'\)/,
+    "contains(github.event.head_commit.message, '[skip release]')"],
+
   ['the concurrency block is deleted entirely',
     /\r?\nconcurrency:\r?\n  group:[^\r\n]*\r?\n  cancel-in-progress:[^\r\n]*\r?\n/,
     '\n'],

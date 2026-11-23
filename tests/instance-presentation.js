@@ -28,6 +28,7 @@ async function testThemeAdmin() {
     return {
       value: '', checked: false, children: [], style: {}, listeners: new Map(),
       addEventListener(name, handler) { this.listeners.set(name, handler); },
+      setAttribute(name, value) { this[name] = value; },
       replaceChildren() { this.children = []; },
       appendChild(child) { this.children.push(child); },
       append(...children) { this.children.push(...children); },
@@ -43,6 +44,13 @@ async function testThemeAdmin() {
     defaults: { music: 'random', frostMicEnabled: false },
   };
   let fail = '';
+  let music = { ...DEFAULT_INSTANCE_SETTINGS.music };
+  let tracks = [
+    { id: 'platform:welcome.mp3', title: 'Welcome', source: 'platform' },
+    { id: 'instance:12345678-1234-1234-1234-123456789abc.mp3', title: 'Uploaded track', source: 'instance' },
+  ];
+  let confirmRemoval = true;
+  let musicEvent;
   let writes = 0;
   let preview;
   const uploadedModel = 'instance-12345678-1234-1234-1234-123456789abc.glb';
@@ -54,6 +62,8 @@ async function testThemeAdmin() {
     window: {
       addEventListener(name, handler) { events.set(name, handler); },
       dispatchEvent(event) { events.get(event.type)?.(event); },
+      confirm() { return confirmRemoval; },
+      SNFXMusicTracks: require('../public/ui/musicTracks'),
       SNFXThemePreview: { clear() {}, async show(payload, theme) { preview = { payload, theme }; } },
     },
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
@@ -61,10 +71,26 @@ async function testThemeAdmin() {
       if (url === fail) return { ok: false, status: 503, json: async () => ({ error: 'planted unavailable' }) };
       let body;
       if (url.endsWith('/config')) body = {
-        identity: DEFAULT_INSTANCE_SETTINGS.identity, design, music: DEFAULT_INSTANCE_SETTINGS.music,
+        identity: DEFAULT_INSTANCE_SETTINGS.identity, design, music,
         themes: listThemes(), themeProfiles: profiles(settings, design),
       };
-      else if (url.endsWith('/tracks')) body = { tracks: [] };
+      else if (url.endsWith('/tracks')) body = { tracks };
+      else if (url.includes('/music/tracks/')) {
+        assert.ok(['DELETE', 'POST'].includes(options.method));
+        assert.equal(options.headers['X-CSRF-Token'], 'fixture-csrf');
+        const trackId = decodeURIComponent(url.slice(url.lastIndexOf('/') + 1));
+        if (options.method === 'POST') {
+          tracks.push({ id: trackId, title: 'Welcome', source: 'platform' });
+          music.removedPlatformTracks = music.removedPlatformTracks.filter(filename => `platform:${filename}` !== trackId);
+        } else {
+          tracks = tracks.filter(track => track.id !== trackId);
+          music = { ...music, mode: 'off', defaultTrackId: '',
+            removedPlatformTracks: trackId.startsWith('platform:')
+              ? [...music.removedPlatformTracks, trackId.slice('platform:'.length)]
+              : music.removedPlatformTracks };
+        }
+        body = { music };
+      }
       else if (url === '/api/models') body = modelFiles;
       else if (url === '/api/textures') body = textureFiles;
       else if (url.endsWith('/uploads')) {
@@ -101,6 +127,32 @@ async function testThemeAdmin() {
     await settle();
   };
   await context.window.SNFXInstanceAdmin.load();
+  context.window.addEventListener('snfx:music-catalogue', event => { musicEvent = event.detail; });
+  const removalButtons = () => byId('instance-music-tracks').children
+    .map(item => item.children[2]).filter(Boolean);
+  assert.equal(removalButtons().length, 2, 'Both built-in and uploaded tracks need Remove buttons');
+  confirmRemoval = false;
+  await removalButtons()[0].listeners.get('click')();
+  assert.equal(tracks.length, 2, 'Declining removal must not send a write');
+  confirmRemoval = true;
+  fail = '/api/instance/admin/music/tracks/platform%3Awelcome.mp3';
+  await removalButtons()[0].listeners.get('click')();
+  assert.equal(tracks.length, 2);
+  assert.equal(removalButtons()[0].disabled, false);
+  assert.match(byId('instance-music-upload-status').textContent, /planted unavailable/);
+  fail = '';
+  await removalButtons()[0].listeners.get('click')();
+  assert.equal(tracks.length, 1);
+  assert.equal(musicEvent.length, 1, 'The active player receives the refreshed catalogue');
+  await removalButtons()[0].listeners.get('click')();
+  assert.equal(tracks.length, 0);
+  assert.equal(musicEvent.length, 0);
+  assert.equal(byId('instance-music-tracks').children[0].textContent, 'No music tracks are available.');
+  assert.equal(removalButtons()[0].textContent, 'Add');
+  await removalButtons()[0].listeners.get('click')();
+  assert.equal(tracks.length, 1, 'Removed built-in tracks can be added without another upload');
+  assert.equal(music.removedPlatformTracks.length, 0);
+  assert.equal(music.mode, 'off', 'Restoring a track must not turn playback on');
   assert.equal(byId('instance-model-override').value, 'fox.glb');
   assert.equal(byId('instance-texture-override').value, 'fox.webp');
   await choose('space');
@@ -609,6 +661,7 @@ function fakeRouterExpress() {
           get(route, ...handlers) { routes.set(`GET ${route}`, handlers); },
           put(route, ...handlers) { routes.set(`PUT ${route}`, handlers); },
           post(route, ...handlers) { routes.set(`POST ${route}`, handlers); },
+          delete(route, ...handlers) { routes.set(`DELETE ${route}`, handlers); },
         };
       },
     },
@@ -671,6 +724,90 @@ async function invokeRoute(handlers, req) {
     }
     next();
   });
+}
+
+async function testMusicHttp() {
+  const express = require('express');
+  const { createMusicAdmission } = require('../lib/instanceMusic');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'instance-music-http-'));
+  const audioDir = path.join(root, 'audio');
+  fs.mkdirSync(audioDir);
+  fs.writeFileSync(path.join(audioDir, 'track.mp3'), 'fixture');
+  let music = normalizeMusic({ mode: 'specific', defaultTrackId: 'track.mp3' });
+  const app = express();
+  app.use(express.json());
+  app.use(createMusicAdmission(() => music), express.static(root, { maxAge: '7d', immutable: true }));
+  app.use('/api/instance', createInstancePresentationRouter({
+    repository: {
+      async get() { return structuredClone(music); },
+      async set(_scope, _key, value) { music = structuredClone(value); },
+    },
+    requireAuth(req, res, next) {
+      if (req.headers['x-fixture-auth'] !== 'yes') return res.status(401).json({ error: 'Sign in required' });
+      next();
+    },
+    verifyCsrf(req, res, next) {
+      if (req.headers['x-csrf-token'] !== 'fixture') return res.status(403).json({ error: 'CSRF token required' });
+      next();
+    },
+    audioDir, uploadsDir: root, publicDir: root,
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await new Promise((resolve, reject) => { server.once('listening', resolve); server.once('error', reject); });
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const initial = await fetch(`${base}/audio/track.mp3`);
+    assert.equal(initial.status, 200);
+    assert.equal(await initial.text(), 'fixture');
+    assert.equal(initial.headers.get('cache-control'), 'no-store');
+    const alias = '/other%2F..%2Faudio%2Ftrack.mp3';
+    assert.equal((await fetch(base + alias)).status, 200,
+      'The normalized alias must reach the same real audio file before removal');
+    const url = `${base}/api/instance/admin/music/tracks/platform%3Atrack.mp3`;
+    assert.equal((await fetch(url, { method: 'DELETE' })).status, 401);
+    assert.equal((await fetch(url, { method: 'DELETE', headers: { 'x-fixture-auth': 'yes' } })).status, 403);
+    assert.equal((await fetch(url, {
+      method: 'DELETE', headers: { 'x-fixture-auth': 'yes', 'x-csrf-token': 'fixture' },
+    })).status, 200);
+    assert.equal(music.mode, 'off');
+    assert.deepEqual((await (await fetch(`${base}/api/instance/music/tracks`)).json()).tracks, []);
+    assert.equal((await fetch(`${base}/audio/track.mp3`)).status, 404);
+    assert.equal((await fetch(base + alias)).status, 404);
+    assert.equal((await fetch(`${base}/audio/%74rack.mp3`, { method: 'HEAD' })).status, 404);
+    assert.equal(fs.existsSync(path.join(audioDir, 'track.mp3')), true);
+    assert.equal((await fetch(url, { method: 'POST', headers: { 'x-fixture-auth': 'yes' } })).status, 403);
+    assert.equal((await fetch(url, {
+      method: 'POST', headers: { 'x-fixture-auth': 'yes', 'x-csrf-token': 'fixture' },
+    })).status, 200);
+    assert.equal((await fetch(`${base}/audio/track.mp3`)).status, 200);
+    assert.equal(music.mode, 'off');
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+function testMusicPlayerRefresh() {
+  const audioEl = {
+    addEventListener() {}, load() {}, pause() {},
+    async play() {},
+    removeAttribute(name) { delete this[name]; },
+  };
+  const context = { window: {}, document: {}, console };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'ui', 'audio.js'), 'utf8'), context);
+  const player = context.window.SNFXAudio.init({ audioEl });
+  player.setSongs(['one.mp3', 'two.mp3']);
+  player.setSong('one.mp3');
+  player.setSongs(['two.mp3']);
+  assert.equal(player.getCurrentSong(), '');
+  assert.equal(player.audioEl.src, undefined, 'Removing the playing track must unload its audio source');
+  assert.equal(player.getSongs().length, 1);
+  player.setSong('two.mp3');
+  player.setSongs([]);
+  assert.equal(player.getSongs().length, 0);
+  assert.equal(player.getCurrentSong(), '');
+  assert.throws(() => player.setSongs({ error: 'Unavailable' }), /Music catalogue/);
 }
 
 async function testFrostAccentOverride() {
@@ -807,6 +944,16 @@ async function testFrostAccentOverride() {
   assert.throws(() => normalizeDesign({ themeId: 'unknown' }), SettingsValidationError);
   assert.throws(() => normalizeDesign({ modelOverride: '../fox.glb' }), SettingsValidationError);
   assert.throws(() => normalizeMusic({ mode: 'loop' }), SettingsValidationError);
+  for (const removedPlatformTracks of [['../track.mp3'], ['folder\\track.mp3'], ['track.wav'], 'track.mp3']) {
+    assert.throws(() => normalizeMusic({ removedPlatformTracks }), SettingsValidationError);
+  }
+  const { listMusicTracks, songFilename, isRemovedMusicPath } = require('../lib/instanceMusic');
+  const retainedTracks = listMusicTracks(path.join(__dirname, '..', 'public', 'audio'), '', DEFAULT_INSTANCE_SETTINGS.music);
+  assert.deepEqual(retainedTracks.map(track => track.title).sort(), [
+    'Background', 'Background Human', 'Background Massive', 'Background Shadows',
+  ]);
+  await testMusicHttp();
+  testMusicPlayerRefresh();
   await testFrostAccentOverride();
   await testThemeAdmin();
   testThemeAssets();
@@ -868,6 +1015,7 @@ async function testFrostAccentOverride() {
   const uploadsDir = path.join(tempDir, 'uploads');
   const audioDir = path.join(tempDir, 'audio');
   fs.mkdirSync(audioDir);
+  fs.writeFileSync(path.join(audioDir, 'welcome.mp3'), Buffer.from([0x49, 0x44, 0x33]));
   const fake = fakeRouterExpress();
   const router = createInstancePresentationRouter({
     express: fake.express,
@@ -917,6 +1065,49 @@ async function testFrostAccentOverride() {
     assert.equal(uploadedMusic.statusCode, 201);
     assert.equal((await repository.get('system', 'music')).uploadedTracks.length, 1);
     assert.equal(fs.existsSync(path.join(uploadsDir, 'music', uploadedMusic.body.track.id)), true);
+
+    const removeHandlers = fake.routes.get('DELETE /admin/music/tracks/:trackId');
+    const removedBuiltIn = await invokeRoute(removeHandlers, {
+      params: { trackId: 'platform:welcome.mp3' }, session: { username: 'admin' },
+    });
+    assert.equal(removedBuiltIn.statusCode, 200);
+    assert.deepEqual(removedBuiltIn.body.music.removedPlatformTracks, ['welcome.mp3']);
+    assert.equal(removedBuiltIn.body.music.mode, 'off');
+    assert.equal(removedBuiltIn.body.music.defaultTrackId, '');
+    assert.equal(persistence.read().defaults.defaultMusicSong, '');
+    assert.equal(fs.existsSync(path.join(audioDir, 'welcome.mp3')), true,
+      'Built-in removal must not mutate the immutable app image');
+    const catalogue = await invokeRoute(fake.routes.get('GET /music/tracks'), {});
+    assert.deepEqual(catalogue.body.tracks.map(songFilename), [`instance-${uploadedMusic.body.track.id}`]);
+    const savedAfterRemoval = await invokeRoute(fake.routes.get('PUT /admin/music'), {
+      body: { mode: 'random', removedPlatformTracks: [], uploadedTracks: [] },
+      session: { username: 'admin' },
+    });
+    assert.equal(savedAfterRemoval.body.music.removedPlatformTracks.length, 1,
+      'Playback saves must not restore removed defaults');
+    assert.equal(savedAfterRemoval.body.music.uploadedTracks.length, 1,
+      'Playback saves must not drop uploads');
+    for (const url of ['/audio/welcome.mp3', '/audio/%77elcome.mp3', '//audio//WELCOME.mp3', '/folder/../audio/welcome.mp3']) {
+      assert.equal(isRemovedMusicPath(savedAfterRemoval.body.music, url), true);
+    }
+    assert.equal(isRemovedMusicPath(savedAfterRemoval.body.music, '/audio/other.mp3'), false);
+    const missingTrack = await invokeRoute(removeHandlers, {
+      params: { trackId: 'platform:../welcome.mp3' }, session: { username: 'admin' },
+    });
+    assert.equal(missingTrack.statusCode, 404);
+    const uploadedId = uploadedMusic.body.track.id;
+    await invokeRoute(fake.routes.get('PUT /admin/music'), {
+      body: { mode: 'specific', defaultTrackId: `instance:${uploadedId}` },
+      session: { username: 'admin' },
+    });
+    const removedUpload = await invokeRoute(removeHandlers, {
+      params: { trackId: `instance:${uploadedId}` }, session: { username: 'admin' },
+    });
+    assert.equal(removedUpload.statusCode, 200);
+    assert.equal(removedUpload.body.music.mode, 'off');
+    assert.equal(removedUpload.body.music.uploadedTracks.length, 0);
+    assert.equal(fs.existsSync(path.join(uploadsDir, 'music', uploadedId)), false);
+    assert.deepEqual(listMusicTracks(audioDir, uploadsDir, removedUpload.body.music), []);
 
     const uploadedIcon = await invokeRoute(fake.routes.get('POST /admin/icon'), {
       body: Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),

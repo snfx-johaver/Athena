@@ -169,6 +169,7 @@
     // (connects automatically on first play via the audioEl events)
 
     function formatSongName(filename) {
+      if (window.SNFXMusicTracks) return window.SNFXMusicTracks.title(filename);
       return filename
         .replace(/\.mp3$/i, '')
         .replace(/_/g, ' ')
