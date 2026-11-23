@@ -16,7 +16,8 @@ module.exports = async function ollamaManagerContracts() {
     count++;
     console.log('  ok  model manager: ' + name);
   }
-  function fixture({ stream, assigned = [], resident = [], after, copyError = false, ...options } = {}) {
+  function fixture({ stream, assigned = [], resident = [], after, copyError = false, deleteError = false,
+    retainDeleted = false, ...options } = {}) {
     const calls = [];
     let installed = [{ name: 'active:latest', digest: 'original', size: 1024 }];
     let signal;
@@ -50,6 +51,13 @@ module.exports = async function ollamaManagerContracts() {
       if (url.endsWith('/api/copy')) {
         if (copyError) return Response.json({ error: 'private upstream error' });
         installed = [...installed, { name: JSON.parse(init.body).destination, digest: 'original' }];
+        return new Response('');
+      }
+      if (url.endsWith('/api/delete')) {
+        assert.equal(init.method, 'DELETE');
+        if (deleteError) return Response.json({ error: 'private upstream error' });
+        const model = JSON.parse(init.body).model;
+        if (!retainDeleted) installed = after || installed.filter(row => row.name !== model);
         return new Response('');
       }
       throw new Error('Forbidden model endpoint: ' + url);
@@ -101,7 +109,7 @@ module.exports = async function ollamaManagerContracts() {
       for (const model of ['https://bad/model', 'server.invalid/model:x', 'localhost/model:x', '../model', 'a/b/c:latest']) {
         await assert.rejects(f.manager.start({ kind: 'pull', model, confirmed: true }));
       }
-      await assert.rejects(f.manager.start({ kind: 'delete', model: 'active', confirmed: true }), /coordinated_maintenance/);
+      await assert.rejects(f.manager.start({ kind: 'load', model: 'active', confirmed: true }), /coordinated_maintenance/);
       await assert.rejects(f.manager.start({ kind: 'pull', model: 'new' }), /explicit_confirmation/);
       assert.equal(f.calls.length, 0);
       const stale = fixture();
@@ -120,6 +128,60 @@ module.exports = async function ollamaManagerContracts() {
       const rejected = fixture({ copyError: true });
       await rejected.manager.start({ kind: 'copy', source: 'active:latest', model: 'other', confirmed: true });
       assert.equal((await finish(rejected.manager)).reason, 'ollama_copy_error');
+    });
+    await check('confirmed deletion removes only the selected tag, preserves shared weights and persists a verified receipt', async () => {
+      const f = fixture();
+      f.setInstalled([...f.getInstalled(), { name: 'retained:latest', digest: 'original' }]);
+      await f.explorer.getOverview();
+      await f.manager.start({ kind: 'delete', model: 'active', confirmed: true });
+      const done = await finish(f.manager);
+      assert.equal(done.status, 'succeeded');
+      assert.equal(done.phase, 'Deleted');
+      assert.equal(done.digest, 'original');
+      assert.deepEqual(f.getInstalled(), [{ name: 'retained:latest', digest: 'original' }]);
+      assert.deepEqual(f.calls.filter(call => call.method !== 'GET').map(call => [call.path, call.method,
+        JSON.parse(call.body)]), [['/api/delete', 'DELETE', { model: 'active:latest' }]]);
+      assert.equal(JSON.parse(await fs.readFile(f.stateFile, 'utf8')).phase, 'Deleted');
+      assert.deepEqual((await f.explorer.getOverview()).inventory.models.map(row => row.name), ['retained:latest']);
+      const custom = fixture();
+      custom.setInstalled([{ name: 'CustomModel:latest', digest: 'custom' }]);
+      await custom.manager.start({ kind: 'delete', model: 'library/CustomModel', confirmed: true });
+      assert.equal((await finish(custom.manager)).status, 'succeeded');
+      assert.deepEqual(JSON.parse(custom.calls.find(call => call.method === 'DELETE').body), { model: 'CustomModel:latest' });
+    });
+    await check('deletion requires fresh unassigned, nonresident inventory and explicit confirmation', async () => {
+      for (const [extra, reason] of [
+        [{ assigned: ['library/active'] }, /target_is_assigned/],
+        [{ resident: ['registry.ollama.ai/library/active:latest'] }, /target_is_resident/],
+      ]) {
+        const f = fixture(extra);
+        await assert.rejects(f.manager.start({ kind: 'delete', model: 'active', confirmed: true }), reason);
+        assert.ok(f.calls.every(call => call.method === 'GET'));
+      }
+      const f = fixture();
+      await assert.rejects(f.manager.start({ kind: 'delete', model: 'active' }), /explicit_confirmation/);
+      assert.equal(f.calls.length, 0);
+      await f.explorer.getOverview();
+      f.setInstalled([]);
+      await assert.rejects(f.manager.start({ kind: 'delete', model: 'active', confirmed: true }), /model_not_installed/);
+      f.explorer.managementSnapshot = async () => { throw new Error('unavailable'); };
+      await assert.rejects(f.manager.start({ kind: 'delete', model: 'active', confirmed: true }), /model_admission_unavailable/);
+      assert.ok(f.calls.every(call => call.method === 'GET'));
+    });
+    await check('deletion cannot report success on a 200 error, retained target or changed unrelated digest', async () => {
+      for (const [extra, reason] of [
+        [{ deleteError: true }, 'ollama_delete_error'],
+        [{ retainDeleted: true }, 'deletion_not_observed_in_inventory'],
+        [{ after: [{ name: 'other:latest', digest: 'changed' }] }, 'catalogue_changed_during_operation'],
+      ]) {
+        const f = fixture(extra);
+        f.setInstalled([...f.getInstalled(), { name: 'other:latest', digest: 'unchanged' }]);
+        await f.manager.start({ kind: 'delete', model: 'active', confirmed: true });
+        const done = await finish(f.manager);
+        assert.equal(done.status, 'failed');
+        assert.equal(done.reason, reason);
+        assert.doesNotMatch(JSON.stringify(done), /private upstream error/);
+      }
     });
     await check('a 200 error, truncated stream and malformed progress cannot report success', async () => {
       for (const output of ['{"error":"private error"}\n', '{"status":"pulling manifest"}\n',

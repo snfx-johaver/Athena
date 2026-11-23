@@ -60,12 +60,12 @@ GPU metrics are not labelled as individual GPUs; summed file sizes are not
 deduplicated storage or available disk headroom.
 
 Authenticated, CSRF-protected, rate-limited `POST /api/architecture/ollama/operation`
-accepts explicitly confirmed `pull` (download) and `copy` (new alias) operations.
+accepts explicitly confirmed `pull` (download), `copy` (new alias) and `delete` operations.
 The browser can browse the official Ollama library, enter an exact public model
 and tag, create an alias, or download a new version alongside a selected model.
 It does not scrape a registry catalogue or predict VRAM fit. A fresh native
 configuration, verified Ollama version, installed catalogue and residency read
-are required before every operation. Existing, assigned or resident destinations
+are required before every operation. Existing, assigned or resident download/alias destinations
 are rejected, including implicit `:latest` and official `library/` equivalents.
 The configured backend/credential are reused server-side; redirects and
 user-selected registry hosts/URLs are rejected. Only one operation runs at once
@@ -92,7 +92,17 @@ outcome; partial Ollama blobs can remain. Restart never replays a transfer.
 Downloads share the existing service's network and storage, whose headroom is
 not measured. This is not a guarantee of zero shared-resource pressure.
 
-Overwrite, active-model replacement, delete, load/unload and GPU allocation
+Deletion is available for installed, unassigned, nonresident tags. The confirmation
+identifies the exact tag and warns that external clients are not fully observable.
+Assigned, resident, stale or unavailable observations disable Delete with a specific
+reason; the server independently rereads configuration, inventory and residency
+before admission. The operation calls Ollama `DELETE /api/delete`, verifies the tag
+is absent and checks that every other installed digest remains unchanged before
+reporting **Deleted**. Shared blobs may remain; listed model size is not a promise
+of reclaimed disk space. External catalogue edits and new consumers cannot be
+atomically excluded; a failed check reports an unconfirmed outcome, not rollback.
+
+Overwrite, active-model replacement, load/unload and GPU allocation
 remain blocked without established cross-consumer maintenance authority.
 **New version** stages weights alongside the current model; it does not switch
 Frost/OpenClaw assignments or remove the current version. Neither `/api/ps`,

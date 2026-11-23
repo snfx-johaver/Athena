@@ -114,7 +114,7 @@ function rendererHarness(mutate = source => source, environment = {}) {
   vm.runInNewContext(mutate(source).replace(/\}\)\(\);\s*$/, `
     window.test = {
       initialState, compactArchitecturePanel, compactMetrics, routingPoint, paintRouting, paintStack, routingEvidence, wire,
-      paintExecutive, paintCounts, componentStatus, statusChip, renderTabContent, paintOllama,
+      paintExecutive, paintCounts, componentStatus, statusChip, renderTabContent, paintOllama, confirmOllama,
       toggleAllSections, updateExpandControl, shell, routingShell, readOperationalData,
       synchronizeArchitecture, watchRoutingSnapshot,
       subscribe(view) { routingViews.add(view); },
@@ -2197,6 +2197,51 @@ async function main() {
     const explorer = fs.readFileSync(path.join(ROOT, 'lib/ollamaExplorer.js'), 'utf8');
     assert.doesNotMatch(explorer, /\/api\/(?:generate|chat|pull|copy|delete)\b/);
     assert.match(server, /scopes: \['operator.read'\], clientDisplayName: 'SNFX Ollama explorer/);
+  });
+  check('Delete is enabled only for fresh unassigned nonresident models and confirms the exact tag', () => {
+    const { api } = rendererHarness();
+    const state = api.initialState();
+    state.ollama.data = { attemptedAt: Date.now(), ttlMs: 60000,
+      inventory: { state: 'observed', models: [{ name: 'unused:latest', digest: 'digest' }] },
+      residency: { state: 'observed', models: [] }, assignments: [] };
+    api.setState(state);
+    const nodes = new Map();
+    const root = { querySelector(selector) {
+      if (!nodes.has(selector)) nodes.set(selector, { value: '', innerHTML: '', textContent: '', focus() {},
+        showModal() { this.open = true; }, querySelector: child => root.querySelector(child) });
+      return nodes.get(selector);
+    } };
+    const host = { querySelector: () => root };
+    const deletionButton = () => {
+      api.paintOllama(host);
+      return nodes.get('.arch-ollama-models').innerHTML.match(/<button[^>]*class="arch-ollama-delete"[^>]*>/)[0];
+    };
+    assert.doesNotMatch(deletionButton(), / disabled/);
+    state.ollama.data.assignments = [{ model: 'registry.ollama.ai/library/unused', owner: 'Native default' }];
+    assert.match(deletionButton(), / disabled.*Configured for use/);
+    state.ollama.data.assignments = [];
+    state.ollama.data.residency.models = [{ name: 'library/unused:latest' }];
+    assert.match(deletionButton(), / disabled.*Resident/);
+    state.ollama.data.residency.models = [];
+    state.ollama.data.attemptedAt -= 60001;
+    assert.match(deletionButton(), / disabled.*Refresh/);
+    state.ollama.data.attemptedAt = Date.now();
+    state.ollama.data.residency.state = 'unavailable';
+    assert.match(deletionButton(), / disabled.*Refresh/);
+    state.ollama.data.residency.state = 'observed';
+    state.ollama.operation = { kind: 'pull', status: 'running' };
+    assert.match(deletionButton(), / disabled.*Another model operation/);
+    state.ollama.operation = { kind: 'delete', model: 'unused:latest', status: 'succeeded' };
+    api.paintOllama(host);
+    assert.match(nodes.get('.arch-ollama-job').innerHTML, /Deleted/);
+    assert.doesNotMatch(nodes.get('.arch-ollama-job').innerHTML, /Installed/);
+    api.confirmOllama(host, 'delete', 'unused:latest');
+    assert.equal(nodes.get('.arch-ollama-confirm-title').textContent, 'Delete model');
+    assert.equal(nodes.get('.arch-ollama-destination').value, 'unused:latest');
+    assert.equal(nodes.get('.arch-ollama-destination').readOnly, true);
+    assert.match(nodes.get('.arch-ollama-confirm-note').textContent, /external client/);
+    api.confirmOllama(host, 'pull', null, 'new:latest');
+    assert.equal(nodes.get('.arch-ollama-destination').readOnly, false);
   });
   console.log('\n  ' + checks + ' checks passed');
 }

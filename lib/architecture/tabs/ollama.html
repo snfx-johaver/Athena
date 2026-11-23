@@ -20,14 +20,15 @@
   </section>
   <details class="arch-ollama-policy"><summary>&#9432; Runtime protection</summary>
     <p>Downloads and aliases require a new tag. Existing, assigned and resident targets are blocked at admission. Ollama cannot lock out external catalogue edits. Downloads use shared disk and network; disk headroom is not measured.</p>
-    <p>Load, unload, delete, active replacement and GPU changes require coordinated maintenance. OpenClaw owns assignments; modelWarmer owns residency. Resident does not mean idle.</p>
+    <p>Deletion requires confirmation and fresh checks: assigned and resident models are protected. Confirm that external clients no longer need the tag; these checks do not identify every consumer. Shared weights may remain on disk.</p>
+    <p>Load, unload, active replacement and GPU changes require coordinated maintenance. OpenClaw owns assignments; modelWarmer owns residency. Resident does not mean idle.</p>
     <div class="arch-ollama-operations"></div>
   </details>
   <dialog class="arch-ollama-confirm" aria-label="Confirm model operation">
     <form class="arch-ollama-confirm-form">
       <h3 class="arch-ollama-confirm-title">Download model</h3>
       <p class="arch-ollama-confirm-summary"></p>
-      <label class="arch-ollama-destination-label">New model &amp; tag<input class="arch-ollama-destination" maxlength="200" required autocomplete="off" /></label>
+      <label class="arch-ollama-destination-label"><span class="arch-ollama-destination-caption">New model &amp; tag</span><input class="arch-ollama-destination" maxlength="200" required autocomplete="off" /></label>
       <p class="arch-ollama-confirm-note"></p>
       <div class="arch-ollama-confirm-buttons"><button type="button" class="arch-ollama-dismiss">Cancel</button><button type="submit" class="arch-ollama-primary">Confirm</button></div>
     </form>

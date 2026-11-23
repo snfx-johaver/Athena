@@ -1404,8 +1404,10 @@
   }
 
   const OLLAMA_ERRORS = {
-    target_is_assigned: 'That tag is configured for use. Choose a new tag.',
-    target_is_resident: 'That tag is resident. Choose a new tag.',
+    target_is_assigned: 'That tag is configured for use. Reassign its consumers before deleting it, or choose a new tag for downloads.',
+    target_is_resident: 'That tag is resident. Coordinate unloading before deleting it, or choose a new tag for downloads.',
+    deletion_not_observed_in_inventory: 'Deletion could not be verified: the model is still listed.',
+    ollama_delete_error: 'Ollama rejected the deletion. Refresh inventory before retrying.',
     target_already_exists_no_overwrite: 'That tag already exists. Choose a new tag; overwriting is protected.',
     use_public_model_name_and_tag: 'Use an Ollama model:tag or namespace/model:tag, not a URL.',
     another_model_operation_is_running: 'Another model operation is running.',
@@ -1426,11 +1428,11 @@
       ? '<p class="arch-error">' + esc(ollamaError(view.operationError)) + '</p>'
       : job ? '<div class="arch-ollama-job-line"><strong>'
         + (job.status === 'succeeded' ? '&#10003; ' : active ? '&#8595; ' : '&#9888; ') + esc(job.model)
-        + '</strong><span>' + esc(job.status === 'succeeded' ? 'Installed' : job.reason
+        + '</strong><span>' + esc(job.status === 'succeeded' ? job.kind === 'delete' ? 'Deleted' : 'Installed' : job.reason
           ? ollamaError(job.reason) : job.phase || job.status) + '</span>'
-        + (active ? '<button type="button" class="arch-ollama-cancel"' + (job.status === 'cancel_requested' ? ' disabled' : '')
+        + (active && job.kind !== 'delete' ? '<button type="button" class="arch-ollama-cancel"' + (job.status === 'cancel_requested' ? ' disabled' : '')
           + '>Stop transfer</button>' : '') + '</div>'
-        + (active ? '<progress max="100"' + (job.total > 0 && typeof job.completed === 'number'
+        + (active && job.kind !== 'delete' ? '<progress max="100"' + (job.total > 0 && typeof job.completed === 'number'
           ? ' value="' + Math.min(100, 100 * job.completed / job.total) + '"' : '')
           + ' aria-label="Current layer download progress"></progress>' : '')
         + (active && job.total > 0 ? '<small>' + esc(modelBytes(job.completed)) + ' / ' + esc(modelBytes(job.total))
@@ -1482,7 +1484,15 @@
       + '<th class="arch-ollama-vram-col">VRAM</th><th>Actions</th></tr></thead><tbody>'
       + filtered.map(model => {
           const loaded = resident.find(row => row.name === model.name);
-          const assignments = data.assignments?.filter(row => row.model === model.name).map(row => row.owner);
+          const canonical = value => value.toLowerCase().replace(/^registry\.ollama\.ai\//, '').replace(/^library\//, '')
+            + (value.slice(value.lastIndexOf('/') + 1).includes(':') ? '' : ':latest');
+          const assignments = data.assignments?.filter(row => canonical(row.model) === canonical(model.name)).map(row => row.owner);
+          const deleteBlocked = assignments?.length ? 'Configured for use; reassign its consumers before deleting.'
+            : resident.some(row => canonical(row.name) === canonical(model.name)) ? 'Resident; coordinate unloading before deleting.'
+              : view.error || stale || data?.state === 'unavailable' || inventory?.state !== 'observed'
+                || residency?.state !== 'observed' ? 'Refresh inventory and residency before deleting.'
+                : ollamaBusy(view) ? 'Another model operation is running.'
+                  : !names.has(model.name) ? 'Model is not in the installed inventory.' : '';
           const attrs = ' data-model="' + esc(model.name) + '"';
           return '<tr><td><strong>' + esc(model.name) + '</strong><small>'
             + esc([model.family, model.parameters, model.quantization].filter(Boolean).join(' \u00b7 ')) + '</small>'
@@ -1501,7 +1511,9 @@
               + ' title="Create a new alias">Alias</button>'
               + '<button type="button" class="arch-ollama-stage"' + attrs + (ollamaBusy(view) ? ' disabled' : '')
               + ' title="Download a replacement alongside this model">New version</button>' : '')
-            + '<button type="button" disabled title="Delete requires coordinated maintenance" aria-label="Delete blocked: coordinated maintenance required">&#128465;</button>'
+            + '<button type="button" class="arch-ollama-delete"' + attrs + (deleteBlocked ? ' disabled' : '')
+            + ' title="' + esc(deleteBlocked || 'Delete model') + '" aria-label="' + esc(deleteBlocked
+              ? 'Delete blocked: ' + deleteBlocked : 'Delete ' + model.name) + '">&#128465;</button>'
             + '</div></td></tr>';
         }).join('') + '</tbody></table></div>'
       + (!models.length && inventory?.state === 'observed' ? '<p>No installed models in this observation.</p>' : '')
@@ -1597,14 +1609,19 @@
     const dialog = root.querySelector('.arch-ollama-confirm');
     state.ollama.edit = { kind, source };
     dialog.querySelector('.arch-ollama-confirm-title').textContent =
-      kind === 'copy' ? 'Create alias' : source ? 'Stage replacement' : 'Download model';
+      kind === 'delete' ? 'Delete model' : kind === 'copy' ? 'Create alias' : source ? 'Stage replacement' : 'Download model';
     dialog.querySelector('.arch-ollama-confirm-summary').textContent = source
       ? (kind === 'copy' ? 'Source: ' : 'Current model: ') + source : 'Add a model to the existing Ollama service.';
-    dialog.querySelector('.arch-ollama-confirm-note').textContent = kind === 'copy'
+    dialog.querySelector('.arch-ollama-confirm-note').textContent = kind === 'delete'
+      ? 'Permanently removes this installed tag. Confirm that no external client needs it; assignments and residency do not identify every consumer. Shared weights may remain. Fresh safety checks run before deletion.'
+      : kind === 'copy'
       ? 'Creates a new tag for the same weights. Existing tags and runtime assignments stay unchanged.'
       : source ? 'Downloads alongside the current model. Does not switch Frost/OpenClaw or delete the current model. Uses shared disk and network.'
         : 'Downloads weights only. No loading, generation or runtime switch. Uses shared disk and network; free storage is not measured.';
-    dialog.querySelector('.arch-ollama-destination').value = name;
+    dialog.querySelector('.arch-ollama-destination').value = kind === 'delete' ? source : name;
+    dialog.querySelector('.arch-ollama-destination').readOnly = kind === 'delete';
+    dialog.querySelector('.arch-ollama-destination-caption').textContent = kind === 'delete'
+      ? 'Model to delete' : 'New model & tag';
     dialog.showModal();
     dialog.querySelector('.arch-ollama-destination').focus();
   }
@@ -1620,7 +1637,8 @@
     try {
       const result = await readOllamaJSON('/api/architecture/ollama/operation', {
         method: 'POST', headers: await postHeaders(),
-        body: JSON.stringify({ kind: edit.kind, model: name, source: edit.kind === 'copy' ? edit.source : undefined, confirmed: true }),
+        body: JSON.stringify({ kind: edit.kind, model: edit.kind === 'delete' ? edit.source : name,
+          source: edit.kind === 'copy' ? edit.source : undefined, confirmed: true }),
       });
       if (state !== current) return;
       view.operation = result.operation;
@@ -1909,6 +1927,8 @@
       if (alias) { confirmOllama(host, 'copy', alias.dataset.model); return; }
       const stage = e.target.closest('.arch-ollama-stage');
       if (stage) { confirmOllama(host, 'pull', stage.dataset.model); return; }
+      const deletion = e.target.closest('.arch-ollama-delete');
+      if (deletion && !deletion.disabled) { confirmOllama(host, 'delete', deletion.dataset.model); return; }
       if (e.target.closest('.arch-ollama-cancel')) {
         try {
           const result = await readOllamaJSON('/api/architecture/ollama/operation/cancel', {
