@@ -4,7 +4,9 @@ Navigator is an opt-in contextual widget in the existing Frost command center.
 It is not a site section, route, assistant or voice pipeline. Enable/use it in
 the existing widget catalogue. It starts removed from the layout and can open
 for a spatial request such as “Show me the route” or “When should I leave?”
-The existing Frost composer and microphone remain in the existing conversation.
+Once enabled or opened, Navigator starts expanded and loads its configured map
+automatically; collapse/minimize still releases the map. The existing Frost
+composer and microphone remain in the existing conversation.
 
 ## Implemented surface
 
@@ -13,6 +15,9 @@ The existing Frost composer and microphone remain in the existing conversation.
   mode comparison, explicit waypoints and supported road restrictions.
 - Places search, exact selection IDs, retained ambiguous-place commands, route
   selection and pointer/focus observations in the current native conversation.
+  Place choices include available provider addresses. Unchanged background
+  snapshots and voice updates preserve clarification, request-draft and error
+  messages; explicit refresh reports the current journey state.
 - Inspectable leave-by calculation with explicit arrival, parking, walking,
   transfer, uncertainty and preparation buffers, supplied in seconds.
 - Journey stages and day-path/transition analysis from supplied accepted,
@@ -22,8 +27,12 @@ The existing Frost composer and microphone remain in the existing conversation.
   checks current invocation/operator authority and physical session identity.
 - Destination/arrival-window forecasts through the existing Weather capability.
   Current conditions are **not** presented as an arrival forecast.
-- Explicit location consent, lazy map loading, bounded overview geometry,
+- Explicit location consent, automatic map loading while expanded, bounded overview geometry,
   keyboard controls, reduced-motion styling and reviewed navigation handoff.
+  Cinematic initialization follows Google's renderer lifecycle, not a deadline
+  that can expire while a map is off-screen. A confirmed raster fallback
+  releases the cinematic overlay and preserves standard map controls; it is
+  not reported as a successful WebGL initialization.
 - Icon-first action and travel-mode controls with accessible names/tooltips,
   compact 32-pixel desktop buttons with 44-pixel touch targets on mobile/touch
   screens, compact route metrics and graphical journey stages.
@@ -109,6 +118,57 @@ keys without falling back to the old native config. Setup needs current native
 the plugin, grant tools or authenticate Google billing. No Google search/model
 credentials are automatically repurposed.
 
+The same Admin form manages up to 20 **installation-wide saved locations**:
+Home, Work and custom names, each with a complete address. Names are unique
+(case-insensitive, up to 40 ASCII letters/digits/spaces/underscores/hyphens,
+starting with a letter); addresses are limited to 250 characters. These are
+shared operator settings, not private per-user profiles. They stay in private
+native storage alongside Maps setup, never in reusable source. Existing
+key-only settings migrate when saved. Blank API key fields preserve keys;
+removing a saved location requires removing its row and saving.
+
+With native plugin **1.0.5 or later**, save the server-restricted Maps key first,
+then type an address in a saved-location row. A 400 ms debounce searches Google
+Places after at least three characters; the search icon retries explicitly.
+Choose an exact result, even if only one is returned, then save Navigator setup.
+This stores the selected Google place ID, address and exact coordinates with
+the alias. Lookup itself is read-only, needs current `operator.admin` authority,
+and never creates a journey or saves settings. It uses the existing private
+server key; neither that key nor a browser key is included in lookup receipts.
+Provider errors, empty results and settings changes are explicit; late results
+for edited/removed rows are ignored.
+
+Pass an exact saved name as a route endpoint. A pinned location reuses its saved
+coordinates without geocoding the address again. Editing the address invalidates
+the pin and requires a fresh selection before saving. Changing only its alias
+does not invalidate the coordinates. Existing address-only locations remain
+readable and can be preserved unchanged; until explicitly pinned, they continue
+through the normal provider resolution and ambiguity flow. Admin names take precedence
+over same-named legacy `symbolicPlaces`; other legacy names remain available.
+Frost sees available names, not an entire saved-address directory. Missing
+Home/Work requires clarification, never a guess based on an earlier journey.
+The styled **Widget settings** link at the top of the catalogue opens the
+existing protected Admin Widgets panel.
+
+**Use my location** requests browser permission over HTTPS or localhost.
+After consent, the widget shares the observed position with native Navigator
+in the current conversation and sets the origin to `CURRENT_LOCATION`.
+Frost can use that token for 15 minutes; normal prompt context includes only
+availability and observation time, never raw browser coordinates. Selection
+does not calculate a route or change Home. Conversation switches, account
+reset and widget stop invalidate pending browser callbacks; Clear removes
+the current location. The separate current-position selection is not written
+to saved journey files. An explicitly saved journey can still contain its
+chosen endpoint coordinates as before. Denied permission, stale observations
+and unavailable positioning report errors and allow manual origin entry.
+
+Native mutations require the exact latest `state.revision` as
+`expectedRevision`. Tool schema and guidance make that requirement explicit;
+missing/stale revisions return a structured rejected result, not a successful
+journey or provider retry. The recovery instruction is one fresh snapshot and
+one deliberate retry, then stop and explain any continuing conflict.
+It never substitutes another UUID or automatically repeats a mutation.
+
 Required Google APIs: **Maps JavaScript API**, **Routes API** and **Places API
 (New)**. Text Search supplies bounded place resolution. Enable billing, quotas,
 API restrictions and server-origin/IP restrictions under the operator's account.
@@ -119,7 +179,8 @@ Review the provider's current licensing, regional rules and permitted caching
 before enabling the integration.
 
 Native gateway APIs: `sessions.describe`, `snfx.navigator.execute` and Admin-only
-`snfx.navigator.settings.get` / `snfx.navigator.settings.update`.
+`snfx.navigator.settings.get` / `snfx.navigator.settings.update` /
+`snfx.navigator.settings.lookup`.
 The app requires native OpenClaw mode and an already established, owned
 OpenClaw conversation. Disabled plugins, expired sessions and unavailable
 credentials produce explicit errors rather than fixture or “ready” data.
@@ -129,6 +190,18 @@ No browser speech recognition or new TTS is installed. The native tool exposes
 structured operations, not a second user-facing answer. The app supplies only
 bounded visible entity IDs/labels as untrusted turn context; snapshot/current
 revision remains authoritative before updates.
+Plugin 1.0.3 returns compact model-facing journey facts, exact selection IDs and
+departure calculations, not route geometry, browser keys or a duplicate state
+in `result`. The authenticated widget gateway retains complete rendering data.
+Model-facing provider warning excerpts are bounded; counts and an explicit
+truncation flag identify incomplete warning text.
+The asynchronous Maps SDK loader waits for its readiness callback before
+initializing the map and its vector overlay. Cinematic graphics still require
+the operator's vector map ID and a supported WebGL browser.
+Google may reject a software-only or performance-caveated WebGL context and
+fall back to raster even with a valid vector map ID. Navigator reports that
+actual rendering mode, releases its vector overlay and retains standard routes;
+a configured ID or an ordinary WebGL context alone is not proof of vector support.
 
 ## Privacy, retention and actions
 
@@ -176,8 +249,10 @@ Fresh route receipts reveal route energy over 1,000 ms; replaced-route energy
 fades over 700 ms. Manual map manipulation suppresses automatic route fitting
 until six seconds of quiet. Eco, Balanced and Cinematic icon controls bound
 particles at 0, 128 and 256; Balanced requests 26 idle frames per second and
-60 during activity, and degrades after sustained expensive callbacks or missed
-frame budgets.
+60 during activity. Cinematic is the default on desktop and mobile, requesting
+30 idle frames per second and 60 during activity. Visual quality automatically
+degrades after sustained expensive callbacks or missed frame budgets; explicit
+Eco/Balanced choices remain available. Driving-safe presentation still uses Eco.
 These are requested budgets, **not measured live Google-map performance**.
 Reduced motion removes particle flow and redraw scheduling while idle;
 document hiding cancels redraws, and minimizing/closing releases the overlay.

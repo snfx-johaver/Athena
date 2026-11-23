@@ -10,7 +10,7 @@ export function navigatorPresentationIntent(text) {
   if (typeof text !== 'string') return false;
   const value = text.replace(/"[^"]*"|`[^`]*`/g, ' ').slice(0, 10000);
   if (/\b(?:do not|don't|never)\s+(?:open|show)\b/i.test(value)) return false;
-  return /\b(?:open navigator|show (?:me )?(?:the |this )?(?:route|map)|when should I leave|how do I get there|compare (?:driving|travel modes)|take me home|prepare my route|watch traffic|can I make both meetings)\b/i.test(value);
+  return /\b(?:open navigator|show (?:me )?(?:the |this )?(?:route|map)|plan (?:me )?(?:a |the |my )?route|when should I leave|how do I get there|compare (?:driving|travel modes)|take me home|prepare my route|watch traffic|can I make both meetings)\b/i.test(value);
 }
 export function spatialReference(state, pointerTarget, view, dayPreview = null) {
   const journey = state?.journey;
@@ -58,12 +58,12 @@ export function createNavigatorWidget(options = {}) {
   const toolbar = node('div', 'frost-native-toolbar');
   const body = node('div', 'frost-navigator-content');
   const controls = node('div', 'frost-native-toolbar');
-  const mapStatus = node('p', 'frost-native-message', 'Map loads only when requested.');
+  const mapStatus = node('p', 'frost-native-message', 'Waiting for Navigator mapping configuration.');
   const mapHost = node('div', 'frost-navigator-map');
   mapHost.setAttribute('aria-label', 'Journey map');
   const qualityControls = node('div', 'frost-navigator-quality');
   qualityControls.setAttribute('role', 'group'); qualityControls.setAttribute('aria-label', 'Map visual quality');
-  let visualQuality = win.matchMedia?.('(max-width: 700px)').matches ? 0 : 1;
+  let visualQuality = 2;
   const qualityButtons = [];
   for (const [index, [label, icon]] of [['Eco', 'leaf'], ['Balanced', 'map'], ['Cinematic', 'sparkles']].entries()) {
     const control = widgetIconButton(`${label} map visuals`, icon, () => {
@@ -126,23 +126,44 @@ export function createNavigatorWidget(options = {}) {
   const searchButton = widgetIconButton('Search places', 'search', () => {}, doc); searchButton.type = 'submit';
   searchForm.append(search, searchButton);
   const locationButton = widgetIconButton('Use my location', 'location', () => {
+    if (!active || busy || !state) { notice('Wait for this conversation to load before sharing location.', true); return; }
+    if (win.isSecureContext === false) { notice('Location requires HTTPS or localhost. Enter an origin manually.', true); return; }
     if (!win.navigator.geolocation) { notice('Location is unavailable. Enter an origin manually.', true); return; }
     notice('Waiting for your explicit location permission...');
-    const id = conversation().id;
-    win.navigator.geolocation.getCurrentPosition(position => {
-      if (id !== conversation().id) return;
-      explicitOrigin = { name: 'Current location', coordinates: { latitude: position.coords.latitude, longitude: position.coords.longitude } };
-      origin.value = 'Current location'; notice('Location selected for this journey only.');
-    }, error => notice(error.code === 1 ? 'Location permission denied. Enter an origin manually.' : 'Location could not be determined.', true),
-    { enableHighAccuracy: false, timeout: 10000, maximumAge: 0 });
+    const id = conversation().id, token = generation, locationToken = ++locationGeneration;
+    locationButton.disabled = true;
+    const current = () => active && token === generation && locationToken === locationGeneration && id === conversation().id;
+    const failed = error => {
+      if (!current()) return;
+      locationButton.disabled = false;
+      notice(error.code === 1 ? 'Location permission denied. Allow location in browser site settings or enter an origin manually.'
+        : 'Location could not be determined. Try again or enter an origin manually.', true);
+    };
+    try {
+      win.navigator.geolocation.getCurrentPosition(async position => {
+        if (!current()) return;
+        if (!Number.isFinite(position.timestamp)) { failed({}); return; }
+        const shared = await mutate({ operation: 'update-journey', currentLocation: {
+          coordinates: { latitude: position.coords.latitude, longitude: position.coords.longitude },
+          observedAt: new Date(position.timestamp).toISOString(),
+        } });
+        if (!current()) return;
+        locationButton.disabled = false;
+        if (shared) {
+          currentOriginSelected = true; origin.value = 'Current location';
+          notice('Location shared with Frost in this conversation for 15 minutes. Home is unchanged.');
+        }
+      }, failed, { enableHighAccuracy: false, timeout: 10000, maximumAge: 0 });
+    } catch (error) { failed(error); }
   }, doc);
   controls.append(locationButton);
   body.append(form, searchForm, controls, qualityControls, mapStatus, mapHost, routeList, places, path, calculation, contexts, timeline, day);
   panel.append(heading, summary, toolbar, progress, body);
-  let active = false, busy = false, generation = 0, timer = null;
-  let state = null, receipt = null, conversationId = '', pointerTarget = null, mapView = null, explicitOrigin = null;
-  let displayState = 'collapsed', map = null, mapLoading = false, mapGeneration = 0;
-  let mapRequested = false, localDisplayRequested = false;
+  let active = false, busy = false, generation = 0, locationGeneration = 0, timer = null;
+  let state = null, receipt = null, conversationId = '', pointerTarget = null, mapView = null, currentOriginSelected = false;
+  origin.addEventListener('input', () => { currentOriginSelected = false; });
+  let displayState = 'expanded', map = null, mapLoading = false, mapGeneration = 0;
+  let localDisplayRequested = false;
   let scrubAt = null;
   let openingMorph = false, openingDeadline = null;
   const morph = createNavigatorMorph(panel, orb, mapHost, [form, searchForm, controls, qualityControls, routeList, places]);
@@ -179,12 +200,12 @@ export function createNavigatorWidget(options = {}) {
       body.hidden = !willOpen;
       toolbar.hidden = value === 'closed';
       panel.classList.toggle('frost-navigator-focused', value === 'focused');
-      if (body.hidden) destroyMap(); else if (mapRequested) void loadMap();
+      if (body.hidden) destroyMap(); else void loadMap();
     };
     const folding = changed && closingRoute && active && !state?.drivingSafe && morph.run('collapsing', closingRoute, apply);
     if (!folding && (changed || !morph.running())) {
       apply();
-      if (changed && !wasOpen && willOpen && mapRequested && (state?.journey || dayPreview()) && !state.drivingSafe) {
+      if (changed && !wasOpen && willOpen && (state?.journey || dayPreview()) && !state.drivingSafe) {
         openingMorph = true;
         openingDeadline = setTimeout(() => { openingMorph = false; openingDeadline = null; }, 18000);
         openMorph();
@@ -199,8 +220,8 @@ export function createNavigatorWidget(options = {}) {
     ['Collapse Navigator', 'down', 'collapsed'], ['Minimize Navigator', 'hidden', 'minimized']]) {
     toolbar.append(widgetIconButton(label, icon, () => { setDisplay(value); void mutate({ operation: 'update-journey', displayState: value }); }, doc));
   }
-  toolbar.append(widgetIconButton('Refresh journey', 'refresh', () => void refresh(), doc));
-  controls.append(widgetIconButton('Load map', 'map', () => { mapRequested = true; void loadMap(); }, doc),
+  toolbar.append(widgetIconButton('Refresh journey', 'refresh', () => void refresh(true), doc));
+  controls.append(widgetIconButton('Load map', 'map', () => void loadMap(), doc),
     widgetIconButton('Compare modes', 'compare', () => void mutate({ operation: 'compare-travel-modes' }), doc),
     widgetIconButton('Avoid tolls', 'toll', () => void mutate({ operation: 'calculate-route', avoidTolls: true }), doc),
     widgetIconButton('Save journey for 24 hours', 'save', () => void mutate({ operation: 'create-journey', persistent: true }), doc),
@@ -270,7 +291,7 @@ export function createNavigatorWidget(options = {}) {
   });
   form.addEventListener('submit', event => {
     event.preventDefault();
-    void mutate({ operation: 'calculate-route', origin: explicitOrigin && origin.value === 'Current location' ? explicitOrigin : origin.value,
+    void mutate({ operation: 'calculate-route', origin: origin.value === 'Current location' ? 'CURRENT_LOCATION' : origin.value,
       destination: destination.value, mode: selectedMode });
   });
   searchForm.addEventListener('submit', event => { event.preventDefault(); void mutate({ operation: 'search-places', query: search.value }); });
@@ -296,18 +317,22 @@ export function createNavigatorWidget(options = {}) {
   }
   function reset(id = '') {
     cancelMorph();
-    generation++; mapRequested = false;
+    generation++;
     for (const controller of controllers) controller.abort();
     controllers.clear(); destroyMap(); state = null; receipt = null; conversationId = id;
-    pointerTarget = null; mapView = null; explicitOrigin = null; origin.value = ''; destination.value = '';
+    pointerTarget = null; mapView = null; currentOriginSelected = false; locationButton.disabled = false; origin.value = ''; destination.value = '';
     scrubAt = null;
     selectMode('driving');
     handoffReview.replaceChildren();
-    setDisplay('collapsed', true); render();
+    setDisplay('expanded', true); render();
   }
   async function mutate(input) {
-    if (busy || !active) return;
+    if (busy || !active) {
+      if (active && busy) notice('Navigator is updating. Try the action again when it finishes.', true);
+      return false;
+    }
     if (conversationId !== conversation().id) reset(conversation().id);
+    if (input.operation === 'clear') { locationGeneration++; locationButton.disabled = false; }
     busy = true; panel.setAttribute('aria-busy', 'true');
     updateOrb();
     map?.activity('checking');
@@ -317,8 +342,13 @@ export function createNavigatorWidget(options = {}) {
       const result = await request({ ...input, ...(state ? { expectedRevision: state.revision } : {}) });
       if (!result) return;
       handoffReview.replaceChildren();
+      if (input.operation === 'clear') {
+        currentOriginSelected = false;
+        if (origin.value === 'Current location') origin.value = '';
+      }
       receipt = result; state = result.state; setDisplay(state.displayState, true); render();
       notice(result.result?.clarificationRequired ? 'Choose one of the highlighted places, then complete the route.' : 'Journey updated. Provider times are estimates.');
+      return true;
     } catch (error) {
       if (current === generation) notice(error.name === 'AbortError' ? 'Navigator request timed out or was cancelled. Refresh before retrying.' : error.message, true);
     } finally {
@@ -327,7 +357,7 @@ export function createNavigatorWidget(options = {}) {
       map?.activity(panel.dataset.voiceState || 'idle');
     }
   }
-  async function refresh() {
+  async function refresh(announce = false) {
     if (!active || busy || !conversation().id) return;
     if (conversationId !== conversation().id) reset(conversation().id);
     busy = true;
@@ -335,11 +365,15 @@ export function createNavigatorWidget(options = {}) {
     try {
       const result = await request({ operation: 'snapshot' });
       if (!result) return;
-      if (state?.revision !== result.state.revision) handoffReview.replaceChildren();
+      const changed = state?.revision !== result.state.revision;
+      if (changed) handoffReview.replaceChildren();
       const nextDisplay = state?.revision === result.state.revision || !state && localDisplayRequested
         ? displayState : result.state.displayState;
       receipt = result; state = result.state; setDisplay(nextDisplay, true); render();
-      notice(state.journey?.status === 'stale' ? 'Route estimate expired. Recalculate before relying on departure.' : state.journey ? 'Journey synchronized with Frost.' : 'Ask Frost where you want to go.');
+      if (changed || announce) notice(state.pendingReference?.kind === 'place'
+        ? 'Choose one of the highlighted places, then complete the route.'
+        : state.journey?.status === 'stale' ? 'Route estimate expired. Recalculate before relying on departure.'
+          : state.journey ? 'Journey synchronized with Frost.' : 'Ask Frost where you want to go.');
     } catch (error) { if (current === generation) notice(error.message, true); }
     finally { busy = false; }
   }
@@ -353,12 +387,16 @@ export function createNavigatorWidget(options = {}) {
     else if (state?.places.some(place => place.id === target.id)) void mutate({ operation: 'select-place', placeId: target.id });
   }
   async function loadMap() {
-    if (map || mapLoading || !active || body.hidden) return;
+    if (map || mapLoading || !active || body.hidden || !receipt) return;
+    if (!receipt.mapConfiguration?.configured || !receipt.mapConfiguration.browserKey) {
+      mapStatus.textContent = 'Configure the restricted browser mapping key in Admin > Widgets > Navigator.';
+      return;
+    }
     mapLoading = true;
     const version = ++mapGeneration;
     mapStatus.textContent = 'Loading map...';
     try {
-      const module = await import('./navigatorMap.js?v=6');
+      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=9'));
       if (version !== mapGeneration || !active || body.hidden) return;
       const created = await module.createNavigatorMap(mapHost, receipt?.mapConfiguration, {
         onSelect: select, onView: value => { mapView = value; openMorph(); }, quality: visualQuality,
@@ -368,8 +406,10 @@ export function createNavigatorWidget(options = {}) {
             mapStatus.textContent = `Google vector map. Visual quality adapted to ${status.slice(8)} to reduce rendering cost.`;
             return;
           }
-          mapStatus.textContent = status === 'ready' ? 'Google vector map. Route energy shows a plan, not live vehicle tracking.'
+          mapStatus.textContent = status === 'initializing' ? 'Loading Google map. Cinematic visuals wait for its vector renderer.'
+            : status === 'ready' ? 'Google vector map. Route energy shows a plan, not live vehicle tracking.'
             : status === 'unconfigured' ? 'Google map. Cinematic visuals require a configured vector map ID.'
+              : status === 'raster' ? 'Google selected a raster map. Cinematic visuals require supported hardware-accelerated vector rendering; standard routes remain available.'
               : 'Google map. Cinematic WebGL layer unavailable; standard route controls remain available.';
           if (status === 'ready') openMorph();
           else cancelMorph();
@@ -433,7 +473,7 @@ export function createNavigatorWidget(options = {}) {
     summary.textContent = journey ? `${journey.origin.symbolicName || journey.origin.name} -> ${journey.destination.symbolicName || journey.destination.name}`
       + (journey.leaveBy ? ` | Leave by ${clock(journey.leaveBy.recommendedDeparture)}` : '') : 'No active journey';
     if (journey) {
-      if (doc.activeElement !== origin) origin.value = journey.origin.symbolicName || journey.origin.name;
+      if (doc.activeElement !== origin && !currentOriginSelected) origin.value = journey.origin.symbolicName || journey.origin.name;
       if (doc.activeElement !== destination) destination.value = journey.destination.symbolicName || journey.destination.name;
       selectMode(journey.mode);
     }
@@ -453,7 +493,9 @@ export function createNavigatorWidget(options = {}) {
       routeList.append(control, node('small', '', `${option.trafficKind}; checked ${clock(option.dataFreshness.checkedAt)}. ${option.name}`));
     }
     for (const [index, place] of (state?.places || []).entries()) {
-      const control = button(`${index + 1}. ${place.name}`, () => select({ kind: 'place', id: place.id }));
+      const address = typeof place.formattedAddress === 'string' ? place.formattedAddress.trim() : '';
+      const control = button(`${index + 1}. ${place.name}${address ? ` - ${address}` : ''}`,
+        () => select({ kind: 'place', id: place.id }));
       control.classList.add('frost-navigator-place-option');
       const label = control.textContent;
       control.textContent = '';
@@ -525,11 +567,11 @@ export function createNavigatorWidget(options = {}) {
     if (conversationId !== conversation().id) reset(conversation().id);
     void refresh().finally(() => { if (active) timer = setTimeout(tick, 10000); });
   }
-  setDisplay('collapsed', true);
+  setDisplay('expanded', true);
   return {
     element: panel,
     start() { if (!active) { active = true; tick(); } },
-    stop() { active = false; clearTimeout(timer); cancelMorph(); for (const controller of controllers) controller.abort(); destroyMap(); },
+    stop() { active = false; generation++; locationButton.disabled = false; clearTimeout(timer); cancelMorph(); for (const controller of controllers) controller.abort(); destroyMap(); },
     destroy() { this.stop(); reset(); morph.destroy(); panel.remove(); },
     refresh,
     setDisplay,
@@ -540,7 +582,10 @@ export function createNavigatorWidget(options = {}) {
       const context = spatialReference(state, pointerTarget, mapView, dayPreview());
       // Bounds and exact coordinates never enter normal prompts or logs.
       delete context.mapBounds;
-      return { ...context, conversationId, visibleRoutes: state.journey?.routeOptions.map(route =>
+      return { ...context, conversationId,
+        savedPlaceNames: receipt?.savedPlaceNames || [],
+        currentLocation: receipt?.currentLocation || { available: false, observedAt: null },
+        visibleRoutes: state.journey?.routeOptions.map(route =>
         ({ id: route.id, mode: route.mode, minutes: Math.ceil(route.expectedDurationSeconds / 60), name: route.name })) || [],
         visibleDayEvents: state.dayPath.filter(row => row.place).map(row =>
           ({ id: row.id, name: row.place.name, start: row.start, end: row.end, status: row.status, source: row.source })),
@@ -550,7 +595,8 @@ export function createNavigatorWidget(options = {}) {
     voiceState(value) {
       panel.dataset.voiceState = value;
       map?.activity(busy && value !== 'interrupted' ? 'checking' : value);
-      if (!busy) notice(value === 'degraded' ? 'Microphone unavailable. Frost text input remains available.' : `Frost: ${value}`);
+      orb.setAttribute('aria-description', value === 'degraded'
+        ? 'Microphone unavailable. Frost text input remains available.' : `Frost: ${value}`);
     },
   };
 }

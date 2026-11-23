@@ -70,6 +70,7 @@ function createJourneyStore({ root, now = Date.now }) {
           if (!directory.isDirectory() || directory.isSymbolicLink()) fail('invalid-journey-store', 'Journey storage must be a private directory.', 502);
           staged = path.join(root, id + '.' + randomUUID() + '.tmp');
           const saved = structuredClone(value);
+          delete saved.currentLocation;
           if (saved.journey) {
             saved.journey.routeOptions = [];
             saved.journey.leaveBy = null;

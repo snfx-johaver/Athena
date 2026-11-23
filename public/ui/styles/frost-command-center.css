@@ -1949,6 +1949,21 @@
   font-size: 1.5rem;
 }
 
+.frost-cc-catalog-settings {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 1 1 100%;
+  min-height: 44px;
+  gap: 8px;
+  text-decoration: none;
+}
+
+.frost-cc-catalog-settings svg {
+  width: 18px;
+  height: 18px;
+}
+
 .frost-cc-catalog-list,
 .frost-cc-catalog-group {
   display: grid;

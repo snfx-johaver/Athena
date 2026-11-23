@@ -7,16 +7,16 @@ const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
 const { createGoogleProvider, decodePolyline } = require('../integrations/openclaw/snfx-navigator/provider.cjs');
-const { createJourneyEngine, validateInput, leaveBy, acceptedCommitments, vehicleReadiness, weatherContext } =
+const { createJourneyEngine, projectToolReceipt, validateInput, leaveBy, acceptedCommitments, vehicleReadiness, weatherContext } =
   require('../integrations/openclaw/snfx-navigator/journey.cjs');
 const { createJourneyStore } = require('../integrations/openclaw/snfx-navigator/store.cjs');
-const { createNavigator, projectReceipt, projectNavigatorSettings, projectNavigatorVehicle } = require('../lib/navigator');
+const { createNavigator, projectReceipt, projectNavigatorSettings, projectNavigatorLookup, projectNavigatorVehicle } = require('../lib/navigator');
 const { createNavigatorSettings } = require('../integrations/openclaw/snfx-navigator/settings.cjs');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const at = Date.parse('2026-11-14T12:00:00Z');
 const origin = { name: 'Origin', coordinates: { latitude: 52, longitude: 4 } };
 const destination = { name: 'Destination', coordinates: { latitude: 53, longitude: 5 } };
-function fixture() {
+function fixture({ savedPlaces = [], symbolicPlaces = {} } = {}) {
   let state = null;
   let now = at;
   let routeCalls = 0;
@@ -40,7 +40,7 @@ function fixture() {
     },
   };
   const identity = { sessionId: 'fixture-session', sessionKey: 'agent:main:fixture', assertCurrent() {} };
-  const engine = createJourneyEngine({ provider, now: () => now, read: async () => state,
+  const engine = createJourneyEngine({ provider, savedPlaces, symbolicPlaces, now: () => now, read: async () => state,
     write: async (next, revision) => {
       if (state && state.revision !== revision) throw new Error('conflict');
       state = structuredClone(next);
@@ -51,6 +51,41 @@ function fixture() {
   return { execute, change, engine, identity, provider, state: () => state, routes: () => routeCalls,
     advance(ms) { now += ms; } };
 }
+test('model receipts exclude geometry, credentials and repeated state while preserving decisions and exact IDs', async () => {
+  const f = fixture();
+  const raw = await f.change({ operation: 'compare-travel-modes', origin, destination });
+  const geometry = Array.from({ length: 1500 }, (_, index) => ({
+    latitude: 52 + index / 2000, longitude: 4 + index / 2000,
+  }));
+  raw.mapConfiguration = { provider: 'google', configured: true, browserKey: 'credential-tripwire', vectorMapId: 'fixture-vector' };
+  for (const route of raw.state.journey.routeOptions) {
+    route.geometry = geometry;
+    route.disruptions = Array(10).fill('Warning '.repeat(62));
+  }
+  raw.state.journey.leaveBy = leaveBy('2026-11-14T14:00:00Z', raw.state.journey.routeOptions[0], { parking: 600 });
+  raw.state.pendingReference = { kind: 'place', candidates: ['a', 'b'],
+    input: { origin: { coordinates: origin.coordinates } }, field: 'destination' };
+  const before = structuredClone(raw);
+  const compact = projectToolReceipt(raw);
+  assert.deepEqual(raw, before, 'the widget receipt must retain its complete render geometry');
+  assert.equal(compact.state.revision, raw.state.revision);
+  assert.equal(compact.state.journey.selectedRouteId, raw.state.journey.selectedRouteId);
+  assert.deepEqual(compact.state.journey.leaveBy, raw.state.journey.leaveBy);
+  assert.deepEqual(compact.state.pendingReference.candidates, ['a', 'b']);
+  assert.equal(compact.state.pendingReference.field, 'destination');
+  assert.equal(compact.mapConfiguration.vectorMapConfigured, true);
+  assert.equal(compact.result, null, 'journey facts must occur only in state, not twice');
+  assert.doesNotMatch(JSON.stringify(compact), /geometry|coordinates|credential-tripwire/);
+  assert.ok(Buffer.byteLength(JSON.stringify(compact)) < 12000, 'six maximum-size routes must fit a bounded model receipt');
+  assert.ok(Buffer.byteLength(JSON.stringify(raw)) > 500000, 'the input control must actually exercise an overflowing receipt');
+  assert.equal(compact.state.journey.routeOptions[0].disruptionCount, 10);
+  assert.equal(compact.state.journey.routeOptions[0].disruptionsTruncated, true);
+  const handoff = await f.change({ operation: 'handoff-navigation' });
+  assert.deepEqual(projectToolReceipt(handoff).result, handoff.result, 'explicitly requested handoff retains its reviewed URL');
+  const clarification = await f.change({ operation: 'calculate-route', origin: 'Ambiguous', destination });
+  assert.equal(projectToolReceipt(clarification).result.clarificationRequired, true);
+  assert.equal(projectToolReceipt(clarification).state.places.length, 2);
+});
 test('map energy rejects invalid geometry and stops at the real freshness boundary', async () => {
   const source = await fs.readFile(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorVisuals.js'), 'utf8');
   const { navigatorRouteVisual } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
@@ -179,6 +214,118 @@ test('Admin Google setup preserves private keys, refuses stale saves and require
   assert.equal(removed.configured, false);
   assert.equal(setup.read().serverKey, '', 'removed keys must not fall back to the previous native key file');
 });
+test('shared saved locations migrate key-only settings, preserve keys and reject invalid or stale replacements', async () => {
+  let saved = JSON.stringify({ version: 1, values: { serverKey: 'fixture-private-server', browserKey: 'fixture-private-browser', vectorMapId: '' } });
+  const setup = createNavigatorSettings({ rootDir: path.join(os.tmpdir(), 'navigator-places-fixture'),
+    readFile: () => saved, async writeFile({ content }) { saved = content; } });
+  const initial = await setup.settings('get', {}, () => {});
+  assert.deepEqual(initial.savedPlaces, []);
+  const locations = [{ name: 'Home', address: 'Example Street 1, Example City' },
+    { name: 'Work', address: 'Example Avenue 2, Example City' }, { name: 'Gym', address: 'Example Road 3' }];
+  const updated = await setup.settings('update', { expectedRevision: initial.revision, values: { savedPlaces: locations } }, () => {});
+  assert.deepEqual(projectNavigatorSettings(updated).savedPlaces, locations);
+  assert.equal(setup.read().serverKey, 'fixture-private-server');
+  assert.doesNotMatch(JSON.stringify(updated), /fixture-private-server|fixture-private-browser/);
+  for (const places of [[locations[0], { ...locations[1], name: 'HOME' }], [{ name: 'Current location', address: 'Example Road' }],
+    [{ name: 'Home', address: '' }], Array(21).fill(locations[0]), [{ name: 'Home', address: 'Example Road', extra: true }]]) {
+    await assert.rejects(setup.settings('update', { expectedRevision: updated.revision, values: { savedPlaces: places } }, () => {}), /location|address/i);
+  }
+  await assert.rejects(setup.settings('update', { expectedRevision: initial.revision, values: { savedPlaces: [] } }, () => {}), /changed/);
+  assert.deepEqual(setup.read().savedPlaces, locations);
+  const removed = await setup.settings('update', { expectedRevision: updated.revision, values: { savedPlaces: [] } }, () => {});
+  assert.deepEqual(removed.savedPlaces, []);
+  assert.equal(removed.serverKeyConfigured, true);
+});
+test('saved names resolve privately, preserve legacy aliases and keep ambiguous destinations in the original request', async () => {
+  const f = fixture({ savedPlaces: [{ name: 'Home', address: 'Example Street 1' }],
+    symbolicPlaces: { WORK: destination.coordinates, HOME: destination.coordinates } });
+  f.provider.geocode = async query => {
+    assert.equal(query, 'Example Street 1', 'only the exact private saved address reaches geocoding');
+    return [{ ...destination, id: 'resolved-home', formattedAddress: 'Example Street 1' }];
+  };
+  const result = await f.change({ operation: 'calculate-route', origin, destination: 'my home' });
+  assert.equal(result.state.journey.destination.symbolicName, 'Home');
+  const snapshot = projectToolReceipt(await f.execute({ operation: 'snapshot' }));
+  assert.deepEqual(snapshot.savedPlaceNames, ['Home', 'WORK']);
+  const work = await f.change({ operation: 'calculate-route', origin, destination: 'WORK' });
+  assert.equal(work.state.journey.destination.source, 'private configuration');
+  f.provider.geocode = async () => [{ ...origin, id: 'first-home' }, { ...destination, id: 'second-home' }];
+  const ambiguous = await f.change({ operation: 'calculate-route', origin, destination: 'Home' });
+  assert.equal(ambiguous.result.clarificationRequired, true);
+  const selected = await f.change({ operation: 'select-place', placeId: 'second-home' });
+  assert.deepEqual(selected.state.journey.destination.coordinates, destination.coordinates);
+  const empty = fixture();
+  await assert.rejects(empty.change({ operation: 'calculate-route', origin, destination: 'HOME' }), /not configured/);
+  assert.equal(empty.routes(), 0);
+});
+test('Admin lookup is read-only, revision-bound and persists exact selected coordinates for routes without geocoding', async () => {
+  let saved = JSON.stringify({ version: 1, values: { serverKey: 'fixture-private-server', browserKey: '', vectorMapId: '' } });
+  let writes = 0, lookupCalls = 0, duringLookup = async () => {};
+  const setup = createNavigatorSettings({ rootDir: path.join(os.tmpdir(), 'navigator-lookup-fixture'),
+    readFile: () => saved, async writeFile({ content }) { writes++; saved = content; },
+    createProvider: ({ readKey }) => ({ async searchPlaces(query, bounds, preferences, signal, assertCurrent) {
+      lookupCalls++; assertCurrent(); signal?.throwIfAborted();
+      assert.equal(readKey(), 'fixture-private-server');
+      assert.equal(query, 'Example Street'); assert.equal(bounds, null); assert.deepEqual(preferences, {});
+      await duringLookup();
+      return [{ id: 'chosen-google-place', name: 'Example house', formattedAddress: 'Example Street 1',
+        coordinates: destination.coordinates }];
+    } }),
+  });
+  const initial = await setup.settings('get', {}, () => {});
+  const input = { query: 'Example Street', expectedRevision: initial.revision };
+  const lookup = projectNavigatorLookup({ ...await setup.settings('lookup', input, () => {}), serverKey: 'secret-tripwire' }, input);
+  assert.equal(writes, 0, 'looking up an address must not save settings or mutate a journey');
+  assert.equal(lookup.revision, initial.revision);
+  assert.doesNotMatch(JSON.stringify(lookup), /fixture-private-server|secret-tripwire/);
+  assert.throws(() => projectNavigatorLookup({ ...lookup, query: 'wrong search' }, input), /could not be confirmed/);
+  assert.throws(() => projectNavigatorLookup({ ...lookup, places: [{ ...lookup.places[0], coordinates: { latitude: 91, longitude: 0 } }] }, input), /latitude/);
+  const pin = { name: 'Home', address: lookup.places[0].address, placeId: lookup.places[0].placeId,
+    coordinates: lookup.places[0].coordinates };
+  const updated = await setup.settings('update', { expectedRevision: initial.revision, values: { savedPlaces: [pin] } }, () => {});
+  assert.deepEqual(projectNavigatorSettings(updated).savedPlaces, [pin]);
+  assert.deepEqual(setup.read().savedPlaces, [pin], 'private settings readback retains exact coordinates and Google place ID');
+  const f = fixture({ savedPlaces: setup.read().savedPlaces });
+  f.provider.geocode = async () => { throw Error('saved coordinates must bypass geocoding'); };
+  const route = await f.change({ operation: 'calculate-route', origin, destination: 'Home' });
+  assert.deepEqual(route.state.journey.destination.coordinates, destination.coordinates);
+  assert.equal(route.state.journey.destination.providerRef, 'chosen-google-place');
+  await assert.rejects(setup.settings('lookup', input, () => {}), /changed/);
+  assert.equal(lookupCalls, 1, 'stale setup is rejected before contacting Google');
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(setup.settings('lookup', { ...input, expectedRevision: updated.revision }, () => {}, controller.signal), /abort/i);
+  duringLookup = () => setup.settings('update', { expectedRevision: updated.revision, values: { savedPlaces: [] } }, () => {});
+  await assert.rejects(setup.settings('lookup', { ...input, expectedRevision: updated.revision }, () => {}), /changed/);
+  const current = await setup.settings('get', {}, () => {});
+  for (const invalid of [{ ...pin, coordinates: undefined }, { ...pin, coordinates: { latitude: 99, longitude: 0 } },
+    { name: 'Home', address: pin.address, placeId: pin.placeId }, { ...pin, placeId: '' }]) {
+    await assert.rejects(setup.settings('update', { expectedRevision: current.revision, values: { savedPlaces: [invalid] } }, () => {}), /location|coordinate|latitude|place ID/i);
+  }
+});
+test('current location requires a recent explicit observation and never aliases Home or enters model coordinates', async () => {
+  const f = fixture();
+  await f.execute({ operation: 'snapshot' });
+  await assert.rejects(f.change({ operation: 'calculate-route', origin: 'CURRENT_LOCATION', destination }), /Use my location/);
+  const position = { coordinates: origin.coordinates, observedAt: new Date(at).toISOString() };
+  const selected = await f.change({ operation: 'update-journey', currentLocation: position });
+  assert.equal(selected.currentLocation.available, true);
+  assert.equal(selected.state.journey, null, 'consent does not plan a route');
+  const projected = projectToolReceipt(selected);
+  assert.equal(projected.currentLocation.observedAt, position.observedAt);
+  assert.doesNotMatch(JSON.stringify(projected), /coordinates|latitude|longitude/);
+  await assert.rejects(f.change({ operation: 'calculate-route', origin: 'HOME', destination }), /not configured/);
+  const route = await f.change({ operation: 'calculate-route', origin: 'CURRENT_LOCATION', destination });
+  assert.deepEqual(route.state.journey.origin.coordinates, origin.coordinates);
+  f.advance(900000);
+  assert.equal((await f.execute({ operation: 'snapshot' })).currentLocation.available, false);
+  await assert.rejects(f.change({ operation: 'calculate-route', origin: 'CURRENT_LOCATION', destination }), /Use my location/);
+  await assert.rejects(f.change({ operation: 'update-journey', currentLocation: position }), /expired/);
+  await assert.rejects(f.change({ operation: 'update-journey', currentLocation: { ...position,
+    observedAt: new Date(at + 960001).toISOString() } }), /expired/);
+  const cleared = await f.change({ operation: 'clear' });
+  assert.equal(cleared.currentLocation.available, false);
+  assert.equal(cleared.state.currentLocation, null);
+});
 test('Navigator Admin icon controls save through the real contract without rendering saved keys', async () => {
   const dom = fixtureDom();
   const form = dom.document.createElement('div'); form.setAttribute('data-navigator-admin', '');
@@ -188,18 +335,24 @@ test('Navigator Admin icon controls save through the real contract without rende
   }
   const controls = dom.document.createElement('div'); controls.setAttribute('data-navigator-admin-controls', '');
   const status = dom.document.createElement('p'); status.setAttribute('role', 'status');
-  form.append(controls, status); dom.document.body.append(form);
-  let saved;
+  const places = dom.document.createElement('div'); places.setAttribute('data-navigator-saved-places', '');
+  const addPlace = dom.document.createElement('button'); addPlace.setAttribute('data-navigator-add-place', '');
+  form.append(places, addPlace, controls, status); dom.document.body.append(form);
+  let saved = JSON.stringify({ version: 1, values: { serverKey: 'fixture-admin-server-key', browserKey: '', vectorMapId: '' } });
   const setup = createNavigatorSettings({ rootDir: path.join(os.tmpdir(), 'navigator-admin-fixture'),
     readFile() { if (!saved) throw Object.assign(Error('missing'), { code: 'ENOENT' }); return saved; },
     async writeFile({ content }) { saved = content; },
+    createProvider: () => ({ async searchPlaces(query) {
+      return [{ id: 'fixture-place-id', name: 'Example house', formattedAddress: query + ' 1', coordinates: origin.coordinates }];
+    } }),
   });
-  let calls = 0, rejectSave = false;
+  let calls = 0, rejectSave = false, holdLookup = false, releaseLookup;
   dom.globals.fetch = async (url, request) => {
     calls++;
-    const action = url.endsWith('/get') ? 'get' : 'update';
+    const action = url.split('/').pop();
     assert.equal(request.cache, 'no-store'); assert.equal(request.credentials, 'same-origin');
     if (action === 'update' && rejectSave) return { ok: false, json: async () => ({ message: 'Setup changed; reload before saving.' }) };
+    if (action === 'lookup' && holdLookup) await new Promise(resolve => { releaseLookup = resolve; });
     return { ok: true, json: async () => setup.settings(action, JSON.parse(request.body), () => {}) };
   };
   dom.globals.AbortSignal = AbortSignal;
@@ -207,20 +360,45 @@ test('Navigator Admin icon controls save through the real contract without rende
   mountNavigatorAdmin(dom.document.body, async () => ({ 'Content-Type': 'application/json' })); await settle();
   assert.equal(calls, 1);
   assert.match(status.textContent, /not configured/);
+  addPlace.fire('click');
+  const [name, address] = places.querySelectorAll('input');
+  name.value = 'Home'; address.value = 'Old Street'; address.fire('input');
+  holdLookup = true;
+  const debounce = [...dom.timers.values()].find(timer => timer.delay === 400);
+  assert.ok(debounce, 'typing schedules a bounded debounced lookup');
+  debounce.callback(); await settle();
+  address.value = 'Example Street'; address.fire('input');
+  releaseLookup(); holdLookup = false; await settle();
+  assert.equal(places.querySelector('.navigator-location-results').children.length, 0, 'late results for the old input are ignored');
+  dom.button(places, 'Look up saved location').fire('click'); await settle();
+  assert.equal(places.querySelector('.navigator-location-results').children.length, 1);
+  places.querySelector('.navigator-location-results').querySelector('button').fire('click');
   fields.serverKey.value = 'fixture-admin-server-key'; fields.browserKey.value = 'fixture-admin-browser-key';
   fields.vectorMapId.value = 'fixture-map';
   const save = dom.button(form, 'Save Navigator setup');
   assert.ok(save.querySelector('svg'));
   save.fire('click'); await settle();
   assert.equal(setup.read().vectorMapId, 'fixture-map');
+  assert.deepEqual(setup.read().savedPlaces, [{ name: 'Home', address: 'Example Street 1',
+    placeId: 'fixture-place-id', coordinates: origin.coordinates }]);
   assert.equal(fields.serverKey.value, ''); assert.equal(fields.browserKey.value, '');
   assert.doesNotMatch(form.textContent, /fixture-admin-server-key|fixture-admin-browser-key/);
   rejectSave = true; fields.vectorMapId.value = 'unsaved-draft';
+  places.querySelectorAll('input')[0].value = 'My Home';
   save.fire('click'); await settle();
   assert.match(status.textContent, /changed/);
   assert.equal(fields.vectorMapId.value, 'unsaved-draft');
+  assert.equal(places.querySelectorAll('input')[0].value, 'My Home');
+  const count = calls;
+  places.querySelectorAll('input')[1].value = 'Unsaved address'; places.querySelectorAll('input')[1].fire('input');
+  save.fire('click'); await settle();
+  assert.match(status.textContent, /Choose a lookup result/);
+  assert.equal(calls, count, 'editing an address invalidates the previously pinned coordinates');
+  assert.equal(places.querySelectorAll('input')[1].value, 'Unsaved address');
+  dom.button(places, 'Remove saved location').fire('click');
+  assert.equal(places.children.length, 0);
   mountNavigatorAdmin(dom.document.body, async () => ({}));
-  assert.equal(calls, 3, 'repeated mounting must not duplicate requests or event handlers');
+  assert.equal(calls, count, 'repeated mounting must not duplicate requests or event handlers');
 });
 test('standard and vector maps initialize with the stock dark color scheme', async () => {
   const dom = fixtureDom();
@@ -230,11 +408,12 @@ test('standard and vector maps initialize with the stock dark color scheme', asy
     importLibrary: async name => {
       libraries.push(name);
       return name === 'core' ? { ColorScheme: { DARK: 'fixture-dark-scheme' } }
-        : name === 'maps' ? { RenderingType: { VECTOR: 'fixture-vector-rendering' } } : {};
+        : name === 'maps' ? { RenderingType: { VECTOR: 'fixture-vector-rendering', RASTER: 'fixture-raster-rendering' } } : {};
     },
     Map: class {
       constructor(_host, options) { constructed.push(options); }
       addListener() { return { remove() {} }; }
+      getRenderingType() { return 'fixture-vector-rendering'; }
     },
     event: { clearInstanceListeners() {} },
   } } };
@@ -247,7 +426,14 @@ test('standard and vector maps initialize with the stock dark color scheme', asy
     const host = dom.document.createElement('div');
     host.removeEventListener = () => {};
     const pending = createNavigatorMap(host, { configured: true, browserKey: 'fixture-key', vectorMapId });
-    if (!constructed.length) dom.document.head.querySelector('script').onload();
+    if (!constructed.length) {
+      const script = dom.document.head.querySelector('script');
+      const callback = new URL(script.src).searchParams.get('callback');
+      await settle();
+      assert.equal(constructed.length, 0, 'script download is not asynchronous SDK readiness');
+      dom.globals.globalThis[callback]();
+      assert.equal(dom.globals.globalThis[callback], undefined, 'readiness callback must be removed');
+    }
     const map = await pending;
     assert.equal(constructed.at(-1).colorScheme, 'fixture-dark-scheme',
       'the color scheme must be set at construction; changing it later has no effect');
@@ -257,6 +443,100 @@ test('standard and vector maps initialize with the stock dark color scheme', asy
   }
   assert.equal(constructed.length, 2);
   assert.ok(libraries.includes('core'));
+});
+test('Google raster fallback never claims vector readiness and releases pending graphics', async () => {
+  const dom = fixtureDom();
+  dom.document.head = dom.document.createElement('head');
+  let raster = true, instances = 0, disposed = 0, visualOptions;
+  const listeners = new Map(), statuses = [];
+  dom.globals.globalThis = { google: { maps: {
+    importLibrary: async name => name === 'core' ? { ColorScheme: { DARK: 'DARK' } }
+      : name === 'maps' ? { RenderingType: { VECTOR: 'VECTOR', RASTER: 'RASTER' } } : {},
+    Map: class {
+      getRenderingType() { return raster ? 'RASTER' : 'VECTOR'; }
+      addListener(name, callback) {
+        listeners.set(name, callback);
+        return { remove() { listeners.delete(name); } };
+      }
+    },
+    event: { clearInstanceListeners() {} },
+  } } };
+  dom.globals.createNavigatorVisuals = async (_map, _maps, options) => {
+    instances++; visualOptions = options;
+    options.onStatus('ready');
+    return { destroy() { disposed++; } };
+  };
+  const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
+  const create = () => {
+    const host = dom.document.createElement('div'); host.removeEventListener = () => {};
+    return createNavigatorMap(host, { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture-vector' },
+      { onVisualStatus: status => statuses.push(status) });
+  };
+  const pending = create();
+  const script = dom.document.head.querySelector('script');
+  dom.globals.globalThis[new URL(script.src).searchParams.get('callback')]();
+  const rasterMap = await pending;
+  assert.equal(instances, 0, 'a configured ID does not authorize attaching WebGL to a raster map');
+  assert.equal(statuses.at(-1), 'raster');
+  rasterMap.destroy();
+  assert.equal(listeners.size, 0);
+  raster = false;
+  const vectorMap = await create();
+  assert.equal(statuses.at(-1), 'ready');
+  assert.equal(instances, 1);
+  raster = true;
+  listeners.get('renderingtype_changed')();
+  assert.equal(disposed, 1, 'Google falling back after startup must release the shared overlay');
+  assert.equal(statuses.at(-1), 'raster');
+  visualOptions.onStatus('ready');
+  assert.equal(statuses.at(-1), 'raster', 'a late WebGL callback must not overwrite the actual raster fallback');
+  vectorMap.destroy();
+  assert.equal(disposed, 1);
+  assert.equal(listeners.size, 0);
+});
+test('deferred map rendering keeps its overlay alive until the renderer resolves', async () => {
+  const dom = fixtureDom();
+  dom.document.head = dom.document.createElement('head');
+  const listeners = new Map(), statuses = [];
+  let rendering = 'UNINITIALIZED', destroyed = 0, visualStatus;
+  dom.globals.globalThis = { google: { maps: {
+    importLibrary: async name => name === 'core' ? { ColorScheme: { DARK: 'dark' } }
+      : name === 'maps' ? { RenderingType: { VECTOR: 'VECTOR', RASTER: 'RASTER' } } : {},
+    Map: class {
+      getRenderingType() { return rendering; }
+      addListener(name, callback) {
+        listeners.set(name, callback);
+        return { remove() { listeners.delete(name); } };
+      }
+    },
+    event: { clearInstanceListeners() {} },
+  } } };
+  dom.globals.createNavigatorVisuals = async (_map, _maps, options) => {
+    visualStatus = options.onStatus;
+    return { destroy() { destroyed++; } };
+  };
+  const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
+  const host = dom.document.createElement('div'); host.removeEventListener = () => {};
+  const pending = createNavigatorMap(host,
+    { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture-vector' },
+    { onVisualStatus: value => statuses.push(value) });
+  const script = dom.document.head.querySelector('script');
+  dom.globals.globalThis[new URL(script.src).searchParams.get('callback')]();
+  const map = await pending;
+  assert.equal(destroyed, 0);
+  assert.equal(dom.timers.size, 0, 'an off-screen map must not lose its overlay to an initialization deadline');
+  assert.equal(statuses.at(-1), 'initializing');
+  rendering = 'VECTOR'; listeners.get('renderingtype_changed')(); visualStatus('ready');
+  assert.equal(statuses.at(-1), 'ready');
+  rendering = 'RASTER'; listeners.get('renderingtype_changed')();
+  assert.equal(statuses.at(-1), 'raster');
+  assert.equal(destroyed, 1);
+  assert.equal(host.children.length, 1, 'raster fallback must preserve the Google viewport');
+  visualStatus('ready');
+  assert.equal(statuses.at(-1), 'raster');
+  map.destroy();
+  assert.equal(destroyed, 1);
+  assert.equal(listeners.size, 0);
 });
 test('shared-map visuals surface shader failure, release resources and never destroy the map context', async () => {
   const source = await fs.readFile(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorVisuals.js'), 'utf8');
@@ -310,6 +590,7 @@ test('shared-map visuals surface shader failure, release resources and never des
     setMap() {}
     requestRedraw() {}
   } }, { document: doc, loadThree: async () => THREE, onStatus: value => statuses.push(value), wallNow: () => at, now: () => 100 });
+  assert.equal(visual.metrics().quality, 'Cinematic');
   const gl = { canvas: { clientWidth: 800, getBoundingClientRect: () => ({ left: 12, top: 30, width: 800, height: 400 }) },
     drawingBufferWidth: 800, drawingBufferHeight: 400, getContextAttributes: () => ({}) };
   const transformer = { fromLatLngAltitude(value) {
@@ -371,7 +652,8 @@ test('day map selection uses supplied geometry, preserves uncertain status and s
   host.removeEventListener = () => {};
   const pending = createNavigatorMap(host, { configured: true, browserKey: 'fixture-key' },
     { onSelect: value => selections.push(value) });
-  dom.document.head.querySelector('script').onload();
+  const script = dom.document.head.querySelector('script');
+  dom.globals.globalThis[new URL(script.src).searchParams.get('callback')]();
   const map = await pending;
   const f = fixture();
   const response = await f.change({ operation: 'build-day-path', events: [
@@ -669,6 +951,7 @@ test('private saved journeys read back exactly, expire route data and do not lea
     const bound = store.bind(identity);
     const state = { schemaVersion: 1, sessionId: 'one', revision: 'one', persistent: true,
       lastUpdated: new Date(now).toISOString(), journey: { lastUpdated: new Date(now).toISOString(), routeOptions: [{ id: 'route' }], leaveBy: {} },
+      currentLocation: { coordinates: origin.coordinates, observedAt: new Date(now).toISOString() },
       dayPath: [{ id: 'event', status: 'feasible', slackSeconds: 600, leaveBy: {},
         route: { dataFreshness: { validUntil: new Date(now + 300000).toISOString() } } }] };
     await bound.write(state, null, undefined, () => {});
@@ -676,6 +959,7 @@ test('private saved journeys read back exactly, expire route data and do not lea
     assert.equal(saved.revision, state.revision);
     assert.deepEqual(saved.journey.routeOptions, []);
     assert.equal(saved.journey.leaveBy, null);
+    assert.equal(saved.currentLocation, undefined, 'saving a journey does not persist the separate browser position');
     assert.deepEqual(await bound.read(), state);
     assert.equal(await store.bind({ ...identity, sessionId: 'two' }).read(), null);
     now += 300001;
@@ -739,6 +1023,60 @@ test('owned native conversation binding is checked before and after execution an
   assert.equal(stopped, 4, 'retirement during Audi loading must still close the gateway connection');
   metadata = { ...metadata, provider: 'local' };
   await assert.rejects(bridge.execute('owner', id, { operation: 'snapshot' }), /OpenClaw/);
+});
+test('browser location consent reaches native state without prompt coordinates and ignores late or denied callbacks', async () => {
+  const dom = fixtureDom();
+  let success, failure, options;
+  dom.globals.window.navigator = { geolocation: { getCurrentPosition(accepted, rejected, input) {
+    success = accepted; failure = rejected; options = input;
+  } } };
+  const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+  const f = fixture();
+  await f.change({ operation: 'calculate-route', origin, destination });
+  let id = 'location-conversation';
+  const requests = [];
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
+    fetch: async (_url, init) => {
+      const input = JSON.parse(init.body); requests.push(input);
+      return new Response(JSON.stringify({ ...await f.execute(input), conversationId: id }));
+    } });
+  dom.document.body.append(widget.element);
+  widget.start(); await settle();
+  const location = dom.button(widget.element, 'Use my location');
+  location.fire('click');
+  assert.equal(location.disabled, true);
+  assert.equal(options.maximumAge, 0);
+  assert.equal(f.state().currentLocation, undefined, 'asking permission alone shares nothing');
+  await success({ coords: origin.coordinates, timestamp: at });
+  await settle();
+  assert.equal(f.state().currentLocation.coordinates.latitude, origin.coordinates.latitude);
+  assert.equal(widget.context(id).currentLocation.available, true);
+  assert.doesNotMatch(JSON.stringify(widget.context(id)), /coordinates|latitude|longitude/);
+  await widget.refresh();
+  assert.equal(widget.element.querySelector('[aria-label="Journey origin"]').value, 'Current location');
+  assert.equal(requests.filter(input => input.operation === 'calculate-route').length, 0);
+  location.fire('click'); failure({ code: 1 });
+  assert.match(widget.element.textContent, /permission denied/);
+  assert.equal(location.disabled, false);
+  location.fire('click'); const beforeClear = success;
+  dom.button(widget.element, 'Clear journey').fire('click'); await settle();
+  const afterClear = requests.length;
+  await beforeClear({ coords: destination.coordinates, timestamp: at }); await settle();
+  assert.equal(requests.length, afterClear, 'Clear also retires a pending permission request');
+  assert.equal(f.state().currentLocation, null);
+  location.fire('click'); const lateSuccess = success, lateFailure = failure;
+  id = 'other-conversation'; widget.conversationChanged(); await settle();
+  const before = requests.length, text = widget.element.textContent;
+  await lateSuccess({ coords: destination.coordinates, timestamp: at });
+  lateFailure({ code: 1 }); await settle();
+  assert.equal(requests.length, before, 'a retired permission prompt cannot mutate another conversation');
+  assert.equal(widget.element.textContent, text);
+  location.fire('click'); const beforeStop = success;
+  widget.stop(); widget.start(); await settle();
+  const afterRestart = requests.length;
+  await beforeStop({ coords: destination.coordinates, timestamp: at }); await settle();
+  assert.equal(requests.length, afterRestart, 'stop/restart also invalidates a permission prompt');
+  widget.destroy();
 });
 test('day time scrubbing is local, exposes bounded plan references and clears in driving-safe mode or another conversation', async () => {
   const dom = fixtureDom();
@@ -852,11 +1190,125 @@ test('native request controls preserve composer drafts, bind current journey ide
   widget.destroy();
   assert.equal(dom.timers.size, 0);
 });
+test('place clarification shows provider addresses and survives polling, voice and explicit refresh', async () => {
+  const dom = fixtureDom();
+  const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+  const f = fixture(), id = 'clarification-conversation';
+  f.provider.searchPlaces = async () => ['First Square 1', 'Second Square 2'].map((formattedAddress, index) => ({
+    id: 'station-' + index, name: 'Central Station', formattedAddress, coordinates: destination.coordinates,
+  }));
+  await f.change({ operation: 'calculate-route', origin, destination: 'Central Station' });
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
+    fetch: async (_url, init) => new Response(JSON.stringify({
+      ...await f.execute(JSON.parse(init.body)), conversationId: id,
+    })) });
+  dom.document.body.append(widget.element);
+  widget.start(); await settle();
+  const status = widget.element.querySelector('[role="status"]');
+  assert.match(status.textContent, /Choose one of the highlighted places/);
+  const choices = widget.element.querySelector('.frost-navigator-places').querySelectorAll('button');
+  assert.match(choices[0].textContent, /Central Station.*First Square 1/);
+  assert.match(choices[1].textContent, /Central Station.*Second Square 2/);
+  const clarification = status.textContent;
+  widget.voiceState('listening'); await widget.refresh();
+  assert.equal(status.textContent, clarification);
+  dom.button(widget.element, 'Refresh journey').fire('click'); await settle();
+  assert.equal(status.textContent, clarification);
+  choices[1].fire('click'); await settle();
+  assert.equal(f.state().selectedPlaceId, 'station-1');
+  dom.button(widget.element, 'Review calendar travel block').fire('click');
+  const error = status.textContent;
+  assert.equal(status.dataset.state, 'error');
+  widget.voiceState('degraded'); await widget.refresh();
+  assert.equal(status.textContent, error);
+  assert.equal(status.dataset.state, 'error');
+  assert.match(dom.button(widget.element, 'Expand Navigator journey orb').getAttribute('aria-description'),
+    /Microphone unavailable/);
+  dom.button(widget.element, 'Refresh journey').fire('click'); await settle();
+  assert.equal(status.dataset.state, 'ready');
+  assert.match(status.textContent, /Journey synchronized/);
+  widget.destroy();
+  assert.equal(dom.timers.size, 0);
+});
+test('enabled Navigator opens and loads the configured map automatically, preserving explicit collapse and conversation isolation', async () => {
+  const dom = fixtureDom();
+  const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+  const f = fixture(), other = fixture();
+  let id = 'one', loads = 0, destroyed = 0;
+  const shown = [];
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
+    loadMapModule: async () => ({ createNavigatorMap: async (_host, configuration) => {
+      assert.equal(configuration.browserKey, 'fixture-key');
+      loads++;
+      return { update: journey => shown.push(journey?.id || null), destroy() { destroyed++; },
+        drivingSafe() {}, activity() {}, screenRoute() { return null; } };
+    } }),
+    fetch: async (_url, init) => {
+      const receipt = await (id === 'one' ? f : other).execute(JSON.parse(init.body));
+      return new Response(JSON.stringify({ ...receipt, conversationId: id,
+        mapConfiguration: { provider: 'google', configured: true, browserKey: 'fixture-key' } }));
+    } });
+  dom.document.body.append(widget.element);
+  assert.equal(widget.element.querySelector('.frost-navigator-content').hidden, false);
+  widget.start(); await settle();
+  assert.equal(loads, 1, 'an established empty Navigator must show its map without an extra click');
+  await f.change({ operation: 'calculate-route', origin, destination });
+  await widget.refresh();
+  assert.equal(loads, 1, 'routine snapshots reuse the map');
+  assert.equal(shown.at(-1), f.state().journey.id);
+  widget.setDisplay('collapsed');
+  await widget.refresh();
+  assert.equal(widget.context(id).displayState, 'collapsed');
+  assert.equal(destroyed, 1);
+  assert.equal(loads, 1, 'unchanged snapshots must not reopen an explicitly collapsed map');
+  widget.setDisplay('expanded'); await settle();
+  assert.equal(loads, 2);
+  id = 'two'; widget.conversationChanged(); await settle();
+  assert.equal(destroyed, 2);
+  assert.equal(loads, 3);
+  assert.equal(shown.at(-1), null, 'a new conversation must not draw the old route');
+  widget.destroy();
+  assert.equal(destroyed, 3);
+});
+test('desktop and mobile start Cinematic, preserve manual quality on reopening and retain driving-safe overrides', async () => {
+  for (const mobile of [false, true]) {
+    const dom = fixtureDom();
+    dom.globals.window.matchMedia = query => ({ matches: query === '(max-width: 700px)' && mobile });
+    const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+    const f = fixture(), qualities = [], safeModes = [];
+    const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id: 'quality-fixture' }),
+      loadMapModule: async () => ({ createNavigatorMap: async (_host, _configuration, options) => {
+        qualities.push(options.quality);
+        return { update() {}, destroy() {}, activity() {}, screenRoute() { return null; },
+          quality: value => qualities.push(value), drivingSafe: (...values) => safeModes.push(values) };
+      } }),
+      fetch: async (_url, init) => new Response(JSON.stringify({
+        ...await f.execute(JSON.parse(init.body)), conversationId: 'quality-fixture',
+        mapConfiguration: { provider: 'google', configured: true, browserKey: 'fixture-key' },
+      })) });
+    dom.document.body.append(widget.element);
+    widget.start(); await settle();
+    assert.equal(qualities[0], 2, `${mobile ? 'mobile' : 'desktop'} must initialize the actual map in Cinematic`);
+    assert.equal(dom.button(widget.element, 'Cinematic map visuals').getAttribute('aria-pressed'), 'true');
+    dom.button(widget.element, 'Driving-safe presentation').fire('click'); await settle();
+    assert.equal(widget.element.querySelector('.frost-navigator-quality').hidden, true);
+    assert.deepEqual(safeModes.at(-1), [true, 2], 'driving-safe override must still reach the map');
+    dom.button(widget.element, 'Driving-safe presentation').fire('click'); await settle();
+    assert.deepEqual(safeModes.at(-1), [false, 2], 'leaving driving-safe mode restores the selected quality');
+    dom.button(widget.element, 'Eco map visuals').fire('click');
+    assert.equal(qualities.at(-1), 0);
+    assert.equal(dom.button(widget.element, 'Cinematic map visuals').getAttribute('aria-pressed'), 'false');
+    widget.setDisplay('collapsed'); widget.setDisplay('expanded'); await settle();
+    assert.equal(qualities.at(-1), 0, 'default Cinematic must not override a user choice when reopening');
+    widget.destroy();
+  }
+});
 test('real widget retains selected context, renders routes, clears on conversation switches and cleans up', async () => {
   const dom = fixtureDom();
   const { createNavigatorWidget, navigatorPresentationIntent } = dom.load('navigatorWidget.js',
     ['createNavigatorWidget', 'navigatorPresentationIntent']);
   assert.equal(navigatorPresentationIntent('Show me the route'), true);
+  assert.equal(navigatorPresentationIntent('plan a route to the airport'), true);
   assert.equal(navigatorPresentationIntent('Is New York in the USA?'), false);
   assert.equal(navigatorPresentationIntent('Do not open Navigator'), false);
   const f = fixture();
@@ -965,6 +1417,27 @@ test('native tool and gateway require current invocation/operator authority and 
     const receipt = await tool.execute('call', { operation: 'snapshot' });
     assert.equal(receipt.structuredContent.state.sessionId, identity.sessionId);
     assert.equal(receipt.structuredContent.mapConfiguration.configured, false);
+    assert.equal(receipt.structuredContent.mapConfiguration.browserKey, undefined);
+    assert.equal(receipt.structuredContent.result, null);
+    assert.deepEqual(JSON.parse(receipt.content[0].text), receipt.structuredContent);
+    const missing = await tool.execute('missing-revision', { operation: 'update-journey', drivingSafe: true });
+    assert.equal(missing.isError, true);
+    assert.equal(missing.structuredContent.status, 'rejected');
+    assert.match(missing.structuredContent.message, /Missing expectedRevision.*snapshot/);
+    const stale = await tool.execute('stale-revision', { operation: 'update-journey', drivingSafe: true,
+      expectedRevision: 'invented-revision' });
+    assert.equal(stale.isError, true);
+    assert.match(stale.structuredContent.message, /Never reuse session/);
+    const recovered = await tool.execute('read-current', { operation: 'snapshot' });
+    assert.equal(recovered.structuredContent.state.drivingSafe, false, 'revision errors did not execute either mutation');
+    const updated = await tool.execute('correct-revision', { operation: 'update-journey', drivingSafe: true,
+      expectedRevision: recovered.structuredContent.state.revision });
+    assert.equal(updated.structuredContent.state.drivingSafe, true);
+    const spoofed = await tool.execute('fake-browser-position', { operation: 'update-journey',
+      expectedRevision: updated.structuredContent.state.revision,
+      currentLocation: { coordinates: origin.coordinates, observedAt: new Date().toISOString() } });
+    assert.equal(spoofed.isError, true);
+    assert.equal(spoofed.structuredContent.code, 'browser-location-required');
     await assert.rejects(tools[0].create({ ...identity, assertInvocationCurrent() { throw Error('revoked'); } })
       .execute('call', { operation: 'snapshot' }), /revoked/);
     loaded.allowGatewayDispatch();
@@ -987,6 +1460,7 @@ test('native tool and gateway require current invocation/operator authority and 
       respond: (...args) => { response = args; } });
     assert.equal(response[0], true);
     assert.equal(response[1].state.sessionId, identity.sessionId);
+    assert.equal(response[1].mapConfiguration.browserKey, '', 'authenticated widget RPC retains map configuration');
     const settingsMethod = methods.get('snfx.navigator.settings.get');
     await settingsMethod({ params: {}, client: { connect: { role: 'operator', scopes: ['operator.write'] } },
       hasCurrentClientAuthority: () => true, respond: (...args) => { response = args; } });
@@ -995,5 +1469,22 @@ test('native tool and gateway require current invocation/operator authority and 
       hasCurrentClientAuthority: () => true, respond: (...args) => { response = args; } });
     assert.equal(response[0], true);
     assert.equal(response[1].configured, false);
+    const lookupMethod = methods.get('snfx.navigator.settings.lookup');
+    assert.ok(lookupMethod);
+    const lookupInput = { query: 'Example Street', expectedRevision: response[1].revision };
+    for (const authority of [
+      { role: 'operator', scopes: ['operator.write'], current: true },
+      { role: 'operator', scopes: ['operator.admin'], current: false },
+      { role: 'node', scopes: ['operator.admin'], current: true },
+    ]) {
+      await lookupMethod({ params: lookupInput, client: { connect: authority },
+        hasCurrentClientAuthority: () => authority.current, respond: (...args) => { response = args; } });
+      assert.equal(response[0], false);
+      assert.equal(response[2].message, 'native-navigator-settings-unavailable');
+    }
+    await lookupMethod({ params: lookupInput, client: { connect: { role: 'operator', scopes: ['operator.admin'] } },
+      hasCurrentClientAuthority: () => true, respond: (...args) => { response = args; } });
+    assert.equal(response[0], false, 'missing private keys must not yield success-shaped empty lookup results');
+    assert.equal(response[2].message, 'provider-unconfigured');
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });

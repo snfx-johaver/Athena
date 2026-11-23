@@ -3,7 +3,8 @@ import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2'
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=8';
 import { createMediaWidget } from './mediaWidgets.js?v=3';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=3';
-import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=9';
+import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=14';
+import { widgetIcon } from './widgetIcons.js?v=2';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=3';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=3';
 import { createVisualWidgets } from './visualWidgets.js?v=10';
@@ -3794,7 +3795,12 @@ async function setupVoice() {
     let catalogLoaded = false;
     let catalogError = '';
     let catalogInertElements = [];
-    catalogHead.append(catalogTitle, catalogClose, catalogSearchLabel);
+    const catalogSettings = document.createElement('a');
+    catalogSettings.className = 'frost-cc-widget-link frost-cc-catalog-settings';
+    catalogSettings.href = '/admin#widgets';
+    catalogSettings.title = 'Open Admin widget settings';
+    catalogSettings.append(widgetIcon('edit'), document.createTextNode('Widget settings'));
+    catalogHead.append(catalogTitle, catalogClose, catalogSettings, catalogSearchLabel);
     catalogDialog.append(catalogHead, catalogHelp, columnSettings, columnStatus, catalogStatus, catalogList);
     catalogBackdrop.appendChild(catalogDialog);
     surface.appendChild(catalogBackdrop);

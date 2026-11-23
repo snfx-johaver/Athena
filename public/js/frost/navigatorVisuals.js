@@ -125,7 +125,7 @@ void main() {
 }`;
 
 export async function createNavigatorVisuals(map, maps, {
-  document: doc = document, quality = 1, onStatus = () => {}, loadThree = () => import('three'),
+  document: doc = document, quality = 2, onStatus = () => {}, loadThree = () => import('three'),
   now = () => performance.now(), wallNow = Date.now,
 } = {}) {
   if (!maps.WebGLOverlayView) throw new Error('Vector-map WebGL overlays are unavailable.');

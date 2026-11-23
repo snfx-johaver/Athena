@@ -1,21 +1,23 @@
-import { createNavigatorVisuals } from './navigatorVisuals.js?v=3';
+import { createNavigatorVisuals } from './navigatorVisuals.js?v=4';
 
 let loader = null;
 let loadedKey = '';
-export async function createNavigatorMap(host, configuration, { onSelect, onView, onVisualStatus = () => {}, quality = 1 } = {}) {
+export async function createNavigatorMap(host, configuration, { onSelect, onView, onVisualStatus = () => {}, quality = 2 } = {}) {
   if (!configuration?.configured || !configuration.browserKey) throw new Error('Restricted browser mapping key is not configured.');
   if (loadedKey && loadedKey !== configuration.browserKey) throw new Error('Mapping configuration changed. Reload Frost.');
   if (!loader) {
     loadedKey = configuration.browserKey;
     loader = new Promise((resolve, reject) => {
       const script = host.ownerDocument.createElement('script');
-      const deadline = setTimeout(() => { script.remove(); reject(new Error('Map loading timed out.')); }, 15000);
+      const callback = '__frostNavigatorMapReady_' + Math.random().toString(36).slice(2);
+      const cleanup = () => { clearTimeout(deadline); delete globalThis[callback]; };
+      const deadline = setTimeout(() => { cleanup(); script.remove(); reject(new Error('Map loading timed out.')); }, 15000);
+      globalThis[callback] = () => { cleanup(); resolve(); };
       script.src = 'https://maps.googleapis.com/maps/api/js?' + new URLSearchParams({
-        key: configuration.browserKey, v: 'quarterly', loading: 'async',
+        key: configuration.browserKey, v: 'quarterly', loading: 'async', callback,
       });
       script.referrerPolicy = 'strict-origin-when-cross-origin';
-      script.onload = () => { clearTimeout(deadline); resolve(); };
-      script.onerror = () => { clearTimeout(deadline); script.remove(); reject(new Error('Map loading failed. Check browser-key restrictions and CSP.')); };
+      script.onerror = () => { cleanup(); script.remove(); reject(new Error('Map loading failed. Check browser-key restrictions and CSP.')); };
       host.ownerDocument.head.appendChild(script);
     }).catch(error => { loader = null; loadedKey = ''; throw error; });
   }
@@ -38,11 +40,10 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
   let disposed = false;
   let viewTimer = null;
   let fittedJourney = '';
-  let manualUntil = 0, cameraTimer = null, pendingBounds = null, visuals = null, visualDeadline = null;
+  let manualUntil = 0, cameraTimer = null, pendingBounds = null, visuals = null;
   let gpuReady = false, drivingSafe = false;
   function visualStatus(status) {
     if (status.startsWith('quality:')) { onVisualStatus(status); return; }
-    clearTimeout(visualDeadline); visualDeadline = null;
     gpuReady = status === 'ready';
     for (const overlay of overlays) if (overlay.__navigatorNode) overlay.setOpacity(gpuReady ? .15 : 1);
     onVisualStatus(status);
@@ -75,17 +76,28 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
     for (const overlay of overlays) { maps.event.clearInstanceListeners(overlay); overlay.setMap(null); }
     overlays = [];
   }
-  if (configuration.vectorMapId) {
+  function renderingChanged() {
+    if (disposed || map.getRenderingType() !== RenderingType.RASTER) return;
+    visuals?.destroy(); visuals = null;
+    visualStatus('raster');
+  }
+  const renderingListener = configuration.vectorMapId
+    ? map.addListener('renderingtype_changed', renderingChanged) : null;
+  if (configuration.vectorMapId && map.getRenderingType() !== RenderingType.RASTER) {
+    visualStatus('initializing');
     try {
-      visuals = await createNavigatorVisuals(map, maps, { document: host.ownerDocument, quality, onStatus: visualStatus });
-      if (!gpuReady) visualDeadline = setTimeout(() => {
-        if (!disposed && !gpuReady) { visuals?.destroy(); visuals = null; visualStatus('unavailable'); }
-      }, 12000);
+      visuals = await createNavigatorVisuals(map, maps, { document: host.ownerDocument, quality,
+        onStatus: status => {
+          if (!disposed && map.getRenderingType() !== RenderingType.RASTER) visualStatus(status);
+        } });
+      renderingChanged();
     } catch (error) {
       console.warn('[Frost] Navigator vector-map layer could not initialize.', error.name);
-      visualStatus('unavailable');
+      if (map.getRenderingType() === RenderingType.RASTER) renderingChanged();
+      else visualStatus('unavailable');
     }
-  } else visualStatus('unconfigured');
+  } else if (configuration.vectorMapId) renderingChanged();
+  else visualStatus('unconfigured');
   return {
     update(journey, places = [], { dayPath = [], selectedDayEventId = null, weather } = {}) {
       if (disposed) return;
@@ -150,7 +162,7 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
     },
     zoom(delta) { if (!disposed) map.setZoom(Math.max(2, Math.min(20, map.getZoom() + delta))); },
     quality(value) { visuals?.quality(value); },
-    drivingSafe(value, quality = 1) {
+    drivingSafe(value, quality = 2) {
       if (value === drivingSafe) return;
       drivingSafe = value;
       map.setOptions({ gestureHandling: value ? 'none' : 'cooperative', keyboardShortcuts: !value,
@@ -162,9 +174,9 @@ export async function createNavigatorMap(host, configuration, { onSelect, onView
     screenRoute() { return visuals?.screenRoute() || null; },
     metrics() { return visuals?.metrics() || { ready: false, sharedContext: false }; },
     destroy() {
-      disposed = true; clearTimeout(viewTimer); clearTimeout(cameraTimer); clearTimeout(visualDeadline); visuals?.destroy(); visuals = null;
+      disposed = true; clearTimeout(viewTimer); clearTimeout(cameraTimer); visuals?.destroy(); visuals = null;
       for (const name of ['pointerdown', 'pointermove', 'wheel', 'keydown']) host.removeEventListener(name, manual);
-      clear(); viewListener.remove();
+      clear(); viewListener.remove(); renderingListener?.remove();
       maps.event.clearInstanceListeners(map); viewport.remove();
     },
   };

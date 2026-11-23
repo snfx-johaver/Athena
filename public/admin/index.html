@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=48" />
+  <link rel="stylesheet" href="/css/admin.css?v=50" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
@@ -1696,6 +1696,12 @@
                   <input id="widget-navigator-vector-map" name="vectorMapId" type="text" class="input" maxlength="80" autocomplete="off" />
                   <small class="form-hint">Create a JavaScript vector map ID in Google Maps Management. Configure its cloud style there. No demo map ID or default home location is supplied.</small>
                 </div>
+                <fieldset>
+                  <legend>Shared saved locations</legend>
+                  <p class="form-hint">Save the Google Maps server key first. Add Home, Work or custom names, type an address and choose a lookup result to save its coordinates. Searches start after 3 characters; use the search icon to retry. These locations are shared across this installation, not private user profiles. Browser current location is separate and always requires your permission.</p>
+                  <div data-navigator-saved-places></div>
+                  <button type="button" class="btn btn-secondary" data-navigator-add-place>Add location</button>
+                </fieldset>
                 <label class="checkbox-label"><input name="clearKeys" type="checkbox" /> Remove both configured Google keys and disable mapping</label>
                 <div class="btn-group" data-navigator-admin-controls></div>
                 <p class="status-msg" role="status" aria-live="polite">Load native Navigator setup.</p>
@@ -2389,7 +2395,7 @@
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=2"></script>
   <script src="/js/account-security.js?v=1"></script>
-  <script src="/js/admin.js?v=129"></script>
+  <script src="/js/admin.js?v=131"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
