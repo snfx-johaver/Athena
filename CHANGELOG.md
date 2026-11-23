@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.60.7](https://github.com/snfx-johaver/Athena/compare/v5.60.6...v5.60.7) (2026-11-23)
+
+
+### Fixed
+
+* **ui:** remove redundant widget explanations ([#377](https://github.com/snfx-johaver/Athena/issues/377)) ([d8600ab](https://github.com/snfx-johaver/Athena/commit/d8600ab75860017044af25fdec0ffdae61098e95))
+* **web:** isolate live camera video rate limits ([#378](https://github.com/snfx-johaver/Athena/issues/378)) ([1fe54ab](https://github.com/snfx-johaver/Athena/commit/1fe54ab2d82cd33b79e14f9478d768905f98ca00))
+
 ## [5.60.6](https://github.com/snfx-johaver/Athena/compare/v5.60.5...v5.60.6) (2026-11-23)
 
 ## [5.60.5](https://github.com/snfx-johaver/Athena/compare/v5.60.4...v5.60.5) (2026-11-23)
