@@ -83,6 +83,21 @@ async function lifecycleCases() {
   assert.equal(native.catalog.some(item => item.id === 'routing-flow'), false);
   assert.equal(native.catalog.some(item => item.id === 'spotify'), true);
   assert.equal(native.evidence.infrastructure.tool, 'infrastructure_inspect', 'shared native evidence stays available');
+  for (const [moduleId, widgets] of [
+    ['social', ['section-metrics']],
+    ['media', ['curator-galaxy', 'agent-curator']],
+    ['architecture', ['routing-flow', 'infrastructure']],
+  ]) {
+    await lifecycle.transition(moduleId, 'install');
+    await lifecycle.transition(moduleId, 'enable');
+    const catalogue = () => presentationCatalog([...widgets, 'spotify'], id => lifecycle.widgetEnabled(id)).catalog;
+    for (const id of widgets) assert(catalogue().some(item => item.id === id), `${id} is available with its module enabled`);
+    await lifecycle.transition(moduleId, 'disable');
+    for (const id of widgets) assert(!catalogue().some(item => item.id === id), `${id} is withdrawn when ${moduleId} is disabled`);
+    assert(catalogue().some(item => item.id === 'spotify'), 'module withdrawal leaves Core widgets available');
+    assert.equal(lifecycle.isInstalled(moduleId), true, 'widget withdrawal does not uninstall the module');
+    await lifecycle.transition(moduleId, 'uninstall');
+  }
   assert.equal(lifecycle.templateEnabled('command'), true, 'native boards are Core');
   assert.match(lifecycle.compositionError({ sections: [{ id: 'new-grid', template: 'architecture' }] }), /Install Architecture/);
   assert.equal(lifecycle.compositionError({ sections: [{ id: 'old-grid', template: 'architecture', title: 'Retained data' }] },
@@ -358,7 +373,8 @@ async function moduleUiCases() {
   assert.match(node('modules-status').textContent, /UNKNOWN/);
   assert.equal(lifecycle.isInstalled('tubeqr'), false, 'a failed receipt must not produce installed UI state');
   viewModules = (await lifecycle.list()).map((module, index) => ({ ...module, installed: true, enabled: true,
-    health: [{ status: 'ready' }, { status: 'unverified' }, { status: 'degraded', error: 'Worker not confirmed' },
+    health: [{ status: 'ready' }, { status: 'unverified', description: 'Account access has not been verified.' },
+      { status: 'degraded', error: 'Worker not confirmed' },
       { status: 'down' }][index] }));
   await context.loadProductModules();
   const indicators = node('modules-list').children.map(card =>
@@ -366,7 +382,16 @@ async function moduleUiCases() {
   assert.deepEqual(indicators.map(icon => icon.dataset.statusState), ['live', 'unknown', 'degraded', 'down']);
   assert.deepEqual(indicators.map(icon => icon.dataset.statusAnimated), ['true', 'false', 'false', 'false'],
     'unknown or unverified health must not animate as a verified live check');
+  assert.equal(descendants(node('modules-list').children[1])
+    .find(child => child.className === 'module-health-description').textContent, 'Account access has not been verified.',
+  'an unverified result explains the missing evidence, not just a generic status');
   assert.equal(context.moduleHealthPresentation({ installed: true, enabled: false, health: { status: 'ready' } }).state, 'disabled');
+  assert.equal(context.moduleHealthPresentation({ installed: true, enabled: false,
+    health: { status: 'degraded', missing: ['provider'] } }).state, 'disabled',
+  'intentionally disabled modules do not appear broken merely because configuration is incomplete');
+  assert.equal(context.moduleHealthPresentation({ installed: true, enabled: false,
+    health: { status: 'degraded', error: 'Stop failed' } }).state, 'degraded',
+  'an actual lifecycle failure remains visible even when the module was disabled');
   assert.equal(context.moduleHealthPresentation({ installed: true, enabled: true, health: { status: 'new-status' } }).state, 'unknown');
   assert.match(descendants(node('modules-list').children[2]).find(child => child.className === 'module-health-note').textContent,
     /Worker not confirmed/, 'health errors remain visible, not hidden behind the artwork');

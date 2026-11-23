@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=47" />
+  <link rel="stylesheet" href="/css/admin.css?v=48" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
@@ -1047,7 +1047,7 @@
               <input type="text" id="int-media-subtitle-language" class="input" maxlength="2" pattern="[A-Za-z]{2}" placeholder="ISO language code, e.g. nl" />
               <small class="form-hint">Stored in this instance's database. Used by Media Index and Subtitle Manager; does not change Bazarr profiles or start processing. Leave empty to keep workbench coverage unconfigured.</small>
             </div>
-            <div class="curator-service-row">
+            <div class="curator-service-row curator-settings-grid">
               <h4>On-demand Media processing</h4>
               <div class="form-group">
                 <label for="int-media-worker-url">Private worker URL</label>
@@ -1059,9 +1059,9 @@
               </div>
             </div>
             <small class="form-hint">Processing starts only from a confirmed Media action, one job at a time. No idle scans, GPU/model reservations or Frost fallback. CPU subtitle models stay on disk; the processing container exits after each job. Original files remain unchanged until reviewed acceptance. Worker root mappings and scratch/model storage belong in its private deployment configuration.</small>
-            <div class="curator-service-row">
+            <div class="curator-service-row curator-settings-grid">
               <h4>Media batch policy</h4>
-              <div class="form-group">
+              <div class="form-group curator-settings-wide">
                 <label for="int-media-keep-languages">Track cleanup: languages to retain</label>
                 <input id="int-media-keep-languages" class="input" type="text" maxlength="120" placeholder="Comma-separated ISO codes; blank keeps every track" />
                 <small class="form-hint">Original and undetermined audio always stay. If original audio cannot be verified, all audio stays. Exact removed/renamed tracks are previewed; provider language profiles never change.</small>
@@ -1096,21 +1096,31 @@
                 <label for="int-media-time-zone">Scheduling time zone</label>
                 <input id="int-media-time-zone" class="input" type="text" maxlength="80" value="UTC" />
               </div>
-              <div class="form-group">
-                <label for="int-media-weekday-start">Weekdays: start</label>
-                <input id="int-media-weekday-start" class="input" type="time" value="01:00" />
-                <label for="int-media-weekday-end">Weekdays: end</label>
-                <input id="int-media-weekday-end" class="input" type="time" value="07:00" />
-              </div>
-              <div class="form-group">
-                <label for="int-media-weekend-start">Weekends: start</label>
-                <input id="int-media-weekend-start" class="input" type="time" value="01:00" />
-                <label for="int-media-weekend-end">Weekends: end</label>
-                <input id="int-media-weekend-end" class="input" type="time" value="07:00" />
-              </div>
-              <div class="form-group">
+              <div class="form-group curator-settings-toggle">
                 <label><input id="int-media-automatic" type="checkbox" /> Enable scheduled batches</label>
               </div>
+              <fieldset class="curator-schedule-window">
+                <legend>Weekdays</legend>
+                <div class="form-group">
+                  <label for="int-media-weekday-start">Start</label>
+                  <input id="int-media-weekday-start" class="input" type="time" value="01:00" />
+                </div>
+                <div class="form-group">
+                  <label for="int-media-weekday-end">End</label>
+                  <input id="int-media-weekday-end" class="input" type="time" value="07:00" />
+                </div>
+              </fieldset>
+              <fieldset class="curator-schedule-window">
+                <legend>Weekends</legend>
+                <div class="form-group">
+                  <label for="int-media-weekend-start">Start</label>
+                  <input id="int-media-weekend-start" class="input" type="time" value="01:00" />
+                </div>
+                <div class="form-group">
+                  <label for="int-media-weekend-end">End</label>
+                  <input id="int-media-weekend-end" class="input" type="time" value="07:00" />
+                </div>
+              </fieldset>
             </div>
             <small class="form-hint">Save, then apply in Media Manager or Subtitle Manager. Daily allowance and runtime are operating choices, not measured safety thresholds. Blank daily allowance removes that cap; zero daily starts pauses new work. Zero runtime removes the absolute deadline; progress and resource guards remain mandatory. Limits are pinned when each job starts. Overrides never bypass resource admission or resume paused batches. No automatic discovery or acceptance.</small>
             <div class="curator-service-list">
@@ -2379,7 +2389,7 @@
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=2"></script>
   <script src="/js/account-security.js?v=1"></script>
-  <script src="/js/admin.js?v=128"></script>
+  <script src="/js/admin.js?v=129"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

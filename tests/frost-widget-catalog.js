@@ -498,6 +498,7 @@ check('catalogue widget syntax resolves locally without broadening task requests
     assert.equal(module.exports.isExplicitWidgetCommand(text, item.id), true, text);
   }
   for (const [text, id] of [
+    ['Show the Social widget.', 'section-metrics'],
     ['Show the Grid widget and keep it open.', 'agent-grid'],
     ['show grid widget!', 'agent-grid'],
     ['OPEN THE AGENT GRID WIDGET.', 'agent-grid'],
@@ -511,6 +512,13 @@ check('catalogue widget syntax resolves locally without broadening task requests
       text,
     );
     assert.equal(module.exports.isExplicitWidgetCommand(text, id), true, text);
+  }
+  for (const text of ['show Social', 'open the Social widget', 'show website sections', 'show website actions']) {
+    assert.deepStrictEqual(module.exports.parseWidgetCommand(text), { action: 'open', ids: ['section-metrics'] }, text);
+    assert.equal(module.exports.sectionMetricsPresentationIntent(text), true, text);
+  }
+  for (const text of ['schedule a Social post', 'do not show the Social widget', 'change Social settings']) {
+    assert.equal(module.exports.sectionMetricsPresentationIntent(text), false, text);
   }
   for (const [text, action] of [
     ['Minimize the Grid widget.', 'minimize'],
@@ -827,7 +835,7 @@ check('catalogue styling supports a mobile sheet and reduced motion', () => {
   assert.match(css, /\.frost-cc-ha-badge\s*\{[^}]*height:\s*36px/);
 });
 
-check('Infrastructure and Website Sections use truthful shared metric rings', () => {
+check('Infrastructure and Social use truthful shared metric rings', () => {
   assert.match(frost, /createMetricRing\(metricLabel, Math\.round\(raw\), raw, '%'\)/);
   assert.match(frost, /systemHeader\.append\(heading, uptime\)/);
   assert.match(frost, /infrastructureHeader\.append\(infrastructureTitle, widgetDataChecked\)/);
@@ -850,7 +858,7 @@ check('cache-busting versions advance for every changed frontend asset', () => {
   assert.match(adminHtml, /admin\.js\?v=[1-9]\d*/);
 });
 
-check('Website Sections titles share the Infrastructure subcard type size', () => {
+check('Social titles share the Infrastructure subcard type size', () => {
   assert.match(css, /\.frost-cc-system h3,\s*\.frost-cc-section-card > strong\s*\{\s*font-size:\s*0\.8rem;\s*\}/);
 });
 

@@ -7,7 +7,7 @@ import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationInte
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=3';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=3';
 import { createVisualWidgets } from './visualWidgets.js?v=10';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=35';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=36';
 import './widgetCoordinator.js?v=33';
 import { createWidgetGrid } from './widgetGrid.js?v=2';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=18';
@@ -1681,7 +1681,7 @@ async function setupVoice() {
     sectionMetricsPanel.className = 'frost-cc-panel';
     const sectionMetricsTitle = document.createElement('h2');
     sectionMetricsTitle.className = 'frost-cc-title';
-    sectionMetricsTitle.textContent = 'Website Sections';
+    sectionMetricsTitle.textContent = 'Social';
     const sectionMetricsBody = document.createElement('div');
     sectionMetricsBody.className = 'frost-cc-section-metrics';
     sectionMetricsPanel.append(sectionMetricsTitle, sectionMetricsBody);
@@ -3270,10 +3270,10 @@ async function setupVoice() {
         if (sectionMetricsPresentationIntent(text)) {
           const result = presentSectionMetrics('explicit_section_metrics_request');
           if (!remainingIds.length) {
-            if (result.ok) return { handled: true, message: 'Opened Website Sections.' };
+            if (result.ok) return { handled: true, message: 'Opened Social.' };
             const message = result.error?.code === 'disabled_widget'
-              ? 'Website Sections is disabled by the site configuration.'
-              : 'Website Sections is unavailable.';
+              ? 'The Social widget is disabled by the site configuration.'
+              : 'The Social widget is unavailable.';
             return { handled: true, message };
           }
         } else if (!remainingIds.length) return null;

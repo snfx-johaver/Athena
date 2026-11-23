@@ -23,7 +23,7 @@ const WIDGET_CONTEXT_PATTERNS = [
   ['site', /\b(site status|website status|website availability|snfx status|public site)\b/i],
   ['pulse', /\b(stack pulse|host load|system load|speech queue)\b/i],
   ['activity', /\b(frost activity|recent activity|model activity|recent actions?)\b/i],
-  ['section-metrics', /\b(website sections?|section metrics|social scheduler|blog metrics|site sections?)\b/i],
+  ['section-metrics', /\b(social(?: widget|metrics|stats|scheduler)?|website sections?|website actions?|section metrics|blog metrics|site sections?)\b/i],
   ['github', /\b(github|repository activity|repo activity)\b/i],
   ['agent-nexus', /\b(nexus (?:agent|widget|board)|(?:agent|widget|board) nexus)\b/i],
   ['agent-hub', /\b(hub (?:agent|widget|board)|(?:agent|widget|board) hub)\b/i],
@@ -59,7 +59,7 @@ const WIDGET_COMMAND_TARGETS = [
   ['service', 'Agent services', ['services']],
   ['pulse', 'Stack pulse', []],
   ['activity', 'Activity', ['frost activity']],
-  ['section-metrics', 'Website sections', ['section metrics']],
+  ['section-metrics', 'Social', ['social widget', 'social metrics', 'social stats', 'social scheduler', 'website sections', 'website actions', 'section metrics']],
   ['infrastructure', 'Infrastructure', []],
   ['github', 'GitHub', []],
   ['home-assistant', 'Home Assistant', []],
@@ -369,7 +369,7 @@ export function sectionMetricsPresentationIntent(text) {
     .replace(/\s+/g, ' ')
     .trim();
   if (!input) return false;
-  const target = '(?:website\\s+sections?|section\\s+metrics|social\\s+scheduler|blog\\s+metrics|site\\s+sections?)';
+  const target = '(?:social(?:\\s+(?:widget|metrics|stats|scheduler))?|website\\s+sections?|website\\s+actions?|section\\s+metrics|blog\\s+metrics|site\\s+sections?)';
   const negated = new RegExp(
     `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
     'i'
