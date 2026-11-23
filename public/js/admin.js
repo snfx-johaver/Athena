@@ -3687,7 +3687,7 @@
     // Populate song list
     try {
       const songs = await (await fetch('/api/songs')).json();
-      songSelect.innerHTML = songs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
+      songSelect.innerHTML = songs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(window.SNFXMusicTracks ? window.SNFXMusicTracks.title(s) : s)}</option>`).join('');
     } catch(e) { songSelect.innerHTML = ''; }
     if (musicVal === 'off' || musicVal === 'random') {
       musicSelect.value = musicVal;
@@ -5699,6 +5699,7 @@
     }
 
     function formatSongName(filename) {
+      if (window.SNFXMusicTracks) return window.SNFXMusicTracks.title(filename);
       return filename
         .replace(/\.mp3$/i, '')
         .replace(/_/g, ' ')
@@ -5746,6 +5747,19 @@
       if (songsLoading) await songsLoading;
       return adminAudio;
     }
+
+    window.addEventListener('snfx:music-catalogue', async event => {
+      if (songsLoading) await songsLoading;
+      adminSongs = event.detail;
+      if (adminAudio) {
+        adminAudio.setSongs(adminSongs);
+        currentAdminSong = adminAudio.getCurrentSong();
+        if (adminSongs.length && !currentAdminSong) {
+          adminAudio.setSong(adminAudio.randomSong());
+        }
+      }
+      renderAdminSongs();
+    });
 
     async function toggleSongSelector() {
       if (!songSelector || !songList) return;

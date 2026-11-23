@@ -143,7 +143,7 @@ check('Navigator centers unchanged-size icons inside compact buttons without pad
   assert.match(source,
     /@media \(pointer: coarse\), \(max-width: 900px\)\s*\{[^]*?--navigator-orb-size:\s*48px/);
   for (const entry of ['public/index.html', 'public/frost/index.html']) {
-    assert.match(read(entry), /frost-navigator\.css\?v=9/);
+    assert.match(read(entry), /frost-navigator\.css\?v=10/);
   }
 });
 
@@ -338,7 +338,7 @@ check('server catalogue availability is authoritative', () => {
 
 check('all existing and new widgets use the shared registry', () => {
   for (const id of [
-    'clock', 'weather', 'site', 'service', 'pulse', 'activity',
+    'clock', 'weather', 'pulse', 'activity',
     'infrastructure', 'github', 'home-assistant', 'section-metrics',
     'browser-tasks', 'system-security',
   ]) {
@@ -346,6 +346,17 @@ check('all existing and new widgets use the shared registry', () => {
   }
   assert.match(frost, /\['remove', '×', 'Remove widget'\]/);
   assert.match(frost, /button\.dataset\.widgetAction === 'remove'[^]*?removeWidget\(panel\)[^]*?catalogButton\.focus/);
+});
+
+check('Stack Pulse is the only operations card for site, services and vitals', () => {
+  const { normalizeEnabled } = require('../lib/widgetCatalog');
+  assert.deepStrictEqual(normalizeEnabled(['site', 'service', 'pulse']), ['pulse']);
+  assert.deepStrictEqual(normalizeEnabled(['service']), ['pulse']);
+  assert.deepStrictEqual(normalizeEnabled([]), []);
+  assert(!CATALOG.some(item => ['site', 'service'].includes(item.id)));
+  assert.doesNotMatch(frost, /registerWidget\([^,]+, '(?:site|service)',/);
+  assert.match(frost, /pulseBody\.append\(sitePanel, svcPanel, vitalsPanel\)/);
+  assert.doesNotMatch(frost, /pulsePanel\.dataset\.widgetReady = 'false'/);
 });
 
 check('system routing, request flow and Curator are independent visual widgets', () => {
@@ -444,7 +455,7 @@ function globalWidgetCommandHarness(source = frost, native = false) {
   const end = source.indexOf('    const handleWidgetCommand = text =>', start);
   assert.ok(start > 0 && end > start, 'global widget command extraction failed');
   const ids = CATALOG.map(item => item.id);
-  assert.equal(ids.length, 38, 'the registry includes unified music, Microsoft To Do, UniFi cameras, five control widgets and Navigator');
+  assert.equal(ids.length, 36, 'the registry includes one unified operations card instead of three');
   const savedWidgetLayout = Object.fromEntries(ids.map(id => [id, {
     rail: id === 'activity' ? 'right' : 'left',
     column: 0,
@@ -565,8 +576,6 @@ check('every catalogue widget has an executable natural-language context', () =>
     'curator-galaxy': 'show the Plex movie galaxy',
     clock: 'show me the time',
     weather: 'show the weather forecast',
-    site: 'show the website status',
-    service: 'show agent services',
     pulse: 'show the stack pulse',
     activity: 'show recent Frost activity',
     'section-metrics': 'show website sections',
@@ -594,6 +603,20 @@ check('every catalogue widget has an executable natural-language context', () =>
     assert.ok(module.exports.contextualWidgetIds(text).includes(id), `${id}: ${text}`);
     assert.deepStrictEqual(module.exports.parseWidgetCommand(text), { action: 'open', ids: [id] });
   }
+});
+
+check('former Site and Services commands target the unified card, not the Pulse persona', () => {
+  const module = { exports: {} };
+  new Function('module', widgetContext.replace(/export /g, '') +
+    ';module.exports = { parseWidgetCommand, contextualWidgetIds };')(module);
+  for (const text of ['show site status', 'open service status', 'show agent services',
+    'open services', 'show website status', 'minimize site', 'remove service']) {
+    const command = module.exports.parseWidgetCommand(text);
+    assert(command, text);
+    assert.deepStrictEqual(command.ids, ['pulse'], text);
+  }
+  assert.deepStrictEqual(module.exports.contextualWidgetIds('site status and agent services with stack pulse'), ['pulse']);
+  assert.deepStrictEqual(module.exports.parseWidgetCommand('show the Pulse agent').ids, ['agent-pulse']);
 });
 
 check('catalogue widget syntax resolves locally without broadening task requests', () => {

@@ -246,6 +246,14 @@ Curator. Stream creation, shutdown and camera controls still use the general
 API budget; authentication, session ownership and native privacy authorization
 remain required for video delivery.
 
+Admin's Music panel manages website background audio separately from native
+Spotify/Sonos/Cast integrations. Upload audio to add a track, or remove any
+catalogue entry, including a built-in track. Built-in removals are stored in
+PostgreSQL and survive app updates; uploaded-track removal also deletes its
+stored audio file. Use Add beside a removed built-in track to restore it if
+its audio is still bundled. Removing the selected default switches playback to Off.
+Uploads remain in the durable instance uploads mount, not the app image.
+
 After editing runtime environment files, recreate the app (a restart alone does
 not reload Compose `env_file` values). From the installation directory:
 

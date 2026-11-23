@@ -126,7 +126,7 @@ function makePulse(surfaceEls, fetchImpl) {
 }
 
 function makeSurface() {
-  const state = { marks: [], attached: 0, glitched: 0 };
+  const state = { marks: [], samples: [], attached: 0, glitched: 0 };
   function makeRow(key) {
     state[key] = { text: undefined, bad: undefined, calls: 0 };
     return {
@@ -151,6 +151,7 @@ function makeSurface() {
     },
     attachPulse() { state.attached++; },
     pulseGlitch() { state.glitched++; },
+    recordPulseSample(feed, measured) { state.samples.push({ feed, measured }); },
     __state: state,
   };
 }
@@ -215,6 +216,9 @@ async function run() {
     assert.ok(/12/.test(ok.__state.gateway.text), `gateway rendered as ${JSON.stringify(ok.__state.gateway.text)}`);
     assert.strictEqual(ok.__state.gateway.bad, false);
   });
+  check('the unified card marks successful vitals as measured', function () {
+    assert.deepStrictEqual(ok.__state.samples, [{ feed: 'vitals', measured: true }]);
+  });
 
   check('one mark is drawn per real thing, flagged as measured', function () {
     const q = marksFor(ok.__state, 'queue');
@@ -254,6 +258,7 @@ async function run() {
   check('an idle queue is still flagged measured, so it is drawn as empty and not as absent', function () {
     assert.strictEqual(marksFor(idle.__state, 'queue').measured, true);
     assert.strictEqual(marksFor(idle.__state, 'queue').count, 0);
+    assert.deepStrictEqual(idle.__state.samples, [{ feed: 'vitals', measured: true }]);
   });
 
   console.log('  --- the panel is honest when the route cannot answer ---');
@@ -281,6 +286,7 @@ async function run() {
     // `measured` were dropped they would be the same picture.
     assert.strictEqual(marksFor(dead.__state, 'queue').measured, false);
     assert.strictEqual(marksFor(dead.__state, 'agents').measured, false);
+    assert.deepStrictEqual(dead.__state.samples, [{ feed: 'vitals', measured: false }]);
   });
 
   check('an unreachable route neither attaches the panel nor animates it', function () {
@@ -300,6 +306,7 @@ async function run() {
     assert.strictEqual(unauth.__state.load.text, 'no data');
     assert.strictEqual(unauth.__state.load.bad, true);
     assert.strictEqual(unauth.__state.attached, 0);
+    assert.deepStrictEqual(unauth.__state.samples, [{ feed: 'vitals', measured: false }]);
   });
 
   console.log('  --- a 200 with no payload is still an absence ---');

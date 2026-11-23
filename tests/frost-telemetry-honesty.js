@@ -342,7 +342,7 @@ async function run() {
   console.log('  --- command-centre widget layout controls ---');
 
   check('every command-centre panel is registered as a movable widget', function () {
-    for (const id of ['clock', 'weather', 'site', 'service', 'pulse', 'activity']) {
+    for (const id of ['clock', 'weather', 'pulse', 'activity']) {
       assert.ok(
         new RegExp(`registerWidget\\([^,]+, '${id}',`).test(frostCode),
         `${id} is not registered with the shared widget manager`
@@ -394,8 +394,10 @@ async function run() {
     for (const label of ['⌁ Host load', '◌ Voice queue', '◇ Agents', '↔ Gateway']) {
       assert.ok(frostSrc.includes(`pulseRow('${label}')`), `missing compact pulse label ${label}`);
     }
-    assert.ok(/\.frost-cc-pulse\s*\{[^}]*padding:\s*13px 14px/.test(css),
-      'Stack Pulse has not been compacted');
+    assert.ok(/\.frost-cc-pulse-section\s*\{[^}]*padding:\s*12px/.test(css),
+      'Stack Pulse sections must retain compact spacing');
+    assert.ok(!/\.frost-cc-pulse[^{}]*\.frost-cc-kv\s*\{[^}]*font-size:/.test(css),
+      'Stack Pulse must use the shared widget typography rather than a private small-text scale');
     assert.ok(/translate3d\(-0\.8%/.test(css) && /translate3d\(1%/.test(css),
       'Stack Pulse animation is still using the previous large displacement');
   });

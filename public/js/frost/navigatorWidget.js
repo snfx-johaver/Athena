@@ -47,11 +47,12 @@ export function createNavigatorWidget(options = {}) {
   panel.setAttribute('aria-label', 'Navigator journey');
   const title = node('h2', 'frost-cc-title', 'Navigator');
   const orb = widgetIconButton('Expand Navigator journey orb', 'navigation', () => {
-    setDisplay('expanded'); void mutate({ operation: 'update-journey', displayState: 'expanded' });
+    const value = ['expanded', 'focused'].includes(displayState) ? 'collapsed' : 'expanded';
+    setDisplay(value); void mutate({ operation: 'update-journey', displayState: value });
   }, doc);
   orb.classList.add('frost-navigator-orb');
   const heading = node('div', 'frost-navigator-heading');
-  heading.append(orb, title);
+  heading.append(title, orb);
   const summary = node('div', 'frost-navigator-summary', 'No active journey');
   const progress = node('p', 'frost-native-message', 'Ask Frost where you want to go.');
   progress.setAttribute('role', 'status'); progress.setAttribute('aria-live', 'polite');
@@ -63,16 +64,26 @@ export function createNavigatorWidget(options = {}) {
   mapHost.setAttribute('aria-label', 'Journey map');
   const qualityControls = node('div', 'frost-navigator-quality');
   qualityControls.setAttribute('role', 'group'); qualityControls.setAttribute('aria-label', 'Map visual quality');
-  let visualQuality = 2;
+  const qualityLabel = node('span', 'frost-navigator-quality-label');
+  let visualQuality = 2, visualStatus = 'loading', adaptedQuality = null;
   const qualityButtons = [];
   for (const [index, [label, icon]] of [['Eco', 'leaf'], ['Balanced', 'map'], ['Cinematic', 'sparkles']].entries()) {
     const control = widgetIconButton(`${label} map visuals`, icon, () => {
-      visualQuality = index; updateQuality(); map?.quality(index);
+      visualQuality = index; adaptedQuality = null; updateQuality(); map?.quality(index);
     }, doc);
     qualityButtons.push(control); qualityControls.append(control);
   }
+  qualityControls.append(qualityLabel);
   function updateQuality() {
-    for (const [index, control] of qualityButtons.entries()) control.setAttribute('aria-pressed', String(index === visualQuality));
+    const unavailable = ['unconfigured', 'raster', 'unavailable'].includes(visualStatus);
+    const labels = ['Eco', 'Balanced', 'Cinematic'];
+    const selected = unavailable ? 0 : adaptedQuality ?? visualQuality;
+    for (const [index, control] of qualityButtons.entries()) {
+      control.setAttribute('aria-pressed', String(index === selected));
+      control.disabled = unavailable && index > 0;
+    }
+    qualityLabel.textContent = unavailable ? 'Standard map only'
+      : `Map visuals: ${labels[selected]}${adaptedQuality !== null ? ' (adapted)' : ''}`;
   }
   updateQuality();
   const routeList = node('div', 'frost-navigator-routes');
@@ -197,10 +208,26 @@ export function createNavigatorWidget(options = {}) {
     if (state) state.displayState = value;
     const apply = () => {
       panel.dataset.navigatorDisplay = value;
+      panel.classList.toggle('is-minimized', value === 'minimized');
       body.hidden = !willOpen;
       toolbar.hidden = value === 'closed';
       panel.classList.toggle('frost-navigator-focused', value === 'focused');
+      const label = willOpen ? 'Collapse Navigator journey orb' : 'Expand Navigator journey orb';
+      orb.setAttribute('aria-label', label); orb.title = label;
+      orb.setAttribute('aria-expanded', String(willOpen));
+      for (const control of toolbar.children) {
+        if (control.dataset.navigatorDisplay) control.setAttribute('aria-pressed', String(control.dataset.navigatorDisplay === value));
+      }
+      const toggle = panel.querySelector('[data-widget-action="toggle"]');
+      if (toggle) {
+        const minimized = value === 'minimized';
+        toggle.textContent = minimized ? '+' : '\u2212';
+        toggle.setAttribute('aria-label', minimized ? 'Expand widget' : 'Minimize widget');
+        toggle.title = minimized ? 'Expand widget' : 'Minimize widget';
+        toggle.setAttribute('aria-expanded', String(!minimized));
+      }
       if (body.hidden) destroyMap(); else void loadMap();
+      if (changed) options.onDisplayChange?.(value);
     };
     const folding = changed && closingRoute && active && !state?.drivingSafe && morph.run('collapsing', closingRoute, apply);
     if (!folding && (changed || !morph.running())) {
@@ -218,10 +245,11 @@ export function createNavigatorWidget(options = {}) {
   }
   for (const [label, icon, value] of [['Expand Navigator', 'expand', 'expanded'], ['Focus Navigator', 'eye', 'focused'],
     ['Collapse Navigator', 'down', 'collapsed'], ['Minimize Navigator', 'hidden', 'minimized']]) {
-    toolbar.append(widgetIconButton(label, icon, () => { setDisplay(value); void mutate({ operation: 'update-journey', displayState: value }); }, doc));
+    const control = widgetIconButton(label, icon, () => { setDisplay(value); void mutate({ operation: 'update-journey', displayState: value }); }, doc);
+    control.dataset.navigatorDisplay = value; toolbar.append(control);
   }
   toolbar.append(widgetIconButton('Refresh journey', 'refresh', () => void refresh(true), doc));
-  controls.append(widgetIconButton('Load map', 'map', () => void loadMap(), doc),
+  controls.append(widgetIconButton('Reload map', 'map', () => { cancelMorph(); destroyMap(); void loadMap(); }, doc),
     widgetIconButton('Compare modes', 'compare', () => void mutate({ operation: 'compare-travel-modes' }), doc),
     widgetIconButton('Avoid tolls', 'toll', () => void mutate({ operation: 'calculate-route', avoidTolls: true }), doc),
     widgetIconButton('Save journey for 24 hours', 'save', () => void mutate({ operation: 'create-journey', persistent: true }), doc),
@@ -393,23 +421,27 @@ export function createNavigatorWidget(options = {}) {
       return;
     }
     mapLoading = true;
+    visualStatus = 'loading'; adaptedQuality = null; updateQuality();
     const version = ++mapGeneration;
     mapStatus.textContent = 'Loading map...';
     try {
-      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=9'));
+      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=10'));
       if (version !== mapGeneration || !active || body.hidden) return;
       const created = await module.createNavigatorMap(mapHost, receipt?.mapConfiguration, {
         onSelect: select, onView: value => { mapView = value; openMorph(); }, quality: visualQuality,
         onVisualStatus: status => {
           if (version !== mapGeneration) return;
           if (status.startsWith('quality:')) {
+            adaptedQuality = ['Eco', 'Balanced', 'Cinematic'].indexOf(status.slice(8));
+            updateQuality();
             mapStatus.textContent = `Google vector map. Visual quality adapted to ${status.slice(8)} to reduce rendering cost.`;
             return;
           }
+          visualStatus = status; adaptedQuality = null; updateQuality();
           mapStatus.textContent = status === 'initializing' ? 'Loading Google map. Cinematic visuals wait for its vector renderer.'
             : status === 'ready' ? 'Google vector map. Route energy shows a plan, not live vehicle tracking.'
             : status === 'unconfigured' ? 'Google map. Cinematic visuals require a configured vector map ID.'
-              : status === 'raster' ? 'Google selected a raster map. Cinematic visuals require supported hardware-accelerated vector rendering; standard routes remain available.'
+              : status === 'raster' ? 'Google selected raster rendering; advanced visuals are off. Check that the Admin Navigator map ID is a JavaScript vector map in Google Cloud and that browser hardware acceleration is enabled, then reload the map. GPU model alone does not enable vector rendering.'
               : 'Google map. Cinematic WebGL layer unavailable; standard route controls remain available.';
           if (status === 'ready') openMorph();
           else cancelMorph();

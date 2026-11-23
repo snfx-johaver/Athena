@@ -107,6 +107,12 @@
     }
   }
 
+  function notifyMusicCatalogue() {
+    window.dispatchEvent(new CustomEvent('snfx:music-catalogue', {
+      detail: catalogue.map(window.SNFXMusicTracks.songFilename),
+    }));
+  }
+
   function renderTracks(selectedId) {
     const select = byId('instance-music-track');
     select.replaceChildren();
@@ -123,17 +129,48 @@
       empty.className = 'block-desc';
       empty.textContent = 'No music tracks are available.';
       list.appendChild(empty);
-      return;
     }
-    catalogue.forEach(track => {
+    const removed = (config.music.removedPlatformTracks || []).map(filename => ({
+      id: `platform:${filename}`,
+      title: window.SNFXMusicTracks.title(filename),
+      source: 'platform',
+      removed: true,
+    }));
+    [...catalogue, ...removed].forEach(track => {
       const item = document.createElement('div');
       item.className = 'instance-music-track';
       const title = document.createElement('span');
       title.textContent = track.title;
       const source = document.createElement('span');
       source.className = 'block-desc';
-      source.textContent = track.source === 'instance' ? 'Uploaded' : 'Built in';
-      item.append(title, source);
+      source.textContent = track.removed ? 'Built in (removed)' : track.source === 'instance' ? 'Uploaded' : 'Built in';
+      const remove = document.createElement('button');
+      remove.type = 'button';
+      const action = track.removed ? 'Add' : 'Remove';
+      remove.className = track.removed ? 'btn btn-primary' : 'btn btn-danger';
+      remove.textContent = action;
+      remove.setAttribute('aria-label', `${action} ${track.title}`);
+      remove.addEventListener('click', async () => {
+        if (!window.confirm(`${action} "${track.title}" ${track.removed ? 'to' : 'from'} the music catalogue?`)) return;
+        remove.disabled = true;
+        status('instance-music-upload-status', track.removed ? 'Adding track...' : 'Removing track...');
+        try {
+          const data = await request(`/api/instance/admin/music/tracks/${encodeURIComponent(track.id)}`, {
+            method: track.removed ? 'POST' : 'DELETE',
+            headers: headers(),
+          });
+          config.music = data.music;
+          byId('instance-music-mode').value = data.music.mode;
+          catalogue = (await request('/api/instance/music/tracks')).tracks || [];
+          renderTracks(data.music.defaultTrackId);
+          notifyMusicCatalogue();
+          status('instance-music-upload-status', track.removed ? 'Track added.' : 'Track removed.', true);
+        } catch (error) {
+          status('instance-music-upload-status', error.message, false);
+          remove.disabled = false;
+        }
+      });
+      item.append(title, source, remove);
       list.appendChild(item);
     });
   }
@@ -256,6 +293,7 @@
         config.music = data.music;
         catalogue = (await request('/api/instance/music/tracks')).tracks || [];
         renderTracks(data.track.id ? `instance:${data.track.id}` : '');
+        notifyMusicCatalogue();
         status(target, 'Track uploaded and saved.', true);
       }
       input.value = '';

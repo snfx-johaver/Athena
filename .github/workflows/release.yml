@@ -62,8 +62,10 @@ permissions:
 
 jobs:
   release:
-    # Only run if the commit was NOT made by this action (prevent loops)
-    if: "!startsWith(github.event.head_commit.message, 'chore(release):')"
+    # Release commits prevent loops; an explicit merge marker skips only release.
+    if: >-
+      !startsWith(github.event.head_commit.message, 'chore(release):') &&
+      !contains(github.event.head_commit.message, '[skip release]')
     runs-on: ubuntu-latest
     # Packaging now includes two image builds and compressed signed archives.
     # The 60-minute ceiling covers this work; the figures below describe the

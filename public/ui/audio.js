@@ -128,6 +128,22 @@
       if (onSongChange) onSongChange(filename);
     }
 
+    function setSongs(list) {
+      if (!Array.isArray(list) || list.some(function (song) { return typeof song !== 'string' || !song; })) {
+        throw new TypeError('Music catalogue must contain song filenames');
+      }
+      songs = list.slice();
+      songsLoaded = true;
+      if (currentSong && songs.indexOf(currentSong) === -1) {
+        pause();
+        currentSong = '';
+        audioEl.removeAttribute('src');
+        audioEl.load();
+        if (onSongChange) onSongChange('');
+      }
+      return songs;
+    }
+
     function play() {
       return audioEl.play()
         .then(function () { isPlaying = true; })
@@ -182,6 +198,7 @@
       analyser:   analyser,
       loadSongs:  loadSongs,
       setSong:    setSong,
+      setSongs:   setSongs,
       play:       play,
       pause:      pause,
       toggle:     toggle,

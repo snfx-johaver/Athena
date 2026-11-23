@@ -29,6 +29,24 @@ New widget copy can use `frost-text-heading`, `frost-text-primary`,
 to those same roles centrally. Both Frost entry pages load the shared stylesheet
 after component CSS. Keep its cache version current when changing it.
 
+## Unified Stack Pulse widget
+
+Site, Services and Stack Pulse share one removable, movable and detachable
+`pulse` card. Its three sections retain their own readings and last-check
+timestamps; missing authenticated vitals do not hide public application status.
+The catalogue and Admin enabled-widget settings map former `site` and `service`
+IDs to `pulse`. Saved layouts keep the existing `pulse` placement (including
+removed, minimized and floating state); if none exists, the first saved former
+card supplies its placement. Legacy command names open the same card, not the
+separate Pulse persona.
+
+Typography uses the shared widget heading, primary, secondary and supporting
+roles. Decorative topology and bounded sample-arrival animations accompany
+raw load averages and one mark per reported agent or queued voice item, capped
+at twelve visible marks. No percentage, invented load ceiling or interpolated
+heartbeat is shown. Missing readings use dashed, motionless geometry; reduced
+motion disables arrival animation without removing readings.
+
 ## Target architecture contract
 
 The revised six-layer "One Frost, Many Personas, All Your Digital Estate"

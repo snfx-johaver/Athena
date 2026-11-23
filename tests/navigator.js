@@ -419,7 +419,7 @@ test('standard and vector maps initialize with the stock dark color scheme', asy
   } } };
   dom.globals.createNavigatorVisuals = async (_map, _maps, options) => {
     options.onStatus('unavailable');
-    return { destroy() {} };
+    return { destroy() {}, quality() {}, activity() {} };
   };
   const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
   for (const vectorMapId of ['', 'fixture-vector']) {
@@ -464,7 +464,7 @@ test('Google raster fallback never claims vector readiness and releases pending 
   dom.globals.createNavigatorVisuals = async (_map, _maps, options) => {
     instances++; visualOptions = options;
     options.onStatus('ready');
-    return { destroy() { disposed++; } };
+    return { destroy() { disposed++; }, quality() {}, activity() {} };
   };
   const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
   const create = () => {
@@ -513,7 +513,7 @@ test('deferred map rendering keeps its overlay alive until the renderer resolves
   } } };
   dom.globals.createNavigatorVisuals = async (_map, _maps, options) => {
     visualStatus = options.onStatus;
-    return { destroy() { destroyed++; } };
+    return { destroy() { destroyed++; }, quality() {}, activity() {} };
   };
   const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
   const host = dom.document.createElement('div'); host.removeEventListener = () => {};
@@ -537,6 +537,71 @@ test('deferred map rendering keeps its overlay alive until the renderer resolves
   map.destroy();
   assert.equal(destroyed, 1);
   assert.equal(listeners.size, 0);
+});
+test('raster-to-vector recovery replays current state and rejects obsolete pending overlays', async () => {
+  const dom = fixtureDom();
+  dom.document.head = dom.document.createElement('head');
+  const listeners = new Map(), statuses = [], pendingVisuals = [], updates = [], qualities = [], activities = [];
+  let rendering = 'RASTER', destroyed = 0;
+  class Overlay {
+    addListener() {}
+    setMap() {}
+    setOpacity() {}
+  }
+  dom.globals.globalThis = { google: { maps: {
+    importLibrary: async name => name === 'core' ? { ColorScheme: { DARK: 'DARK' } }
+      : name === 'maps' ? { RenderingType: { VECTOR: 'VECTOR', RASTER: 'RASTER' } } : {},
+    Map: class {
+      getRenderingType() { return rendering; }
+      setOptions() {}
+      fitBounds() {}
+      addListener(name, callback) { listeners.set(name, callback); return { remove() { listeners.delete(name); } }; }
+    },
+    LatLngBounds: class {
+      constructor() { this.points = []; }
+      extend(point) { this.points.push(point); }
+      isEmpty() { return !this.points.length; }
+    },
+    Polyline: Overlay, Marker: Overlay, SymbolPath: { CIRCLE: 'circle' },
+    event: { clearInstanceListeners() {} },
+  } } };
+  dom.globals.createNavigatorVisuals = (_map, _maps, options) => new Promise(resolve => {
+    pendingVisuals.push({ options, resolve: () => {
+      options.onStatus('ready');
+      resolve({ destroy() { destroyed++; }, update: route => updates.push(route?.id),
+        quality: value => qualities.push(value), activity: value => activities.push(value) });
+    } });
+  });
+  const { createNavigatorMap } = dom.load('navigatorMap.js', ['createNavigatorMap']);
+  const host = dom.document.createElement('div'); host.removeEventListener = () => {};
+  const pending = createNavigatorMap(host, { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture-vector' },
+    { onVisualStatus: value => statuses.push(value) });
+  const script = dom.document.head.querySelector('script');
+  dom.globals.globalThis[new URL(script.src).searchParams.get('callback')]();
+  const map = await pending, f = fixture();
+  await f.change({ operation: 'calculate-route', origin, destination });
+  map.update(f.state().journey); map.quality(1); map.drivingSafe(true, 1); map.activity('checking');
+  rendering = 'VECTOR'; listeners.get('renderingtype_changed')();
+  assert.equal(pendingVisuals[0].options.quality, 0, 'recovery must honor driving-safe mode before its first draw');
+  rendering = 'RASTER'; listeners.get('renderingtype_changed')();
+  rendering = 'VECTOR'; listeners.get('renderingtype_changed')();
+  const statusCount = statuses.length;
+  pendingVisuals[0].resolve(); await settle();
+  assert.equal(destroyed, 1);
+  assert.equal(statuses.length, statusCount, 'an obsolete overlay cannot report ready even after a newer vector switch');
+  pendingVisuals[1].resolve(); await settle();
+  assert.equal(statuses.at(-1), 'ready');
+  assert.equal(updates.at(-1), f.state().journey.selectedRouteId, 'recovered graphics must receive the current route');
+  assert.equal(qualities.at(-1), 0); assert.equal(activities.at(-1), 'checking');
+  map.drivingSafe(false, 1); assert.equal(qualities.at(-1), 1);
+  rendering = 'RASTER'; listeners.get('renderingtype_changed')();
+  rendering = 'VECTOR'; listeners.get('renderingtype_changed')();
+  map.destroy();
+  const beforeLate = statuses.length;
+  pendingVisuals[2].resolve(); await settle();
+  assert.equal(destroyed, 3, 'destroyed maps release both established and late-arriving graphics');
+  assert.equal(statuses.length, beforeLate);
+  assert.equal(listeners.size, 0); assert.equal(host.children.length, 0);
 });
 test('shared-map visuals surface shader failure, release resources and never destroy the map context', async () => {
   const source = await fs.readFile(path.join(__dirname, '..', 'public', 'js', 'frost', 'navigatorVisuals.js'), 'utf8');
@@ -1222,7 +1287,7 @@ test('place clarification shows provider addresses and survives polling, voice a
   widget.voiceState('degraded'); await widget.refresh();
   assert.equal(status.textContent, error);
   assert.equal(status.dataset.state, 'error');
-  assert.match(dom.button(widget.element, 'Expand Navigator journey orb').getAttribute('aria-description'),
+  assert.match(dom.button(widget.element, 'Collapse Navigator journey orb').getAttribute('aria-description'),
     /Microphone unavailable/);
   dom.button(widget.element, 'Refresh journey').fire('click'); await settle();
   assert.equal(status.dataset.state, 'ready');
@@ -1302,6 +1367,70 @@ test('desktop and mobile start Cinematic, preserve manual quality on reopening a
     assert.equal(qualities.at(-1), 0, 'default Cinematic must not override a user choice when reopening');
     widget.destroy();
   }
+});
+test('orb toggles the real panel and exits card minimization with synchronized controls', async () => {
+  const dom = fixtureDom();
+  const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+  const f = fixture(), displays = [];
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id: 'orb-fixture' }),
+    onDisplayChange: value => displays.push(value),
+    fetch: async (_url, init) => new Response(JSON.stringify({
+      ...await f.execute(JSON.parse(init.body)), conversationId: 'orb-fixture',
+    })) });
+  const chrome = dom.document.createElement('button');
+  chrome.setAttribute('data-widget-action', 'toggle');
+  widget.element.append(chrome); dom.document.body.append(widget.element);
+  widget.start(); await settle();
+  const heading = widget.element.querySelector('.frost-navigator-heading');
+  assert.equal(heading.children[0].textContent, 'Navigator', 'the title keeps the leading header position');
+  const orb = dom.button(widget.element, 'Collapse Navigator journey orb');
+  assert.equal(orb.getAttribute('aria-expanded'), 'true');
+  orb.fire('click'); await settle();
+  assert.equal(widget.element.querySelector('.frost-navigator-content').hidden, true);
+  assert.equal(orb.getAttribute('aria-label'), 'Expand Navigator journey orb');
+  assert.equal(dom.button(widget.element, 'Collapse Navigator').getAttribute('aria-pressed'), 'true');
+  orb.fire('click'); await settle();
+  assert.equal(widget.element.querySelector('.frost-navigator-content').hidden, false);
+  dom.button(widget.element, 'Minimize Navigator').fire('click'); await settle();
+  assert.equal(widget.element.classList.contains('is-minimized'), true);
+  assert.equal(chrome.getAttribute('aria-expanded'), 'false');
+  orb.fire('click'); await settle();
+  assert.equal(widget.element.classList.contains('is-minimized'), false);
+  assert.equal(chrome.getAttribute('aria-expanded'), 'true');
+  assert.equal(widget.context('orb-fixture').displayState, 'expanded');
+  assert.deepEqual(displays.slice(-2), ['minimized', 'expanded']);
+  widget.destroy();
+});
+test('unavailable visuals show standard mode, disable unsupported choices and allow a real map reload', async () => {
+  const dom = fixtureDom();
+  const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+  const f = fixture();
+  let loads = 0, destroyed = 0, report;
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id: 'fallback-fixture' }),
+    loadMapModule: async () => ({ createNavigatorMap: async (_host, _configuration, options) => {
+      loads++; report = options.onVisualStatus; report('raster');
+      return { update() {}, destroy() { destroyed++; }, activity() {}, drivingSafe() {}, quality() {} };
+    } }),
+    fetch: async (_url, init) => new Response(JSON.stringify({
+      ...await f.execute(JSON.parse(init.body)), conversationId: 'fallback-fixture',
+      mapConfiguration: { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture-vector' },
+    })) });
+  dom.document.body.append(widget.element); widget.start(); await settle();
+  assert.equal(dom.button(widget.element, 'Eco map visuals').getAttribute('aria-pressed'), 'true');
+  assert.equal(dom.button(widget.element, 'Cinematic map visuals').disabled, true);
+  assert.equal(dom.button(widget.element, 'Balanced map visuals').disabled, true);
+  assert.match(widget.element.querySelector('.frost-navigator-quality-label').textContent, /Standard map only/);
+  assert.match(widget.element.querySelector('.frost-navigator-map').parent.textContent, /Google Cloud.*browser hardware acceleration/);
+  dom.button(widget.element, 'Reload map').fire('click'); await settle();
+  assert.equal(loads, 2); assert.equal(destroyed, 1);
+  report('ready');
+  assert.equal(dom.button(widget.element, 'Cinematic map visuals').disabled, false);
+  assert.equal(dom.button(widget.element, 'Cinematic map visuals').getAttribute('aria-pressed'), 'true');
+  report('quality:Balanced');
+  assert.equal(dom.button(widget.element, 'Balanced map visuals').getAttribute('aria-pressed'), 'true');
+  dom.button(widget.element, 'Cinematic map visuals').fire('click');
+  assert.equal(dom.button(widget.element, 'Cinematic map visuals').getAttribute('aria-pressed'), 'true');
+  widget.destroy();
 });
 test('real widget retains selected context, renders routes, clears on conversation switches and cleans up', async () => {
   const dom = fixtureDom();

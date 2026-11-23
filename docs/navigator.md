@@ -266,6 +266,10 @@ Reduced motion removes particle flow and redraw scheduling while idle;
 document hiding cancels redraws, and minimizing/closing releases the overlay.
 The compact orb uses lightweight SVG orbits and a plan core, not a new renderer.
 Its route/stale/checking states describe route data, not verified vehicle readiness.
+The title stays first in the card heading; the orb toggles the actual expanded
+and collapsed presentation and can reopen a minimized card. Display, travel-mode
+and quality controls visibly mark the selected state, including automatic quality
+adaptation.
 
 On supported browsers a 780 ms coordinated transition folds the actual projected
 route into the compact orb and unfolds it back into map space. The destination
@@ -306,6 +310,13 @@ normal user-facing copy nor sent to a server.
 
 An absent vector ID, unavailable context or shader failure explicitly reports
 the cinematic layer unavailable and keeps the standard map and controls usable.
+Raster or unavailable overlays select the standard/Eco presentation and disable
+unsupported Balanced/Cinematic choices. Reload map rebuilds the map and retries
+the overlay. A runtime switch back to vector rendering restores the overlay with
+the current route, selected quality and driving-safe state; obsolete asynchronous
+callbacks cannot restore a discarded overlay. Raster fallback guidance names both
+the operator's JavaScript vector map ID in Google Cloud and browser hardware
+acceleration. A powerful GPU alone does not prove either prerequisite is satisfied.
 Cloud map styling belongs to the operator's vector-map configuration; no demo
 map ID, key or instance style is supplied. A configured vector map explicitly
 requests Google's stock vector rendering type; unsupported browsers still need
