@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.61.0](https://github.com/snfx-johaver/Athena/compare/v5.60.7...v5.61.0) (2026-11-23)
+
+
+### Added
+
+* **ui:** combine Music catalogue, Stack Pulse and Navigator fixes ([c3b008b](https://github.com/snfx-johaver/Athena/commit/c3b008badd149beb9145775401526669cb2c2f2e))
+
 ## [5.60.7](https://github.com/snfx-johaver/Athena/compare/v5.60.6...v5.60.7) (2026-11-23)
 
 
