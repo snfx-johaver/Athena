@@ -159,7 +159,7 @@ function generateModuleCompose({ project, modules, media = {}, operator, images 
   let operatorConfig;
   let gpuSelected = false;
   const enabled = installed && selected.modules.media.enabled;
-  const needsOperator = enabled && (media.processing || media.kometa);
+  const needsOperator = (installed && media.processing) || (enabled && media.kometa);
   if (needsOperator && !operator) throw new Error('Selected processing/Kometa requires the shared bounded operator');
   if (operator) {
     object(operator, ['config', 'workerConfig'], 'operator recipe');
@@ -168,7 +168,7 @@ function generateModuleCompose({ project, modules, media = {}, operator, images 
     if (operatorConfig.schemaVersion !== 1) throw new Error('Unsupported operator configuration version');
     object(operatorConfig.capabilities, ['updates', 'events', 'hoststats', 'imageReports', 'kometa', 'media', 'moduleDeployment'], 'operator capabilities');
     if (Object.values(operatorConfig.capabilities).some(value => typeof value !== 'boolean')) throw new Error('Invalid operator capabilities');
-    operatorConfig.capabilities.media = Boolean(enabled && media.processing);
+    operatorConfig.capabilities.media = Boolean(installed && media.processing);
     operatorConfig.capabilities.kometa = Boolean(enabled && media.kometa);
     const mounts = [];
     const caps = operatorConfig.capabilities;
@@ -220,7 +220,7 @@ function generateModuleCompose({ project, modules, media = {}, operator, images 
         { driver: 'nvidia', count: 1, capabilities: ['utility'] },
       ] } } };
     }
-    if (enabled && media.processing) {
+    if (installed && media.processing) {
       immutableImage(images['media-processor']);
       if (!roots.length) throw new Error('Processing requires explicit library roots');
       // The trusted worker config owns host/container path identity and scratch.

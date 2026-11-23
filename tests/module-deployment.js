@@ -71,9 +71,9 @@ try {
   assert(!processing.compose.services.operator.volumes.some(mount => mount.target === '/library/series'));
   const disabledModules = { version: 1, modules: { media: { installed: true, enabled: false } } };
   const inactive = generateModuleCompose({ ...common, modules: disabledModules, ...deployment });
-  assert.equal(inactive.operatorConfig.capabilities.media, false);
-  assert.equal(inactive.operatorConfig.media, undefined);
-  assert.doesNotMatch(JSON.stringify(inactive.compose), /\/library|\/models|\/scratch/);
+  assert.equal(inactive.operatorConfig.capabilities.media, true, 'Disabled installed Media retains inspection/cancellation');
+  assert.deepEqual(inactive.operatorConfig.media, operator.config.media);
+  assert(inactive.compose.services.operator.volumes.some(mount => mount.target === '/library/movies'));
   assert.equal(operator.config.capabilities.media, true, 'Generation cannot mutate trusted private inputs');
   const mediaOnlyOperator = structuredClone(operator);
   mediaOnlyOperator.config.capabilities = { media: true };

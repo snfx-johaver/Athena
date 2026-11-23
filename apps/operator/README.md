@@ -62,6 +62,11 @@ uncertain receipts. Kometa admission uses the shared `.disabled` queue marker,
 including cancellation of an active run. Operator cancellation terminates the
 trusted remote Kometa process group, not just the Docker CLI.
 
+An installed but disabled processing capability retains its controller and
+explicit mounts for inspection/cancellation. The controller's authenticated
+lifecycle gate, not its mere presence, admits processing. Uninstall removes
+those mounts and the controller lane.
+
 Update recovery remains the existing fixed `scripts/athena-host.js` CLI:
 use its reviewed `restore`, `recover-original` and `unlock` operations inside
 the operator image rather than relying on the host's Node runtime. Interrupted
