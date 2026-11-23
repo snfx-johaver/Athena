@@ -16,7 +16,7 @@ const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const at = Date.parse('2026-11-14T12:00:00Z');
 const origin = { name: 'Origin', coordinates: { latitude: 52, longitude: 4 } };
 const destination = { name: 'Destination', coordinates: { latitude: 53, longitude: 5 } };
-function fixture() {
+function fixture({ savedPlaces = [], symbolicPlaces = {} } = {}) {
   let state = null;
   let now = at;
   let routeCalls = 0;
@@ -40,7 +40,7 @@ function fixture() {
     },
   };
   const identity = { sessionId: 'fixture-session', sessionKey: 'agent:main:fixture', assertCurrent() {} };
-  const engine = createJourneyEngine({ provider, now: () => now, read: async () => state,
+  const engine = createJourneyEngine({ provider, savedPlaces, symbolicPlaces, now: () => now, read: async () => state,
     write: async (next, revision) => {
       if (state && state.revision !== revision) throw new Error('conflict');
       state = structuredClone(next);
@@ -214,6 +214,74 @@ test('Admin Google setup preserves private keys, refuses stale saves and require
   assert.equal(removed.configured, false);
   assert.equal(setup.read().serverKey, '', 'removed keys must not fall back to the previous native key file');
 });
+test('shared saved locations migrate key-only settings, preserve keys and reject invalid or stale replacements', async () => {
+  let saved = JSON.stringify({ version: 1, values: { serverKey: 'fixture-private-server', browserKey: 'fixture-private-browser', vectorMapId: '' } });
+  const setup = createNavigatorSettings({ rootDir: path.join(os.tmpdir(), 'navigator-places-fixture'),
+    readFile: () => saved, async writeFile({ content }) { saved = content; } });
+  const initial = await setup.settings('get', {}, () => {});
+  assert.deepEqual(initial.savedPlaces, []);
+  const locations = [{ name: 'Home', address: 'Example Street 1, Example City' },
+    { name: 'Work', address: 'Example Avenue 2, Example City' }, { name: 'Gym', address: 'Example Road 3' }];
+  const updated = await setup.settings('update', { expectedRevision: initial.revision, values: { savedPlaces: locations } }, () => {});
+  assert.deepEqual(projectNavigatorSettings(updated).savedPlaces, locations);
+  assert.equal(setup.read().serverKey, 'fixture-private-server');
+  assert.doesNotMatch(JSON.stringify(updated), /fixture-private-server|fixture-private-browser/);
+  for (const places of [[locations[0], { ...locations[1], name: 'HOME' }], [{ name: 'Current location', address: 'Example Road' }],
+    [{ name: 'Home', address: '' }], Array(21).fill(locations[0]), [{ name: 'Home', address: 'Example Road', extra: true }]]) {
+    await assert.rejects(setup.settings('update', { expectedRevision: updated.revision, values: { savedPlaces: places } }, () => {}), /location|address/i);
+  }
+  await assert.rejects(setup.settings('update', { expectedRevision: initial.revision, values: { savedPlaces: [] } }, () => {}), /changed/);
+  assert.deepEqual(setup.read().savedPlaces, locations);
+  const removed = await setup.settings('update', { expectedRevision: updated.revision, values: { savedPlaces: [] } }, () => {});
+  assert.deepEqual(removed.savedPlaces, []);
+  assert.equal(removed.serverKeyConfigured, true);
+});
+test('saved names resolve privately, preserve legacy aliases and keep ambiguous destinations in the original request', async () => {
+  const f = fixture({ savedPlaces: [{ name: 'Home', address: 'Example Street 1' }],
+    symbolicPlaces: { WORK: destination.coordinates, HOME: destination.coordinates } });
+  f.provider.geocode = async query => {
+    assert.equal(query, 'Example Street 1', 'only the exact private saved address reaches geocoding');
+    return [{ ...destination, id: 'resolved-home', formattedAddress: 'Example Street 1' }];
+  };
+  const result = await f.change({ operation: 'calculate-route', origin, destination: 'my home' });
+  assert.equal(result.state.journey.destination.symbolicName, 'Home');
+  const snapshot = projectToolReceipt(await f.execute({ operation: 'snapshot' }));
+  assert.deepEqual(snapshot.savedPlaceNames, ['Home', 'WORK']);
+  const work = await f.change({ operation: 'calculate-route', origin, destination: 'WORK' });
+  assert.equal(work.state.journey.destination.source, 'private configuration');
+  f.provider.geocode = async () => [{ ...origin, id: 'first-home' }, { ...destination, id: 'second-home' }];
+  const ambiguous = await f.change({ operation: 'calculate-route', origin, destination: 'Home' });
+  assert.equal(ambiguous.result.clarificationRequired, true);
+  const selected = await f.change({ operation: 'select-place', placeId: 'second-home' });
+  assert.deepEqual(selected.state.journey.destination.coordinates, destination.coordinates);
+  const empty = fixture();
+  await assert.rejects(empty.change({ operation: 'calculate-route', origin, destination: 'HOME' }), /not configured/);
+  assert.equal(empty.routes(), 0);
+});
+test('current location requires a recent explicit observation and never aliases Home or enters model coordinates', async () => {
+  const f = fixture();
+  await f.execute({ operation: 'snapshot' });
+  await assert.rejects(f.change({ operation: 'calculate-route', origin: 'CURRENT_LOCATION', destination }), /Use my location/);
+  const position = { coordinates: origin.coordinates, observedAt: new Date(at).toISOString() };
+  const selected = await f.change({ operation: 'update-journey', currentLocation: position });
+  assert.equal(selected.currentLocation.available, true);
+  assert.equal(selected.state.journey, null, 'consent does not plan a route');
+  const projected = projectToolReceipt(selected);
+  assert.equal(projected.currentLocation.observedAt, position.observedAt);
+  assert.doesNotMatch(JSON.stringify(projected), /coordinates|latitude|longitude/);
+  await assert.rejects(f.change({ operation: 'calculate-route', origin: 'HOME', destination }), /not configured/);
+  const route = await f.change({ operation: 'calculate-route', origin: 'CURRENT_LOCATION', destination });
+  assert.deepEqual(route.state.journey.origin.coordinates, origin.coordinates);
+  f.advance(900000);
+  assert.equal((await f.execute({ operation: 'snapshot' })).currentLocation.available, false);
+  await assert.rejects(f.change({ operation: 'calculate-route', origin: 'CURRENT_LOCATION', destination }), /Use my location/);
+  await assert.rejects(f.change({ operation: 'update-journey', currentLocation: position }), /expired/);
+  await assert.rejects(f.change({ operation: 'update-journey', currentLocation: { ...position,
+    observedAt: new Date(at + 960001).toISOString() } }), /expired/);
+  const cleared = await f.change({ operation: 'clear' });
+  assert.equal(cleared.currentLocation.available, false);
+  assert.equal(cleared.state.currentLocation, null);
+});
 test('Navigator Admin icon controls save through the real contract without rendering saved keys', async () => {
   const dom = fixtureDom();
   const form = dom.document.createElement('div'); form.setAttribute('data-navigator-admin', '');
@@ -223,7 +291,9 @@ test('Navigator Admin icon controls save through the real contract without rende
   }
   const controls = dom.document.createElement('div'); controls.setAttribute('data-navigator-admin-controls', '');
   const status = dom.document.createElement('p'); status.setAttribute('role', 'status');
-  form.append(controls, status); dom.document.body.append(form);
+  const places = dom.document.createElement('div'); places.setAttribute('data-navigator-saved-places', '');
+  const addPlace = dom.document.createElement('button'); addPlace.setAttribute('data-navigator-add-place', '');
+  form.append(places, addPlace, controls, status); dom.document.body.append(form);
   let saved;
   const setup = createNavigatorSettings({ rootDir: path.join(os.tmpdir(), 'navigator-admin-fixture'),
     readFile() { if (!saved) throw Object.assign(Error('missing'), { code: 'ENOENT' }); return saved; },
@@ -242,18 +312,26 @@ test('Navigator Admin icon controls save through the real contract without rende
   mountNavigatorAdmin(dom.document.body, async () => ({ 'Content-Type': 'application/json' })); await settle();
   assert.equal(calls, 1);
   assert.match(status.textContent, /not configured/);
+  addPlace.fire('click');
+  const [name, address] = places.querySelectorAll('input');
+  name.value = 'Home'; address.value = 'Example Street 1';
   fields.serverKey.value = 'fixture-admin-server-key'; fields.browserKey.value = 'fixture-admin-browser-key';
   fields.vectorMapId.value = 'fixture-map';
   const save = dom.button(form, 'Save Navigator setup');
   assert.ok(save.querySelector('svg'));
   save.fire('click'); await settle();
   assert.equal(setup.read().vectorMapId, 'fixture-map');
+  assert.deepEqual(setup.read().savedPlaces, [{ name: 'Home', address: 'Example Street 1' }]);
   assert.equal(fields.serverKey.value, ''); assert.equal(fields.browserKey.value, '');
   assert.doesNotMatch(form.textContent, /fixture-admin-server-key|fixture-admin-browser-key/);
   rejectSave = true; fields.vectorMapId.value = 'unsaved-draft';
+  places.querySelectorAll('input')[1].value = 'Unsaved address';
   save.fire('click'); await settle();
   assert.match(status.textContent, /changed/);
   assert.equal(fields.vectorMapId.value, 'unsaved-draft');
+  assert.equal(places.querySelectorAll('input')[1].value, 'Unsaved address');
+  places.querySelector('button').fire('click');
+  assert.equal(places.children.length, 0);
   mountNavigatorAdmin(dom.document.body, async () => ({}));
   assert.equal(calls, 3, 'repeated mounting must not duplicate requests or event handlers');
 });
@@ -808,6 +886,7 @@ test('private saved journeys read back exactly, expire route data and do not lea
     const bound = store.bind(identity);
     const state = { schemaVersion: 1, sessionId: 'one', revision: 'one', persistent: true,
       lastUpdated: new Date(now).toISOString(), journey: { lastUpdated: new Date(now).toISOString(), routeOptions: [{ id: 'route' }], leaveBy: {} },
+      currentLocation: { coordinates: origin.coordinates, observedAt: new Date(now).toISOString() },
       dayPath: [{ id: 'event', status: 'feasible', slackSeconds: 600, leaveBy: {},
         route: { dataFreshness: { validUntil: new Date(now + 300000).toISOString() } } }] };
     await bound.write(state, null, undefined, () => {});
@@ -815,6 +894,7 @@ test('private saved journeys read back exactly, expire route data and do not lea
     assert.equal(saved.revision, state.revision);
     assert.deepEqual(saved.journey.routeOptions, []);
     assert.equal(saved.journey.leaveBy, null);
+    assert.equal(saved.currentLocation, undefined, 'saving a journey does not persist the separate browser position');
     assert.deepEqual(await bound.read(), state);
     assert.equal(await store.bind({ ...identity, sessionId: 'two' }).read(), null);
     now += 300001;
@@ -878,6 +958,60 @@ test('owned native conversation binding is checked before and after execution an
   assert.equal(stopped, 4, 'retirement during Audi loading must still close the gateway connection');
   metadata = { ...metadata, provider: 'local' };
   await assert.rejects(bridge.execute('owner', id, { operation: 'snapshot' }), /OpenClaw/);
+});
+test('browser location consent reaches native state without prompt coordinates and ignores late or denied callbacks', async () => {
+  const dom = fixtureDom();
+  let success, failure, options;
+  dom.globals.window.navigator = { geolocation: { getCurrentPosition(accepted, rejected, input) {
+    success = accepted; failure = rejected; options = input;
+  } } };
+  const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+  const f = fixture();
+  await f.change({ operation: 'calculate-route', origin, destination });
+  let id = 'location-conversation';
+  const requests = [];
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
+    fetch: async (_url, init) => {
+      const input = JSON.parse(init.body); requests.push(input);
+      return new Response(JSON.stringify({ ...await f.execute(input), conversationId: id }));
+    } });
+  dom.document.body.append(widget.element);
+  widget.start(); await settle();
+  const location = dom.button(widget.element, 'Use my location');
+  location.fire('click');
+  assert.equal(location.disabled, true);
+  assert.equal(options.maximumAge, 0);
+  assert.equal(f.state().currentLocation, undefined, 'asking permission alone shares nothing');
+  await success({ coords: origin.coordinates, timestamp: at });
+  await settle();
+  assert.equal(f.state().currentLocation.coordinates.latitude, origin.coordinates.latitude);
+  assert.equal(widget.context(id).currentLocation.available, true);
+  assert.doesNotMatch(JSON.stringify(widget.context(id)), /coordinates|latitude|longitude/);
+  await widget.refresh();
+  assert.equal(widget.element.querySelector('[aria-label="Journey origin"]').value, 'Current location');
+  assert.equal(requests.filter(input => input.operation === 'calculate-route').length, 0);
+  location.fire('click'); failure({ code: 1 });
+  assert.match(widget.element.textContent, /permission denied/);
+  assert.equal(location.disabled, false);
+  location.fire('click'); const beforeClear = success;
+  dom.button(widget.element, 'Clear journey').fire('click'); await settle();
+  const afterClear = requests.length;
+  await beforeClear({ coords: destination.coordinates, timestamp: at }); await settle();
+  assert.equal(requests.length, afterClear, 'Clear also retires a pending permission request');
+  assert.equal(f.state().currentLocation, null);
+  location.fire('click'); const lateSuccess = success, lateFailure = failure;
+  id = 'other-conversation'; widget.conversationChanged(); await settle();
+  const before = requests.length, text = widget.element.textContent;
+  await lateSuccess({ coords: destination.coordinates, timestamp: at });
+  lateFailure({ code: 1 }); await settle();
+  assert.equal(requests.length, before, 'a retired permission prompt cannot mutate another conversation');
+  assert.equal(widget.element.textContent, text);
+  location.fire('click'); const beforeStop = success;
+  widget.stop(); widget.start(); await settle();
+  const afterRestart = requests.length;
+  await beforeStop({ coords: destination.coordinates, timestamp: at }); await settle();
+  assert.equal(requests.length, afterRestart, 'stop/restart also invalidates a permission prompt');
+  widget.destroy();
 });
 test('day time scrubbing is local, exposes bounded plan references and clears in driving-safe mode or another conversation', async () => {
   const dom = fixtureDom();
@@ -1221,6 +1355,24 @@ test('native tool and gateway require current invocation/operator authority and 
     assert.equal(receipt.structuredContent.mapConfiguration.browserKey, undefined);
     assert.equal(receipt.structuredContent.result, null);
     assert.deepEqual(JSON.parse(receipt.content[0].text), receipt.structuredContent);
+    const missing = await tool.execute('missing-revision', { operation: 'update-journey', drivingSafe: true });
+    assert.equal(missing.isError, true);
+    assert.equal(missing.structuredContent.status, 'rejected');
+    assert.match(missing.structuredContent.message, /Missing expectedRevision.*snapshot/);
+    const stale = await tool.execute('stale-revision', { operation: 'update-journey', drivingSafe: true,
+      expectedRevision: 'invented-revision' });
+    assert.equal(stale.isError, true);
+    assert.match(stale.structuredContent.message, /Never reuse session/);
+    const recovered = await tool.execute('read-current', { operation: 'snapshot' });
+    assert.equal(recovered.structuredContent.state.drivingSafe, false, 'revision errors did not execute either mutation');
+    const updated = await tool.execute('correct-revision', { operation: 'update-journey', drivingSafe: true,
+      expectedRevision: recovered.structuredContent.state.revision });
+    assert.equal(updated.structuredContent.state.drivingSafe, true);
+    const spoofed = await tool.execute('fake-browser-position', { operation: 'update-journey',
+      expectedRevision: updated.structuredContent.state.revision,
+      currentLocation: { coordinates: origin.coordinates, observedAt: new Date().toISOString() } });
+    assert.equal(spoofed.isError, true);
+    assert.equal(spoofed.structuredContent.code, 'browser-location-required');
     await assert.rejects(tools[0].create({ ...identity, assertInvocationCurrent() { throw Error('revoked'); } })
       .execute('call', { operation: 'snapshot' }), /revoked/);
     loaded.allowGatewayDispatch();

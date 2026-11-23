@@ -9,7 +9,7 @@ const OPERATIONS = Object.freeze(['snapshot', 'resolve-place', 'search-places', 
 const DISPLAY_STATES = Object.freeze(['collapsed', 'expanded', 'focused', 'minimized', 'closed']);
 const KEYS = ['operation', 'expectedRevision', 'origin', 'destination', 'waypoints', 'mode', 'departureTime',
   'avoidTolls', 'avoidHighways', 'avoidArea', 'query', 'routeId', 'placeId', 'displayState',
-  'appointmentStart', 'buffers', 'events', 'persistent', 'drivingSafe'];
+  'appointmentStart', 'buffers', 'events', 'persistent', 'drivingSafe', 'currentLocation'];
 const ROUTE_KEYS = ['origin', 'destination', 'waypoints', 'mode', 'departureTime',
   'avoidTolls', 'avoidHighways', 'avoidArea', 'appointmentStart', 'buffers'];
 const OPERATION_KEYS = {
@@ -17,7 +17,7 @@ const OPERATION_KEYS = {
   'calculate-route': ROUTE_KEYS, 'compare-route-options': ROUTE_KEYS, 'compare-travel-modes': ROUTE_KEYS,
   'resolve-place': ['query'], 'search-places': ['query'], 'select-route': ['routeId'], 'select-place': ['placeId'],
   'calculate-leave-by': ['appointmentStart', 'buffers'],
-  'update-journey': ['displayState', 'drivingSafe'], 'create-journey': ['persistent'],
+  'update-journey': ['displayState', 'drivingSafe', 'currentLocation'], 'create-journey': ['persistent'],
   'evaluate-calendar-transition': ['events', 'mode', 'buffers'], 'build-day-path': ['events', 'mode', 'buffers'],
 };
 function validateInput(input) {
@@ -37,6 +37,13 @@ function validateInput(input) {
     if (input[field] !== undefined && typeof input[field] !== 'boolean') fail('invalid-option', 'Invalid journey option.');
   }
   for (const field of ['departureTime', 'appointmentStart']) if (input[field] !== undefined) instant(input[field]);
+  if (input.currentLocation !== undefined && input.currentLocation !== null) {
+    if (typeof input.currentLocation !== 'object' || Array.isArray(input.currentLocation)
+        || Object.keys(input.currentLocation).sort().join(',') !== 'coordinates,observedAt') {
+      fail('invalid-location', 'Current location needs browser coordinates and their observation time.');
+    }
+    coordinates(input.currentLocation.coordinates); instant(input.currentLocation.observedAt);
+  }
   if (input.query !== undefined) queryText(input.query);
   if (input.avoidArea !== undefined) queryText(input.avoidArea);
   if (input.waypoints !== undefined && (!Array.isArray(input.waypoints) || input.waypoints.length > 8)) fail('too-many-waypoints', 'Use at most eight waypoints.');
@@ -123,7 +130,7 @@ function weatherContext(snapshot, arrival, locationMatches, now = Date.now()) {
     journeyImpact: hour.precipitationPercent >= 50 ? 'Rain possible near arrival' : 'No rain indicated; other weather risks not evaluated',
     sourceRef: 'existing-weather-widget', dataFreshness };
 }
-function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPlaces = {} }) {
+function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPlaces = {}, savedPlaces = [] }) {
   async function execute(input, { sessionId, sessionKey, signal, assertCurrent, requireRevision = false }) {
     validateInput(input);
     assertCurrent();
@@ -134,16 +141,42 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
       journey: null, places: [], dayPath: [], lastUpdated: new Date(now()).toISOString() };
     if (input.operation !== 'snapshot' && (input.expectedRevision !== undefined && input.expectedRevision !== state.revision
         || requireRevision && stored && input.expectedRevision === undefined)) {
-      fail('journey-conflict', 'The journey changed. Refresh before updating it.', 409);
+      fail('journey-conflict', input.expectedRevision === undefined
+        ? 'Missing expectedRevision. Call snapshot and copy state.revision into expectedRevision. No update was performed. Never guess a revision.'
+        : 'The journey changed. Call snapshot and copy its new state.revision into expectedRevision. No update was performed. Never reuse session, journey, execution or place IDs as revisions.', 409);
     }
     const next = structuredClone(state);
     const oldDeparture = state.journey?.leaveBy?.recommendedDeparture;
     let result;
     async function resolve(value) {
       if (typeof value === 'string') {
-        if (Object.hasOwn(symbolicPlaces, value.toUpperCase())) {
-          return { id: value.toUpperCase(), name: value.toUpperCase(), symbolicName: value.toUpperCase(),
-            coordinates: coordinates(symbolicPlaces[value.toUpperCase()]), source: 'private configuration', privacyClassification: 'private' };
+        const exactName = value.trim().toUpperCase();
+        const name = savedPlaces.some(place => place.name.toUpperCase() === exactName) || Object.hasOwn(symbolicPlaces, exactName)
+          ? exactName : exactName.replace(/^MY\s+/, '');
+        if (['CURRENT LOCATION', 'CURRENT_LOCATION'].includes(name)) {
+          if (!currentLocationAvailable(state.currentLocation, now())) {
+            fail('current-location-required', 'Ask the user to select Use my location in Navigator and allow browser access. Do not guess coordinates or use Home as current location.');
+          }
+          return { id: 'CURRENT_LOCATION', name: 'Current location', coordinates: state.currentLocation.coordinates,
+            source: 'browser consent', privacyClassification: 'private' };
+        }
+        const savedPlace = savedPlaces.find(place => place.name.toUpperCase() === name);
+        if (['HOME', 'WORK'].includes(name) && !savedPlace && !Object.hasOwn(symbolicPlaces, name)) {
+          fail('saved-location-required', `${name} is not configured. Ask for the address or save it in Admin > Widgets > Navigator. Do not substitute a previous journey.`);
+        }
+        if (savedPlace) {
+          const candidates = await provider.geocode(savedPlace.address, {}, signal, assertCurrent);
+          if (!candidates.length) fail('place-not-found', 'The saved address was not found. Check it in Admin > Widgets > Navigator.');
+          if (candidates.length !== 1) {
+            next.places = candidates;
+            next.pendingReference = { kind: 'place', candidates: candidates.slice(0, 3).map(row => row.id) };
+            return null;
+          }
+          return { ...candidates[0], symbolicName: savedPlace.name, privacyClassification: 'private' };
+        }
+        if (Object.hasOwn(symbolicPlaces, name)) {
+          return { id: name, name, symbolicName: name,
+            coordinates: coordinates(symbolicPlaces[name]), source: 'private configuration', privacyClassification: 'private' };
         }
         const saved = next.places.find(row => row.id === value);
         if (saved) return saved;
@@ -272,16 +305,23 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
       case 'update-journey':
       case 'create-journey':
         if (!next.journey && input.operation === 'create-journey') fail('journey-required', 'Calculate a journey before saving it.');
-        if (input.operation === 'update-journey' && input.displayState === undefined && input.drivingSafe === undefined
+        if (input.operation === 'update-journey' && input.displayState === undefined && input.drivingSafe === undefined && input.currentLocation === undefined
             || input.operation === 'create-journey' && input.persistent === undefined) {
           fail('invalid-navigator-request', 'Specify display state, driving-safe presentation or explicit journey persistence.');
         }
         if (input.displayState) next.displayState = input.displayState;
         if (input.drivingSafe !== undefined) next.drivingSafe = input.drivingSafe;
+        if (input.currentLocation !== undefined) {
+          if (input.currentLocation && !currentLocationAvailable(input.currentLocation, now())) {
+            fail('current-location-expired', 'Location expired. Select Use my location again.');
+          }
+          next.currentLocation = input.currentLocation;
+        }
         if (input.persistent !== undefined) next.persistent = input.persistent;
         result = next;
         break;
       case 'clear':
+        next.currentLocation = null;
         next.journey = null; next.places = []; next.dayPath = []; next.persistent = false;
         next.pendingReference = null; next.selectedPlaceId = null; next.displayState = 'closed'; next.drivingSafe = false;
         result = { cleared: true };
@@ -345,10 +385,18 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
       return { source: 'navigator', executionId: randomUUID(), capability: input.operation,
         sessionId, status: 'complete', completedAt: new Date(now()).toISOString(), state: current,
         result: value, mapConfiguration: provider.getMapConfiguration(),
+        savedPlaceNames: [...savedPlaces.map(place => place.name),
+          ...Object.keys(symbolicPlaces).filter(name => !savedPlaces.some(place => place.name.toUpperCase() === name))],
+        currentLocation: { available: currentLocationAvailable(current.currentLocation, now()),
+          observedAt: current.currentLocation?.observedAt || null },
         approvalRequired: input.operation === 'handoff-navigation', reversible: true };
     }
   }
   return { execute };
+}
+function currentLocationAvailable(value, now) {
+  const at = Date.parse(value?.observedAt);
+  return Number.isFinite(at) && at <= now + 60000 && now - at < 900000;
 }
 function projectToolReceipt(receipt) {
   const pick = (value, keys) => value == null ? null : Object.fromEntries(
@@ -366,6 +414,8 @@ function projectToolReceipt(receipt) {
   return {
     ...pick(receipt, ['source', 'executionId', 'capability', 'sessionId', 'status', 'completedAt',
       'approvalRequired', 'reversible']),
+    savedPlaceNames: receipt.savedPlaceNames || [],
+    currentLocation: receipt.currentLocation || { available: false, observedAt: null },
     state: {
       ...pick(state, ['schemaVersion', 'revision', 'sessionId', 'sessionKey', 'widgetInstanceId',
         'displayState', 'persistent', 'drivingSafe', 'selectedPlaceId', 'lastUpdated']),

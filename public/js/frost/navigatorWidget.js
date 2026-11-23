@@ -126,21 +126,42 @@ export function createNavigatorWidget(options = {}) {
   const searchButton = widgetIconButton('Search places', 'search', () => {}, doc); searchButton.type = 'submit';
   searchForm.append(search, searchButton);
   const locationButton = widgetIconButton('Use my location', 'location', () => {
+    if (!active || busy || !state) { notice('Wait for this conversation to load before sharing location.', true); return; }
+    if (win.isSecureContext === false) { notice('Location requires HTTPS or localhost. Enter an origin manually.', true); return; }
     if (!win.navigator.geolocation) { notice('Location is unavailable. Enter an origin manually.', true); return; }
     notice('Waiting for your explicit location permission...');
-    const id = conversation().id;
-    win.navigator.geolocation.getCurrentPosition(position => {
-      if (id !== conversation().id) return;
-      explicitOrigin = { name: 'Current location', coordinates: { latitude: position.coords.latitude, longitude: position.coords.longitude } };
-      origin.value = 'Current location'; notice('Location selected for this journey only.');
-    }, error => notice(error.code === 1 ? 'Location permission denied. Enter an origin manually.' : 'Location could not be determined.', true),
-    { enableHighAccuracy: false, timeout: 10000, maximumAge: 0 });
+    const id = conversation().id, token = generation, locationToken = ++locationGeneration;
+    locationButton.disabled = true;
+    const current = () => active && token === generation && locationToken === locationGeneration && id === conversation().id;
+    const failed = error => {
+      if (!current()) return;
+      locationButton.disabled = false;
+      notice(error.code === 1 ? 'Location permission denied. Allow location in browser site settings or enter an origin manually.'
+        : 'Location could not be determined. Try again or enter an origin manually.', true);
+    };
+    try {
+      win.navigator.geolocation.getCurrentPosition(async position => {
+        if (!current()) return;
+        if (!Number.isFinite(position.timestamp)) { failed({}); return; }
+        const shared = await mutate({ operation: 'update-journey', currentLocation: {
+          coordinates: { latitude: position.coords.latitude, longitude: position.coords.longitude },
+          observedAt: new Date(position.timestamp).toISOString(),
+        } });
+        if (!current()) return;
+        locationButton.disabled = false;
+        if (shared) {
+          currentOriginSelected = true; origin.value = 'Current location';
+          notice('Location shared with Frost in this conversation for 15 minutes. Home is unchanged.');
+        }
+      }, failed, { enableHighAccuracy: false, timeout: 10000, maximumAge: 0 });
+    } catch (error) { failed(error); }
   }, doc);
   controls.append(locationButton);
   body.append(form, searchForm, controls, qualityControls, mapStatus, mapHost, routeList, places, path, calculation, contexts, timeline, day);
   panel.append(heading, summary, toolbar, progress, body);
-  let active = false, busy = false, generation = 0, timer = null;
-  let state = null, receipt = null, conversationId = '', pointerTarget = null, mapView = null, explicitOrigin = null;
+  let active = false, busy = false, generation = 0, locationGeneration = 0, timer = null;
+  let state = null, receipt = null, conversationId = '', pointerTarget = null, mapView = null, currentOriginSelected = false;
+  origin.addEventListener('input', () => { currentOriginSelected = false; });
   let displayState = 'expanded', map = null, mapLoading = false, mapGeneration = 0;
   let localDisplayRequested = false;
   let scrubAt = null;
@@ -270,7 +291,7 @@ export function createNavigatorWidget(options = {}) {
   });
   form.addEventListener('submit', event => {
     event.preventDefault();
-    void mutate({ operation: 'calculate-route', origin: explicitOrigin && origin.value === 'Current location' ? explicitOrigin : origin.value,
+    void mutate({ operation: 'calculate-route', origin: origin.value === 'Current location' ? 'CURRENT_LOCATION' : origin.value,
       destination: destination.value, mode: selectedMode });
   });
   searchForm.addEventListener('submit', event => { event.preventDefault(); void mutate({ operation: 'search-places', query: search.value }); });
@@ -299,15 +320,19 @@ export function createNavigatorWidget(options = {}) {
     generation++;
     for (const controller of controllers) controller.abort();
     controllers.clear(); destroyMap(); state = null; receipt = null; conversationId = id;
-    pointerTarget = null; mapView = null; explicitOrigin = null; origin.value = ''; destination.value = '';
+    pointerTarget = null; mapView = null; currentOriginSelected = false; locationButton.disabled = false; origin.value = ''; destination.value = '';
     scrubAt = null;
     selectMode('driving');
     handoffReview.replaceChildren();
     setDisplay('expanded', true); render();
   }
   async function mutate(input) {
-    if (busy || !active) return;
+    if (busy || !active) {
+      if (active && busy) notice('Navigator is updating. Try the action again when it finishes.', true);
+      return false;
+    }
     if (conversationId !== conversation().id) reset(conversation().id);
+    if (input.operation === 'clear') { locationGeneration++; locationButton.disabled = false; }
     busy = true; panel.setAttribute('aria-busy', 'true');
     updateOrb();
     map?.activity('checking');
@@ -317,8 +342,13 @@ export function createNavigatorWidget(options = {}) {
       const result = await request({ ...input, ...(state ? { expectedRevision: state.revision } : {}) });
       if (!result) return;
       handoffReview.replaceChildren();
+      if (input.operation === 'clear') {
+        currentOriginSelected = false;
+        if (origin.value === 'Current location') origin.value = '';
+      }
       receipt = result; state = result.state; setDisplay(state.displayState, true); render();
       notice(result.result?.clarificationRequired ? 'Choose one of the highlighted places, then complete the route.' : 'Journey updated. Provider times are estimates.');
+      return true;
     } catch (error) {
       if (current === generation) notice(error.name === 'AbortError' ? 'Navigator request timed out or was cancelled. Refresh before retrying.' : error.message, true);
     } finally {
@@ -443,7 +473,7 @@ export function createNavigatorWidget(options = {}) {
     summary.textContent = journey ? `${journey.origin.symbolicName || journey.origin.name} -> ${journey.destination.symbolicName || journey.destination.name}`
       + (journey.leaveBy ? ` | Leave by ${clock(journey.leaveBy.recommendedDeparture)}` : '') : 'No active journey';
     if (journey) {
-      if (doc.activeElement !== origin) origin.value = journey.origin.symbolicName || journey.origin.name;
+      if (doc.activeElement !== origin && !currentOriginSelected) origin.value = journey.origin.symbolicName || journey.origin.name;
       if (doc.activeElement !== destination) destination.value = journey.destination.symbolicName || journey.destination.name;
       selectMode(journey.mode);
     }
@@ -541,7 +571,7 @@ export function createNavigatorWidget(options = {}) {
   return {
     element: panel,
     start() { if (!active) { active = true; tick(); } },
-    stop() { active = false; clearTimeout(timer); cancelMorph(); for (const controller of controllers) controller.abort(); destroyMap(); },
+    stop() { active = false; generation++; locationButton.disabled = false; clearTimeout(timer); cancelMorph(); for (const controller of controllers) controller.abort(); destroyMap(); },
     destroy() { this.stop(); reset(); morph.destroy(); panel.remove(); },
     refresh,
     setDisplay,
@@ -552,7 +582,10 @@ export function createNavigatorWidget(options = {}) {
       const context = spatialReference(state, pointerTarget, mapView, dayPreview());
       // Bounds and exact coordinates never enter normal prompts or logs.
       delete context.mapBounds;
-      return { ...context, conversationId, visibleRoutes: state.journey?.routeOptions.map(route =>
+      return { ...context, conversationId,
+        savedPlaceNames: receipt?.savedPlaceNames || [],
+        currentLocation: receipt?.currentLocation || { available: false, observedAt: null },
+        visibleRoutes: state.journey?.routeOptions.map(route =>
         ({ id: route.id, mode: route.mode, minutes: Math.ceil(route.expectedDurationSeconds / 60), name: route.name })) || [],
         visibleDayEvents: state.dayPath.filter(row => row.place).map(row =>
           ({ id: row.id, name: row.place.name, start: row.start, end: row.end, status: row.status, source: row.source })),

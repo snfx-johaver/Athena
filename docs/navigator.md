@@ -118,6 +118,42 @@ keys without falling back to the old native config. Setup needs current native
 the plugin, grant tools or authenticate Google billing. No Google search/model
 credentials are automatically repurposed.
 
+The same Admin form manages up to 20 **installation-wide saved locations**:
+Home, Work and custom names, each with a complete address. Names are unique
+(case-insensitive, up to 40 ASCII letters/digits/spaces/underscores/hyphens,
+starting with a letter); addresses are limited to 250 characters. These are
+shared operator settings, not private per-user profiles. They stay in private
+native storage alongside Maps setup, never in reusable source. Existing
+key-only settings migrate when saved. Blank API key fields preserve keys;
+removing a saved location requires removing its row and saving.
+
+Pass an exact saved name as a route endpoint. Its address goes through the
+normal provider resolution and ambiguity flow. Admin names take precedence
+over same-named legacy `symbolicPlaces`; other legacy names remain available.
+Frost sees available names, not an entire saved-address directory. Missing
+Home/Work requires clarification, never a guess based on an earlier journey.
+The styled **Widget settings** link at the top of the catalogue opens the
+existing protected Admin Widgets panel.
+
+**Use my location** requests browser permission over HTTPS or localhost.
+After consent, the widget shares the observed position with native Navigator
+in the current conversation and sets the origin to `CURRENT_LOCATION`.
+Frost can use that token for 15 minutes; normal prompt context includes only
+availability and observation time, never raw browser coordinates. Selection
+does not calculate a route or change Home. Conversation switches, account
+reset and widget stop invalidate pending browser callbacks; Clear removes
+the current location. The separate current-position selection is not written
+to saved journey files. An explicitly saved journey can still contain its
+chosen endpoint coordinates as before. Denied permission, stale observations
+and unavailable positioning report errors and allow manual origin entry.
+
+Native mutations require the exact latest `state.revision` as
+`expectedRevision`. Tool schema and guidance make that requirement explicit;
+missing/stale revisions return a structured rejected result, not a successful
+journey or provider retry. The recovery instruction is one fresh snapshot and
+one deliberate retry, then stop and explain any continuing conflict.
+It never substitutes another UUID or automatically repeats a mutation.
+
 Required Google APIs: **Maps JavaScript API**, **Routes API** and **Places API
 (New)**. Text Search supplies bounded place resolution. Enable billing, quotas,
 API restrictions and server-origin/IP restrictions under the operator's account.

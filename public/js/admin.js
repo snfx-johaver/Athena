@@ -3541,7 +3541,7 @@
         if (refresh || !csrfToken) await fetchCsrf();
         return headers();
       });
-      const { mountNavigatorAdmin } = await import('/js/frost/navigatorAdmin.js?v=1');
+      const { mountNavigatorAdmin } = await import('/js/frost/navigatorAdmin.js?v=2');
       mountNavigatorAdmin(list, async () => {
         if (!csrfToken) await fetchCsrf();
         return headers();

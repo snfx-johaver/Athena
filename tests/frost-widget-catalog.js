@@ -206,9 +206,31 @@ check('catalogue search filters real cards locally and keeps permissions, action
   api.setError('Catalogue unavailable');
   search('no match');
   assert.equal(api.catalogStatus.textContent, 'Catalogue unavailable', 'A match count cannot hide a catalogue error');
-  assert.match(frost, /catalogHead\.append\(catalogTitle, catalogClose, catalogSearchLabel\)/);
+  assert.match(frost, /catalogHead\.append\(catalogTitle, catalogClose, catalogSettings, catalogSearchLabel\)/);
   assert.match(css, /\.frost-cc-catalog-head\s*\{[^}]*position: sticky/);
   assert.match(css, /\.frost-cc-catalog-search input\s*\{[^}]*width: 100%/);
+});
+
+check('catalogue settings shortcut opens the existing Admin widgets destination before search', () => {
+  const { fixtureDom } = require('./helpers/native-widget-dom.cjs');
+  const dom = fixtureDom();
+  dom.document.createTextNode = text => {
+    const node = dom.document.createElement('span'); node.textContent = text; return node;
+  };
+  const widgetIcon = new Function('document', read('public/js/frost/widgetIcons.js').replace(/^export /gm, '')
+    + '\nreturn widgetIcon;')(dom.document);
+  const header = dom.document.createElement('header');
+  const title = dom.document.createElement('h2'), close = dom.document.createElement('button'), search = dom.document.createElement('label');
+  const source = frost.match(/const catalogSettings = document\.createElement\('a'\);[\s\S]+?catalogHead\.append\([^;]+;/);
+  assert.ok(source);
+  new Function('document', 'widgetIcon', 'catalogHead', 'catalogTitle', 'catalogClose', 'catalogSearchLabel', source[0])(
+    dom.document, widgetIcon, header, title, close, search);
+  const link = header.querySelector('a');
+  assert.equal(link.href, '/admin#widgets');
+  assert.equal(link.textContent, 'Widget settings');
+  assert.ok(link.querySelector('svg'));
+  assert.equal(header.children.indexOf(link) < header.children.indexOf(search), true);
+  assert.match(adminHtml, /data-panel="widgets"/);
 });
 
 check('server catalogue availability is authoritative', () => {
