@@ -35,6 +35,23 @@ function check(label, fn) {
 
 console.log('\nfrost widget catalogue');
 
+check('shared typography is loaded after every component variant on both Frost entry pages', () => {
+  for (const entry of ['public/index.html', 'public/frost/index.html']) {
+    const sheets = [...read(entry).matchAll(/<link[^>]+href="([^"]+\.css\?v=\d+)"/g)].map(match => match[1]);
+    const shared = sheets.findIndex(href => href.startsWith('/ui/styles/frost-widget-controls.css?'));
+    assert(shared >= 0);
+    for (const file of ['frost-command-center', 'frost-native-widgets', 'frost-media', 'frost-control-widgets', 'frost-navigator']) {
+      const component = sheets.findIndex(href => href.includes('/' + file + '.css?'));
+      assert(component >= 0 && component < shared, `${entry}: ${file} must not override shared text roles`);
+    }
+  }
+  assert.match(widgetControlsCss, /--widget-text-secondary:\s*var\(--muted\)/,
+    'Secondary copy must reuse Clock grey, not introduce a competing palette');
+  for (const role of ['heading', 'primary', 'secondary', 'supporting']) {
+    assert(widgetControlsCss.includes('.frost-text-' + role), 'New widget copy has a shared ' + role + ' role');
+  }
+});
+
 check('widget content reflows by card width, not just screen width', () => {
   assert.match(widgetControlsCss, /container-name:\s*frost-widget/);
   assert.match(widgetControlsCss,
@@ -58,7 +75,7 @@ check('widget content reflows by card width, not just screen width', () => {
   assert.match(widgetControlsCss, /frost-request-flow-track\s*\{[^}]*repeat\(auto-fit, minmax\(min\(120px, 100%\), 1fr\)\)/);
   assert.match(widgetControlsCss, /:has\(> \.frost-cc-widget-controls > :nth-child\(3\)\)/);
   for (const entry of ['public/index.html', 'public/frost/index.html']) {
-    assert.match(read(entry), /frost-widget-controls\.css\?v=7/);
+    assert.match(read(entry), /frost-widget-controls\.css\?v=8/);
   }
 });
 
@@ -81,7 +98,7 @@ check('shared card chrome owns button geometry instead of inheriting native cont
 check('single-line fields and icon actions share compact desktop and accessible touch sizing', () => {
   assert.match(widgetControlsCss, /--widget-control-size:\s*20px/);
   assert.match(widgetControlsCss, /@media \(pointer: coarse\), \(max-width: 900px\)[^]*?--widget-control-size:\s*44px/);
-  assert.match(widgetControlsCss, /select:not\(\[multiple\]\)[^]*?height:\s*var\(--widget-control-size, 20px\)/);
+  assert.match(widgetControlsCss, /select:not\(\[multiple\]\)[^]*?height:\s*var\(--widget-field-size, 28px\)/);
   const fields = widgetControlsCss.match(/:is\(\.frost-cc-widget, \.frost-native-browser\) :is\(\s*(input[^]*?)\)\s*\{/);
   assert.ok(fields);
   for (const type of ['checkbox', 'radio', 'range', 'file', 'hidden', 'color']) {

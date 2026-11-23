@@ -1,15 +1,19 @@
 :is(.frost-cc-widget, .frost-native-browser) button:not(.frost-cc-widget-control):not(.frost-native-browser-screen),
 .frost-cc-widget a.frost-cc-widget-link {
   box-sizing: border-box;
-  min-height: var(--widget-control-size, 20px);
-  padding: 0 4px;
+  min-height: var(--widget-field-size, 28px);
+  padding: 4px 8px;
   border: 1px solid var(--border);
   border-radius: 7px;
   background: var(--surface-control, var(--card-bg));
   color: var(--text);
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: .8rem;
-  line-height: 1.2;
+  font-family: var(--font-body);
+  font-size: var(--widget-text-size, .8125rem);
+  font-weight: 500;
+  font-style: normal;
+  line-height: 1.25;
+  letter-spacing: normal;
+  text-transform: none;
   cursor: pointer;
   touch-action: manipulation;
   transition: color 140ms ease, border-color 140ms ease, background-color 140ms ease;
@@ -38,6 +42,7 @@
   width: var(--widget-control-size, 20px);
   height: var(--widget-control-size, 20px);
   min-width: var(--widget-control-size, 20px);
+  min-height: var(--widget-control-size, 20px);
   padding: 0;
   border-radius: 7px;
 }
@@ -64,16 +69,16 @@ button[data-widget-icon]::before,
   select:not([multiple])
 ) {
   box-sizing: border-box;
-  height: var(--widget-control-size, 20px);
-  min-height: var(--widget-control-size, 20px);
+  height: var(--widget-field-size, 28px);
+  min-height: var(--widget-field-size, 28px);
   min-width: 0;
   max-width: 100%;
-  padding: 0 4px;
+  padding: 4px 8px;
   border: 1px solid var(--border);
   border-radius: 7px;
   color: var(--text);
   background: var(--surface-control, var(--card-bg));
-  font: var(--widget-field-font-size, .8rem)/1.2 var(--font-mono, ui-monospace, monospace);
+  font: 400 var(--widget-field-font-size, .8125rem)/1.25 var(--font-body);
 }
 button[data-widget-icon="close"] { --widget-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='m6 6 12 12M18 6 6 18'/%3E%3C/svg%3E"); }
 button[data-widget-icon="open"] { --widget-icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Cpath d='M14 3h7v7M21 3 10 14M10 3H3v18h18v-7'/%3E%3C/svg%3E"); }
@@ -277,6 +282,7 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
 @media (pointer: coarse), (max-width: 900px) {
   :is(.frost-cc-widget, .frost-native-browser) {
     --widget-control-size: 44px;
+    --widget-field-size: 44px;
     --widget-icon-size: 20px;
     --widget-field-font-size: 16px;
   }
@@ -327,4 +333,192 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
 @container frost-widget (max-width: 180px) {
   .frost-cc-widget .frost-cc-kv { grid-template-columns: minmax(0, 1fr); gap: 3px; }
   .frost-cc-widget .frost-cc-kv dt:not(:first-child) { margin-top: 7px; }
+}
+
+/* Text roles are shared by rail cards, detached cards and their native windows.
+   Keep component geometry in its own stylesheet; new copy uses these roles. */
+:is(.frost-cc-widget, .frost-native-browser, .frost-control-detail, .frost-cc-catalog) {
+  --widget-text-size: .8125rem;
+  --widget-secondary-size: .75rem;
+  --widget-heading-size: .75rem;
+  --widget-text-secondary: var(--muted);
+  --text-muted: var(--widget-text-secondary);
+  font: 400 var(--widget-text-size)/1.5 var(--font-body);
+  color: var(--text);
+}
+
+.frost-cc-widget .frost-cc-title,
+.frost-cc-widget .frost-cc-widget-heading .frost-cc-title,
+.frost-cc-widget.frost-cc-agent-card .frost-cc-title,
+:is(.frost-native-browser, .frost-control-detail) h2,
+.frost-cc-catalog :is(h2, h3),
+.frost-cc-widget :is(.frost-text-heading, .frost-cc-task-group) {
+  font: 700 var(--widget-heading-size)/1.5 var(--font);
+  color: var(--widget-text-secondary);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+/* Primary rows and values: no monospace or arbitrary heavy weights. */
+.frost-cc-widget :is(
+  .frost-text-primary, .frost-cc-act-label, .frost-cc-system h3,
+  .frost-cc-section-card > strong, .frost-cc-summary-value, .frost-cc-kv dd, .frost-cc-metric-value,
+  .frost-cc-resource-head span:last-child, .frost-cc-github-profile-link,
+  .frost-cc-github-repo-link, .frost-cc-task-flow-name,
+  .frost-request-flow-head > strong, .frost-request-flow-label,
+  .frost-todo-heading strong, .frost-todo-task-title, .frost-camera-tile strong,
+  .frost-media-track-title, .frost-media-result strong, .frost-media-results-title,
+  .frost-cc-ha-badge-value, .frost-cc-agent-metric-value,
+  .frost-cc-agent-product-title, .frost-cc-agent-report-heading strong,
+  .frost-cc-agent-headline, .frost-cc-agent-source-row > strong,
+  .frost-cc-agent-kpis dd, .frost-control-metric dd,
+  .frost-navigator-route-option strong, .frost-navigator-path strong,
+  .frost-navigator-place-option span, .frost-navigator-calculation dd,
+  .frost-markdown-files button, .kmt-galaxy-kv dd
+) {
+  font: 500 var(--widget-text-size)/1.5 var(--font-body);
+  letter-spacing: normal;
+  text-transform: none;
+}
+.frost-cc-widget :is(
+  .frost-text-primary, .frost-cc-act-label, .frost-todo-task-title,
+  .frost-media-track-title, .frost-media-result strong, .frost-media-results-title,
+  .frost-cc-github-profile-link, .frost-cc-github-repo-link,
+  .frost-cc-agent-metric-value, .frost-cc-agent-headline,
+  .frost-navigator-place-option span
+) { color: var(--text); }
+.frost-cc-widget :is(
+  .frost-cc-kv dd, .frost-cc-summary-value, .frost-control-metric dd,
+  .frost-cc-agent-kpis dd, .frost-cc-agent-metric-value,
+  .frost-media-volume output, .frost-navigator-calculation dd
+) { font-variant-numeric: tabular-nums; }
+
+/* Labels, subitems and supporting evidence use the same readable grey.
+   State badges retain their existing semantic colour rules. */
+:is(.frost-cc-widget, .frost-control-detail, .frost-native-browser, .frost-cc-catalog) :is(
+  .frost-text-secondary, .frost-text-supporting, .frost-cc-act-detail,
+  .frost-cc-act-ms, .frost-cc-widget-note, .frost-cc-data-checked,
+  .frost-cc-empty-state, .frost-cc-visual-note, .frost-cc-visual-detail,
+  .frost-cc-kv dt, .frost-cc-summary-label, .frost-cc-resource-head span:first-child,
+  .frost-cc-section-card > span, .frost-cc-metric-label, .frost-cc-github-status,
+  .frost-cc-github-social-link, .frost-cc-github-metric, .frost-cc-github-empty,
+  .frost-cc-task-flow-heading, .frost-cc-task-flow-status,
+  .frost-request-flow-time, .frost-request-flow-request, .frost-request-flow-handoffs,
+  .frost-cc-weather-location, .frost-cc-weather-feels, .frost-cc-weather-metrics,
+  .frost-cc-weather-unavailable, .frost-cc-weather-day-name,
+  .frost-cc-weather-day-rain, .frost-cc-ha-badge-name, .frost-cc-ha-sentence,
+  .frost-native-toolbar label, .frost-todo-lists, .frost-native-field,
+  .frost-todo-task-copy small, .frost-todo-step, .frost-todo-editor small,
+  .frost-camera-time, .frost-camera-private, .frost-media-label,
+  .frost-media-volume label, .frost-media-volume output, .frost-media-artist,
+  .frost-media-album, .frost-media-result span, .frost-media-help,
+  .frost-cc-agent-metric-label, .frost-cc-agent-note, .frost-cc-agent-report-date,
+  .frost-cc-agent-report-state, .frost-cc-agent-kpis dt, .frost-cc-agent-coverage,
+  .frost-cc-agent-technical, .frost-cc-agent-refresh,
+  .frost-control-metric dt, .frost-control-message,
+  .frost-control-freshness, .frost-navigator-widget small,
+  .frost-navigator-route-option > span:last-of-type,
+  .frost-navigator-calculation dt, .frost-markdown-path, .frost-markdown-status,
+  .kmt-galaxy-note, .kmt-galaxy-kv dt, .kmt-galaxy-status,
+  .frost-cc-catalog-item p, .frost-cc-widget-placement, .frost-cc-column-settings label
+) {
+  font: 400 var(--widget-secondary-size)/1.5 var(--font-body);
+  color: var(--widget-text-secondary);
+  letter-spacing: normal;
+  text-transform: none;
+  opacity: 1;
+}
+.frost-cc-widget .frost-cc-agent-briefing .frost-cc-agent-metric-value,
+.frost-cc-widget.frost-cc-agent-card .frost-cc-empty-state,
+.frost-cc-widget .frost-cc-agent-footer .frost-cc-data-checked {
+  font: 400 var(--widget-secondary-size)/1.6 var(--font-body);
+  color: var(--widget-text-secondary);
+}
+:is(.frost-cc-widget.frost-cc-panel, .frost-control-detail, .frost-native-browser) :is(
+  .frost-text-supporting, .frost-request-flow-request, .frost-cc-widget-note,
+  .frost-cc-empty-state, .frost-cc-agent-note, .frost-media-help,
+  .frost-native-message, .frost-media-message, .frost-control-message,
+  .frost-control-detail-section p, .frost-cc-ha-sentence,
+  .frost-cc-agent-briefing .frost-cc-agent-metric-value
+) {
+  font: 400 var(--widget-secondary-size)/1.6 var(--font-body);
+  color: var(--widget-text-secondary);
+  overflow-wrap: anywhere;
+}
+:is(.frost-cc-widget, .frost-native-browser) :is(.frost-native-message, .frost-media-message) {
+  color: var(--widget-text-secondary);
+}
+.frost-cc-widget.frost-cc-panel .frost-native-message[data-state="error"] { color: var(--danger); }
+.frost-cc-widget .frost-control-widget[data-state="stale"] .frost-control-freshness {
+  color: var(--control-attention);
+}
+.frost-cc-widget.frost-cc-panel .frost-cc-agent-refresh[data-state="updating"] { color: var(--accent); }
+.frost-cc-widget.frost-cc-panel .frost-cc-agent-refresh[data-state="partial"] { color: var(--frost-status-issue); }
+
+.frost-cc-widget :is(.frost-cc-weather-condition, .frost-cc-weather-day-temps, .frost-cc-ha-greeting) {
+  font: 400 var(--widget-text-size)/1.5 var(--font-body);
+  color: var(--text);
+}
+.frost-cc-widget .frost-control-primary {
+  font: 500 1.125rem/1.4 var(--font-body);
+  letter-spacing: normal;
+}
+.frost-cc-widget :is(.frost-cc-agent-status, .frost-request-flow-status, .frost-cc-task-flow-state, .frost-media-state) {
+  font: 500 var(--widget-secondary-size)/1.5 var(--font-body);
+  letter-spacing: normal;
+}
+
+.frost-cc-widget.frost-cc-agent-card .frost-cc-widget-link {
+  min-height: var(--widget-field-size, 28px);
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-control);
+  font: 500 var(--widget-text-size)/1.25 var(--font-body);
+}
+:is(.frost-cc-widget, .frost-native-browser, .frost-cc-catalog) :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="hidden"]):not([type="color"]),
+  select, textarea:not(.frost-markdown-text)
+) {
+  font: 400 var(--widget-field-font-size, var(--widget-text-size))/1.5 var(--font-body);
+  letter-spacing: normal;
+  color: var(--text);
+}
+:is(.frost-cc-widget, .frost-native-browser) textarea:not(.frost-markdown-text) {
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--surface-control);
+}
+:is(.frost-cc-widget, .frost-native-browser, .frost-cc-catalog) :is(input, textarea)::placeholder {
+  color: var(--widget-text-secondary);
+  opacity: 1;
+}
+.frost-cc-widget button[aria-pressed="true"]:not(.frost-cc-widget-control) {
+  border-color: var(--accent);
+  background-color: color-mix(in srgb, var(--accent) 12%, var(--surface-control));
+}
+.frost-cc-widget button.is-danger:not(.frost-cc-widget-control) { color: var(--danger); }
+
+/* Evidence sentences and task rows are actions, but not toolbar buttons. */
+.frost-cc-widget .frost-control-widget[data-kind] button.frost-control-sentence,
+.frost-cc-widget .frost-todo-row button.frost-todo-task-copy {
+  font: 400 var(--widget-secondary-size)/1.6 var(--font-body);
+  color: var(--widget-text-secondary);
+  border: 0;
+  background: transparent;
+}
+.frost-cc-widget .frost-control-widget { font-family: var(--font-body); }
+.frost-cc-widget :is(.frost-navigator-summary, .frost-navigator-path, .frost-navigator-day, .frost-navigator-timeline) {
+  font-family: var(--font-body);
+}
+.frost-cc-widget.frost-navigator-widget small {
+  font: 400 var(--widget-secondary-size)/1.5 var(--font-body);
+  color: var(--widget-text-secondary);
+}
+.frost-cc-widget.frost-navigator-widget[data-driving-safe="true"] { --widget-field-font-size: 1rem; }
+
+/* Monospace is reserved for code and editable native Markdown, not UI copy. */
+:is(.frost-cc-widget, .frost-native-browser, .frost-control-detail) :is(code, pre, .frost-markdown-text) {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  line-height: 1.6;
 }
