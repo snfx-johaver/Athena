@@ -347,7 +347,13 @@
 .frost-cc-visual-body { flex: 1; min-width: 0; min-height: 0; overflow: auto; overflow-wrap: anywhere; }
 .frost-cc-visual-body > div { height: 100%; }
 .frost-cc-visual-widget .frost-cc-routing-view { display: flex; flex-direction: column; height: 100%; }
-.frost-cc-routing-view > .arch-routing { flex: 1; min-height: 0; }
+.frost-cc-routing-view > .arch-panel {
+  display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: auto;
+}
+.frost-cc-routing-view > .arch-panel > .arch-routing {
+  flex: 1 0 240px; min-height: calc(240px + var(--widget-control-size, 20px) * 6);
+}
+.frost-cc-routing-view > .arch-panel > :not(.arch-routing) { flex-shrink: 0; }
 .frost-cc-routing-view .arch-universe,
 .frost-cc-routing-view .arch-viewer-frame { height: 100%; }
 .frost-cc-visual-widget .arch-universe .au-stage,
@@ -358,10 +364,6 @@
   position: absolute; inset: 12px 12px 12px auto;
   width: min(360px, calc(100% - 24px)); max-height: none; overflow: auto;
 }
-.frost-cc-visual-widget .arch-universe button,
-.frost-cc-visual-widget .arch-universe summary,
-.frost-cc-visual-widget .arch-routing-toolbar button,
-.frost-cc-visual-widget .arch-routing-toolbar summary,
 .frost-cc-visual-widget .kmt-btn,
 .frost-cc-visual-widget .kmt-movie-close,
 .frost-cc-visual-refresh { min-width: 44px; min-height: 44px; }
@@ -564,22 +566,6 @@
   .frost-cc-visual-widget[data-widget-id="routing-flow"]:not(.is-minimized) { height: 420px; }
   .frost-cc-visual-widget[data-widget-id="request-flow"]:not(.is-minimized) { min-height: 210px; }
   .frost-cc-visual-widget[data-widget-id="curator-galaxy"]:not(.is-minimized) { height: 547.5px; }
-}
-@container (max-width: 700px) {
-  .frost-cc-visual-widget .arch-universe .au-header { width: auto; inset: 10px 10px auto; }
-  .frost-cc-visual-widget .arch-universe .au-toolbar {
-    top: 64px;
-    right: 10px;
-    flex-wrap: nowrap;
-    overflow-x: auto;
-    overscroll-behavior-inline: contain;
-    scrollbar-width: thin;
-  }
-  .frost-cc-visual-widget .arch-universe .au-toolbar > * { flex: 0 0 auto; }
-  .frost-cc-visual-widget .arch-universe .au-hud {
-    top: 120px;
-    bottom: 112px;
-  }
 }
 .frost-cc-visual-widget button:focus-visible, .frost-cc-visual-body input:focus-visible {
   outline: 2px solid var(--frost-status-ok); outline-offset: 2px;

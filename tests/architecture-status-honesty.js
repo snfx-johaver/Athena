@@ -1121,6 +1121,31 @@ async function main() {
     assert.notStrictEqual(api.project({ x: 0, y: 0, z: 100 }, camera, 1000, 700).scale,
       api.project({ x: 0, y: 0, z: -100 }, camera, 1000, 700).scale);
   });
+  function assertUniverseViewport(mutate = source => source) {
+    const source = mutate(fs.readFileSync(path.join(ROOT, 'public/apps/architecture/universe.js'), 'utf8'));
+    const start = source.indexOf('    function homeCamera()');
+    const end = source.indexOf('    function remember()', start);
+    assert(start > 0 && end > start);
+    const api = universeHarness();
+    const model = api.layout(topology.getTopology().system);
+    for (const [width, height] of [[320, 160], [640, 240], [1000, 700]]) {
+      const viewport = { clientWidth: width, clientHeight: height };
+      const stage = { clientWidth: width, clientHeight: height + 140 };
+      const measured = new Function('model', 'svg', 'stage', 'project', source.slice(start, end)
+        + '\nreturn { size: dimensions(), camera: fittedCamera() };')(model, viewport, stage, api.project);
+      assert.deepStrictEqual(measured.size, { width, height }, 'Projection must use the SVG drawing area, not its surrounding toolbar');
+      const points = model.nodes.map(node => api.project(node, measured.camera, width, height));
+      assert(points.every(point => point.visible && point.x > 0 && point.x < width
+        && point.y > 0 && point.y < height), 'The complete graph must fit a short widget and the full viewer');
+      const plottedHeight = Math.max(...points.map(point => point.y)) - Math.min(...points.map(point => point.y));
+      assert(plottedHeight > height * .25, 'Fixed toolbar margins must not zoom a short drawing area into an unreadable speck');
+    }
+  }
+  check('universe fits the actual SVG area without shrinking short widgets into a speck', () => assertUniverseViewport());
+  control('using the enclosing stage as the projection viewport is rejected', () =>
+    assertUniverseViewport(source => source.replace('svg.clientHeight || stage.clientHeight', 'stage.clientHeight')));
+  control('fixed 120-pixel fitting margins cannot fit short widget drawings', () =>
+    assertUniverseViewport(source => source.replace('Math.min(120, height * .2)', '120')));
   function assertMeasuredPulse(mutate) {
     const api = universeHarness(mutate);
     assert.strictEqual(api.freshness({ state: 'live', source: 'http' }), true);
@@ -1151,7 +1176,7 @@ async function main() {
   check('top-down hierarchy and universe are alternative presentations of the existing graph', () => {
     const { api } = rendererHarness();
     assert.match(api.routingShell(), /data-routing-mode="flat">Layer hierarchy/);
-    assert.match(api.routingShell(), /data-routing-mode="3d">3D universe/);
+    assert.match(api.routingShell(), /data-routing-mode="3d" title="3D universe">3D universe/);
     assert.match(api.routingShell(), /dependency graph, not an ownership tree/);
     const graph = topology.getTopology().system;
     for (let i = 1; i < graph.layers.length; i++) assert.ok(graph.layers[i].y > graph.layers[i - 1].y);
@@ -1342,15 +1367,44 @@ async function main() {
     }
   }
   check('hierarchy opens at viewport width for both graphs and retains zoom and Fit', () => assertHierarchyWidth());
+  function assertEmbeddedMetricsFit(mutate) {
+    const { api, element } = rendererHarness(mutate);
+    const state = api.initialState();
+    state.topology = topology.getTopology();
+    Object.assign(state.routing, { scope: 'routing', mode: 'flat', embedded: true, fit: true });
+    api.setState(state);
+    const svg = element('svg'), metrics = element('metrics'), control = element('control'), root = element('root');
+    const viewport = { clientWidth: 640, get clientHeight() { return metrics.innerHTML ? 180 : 280; } };
+    root.querySelectorAll = () => [];
+    root.querySelector = selector => selector.includes('svg') ? svg
+      : selector === '.arch-routing-viewport' ? viewport : selector === '.arch-routing-metrics' ? metrics : control;
+    api.paintRouting({ querySelector: () => root });
+    const [, , width, height] = svg.attributes.viewBox.split(' ').map(Number);
+    const plottedHeight = parseFloat(svg.style.width) / 100 * viewport.clientWidth * height / width;
+    assert(metrics.innerHTML.includes('Unmeasured'));
+    assert(plottedHeight <= viewport.clientHeight + 1, 'Fit must reserve the real metrics row before measuring the drawing area');
+  }
+  check('embedded hierarchy fits on its first paint after metrics occupy their layout row', () => assertEmbeddedMetricsFit());
+  control('populating the metrics after fitting cannot silently clip the returned hierarchy', () =>
+    assertEmbeddedMetricsFit(source => {
+      const render = '    if (metrics) metrics.innerHTML = compactMetrics(model);';
+      assert(source.includes(render));
+      return source.replace(render, '').replace('    svg.innerHTML = markup;', '    svg.innerHTML = markup;\n' + render);
+    }));
   check('embedded AI routing detail fits both axes and exposes universe-style zoom buttons', () => {
     const architectureJs = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
     const architectureCss = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.css'), 'utf8');
     assert.match(architectureJs, /data-routing-zoom-in aria-label="Zoom in">\+<\/button>/);
     assert.match(architectureJs, /data-routing-zoom-out aria-label="Zoom out">\\u2212<\/button>/);
     assert.match(architectureJs, /availableHeight \/ naturalHeight/);
+    assert.match(architectureJs, /mode: 'flat', zoom: 1, fit: model\.routing\.embedded === true/);
     assert.match(architectureJs, /state\.routing\.zoom = Math\.min\(2\.5, state\.routing\.zoom \* 1\.2\)/);
     assert.match(architectureJs, /state\.routing\.zoom = Math\.max\(\.25, state\.routing\.zoom \/ 1\.2\)/);
     assert.doesNotMatch(architectureCss, /\.arch-routing\.is-embedded\.is-flat \.arch-routing-viewport\s*\{[^}]*overflow:\s*hidden/);
+    const widgetCss = fs.readFileSync(path.join(ROOT, 'public/ui/styles/frost-command-center.css'), 'utf8');
+    assert.match(widgetCss, /\.frost-cc-routing-view > \.arch-panel\s*\{[^}]*flex:\s*1 1 0;[^}]*min-height:\s*0/s);
+    assert.match(widgetCss, /\.frost-cc-routing-view > \.arch-panel > \.arch-routing\s*\{[^}]*min-height:/s);
+    assert.match(architectureCss, /@container architecture-map \(max-width: 700px\)/);
   });
   control('a fixed-width hierarchy that clips on opening is rejected', () =>
     assertHierarchyWidth(source => source.replace("(view.zoom * 100) + '%'", "(view.zoom * baseWidth) + 'px'")));

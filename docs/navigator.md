@@ -34,7 +34,7 @@ composer and microphone remain in the existing conversation.
   releases the cinematic overlay and preserves standard map controls; it is
   not reported as a successful WebGL initialization.
 - Icon-first action and travel-mode controls with accessible names/tooltips,
-  compact 32-pixel desktop buttons with 44-pixel touch targets on mobile/touch
+  compact 20-pixel desktop buttons with 44-pixel touch targets on mobile/touch
   screens, compact route metrics and graphical journey stages.
   Provider provenance, errors and readiness warnings remain explicit text.
 - Explicit native/voice-controlled driving-safe presentation: larger controls,
@@ -59,13 +59,16 @@ Expanded Navigator stays in the normal widget flow, including stacked mobile
 rails. Only focused layout reserves the existing conversation beside the journey
 on desktop or above a bounded, scrollable Navigator on mobile.
 Shared card controls, single-line inputs and dropdowns use the same compact
-32-pixel desktop height and 44-pixel mobile/touch targets; multiline content
+20-pixel desktop height and 44-pixel mobile/touch targets; multiline content
 and driving-safe controls retain their larger layouts.
+Header controls share their complete border, background and foreground styling
+across native and standard cards. Compact sizing removes padding rather than
+shrinking their existing text or action icons.
 Leaving focus restores the other widgets without changing
 their saved placement. Isolated browser checks cover expanded, focused and
 minimized layouts from 320 to 1920 pixels wide, including both widget rails,
-mixed card types and matching control heights. The released styles reproduce
-the mobile overlap as a rejecting control. These checks use no live map or voice
+mixed card types and matching control heights. The pre-normalization v5.60.0
+styles reproduced the mobile overlap as a rejecting control. These checks use no live map or voice
 service and do not qualify actual device keyboard behavior.
 
 ## Native configuration and required APIs

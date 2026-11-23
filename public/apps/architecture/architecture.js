@@ -974,15 +974,23 @@
         }
       } finally { model.busy = false; }
     };
-    let width = container.getBoundingClientRect().width;
-    const resize = new ResizeObserver(entries => {
-      const next = entries[0]?.contentRect?.width || 0;
-      if (next <= 0 || Math.abs(next - width) < 8) return;
-      width = next;
-      if (model.routing.mode === 'flat') model.routing.fit = true;
-      paintRouting(container, model);
+    const panel = container.querySelector('.arch-panel');
+    let width = panel.clientWidth, height = panel.clientHeight;
+    let resizeFrame = 0;
+    const resize = new ResizeObserver(() => {
+      if (resizeFrame) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = 0;
+        const nextWidth = panel.clientWidth, nextHeight = panel.clientHeight;
+        if (nextWidth <= 0 || nextHeight <= 0
+            || Math.abs(nextWidth - width) < 8 && Math.abs(nextHeight - height) < 8) return;
+        width = nextWidth;
+        height = nextHeight;
+        if (model.routing.mode === 'flat') model.routing.fit = true;
+        paintRouting(container, model);
+      });
     });
-    resize.observe(container);
+    resize.observe(panel);
     let disposed = false, stopPolling = () => {};
     const destroy = () => {
       if (disposed) return;
@@ -991,6 +999,7 @@
       stopPolling();
       routingViews.delete(subscription);
       resize.disconnect();
+      cancelAnimationFrame(resizeFrame);
       clearUniverses(container);
       container.remove();
       signal.removeEventListener('abort', destroy);
@@ -1018,9 +1027,9 @@
 
   function routingShell(titleId = 'arch-component-title') {
     return '<div class="arch-viewer-frame"><div class="arch-routing-toolbar" role="group" aria-label="Diagram controls">'
-      + '<button type="button" data-routing-scope="system">Whole system</button>'
-      + '<button type="button" data-routing-scope="routing">AI routing detail</button>'
-      + '<button type="button" data-routing-mode="3d">3D universe</button>'
+      + '<button type="button" class="arch-navigation-icon" data-routing-scope="system" title="Whole system">Whole system</button>'
+      + '<button type="button" class="arch-navigation-icon" data-routing-scope="routing" title="AI routing detail">AI routing detail</button>'
+      + '<button type="button" class="arch-navigation-icon" data-routing-mode="3d" title="3D universe">3D universe</button>'
       + '<span class="arch-viewer-label">Layer hierarchy</span>'
       + '<details class="arch-viewer-menu"><summary>Controls</summary><div>'
       + '<button type="button" data-routing-mode="flat">Layer hierarchy</button>'
@@ -1076,12 +1085,14 @@
       root.textContent = 'Routing map unavailable. The route tables below remain available.';
       return;
     }
+    root.classList.toggle('is-embedded', model.routing.embedded === true);
+    root.classList.toggle('is-flat', model.routing.mode === 'flat');
     if (model.routing.mode === '3d' && window.ArchitectureUniverse) {
       const options = {
         graph, evidence: node => routingEvidence(node, model), factLabels: FACT_LABELS, metrics: compactMetrics(model),
         select(id) { model.routing.selected = id; if (id) readComponentMedia(id, model); },
         flat() {
-          Object.assign(model.routing, { mode: 'flat', zoom: 1, fit: false });
+          Object.assign(model.routing, { mode: 'flat', zoom: 1, fit: model.routing.embedded === true });
           paintRouting(host, model);
         },
         scope() {
@@ -1099,6 +1110,8 @@
     }
     if (universes.has(root)) { universes.get(root).destroy(); universes.delete(root); }
     if (!root.querySelector('.arch-routing-svg')) root.innerHTML = routingShell(model.dialogTitleId);
+    const metrics = root.querySelector('.arch-routing-metrics');
+    if (metrics) metrics.innerHTML = compactMetrics(model);
     const view = model.routing;
     const layerNav = root.querySelector('.arch-routing-layers');
     const layersKey = (graph.layers || []).map(layer => layer.id).join(',');
@@ -1122,9 +1135,7 @@
       || edge.from === view.selected || edge.to === view.selected);
     connections.forEach(edge => { related.add(edge.from); related.add(edge.to); });
     root.classList.toggle('is-paused', !view.motion);
-    root.classList.toggle('is-flat', view.mode === 'flat');
     root.classList.toggle('is-system', view.scope === 'system');
-    root.classList.toggle('is-embedded', view.embedded === true);
     root.querySelectorAll('[data-routing-scope]').forEach(button => {
       button.setAttribute('aria-pressed', String(button.dataset.routingScope === view.scope));
     });
@@ -1167,7 +1178,7 @@
     if (view.fit) {
       if (view.mode === 'flat') {
         const availableWidth = viewport?.clientWidth || baseWidth;
-        const availableHeight = Math.max(1, (viewport?.clientHeight || Infinity) - (embeddedFlat ? 76 : 0));
+        const availableHeight = Math.max(1, viewport?.clientHeight || Infinity);
         const naturalHeight = availableWidth * viewHeight / viewWidth;
         view.zoom = embeddedFlat && Number.isFinite(availableHeight)
           ? Math.max(.25, Math.min(1, availableHeight / naturalHeight))
@@ -1279,8 +1290,6 @@
         + (graph.coverage.additionalLogSources === null ? 'log discovery unavailable. '
           : graph.coverage.additionalLogSources + ' additional log sources. ') + graph.coverage.note
         : 'Detailed AI request, policy and tool paths. Use Whole system for the wider estate.') + '</span>';
-    const metrics = root.querySelector('.arch-routing-metrics');
-    if (metrics) metrics.innerHTML = compactMetrics(model);
     const selection = root.querySelector('.arch-routing-selection');
     selection.hidden = true;
     selection.innerHTML = selected

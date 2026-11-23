@@ -66,6 +66,7 @@
 .frost-media-device-row select { width: 100%; }
 .frost-media-volume { display: flex; align-items: end; gap: 8px; }
 .frost-media-volume label { flex: 1; }
+.frost-media-volume-heading { display: flex; align-items: baseline; gap: 6px; }
 .frost-media-volume input { width: 100%; padding: 0; accent-color: var(--media-accent); height: 20px; }
 .frost-media-volume output { font-variant-numeric: tabular-nums; font-size: .75rem; opacity: .8; }
 .frost-media-search { display: grid; grid-template-columns: 1fr auto; gap: 8px; }

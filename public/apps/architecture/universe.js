@@ -68,9 +68,10 @@
       + 'aria-label="Search Grid components" autocomplete="off"></label>'
       + '<div class="au-results" aria-label="Search results" hidden></div></div></header>'
       + '<div class="au-toolbar" role="group" aria-label="Universe navigation">'
-      + '<button data-au-action="back" disabled>Back</button><button data-au-action="home">Home</button>'
+      + '<button class="arch-navigation-icon" data-au-action="back" title="Back" disabled>Back</button>'
+      + '<button class="arch-navigation-icon" data-au-action="home" title="Home">Home</button>'
       + '<button data-au-action="in" aria-label="Zoom in">+</button><button data-au-action="out" aria-label="Zoom out">−</button>'
-      + '<button data-au-action="flat">Layer hierarchy</button>'
+      + '<button class="arch-navigation-icon" data-au-action="flat" title="Layer hierarchy">Layer hierarchy</button>'
       + '<details class="au-menu"><summary>Controls</summary><div>'
       + '<button data-au-action="fit">Fit universe</button><button data-au-action="orbit" aria-pressed="true">Orbit</button>'
       + '<button data-au-action="pan" aria-pressed="false">Pan</button>'
@@ -96,19 +97,24 @@
     let graph, model, evidence = new Map(), selected = null, domain = null, hovered = null;
     let camera = homeCamera(), history = [], raf = 0, destroyed = false, motion = true, panMode = false;
     let points = new Map(), pointers = new Map(), gesture = null, wheelAt = 0;
-    let suppressClick = false, resizeObserver;
+    let suppressClick = false, resizeObserver, resizeFrame = 0;
     const abort = new AbortController();
     const listen = (target, event, fn, extra = {}) => target.addEventListener(event, fn, { signal: abort.signal, ...extra });
     function homeCamera() { return { x: 0, y: 0, z: 0, yaw: -.12, pitch: .18, distance: 2200 }; }
-    function dimensions() { return { width: stage.clientWidth || 1000, height: stage.clientHeight || 700 }; }
+    function dimensions() {
+      return { width: svg.clientWidth || stage.clientWidth || 1000,
+        height: svg.clientHeight || stage.clientHeight || 700 };
+    }
     function fittedCamera() {
       const result = homeCamera();
       const { width, height } = dimensions();
-      const margin = width < 600 ? 32 : 65;
+      const margin = Math.min(width < 600 ? 24 : 65, Math.min(width, height) * .1);
+      const top = Math.min(120, height * .2);
+      const bottom = Math.min(55, height * .15);
       for (let i = 0; i < 24; i++) {
         const fits = model.nodes.every(node => {
           const p = project(node, result, width, height);
-          return p.visible && p.x > margin && p.x < width - margin && p.y > 120 && p.y < height - 55;
+          return p.visible && p.x > margin && p.x < width - margin && p.y > top && p.y < height - bottom;
         });
         if (fits) break;
         result.distance *= 1.08;
@@ -453,10 +459,14 @@
     });
     listen(media, 'change', draw);
     resizeObserver = new ResizeObserver(() => {
-      if (model && !selected && !domain && !history.length) camera = fittedCamera();
-      draw();
+      if (resizeFrame) return;
+      resizeFrame = requestAnimationFrame(() => {
+        resizeFrame = 0;
+        if (model && !selected && !domain && !history.length) camera = fittedCamera();
+        draw();
+      });
     });
-    resizeObserver.observe(stage);
+    resizeObserver.observe(svg);
     update(options);
     return {
       update,
@@ -465,7 +475,10 @@
         inspect(id);
         return true;
       },
-      destroy() { destroyed = true; stopFlight(); abort.abort(); resizeObserver.disconnect(); pointers.clear(); host.innerHTML = ''; },
+      destroy() {
+        destroyed = true; stopFlight(); abort.abort(); resizeObserver.disconnect();
+        cancelAnimationFrame(resizeFrame); pointers.clear(); host.innerHTML = '';
+      },
     };
   }
   root.ArchitectureUniverse = { layout, project, freshness, activity, mount };
