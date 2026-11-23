@@ -165,6 +165,11 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
           fail('saved-location-required', `${name} is not configured. Ask for the address or save it in Admin > Widgets > Navigator. Do not substitute a previous journey.`);
         }
         if (savedPlace) {
+          if (savedPlace.coordinates) {
+            return { id: savedPlace.placeId, providerRef: savedPlace.placeId, name: savedPlace.name,
+              symbolicName: savedPlace.name, formattedAddress: savedPlace.address,
+              coordinates: coordinates(savedPlace.coordinates), source: 'saved Google place', privacyClassification: 'private' };
+          }
           const candidates = await provider.geocode(savedPlace.address, {}, signal, assertCurrent);
           if (!candidates.length) fail('place-not-found', 'The saved address was not found. Check it in Admin > Widgets > Navigator.');
           if (candidates.length !== 1) {

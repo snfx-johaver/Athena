@@ -10,7 +10,7 @@ const { createGoogleProvider, decodePolyline } = require('../integrations/opencl
 const { createJourneyEngine, projectToolReceipt, validateInput, leaveBy, acceptedCommitments, vehicleReadiness, weatherContext } =
   require('../integrations/openclaw/snfx-navigator/journey.cjs');
 const { createJourneyStore } = require('../integrations/openclaw/snfx-navigator/store.cjs');
-const { createNavigator, projectReceipt, projectNavigatorSettings, projectNavigatorVehicle } = require('../lib/navigator');
+const { createNavigator, projectReceipt, projectNavigatorSettings, projectNavigatorLookup, projectNavigatorVehicle } = require('../lib/navigator');
 const { createNavigatorSettings } = require('../integrations/openclaw/snfx-navigator/settings.cjs');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const at = Date.parse('2026-11-14T12:00:00Z');
@@ -258,6 +258,50 @@ test('saved names resolve privately, preserve legacy aliases and keep ambiguous 
   await assert.rejects(empty.change({ operation: 'calculate-route', origin, destination: 'HOME' }), /not configured/);
   assert.equal(empty.routes(), 0);
 });
+test('Admin lookup is read-only, revision-bound and persists exact selected coordinates for routes without geocoding', async () => {
+  let saved = JSON.stringify({ version: 1, values: { serverKey: 'fixture-private-server', browserKey: '', vectorMapId: '' } });
+  let writes = 0, lookupCalls = 0, duringLookup = async () => {};
+  const setup = createNavigatorSettings({ rootDir: path.join(os.tmpdir(), 'navigator-lookup-fixture'),
+    readFile: () => saved, async writeFile({ content }) { writes++; saved = content; },
+    createProvider: ({ readKey }) => ({ async searchPlaces(query, bounds, preferences, signal, assertCurrent) {
+      lookupCalls++; assertCurrent(); signal?.throwIfAborted();
+      assert.equal(readKey(), 'fixture-private-server');
+      assert.equal(query, 'Example Street'); assert.equal(bounds, null); assert.deepEqual(preferences, {});
+      await duringLookup();
+      return [{ id: 'chosen-google-place', name: 'Example house', formattedAddress: 'Example Street 1',
+        coordinates: destination.coordinates }];
+    } }),
+  });
+  const initial = await setup.settings('get', {}, () => {});
+  const input = { query: 'Example Street', expectedRevision: initial.revision };
+  const lookup = projectNavigatorLookup({ ...await setup.settings('lookup', input, () => {}), serverKey: 'secret-tripwire' }, input);
+  assert.equal(writes, 0, 'looking up an address must not save settings or mutate a journey');
+  assert.equal(lookup.revision, initial.revision);
+  assert.doesNotMatch(JSON.stringify(lookup), /fixture-private-server|secret-tripwire/);
+  assert.throws(() => projectNavigatorLookup({ ...lookup, query: 'wrong search' }, input), /could not be confirmed/);
+  assert.throws(() => projectNavigatorLookup({ ...lookup, places: [{ ...lookup.places[0], coordinates: { latitude: 91, longitude: 0 } }] }, input), /latitude/);
+  const pin = { name: 'Home', address: lookup.places[0].address, placeId: lookup.places[0].placeId,
+    coordinates: lookup.places[0].coordinates };
+  const updated = await setup.settings('update', { expectedRevision: initial.revision, values: { savedPlaces: [pin] } }, () => {});
+  assert.deepEqual(projectNavigatorSettings(updated).savedPlaces, [pin]);
+  assert.deepEqual(setup.read().savedPlaces, [pin], 'private settings readback retains exact coordinates and Google place ID');
+  const f = fixture({ savedPlaces: setup.read().savedPlaces });
+  f.provider.geocode = async () => { throw Error('saved coordinates must bypass geocoding'); };
+  const route = await f.change({ operation: 'calculate-route', origin, destination: 'Home' });
+  assert.deepEqual(route.state.journey.destination.coordinates, destination.coordinates);
+  assert.equal(route.state.journey.destination.providerRef, 'chosen-google-place');
+  await assert.rejects(setup.settings('lookup', input, () => {}), /changed/);
+  assert.equal(lookupCalls, 1, 'stale setup is rejected before contacting Google');
+  const controller = new AbortController(); controller.abort();
+  await assert.rejects(setup.settings('lookup', { ...input, expectedRevision: updated.revision }, () => {}, controller.signal), /abort/i);
+  duringLookup = () => setup.settings('update', { expectedRevision: updated.revision, values: { savedPlaces: [] } }, () => {});
+  await assert.rejects(setup.settings('lookup', { ...input, expectedRevision: updated.revision }, () => {}), /changed/);
+  const current = await setup.settings('get', {}, () => {});
+  for (const invalid of [{ ...pin, coordinates: undefined }, { ...pin, coordinates: { latitude: 99, longitude: 0 } },
+    { name: 'Home', address: pin.address, placeId: pin.placeId }, { ...pin, placeId: '' }]) {
+    await assert.rejects(setup.settings('update', { expectedRevision: current.revision, values: { savedPlaces: [invalid] } }, () => {}), /location|coordinate|latitude|place ID/i);
+  }
+});
 test('current location requires a recent explicit observation and never aliases Home or enters model coordinates', async () => {
   const f = fixture();
   await f.execute({ operation: 'snapshot' });
@@ -294,17 +338,21 @@ test('Navigator Admin icon controls save through the real contract without rende
   const places = dom.document.createElement('div'); places.setAttribute('data-navigator-saved-places', '');
   const addPlace = dom.document.createElement('button'); addPlace.setAttribute('data-navigator-add-place', '');
   form.append(places, addPlace, controls, status); dom.document.body.append(form);
-  let saved;
+  let saved = JSON.stringify({ version: 1, values: { serverKey: 'fixture-admin-server-key', browserKey: '', vectorMapId: '' } });
   const setup = createNavigatorSettings({ rootDir: path.join(os.tmpdir(), 'navigator-admin-fixture'),
     readFile() { if (!saved) throw Object.assign(Error('missing'), { code: 'ENOENT' }); return saved; },
     async writeFile({ content }) { saved = content; },
+    createProvider: () => ({ async searchPlaces(query) {
+      return [{ id: 'fixture-place-id', name: 'Example house', formattedAddress: query + ' 1', coordinates: origin.coordinates }];
+    } }),
   });
-  let calls = 0, rejectSave = false;
+  let calls = 0, rejectSave = false, holdLookup = false, releaseLookup;
   dom.globals.fetch = async (url, request) => {
     calls++;
-    const action = url.endsWith('/get') ? 'get' : 'update';
+    const action = url.split('/').pop();
     assert.equal(request.cache, 'no-store'); assert.equal(request.credentials, 'same-origin');
     if (action === 'update' && rejectSave) return { ok: false, json: async () => ({ message: 'Setup changed; reload before saving.' }) };
+    if (action === 'lookup' && holdLookup) await new Promise(resolve => { releaseLookup = resolve; });
     return { ok: true, json: async () => setup.settings(action, JSON.parse(request.body), () => {}) };
   };
   dom.globals.AbortSignal = AbortSignal;
@@ -314,26 +362,43 @@ test('Navigator Admin icon controls save through the real contract without rende
   assert.match(status.textContent, /not configured/);
   addPlace.fire('click');
   const [name, address] = places.querySelectorAll('input');
-  name.value = 'Home'; address.value = 'Example Street 1';
+  name.value = 'Home'; address.value = 'Old Street'; address.fire('input');
+  holdLookup = true;
+  const debounce = [...dom.timers.values()].find(timer => timer.delay === 400);
+  assert.ok(debounce, 'typing schedules a bounded debounced lookup');
+  debounce.callback(); await settle();
+  address.value = 'Example Street'; address.fire('input');
+  releaseLookup(); holdLookup = false; await settle();
+  assert.equal(places.querySelector('.navigator-location-results').children.length, 0, 'late results for the old input are ignored');
+  dom.button(places, 'Look up saved location').fire('click'); await settle();
+  assert.equal(places.querySelector('.navigator-location-results').children.length, 1);
+  places.querySelector('.navigator-location-results').querySelector('button').fire('click');
   fields.serverKey.value = 'fixture-admin-server-key'; fields.browserKey.value = 'fixture-admin-browser-key';
   fields.vectorMapId.value = 'fixture-map';
   const save = dom.button(form, 'Save Navigator setup');
   assert.ok(save.querySelector('svg'));
   save.fire('click'); await settle();
   assert.equal(setup.read().vectorMapId, 'fixture-map');
-  assert.deepEqual(setup.read().savedPlaces, [{ name: 'Home', address: 'Example Street 1' }]);
+  assert.deepEqual(setup.read().savedPlaces, [{ name: 'Home', address: 'Example Street 1',
+    placeId: 'fixture-place-id', coordinates: origin.coordinates }]);
   assert.equal(fields.serverKey.value, ''); assert.equal(fields.browserKey.value, '');
   assert.doesNotMatch(form.textContent, /fixture-admin-server-key|fixture-admin-browser-key/);
   rejectSave = true; fields.vectorMapId.value = 'unsaved-draft';
-  places.querySelectorAll('input')[1].value = 'Unsaved address';
+  places.querySelectorAll('input')[0].value = 'My Home';
   save.fire('click'); await settle();
   assert.match(status.textContent, /changed/);
   assert.equal(fields.vectorMapId.value, 'unsaved-draft');
+  assert.equal(places.querySelectorAll('input')[0].value, 'My Home');
+  const count = calls;
+  places.querySelectorAll('input')[1].value = 'Unsaved address'; places.querySelectorAll('input')[1].fire('input');
+  save.fire('click'); await settle();
+  assert.match(status.textContent, /Choose a lookup result/);
+  assert.equal(calls, count, 'editing an address invalidates the previously pinned coordinates');
   assert.equal(places.querySelectorAll('input')[1].value, 'Unsaved address');
-  places.querySelector('button').fire('click');
+  dom.button(places, 'Remove saved location').fire('click');
   assert.equal(places.children.length, 0);
   mountNavigatorAdmin(dom.document.body, async () => ({}));
-  assert.equal(calls, 3, 'repeated mounting must not duplicate requests or event handlers');
+  assert.equal(calls, count, 'repeated mounting must not duplicate requests or event handlers');
 });
 test('standard and vector maps initialize with the stock dark color scheme', async () => {
   const dom = fixtureDom();
@@ -1404,5 +1469,22 @@ test('native tool and gateway require current invocation/operator authority and 
       hasCurrentClientAuthority: () => true, respond: (...args) => { response = args; } });
     assert.equal(response[0], true);
     assert.equal(response[1].configured, false);
+    const lookupMethod = methods.get('snfx.navigator.settings.lookup');
+    assert.ok(lookupMethod);
+    const lookupInput = { query: 'Example Street', expectedRevision: response[1].revision };
+    for (const authority of [
+      { role: 'operator', scopes: ['operator.write'], current: true },
+      { role: 'operator', scopes: ['operator.admin'], current: false },
+      { role: 'node', scopes: ['operator.admin'], current: true },
+    ]) {
+      await lookupMethod({ params: lookupInput, client: { connect: authority },
+        hasCurrentClientAuthority: () => authority.current, respond: (...args) => { response = args; } });
+      assert.equal(response[0], false);
+      assert.equal(response[2].message, 'native-navigator-settings-unavailable');
+    }
+    await lookupMethod({ params: lookupInput, client: { connect: { role: 'operator', scopes: ['operator.admin'] } },
+      hasCurrentClientAuthority: () => true, respond: (...args) => { response = args; } });
+    assert.equal(response[0], false, 'missing private keys must not yield success-shaped empty lookup results');
+    assert.equal(response[2].message, 'provider-unconfigured');
   } finally { await fs.rm(root, { recursive: true, force: true }); }
 });

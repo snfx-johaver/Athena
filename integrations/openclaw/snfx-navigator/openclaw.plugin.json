@@ -2,7 +2,7 @@
   "id": "snfx-navigator",
   "name": "Frost Navigator",
   "description": "Structured journeys inside the existing Frost conversation.",
-  "version": "1.0.4",
+  "version": "1.0.5",
   "categories": ["tools"],
   "enabledByDefault": false,
   "activation": { "onStartup": true },

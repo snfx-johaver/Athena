@@ -154,7 +154,7 @@ export default definePluginEntry({
         respond(false, undefined, { code: 'INVALID_REQUEST', message: code });
       }
     }, { scope: 'operator.write' });
-    for (const action of ['get', 'update']) {
+    for (const action of ['get', 'update', 'lookup']) {
       api.registerGatewayMethod('snfx.navigator.settings.' + action, async options => {
         const { params, client, signal, hasCurrentClientAuthority, respond } = options;
         const assertCurrent = () => {
@@ -166,7 +166,7 @@ export default definePluginEntry({
         };
         try {
           assertCurrent();
-          const result = await setup.settings(action, params, assertCurrent);
+          const result = await setup.settings(action, params, assertCurrent, signal);
           assertCurrent(); respond(true, result);
         } catch (error) {
           const code = error.code || 'native-navigator-settings-unavailable';

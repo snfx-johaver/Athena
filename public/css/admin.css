@@ -2288,11 +2288,16 @@ input:checked + .toggle-slider--auth {
 
 .navigator-saved-place {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 44px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) 96px;
   gap: 8px;
 }
 
 .navigator-saved-place input { min-width: 0; width: 100%; }
+.navigator-location-actions { display: flex; gap: 8px; }
+.navigator-location-results, .navigator-location-feedback { grid-column: 1 / -1; min-width: 0; }
+.navigator-location-results { display: grid; gap: 6px; }
+.navigator-location-results:empty { display: none; }
+.navigator-location-results button { text-align: left; white-space: normal; overflow-wrap: anywhere; }
 [data-navigator-admin] fieldset {
   margin: 16px 0;
   padding: 16px;
@@ -2306,7 +2311,7 @@ input:checked + .toggle-slider--auth {
 @media (max-width: 600px) {
   .navigator-saved-place { grid-template-columns: minmax(0, 1fr) 44px; }
   .navigator-saved-place input { grid-column: 1; }
-  .navigator-saved-place button { grid-column: 2; grid-row: 1 / span 2; }
+  .navigator-location-actions { grid-column: 2; grid-row: 1 / span 2; flex-direction: column; }
 }
 
 .checkbox-label {

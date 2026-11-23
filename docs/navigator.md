@@ -127,8 +127,23 @@ native storage alongside Maps setup, never in reusable source. Existing
 key-only settings migrate when saved. Blank API key fields preserve keys;
 removing a saved location requires removing its row and saving.
 
-Pass an exact saved name as a route endpoint. Its address goes through the
-normal provider resolution and ambiguity flow. Admin names take precedence
+With native plugin **1.0.5 or later**, save the server-restricted Maps key first,
+then type an address in a saved-location row. A 400 ms debounce searches Google
+Places after at least three characters; the search icon retries explicitly.
+Choose an exact result, even if only one is returned, then save Navigator setup.
+This stores the selected Google place ID, address and exact coordinates with
+the alias. Lookup itself is read-only, needs current `operator.admin` authority,
+and never creates a journey or saves settings. It uses the existing private
+server key; neither that key nor a browser key is included in lookup receipts.
+Provider errors, empty results and settings changes are explicit; late results
+for edited/removed rows are ignored.
+
+Pass an exact saved name as a route endpoint. A pinned location reuses its saved
+coordinates without geocoding the address again. Editing the address invalidates
+the pin and requires a fresh selection before saving. Changing only its alias
+does not invalidate the coordinates. Existing address-only locations remain
+readable and can be preserved unchanged; until explicitly pinned, they continue
+through the normal provider resolution and ambiguity flow. Admin names take precedence
 over same-named legacy `symbolicPlaces`; other legacy names remain available.
 Frost sees available names, not an entire saved-address directory. Missing
 Home/Work requires clarification, never a guess based on an earlier journey.
@@ -164,7 +179,8 @@ Review the provider's current licensing, regional rules and permitted caching
 before enabling the integration.
 
 Native gateway APIs: `sessions.describe`, `snfx.navigator.execute` and Admin-only
-`snfx.navigator.settings.get` / `snfx.navigator.settings.update`.
+`snfx.navigator.settings.get` / `snfx.navigator.settings.update` /
+`snfx.navigator.settings.lookup`.
 The app requires native OpenClaw mode and an already established, owned
 OpenClaw conversation. Disabled plugins, expired sessions and unavailable
 credentials produce explicit errors rather than fixture or “ready” data.

@@ -1,7 +1,7 @@
 'use strict';
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { fail } = require('./provider.cjs');
+const { fail, coordinates, queryText, createGoogleProvider } = require('./provider.cjs');
 
 const object = value => value && typeof value === 'object' && !Array.isArray(value);
 function validateSavedPlaces(places) {
@@ -10,18 +10,33 @@ function validateSavedPlaces(places) {
   }
   const names = new Set();
   for (const place of places) {
-    if (!object(place) || Object.keys(place).sort().join(',') !== 'address,name'
+    if (!object(place) || !['address,name', 'address,coordinates,name,placeId'].includes(Object.keys(place).sort().join(','))
         || typeof place.name !== 'string' || !/^[A-Za-z][A-Za-z0-9 _-]{0,39}$/.test(place.name)
         || place.name !== place.name.trim() || /^(current location|current_location)$/i.test(place.name)
         || typeof place.address !== 'string' || !place.address.trim() || place.address.length > 250
         || /[\u0000-\u001f\u007f]/.test(place.address) || names.has(place.name.toUpperCase())) {
       fail('invalid-saved-places', 'Use unique location names and complete addresses. Current location is reserved for browser consent.');
     }
+    if (Object.hasOwn(place, 'coordinates')) {
+      coordinates(place.coordinates);
+      if (typeof place.placeId !== 'string' || !place.placeId || place.placeId.length > 200
+          || /[\u0000-\u001f\u007f]/.test(place.placeId)) {
+        fail('invalid-saved-places', 'Choose a lookup result with a valid place ID and coordinates.');
+      }
+    }
     names.add(place.name.toUpperCase());
   }
   return places;
 }
 function validateSettingsInput(action, input) {
+  if (action === 'lookup') {
+    if (!object(input) || Object.keys(input).sort().join(',') !== 'expectedRevision,query'
+        || !/^[a-f0-9]{64}$/.test(input.expectedRevision || '')) {
+      fail('invalid-navigator-settings', 'Load current Navigator setup before searching for a location.');
+    }
+    queryText(input.query);
+    return;
+  }
   if (!object(input) || !['get', 'update'].includes(action)
       || Object.keys(input).some(key => !(action === 'get' ? [] : ['expectedRevision', 'values', 'clearKeys']).includes(key))
       || action === 'update' && (!/^[a-f0-9]{64}$/.test(input.expectedRevision || '') || !object(input.values)
@@ -37,7 +52,7 @@ function validateSettingsInput(action, input) {
     }
   }
 }
-function createNavigatorSettings({ rootDir, config = {}, readFile, writeFile }) {
+function createNavigatorSettings({ rootDir, config = {}, readFile, writeFile, createProvider = createGoogleProvider }) {
   const filePath = path.join(rootDir, 'google-maps.json');
   const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
   let queue = Promise.resolve();
@@ -68,8 +83,21 @@ function createNavigatorSettings({ rootDir, config = {}, readFile, writeFile }) 
       savedPlaces: values.savedPlaces,
       storage: 'private-native-runtime' };
   }
-  async function settings(action, input, assertCurrent) {
+  async function settings(action, input, assertCurrent, signal) {
     validateSettingsInput(action, input);
+    if (action === 'lookup') {
+      const current = () => {
+        signal?.throwIfAborted(); assertCurrent();
+        if (digest(read()) !== input.expectedRevision) fail('navigator-settings-conflict', 'Navigator setup changed. Reload before searching.', 409);
+      };
+      current();
+      const provider = createProvider({ readKey: () => { current(); return read().serverKey; } });
+      const places = await provider.searchPlaces(input.query, null, {}, signal, current);
+      current();
+      return { source: 'navigator-place-lookup', revision: input.expectedRevision, query: queryText(input.query),
+        places: places.slice(0, 5).map(place => ({ placeId: place.id, name: place.name,
+          address: place.formattedAddress || place.name, coordinates: place.coordinates })) };
+    }
     const work = queue.then(async () => {
       assertCurrent();
       const values = read();
