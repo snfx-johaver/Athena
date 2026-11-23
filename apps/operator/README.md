@@ -78,6 +78,8 @@ image and host networking. `existing.checkpointParents` in the host review
 must explicitly approve exactly the parents of checkpointed state directories;
 only that helper mounts them, at their same absolute paths. Parent mounts
 are needed to preserve displaced state during recovery, not just read archives.
+Helpers share the supervisor's PID namespace so existing PID-based recovery
+locks can be inspected from that operator, rather than confusing two PID 1s.
 Manual recovery needs this same reviewed helper filesystem context. Interrupted
 update journals and locks still require explicit recovery. Operator replacement
 is separately installation-owned; module provisioning uses a fixed ephemeral

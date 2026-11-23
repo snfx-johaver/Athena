@@ -9,7 +9,7 @@ const { validateReview } = require('../../scripts/athena-existing-driver');
 
 function updateJob(config, file, parent) {
   const review = validateReview(config);
-  if (!/^sha256:[a-f0-9]{64}$/.test(parent.Image)
+  if (!/^[a-f0-9]{64}$/.test(parent.Id) || !/^sha256:[a-f0-9]{64}$/.test(parent.Image)
       || parent.Config?.Labels?.['com.docker.compose.project'] !== config.project
       || parent.Config.Labels['com.docker.compose.service'] !== 'operator') {
     throw new Error('Cannot bind update helper to the installed operator image');
@@ -27,7 +27,7 @@ function updateJob(config, file, parent) {
   const roots = parents.filter(directory => !parents.some(other =>
     other !== directory && directory.startsWith(other + path.sep)));
   const name = `${config.project}-update-${crypto.randomUUID()}`;
-  const args = ['run', '--rm', '--name', name, '--network', 'host',
+  const args = ['run', '--rm', '--name', name, '--network', 'host', '--pid', `container:${parent.Id}`,
     '--cap-drop', 'ALL', '--cap-add', 'CHOWN', '--cap-add', 'DAC_OVERRIDE',
     '--label', `com.athena.project=${config.project}`, '--label', 'com.athena.role=update-job',
     '--label', 'net.unraid.docker.managed=dockerman'];

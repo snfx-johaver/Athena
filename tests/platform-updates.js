@@ -311,7 +311,7 @@ async function main() {
   check('containerized existing updates require exact reviewed parent mounts and a pinned operator', () => {
     const { updateJob } = require('../apps/operator/updates');
     const f = existingFixture('existing-operator-context');
-    const parent = { Image: `sha256:${'a'.repeat(64)}`, Config: { Labels: {
+    const parent = { Id: 'b'.repeat(64), Image: `sha256:${'a'.repeat(64)}`, Config: { Labels: {
       'com.docker.compose.project': f.config.project, 'com.docker.compose.service': 'operator',
       'net.unraid.docker.icon': 'file:///private/fox.png',
     } } };
@@ -323,6 +323,7 @@ async function main() {
     assert(job.args.includes(`type=bind,source=${f.root},target=${f.root}`));
     assert.equal(job.args.filter(arg => arg.startsWith('type=bind')).length, 2);
     assert(job.args.includes('host'));
+    assert(job.args.includes(`container:${parent.Id}`), 'PID-based recovery locks stay in the supervisor namespace');
     f.config.existing.checkpointParents.push(path.dirname(f.root));
     assert.throws(() => updateJob(f.config, file, parent), /checkpoint parent/);
     f.config.existing.checkpointParents = [f.root];

@@ -459,7 +459,7 @@ that it belongs to this host. Configuration is host-owned, never request input.
 | `files` | Array of `{path, sha256}` for every Compose/environment/configuration input, including transitively referenced env/config files; no automatic repinning |
 | `database` | `{containerId, systemIdentifier, oid, name, user, owner, dedicatedApplicationDatabase: true}`; full external DB container ID, server system identifier, exact dedicated application DB OID/name/owner and locally usable maintenance role |
 | `preservedContainers`, `preservedStartedAt` | Full IDs of all independent DB/cache/native/worker containers, and an object mapping each ID to its exact Docker `State.StartedAt`; they must remain running and unchanged |
-| `nativeGate` | `{containerId, pid}`; the existing native owner must be included in the preserved inventory |
+| `nativeGate` | `{containerId, pid}`; the existing native owner must be included in the preserved inventory. Qualify `pid` from authenticated native `status` and its gateway process inside that container, not the host-coordinate Docker `State.Pid`. |
 | `nativeGate.imageId` | Optional exact active native image ID; when pinned, its Docker health must remain `healthy` |
 | `retainedContainers` | Optional stopped rollback inventory: `{containerId, imageId, startedAt, purpose: "rollback", cleanupProtected: true}`; disjoint from the app and running preserved services |
 | `mounts` | Complete array of `{source, target, type, writable, policy, reason?}` matching actual Docker mounts; sources/targets are absolute |
