@@ -1046,7 +1046,7 @@ async function main() {
     const ids = new Set(graph.nodes.map(node => node.id));
     const containers = graph.nodes.map(node => node.container).filter(Boolean);
     assert.strictEqual(ids.size, graph.nodes.length);
-    assert.strictEqual(new Set(containers).size, 44);
+    assert.strictEqual(new Set(containers).size, 42);
     assert.strictEqual(graph.layers.length, 12);
     assert.ok(graph.edges.every(edge => ids.has(edge.from) && ids.has(edge.to)));
     for (const node of graph.nodes) {
@@ -1251,6 +1251,17 @@ async function main() {
   control('an undiscovered component cannot be reported as logging', () => {
     const snapshot = topology.describeSnapshot(null);
     assert.ok(snapshot.system.nodes.some(node => node.container === 'future-service'));
+  });
+  check('retired ACP services stay absent even when their historical logs remain', () => {
+    const snapshot = topology.describeSnapshot({
+      checkedAt: Date.now(), probes: {},
+      loki: { ok: true, containers: ['acp-gateway', 'acp-curator', 'future-service'], windowMs: 600000 },
+    });
+    const retired = new Set(['acp-gateway', 'acp-curator']);
+    assert.ok(!snapshot.system.nodes.some(node => retired.has(node.id) || retired.has(node.container)));
+    assert.ok(!snapshot.system.edges.some(edge => retired.has(edge.from) || retired.has(edge.to)));
+    assert.strictEqual(snapshot.system.coverage.additionalLogSources, 1);
+    assert.strictEqual(snapshot.nodes['acp-boundary'], undefined);
   });
   check('missing discovery differs from measured silence and known external aliases are not duplicated', () => {
     const { buildSystem } = require('../lib/architecture/system');
