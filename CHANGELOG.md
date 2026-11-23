@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.60.1](https://github.com/snfx-johaver/Athena/compare/v5.60.0...v5.60.1) (2026-11-23)
+
+
+### Fixed
+
+* **widgets:** align compact controls and prevent mobile overlap ([#372](https://github.com/snfx-johaver/Athena/issues/372)) ([755b3fa](https://github.com/snfx-johaver/Athena/commit/755b3fac95d9e27c5a595b05b88172852afb8c6b))
+
 ## [5.60.0](https://github.com/snfx-johaver/Athena/compare/v5.59.1...v5.60.0) (2026-11-23)
 
 
