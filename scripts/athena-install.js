@@ -205,11 +205,15 @@ async function main() {
   const composeArgs = ['compose', '--project-name', config.project, '--project-directory', root,
     '-f', path.join(root, 'compose.yaml'), '-f', path.join(root, 'active-image.json')];
   const compose = (...params) => command('docker', [...composeArgs, ...params]);
-  const image = source ? `athena-local:${require('../package.json').version}` : release.image;
+  let image = source ? `athena-local:${require('../package.json').version}` : release.image;
   const expectedVersion = source ? require('../package.json').version : release.version;
   if (source) command('docker', [...composeArgs, 'build', '--quiet', 'app'], { timeout: 1200000, capture: false });
-  else if (release.schemaVersion === 2) await require('../lib/platformReleaseArchive').prepareReleaseImage(
-    { ...trust, root }, release, command);
+  else if (release.schemaVersion === 2) {
+    const archive = require('../lib/platformReleaseArchive');
+    await archive.prepareReleaseImage({ ...trust, root }, release, command);
+    image = archive.releaseImageId(release, command);
+    atomicJson(path.join(root, 'active-image.json'), { services: { app: { image } } });
+  }
   else command('docker', ['pull', image]);
   if (withFrost) {
     command('docker', [...composeArgs, 'build', '--quiet', 'gateway'], { timeout: 1200000, capture: false });

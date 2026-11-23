@@ -135,6 +135,7 @@ function createDockerDriver(config, run = command) {
   }
   return {
     preflight, validateConfig, select, health, imageId,
+    releaseImageId: release => require('../lib/platformReleaseArchive').releaseImageId(release, run),
     prepareRelease(release) {
       return release.schemaVersion === 2
         ? require('../lib/platformReleaseArchive').prepareReleaseImage(config, release, run)
@@ -302,16 +303,17 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         driver.validateRelease?.(release);
         const candidateVersion = driver.prepareRelease ? await driver.prepareRelease(release) : driver.pull(release.image);
         if (candidateVersion !== release.version) throw new Error('Image package version does not match signed release');
+        const candidateImage = driver.releaseImageId ? driver.releaseImageId(release) : release.image;
         let sameVersionImageId = null;
         if (versionOrder === 0) {
-          sameVersionImageId = driver.imageId(release.image);
+          sameVersionImageId = driver.imageId(candidateImage);
           if (sameVersionImageId === installed.image) throw new Error('Same-version release must use a different image');
         }
         record({ phase: 'backup', checkpoint: name, targetVersion: release.version });
         driver.stop(); stopped = true;
         checkpoint(name, installed); completeCheckpoint = true;
         record({ phase: 'migration' });
-        driver.select(release.image);
+        driver.select(candidateImage);
         if (release.migrationRequired) driver.migrate();
         record({ phase: 'restart' });
         driver.start();

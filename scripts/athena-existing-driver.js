@@ -363,7 +363,8 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     independentServices();
   }
   return {
-    pull: base.pull, prepareRelease: release => base.prepareRelease(release), imageId: base.imageId, select, validateConfig, stop, start,
+    pull: base.pull, prepareRelease: release => base.prepareRelease(release), releaseImageId: base.releaseImageId,
+    imageId: base.imageId, select, validateConfig, stop, start,
     validateRelease(release) {
       if (release.migrationRequired) appDeploymentReadiness({ requireNativeIdle: true });
     },
