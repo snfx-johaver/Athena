@@ -71,6 +71,7 @@ function eq(actual, expected, name, detail) {
 // that ships. Nothing here models publishing logic.
 // ---------------------------------------------------------------------------
 let capturedProcessor = null;
+let capturedHandlers = {};
 let currentDb = null;
 
 function inject(id, exports) {
@@ -78,11 +79,13 @@ function inject(id, exports) {
 }
 
 class FakeWorker {
-  constructor(name, processor) { capturedProcessor = processor; }
-  on() { return this; }
+  constructor(name, processor) { capturedProcessor = processor; capturedHandlers = {}; }
+  on(name, handler) { capturedHandlers[name] = handler; return this; }
+  async pause() {}
   async close() {}
 }
 inject(require.resolve('bullmq'), {
+  UnrecoverableError: class extends Error {},
   Queue: class { async add() { return { id: 'j' }; } async close() {} },
   Worker: FakeWorker,
   QueueEvents: class { async close() {} },
@@ -189,6 +192,18 @@ function makeDb(opts) {
       if (/^UPDATE social_posts SET status = 'processing'/.test(flat)) {
         post.status = 'processing'; return { rowCount: 1, rows: [] };
       }
+      if (/^UPDATE social_posts SET metadata/.test(flat)) {
+        Object.assign(post.metadata, JSON.parse(params[1]));
+        if (/WHEN metadata->>'moduleInterrupted' = 'true'/.test(flat) && post.metadata.moduleInterrupted) {
+          post.metadata.lastError.effectState = 'UNKNOWN';
+        }
+        return { rowCount: 1, rows: [] };
+      }
+      if (/^UPDATE social_posts SET status = 'failed'/.test(flat) && post.status === 'processing') {
+        post.status = 'failed';
+        if (/metadata = COALESCE\(metadata[^]*\|\| \$2::jsonb/.test(flat)) Object.assign(post.metadata, JSON.parse(params[1]));
+        return { rowCount: 1, rows: [] };
+      }
       if (/^UPDATE blog_posts/i.test(flat)) {
         if (!blog) return { rowCount: 0, rows: [] };
         if (/linkedin_url/.test(flat)) {
@@ -239,6 +254,7 @@ function failingProvider(message, calls) {
 // is what a retry after a process restart actually looks like: nothing carries
 // over except the database.
 async function runAttempt(db, providers, attemptsMade) {
+  await queueModule.close();
   currentDb = db;
   capturedProcessor = null;
   startWorker(providers);
@@ -801,6 +817,45 @@ async function main() {
   ok(lookupInLoop > -1 && publishInLoop > -1 && lookupInLoop < publishInLoop,
     'the guard is consulted before the platform is published to',
     'a guard consulted after the publish cannot prevent it');
+
+  {
+    await queueModule.close();
+    const db = makeDb({ platforms: ['linkedin', 'instagram'] });
+    currentDb = db;
+    let active = true, finish;
+    let entered;
+    const publishing = new Promise(resolve => { entered = resolve; });
+    const linkedin = { async publishPost() {
+      entered();
+      return new Promise(resolve => { finish = () => resolve({ platform: 'linkedin', postId: URN }); });
+    } };
+    const instagram = countingProvider('instagram');
+    queueModule.setActivityGuard(() => active);
+    startWorker({ linkedin, instagram });
+    const inFlight = capturedProcessor({ data: { postId: POST_ID, userId: 'fixture' }, attemptsMade: 0 });
+    const outcome = inFlight.then(() => null, error => error);
+    await publishing;
+    active = false;
+    await queueModule.close();
+    eq(db.post.metadata.moduleInterrupted, true, 'disable retains interrupted publication evidence');
+    eq(db.post.metadata.lastError.effectState, 'UNKNOWN', 'in-flight publication is not falsely reported canceled or successful');
+    active = true;
+    let retryBlocked = false;
+    try { queueModule.assertRetryable(POST_ID); } catch { retryBlocked = true; }
+    eq(retryBlocked, true, 'explicit retry cannot race an unsettled prior provider call');
+    startWorker({ linkedin, instagram });
+    finish();
+    const interrupted = await outcome;
+    ok(Boolean(interrupted), 'a superseded worker does not complete as a new enabled worker');
+    await capturedHandlers.failed({ data: { postId: POST_ID, userId: 'fixture' }, attemptsMade: 1, opts: { attempts: 5 } }, interrupted);
+    eq(db.post.metadata.lastError.effectState, 'UNKNOWN', 'later worker diagnostics cannot overwrite retained UNKNOWN effect state');
+    eq(instagram.calls.length, 0, 're-enable does not let the old worker start another platform');
+    eq(db.logs.filter(log => log.status === 'published').length, 1, 'confirmed provider receipt survives interruption');
+    const replay = await capturedProcessor({ data: { postId: POST_ID, userId: 'fixture' }, attemptsMade: 1 }).then(() => null, error => error);
+    ok(Boolean(replay && /UNKNOWN/.test(replay.message)), 'automatic retry refuses interrupted UNKNOWN effects');
+    queueModule.setActivityGuard(() => true);
+    await queueModule.close();
+  }
 
   console.log('\n' + '\u2500'.repeat(58));
   if (fail > 0) {

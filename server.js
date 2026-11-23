@@ -18,8 +18,14 @@ const { readFile, writeFile, mkdir } = require('fs/promises');
 const rateLimit = require('express-rate-limit');
 const { skipGlobalRateLimit } = require('./lib/globalRateLimitPolicy');
 const compression = require('compression');
-const tubeqrRouter = require('./apps/tubeqr/router');
+let tubeqrRouter = null;
+const getTubeqrRouter = () => tubeqrRouter || (tubeqrRouter = require('./apps/tubeqr/router'));
 const social = require('./social');
+const { createProductModuleLifecycle } = require('./lib/productModuleLifecycle');
+const { createProductModuleAdmission } = require('./lib/productModuleRoutes');
+const { requestModuleDeployment, moduleDeploymentReady } = require('./lib/productModuleDeployment');
+const { createSabCollector, createConnectionCollector } = require('./lib/serviceCollectors');
+const { applyCollectorSettings, connectionCollectorConfig } = require('./lib/serviceCollectorSettings');
 const { loadSocialSettings, saveSocialSettings } = require('./social/router');
 const siteEmbeddings = require('./social/embeddings');
 const agentBoardContext = require('./lib/agentBoardContext');
@@ -770,6 +776,8 @@ function defaultIntegrations(settings = {}) {
     sonarrApiKey: process.env.SONARR_API_KEY || '',
     sabnzbdUrl: process.env.SABNZBD_URL || '',
     sabnzbdApiKey: process.env.SABNZBD_API_KEY || '',
+    sabnzbdMonitoringEnabled: false,
+    connectionMonitoring: { enabled: false },
     bazarrUrl: process.env.BAZARR_URL || '',
     bazarrApiKey: process.env.BAZARR_API_KEY || '',
     profilarrUrl: process.env.PROFILARR_URL || '',
@@ -1261,11 +1269,20 @@ const UPLOADS_DIR = path.join(__dirname, 'public', 'uploads');
 }
 // --- SECURITY: Static files with cache headers, no directory listing ---
 // --- PERFORMANCE: Long-lived cache for immutable assets (JS/CSS/models/images) ---
+app.use((req, res, next) => createProductModuleAdmission(productModules, {
+  reconcileEnabled: (request, requirement) => {
+    if (requirement.id !== 'media' || requirement.installedOnly && !['GET', 'HEAD'].includes(request.method)
+        || sessionGuard.evaluateSession(request) !== sessionGuard.SESSION_OK) return;
+    return productModules.reconcile('media');
+  },
+  logError: (error, id) => logger.error('app', 'Module admission reconciliation failed', { id, message: error.message }),
+})(req, res, next));
+
 app.get(['/', '/index.html'], (req, res) => {
   const template = fs.readFileSync(path.join(__dirname, 'public', 'index.html'), 'utf8');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.setHeader('Pragma', 'no-cache');
-  res.type('html').send(renderSiteIndex(template, readJSON('content.json'), instancePresentationSettings?.identity));
+  res.type('html').send(renderSiteIndex(template, moduleContentView(readJSON('content.json')), instancePresentationSettings?.identity));
 });
 
 app.use(express.static(path.join(__dirname, 'public'), {
@@ -1418,6 +1435,54 @@ app.use('/api/auth/passkey', createPasskeyLoginRouter({
 app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, users: dal.users,
   microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')) }));
 
+const moduleAdministrator = createAdministratorGuard({
+  users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+});
+app.get('/api/admin/modules', requireAuth, moduleAdministrator, async (req, res) => {
+  try { await productModules.reconcile('media'); }
+  catch (error) { logger.error('app', 'Media lifecycle refresh unconfirmed', { message: error.message }, req.ip); }
+  try { res.json({ modules: await productModules.list(), selection: productModules.snapshot() }); }
+  catch (error) {
+    logger.error('app', 'Product module status failed', { message: error.message }, req.ip);
+    res.status(503).json({ error: 'Module status unavailable' });
+  }
+});
+app.get('/api/admin/storage/status', requireAuth, moduleAdministrator, async (req, res) => {
+  const [postgres, redis] = await Promise.allSettled([dal.getPool().query('SELECT 1'), pingRedis(getSavedRedisConfig())]);
+  res.json({ postgres: postgres.status === 'fulfilled', tables: postgres.status === 'fulfilled',
+    redis: redis.status === 'fulfilled', redisConfig: getSavedRedisConfig(),
+    redisError: redis.status === 'fulfilled' ? null : 'Redis probe failed; status unknown' });
+});
+app.use('/api/admin/storage', requireAuth, moduleAdministrator, verifyCsrfUnsafe, (req, res, next) => {
+  if (!['/settings', '/embeddings/rebuild', '/test-db'].includes(req.path)) return next();
+  if (req.path === '/settings' && !productModules.isInstalled('social')) {
+    if (req.method !== 'GET' && Object.keys(req.body || {}).some(key => !['postgres', 'redis', 'embeddings'].includes(key))) {
+      return res.status(409).json({ error: 'Install Social before changing provider settings' });
+    }
+    if (req.method === 'GET') {
+      const originalJson = res.json.bind(res);
+      res.json = value => {
+        const { postgres, redis, embeddings } = value;
+        return originalJson({ postgres, redis, embeddings });
+      };
+    }
+  }
+  const originalUrl = req.url;
+  req.url = '/api/admin' + req.url;
+  social.router(req, res, error => { req.url = originalUrl; next(error); });
+});
+app.post('/api/admin/modules/:id/:action', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
+  if (Object.keys(req.body || {}).length) return res.status(400).json({ error: 'Module actions accept no deployment parameters' });
+  try {
+    const state = await productModules.transition(req.params.id, req.params.action, req.session.username);
+    dal.audit.log(req.session.username, `module.${req.params.action}`, { module: req.params.id, ...state }, req.ip);
+    res.json({ module: req.params.id, ...state, dataPreserved: true });
+  } catch (error) {
+    logger.error('app', 'Product module transition failed', { module: req.params.id, message: error.message }, req.ip);
+    res.status(error instanceof TypeError ? 400 : 503).json({ error: error.message });
+  }
+});
+
 app.use('/api/admin/openclaw/copilot', createCopilotAuthRouter({
   manager: copilotAuthManager,
   requireAuth,
@@ -1452,6 +1517,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     requireToken: requireFrostToken,
     writeLimiter: frostIngestLimiter,
     readEnabledWidgets: () => frostEnabledWidgetIds(),
+    widgetAvailable: id => productModules.widgetEnabled(id),
     readInfrastructure: async () => {
       const checkedAt = Date.now();
       return { checkedAt: new Date(checkedAt).toISOString(),
@@ -1666,8 +1732,17 @@ app.get('/api/content', (req, res) => {
       sectionVersions: contentSections.sectionVersions(content),
     }
     : {};
-  res.json({ ...(authed ? content : publicContentView(content)), ...extra, authenticated: authed });
+  const editor = req.query.editor === '1' && authed;
+  const view = editor ? content : moduleContentView(content);
+  res.json({ ...(authed ? view : publicContentView(view)), ...extra, authenticated: authed,
+    productModules: productModules.snapshot().modules });
 });
+
+function moduleContentView(content) {
+  if (!content || !Array.isArray(content.sections)) return content;
+  return { ...content, sections: content.sections.filter(section =>
+    productModules.templateEnabled(section.template) && productModules.templateEnabled(section.id)) };
+}
 
 // ---- FROST COMMAND CENTER API ----
 // Roles and reports persist as instance data; legacy publisher API stays intact.
@@ -2643,7 +2718,7 @@ app.get('/api/frost/pulse', requireAuth, async (req, res) => {
 // removal is reversible in the catalogue, while an admin-disabled widget is
 // not offered to any client.
 function frostEnabledWidgetIds(settings = normalizeSettingsStore(readJSON('settings.json')).settings) {
-  const enabled = normalizeWidgetIds(settings.frostWidgets && settings.frostWidgets.enabled);
+  const enabled = normalizeWidgetIds(settings.frostWidgets && settings.frostWidgets.enabled).filter(id => productModules.widgetEnabled(id));
   const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
   return resolveWeatherConfig(integrations).enabled ? enabled : enabled.filter(id => id !== 'weather');
 }
@@ -2669,7 +2744,7 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
   res.json({
-    catalog: publicWidgetCatalog(enabled),
+    catalog: publicWidgetCatalog(enabled).filter(item => productModules.widgetEnabled(item.id)),
     enabled,
     presentation: {
       type: WIDGET_PRESENTATION_TYPE,
@@ -3045,6 +3120,7 @@ app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {
       },
       username: req.session.username,
       dal,
+      includeSocial: productModules.isEnabled('social'),
       homeAssistant: {
         ...homeAssistant,
         listTools: listMcpToolsCached,
@@ -3168,6 +3244,96 @@ app.post('/api/frost/browser/tasks/:id/stop', requireAuth, verifyCsrf, async (re
 // note at the top of lib/architecture/topology.js for why this content is
 // served from an API rather than shipped as a static page.
 const instanceSettingsRepository = createInstanceSettingsRepository(dal.getPool());
+const productModules = createProductModuleLifecycle({
+  repository: instanceSettingsRepository,
+  hooks: {
+    tubeqr: { start: () => getTubeqrRouter().start(), stop: () => tubeqrRouter?.stop() },
+    social: { install: () => social.install(), start: () => social.init(moduleServer, moduleSessionParser), stop: () => social.stop() },
+    media: {
+      beforeTransition: () => setKometaModuleMarker(false),
+      start: async () => { await setMediaModuleActivity(true); await syncServiceCollectors(); },
+      stop: async () => {
+        await sabCollector.stop();
+        await connectionCollector.stop();
+        try { await setMediaModuleActivity(false); }
+        finally { if (connectionMonitoringEnabled()) connectionCollector.start(); }
+      },
+      reconcile: () => setMediaModuleActivity(true),
+    },
+  },
+  readiness: moduleReadiness,
+  provision: async (id, action) => {
+    if (id !== 'media') return;
+    const integrations = mediaProcessingIntegrations();
+    if (!moduleDeploymentReady() && !integrations.mediaWorkerUrl && !fs.existsSync(KOMETA_CONFIG_FILE)) return;
+    await requestModuleDeployment(id, action);
+  },
+});
+let moduleServer = null;
+let moduleSessionParser = null;
+social.configureActivity(() => productModules.isEnabled('social'));
+
+const connectionMonitoringEnabled = () => mediaProcessingIntegrations().connectionMonitoring?.enabled === true;
+const sabMonitoringEnabled = () => productModules.isEnabled('media')
+  && mediaProcessingIntegrations().sabnzbdMonitoringEnabled === true;
+const collectorErrors = meta => logger.error('app', 'Service collector measurement failed', meta);
+const sabCollector = createSabCollector({
+  readConfig: () => ({ integrations: mediaProcessingIntegrations(), env: process.env }),
+  enabled: sabMonitoringEnabled,
+  stateFile: path.join(DATA_DIR, 'collector-state', 'sabnzbd.json'),
+  logError: collectorErrors,
+});
+const connectionCollector = createConnectionCollector({
+  readConfig: () => connectionCollectorConfig(mediaProcessingIntegrations()),
+  enabled: connectionMonitoringEnabled,
+  mediaEnabled: () => productModules.isEnabled('media'),
+  logError: collectorErrors,
+});
+async function syncServiceCollectors() {
+  if (sabMonitoringEnabled()) sabCollector.start();
+  else await sabCollector.stop();
+  if (connectionMonitoringEnabled()) connectionCollector.start();
+  else await connectionCollector.stop();
+}
+
+async function moduleReadiness(id) {
+  if (id === 'tubeqr') return getTubeqrRouter().readiness();
+  const integrations = mediaProcessingIntegrations();
+  if (id === 'social') {
+    const settings = loadSocialSettings();
+    const configured = ['linkedin', 'instagram'].some(provider => settings[provider]?.clientId && settings[provider]?.clientSecret);
+    return { status: configured ? 'unverified' : 'degraded', missing: configured ? [] : ['provider credentials and connected accounts'] };
+  }
+  if (id === 'media') {
+    const configured = ['plexUrl', 'radarrUrl', 'sonarrUrl', 'mediaWorkerUrl'].some(key => integrations[key]);
+    return { status: configured ? 'unverified' : 'degraded', missing: configured ? [] : ['selected media providers'] };
+  }
+  return { status: 'unverified', description: 'Demand-driven evidence; inspect configured sources, not inferred health.' };
+}
+
+function setKometaModuleMarker(enabled) {
+  const marker = path.join(KOMETA_JOB_DIR, '.disabled');
+  if (fs.existsSync(KOMETA_CONFIG_FILE) || fs.existsSync(KOMETA_JOB_DIR)) {
+    fs.mkdirSync(KOMETA_JOB_DIR, { recursive: true });
+    if (enabled) {
+      try { fs.unlinkSync(marker); } catch (error) { if (error.code !== 'ENOENT') throw error; }
+    } else fs.writeFileSync(marker, 'Media module disabled\n', { mode: 0o600 });
+  }
+}
+
+async function setMediaModuleActivity(enabled) {
+  if (!enabled) setKometaModuleMarker(false);
+  const integrations = mediaProcessingIntegrations();
+  if (integrations.mediaWorkerUrl) {
+    const receipt = await mediaProcessing.request(integrations, '/lifecycle', {
+      method: 'POST', body: { enabled },
+      owner: crypto.createHash('sha256').update('athena-module-lifecycle').digest('hex'),
+      signal: AbortSignal.timeout(10000),
+    });
+    if (receipt.enabled !== enabled) throw new Error('Media lifecycle state was not confirmed');
+  }
+  if (enabled) setKometaModuleMarker(true);
+}
 const architectureConfig = createArchitectureConfig(instanceSettingsRepository);
 const { createNativeInventoryBridge, createInventoryAdminHandler } = require('./lib/nativeInventoryBridge');
 const nativeInventory = createNativeInventoryBridge();
@@ -5589,6 +5755,8 @@ function contentSanitiseError(errors) {
 app.put('/api/admin/content', requireAuth, verifyCsrf, (req, res) => {
   const { content, errors } = contentSections.sanitizeContent(req.body, readJSON('content.json') || {});
   if (errors.length) return res.status(400).json(contentSanitiseError(errors));
+  const compositionError = productModules.compositionError(content, readJSON('content.json'));
+  if (compositionError) return res.status(409).json({ error: compositionError, code: 'MODULE_NOT_INSTALLED' });
 
   dal.audit.log(req.session.username, 'content_updated', null, req.ip);
   console.log(`[ADMIN] Content updated by ${req.session.username}`);
@@ -5668,6 +5836,8 @@ app.put('/api/admin/content/section/:id', requireAuth, verifyCsrf, (req, res) =>
   const merged = contentSections.mergeSectionPatch(sections[index], req.body);
   const { section, errors } = contentSections.sanitizeSection(merged, index);
   if (errors.length) return res.status(400).json(contentSanitiseError(errors));
+  const compositionError = productModules.compositionError({ sections: [section] }, content);
+  if (compositionError) return res.status(409).json({ error: compositionError, code: 'MODULE_NOT_INSTALLED' });
 
   const updatedSections = sections.slice();
   updatedSections[index] = section;
@@ -6282,7 +6452,7 @@ app.get('/myspace/:path', (req, res) => {
 });
 
 // ---- TUBEQR API ----
-app.use('/tubeqr', requireAuth, verifyCsrfUnsafe, tubeqrRouter);
+app.use('/tubeqr', requireAuth, verifyCsrfUnsafe, (req, res, next) => getTubeqrRouter()(req, res, next));
 
 // ---- INTEGRATIONS CONFIG ----
 // GET integrations (masked secrets)
@@ -6584,6 +6754,13 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   // independence the admin screen promises in its own copy. Pinned by
   // tests/mcp-settings-independence.js.
   Object.assign(updated, applyMcpSettings(updated, body));
+  try {
+    Object.assign(updated, applyCollectorSettings(updated, body));
+    if (updated.connectionMonitoring?.enabled) connectionCollectorConfig(updated);
+  } catch (error) {
+    if (error.code === 'COLLECTOR_INVALID_INPUT') return res.status(400).json({ error: error.message });
+    throw error;
+  }
 
   // Microsoft Auth
   Object.assign(updated, sanitizeMicrosoftAuth(updated, body));
@@ -6640,6 +6817,11 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   for (const key of [...architectureService.ARCHITECTURE_ENDPOINT_KEYS, 'architectureDiscovery']) delete updated[key];
   settings.integrations = updated;
   if (!await persistSettingsForRequest(req, res, settings, 'integration settings')) return;
+  try { await syncServiceCollectors(); }
+  catch (error) {
+    logger.error('app', 'Persisted collector configuration lifecycle failed', { message: error.message });
+    return res.status(503).json({ error: 'Settings persisted; collector lifecycle was not confirmed' });
+  }
 
   if (body.redis && typeof body.redis === 'object') {
     const socialSettings = loadSocialSettings();
@@ -10094,6 +10276,11 @@ initData().then(async () => {
     legacy: importLegacySettings,
     settings: legacySettings.settings,
   });
+  await productModules.initialize({
+    fresh: process.env.ATHENA_INSTANCE_MODE === 'clean',
+    settings: { ...readJSON('settings.json'), integrations: mediaProcessingIntegrations() },
+    content: readJSON('content.json'), social: loadSocialSettings(true),
+  });
   instancePresentationRouter = createInstancePresentationRouter({
     repository: settingsRepository,
     requireAuth,
@@ -10242,10 +10429,18 @@ initData().then(async () => {
     cookie: SESSION_COOKIE_OPTIONS,
   });
 
-  // Initialize Social module (WebSocket + worker + DB)
-  social.init(server, sessionParser).catch(err => {
-    console.warn('[Social] Init warning:', err.message);
-  });
+  moduleServer = server;
+  moduleSessionParser = sessionParser;
+  try { await productModules.startEnabled(); }
+  catch (error) { logger.error('app', 'Product module startup degraded', { message: error.message }); }
+  await syncServiceCollectors();
+  if (productModules.isInstalled('media') && !productModules.isEnabled('media')) {
+    const integrations = mediaProcessingIntegrations();
+    if (integrations.mediaWorkerUrl || fs.existsSync(KOMETA_JOB_DIR)) {
+      try { await setMediaModuleActivity(false); }
+      catch (error) { logger.error('app', 'Inactive Media shutdown not confirmed', { message: error.message }); }
+    }
+  }
 
   // WebSocket proxy for /api/ai/realtime → configured realtime pipeline
   const { WebSocketServer } = require('ws');
@@ -10322,7 +10517,13 @@ initData().then(async () => {
     const url = new URL(req.url, `http://${req.headers.host}`);
 
     // Social WS is handled by social/ws.js via its own listener — skip here
-    if (url.pathname === '/social/ws') return;
+    if (url.pathname === '/social/ws') {
+      if (!productModules.isEnabled('social')) {
+        socket.write('HTTP/1.1 409 Conflict\r\n\r\n');
+        socket.destroy();
+      }
+      return;
+    }
 
     // All voice WebSocket routes go through the identical hardening below
     // (origin allowlist, signed-session check, per-IP connection cap); only the

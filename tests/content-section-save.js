@@ -278,6 +278,7 @@ function fakeRes() {
   const audits = [];
   const deps = {
     contentSections,
+    productModules: { compositionError: () => null },
     // Supplied because the shipped handler now calls it to report which fields
     // the PUBLIC copy will lose. The real function, not a stub: this file's
     // whole premise is that it runs the code that ships, and a stub here would
@@ -623,6 +624,8 @@ function fakeRes() {
   let migrations = 0;
   const contentDeps = {
     sessionGuard, contentSections, publicContentView: publicContext.publicContentView,
+    productModules: { snapshot: () => ({ modules: {} }) },
+    moduleContentView: content => content,
     readJSON: () => safeDocument,
     migrateInfraLinksIntoContent: () => { migrations++; },
     getSectionTitleFallbacks: () => ({ public: 'Public' }), console,
@@ -633,7 +636,7 @@ function fakeRes() {
     const res = fakeRes();
     res.headers = {};
     res.set = (key, value) => { res.headers[key] = value; };
-    handler({ session }, res);
+    handler({ session, query: {} }, res);
     assert.equal(res.statusCode, 200);
     assert.match(res.headers['Cache-Control'], /no-store/);
     assert.equal(res.headers.Vary, 'Cookie');

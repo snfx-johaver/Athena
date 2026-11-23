@@ -1,0 +1,465 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const os = require('node:os');
+const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
+const { createRequire } = require('node:module');
+const { normalizeSelection, migrateSelection, seedModuleSelection } = require('../lib/productModules');
+const { applyCollectorSettings, connectionCollectorConfig } = require('../lib/serviceCollectorSettings');
+const { createProductModuleLifecycle } = require('../lib/productModuleLifecycle');
+const { routeRequirement, createProductModuleAdmission } = require('../lib/productModuleRoutes');
+const { requestModuleDeployment } = require('../lib/productModuleDeployment');
+const { atomicJson } = require('../lib/updateSpool');
+const { presentationCatalog } = require('../lib/frostPresentation');
+
+function repository(seed) {
+  let stored = seed ? structuredClone(seed) : null;
+  return {
+    async setIfAbsent(_scope, _key, value) { stored ||= structuredClone(value); return structuredClone(stored); },
+    async set(_scope, _key, value) { stored = structuredClone(value); return structuredClone(stored); },
+    read() { return structuredClone(stored); },
+  };
+}
+
+async function lifecycleCases() {
+  const empty = normalizeSelection({ version: 1, modules: {} });
+  assert.ok(Object.values(empty.modules).every(state => !state.installed && !state.enabled));
+  assert.throws(() => normalizeSelection({ version: 1, modules: ['media'] }), /Expected module selection/);
+  assert.throws(() => normalizeSelection({ version: 1, modules: { typo: {} } }), /Unknown product/);
+  assert.throws(() => normalizeSelection({ version: 1, modules: { media: { installed: false, enabled: true } } }), /Invalid installation/);
+  assert.throws(() => normalizeSelection({ version: 1, modules: { media: null } }), /Invalid installation/);
+  assert.throws(() => normalizeSelection({ version: 1, modules: {}, images: {} }), /Unknown module selection/);
+  const evidence = {
+    settings: { integrations: { radarrUrl: 'https://media.example.test' } },
+    content: { sections: [{ id: 'tubeqr', template: 'builtin', visible: true },
+      { id: 'old-architecture', template: 'architecture', visible: false }] },
+  };
+  const migrated = migrateSelection(evidence);
+  assert.equal(migrated.modules.tubeqr.enabled, true);
+  assert.equal(migrated.modules.media.enabled, true);
+  assert.equal(migrated.modules.architecture.installed, false);
+  assert.deepEqual(migrateSelection({ ...evidence, fresh: true }), empty);
+  const saved = repository(empty);
+  assert.deepEqual(await seedModuleSelection(saved, migrated), empty, 'installer seed preserves authoritative existing state');
+  const calls = [];
+  let failStart = false;
+  const lifecycle = createProductModuleLifecycle({
+    repository: saved,
+    hooks: { social: {
+      start() { assert.equal(lifecycle.isEnabled('social'), true); calls.push('start'); if (failStart) throw new Error('start unavailable'); },
+      stop() { assert.equal(lifecycle.isEnabled('social'), false); calls.push('stop'); },
+    } },
+    provision: async (id, action) => { calls.push(`${id}:${action}`); },
+  });
+  await lifecycle.initialize(evidence);
+  assert.deepEqual(saved.read(), empty, 'existing authoritative empty selection must not be remigrated');
+  await assert.rejects(lifecycle.transition('social', 'enable'), /Install/);
+  await lifecycle.transition('social', 'install');
+  assert.deepEqual(lifecycle.get('social'), { installed: true, enabled: false });
+  await lifecycle.transition('social', 'enable');
+  assert.equal(lifecycle.isEnabled('social'), true);
+  await lifecycle.transition('social', 'disable');
+  assert.equal(lifecycle.isInstalled('social'), true);
+  assert.equal(lifecycle.isEnabled('social'), false);
+  assert.deepEqual(calls, ['social:install', 'social:enable', 'start', 'stop', 'social:disable']);
+  failStart = true;
+  await assert.rejects(lifecycle.transition('social', 'enable'), /start unavailable/);
+  assert.equal(saved.read().modules.social.enabled, false);
+  assert.equal((await lifecycle.list()).find(item => item.id === 'social').health.status, 'degraded');
+  failStart = false;
+  await lifecycle.transition('social', 'enable');
+  await lifecycle.transition('social', 'uninstall');
+  assert.equal(lifecycle.isInstalled('social'), false);
+  assert.equal(lifecycle.templateEnabled('social'), false);
+  assert.equal(lifecycle.widgetEnabled('curator-galaxy'), false);
+  assert.equal(lifecycle.widgetEnabled('agent-curator'), false);
+  assert.equal(lifecycle.widgetEnabled('agent-grid'), true, 'native Grid evidence and identity remain Core');
+  assert.equal(lifecycle.widgetEnabled('spotify'), true, 'native music is independently owned');
+  const native = presentationCatalog(['curator-galaxy', 'routing-flow', 'spotify'], id => lifecycle.widgetEnabled(id));
+  assert.equal(native.catalog.some(item => item.id === 'curator-galaxy'), false);
+  assert.equal(native.catalog.some(item => item.id === 'routing-flow'), false);
+  assert.equal(native.catalog.some(item => item.id === 'spotify'), true);
+  assert.equal(native.evidence.infrastructure.tool, 'infrastructure_inspect', 'shared native evidence stays available');
+  assert.equal(lifecycle.templateEnabled('command'), true, 'native boards are Core');
+  assert.match(lifecycle.compositionError({ sections: [{ id: 'new-grid', template: 'architecture' }] }), /Install Architecture/);
+  assert.equal(lifecycle.compositionError({ sections: [{ id: 'old-grid', template: 'architecture', title: 'Retained data' }] },
+    { sections: [{ id: 'old-grid', template: 'architecture' }] }), null, 'withdrawal must not delete retained editor data');
+  const startup = createProductModuleLifecycle({
+    repository: repository(normalizeSelection({ version: 1, modules: {
+      social: { installed: true, enabled: true }, tubeqr: { installed: true, enabled: true },
+    } })),
+    hooks: { tubeqr: { start() { throw new Error('tools unavailable'); }, stop() {} },
+      social: { start() { calls.push('social-after-failed-tubeqr'); } } },
+  });
+  await startup.initialize({ fresh: true });
+  await assert.rejects(startup.startEnabled(), /tools unavailable/);
+  assert.equal(startup.isEnabled('tubeqr'), false);
+  assert.ok(calls.includes('social-after-failed-tubeqr'), 'one startup failure must not skip other selected modules');
+  return lifecycle;
+}
+
+async function reconciliationCases() {
+  const calls = [];
+  const saved = repository(normalizeSelection({ version: 1, modules: { media: { installed: true, enabled: true } } }));
+  const persist = saved.set;
+  saved.set = async (...args) => { calls.push('persist:' + args[2].modules.media.enabled); return persist(...args); };
+  let release, failHandshake = false;
+  const lifecycle = createProductModuleLifecycle({
+    repository: saved,
+    hooks: { media: {
+      beforeTransition() { calls.push('marker:disable'); },
+      stop() { calls.push('stop'); },
+      reconcile: async () => { calls.push('handshake'); if (failHandshake) throw new Error('Worker echo missing'); await new Promise(resolve => { release = resolve; }); },
+    } },
+  });
+  await lifecycle.initialize();
+  const first = lifecycle.reconcile('media');
+  const second = lifecycle.reconcile('media');
+  assert.equal(first, second, 'concurrent request reconciliations share one handshake');
+  await new Promise(resolve => setImmediate(resolve));
+  const disabled = lifecycle.transition('media', 'disable');
+  release();
+  await first;
+  await disabled;
+  assert.deepEqual(calls, ['handshake', 'marker:disable', 'persist:false', 'stop']);
+  await lifecycle.reconcile('media');
+  assert.equal(calls.filter(call => call === 'handshake').length, 1, 'disabled selection cannot re-arm a restarted operator');
+  await lifecycle.transition('media', 'enable');
+  failHandshake = true;
+  const response = { status(code) { this.code = code; return this; }, json(value) { this.value = value; } };
+  let admitted = false;
+  await createProductModuleAdmission(lifecycle, {
+    reconcileEnabled: () => lifecycle.reconcile('media'), logError() {},
+  })({ path: '/api/curator/processing/status', method: 'GET' }, response, () => { admitted = true; });
+  assert.equal(admitted, false);
+  assert.equal(response.code, 503);
+  assert.equal(lifecycle.isEnabled('media'), false, 'an unconfirmed lifecycle echo cannot admit activity');
+  assert.equal(saved.read().modules.media.enabled, true, 'request reconciliation does not invent a persisted operator flag');
+
+  let stopped = false;
+  const failing = createProductModuleLifecycle({
+    repository: { ...repository(normalizeSelection({ version: 1, modules: { social: { installed: true, enabled: true } } })),
+      async set() { throw new Error('PostgreSQL unavailable'); } },
+    hooks: { social: { start() { throw new Error('Activation failed'); }, stop() { stopped = true; } } },
+  });
+  await failing.initialize();
+  await assert.rejects(failing.startEnabled(), /disabling persistence failed/);
+  assert.equal(stopped, true, 'cleanup still runs when persisting disabled state fails');
+  assert.equal(failing.isEnabled('social'), false, 'failed persistence cannot admit a partly-started module');
+
+  let withdrawalStopped = false, rearmed = false;
+  const withdrawal = createProductModuleLifecycle({
+    repository: { ...repository(normalizeSelection({ version: 1, modules: { media: { installed: true, enabled: true } } })),
+      async set() { throw new Error('PostgreSQL unavailable'); } },
+    hooks: { media: { stop() { withdrawalStopped = true; }, reconcile() { rearmed = true; } } },
+  });
+  await withdrawal.initialize();
+  await assert.rejects(withdrawal.transition('media', 'disable'), /PostgreSQL unavailable/);
+  assert.equal(withdrawalStopped, true, 'failed withdrawal persistence still stops active work');
+  assert.equal(withdrawal.isEnabled('media'), false);
+  assert.equal(withdrawal.snapshot().modules.media.enabled, true, 'failed persistence cannot fabricate a DB selection change');
+  await assert.rejects(withdrawal.reconcile('media'), /Retry the failed/);
+  assert.equal(rearmed, false, 'status refresh cannot re-arm a failed explicit withdrawal');
+}
+
+function collectorSettingsCases() {
+  const current = { sabnzbdMonitoringEnabled: true,
+    connectionMonitoring: { enabled: true, groupIds: ['media'], intervalMs: 45000 } };
+  assert.equal(applyCollectorSettings(current, {}).sabnzbdMonitoringEnabled, true);
+  assert.deepEqual(applyCollectorSettings(current, { connectionMonitoring: { enabled: false } }).connectionMonitoring.groupIds, ['media']);
+  assert.throws(() => applyCollectorSettings({}, { sabnzbdMonitoringEnabled: 'true' }), /boolean/);
+  assert.throws(() => applyCollectorSettings({}, { connectionMonitoring: { bearerToken: 'not-a-setting' } }), /Invalid connection/);
+  assert.throws(() => applyCollectorSettings({}, { connectionMonitoring: { intervalMs: 14999 } }), /interval/);
+  assert.throws(() => applyCollectorSettings({}, { connectionMonitoring: { enabled: true, groupIds: ['whatsapp'] } }), /multiplexing/);
+  const integrations = applyCollectorSettings({
+    mcpServers: [{ id: 'whatsapp', url: 'https://proxy.example.test/mcp', enabled: false }],
+  }, { connectionMonitoring: { enabled: true, groupIds: ['whatsapp'], whatsappMultiplexed: true, signalEnabled: true } });
+  const result = connectionCollectorConfig(integrations, { SIGNAL_API_URL: 'https://signal.example.test', SIGNAL_API_TOKEN: 'private' });
+  assert.deepEqual(result.groups, [{ id: 'whatsapp', url: 'https://proxy.example.test/mcp', multiplexed: true }]);
+  assert.equal(integrations.mcpServers[0].enabled, false, 'independent monitoring never grants chat tool delivery');
+  assert.equal(result.signal.bearerToken, 'private');
+  assert.equal(Object.hasOwn(integrations.connectionMonitoring, 'bearerToken'), false);
+  assert.throws(() => connectionCollectorConfig(integrations, {}), /private SIGNAL_API_URL/);
+}
+
+async function installedSchemaCases() {
+  let schemas = 0, starts = 0;
+  const lifecycle = createProductModuleLifecycle({
+    repository: repository(),
+    hooks: { social: { install() { schemas++; }, start() { starts++; } } },
+  });
+  await lifecycle.initialize({ fresh: true });
+  await lifecycle.startEnabled();
+  assert.equal(schemas, 0, 'fresh uninstalled modules do not prepare product persistence');
+  await lifecycle.transition('social', 'install');
+  assert.equal(schemas, 1, 'installation prepares configuration tables even when disabled');
+  assert.equal(starts, 0);
+  await lifecycle.startEnabled();
+  assert.equal(starts, 0, 'seeded installed/disabled modules cannot start workers');
+
+  const filename = path.join(__dirname, '..', 'social', 'index.js');
+  const calls = [];
+  const context = {
+    module: { exports: {} }, console,
+    require(name) {
+      if (name === './router') return { router: {}, loadSocialSettings: () => ({ postgres: {} }) };
+      if (name === './db') return {
+        getPool: () => ({ connect: async () => ({ query: async () => calls.push('probe'), release: () => calls.push('release') }) }),
+        migrate: async () => calls.push('schema'),
+      };
+      if (name === './queue') return { setActivityGuard() {}, startWorker: () => calls.push('worker') };
+      if (name === './reconcile') return {};
+      if (name === './ws') return { init: () => calls.push('listener') };
+      throw new Error('Unexpected install dependency: ' + name);
+    },
+  };
+  vm.runInNewContext(fs.readFileSync(filename, 'utf8'), context, { filename });
+  await context.module.exports.install();
+  await context.module.exports.install();
+  assert.deepEqual(calls, ['probe', 'release', 'schema'], 'Social install is bounded/idempotent with no worker/listener launch');
+}
+
+async function mediaHookCases() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const marker = source.match(/^function setKometaModuleMarker\([^]*?^}/m)?.[0];
+  const activity = source.match(/^async function setMediaModuleActivity\([^]*?^}/m)?.[0];
+  const hooks = source.match(/^    media: \{[^]*?^      reconcile:[^]*?^    },/m)?.[0];
+  assert.ok(marker && activity && hooks, 'exercise the shipped Media transport and collector stop ownership');
+  const events = [];
+  let echo = true, completeSab;
+  const context = {
+    path, crypto: require('node:crypto'), AbortSignal,
+    KOMETA_JOB_DIR: 'fixture-jobs', KOMETA_CONFIG_FILE: 'fixture-config',
+    fs: { existsSync: () => true, mkdirSync() {},
+      writeFileSync() { events.push('marker:disable'); }, unlinkSync() { events.push('marker:enable'); } },
+    mediaProcessingIntegrations: () => ({ mediaWorkerUrl: 'https://worker.example.test', mediaWorkerToken: 'private' }),
+    mediaProcessing: { request: async (_config, endpoint, options) => {
+      assert.equal(endpoint, '/lifecycle');
+      assert.equal(options.method, 'POST');
+      assert.deepEqual(Object.keys(options.body), ['enabled']);
+      assert.match(options.owner, /^[a-f0-9]{64}$/);
+      events.push('worker:' + options.body.enabled);
+      return { enabled: echo };
+    } },
+    sabCollector: { stop: () => new Promise(resolve => { completeSab = () => { events.push('sab:stopped'); resolve(); }; }) },
+    connectionCollector: { async stop() { events.push('connections:stopped'); }, start() { events.push('connections:core-start'); } },
+    connectionMonitoringEnabled: () => true, syncServiceCollectors: async () => {},
+  };
+  vm.createContext(context);
+  vm.runInContext(marker + '\n' + activity + `\nconst hooks={${hooks}};`, context);
+  await context.setMediaModuleActivity(true);
+  assert.deepEqual(events, ['worker:true', 'marker:enable'], 'Kometa admission opens only after a confirmed worker echo');
+  events.length = 0;
+  echo = false;
+  await assert.rejects(context.setMediaModuleActivity(true), /not confirmed/);
+  assert.deepEqual(events, ['worker:true'], 'an invalid echo never opens Kometa dispatch');
+  events.length = 0;
+  const stopped = vm.runInContext('hooks.media.stop()', context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(events, [], 'Media disable awaits SAB abort/settlement before proceeding');
+  completeSab();
+  await stopped;
+  assert.deepEqual(events, ['sab:stopped', 'connections:stopped', 'marker:disable', 'worker:false', 'connections:core-start']);
+}
+
+function admissionCases(lifecycle) {
+  const policy = (path, method = 'GET', body) => routeRequirement({ path, method, body });
+  assert.deepEqual(policy('/tubeqr/api/qr/generate', 'POST'), { id: 'tubeqr' });
+  assert.deepEqual(policy('/apps/tubeqr/index.html'), { id: 'tubeqr' });
+  assert.deepEqual(policy('/api/curator/processing/review', 'POST', { action: 'cancel' }), { id: 'media', installedOnly: true });
+  assert.equal(policy('/api/curator/processing/review', 'POST', { action: 'accept' }).installedOnly, false);
+  assert.equal(policy('/api/curator/processing/batches/action', 'POST', { action: 'resume' }).installedOnly, false);
+  assert.equal(policy('/api/curator/overview').installedOnly, false, 'disabled modules cannot keep provider polling active');
+  assert.equal(policy('/api/curator/processing/history').installedOnly, true, 'disabled modules retain inspection and cancellation');
+  assert.equal(policy('/api/architecture/topology').id, 'architecture');
+  assert.equal(policy('/api/architecture/ollama'), null);
+  assert.equal(policy('/api/admin/architecture/bindings/unifi'), null);
+  assert.equal(policy('/api/frost/media/execute', 'POST'), null, 'native music must remain independent of library Media');
+  let next = false;
+  const response = { status(code) { this.code = code; return this; }, json(value) { this.value = value; } };
+  createProductModuleAdmission(lifecycle)({ path: '/tubeqr/api/video/download/start', method: 'POST' }, response, () => { next = true; });
+  assert.equal(next, false);
+  assert.equal(response.code, 404);
+  assert.equal(response.value.code, 'MODULE_NOT_INSTALLED');
+}
+
+async function moduleUiCases() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'admin.js'), 'utf8');
+  const body = source.match(/^  async function loadProductModules\([^]*?^  \}/m)?.[0];
+  assert.ok(body, 'test the shipped Admin module controls');
+  class Element {
+    constructor() { this.children = []; this.dataset = {}; this.listeners = {}; this.classList = { toggle() {} }; }
+    append(...children) { this.children.push(...children); }
+    appendChild(child) { this.append(child); }
+    replaceChildren() { this.children = []; }
+    addEventListener(name, callback) { this.listeners[name] = callback; }
+  }
+  const nodes = new Map();
+  const node = id => { if (!nodes.has(id)) nodes.set(id, new Element()); return nodes.get(id); };
+  const lifecycle = createProductModuleLifecycle({ repository: repository() });
+  await lifecycle.initialize({ fresh: true });
+  const requests = [];
+  let failRequest = false, contentLoads = 0;
+  const context = {
+    document: { getElementById: node, createElement: () => new Element(), querySelectorAll: () => [] },
+    window: { confirm: () => true }, headers: () => ({ 'X-CSRF-Token': 'fixture' }),
+    loadContent: async () => { contentLoads++; },
+    fetch: async (url, init) => {
+      if (init.method === 'POST') {
+        requests.push({ url, body: init.body });
+        if (failRequest) return { ok: false, json: async () => ({ error: 'Provisioning UNKNOWN; inspect request' }) };
+        const [, id, action] = url.match(/\/modules\/([^/]+)\/([^/]+)$/);
+        await lifecycle.transition(id, action);
+        return { ok: true, json: async () => ({ dataPreserved: true }) };
+      }
+      return { ok: true, json: async () => ({ modules: await lifecycle.list(), selection: lifecycle.snapshot() }) };
+    },
+  };
+  vm.createContext(context);
+  vm.runInContext(`let productModuleStates={},productModuleDefinitions=[],csrfToken='fixture';
+    function moduleInstalled(id) { return productModuleStates[id]?.installed === true; }\n${body}`, context);
+  const button = text => node('modules-list').children[0].children.find(child => child.textContent === text);
+  await context.loadProductModules();
+  await button('Install').listeners.click();
+  assert.equal(lifecycle.isEnabled('tubeqr'), false, 'install is not implicit enable');
+  assert.equal(button('Configure').href, '#layout');
+  await button('Enable').listeners.click();
+  assert.equal(lifecycle.isEnabled('tubeqr'), true);
+  await button('Disable').listeners.click();
+  assert.equal(lifecycle.isInstalled('tubeqr'), true);
+  await button('Uninstall').listeners.click();
+  assert.equal(lifecycle.isInstalled('tubeqr'), false);
+  assert.equal(contentLoads, 4, 'successful actions refresh retained editor composition');
+  assert.deepEqual(requests.map(request => request.url.split('/').pop()), ['install', 'enable', 'disable', 'uninstall']);
+  assert.ok(requests.every(request => request.body === '{}'), 'Admin never supplies provisioning commands or images');
+  failRequest = true;
+  await button('Install').listeners.click();
+  assert.match(node('modules-status').textContent, /UNKNOWN/);
+  assert.equal(lifecycle.isInstalled('tubeqr'), false, 'a failed receipt must not produce installed UI state');
+}
+
+async function tubeqrCases() {
+  const filename = path.join(__dirname, '..', 'apps', 'tubeqr', 'router.js');
+  const source = fs.readFileSync(filename, 'utf8');
+  const routes = new Map();
+  const middleware = [];
+  const router = Object.assign(() => {}, {
+    use(fn) { middleware.push(fn); },
+    post(route, fn) { routes.set('POST ' + route, fn); },
+    get(route, fn) { routes.set('GET ' + route, fn); },
+  });
+  const mutations = [];
+  const spawned = [];
+  const fakeFs = { ...fs,
+    existsSync: () => false,
+    mkdirSync(dir) { mutations.push(['mkdir', dir]); },
+    rmSync() { throw new Error('Import or enable must not delete preserved downloads'); },
+  };
+  const nativeRequire = createRequire(filename);
+  const context = {
+    module: { exports: {} }, __dirname: path.dirname(filename),
+    process: { env: process.env, platform: 'win32', execPath: process.execPath },
+    require(name) {
+      if (name === 'express') return { Router: () => router };
+      if (name === 'qrcode') return { toDataURL: async () => 'data:image/png;base64,test' };
+      if (name === 'fs') return fakeFs;
+      if (name === '../../migrate/dal') return { audit: { log() {} } };
+      if (name === 'child_process') return {
+        spawnSync: () => ({ status: 0 }),
+        spawn(command, args, options) {
+          const proc = new EventEmitter();
+          proc.pid = 1000 + spawned.length;
+          proc.stdout = new EventEmitter(); proc.stderr = new EventEmitter();
+          proc.kill = () => { setImmediate(() => proc.emit('close', null)); return true; };
+          spawned.push({ command, args, options, proc });
+          if (command === 'taskkill.exe') setImmediate(() => {
+            spawned.find(child => child.proc.pid === Number(args[1])).proc.emit('close', null);
+            proc.emit('close', 0);
+          });
+          return proc;
+        },
+      };
+      return nativeRequire(name);
+    },
+    console, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, URL, AbortSignal, AbortController, Buffer,
+  };
+  const before = { TEMP: process.env.TEMP, TMP: process.env.TMP };
+  vm.runInNewContext(source, context, { filename });
+  assert.equal(mutations.length, 0, 'bundled TubeQR import must be inert');
+  assert.equal(spawned.length, 0);
+  assert.deepEqual({ TEMP: process.env.TEMP, TMP: process.env.TMP }, before);
+  const api = context.module.exports;
+  api.start();
+  assert.equal(mutations.length, 2);
+  const response = { status(code) { this.code = code; return this; }, json(value) { this.value = value; } };
+  await routes.get('POST /api/video/download/start')({ body: { url: 'https://www.youtube.com/watch?v=test' } }, response);
+  assert.ok(response.value.jobId);
+  const jobId = response.value.jobId;
+  assert.equal(spawned.length, 1);
+  assert.ok(spawned[0].options.env.TEMP.endsWith(path.join('bin', 'temp')));
+  assert.deepEqual({ TEMP: process.env.TEMP, TMP: process.env.TMP }, before);
+  await api.stop();
+  assert.deepEqual(Array.from(spawned[1].args), ['/PID', '1000', '/T', '/F'], 'Windows cancellation targets the tracked process tree, never a program name');
+  let admitted = false;
+  middleware[0]({}, response, () => { admitted = true; });
+  assert.equal(admitted, false);
+  assert.equal(response.code, 409);
+  api.start();
+  spawned[0].proc.stdout.emit('data', '[download] 60.0%');
+  // A retained job is tested directly because public admission deliberately
+  // rejects disabled endpoints before reaching this handler.
+  routes.get('GET /api/video/download/status/:jobId')({ params: { jobId } }, response);
+  assert.equal(response.value.status, 'error');
+  assert.match(response.value.error, /interrupted/);
+  await api.stop();
+}
+
+async function deploymentCases() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-module-tests-'));
+  const requests = path.join(root, 'requests'), statuses = path.join(root, 'statuses');
+  fs.mkdirSync(path.join(statuses, 'modules'), { recursive: true });
+  const env = { ATHENA_UPDATE_REQUEST_DIR: requests, ATHENA_UPDATE_STATUS_DIR: statuses };
+  try {
+    await assert.rejects(requestModuleDeployment('media', 'install', { env, timeoutMs: 20, intervalMs: 1 }), /readiness/);
+    atomicJson(path.join(statuses, 'modules', 'executor.json'), { ready: true, checkedAt: new Date().toISOString() });
+    const operation = requestModuleDeployment('media', 'install', { env, timeoutMs: 1000, intervalMs: 1 });
+    const file = fs.readdirSync(path.join(requests, 'modules'))[0];
+    const request = JSON.parse(fs.readFileSync(path.join(requests, 'modules', file), 'utf8'));
+    atomicJson(path.join(statuses, 'modules', file), { ...request, status: 'running' });
+    await new Promise(resolve => setTimeout(resolve, 5));
+    atomicJson(path.join(statuses, 'modules', file), { ...request, status: 'succeeded' });
+    assert.equal((await operation).status, 'succeeded');
+    await assert.rejects(requestModuleDeployment('media', 'enable', { env, timeoutMs: 5, intervalMs: 1 }), /not confirmed/);
+    await assert.rejects(requestModuleDeployment('media', 'enable', { env, timeoutMs: 5, intervalMs: 1 }), /pending or unknown/);
+    assert.equal(fs.readdirSync(path.join(requests, 'modules')).length, 2, 'unknown outcome must not enqueue another request');
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+async function socialAdmissionCases() {
+  const queue = require('../social/queue');
+  let queries = 0;
+  queue.setActivityGuard(() => false);
+  await assert.rejects(queue.publishToPlatform({ query() { queries++; } }, {}, {}, 'linkedin', 'user', 'post', 1), /disabled/);
+  await assert.rejects(queue.schedulePost('post', new Date().toISOString(), 'user'), /disabled/);
+  await assert.rejects(queue.getQueueStats(), /disabled/);
+  assert.equal(queries, 0, 'disabled workers must reject before account reads or token refresh');
+  queue.setActivityGuard(() => true);
+}
+
+(async () => {
+  admissionCases(await lifecycleCases());
+  await reconciliationCases();
+  collectorSettingsCases();
+  await installedSchemaCases();
+  await mediaHookCases();
+  await moduleUiCases();
+  await tubeqrCases();
+  await deploymentCases();
+  await socialAdmissionCases();
+  console.log('Product module lifecycle, admission, inert import, cancellation and deployment controls passed');
+})().catch(error => { console.error(error); process.exitCode = 1; });

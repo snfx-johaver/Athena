@@ -26,6 +26,7 @@ async function main() {
   const effectiveWidgets = vm.runInNewContext(`${serverFunction('frostEnabledWidgetIds')}; frostEnabledWidgetIds`, {
     readJSON: () => settings, normalizeSettingsStore: value => ({ settings: value }),
     defaultIntegrations: () => ({ weatherEnabled: true }), normalizeWidgetIds, resolveWeatherConfig,
+    productModules: { widgetEnabled: () => true },
   });
   assert.deepEqual(Array.from(effectiveWidgets()), ['clock']);
   settings.integrations.weatherEnabled = true;
@@ -57,6 +58,7 @@ async function main() {
   for (const flag of [undefined, 'false', 'TRUE', true]) {
     let mounted = 0;
     vm.runInNewContext(mounts, {
+      productModules: { widgetEnabled: () => true },
       process: { env: { SNFX_NATIVE_AGENT_MODE_ENABLED: flag } }, app: { use: () => { mounted++; } },
     });
     assert.equal(mounted, 0, 'Only the exact native opt-in exposes new routes');
@@ -393,6 +395,7 @@ async function main() {
   app.use(express.json({ limit: '5mb' }));
   vm.runInNewContext(mounts, {
     process: fixtureProcess, app, createFrostPresentationRouter, createKeeperRouter,
+    productModules: { widgetEnabled: () => true },
     createKeeperNativeRouter, createKeeperRepository, createKeeperExtensions,
     requireFrostKnowledgeAccess: readAuth,
     requireFrostToken: requireToken, frostIngestLimiter: (_req, _res, next) => next(),

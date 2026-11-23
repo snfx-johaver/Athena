@@ -213,6 +213,7 @@
 
   let mounted = null;
   function mount() {
+    if (!root.SNFXProductModules?.social?.enabled) return;
     const section = document.getElementById('social');
     const host = section?.querySelector('#socialInsights');
     if (!host) return;
@@ -395,5 +396,6 @@
       restoreDeepLink();
     }
   }
-  root.SNFXSocialInsights = { mount, buildView, change, lineChart };
+  root.SNFXSocialInsights = { mount, buildView, change, lineChart,
+    stop() { mounted?.destroy(); mounted?.host.replaceChildren(); mounted = null; } };
 })(typeof window !== 'undefined' ? window : globalThis);

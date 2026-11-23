@@ -13,7 +13,7 @@ const path = require('path');
 const fs = require('fs');
 const net = require('net');
 const { getPool, migrate, testConnection, getOrCreateSocialUser } = require('./db');
-const { schedulePost, cancelPost, getQueueStats } = require('./queue');
+const { schedulePost, cancelPost, getQueueStats, assertRetryable } = require('./queue');
 const sessionGuard = require('../lib/sessionGuard');
 const {
   DEFAULT_REDIS_HOST,
@@ -959,8 +959,9 @@ router.post('/api/posts/:id/retry', async (req, res) => {
       await cancelPost(post.id);
     }
 
+    assertRetryable(post.id);
     await db.query(
-      `UPDATE social_posts SET metadata = COALESCE(metadata, '{}'::jsonb) - 'lastError', updated_at = NOW() WHERE id = $1`,
+      `UPDATE social_posts SET metadata = COALESCE(metadata, '{}'::jsonb) - 'lastError' - 'moduleInterrupted', updated_at = NOW() WHERE id = $1`,
       [post.id]
     );
 
@@ -992,6 +993,13 @@ router.post('/api/posts/:id/publish-now', async (req, res) => {
       await cancelPost(post.id);
     }
 
+    assertRetryable(post.id);
+    if (post.metadata?.moduleInterrupted === true) {
+      await db.query(
+        `UPDATE social_posts SET metadata = COALESCE(metadata, '{}'::jsonb) - 'moduleInterrupted', updated_at = NOW() WHERE id = $1`,
+        [post.id],
+      );
+    }
     await schedulePost(post.id, new Date().toISOString(), user.id);
     res.json({ success: true, message: 'Post queued for immediate publishing' });
   } catch (err) {

@@ -90,7 +90,16 @@ function connect(port, username, messages) {
   assert.deepStrictEqual([...socialWs.clients.keys()].sort(), ['user-a', 'user-b']);
   console.log('  \u2713 connection buckets use canonical database user ids');
 
-  console.log('\n4 checks passed');
+  await socialWs.stop();
+  assert.strictEqual(server.listenerCount('upgrade'), 0);
+  assert.strictEqual(socialWs.clients.size, 0);
+  socialWs.init(server, sessionParser, async username => identities.get(username));
+  assert.strictEqual(server.listenerCount('upgrade'), 1);
+  await socialWs.stop();
+  assert.strictEqual(server.listenerCount('upgrade'), 0);
+  console.log('  \u2713 disable closes sockets and removes listeners; re-enable registers exactly once');
+
+  console.log('\n5 checks passed');
 })().catch(err => {
   console.error(err);
   process.exitCode = 1;

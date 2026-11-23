@@ -9,31 +9,41 @@
 
 const { router, getProviders, loadSocialSettings } = require('./router');
 const { getPool, migrate, getOrCreateSocialUser } = require('./db');
-const { startWorker, setWsEmitter, getRedisConfig } = require('./queue');
+const { startWorker, setWsEmitter, getRedisConfig, close, setActivityGuard } = require('./queue');
 const { runStartupReconcile } = require('./reconcile');
 const socialWs = require('./ws');
+let active = false;
+let prepared = false;
+let enabled = () => true;
+
+function configureActivity(guard) {
+  enabled = guard;
+  setActivityGuard(() => active && enabled());
+}
+
+async function install() {
+  if (prepared) return;
+  const pool = getPool(loadSocialSettings().postgres);
+  const client = await pool.connect();
+  try { await client.query('SELECT 1'); }
+  finally { client.release(); }
+  await migrate();
+  prepared = true;
+}
 
 /**
  * Initialize the social module.
  * Call after server is created and session middleware is configured.
  */
 async function init(server, sessionParser) {
-  const settings = loadSocialSettings();
+  if (active) return;
+  active = true;
 
-  // Initialize PostgreSQL pool (using settings from file or env)
   try {
-    const pool = getPool(settings.postgres);
-    // Test connection silently
-    const client = await pool.connect();
-    await client.query('SELECT 1');
-    client.release();
-    console.log('[Social] PostgreSQL connected');
-
-    // Run migrations
-    await migrate();
+    await install();
   } catch (err) {
-    console.warn('[Social] PostgreSQL not available:', err.message);
-    console.warn('[Social] Configure database in /social/admin and run migration');
+    active = false;
+    throw new Error(`Social PostgreSQL initialization failed: ${err.message}`);
   }
 
   // Initialize WebSocket handler
@@ -67,15 +77,22 @@ async function init(server, sessionParser) {
     // Reconcile scheduled posts against live queue jobs. Runs only once both
     // halves of the scheduler's state are actually available — the DB migrate
     // above and a reachable Redis here — because it compares the two. It is
-    // deliberately not awaited: a consistency sweep must not hold up boot, and
-    // runStartupReconcile swallows its own failures so it can never prevent the
-    // site from coming up.
-    runStartupReconcile().catch(() => {});
+    // Await the one-time sweep so it cannot outlive activation and race a
+    // lifecycle withdrawal. It reports its own per-post reconciliation errors.
+    await runStartupReconcile();
   } catch (err) {
-    console.warn('[Social] Worker deferred (Redis not available):', err.message);
+    await stop();
+    throw new Error(`Social worker initialization failed: ${err.message}`);
   }
 
   console.log('[Social] Module initialized');
 }
 
-module.exports = { router, init };
+async function stop() {
+  active = false;
+  setWsEmitter(null);
+  await socialWs.stop();
+  await close();
+}
+
+module.exports = { router, install, init, stop, configureActivity };
