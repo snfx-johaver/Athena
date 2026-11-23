@@ -43,9 +43,7 @@ export function createUnifiCameraWidget(options = {}) {
   gallery.setAttribute('aria-label', 'UniFi Protect camera previews');
   const shield = node('div', 'frost-camera-private');
   shield.append(widgetIcon('hidden', doc), node('strong', '', 'Camera previews hidden'));
-  const help = node('p', 'frost-native-message', 'Live HLS video starts when opened, muted. Display privacy stops viewing here, not camera recording. '
-    + 'Closing or minimizing stops streams. Viewing expires after 10 minutes.');
-  content.append(toolbar, message, shield, gallery, help);
+  content.append(toolbar, message, shield, gallery);
   panel.append(title, content);
   let active = false;
   let generation = 0;
@@ -61,6 +59,7 @@ export function createUnifiCameraWidget(options = {}) {
   const controllers = new Set();
   function notice(text, error = false) {
     message.textContent = text;
+    message.hidden = !text;
     message.dataset.state = error ? 'error' : 'ready';
   }
   function clearImages() {
@@ -187,8 +186,7 @@ export function createUnifiCameraWidget(options = {}) {
       const result = await request({ operation: open ? 'open' : 'status' });
       if (!active || current !== generation) return;
       accept(result, open);
-      notice(privateNow() ? `Display privacy is on. ${cameras.length} cameras available.`
-        : `${state.mode === 'grid' ? cameras.length + ' cameras' : cameras.find(camera => camera.id === selectedId)?.name || 'Camera'}: live video.`);
+      notice(privateNow() ? `Display privacy is on. ${cameras.length} cameras available.` : '');
       await previews(current);
     } catch (error) {
       if (active && current === generation) { clearImages(); notice(error.message, true); }
@@ -216,7 +214,7 @@ export function createUnifiCameraWidget(options = {}) {
       if (!active || current !== generation) return;
       if (result.accepted !== true) throw new Error('Camera viewer change was not confirmed.');
       accept(result, permit);
-      notice(privateNow() ? 'Display privacy is on. No camera images are requested.' : 'Camera view updated.');
+      notice(privateNow() ? 'Display privacy is on. No camera images are requested.' : '');
     } catch (error) {
       if (active && current === generation) { clearImages(); notice(error.message, true); }
     } finally {

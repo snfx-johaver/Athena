@@ -877,8 +877,10 @@ async function main() {
     assert.match(api.routingShell(), /data-routing-mode="3d"/);
     assert.match(api.routingShell(), /data-routing-mode="flat"/);
     assert.match(api.routingShell(), /aria-label="Rotate 3D map"/);
-    assert.match(topology.getTopology().tabs.find(tab => tab.id === 'flow').html,
-      /Connection traces illustrate routes, not packets/);
+    assert.doesNotMatch(topology.getTopology().tabs.find(tab => tab.id === 'flow').html,
+      /Reading the (?:connections|map)/);
+    assert.match(fs.readFileSync(path.join(ROOT, 'public/apps/architecture/universe.js'), 'utf8'),
+      /Connection traces show direction, not measured packets/);
   });
 
   check('routing map follows the six target layers without confusing personas and workers with routing', () => {
