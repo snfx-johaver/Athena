@@ -48,6 +48,11 @@ recipes; it has no all-services flag or arbitrary package/command input.
 | Host metrics / Kometa | Optional shared bounded operator, explicit host paths and an existing Kometa runtime | Selected deterministic operator capabilities, not standalone collectors/runners |
 | Observability / remote access / updates | Optional Loki/Grafana/Alloy, operator-owned DNS/TLS reverse proxy, backups; signed release source and host executor for managed updates | External infrastructure; not automatically deployed by Athena |
 
+Managed releases use signed archives in GitHub Releases, checked hourly; no
+local release feed or registry containers are needed. Private repositories use
+authorized GitHub read access; public repositories need no token. See
+[release trust and publishing](athena-lifecycle.md#release-trust-not-an-invented-release-feed).
+
 Omitted capabilities must remain disabled or visibly unconfigured. Bundled
 plugin code, an enabled widget, or a configured URL does not provision its
 service or authorize an account. Do not start schedules, imports, playback,

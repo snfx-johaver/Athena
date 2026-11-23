@@ -37,6 +37,16 @@ function checkWorkflow(ci, regression, release) {
   assert.equal(Object.hasOwn(release.on, 'workflow_run'), false);
   assert(release.jobs.release.steps.some(step => step.run?.includes('git push --atomic --follow-tags origin main')));
   assert(release.jobs.release.steps.some(step => step.name === 'Refuse to publish if main moved under this run'));
+  const releaseSteps = release.jobs.release.steps;
+  const packaged = releaseSteps.findIndex(step => step.run?.includes('node scripts/package-release.cjs'));
+  const uploaded = releaseSteps.findIndex(step => step.name === 'Create GitHub Release');
+  const published = releaseSteps.findIndex(step => step.name === 'Publish only the complete signed release');
+  assert(packaged >= 0 && packaged < uploaded && uploaded < published,
+    'Signed archives must be built and uploaded before the release becomes latest');
+  assert.equal(releaseSteps[uploaded].with.draft, true);
+  assert.equal(releaseSteps[uploaded].with.fail_on_unmatched_files, true);
+  assert(releaseSteps[uploaded].with.files.includes('release-output/athena-app.tar.gz'));
+  assert(releaseSteps[uploaded].with.files.includes('release-output/athena-operator.tar.gz'));
   for (const script of ['build', 'check:server-js', 'lint', 'test:fast', 'validate:schema', 'scan:secrets', 'test:ci-controls']) {
     assert(pkg.scripts['ci:fast'].includes(`npm run ${script}`), `Missing fast check ${script}`);
   }
@@ -59,6 +69,9 @@ async function main() {
   const manualMissing = structuredClone(regression);
   delete manualMissing.on.workflow_dispatch;
   assert.throws(() => checkWorkflow(ci, manualMissing, release));
+  const incompleteRelease = structuredClone(release);
+  incompleteRelease.jobs.release.steps.find(step => step.name === 'Create GitHub Release').with.draft = false;
+  assert.throws(() => checkWorkflow(ci, regression, incompleteRelease));
 
   const { ESLint } = require('eslint');
   const eslint = new ESLint({ cwd: root });

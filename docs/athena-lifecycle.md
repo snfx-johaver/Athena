@@ -245,10 +245,59 @@ against offline synthetic packages, including a rejecting downloader control.
 
 ## Release trust, not an invented release feed
 
-No GitHub release or image is published by these tools. There is no default
-"latest" version. A release publisher/operator must supply a real image and
-manifest, a pinned image repository, and an independently verified Ed25519
-public key. Keep the signing private key away from the instance and app.
+The main release workflow publishes signed app and operator Docker archives
+alongside the changelog in GitHub Releases. It requires the publisher's existing
+Ed25519 private key in the `ATHENA_RELEASE_SIGNING_KEY` Actions secret. It builds
+the exact release-tag tree, verifies image package versions, signs image IDs,
+archive SHA-256 and exact compressed byte counts, uploads all assets to a draft,
+and only then publishes the release. Failed packaging does not publish an
+incomplete "latest" release. Keep the signing key away from the app and instance.
+
+No local feed, registry, release container or GitHub Actions runner is required
+on installations. Configure the repository API and an independently verified
+public key:
+
+```dotenv
+ATHENA_RELEASE_URL=https://api.github.com/repos/OWNER/REPOSITORY/releases/latest
+ATHENA_RELEASE_REPOSITORY=github.com/owner/repository
+ATHENA_RELEASE_PUBLIC_KEY_FILE=/etc/athena/release-public.pem
+```
+
+Private repositories use the app's enabled GitHub integration credential or
+`ATHENA_RELEASE_GITHUB_TOKEN_FILE`, a private read-only token-file mount. The
+host executor independently needs `githubTokenFile` under its private lifecycle
+root. The managed installer copies a supplied token file into private state and
+mounts just that file read-only for the app. Neither a URL nor the signed
+manifest contains a token. Public repositories need no credential or source
+change; remove private credential configuration when no longer needed.
+
+The app checks at startup and **once per hour**, single-flight. This discovers
+updates; it never schedules installation. Manual checks remain available.
+Apply still requires a fresh verified manifest and explicit administrator
+request, with independent host validation, backup, health and recovery.
+Athena updates the app only: PostgreSQL, Redis and OpenClaw remain separately
+maintained Docker/Compose services. Athena does not select or install their
+upgrades. Keep PostgreSQL extension/major-version compatibility and native
+image build requirements with those service owners. An existing installation's
+pinned safety review must be deliberately refreshed after an independent
+service replacement; it must not silently accept a changed identity.
+
+GitHub schema-version 2 manifests bind `repository`, immutable Docker
+`image` (`sha256:...`), and `archive` (`name`, `bytes`, `sha256`), plus the
+optional operator image/archive. Names are fixed `athena-app.tar.gz` and
+`athena-operator.tar.gz`; no arbitrary download URL or command is accepted.
+Image archives are bounded to 2 GiB and 15 minutes, streamed to a private
+temporary file, checksum/size verified before `docker load`, and then checked
+against the signed Docker image ID and package version. Temporary downloads
+are removed on completion or failure. Operator replacement remains a separately
+reviewed installation operation, not an app-controlled Docker capability.
+
+Before moving an existing installation, qualify the archive-capable executor,
+preserve recovery images/data, migrate both app and host trust configuration,
+and verify the actual signed GitHub assets before retiring the old publisher.
+Fresh signed installs accept the same GitHub API URL/repository arguments.
+
+Existing schema-version 1 external signed feeds/registries remain supported:
 
 Configure all of:
 
@@ -258,9 +307,11 @@ ATHENA_RELEASE_REPOSITORY=registry.example.org/athena/app
 ATHENA_RELEASE_PUBLIC_KEY_FILE=/etc/athena/release-public.pem
 ```
 
-The HTTPS URL cannot contain credentials, query or fragment and redirects are
-rejected. Requests have an **8-second total header/body deadline and 64 KiB
-body limit**. A check is single-flight and throttled to once per 30 seconds.
+The HTTPS URL cannot contain credentials, query or fragment. Generic feed
+redirects are rejected. GitHub asset downloads allow one redirect only to
+GitHub's approved HTTPS asset storage, without forwarding API credentials.
+Manifest checks have an **8-second total header/body deadline and 64 KiB
+per-response body limit**. Manual checks are throttled to once per 30 seconds.
 Errors clear latest/update availability and appear in the panel; an unconfigured
 feed is unavailable, not "up to date". Cached release preflight expires after
 15 minutes. The host independently re-fetches/revalidates before every update.

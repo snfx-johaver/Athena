@@ -7,7 +7,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const vm = require('node:vm');
 const express = require('express');
-const { product, compareVersions, validateManifest, readBoundedJson, trustFromEnv } = require('../lib/platformRelease');
+const { product, compareVersions, validateManifest, readBoundedJson, trustFromEnv, fetchRelease } = require('../lib/platformRelease');
+const { downloadArchive, prepareReleaseImage } = require('../lib/platformReleaseArchive');
 const { createUpdateService, createUpdatesRouter, updateMaintenance } = require('../lib/platformUpdates');
 const { atomicJson, executorStatus, enqueue, readJson } = require('../lib/updateSpool');
 const { createHostUpdater, command, createDockerDriver, healthOrigin, waitForHealth, loadConfig } = require('../scripts/athena-host');
@@ -586,6 +587,83 @@ async function main() {
   fs.writeFileSync(keyFile, key);
   const env = { ATHENA_RELEASE_URL: trust.url, ATHENA_RELEASE_REPOSITORY: trust.repository,
     ATHENA_RELEASE_PUBLIC_KEY_FILE: keyFile };
+  await test('GitHub private/public signed archives, bounded redirects and immutable import controls', async () => {
+    const bytes = Buffer.from('synthetic compressed image');
+    const github = { url: 'https://api.github.com/repos/example/athena/releases/latest',
+      repository: 'github.com/example/athena', publicKey: key, githubToken: 'synthetic-private-token' };
+    const archiveRelease = { ...release, schemaVersion: 2, repository: github.repository,
+      image: `sha256:${'c'.repeat(64)}`, archive: { name: 'athena-app.tar.gz',
+        bytes: bytes.length, sha256: crypto.createHash('sha256').update(bytes).digest('hex') } };
+    const signed = envelope(archiveRelease);
+    const assets = [{ id: 1, name: 'athena-release.json', state: 'uploaded', size: JSON.stringify(signed).length },
+      { id: 2, name: 'athena-app.tar.gz', state: 'uploaded', size: bytes.length }];
+    const calls = [];
+    const fetchImpl = async (url, options) => {
+      calls.push({ url, options });
+      if (url.endsWith('/releases/latest') || url.endsWith(`/releases/tags/v${release.version}`)) {
+        return new Response(JSON.stringify({ tag_name: `v${release.version}`, draft: false, prerelease: false, assets }));
+      }
+      if (url.endsWith('/assets/1')) return new Response(JSON.stringify(signed));
+      if (url.endsWith('/assets/2')) return new Response('', { status: 302,
+        headers: { location: 'https://release-assets.githubusercontent.com/private-image?temporary=synthetic' } });
+      assert(url.startsWith('https://release-assets.githubusercontent.com/'));
+      assert.equal(options.headers, undefined, 'Private API credentials must not reach redirected storage');
+      return new Response(bytes);
+    };
+    const verified = await fetchRelease(github, { fetchImpl });
+    assert.equal(verified.image, archiveRelease.image);
+    assert.equal(calls[0].options.headers.Authorization, 'Bearer synthetic-private-token');
+    await fetchRelease({ ...github, githubToken: '' }, { fetchImpl });
+    assert.equal(calls.at(-1).options.headers.Authorization, undefined, 'Public repositories require no credential');
+    const file = path.join(temp, 'archive-control.gz');
+    await downloadArchive(github, verified, file, { fetchImpl });
+    assert.deepEqual(fs.readFileSync(file), bytes);
+    fs.unlinkSync(file);
+    await assert.rejects(downloadArchive(github, { ...verified,
+      archive: { ...verified.archive, sha256: '0'.repeat(64) } }, file, { fetchImpl }), /SHA-256/);
+    fs.unlinkSync(file);
+    await assert.rejects(fetchRelease(github, { fetchImpl: async (url, options) => url.endsWith('/assets/1')
+      ? new Response('', { status: 302, headers: { location: 'https://attacker.example/release' } })
+      : fetchImpl(url, options) }), /approved storage/);
+    await assert.rejects(fetchRelease(github, { fetchImpl: async (url, options) => url.endsWith('/assets/1')
+      ? new Response(JSON.stringify(envelope({ ...archiveRelease, version: '99.0.0' })))
+      : fetchImpl(url, options) }), /tag does not match/i);
+    assert.throws(() => validateManifest(envelope({ ...archiveRelease,
+      repository: 'github.com/attacker/athena' }), github));
+    const commands = [];
+    const run = (program, args) => {
+      commands.push(args);
+      if (args[1] === 'ls') return '';
+      if (args[0] === 'load') return '';
+      if (args[0] === 'image' && args[1] === 'inspect') return verified.image;
+      if (args[0] === 'run') return verified.version;
+      throw new Error('Unexpected image import command');
+    };
+    assert.equal(await prepareReleaseImage({ ...github, root: temp }, verified, run, { fetchImpl }), verified.version);
+    assert(commands.some(args => args[0] === 'load'));
+    assert(!commands.some(args => args[0] === 'pull'), 'Archive releases must not depend on a registry');
+    assert.equal(fs.readdirSync(temp).some(name => name.startsWith('.athena-release-')), false);
+  });
+  await test('hourly background discovery is single-flight, stoppable and never queues an installation', async () => {
+    let time = Date.now(), loads = 0, scheduled, interval, cancellations = 0;
+    const timer = { unref() {} };
+    const service = createUpdateService({ env, now: () => time, loadRelease: async () => { loads++; return release; },
+      schedule: (callback, ms) => { scheduled = callback; interval = ms; return timer; },
+      cancel: actual => { assert.equal(actual, timer); cancellations++; } });
+    service.start(); service.start();
+    await service.check();
+    assert.equal(loads, 1);
+    assert.equal(interval, 3600000, 'Background release discovery must run hourly, not every readiness tick');
+    time += 3600000;
+    scheduled();
+    await service.check();
+    assert.equal(loads, 2);
+    assert.equal(service.status().updateAvailable, true);
+    service.stop();
+    assert.equal(cancellations, 1);
+    const unconfigured = createUpdateService({ env: {}, schedule: () => assert.fail('Unconfigured sources must not poll') });
+    unconfigured.start();
+  });
   check('unconfigured and insecure release sources fail closed', () => {
     assert.throws(() => trustFromEnv({}));
     assert.throws(() => trustFromEnv({ ...env, ATHENA_RELEASE_URL: 'http://localhost/manifest' }));

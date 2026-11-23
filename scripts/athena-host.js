@@ -73,6 +73,10 @@ function loadConfig(file) {
   config.root = fs.realpathSync(config.root);
   config.publicKey = fs.readFileSync(path.join(config.root, 'release-public.pem'), 'utf8');
   config.url = url.href;
+  if (config.githubTokenFile && (!path.isAbsolute(config.githubTokenFile)
+      || !config.githubTokenFile.startsWith(config.root + path.sep))) {
+    throw new Error('GitHub release credentials must remain inside the private lifecycle root');
+  }
   if (config.driver === 'existing-compose') require('./athena-existing-driver').validateReview(config);
   return config;
 }
@@ -131,6 +135,11 @@ function createDockerDriver(config, run = command) {
   }
   return {
     preflight, validateConfig, select, health, imageId,
+    prepareRelease(release) {
+      return release.schemaVersion === 2
+        ? require('../lib/platformReleaseArchive').prepareReleaseImage(config, release, run)
+        : this.pull(release.image);
+    },
     stop(recovering = false) {
       if (!recovering) return compose('stop', 'app');
       const output = run('docker', ['ps', '-q', '--filter', `label=com.docker.compose.project=${config.project}`,
@@ -291,7 +300,8 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
             || versionOrder < 0
             || compareVersions(installed.version, release.minimumVersion) < 0) throw new Error('Queued release is no longer valid or compatible');
         driver.validateRelease?.(release);
-        if (driver.pull(release.image) !== release.version) throw new Error('Image package version does not match signed release');
+        const candidateVersion = driver.prepareRelease ? await driver.prepareRelease(release) : driver.pull(release.image);
+        if (candidateVersion !== release.version) throw new Error('Image package version does not match signed release');
         let sameVersionImageId = null;
         if (versionOrder === 0) {
           sameVersionImageId = driver.imageId(release.image);

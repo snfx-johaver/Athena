@@ -79,6 +79,7 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
     ...(!source ? [
       `ATHENA_RELEASE_URL=${trust.url}`, `ATHENA_RELEASE_REPOSITORY=${trust.repository}`,
       'ATHENA_RELEASE_PUBLIC_KEY_FILE=/etc/athena/release-public.pem',
+      ...(trust.githubTokenFile ? ['ATHENA_RELEASE_GITHUB_TOKEN_FILE=/etc/athena/release-github-token'] : []),
     ] : []),
     'ATHENA_UPDATE_REQUEST_DIR=/run/athena/requests', 'ATHENA_UPDATE_STATUS_DIR=/run/athena/status',
     ...(withFrost ? ['OPENCLAW_GATEWAY_URL=ws://gateway:18789/', `OPENCLAW_GATEWAY_PASSWORD=${frostPassword}`,
@@ -109,6 +110,12 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
     fs.writeFileSync(path.join(root, 'release-public.pem'), trust.publicKey, { flag: 'wx', mode: 0o644 });
     fs.chmodSync(path.join(root, 'release-public.pem'), 0o644);
     compose.services.app.volumes.push('./release-public.pem:/etc/athena/release-public.pem:ro');
+    if (trust.githubTokenFile) {
+      const tokenFile = path.join(root, 'state', 'secrets', 'release-github-token');
+      fs.copyFileSync(trust.githubTokenFile, tokenFile, fs.constants.COPYFILE_EXCL);
+      fs.chmodSync(tokenFile, 0o444);
+      compose.services.app.volumes.push('./state/secrets/release-github-token:/etc/athena/release-github-token:ro');
+    }
   }
   if (withFrost) {
     fs.writeFileSync(path.join(root, 'state', 'secrets', 'native.env'),
@@ -155,7 +162,8 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
   fs.writeFileSync(path.join(root, 'compose.yaml'), composeText, { flag: 'wx', mode: 0o600 });
   atomicJson(path.join(root, 'active-image.json'), { services: { app: { image: compose.services.app.image } } });
   atomicJson(path.join(root, 'host.json'), {
-    root, project, port, ...(!source ? { manifestUrl: trust.url, repository: trust.repository } : {}),
+    root, project, port, ...(!source ? { manifestUrl: trust.url, repository: trust.repository,
+      ...(trust.githubTokenFile ? { githubTokenFile: path.join(root, 'state', 'secrets', 'release-github-token') } : {}) } : {}),
     composeSha256: crypto.createHash('sha256').update(composeText).digest('hex'),
     moduleBaseSha256: crypto.createHash('sha256').update(fs.readFileSync(path.join(root, 'compose-base.json'))).digest('hex'),
   });
@@ -181,7 +189,8 @@ async function main() {
     throw new Error('Usage: athena-install.js --local ABSOLUTE_EMPTY_ROOT PORT --generate-only|--start [--with-frost] [--instance NAME] [--modules-file PRIVATE_JSON] [--deployment-file PRIVATE_JSON] [--icon-path ABSOLUTE_PNG]; or ABSOLUTE_EMPTY_ROOT HTTPS_MANIFEST_URL IMAGE_REPOSITORY PUBLIC_KEY_FILE PORT --generate-only|--start');
   }
   if (mode === '--start' && process.platform !== 'linux') throw new Error('Starting installations requires Linux Docker Compose');
-  const trust = source ? undefined : trustFromEnv({ ATHENA_RELEASE_URL: url, ATHENA_RELEASE_REPOSITORY: repository, ATHENA_RELEASE_PUBLIC_KEY_FILE: keyFile });
+  const trust = source ? undefined : trustFromEnv({ ATHENA_RELEASE_URL: url, ATHENA_RELEASE_REPOSITORY: repository,
+    ATHENA_RELEASE_PUBLIC_KEY_FILE: keyFile, ATHENA_RELEASE_GITHUB_TOKEN_FILE: process.env.ATHENA_RELEASE_GITHUB_TOKEN_FILE });
   const release = source ? undefined : await fetchRelease(trust);
   const readOption = flag => options[flag] ? JSON.parse(fs.readFileSync(options[flag], 'utf8')) : undefined;
   generateInstall({ root, trust, release, source, port: Number(portArg), withFrost,
@@ -199,6 +208,8 @@ async function main() {
   const image = source ? `athena-local:${require('../package.json').version}` : release.image;
   const expectedVersion = source ? require('../package.json').version : release.version;
   if (source) command('docker', [...composeArgs, 'build', '--quiet', 'app'], { timeout: 1200000, capture: false });
+  else if (release.schemaVersion === 2) await require('../lib/platformReleaseArchive').prepareReleaseImage(
+    { ...trust, root }, release, command);
   else command('docker', ['pull', image]);
   if (withFrost) {
     command('docker', [...composeArgs, 'build', '--quiet', 'gateway'], { timeout: 1200000, capture: false });

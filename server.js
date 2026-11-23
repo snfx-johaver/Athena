@@ -41,7 +41,7 @@ const sessionGuard = require('./lib/sessionGuard');
 const { credentialError, createAccountSessionGate } = require('./lib/adminAccounts');
 const { createAccountSecurity } = require('./lib/accountSecurity');
 const { createAccountSecurityRouter, createPasskeyLoginRouter } = require('./lib/accountSecurityRouter');
-const { createUpdatesRouter, updateMaintenance, createAdministratorGuard } = require('./lib/platformUpdates');
+const { createUpdatesRouter, createUpdateService, updateMaintenance, createAdministratorGuard } = require('./lib/platformUpdates');
 const { product: platformProduct } = require('./lib/platformRelease');
 const { platformSchema } = require('./lib/platformSchema');
 const postOrder = require('./lib/postOrder');
@@ -1432,8 +1432,15 @@ app.use('/api/auth/passkey', createPasskeyLoginRouter({
   audit: (...args) => dal.audit.log(...args), logger,
 }));
 
+const platformUpdateService = createUpdateService({
+  getGithubToken: () => {
+    const settings = readJSON('settings.json')?.frostWidgets || {};
+    return settings.githubTokenDisabled === true ? ''
+      : String(decrypt(String(settings.githubTokenEncrypted || '')) || process.env.GITHUB_WIDGET_TOKEN || '').trim();
+  },
+});
 app.use('/api/admin/updates', createUpdatesRouter({ requireAuth, verifyCsrf, users: dal.users,
-  microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')) }));
+  service: platformUpdateService, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')) }));
 
 const moduleAdministrator = createAdministratorGuard({
   users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
@@ -10859,6 +10866,8 @@ initData().then(async () => {
 
   server.listen(PORT, () => {
     console.log(`SNFX server running at http://localhost:${PORT}`);
+    platformUpdateService.start();
+    server.once('close', () => platformUpdateService.stop());
 
     // A census of the voice pipelines, printed once at boot.
     //
