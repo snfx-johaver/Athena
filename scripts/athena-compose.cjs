@@ -210,7 +210,10 @@ function generateModuleCompose({ project, modules, media = {}, operator, images 
       volumes: ['./deployment/operator.json:/config/operator.json:ro',
         bind('/var/run/docker.sock', '/var/run/docker.sock'), ...mounts],
       networks: ['application'], read_only: true, tmpfs: ['/tmp:size=64m,noexec,nosuid'],
-      cap_drop: ['ALL'], cap_add: (needsOperator && media.processing) || caps.moduleDeployment ? ['CHOWN'] : [],
+      cap_drop: ['ALL'], cap_add: [
+        ...((needsOperator && media.processing) || caps.moduleDeployment ? ['CHOWN'] : []),
+        ...(caps.updates || caps.moduleDeployment || caps.kometa || caps.media ? ['DAC_OVERRIDE'] : []),
+      ],
       security_opt: ['no-new-privileges:true'], pids_limit: 128, mem_limit: '512m',
     };
     else operatorConfig = undefined;

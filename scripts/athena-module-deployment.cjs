@@ -228,7 +228,8 @@ function dispatch(configFile, run = docker) {
     run(['rm', name]);
   }
   const id = run(['run', '-d', '--rm', ...containerArgs(config.project, 'module-deployment', config.iconPath),
-    '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--cap-add', 'CHOWN', '--security-opt', 'no-new-privileges:true',
+    '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--cap-add', 'CHOWN', '--cap-add', 'DAC_OVERRIDE',
+    '--security-opt', 'no-new-privileges:true',
     '--pids-limit', '128', '--memory', '512m', '--cpus', '1',
     '--tmpfs', '/tmp:rw,noexec,nosuid,size=64m',
     '--mount', `type=bind,src=${config.root},dst=${config.root}`,

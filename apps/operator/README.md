@@ -39,7 +39,10 @@ Only selected lanes start. Add the corresponding private configuration:
 Publish **no host port**. Media retains its private-network HTTP port 9084.
 Mount the Docker socket only in the operator; the app receives only the
 existing request directory writable and status directory read-only. Selected
-host lifecycle roots must be mounted at their identical absolute host paths:
+mutation lanes retain `DAC_OVERRIDE` so the root executor can read app-owned
+0700 spools and 0600 requests; ownership changes additionally retain `CHOWN`.
+All other capabilities remain dropped, with only reviewed paths mounted.
+Host lifecycle roots must be mounted at their identical absolute host paths:
 Compose, backup and recovery helpers resolve paths on both sides of Docker.
 Mount media roots/scratch/models only when processing is installed, preserving
 the worker JSON's `provider`, `local`, `host`, `hostScratch` and `hostModels`
