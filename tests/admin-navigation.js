@@ -425,6 +425,18 @@ test('Curator services use one compact row per service', () => {
   assert.match(css, /\.curator-service-row\s*\{[^}]*grid-template-columns:\s*72px minmax\(180px, 1fr\) minmax\(180px, 1fr\)/);
 });
 
+test('multi-field Media settings do not flow into compact provider-name columns', () => {
+  for (const heading of ['On-demand Media processing', 'Media batch policy']) {
+    assert.match(html, new RegExp(`<div class="curator-service-row curator-settings-grid">\\s*<h4>${heading}</h4>`));
+  }
+  assert.match(css, /\.curator-service-row\.curator-settings-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
+  assert.match(css, /\.curator-settings-grid > h4,[^}]*grid-column:\s*1\s*\/\s*-1/);
+  assert.match(css, /\.curator-service-row,\s*\.curator-service-row\.curator-settings-grid\s*\{[^}]*grid-template-columns:\s*1fr/);
+  for (const period of ['weekday', 'weekend']) {
+    assert.match(html, new RegExp(`<fieldset class="curator-schedule-window">[^]*?id="int-media-${period}-start"[^]*?id="int-media-${period}-end"[^]*?<\\/fieldset>`));
+  }
+});
+
 test('brand button uses the blue asset and owns site and logout actions', () => {
   const brand = html.match(/<button[^>]+class="admin-topbar-brand[^"]*"[^>]*>([\s\S]*?)<\/button>/);
   assert(brand, 'brand menu button exists');

@@ -18,18 +18,28 @@
 
   function moduleHealthPresentation(module) {
     const health = module.health || {};
-    if (health.error || health.status === 'degraded') return { state: 'degraded', label: 'Needs attention' };
-    if (!module.installed) return { state: 'standby', label: 'Not installed' };
-    if (!module.enabled) return { state: 'disabled', label: 'Disabled' };
+    if (health.error) return { state: 'degraded', label: 'Needs attention',
+      description: 'A module operation failed. See the error below.' };
+    if (!module.installed) return { state: 'standby', label: 'Not installed',
+      description: 'Install this module before configuring its services.' };
+    if (!module.enabled) return { state: 'disabled', label: 'Disabled',
+      description: 'This module is switched off; its features and widgets are unavailable.' };
     const states = {
-      ready: { state: 'live', label: 'Ready' },
-      healthy: { state: 'live', label: 'Healthy' },
-      down: { state: 'down', label: 'Unavailable' },
-      unavailable: { state: 'down', label: 'Unavailable' },
-      stale: { state: 'stale', label: 'Stale' },
-      configured: { state: 'configured', label: 'Configured' },
+      ready: { state: 'live', label: 'Ready', description: 'The module readiness check passed.' },
+      healthy: { state: 'live', label: 'Healthy', description: 'The module health check passed.' },
+      degraded: { state: 'degraded', label: 'Needs attention',
+        description: 'Review the configuration or service errors below.' },
+      down: { state: 'down', label: 'Unavailable', description: 'Inspect the service connection and error details.' },
+      unavailable: { state: 'down', label: 'Unavailable', description: 'Inspect the service connection and error details.' },
+      stale: { state: 'stale', label: 'Stale', description: 'The last result is too old to confirm current health.' },
+      configured: { state: 'configured', label: 'Configured only',
+        description: 'Saved settings do not confirm connectivity or service health.' },
+      unverified: { state: 'unknown', label: 'Not verified',
+        description: 'Enabled, but no verified service-health result is available.' },
     };
-    return Object.hasOwn(states, health.status) ? states[health.status] : { state: 'unknown', label: 'Not checked' };
+    const presentation = Object.hasOwn(states, health.status) ? states[health.status]
+      : { state: 'unknown', label: 'Unknown', description: 'No recognized health result was reported. Inspect the module settings.' };
+    return { ...presentation, description: health.description || presentation.description };
   }
 
   function moduleControlIcon(element, action, label) {
@@ -111,7 +121,10 @@
       const healthValue = document.createElement('span');
       healthValue.className = 'module-health-value';
       healthValue.textContent = health.label;
-      healthText.append(healthLabel, healthValue);
+      const healthDescription = document.createElement('span');
+      healthDescription.className = 'module-health-description';
+      healthDescription.textContent = health.description;
+      healthText.append(healthLabel, healthValue, healthDescription);
       healthBadge.append(healthIcon, healthText);
       card.append(top, artwork, title, description, healthBadge);
       const healthNote = [module.health.error, ...(module.health.missing || []).map(item => `Missing: ${item}`)].filter(Boolean);

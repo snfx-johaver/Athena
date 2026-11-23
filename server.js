@@ -3309,13 +3309,22 @@ async function moduleReadiness(id) {
   if (id === 'social') {
     const settings = loadSocialSettings();
     const configured = ['linkedin', 'instagram'].some(provider => settings[provider]?.clientId && settings[provider]?.clientSecret);
-    return { status: configured ? 'unverified' : 'degraded', missing: configured ? [] : ['provider credentials and connected accounts'] };
+    return { status: configured ? 'unverified' : 'degraded',
+      description: configured
+        ? 'Credentials saved; account connection and publishing permissions are not checked here.'
+        : 'Add provider credentials and connect an account in Social settings.',
+      missing: configured ? [] : ['provider credentials and connected accounts'] };
   }
   if (id === 'media') {
     const configured = ['plexUrl', 'radarrUrl', 'sonarrUrl', 'mediaWorkerUrl'].some(key => integrations[key]);
-    return { status: configured ? 'unverified' : 'degraded', missing: configured ? [] : ['selected media providers'] };
+    return { status: configured ? 'unverified' : 'degraded',
+      description: configured
+        ? 'Settings saved; provider connections and processing readiness are not checked here.'
+        : 'Select and configure your media providers in Media settings.',
+      missing: configured ? [] : ['selected media providers'] };
   }
-  return { status: 'unverified', description: 'Demand-driven evidence; inspect configured sources, not inferred health.' };
+  return { status: 'unverified',
+    description: 'No combined health check. View individual source status in Architecture.' };
 }
 
 function setKometaModuleMarker(enabled) {
