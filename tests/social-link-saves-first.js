@@ -72,6 +72,11 @@ function sandboxFor(fields, opts) {
   const sandbox = {
     calls, status, console, JSON,
     csrfToken: 'test-csrf-token',
+    socialReportState: { linkedin: { loaded: true, busy: false, dirty: false } },
+    saveSocialReportAccess: async group => {
+      calls.push({ url: '/social/api/insights/settings', body: { linkedinAnalyticsEnabled: true } });
+      return !options.reportSaveFails;
+    },
     document: { getElementById: (id) => (id in els ? els[id] : null) },
     fetch: (url, init) => {
       calls.push({ url, init, body: init && init.body ? JSON.parse(init.body) : null });
@@ -123,6 +128,24 @@ const READY = LINK_SRC && HEADERS_SRC;
         'the SECOND request starts the OAuth flow');
       eq(s.location.href, 'https://linkedin.test/auth?x=1',
         'the browser is then sent to the provider');
+    }
+    {
+      const fields = { clientId: 'new-id', clientSecret: 'new-secret', redirectUri: '' };
+      const s = sandboxFor(fields);
+      s.socialReportState.linkedin.dirty = true;
+      await s.linkSocialAccount('linkedin', LI);
+      eq(s.calls.length, 3, 'edited analytics permission is saved before credentials and OAuth');
+      eq(s.calls[0].url, '/social/api/insights/settings', 'permission save precedes OAuth scope selection');
+      const failed = sandboxFor(fields, { reportSaveFails: true });
+      failed.socialReportState.linkedin.dirty = true;
+      await failed.linkSocialAccount('linkedin', LI);
+      eq(failed.calls.length, 1, 'failed permission save stops credentials and OAuth writes');
+      eq(failed.location.href, '', 'failed permission save never redirects');
+      ok(failed.status.textContent.includes('Connection was not started'), 'permission save failure is visible');
+      const unreadable = sandboxFor(fields);
+      unreadable.socialReportState.linkedin.loaded = false;
+      await unreadable.linkSocialAccount('linkedin', LI);
+      eq(unreadable.calls.length, 0, 'unreadable permissions cannot silently select an OAuth scope');
     }
 
     // -----------------------------------------------------------------------

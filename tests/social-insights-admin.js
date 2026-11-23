@@ -23,15 +23,18 @@ async function main() {
   let saved = { propertyId: '12345', credentialsConfigured: true, linkedinAnalyticsEnabled: false };
   let failure = null, invalidResponse = false, confirm = true;
   const requests = [];
-  const help = { open: false, listeners: new Map(),
+  const help = { open: false, dataset: {}, listeners: new Map(),
+    offsetWidth: 26.4,
+    getBoundingClientRect: () => ({ left: 110, right: 131.12, width: 21.12 }),
     addEventListener(name, fn) { this.listeners.set(name, fn); },
-    querySelector: () => summary };
+    querySelector: selector => selector === 'div' ? helpBody : summary };
+  const helpBody = { style: {}, getBoundingClientRect: () => ({ width: 261.6 }) };
   const summary = { focused: false, listeners: new Map(),
     addEventListener(name, fn) { this.listeners.set(name, fn); },
     focus() { this.focused = true; } };
   const context = {
     document: { getElementById: element, querySelectorAll: () => [help] },
-    window: { confirm: () => confirm },
+    window: { confirm: () => confirm, innerWidth: 375 },
     csrfToken: '',
     headers: () => ({ 'X-CSRF-Token': context.csrfToken }),
     fetchCsrf: async () => { context.csrfToken = 'fixture-csrf'; },
@@ -48,11 +51,18 @@ async function main() {
     },
   };
   vm.createContext(context);
+  const helpSource = source.match(/^  function initAdminHelp\(root = document\)[\s\S]*?^  \}/m)?.[0];
+  assert.ok(helpSource, 'execute the shared help controller');
+  vm.runInContext(helpSource, context);
   vm.runInContext(source.slice(begin, end), context);
+  context.initAdminHelp();
   help.listeners.get('pointerenter')({ pointerType: 'touch' });
   assert.equal(help.open, false, 'touch uses native disclosure activation, not hover');
   help.listeners.get('pointerenter')({ pointerType: 'mouse' });
   assert.equal(help.open, true, 'mouse hover opens help');
+  help.listeners.get('toggle')();
+  assert.ok(Math.abs(Number.parseFloat(helpBody.style.left) + 107.5) < 0.01,
+    'mobile tooltip positioning compensates for the shared 80% root zoom');
   help.listeners.get('pointerleave')();
   assert.equal(help.open, false, 'leaving hover closes unpinned help');
   help.listeners.get('pointerenter')({ pointerType: 'mouse' });
@@ -92,7 +102,7 @@ async function main() {
   await run("saveSocialReportAccess('linkedin')");
   assert.deepEqual(JSON.parse(requests.at(-1).body), { linkedinAnalyticsEnabled: true });
   assert.equal(saved.propertyId, '67890', 'LinkedIn saves never change Google property/key');
-  assert.match(element('db-li-report-status').textContent, /reconnect.*approval/);
+  assert.match(element('db-li-report-status').textContent, /Reconnect.*approval/);
   googleKey.value = '';
   await run("saveSocialReportAccess('google')");
   assert.equal(saved.credentialsConfigured, true, 'blank key preserves saved access');
@@ -133,7 +143,9 @@ async function main() {
     assert.ok(html.includes(guidance), 'provider setup location: ' + guidance);
   }
   const setup = html.match(/<ol[^>]+aria-label="Google reporting setup">([\s\S]*?)<\/ol>/)?.[1];
-  assert.ok(setup, 'Google setup steps are visible without opening field help');
+  assert.ok(setup, 'Google setup steps are retained');
+  assert.match(html, /aria-label="Help: Google reporting setup"[\s\S]*?<ol[^>]+aria-label="Google reporting setup">/,
+    'verbose Google steps belong to inline help');
   for (const url of ['https://analytics.google.com/analytics/web/',
     'https://console.cloud.google.com/apis/library/analyticsdata.googleapis.com',
     'https://console.cloud.google.com/iam-admin/serviceaccounts']) {
@@ -143,7 +155,9 @@ async function main() {
   assert.ok(setup.includes('without Google Cloud project roles'));
   assert.match(html, /href="\/\?socialView=insights&amp;insightTab=website#social"/);
   const linkedinSetup = html.match(/<ol[^>]+aria-label="LinkedIn connection setup">([\s\S]*?)<\/ol>/)?.[1];
-  assert.ok(linkedinSetup, 'LinkedIn setup is visible without opening field help');
+  assert.ok(linkedinSetup, 'LinkedIn setup steps are retained');
+  assert.match(html, /aria-label="Help: LinkedIn connection setup"[\s\S]*?<ol[^>]+aria-label="LinkedIn connection setup">/,
+    'verbose LinkedIn steps belong to inline help');
   for (const url of ['https://www.linkedin.com/developers/apps',
     'https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access',
     'https://learn.microsoft.com/en-us/linkedin/marketing/community-management/members/post-statistics']) {

@@ -6,6 +6,12 @@ catalogue choices and account layouts. The normal registry owns collapse,
 expand, close/remove, detach/dock, drag, keyboard movement, resize and reset.
 Both `/` and `/frost` load the same modules and light/dark theme-aware styles.
 
+Admin uses a compact availability table. Open a widget's **Setup** disclosure
+to edit its settings. Inline **?** help retains provider links, prerequisites
+and capability limits; hover, click or keyboard activation opens it, and Escape
+closes it. Widget visibility and native connection setup keep their separate
+save controls.
+
 Shared settings live under Frost Awareness in Admin and are persisted by the
 existing settings/database path, not in source:
 

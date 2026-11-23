@@ -1279,10 +1279,12 @@ router.post('/api/search', async (req, res) => {
 // STATUS ENDPOINT — live pool health check
 // ============================================================
 router.get('/api/status', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
   const status = {
     postgres: false, redis: false, redisError: '', redisConfig: null,
     tables: false, counts: {}, countsError: false,
     linkedin: summariseOAuthAccount(null),
+    linkedinReporting: { state: 'not_linked' },
     linkedinScheduledAtRisk: null,
     embeddings: {
       state: 'disabled',
@@ -1337,16 +1339,23 @@ router.get('/api/status', async (req, res) => {
       // side effect the way getOrCreateUser would.
       try {
         const linkedin = await db.query(
-          `SELECT a.account_name, a.token_expires_at
+          `SELECT a.account_name, a.token_expires_at, a.scopes
              FROM social_accounts a
              JOIN social_users u ON u.id = a.user_id
             WHERE u.session_username = $1
               AND a.provider = 'linkedin'
-            ORDER BY a.token_expires_at DESC NULLS LAST
+            ORDER BY a.updated_at DESC, a.id DESC
             LIMIT 1`,
           [req.session && req.session.username]
         );
         status.linkedin = summariseOAuthAccount(linkedin.rows[0] || null);
+        status.linkedinReporting = {
+          state: !linkedin.rows.length ? 'not_linked'
+            : status.linkedin.state === 'unknown_expiry' ? 'unavailable'
+            : !status.linkedin.connected ? 'expired'
+              : String(linkedin.rows[0].scopes || '').split(/[\s,]+/).includes('r_member_postAnalytics')
+                ? 'granted' : 'permission_required',
+        };
 
         // --- THE SCHEDULED POST THAT OUTLIVES ITS TOKEN ---
         //
@@ -1377,8 +1386,14 @@ router.get('/api/status', async (req, res) => {
             status.linkedin.expiresAt,
             due.rows.map(r => r.scheduled_at)
           );
-        } catch {}
-      } catch {}
+        } catch (error) {
+          console.error('[Social] Failed to check scheduled token risk:', error.message);
+        }
+      } catch (error) {
+        console.error('[Social] Failed to check LinkedIn connection:', error.message);
+        status.linkedin = { state: 'unavailable' };
+        status.linkedinReporting = { state: 'unavailable' };
+      }
 
       const settings = loadSocialSettings();
       status.embeddings.enabled = settings.embeddings?.enabled === true;
@@ -1402,7 +1417,11 @@ router.get('/api/status', async (req, res) => {
         status: status.embeddings,
       });
     }
-  } catch {}
+  } catch (error) {
+    console.error('[Social] Failed to check storage and LinkedIn status:', error.message);
+    status.linkedin = { state: 'unavailable' };
+    status.linkedinReporting = { state: 'unavailable' };
+  }
   // Redis check from persisted social settings
   try {
     const settings = loadSocialSettings();

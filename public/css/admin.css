@@ -1567,27 +1567,40 @@ body {
 
 .report-field-help {
   position: relative;
-  width: fit-content;
-  margin: 4px 0 8px;
+  flex: 0 0 auto;
+  width: 26.4px;
+  margin: 0;
 }
-.report-field-help summary {
+.report-field-help summary,
+.admin-help-button {
   display: grid;
   place-items: center;
-  width: 44px;
-  min-height: 44px;
+  width: 26.4px;
+  height: 26.4px;
+  padding: 0;
   border: 1px solid var(--border);
   border-radius: 50%;
   color: var(--accent);
   cursor: pointer;
   list-style: none;
+  background: transparent;
+  font: inherit;
 }
 .report-field-help summary::-webkit-details-marker { display: none; }
-.report-field-help summary:focus-visible {
+.report-field-help summary:focus-visible,
+.admin-help-button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
+.admin-help-button { display: inline-grid; vertical-align: middle; margin-left: 8px; }
 .report-field-help > div {
-  width: min(440px, calc(100vw - 100px));
+  position: absolute;
+  z-index: 30;
+  top: 100%;
+  right: 0;
+  width: min(440px, calc(100vw - 48px));
+  max-height: min(480px, 65vh);
+  overflow-y: auto;
   padding: 16px;
   margin-top: 8px;
   border: 1px solid var(--border);
@@ -1597,6 +1610,77 @@ body {
   font-size: 13px;
   line-height: 1.7;
   overflow-wrap: anywhere;
+  box-shadow: var(--shadow-sm);
+}
+.report-field-help > div :last-child { margin-bottom: 0; }
+.report-field-help > div ol { padding-left: 20px; }
+.report-field-help > div li + li { margin-top: 8px; }
+.admin-field-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.admin-field-heading > :is(label, h3, h4, legend) { margin: 0; }
+.admin-field-heading > label {
+  text-transform: none;
+  letter-spacing: normal;
+}
+.admin-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0 20px;
+}
+.admin-settings-grid > .form-group:last-child { grid-column: 1 / -1; }
+.admin-connection-table,
+.widget-admin-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  text-align: left;
+  margin-bottom: 16px;
+}
+.admin-connection-table caption,
+.widget-admin-table caption {
+  text-align: left;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.admin-connection-table :is(th, td),
+.widget-admin-table :is(th, td) {
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+.admin-connection-table th,
+.widget-admin-table thead th { color: var(--muted); font-weight: 500; }
+.admin-connection-table .integration-status { margin: 0; }
+.widget-admin-table th[scope="row"] { width: 30%; font-weight: 500; }
+.widget-admin-table { table-layout: fixed; }
+.widget-admin-table thead th:first-child { width: 64px; }
+.widget-admin-table thead th:nth-child(2) { width: 30%; }
+.widget-admin-table :is(input, textarea, fieldset) { min-width: 0; max-width: 100%; }
+.widget-admin-table .admin-field-heading { margin-bottom: 0; }
+.widget-admin-table td:first-child { width: 64px; }
+.widget-admin-setup > summary { cursor: pointer; color: var(--accent); }
+.widget-admin-setup > div { margin-top: 16px; }
+.widget-admin-setup .widget-admin-settings { margin-top: 0; padding-top: 0; border-top: 0; }
+.widget-admin-setup .admin-field-heading { margin-bottom: 8px; }
+.integration-card-heading > .admin-field-heading { flex: 1; margin-bottom: 0; }
+@media (max-width: 600px) {
+  .admin-settings-grid { grid-template-columns: minmax(0, 1fr); }
+  .widget-admin-table :is(th, td) { padding: 10px 4px; }
+  .widget-admin-table th[scope="row"] { width: 35%; }
+}
+@media (pointer: coarse) {
+  .report-field-help summary::before {
+    content: '';
+    position: absolute;
+    inset: -8.8px;
+  }
+  .admin-field-heading { gap: 18px; min-height: 44px; }
 }
 /* Social link rows */
 .social-preview-editor {
