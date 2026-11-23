@@ -293,10 +293,18 @@ async function main() {
   check('existing invariant ignores unordered Docker serialization, not changed values or duplicate environment', () => {
     const f = existingFixture('existing-canonical');
     f.app.HostConfig.Binds = ['b:b', 'a:a'];
+    f.app.HostConfig.Mounts = f.app.Mounts.map(mount => ({
+      Type: mount.Type, Source: mount.Source, Target: mount.Destination, ReadOnly: !mount.RW,
+      BindOptions: { Propagation: mount.Propagation },
+    }));
     f.app.HostConfig.OomKillDisable = null;
-    const expected = applicationInvariant(f.app);
-    f.app.Config.Env.reverse(); f.app.HostConfig.Binds.reverse(); f.app.HostConfig.OomKillDisable = false;
+    const expected = structuredClone(applicationInvariant(f.app));
+    f.app.Config.Env.reverse(); f.app.HostConfig.Binds.reverse(); f.app.HostConfig.Mounts.reverse();
+    f.app.HostConfig.OomKillDisable = false;
     assert.deepEqual(applicationInvariant(f.app), expected);
+    f.app.HostConfig.Mounts[0].ReadOnly = true;
+    assert.notDeepEqual(applicationInvariant(f.app), expected, 'Typed mount values remain bound to the review');
+    f.app.HostConfig.Mounts[0].ReadOnly = false;
     f.app.Config.Env.push('PG_DATABASE=other');
     assert.throws(() => applicationInvariant(f.app), /Duplicate/);
   });

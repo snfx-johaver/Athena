@@ -549,6 +549,12 @@ service, file pin, mount policy, application invariant and reviewed environment
 transition. Rebind the runtime review and native credential cache under the
 exclusive host lock; do not silently repin an unrelated mismatch.
 
+Application fingerprints canonicalize Docker's unordered environment, bind
+and typed-mount arrays without discarding mount options. Review the running
+container after its networks are attached. Adopting changed fingerprint logic
+requires an independently checked review rebind, not acceptance of arbitrary
+configuration drift.
+
 ## Host worker and Admin UI
 
 Run the host CLI from the separately maintained trusted checkout, not a
