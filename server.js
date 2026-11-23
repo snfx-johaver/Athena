@@ -16,7 +16,7 @@ const net = require('net');
 const os = require('os');
 const { readFile, writeFile, mkdir } = require('fs/promises');
 const rateLimit = require('express-rate-limit');
-const { skipGlobalRateLimit, createSiteBootstrapLimiter } = require('./lib/globalRateLimitPolicy');
+const { skipGlobalRateLimit, createSiteBootstrapLimiter, createCameraMediaLimiter } = require('./lib/globalRateLimitPolicy');
 const compression = require('compression');
 let tubeqrRouter = null;
 const getTubeqrRouter = () => tubeqrRouter || (tubeqrRouter = require('./apps/tubeqr/router'));
@@ -442,7 +442,7 @@ const globalLimiter = rateLimit({
   legacyHeaders: false,
   message: { error: 'Too many requests, please try again later' },
   // Static assets and document navigation must remain available when an API
-  // client exhausts its budget. Poster traffic has its own bounded pool below.
+  // client exhausts its budget. Posters and camera video have bounded pools.
   skip: skipGlobalRateLimit,
 });
 
@@ -487,6 +487,8 @@ const architectureRefreshLimiter = architectureService.createRefreshLimiter(rate
 // General API polling must not prevent the next page load or sign-in.
 const siteBootstrapLimiter = createSiteBootstrapLimiter(rateLimit);
 app.use(siteBootstrapLimiter);
+const cameraMediaLimiter = createCameraMediaLimiter(rateLimit);
+app.use(cameraMediaLimiter);
 // --- SECURITY: Apply global rate limiter ---
 app.use(globalLimiter);
 

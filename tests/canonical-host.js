@@ -41,7 +41,10 @@
 
 const fs = require('fs');
 const path = require('path');
-const { skipGlobalRateLimit, isSiteBootstrapRequest, createSiteBootstrapLimiter } = require('../lib/globalRateLimitPolicy');
+const {
+  skipGlobalRateLimit, isSiteBootstrapRequest, createSiteBootstrapLimiter,
+  isCameraMediaRequest, createCameraMediaLimiter,
+} = require('../lib/globalRateLimitPolicy');
 const http = require('http');
 const express = require('express');
 const session = require('express-session');
@@ -249,6 +252,33 @@ eq(serverCode.includes('app.use(siteBootstrapLimiter)'), true,
   'the server installs the bounded bootstrap limiter');
 eq(serverCode.indexOf('app.use(siteBootstrapLimiter)') < idxLimiter, true,
   'bootstrap requests reach their independent limiter before the general guard');
+eq(serverCode.includes('const cameraMediaLimiter = createCameraMediaLimiter(rateLimit);'), true,
+  'the server creates the bounded camera video limiter');
+eq(serverCode.indexOf('app.use(cameraMediaLimiter)') > idxRedirect
+  && serverCode.indexOf('app.use(cameraMediaLimiter)') < idxLimiter, true,
+  'camera video reaches its dedicated limiter before the general guard');
+const cameraStreamPath = '/api/frost/cameras/live/' + 'a'.repeat(48);
+for (const method of ['GET', 'HEAD']) {
+  for (const file of ['live.m3u8', 'init.mp4', 'segment-12.m4s']) {
+    eq(skipGlobalRateLimit({ method, url: `${cameraStreamPath}/${file}?v=1` }), true,
+      `${method} ${file} uses the camera video pool`);
+  }
+}
+for (const [method, url] of [
+  ['POST', cameraStreamPath + '/live.m3u8'],
+  ['POST', '/api/frost/cameras/live'],
+  ['POST', cameraStreamPath + '/stop'],
+  ['POST', '/api/frost/widgets/control/unifi-cameras'],
+  ['GET', cameraStreamPath + '/stop'],
+  ['GET', cameraStreamPath + '/segment-1234567890123.m4s'],
+  ['GET', cameraStreamPath + '/segment-1.m4s/extra'],
+  ['GET', cameraStreamPath + '/private.json'],
+  ['GET', '/api/frost/cameras/live/invalid/live.m3u8'],
+  ['GET', '/api/curator/overview'],
+]) {
+  eq(isCameraMediaRequest({ method, url }), false, `${method} ${url} is not video delivery`);
+  eq(skipGlobalRateLimit({ method, url }), false, `${method} ${url} retains the general API guard`);
+}
 for (const endpoint of ['/api/login', '/api/auth/microsoft']) {
   eq(serverCode.includes(`app.post('${endpoint}', authLimiter, verifyCsrf`), true,
     `${endpoint} retains its authentication limiter and CSRF guard`);
@@ -314,6 +344,7 @@ function request(server, { host, url = '/', method = 'GET', headers = {} }) {
           status: res.statusCode,
           location: res.headers.location,
           setCookie: res.headers['set-cookie'],
+          retryAfter: res.headers['retry-after'],
         });
       });
     });
@@ -352,6 +383,41 @@ async function probeRateLimitIsolation() {
     eq((await hit('/')).status, 200, 'documents remain available after both API budgets exhaust');
   } finally {
     await new Promise(resolve => server.close(resolve));
+  }
+}
+
+async function probeCameraRateLimitIsolation() {
+  for (const exhaustGeneralFirst of [false, true]) {
+    const limitedApp = express();
+    limitedApp.use(createCameraMediaLimiter(options => rateLimit({ ...options, max: 8 })));
+    limitedApp.use(rateLimit({ windowMs: 60000, max: 2, skip: skipGlobalRateLimit }));
+    limitedApp.use((req, res) => res.json({ ok: true }));
+    const server = await new Promise(resolve => {
+      const listener = limitedApp.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+    const hit = (url, method = 'GET') => request(server, { host: 'localhost', url, method });
+    try {
+      if (exhaustGeneralFirst) {
+        await hit('/api/curator/overview');
+        await hit('/api/curator/overview');
+        eq((await hit('/api/curator/overview')).status, 429, 'the general budget is exhausted before playback');
+      }
+      for (let i = 0; i < 8; i++) {
+        eq((await hit(`${cameraStreamPath}/${i % 2 ? 'segment-' + i + '.m4s' : 'live.m3u8'}`,
+          i === 0 ? 'HEAD' : 'GET')).status, 200,
+        `video request ${i + 1} passes with ${exhaustGeneralFirst ? 'exhausted' : 'unused'} general budget`);
+      }
+      const rejected = await hit(cameraStreamPath + '/init.mp4');
+      eq(rejected.status, 429, 'the independent video budget really exhausts');
+      eq(Number(rejected.retryAfter) > 0, true, 'video throttling supplies a finite retry delay');
+      if (!exhaustGeneralFirst) {
+        eq((await hit('/api/curator/overview')).status, 200, 'exhausting video does not block Curator');
+        eq((await hit('/api/frost/cameras/live', 'POST')).status, 200, 'stream creation retains an independent general allowance');
+        eq((await hit(cameraStreamPath + '/stop', 'POST')).status, 429, 'stream shutdown still consumes the general budget');
+      }
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
   }
 }
 
@@ -492,6 +558,7 @@ async function main() {
   }
 
   await probeRateLimitIsolation();
+  await probeCameraRateLimitIsolation();
 
   console.log('\u2500'.repeat(52));
   console.log(`passed ${pass}   failed ${fail}`);
