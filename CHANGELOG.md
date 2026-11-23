@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.60.5](https://github.com/snfx-johaver/Athena/compare/v5.60.4...v5.60.5) (2026-11-23)
+
+
+### Fixed
+
+* **web:** keep page loading and sign-in available after API throttling ([#375](https://github.com/snfx-johaver/Athena/issues/375)) ([b9dfd42](https://github.com/snfx-johaver/Athena/commit/b9dfd422f9f154aa1459dc8ad6361a119f049d43))
+
 ## [5.60.4](https://github.com/snfx-johaver/Athena/compare/v5.60.3...v5.60.4) (2026-11-23)
 
 
