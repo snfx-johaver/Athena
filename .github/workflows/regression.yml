@@ -24,6 +24,15 @@ jobs:
     timeout-minutes: 20
 
     services:
+      redis:
+        image: redis:7.4.2-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=5s
+          --health-timeout=3s
+          --health-retries=10
       postgres:
         image: postgres:16
         env:
@@ -217,6 +226,8 @@ jobs:
           PG_DATABASE: snfx_test
           PG_USER: testuser
           PG_PASSWORD: testpass
+          REDIS_HOST: localhost
+          REDIS_PORT: 6379
           SESSION_SECRET: ci-test-secret-not-real
           INITIAL_ADMIN_PASSWORD: CiTest!2024
           INITIAL_ADMIN_USERNAME: admin

@@ -30,6 +30,11 @@ function checkWorkflow(ci, regression, release) {
   assert(regressionSteps.some(step => step.run === 'npm test'));
   assert(regressionSteps.some(step => step.name === 'Audit production dependencies'));
   assert(regressionSteps.some(step => step.name === 'Integration suites (site + security)'));
+  const integration = regressionSteps.find(step => step.name === 'Integration suites (site + security)');
+  assert.equal(integration.env.REDIS_HOST, 'localhost', 'Host-side integration must reach disposable Redis');
+  assert(regression.jobs['full-regression'].services.redis.ports.includes('6379:6379'));
+  assert(integration.run.includes("'/api/admin/modules/' + id + '/install'"),
+    'Module integration must explicitly install its fixture modules');
   assert.equal(regressionSteps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref,
     '${{ github.ref }}');
   assert.equal(release.concurrency['cancel-in-progress'], false);
