@@ -91,9 +91,11 @@ The mounted homepage hologram retains the chat renderer's 176px height (about
 conversation drawer is constructed only after authenticated configuration loads,
 so first-page startup cannot freeze it in legacy mode before the native flag arrives.
 
-Native typed and voice turns also signal contextual widget presentation: time,
-weather and other supported requests reveal, expand and highlight their enabled
-widgets without intercepting the native answer or adding anything to its prompt.
+OpenClaw owns presentation decisions for native typed and voice turns. Athena
+renders the current turn's typed native presentation requests; it does not
+independently classify the same text and open contextual widgets. Widgets retain
+their normal source loading, and a presentation request is not rendering or
+source-health proof. Legacy non-native turns retain contextual widget commands.
 Simple explicit browser-open and URL commands (for example, "Open a browser"
 or "Open a browser to example.com") are native Browser UI controls rather
 than model turns. They and the Browser Tasks widget open the same movable,

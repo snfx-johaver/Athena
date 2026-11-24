@@ -11736,9 +11736,6 @@
             return;
           }
           var objective = text || 'Please review the attached files.';
-          window.dispatchEvent(new CustomEvent('frost:widget-context', {
-            detail: { text: objective, presentationOnly: true },
-          }));
           var displayed = objective + (attachments.length
             ? '\n\nAttached: ' + attachments.map(function(file) { return file.fileName; }).join(', ') : '');
           appendMessage('user', displayed);
