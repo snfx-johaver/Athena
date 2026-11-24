@@ -699,8 +699,9 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
         database: databaseIdentity(),
         ...(stable ? { nativeProcess: process } : {}) });
     },
-    endOperation(id) {
+    endOperation(id, { admissionFailed = false } = {}) {
       const saved = baseline();
+      if (!saved && admissionFailed) return;
       requireValue(saved?.id === id, 'Operation baseline identity mismatch');
       validateConfig();
       appDeploymentReadiness();

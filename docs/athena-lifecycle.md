@@ -596,10 +596,12 @@ copying new scripts to the host or updating the app alone does not replace it.
 The bootstrap separately qualifies and replaces **only the reviewed operator**.
 It never upgrades the database, cache, native gateway or other independent roles.
 
-Before preparing, suspend independent module provisioning and other write
-admission, confirm no active transaction/unresolved recovery, and keep the app
+Before preparing, hold overlapping write admission through existing maintenance
+controls, confirm no active transaction/unresolved recovery, and keep the app
 running for native-cache qualification. Preserve the trusted old tool bundle and
-all old checkpoints. Select every replacement name from operator-owned
+all old checkpoints. Preserve the original selected operator capabilities/configuration;
+the migration receipt and shared lock block new module execution, rather than
+requiring a permanent lane-disable setting. Select every replacement name from operator-owned
 configuration and review actual current security/data/network identity. A
 vanished ID or unavailable historical image cannot establish its replacement.
 Unknown mappings and changed data/security identities require operator review.
@@ -667,7 +669,8 @@ Never delete a receipt/baseline or use ordinary `unlock` to bypass this.
 
 After `status` reports ready, run `cleanup PLAN_JSON SHA256` to remove only its
 exact completed writer/anchor. Retained original inputs, images, receipts and
-checkpoints are not deleted. Restore suspended independent admission separately.
+checkpoints are not deleted. Release the external maintenance hold separately;
+selected operator capabilities remain unchanged.
 Old checkpoints remain bound to their old review; never rewrite their manifests
 to claim v2 compatibility. If independently replaced services already invalidate
 old v1 rollback, it is not a recovery-ready checkpoint. After any mutable-state

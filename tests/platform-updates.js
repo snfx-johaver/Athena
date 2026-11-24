@@ -90,7 +90,9 @@ function migrationFixture(name) {
   old.nativeGate = { serviceKey: 'native' }; delete old.preservedContainers; delete old.preservedStartedAt;
   const operatorFile = path.join(f.root, 'operator-compose.yaml'), configFile = path.join(f.root, 'operator', 'operator.json');
   fs.writeFileSync(operatorFile, 'services:\n  operator:\n    image: original:qualified\n    privileged: false\n');
-  atomicJson(configFile, { schemaVersion: 1, capabilities: { updates: true }, updates: { hostConfig: path.join(f.root, 'host.json') } });
+  atomicJson(configFile, { schemaVersion: 1, capabilities: { updates: true, moduleDeployment: true },
+    updates: { hostConfig: path.join(f.root, 'host.json') },
+    provisioning: { config: path.join(f.root, 'module-deployment.json') } });
   const operator = { Id: 'd'.repeat(64), Image: 'sha256:' + 'e'.repeat(64), Name: '/reviewed-operator',
     State: { Running: true, StartedAt: '2026-11-24T10:00:00Z' },
     Config: { Env: ['ATHENA_OPERATOR_CONFIG=/config/operator.json'], Labels: {
@@ -537,6 +539,7 @@ async function main() {
     assert.equal(writer.State.Running, true, 'faithful namespace kill controls must leave this writer alive');
     assert.equal(f.app.State.Running, true);
     assert.equal(readJson(f.hostFile).existing.schemaVersion, 2);
+    assert.equal(readJson(f.review.operator.configFile).capabilities.moduleDeployment, true);
     assert.equal(readJson(path.join(f.root, 'native-gate-secret.json')).reviewHash,
       crypto.createHash('sha256').update(JSON.stringify(f.review.host.existing)).digest('hex'));
     assert(f.calls.some(call => call.args.includes('save')));
@@ -1398,6 +1401,20 @@ async function main() {
     await assert.rejects(i.updater.restore(op.checkpoint), /checksum/);
     assert.equal(i.events.filter(x => x === 'stop').length, previousStops);
     assert.throws(() => i.updater.validateCheckpoint('../old'));
+  });
+  await test('admission refusal without a baseline preserves its real error instead of inventing recovery', async () => {
+    const f = existingFixture('operation-admission-refusal', { stable: true });
+    const driver = f.driver();
+    const refusal = Object.assign(new Error('original admission refusal'), { code: 'APP_STATE_UNVERIFIABLE' });
+    driver.beginOperation = () => { throw refusal; };
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(f.root, 'requests') }, release);
+    await assert.rejects(createHostUpdater(f.config, driver, async () => release).tick(), error => error === refusal);
+    const journal = readJson(path.join(f.root, 'status', 'operation.json'));
+    assert.equal(journal.state, 'failed');
+    assert.equal(journal.error, refusal.message);
+    assert.equal(journal.reasonCode, refusal.code);
+    assert.equal(fs.existsSync(path.join(f.root, 'recovery', 'existing-operation.json')), false);
+    assert.equal(f.calls.some(call => call.args[0] === 'stop'), false);
   });
   const sameVersionRelease = {
     ...release, version: product.version, minimumVersion: product.version,

@@ -176,7 +176,6 @@ function prepare(hostFile, reviewFile, { run = host.command, createDriver } = {}
     'Operator configuration must match its actual persistent mount');
   const selected = require('../apps/operator/runtime').configuration(readJson(review.operator.configFile));
   insist(selected.capabilities.updates && selected.updates.hostConfig === hostFile, 'Exact existing update lane required');
-  insist(selected.capabilities.moduleDeployment !== true, 'Suspend the independent module-deployment lane before migration');
   const id = crypto.randomUUID(), dir = path.join(root, 'recovery', `review-migration-${id}`);
   fs.mkdirSync(dir, { mode: 0o700 });
   const file = path.join(dir, 'plan.json');

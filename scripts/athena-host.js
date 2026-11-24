@@ -279,8 +279,10 @@ function createDockerDriver(config, run = command) {
       atomicJson(operationFile, { id, reviewHash: config.composeSha256, ...servicesSnapshot() });
       verifyOperation();
     },
-    endOperation(id) {
-      if (operationBaseline()?.id !== id) throw new Error('Managed operation baseline identity mismatch');
+    endOperation(id, { admissionFailed = false } = {}) {
+      const saved = operationBaseline();
+      if (!saved && admissionFailed) return;
+      if (saved?.id !== id) throw new Error('Managed operation baseline identity mismatch');
       validateConfig();
       verifyOperation();
       fs.unlinkSync(operationFile);
@@ -398,7 +400,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
       record({ id: request.id, state: 'running', phase: 'prevalidation', checkpoint: null, error: null,
         originalVersion: installed.version, originalImage: installed.image, interruptedPhase: null,
         operationId: crypto.randomUUID() });
-      let stopped = false, completeCheckpoint = false, bound = false;
+      let stopped = false, completeCheckpoint = false, bound = false, bindingAttempted = false;
       try {
         const release = await getRelease(config);
         const versionOrder = compareVersions(release.version, installed.version);
@@ -414,8 +416,9 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
           sameVersionImageId = driver.imageId(candidateImage);
           if (sameVersionImageId === installed.image) throw new Error('Same-version release must use a different image');
         }
-        bound = true;
+        bindingAttempted = true;
         driver.beginOperation?.(journal.operationId);
+        bound = true;
         record({ phase: 'backup', checkpoint: name, targetVersion: release.version });
         stopped = true;
         driver.stop();
@@ -449,8 +452,8 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
             record({ state: 'recovery_required', phase: 'original_restart_failed', error: recoveryError.message });
             throw recoveryError;
           }
-        } else if (bound) {
-          try { driver.endOperation?.(journal.operationId); }
+        } else if (bindingAttempted) {
+          try { driver.endOperation?.(journal.operationId, { admissionFailed: !bound }); }
           catch (baselineError) {
             record({ state: 'recovery_required', phase: 'operation_baseline_drift', error: baselineError.message });
             throw baselineError;
