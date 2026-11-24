@@ -21,6 +21,8 @@ async function main() {
     return elements.get(id);
   };
   let saved = { propertyId: '12345', credentialsConfigured: true, linkedinAnalyticsEnabled: false };
+  let linkedin = { clientId: 'fixture-id', clientSecret: '••••••••', redirectUri: 'https://fixture.invalid/callback',
+    profileAccess: 'openid', analyticsEnabled: false };
   let failure = null, invalidResponse = false, confirm = true;
   const requests = [];
   const help = { open: false, dataset: {}, listeners: new Map(),
@@ -41,13 +43,15 @@ async function main() {
     fetch: async (url, init) => {
       requests.push({ url, ...init });
       const body = init.body && JSON.parse(init.body);
+      if (!failure && body?.linkedin) linkedin = { ...linkedin, ...body.linkedin, clientSecret: '••••••••' };
       if (!failure && body) {
         if (body.propertyId !== undefined) saved.propertyId = body.propertyId;
         if (body.serviceAccountJson) saved.credentialsConfigured = true;
         if (body.clearCredentials) saved.credentialsConfigured = false;
         if (body.linkedinAnalyticsEnabled !== undefined) saved.linkedinAnalyticsEnabled = body.linkedinAnalyticsEnabled;
       }
-      return { ok: !failure, json: async () => invalidResponse ? {} : failure ? { error: failure } : { ...saved } };
+      return { ok: !failure, json: async () => invalidResponse ? {} : failure ? { error: failure }
+        : url.endsWith('/admin/settings') ? { linkedin: { ...linkedin } } : { ...saved } };
     },
   };
   vm.createContext(context);
@@ -85,6 +89,8 @@ async function main() {
   assert.match(element('int-ga-report-key-state').textContent, /stored/);
   await run("loadSocialReportAccess('linkedin')");
   assert.equal(element('db-li-analytics').checked, false);
+  assert.equal(element('db-li-client-id').value, linkedin.clientId);
+  assert.equal(element('db-li-profile-access').value, 'openid');
 
   element('int-ga-property').value = '67890';
   googleKey.value = 'fixture-replacement';
@@ -99,10 +105,22 @@ async function main() {
   assert.equal(saved.linkedinAnalyticsEnabled, false, 'Google saves never change LinkedIn permission');
 
   element('db-li-analytics').checked = true;
+  element('db-li-client-id').value = 'unified-app';
+  element('db-li-client-secret').value = 'fixture-new-secret';
+  element('db-li-profile-access').value = 'basic';
+  element('db-li-profile-access').listeners.get('input')();
+  await run("loadSocialReportAccess('linkedin')");
+  assert.equal(element('db-li-client-id').value, 'unified-app', 'automatic reload preserves connection edits');
   await run("saveSocialReportAccess('linkedin')");
-  assert.deepEqual(JSON.parse(requests.at(-1).body), { linkedinAnalyticsEnabled: true });
+  assert.equal(requests.at(-1).url, '/social/api/admin/settings');
+  assert.deepEqual(JSON.parse(requests.at(-1).body), { linkedin: {
+    clientId: 'unified-app', clientSecret: 'fixture-new-secret', redirectUri: linkedin.redirectUri,
+    profileAccess: 'basic', analyticsEnabled: true,
+  } }, 'credentials, profile mode and analytics preference use a single provider-only save');
+  assert.equal(element('db-li-client-secret').value, '••••••••', 'successful writes replace the pasted secret with its mask');
+  assert.equal(state('linkedin').dirty, false);
   assert.equal(saved.propertyId, '67890', 'LinkedIn saves never change Google property/key');
-  assert.match(element('db-li-report-status').textContent, /Reconnect.*approval/);
+  assert.match(element('db-li-report-status').textContent, /Reconnect.*permissions/);
   googleKey.value = '';
   await run("saveSocialReportAccess('google')");
   assert.equal(saved.credentialsConfigured, true, 'blank key preserves saved access');
@@ -114,8 +132,27 @@ async function main() {
   await run("saveSocialReportAccess('google', true)");
   assert.deepEqual(JSON.parse(requests.at(-1).body), { clearCredentials: true });
   assert.equal(saved.credentialsConfigured, false);
-  assert.equal(saved.linkedinAnalyticsEnabled, true);
+  assert.equal(linkedin.analyticsEnabled, true);
 
+  failure = 'Storage unavailable';
+  element('db-li-client-secret').value = 'keep-on-failure';
+  element('db-li-client-secret').listeners.get('input')();
+  await run("saveSocialReportAccess('linkedin')");
+  assert.equal(element('db-li-client-secret').value, 'keep-on-failure');
+  assert.equal(state('linkedin').dirty, true);
+  assert.equal(element('db-li-report-status').className, 'status-msg error');
+  state('linkedin').dirty = false;
+  await run("loadSocialReportAccess('linkedin')");
+  assert.equal(element('db-li-report-save').disabled, true);
+  assert.equal(element('db-li-link-btn').disabled, true, 'unreadable credentials cannot start consent');
+  assert.equal(element('db-li-report-reload').disabled, false);
+  failure = null;
+  invalidResponse = true;
+  await run("loadSocialReportAccess('linkedin')");
+  assert.equal(state('linkedin').loaded, false, 'a successful malformed response cannot overwrite LinkedIn credentials');
+  invalidResponse = false;
+  await run("loadSocialReportAccess('linkedin')");
+  assert.equal(element('db-li-link-btn').disabled, false);
   failure = 'Storage unavailable';
   googleKey.value = 'keep-on-failure';
   await run("saveSocialReportAccess('google')");

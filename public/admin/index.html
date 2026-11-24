@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=51" />
+  <link rel="stylesheet" href="/css/admin.css?v=52" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
@@ -1516,13 +1516,13 @@
 
           <!-- LinkedIn OAuth -->
           <div class="content-block" data-integration-section="social">
-            <h3>💼 LinkedIn OAuth</h3>
+            <h3>💼 LinkedIn — Posting &amp; Insights</h3>
             <details class="report-field-help"><summary aria-label="Help: LinkedIn connection setup">?</summary><div>
             <p>Posting and reporting for your signed-in Athena account.</p>
             <ol class="form-hint" aria-label="LinkedIn connection setup">
-              <li>Open <a href="https://www.linkedin.com/developers/apps" target="_blank" rel="noopener noreferrer">LinkedIn Developer apps</a> and select the app matching the Client ID below. Under <strong>Auth</strong>, check its credentials and authorized redirect URL. Under <strong>Products</strong>, confirm Share on LinkedIn and Sign In with LinkedIn using OpenID Connect are available.</li>
+              <li>Open <a href="https://www.linkedin.com/developers/apps" target="_blank" rel="noopener noreferrer">LinkedIn Developer apps</a> and select the app matching the Client ID below. Under <strong>Auth</strong>, check its credentials and authorized redirect URL. Select OpenID Connect for apps with <code>openid</code> and <code>profile</code>, or Community Management for apps with <code>r_basicprofile</code>. Both use <code>w_member_social</code> for posting.</li>
               <li>For personal-post analytics, obtain <a href="https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access" target="_blank" rel="noopener noreferrer">Community Management API approval</a> for that same app. Wait until <code>r_member_postAnalytics</code> appears under <strong>Auth &gt; OAuth 2.0 scopes</strong> before enabling the analytics option. A pending review or approval for another app does not grant this app access. <a href="https://learn.microsoft.com/en-us/linkedin/marketing/community-management/members/post-statistics" target="_blank" rel="noopener noreferrer">Personal-post analytics requirements</a>.</li>
-              <li>Use <strong>Link LinkedIn Account</strong> below and finish LinkedIn consent to save a fresh token for this Athena account. Signing into LinkedIn or replacing a client secret does not renew Athena's saved access token. Leave analytics off while approval is pending so posting can reconnect.</li>
+              <li>Use <strong>Connect LinkedIn</strong> below and finish LinkedIn consent to save a fresh token for this Athena account. Signing into LinkedIn or replacing a client secret does not renew Athena's saved access token. Leave analytics off while approval is pending so posting can reconnect.</li>
             </ol>
             </div></details>
             <table class="admin-connection-table">
@@ -1549,24 +1549,29 @@
               </div>
             </div>
             <div class="form-group">
+              <label for="db-li-profile-access">Profile access</label>
+              <details class="report-field-help"><summary aria-label="Help: LinkedIn profile access">?</summary><div>Match Auth &gt; OAuth 2.0 scopes in your LinkedIn app. Community Management uses r_basicprofile and does not request OpenID scopes. With w_member_social and r_member_postAnalytics, the same app can post and read analytics. Changing app credentials requires a new consent; saving alone does not replace the token.</div></details>
+              <select id="db-li-profile-access" class="input">
+                <option value="openid">OpenID Connect</option>
+                <option value="basic">Community Management (r_basicprofile)</option>
+              </select>
+            </div>
+            <div class="form-group">
               <label for="db-li-redirect-uri">Redirect URI</label>
               <input type="text" id="db-li-redirect-uri" class="input" placeholder="https://yourdomain.com/social/api/oauth/linkedin/callback" />
             </div>
             </div>
-            <h4>Analytics permission</h4>
             <div class="form-group">
               <label for="db-li-analytics"><input type="checkbox" id="db-li-analytics" disabled /> Include personal-post analytics</label>
-              <details class="report-field-help"><summary aria-label="Help: LinkedIn analytics permission">?</summary><div>Posting permission alone is insufficient. Community Management API approval and r_member_postAnalytics under Auth &gt; OAuth 2.0 scopes must belong to this same app. Enable this option after approval, then reconnect with consent. Link LinkedIn saves changes to this option before connecting. Saving alone does not grant report access. Existing tokens and scheduled publishing are unchanged until reconnect.</div></details>
+              <details class="report-field-help"><summary aria-label="Help: LinkedIn analytics permission">?</summary><div>Posting and Insights share this app and connection. Enable analytics when r_member_postAnalytics is available under Auth &gt; OAuth 2.0 scopes. Save connection stores credentials and permissions together; Connect LinkedIn also saves them before consent. Saving alone does not renew or replace the current token.</div></details>
             </div>
             <div class="form-group form-group--row">
-              <button type="button" class="btn btn-accent" id="db-li-report-save" disabled>Save permission</button>
-              <button type="button" class="btn btn-secondary" id="db-li-report-reload">Refresh settings</button>
+              <button type="button" class="btn btn-secondary" id="db-li-report-save" disabled>Save connection</button>
+              <button type="button" class="btn btn-accent" id="db-li-link-btn" disabled>🔗 Connect LinkedIn</button>
+              <button type="button" class="btn btn-secondary" id="db-li-report-reload">Reload settings</button>
             </div>
             <p id="db-li-report-status" class="status-msg" role="status" aria-live="polite"></p>
-            <div class="form-group mt-md">
-              <button class="btn btn-accent" id="db-li-link-btn">🔗 Link LinkedIn Account</button>
-              <span id="db-li-link-status" class="status-msg ml-sm"></span>
-            </div>
+            <p id="db-li-link-status" class="status-msg" role="status" aria-live="polite"></p>
           </div>
 
           <!-- Instagram OAuth -->
@@ -2411,7 +2416,7 @@
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=2"></script>
   <script src="/js/account-security.js?v=1"></script>
-  <script src="/js/admin.js?v=133"></script>
+  <script src="/js/admin.js?v=134"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

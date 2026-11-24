@@ -56,6 +56,9 @@ function lift(src, re, label) {
 const LINK_SRC = lift(ADMIN_JS,
   /^  async function linkSocialAccount\(provider, opts\)[^]*?^  \}$/m, 'linkSocialAccount');
 const HEADERS_SRC = lift(ADMIN_JS, /^  function headers\(\)[^]*?^  \}$/m, 'headers');
+const REPORT_BEGIN = ADMIN_JS.indexOf('  const socialReportState = {');
+const REPORT_END = ADMIN_JS.indexOf('  // ---- DATABASE & SERVICES PANEL ----', REPORT_BEGIN);
+ok(REPORT_BEGIN > 0 && REPORT_END > REPORT_BEGIN, 'the real unified settings controller is available');
 
 // A DOM only as large as the handler touches. Field values are supplied by the
 // test so "what the browser shows" is explicit.
@@ -68,23 +71,27 @@ function sandboxFor(fields, opts) {
     'db-li-client-id': { value: fields.clientId },
     'db-li-client-secret': { value: fields.clientSecret },
     'db-li-redirect-uri': { value: fields.redirectUri },
+    'db-li-profile-access': { value: fields.profileAccess || 'openid' },
+    'db-li-analytics': { checked: fields.analyticsEnabled === true },
   };
   const sandbox = {
     calls, status, console, JSON,
     csrfToken: 'test-csrf-token',
-    socialReportState: { linkedin: { loaded: true, busy: false, dirty: false } },
-    saveSocialReportAccess: async group => {
-      calls.push({ url: '/social/api/insights/settings', body: { linkedinAnalyticsEnabled: true } });
-      return !options.reportSaveFails;
-    },
-    document: { getElementById: (id) => (id in els ? els[id] : null) },
+    initAdminHelp() {},
+    document: { getElementById: id => {
+      const el = els[id] ||= { value: '', checked: false, textContent: '', className: '' };
+      el.addEventListener ||= () => {};
+      return el;
+    } },
     fetch: (url, init) => {
       calls.push({ url, init, body: init && init.body ? JSON.parse(init.body) : null });
       if (/\/admin\/settings$/.test(url)) {
-        if (options.saveFails) {
+        if (options.saveFails || options.reportSaveFails) {
           return Promise.resolve({ ok: false, json: async () => ({ error: 'disk full' }) });
         }
-        return Promise.resolve({ ok: true, json: async () => ({ success: true }) });
+        const body = JSON.parse(init.body);
+        return Promise.resolve({ ok: true, json: async () => ({ success: true,
+          linkedin: { ...body.linkedin, clientSecret: '••••••••' } }) });
       }
       if (options.noUrl) return Promise.resolve({ ok: true, json: async () => ({ error: 'not configured' }) });
       return Promise.resolve({ ok: true, json: async () => ({ url: 'https://linkedin.test/auth?x=1' }) });
@@ -95,7 +102,9 @@ function sandboxFor(fields, opts) {
   sandbox.location = { href: '' };
   sandbox.window.location = sandbox.location;
   vm.createContext(sandbox);
-  vm.runInContext([HEADERS_SRC, LINK_SRC].join('\n'), sandbox);
+  vm.runInContext([ADMIN_JS.slice(REPORT_BEGIN, REPORT_END), HEADERS_SRC, LINK_SRC].join('\n'), sandbox);
+  sandbox.socialReportState = vm.runInContext('socialReportState', sandbox);
+  sandbox.socialReportState.linkedin.loaded = true;
   return sandbox;
 }
 
@@ -130,16 +139,19 @@ const READY = LINK_SRC && HEADERS_SRC;
         'the browser is then sent to the provider');
     }
     {
-      const fields = { clientId: 'new-id', clientSecret: 'new-secret', redirectUri: '' };
+      const fields = { clientId: 'new-id', clientSecret: 'new-secret', redirectUri: '',
+        profileAccess: 'basic', analyticsEnabled: true };
       const s = sandboxFor(fields);
       s.socialReportState.linkedin.dirty = true;
       await s.linkSocialAccount('linkedin', LI);
-      eq(s.calls.length, 3, 'edited analytics permission is saved before credentials and OAuth');
-      eq(s.calls[0].url, '/social/api/insights/settings', 'permission save precedes OAuth scope selection');
+      eq(s.calls.length, 2, 'edited credentials and analytics permission share one save before OAuth');
+      eq(s.calls[0].url, '/social/api/admin/settings', 'the unified save precedes OAuth scope selection');
+      eq(s.calls[0].body.linkedin.profileAccess, 'basic', 'the Community Management profile mode is saved');
+      eq(s.calls[0].body.linkedin.analyticsEnabled, true, 'the analytics preference travels with the credentials');
       const failed = sandboxFor(fields, { reportSaveFails: true });
       failed.socialReportState.linkedin.dirty = true;
       await failed.linkSocialAccount('linkedin', LI);
-      eq(failed.calls.length, 1, 'failed permission save stops credentials and OAuth writes');
+      eq(failed.calls.length, 1, 'failed unified save stops OAuth');
       eq(failed.location.href, '', 'failed permission save never redirects');
       ok(failed.status.textContent.includes('Connection was not started'), 'permission save failure is visible');
       const unreadable = sandboxFor(fields);

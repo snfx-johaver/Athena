@@ -56,8 +56,7 @@ async function main() {
         },
       }),
     };
-    if (name === './providers/linkedinProvider') return class {
-      getAuthUrl(state) { return 'https://linkedin.invalid/authorize?state=' + state; }
+    if (name === './providers/linkedinProvider') return class extends require('../social/providers/linkedinProvider') {
       async exchangeCode(code) {
         assert.equal(code, 'fixture-code');
         return { accessToken: 'fixture-token', expiresIn: 3600, scope: linkedinScopes };
@@ -143,12 +142,37 @@ async function main() {
     inaccessible = true;
     assert.equal((await req('/api/insights/settings')).status, 500);
     assert.equal((await req('/api/insights/settings', { clearCredentials: true })).status, 500);
+    assert.equal((await req('/api/admin/settings')).status, 500);
+    assert.equal((await req('/api/admin/settings', { linkedin: { clientId: 'must-not-write' } })).status, 500);
     assert.equal(stored, beforeUnreadable, 'unreadable configuration is not replaced with defaults');
     inaccessible = false;
     assert.equal((await req('/api/insights/settings', { clearCredentials: true })).body.credentialsConfigured, false);
     assert.equal(JSON.parse(stored).linkedin.clientId, 'original-publishing-id');
     assert.equal((await req('/api/insights?days=7')).body.linkedin.state, 'not_connected');
+    const unified = await req('/api/admin/settings', { linkedin: {
+      clientId: 'unified-fixture-app', clientSecret: 'fixture-client-secret', redirectUri: 'https://fixture.invalid/callback',
+      profileAccess: 'basic', analyticsEnabled: true,
+    } });
+    assert.equal(unified.status, 200);
+    assert.deepEqual(unified.body.linkedin, {
+      clientId: 'unified-fixture-app', clientSecret: '••••••••', redirectUri: 'https://fixture.invalid/callback',
+      profileAccess: 'basic', analyticsEnabled: true,
+    });
+    assert.ok(!unified.text.includes('fixture-client-secret') && !stored.includes('fixture-client-secret'));
+    assert.ok(JSON.parse(stored).linkedin.clientSecret.startsWith('enc:'));
+    assert.equal((await req('/api/admin/settings')).body.linkedin.profileAccess, 'basic');
+    assert.equal((await req('/api/insights/settings')).body.credentialsConfigured, false, 'unified LinkedIn save preserves Google settings');
+    await req('/api/admin/settings', { linkedin: { clientSecret: '••••••••' } });
+    assert.equal(routerModule.exports.loadSocialSettings(true).linkedin.clientSecret, 'fixture-client-secret');
+    const beforeBadLinkedIn = stored;
+    for (const linkedin of [{ profileAccess: 'unsupported' }, { analyticsEnabled: 'yes' }, { clientId: {} }, null, []]) {
+      assert.equal((await req('/api/admin/settings', { linkedin })).status, 400);
+      assert.equal(stored, beforeBadLinkedIn, 'invalid unified settings cannot partly overwrite credentials');
+    }
     const start = await req('/api/oauth/linkedin');
+    const authorization = new URL(start.body.url);
+    assert.equal(authorization.searchParams.get('scope'), 'r_basicprofile w_member_social r_member_postAnalytics');
+    assert.equal(authorization.searchParams.get('client_id'), 'unified-fixture-app');
     const state = new URL(start.body.url).searchParams.get('state');
     const callback = await req('/api/oauth/linkedin/callback?code=fixture-code&state=' + state);
     assert.equal(callback.status, 302);
@@ -166,7 +190,7 @@ async function main() {
     const postingStatus = await req('/api/status');
     assert.match(postingStatus.cache, /no-store/);
     assert.equal(postingStatus.body.linkedinReporting.state, 'permission_required');
-    linkedinScopes += ',r_member_postAnalytics';
+    linkedinScopes = 'r_basicprofile w_member_social r_member_postAnalytics';
     rejectAccountWrite = false;
     const approved = await req('/api/oauth/linkedin');
     await req('/api/oauth/linkedin/callback?code=fixture-code&state=' + new URL(approved.body.url).searchParams.get('state'));

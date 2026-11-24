@@ -1632,7 +1632,6 @@ body {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 0 20px;
 }
-.admin-settings-grid > .form-group:last-child { grid-column: 1 / -1; }
 .admin-connection-table,
 .widget-admin-table {
   width: 100%;

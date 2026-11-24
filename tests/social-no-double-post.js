@@ -136,6 +136,13 @@ function makeDb(opts) {
 
       if (/^SELECT \* FROM social_accounts/i.test(flat)) {
         if (o.noAccountFor && o.noAccountFor.includes(params[1])) return { rows: [] };
+        if (o.accounts) {
+          let accounts = o.accounts.filter(account => account.user_id === params[0] && account.provider === params[1]);
+          if (/ORDER BY updated_at DESC, id DESC/.test(flat)) {
+            accounts = [...accounts].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id.localeCompare(a.id));
+          }
+          return { rows: accounts.slice(0, 1) };
+        }
         return { rows: [{ id: `acct-${params[1]}`, access_token: 't', token_expires_at: null }] };
       }
 
@@ -299,6 +306,26 @@ async function main() {
     ok(probe.statements.length > 0,
       'the captured processor really ran and issued statements',
       'a processor that does nothing would satisfy every "did not publish twice" check');
+  }
+  {
+    const future = '2099-01-01T00:00:00Z';
+    const base = { user_id: 'u1', provider: 'linkedin', token_expires_at: future };
+    const accounts = [
+      { ...base, id: 'old', access_token: 'old-app-token', updated_at: '2026-01-01T00:00:00Z' },
+      { ...base, id: 'new-a', access_token: 'earlier-id-token', updated_at: '2026-02-01T00:00:00Z' },
+      { ...base, id: 'new-b', access_token: 'shared-app-token', updated_at: '2026-02-01T00:00:00Z' },
+    ];
+    const tokens = [];
+    const provider = { async publishPost(account) {
+      tokens.push(account.access_token);
+      return { platform: 'linkedin', postId: URN };
+    } };
+    const db = makeDb({ accounts });
+    eq((await db.query('SELECT * FROM social_accounts WHERE user_id = $1 AND provider = $2 LIMIT 1', ['u1', 'linkedin']))
+      .rows[0].access_token, 'old-app-token', 'control: an unordered lookup selects the old app token in this fixture');
+    const error = await runAttempt(db, { linkedin: provider }, 0);
+    ok(!error, 'switching LinkedIn apps keeps publishing available');
+    eq(tokens[0], 'shared-app-token', 'posting selects the same newest connection as Insights, with an ID tie-break');
   }
 
   // -------------------------------------------------------------------------

@@ -330,7 +330,7 @@ if (RENDER_SRC && FORMAT_SRC && ESCAPE_SRC) {
 // The renderer needs somewhere to render, and checkDbStatus has to call it.
 console.log('\n  the wiring (public/admin/index.html + admin.js)');
 {
-  const LI_BLOCK = (/<h3>\uD83D\uDCBC LinkedIn OAuth<\/h3>[^]*?id="db-li-status"[^]*?<\/td>/.exec(ADMIN_HTML) || [null])[0];
+  const LI_BLOCK = (/<table class="admin-connection-table">[^]*?id="db-li-status"[^]*?<\/td>/.exec(ADMIN_HTML) || [null])[0];
   ok(ADMIN_HTML.includes('id="db-li-status"'),
     'the LinkedIn block has a status element',
     'the renderer would have nothing to write into');

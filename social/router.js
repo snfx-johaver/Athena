@@ -94,6 +94,7 @@ function getProviders() {
       clientSecret: settings.linkedin?.clientSecret || '',
       redirectUri: settings.linkedin?.redirectUri || '',
       analyticsEnabled: settings.linkedin?.analyticsEnabled === true,
+      profileAccess: settings.linkedin?.profileAccess || 'openid',
     }),
     instagram: new InstagramProvider({
       clientId: settings.instagram?.clientId || '',
@@ -165,6 +166,14 @@ function saveSocialSettings(settings) {
     }
   }
   fs.writeFileSync(SETTINGS_FILE, JSON.stringify(toWrite, null, 2));
+}
+
+function publicLinkedInSettings(settings = {}) {
+  return {
+    clientId: settings.clientId || '', clientSecret: settings.clientSecret ? '••••••••' : '',
+    redirectUri: settings.redirectUri || '', profileAccess: settings.profileAccess || 'openid',
+    analyticsEnabled: settings.analyticsEnabled === true,
+  };
 }
 
 function htmlToLinkedInText(html) {
@@ -731,7 +740,7 @@ async function scheduleWarningsFor(db, username, platforms, scheduledAt) {
          JOIN social_users u ON u.id = a.user_id
         WHERE u.session_username = $1
           AND a.provider = 'linkedin'
-        ORDER BY a.token_expires_at DESC NULLS LAST
+        ORDER BY a.updated_at DESC, a.id DESC
         LIMIT 1`,
       [username]
     );
@@ -1497,21 +1506,46 @@ router.put('/api/insights/settings', (req, res) => {
 });
 
 router.get('/api/admin/settings', (req, res) => {
-  const settings = loadSocialSettings();
+  res.set('Cache-Control', 'private, no-store');
+  let settings;
+  try { settings = loadSocialSettings(true); } catch {
+    console.warn('[Social] Stored settings could not be read');
+    return res.status(500).json({ error: 'Stored social settings could not be read.' });
+  }
   // Mask sensitive fields
   const masked = JSON.parse(JSON.stringify(settings));
   if (masked.postgres?.password) masked.postgres.password = '••••••••';
-  if (masked.linkedin?.clientSecret) masked.linkedin.clientSecret = '••••••••';
+  masked.linkedin = publicLinkedInSettings(settings.linkedin);
   if (masked.instagram?.clientSecret) masked.instagram.clientSecret = '••••••••';
   if (masked.analytics) masked.analytics = publicAnalyticsSettings(settings.analytics);
   res.json(masked);
 });
 
 router.put('/api/admin/settings', async (req, res) => {
+  res.set('Cache-Control', 'private, no-store');
   try {
-    const current = loadSocialSettings();
+    let current;
+    try { current = loadSocialSettings(true); } catch {
+      console.warn('[Social] Stored settings could not be read before saving');
+      return res.status(500).json({ error: 'Stored social settings could not be read. Nothing was written.' });
+    }
     const update = req.body;
     let embeddingsRebuildStarted = false;
+    if (update.linkedin !== undefined
+        && (!update.linkedin || typeof update.linkedin !== 'object' || Array.isArray(update.linkedin))) {
+      return res.status(400).json({ error: 'Invalid LinkedIn settings' });
+    }
+    if (update.linkedin && ['clientId', 'clientSecret', 'redirectUri'].some(key =>
+      update.linkedin[key] !== undefined && typeof update.linkedin[key] !== 'string')) {
+      return res.status(400).json({ error: 'LinkedIn credentials must be text' });
+    }
+    if (update.linkedin?.profileAccess !== undefined
+        && !['openid', 'basic'].includes(update.linkedin.profileAccess)) {
+      return res.status(400).json({ error: 'Choose OpenID Connect or Community Management profile access' });
+    }
+    if (update.linkedin?.analyticsEnabled !== undefined && typeof update.linkedin.analyticsEnabled !== 'boolean') {
+      return res.status(400).json({ error: 'Invalid LinkedIn analytics preference' });
+    }
 
     // Merge settings, preserving masked passwords
     if (update.postgres) {
@@ -1550,9 +1584,11 @@ router.put('/api/admin/settings', async (req, res) => {
       saveSocialSettings(current);
     }
 
+    if (update.linkedin) insights.clear();
     res.json({
       success: true,
       embeddingsRebuildStarted,
+      ...(update.linkedin ? { linkedin: publicLinkedInSettings(current.linkedin) } : {}),
     });
   } catch (err) {
     res.status(err.statusCode || 500).json({ error: err.message });

@@ -39,13 +39,18 @@ class LinkedInProvider {
     this.clientSecret = config.clientSecret || '';
     this.redirectUri = config.redirectUri || '';
     this.analyticsEnabled = config.analyticsEnabled === true;
+    this.profileAccess = config.profileAccess || 'openid';
+    if (!['openid', 'basic'].includes(this.profileAccess)) {
+      throw new Error('Unsupported LinkedIn profile access mode');
+    }
   }
 
   /**
    * Generate OAuth authorization URL
    */
   getAuthUrl(state) {
-    const scopes = ['openid', 'profile', 'w_member_social'];
+    const scopes = this.profileAccess === 'basic'
+      ? ['r_basicprofile', 'w_member_social'] : ['openid', 'profile', 'w_member_social'];
     if (this.analyticsEnabled) scopes.push('r_member_postAnalytics');
     const params = new URLSearchParams({
       response_type: 'code',
@@ -55,6 +60,20 @@ class LinkedInProvider {
       scope: scopes.join(' '),
     });
     return `${LINKEDIN_AUTH_URL}?${params.toString()}`;
+  }
+
+  async getBasicProfile(accessToken) {
+    const resp = await fetch(`${LINKEDIN_API_BASE}/me?projection=(id,localizedFirstName,localizedLastName)`, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+      signal: AbortSignal.timeout(12000), redirect: 'error',
+    });
+    if (!resp.ok) throw new Error(`LinkedIn basic profile fetch failed: ${resp.status}`);
+    const data = await resp.json();
+    if (typeof data.id !== 'string' || !data.id || data.id.length > 255) {
+      throw new Error('LinkedIn returned no usable member identity');
+    }
+    return { id: data.id, name: [data.localizedFirstName, data.localizedLastName]
+      .filter(value => typeof value === 'string').join(' ').slice(0, 255) || 'LinkedIn member' };
   }
 
   /**
@@ -140,6 +159,7 @@ class LinkedInProvider {
    * Get the authenticated user's LinkedIn profile (person URN)
    */
   async getProfile(accessToken) {
+    if (this.profileAccess === 'basic') return this.getBasicProfile(accessToken);
     const resp = await fetch(`${LINKEDIN_API_BASE}/userinfo`, {
       headers: { 'Authorization': `Bearer ${accessToken}` },
     });
