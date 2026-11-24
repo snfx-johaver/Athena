@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.64.3](https://github.com/snfx-johaver/Athena/compare/v5.64.2...v5.64.3) (2026-11-24)
+
+
+### Fixed
+
+* **openclaw:** qualify pinned profile before request extension ([#390](https://github.com/snfx-johaver/Athena/issues/390)) ([8a2be94](https://github.com/snfx-johaver/Athena/commit/8a2be944f8c528794ed2a918c98132fc556b71c6))
+
 ## [5.64.2](https://github.com/snfx-johaver/Athena/compare/v5.64.1...v5.64.2) (2026-11-24)
 
 
