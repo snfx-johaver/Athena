@@ -76,119 +76,6 @@ function instance(name, failure, options = {}) {
   return { root, events, driver, selected: () => selected, updater: createHostUpdater({ root }, driver, async () => activeRelease) };
 }
 
-function migrationFixture(name) {
-  const migration = require('../scripts/athena-existing-migration.cjs');
-  const f = existingFixture(name), host = require('../scripts/athena-host');
-  Object.assign(f.config, { repository: trust.repository, manifestUrl: trust.url });
-  f.config.existing.checkpointParents = [f.root];
-  const clone = structuredClone(f.config), old = clone.existing;
-  old.schemaVersion = 2;
-  old.independentServices = ['database', 'native', 'operator'].map((key, i) => ({
-    key, selector: { name: 'reviewed-' + key }, configurationSha256: String(i + 4).repeat(64),
-  }));
-  old.database.serviceKey = 'database'; delete old.database.containerId;
-  old.nativeGate = { serviceKey: 'native' }; delete old.preservedContainers; delete old.preservedStartedAt;
-  const operatorFile = path.join(f.root, 'operator-compose.yaml'), configFile = path.join(f.root, 'operator', 'operator.json');
-  fs.writeFileSync(operatorFile, 'services:\n  operator:\n    image: original:qualified\n    privileged: false\n');
-  atomicJson(configFile, { schemaVersion: 1, capabilities: { updates: true, moduleDeployment: true },
-    updates: { hostConfig: path.join(f.root, 'host.json') },
-    provisioning: { config: path.join(f.root, 'module-deployment.json') } });
-  const operator = { Id: 'd'.repeat(64), Image: 'sha256:' + 'e'.repeat(64), Name: '/reviewed-operator',
-    State: { Running: true, StartedAt: '2026-11-24T10:00:00Z' },
-    Config: { Env: ['ATHENA_OPERATOR_CONFIG=/config/operator.json'], Labels: {
-      'com.docker.compose.project': f.config.project, 'com.docker.compose.service': 'operator',
-      'com.docker.compose.project.config_files': operatorFile, 'com.docker.compose.project.working_dir': f.root,
-    } }, Mounts: [{ Source: path.join(f.root, 'operator'), Destination: '/config' }] };
-  const review = { host: clone, checkpoint: 'new-v2-checkpoint',
-    roles: [{ oldContainerId: '2'.repeat(64), serviceKey: 'database' }, { oldContainerId: '3'.repeat(64), serviceKey: 'native' }],
-    operator: { name: 'reviewed-operator', image: 'sha256:' + 'f'.repeat(64), composeFile: operatorFile, configFile } };
-  const hostFile = path.join(f.root, 'host.json'), reviewFile = path.join(f.root, 'migration-review.json');
-  atomicJson(hostFile, f.config); atomicJson(reviewFile, review);
-  atomicJson(path.join(f.root, 'existing-runtime.json'), { reviewHash: crypto.createHash('sha256')
-    .update(JSON.stringify(f.config.existing)).digest('hex'), appContainerId: f.app.Id, databaseOid: f.identity.oid });
-  atomicJson(path.join(f.root, 'active-image.json'), { services: { web: { image: f.app.Image } } });
-  fs.writeFileSync(path.join(f.root, 'release-public.pem'), key);
-  for (const file of [operatorFile, ...f.config.existing.files.map(value => value.path)]) fs.chmodSync(file, 0o600);
-  const records = new Map([[operator.Id, operator], [f.app.Id, f.app]]);
-  const calls = [], removed = [];
-  let creates = 0, failBackup = false, qualification = true;
-  const killNamespace = id => {
-    for (const value of records.values()) if (value.HostConfig?.PidMode === `container:${id}`) {
-      value.State.Running = false; value.State.ExitCode = 137;
-    }
-  };
-  const run = (program, args, options = {}) => {
-    calls.push({ program, args, options });
-    if (program === 'tar') return 'manifest.json';
-    assert.equal(program, 'docker');
-    if (args[0] === 'inspect') {
-      const found = args[1] === 'reviewed-operator' ? operator : records.get(args[1]);
-      assert(found, 'fixture must reject unknown Docker identity');
-      return JSON.stringify([found]);
-    }
-    if (args[0] === 'image') return args.at(-1);
-    if (args[0] === 'run') {
-      const names = JSON.parse(args.at(-1).match(/Object.fromEntries\((\[[\s\S]*?\])\s*\.map/)[1]);
-      return JSON.stringify({ node: qualification ? '24.22.1' : '24.15.0',
-        tools: Object.fromEntries(names.map(file => [file, host.digest(path.join(__dirname, '..', file))])) });
-    }
-    if (args[0] === 'create') {
-      const anchor = args.includes('com.athena.role=migration-anchor');
-      const id = String(++creates + 5).repeat(64);
-      const value = { Id: id, Name: '/' + args[args.indexOf('--name') + 1], Image: review.operator.image,
-        Config: { Entrypoint: ['node'], Cmd: anchor ? args.slice(-2) : args.slice(-4) },
-        HostConfig: { NetworkMode: anchor ? 'none' : 'host', ReadonlyRootfs: anchor, Privileged: false, CapDrop: ['ALL'],
-          PidMode: anchor ? '' : args[args.indexOf('--pid') + 1], Memory: 128 * 1024 * 1024, PidsLimit: 32 }, Mounts: [],
-        State: { Running: false, StartedAt: '2026-11-24T10:00:01Z', ExitCode: 0 } };
-      records.set(id, value);
-      return id;
-    }
-    if (args[0] === 'start') { records.get(args[1]).State.Running = true; return args[1]; }
-    if (args[0] === 'save') { fs.writeFileSync(options.outputFile, 'qualified image archive', { flag: 'wx', mode: 0o600 }); return ''; }
-    if (args[0] === 'compose') {
-      if (args.includes('config')) {
-        const file = args[args.indexOf('-f') + 1];
-        return JSON.stringify(require('yaml').parse(fs.readFileSync(file, 'utf8')));
-      }
-      assert(args.includes('--no-deps') && args.includes('--no-build') && args.at(-1) === 'operator');
-      killNamespace(operator.Id); records.delete(operator.Id);
-      operator.Id = 'a'.repeat(64); operator.Image = review.operator.image; records.set(operator.Id, operator);
-      return '';
-    }
-    if (args[0] === 'stop') { const id = args.at(-1); records.get(id).State.Running = false; killNamespace(id); return id; }
-    if (args[0] === 'rm') { removed.push(args[1]); records.delete(args[1]); return args[1]; }
-    assert.fail('unexpected migration command: ' + args[0]);
-  };
-  const createDriver = config => {
-    if (config.root !== f.root) atomicJson(path.join(config.root, 'native-gate-secret.json'), {
-      reviewHash: crypto.createHash('sha256').update(JSON.stringify(config.existing)).digest('hex'),
-      connection: { url: 'ws://private.invalid', password: 'fixture-only' },
-    });
-    const installed = () => ({ image: f.app.Image, version: product.version,
-      existingReviewSha256: crypto.createHash('sha256').update(JSON.stringify(config.existing)).digest('hex') });
-    return {
-      preflight: () => { assert(f.app.State.Running); return installed(); },
-      nativeIdentity: () => ({ containerId: '3'.repeat(64), pid: 77, start: '1000' }),
-      reviewedServices: () => config.existing.independentServices.map(service => ({
-        key: service.key, id: service.key === 'operator' ? operator.Id : (service.key === 'native' ? '3' : '2').repeat(64),
-        image: service.key === 'operator' ? operator.Image : 'sha256:' + '8'.repeat(64),
-        startedAt: operator.State.StartedAt, configurationSha256: service.configurationSha256, networksSha256: '0'.repeat(64),
-      })),
-      beginOperation: () => {}, endOperation: () => {}, validateConfig: () => {}, select: () => {},
-      stop: () => { f.app.State.Running = false; killNamespace(f.app.Id); },
-      start: () => { f.app.State.Running = true; },
-      health: async () => { assert(f.app.State.Running); },
-      backup: dir => {
-        if (failBackup) throw new Error('planted backup interruption');
-        for (const name of ['app-image.tar', 'database.dump']) fs.writeFileSync(path.join(dir, name), name, { mode: 0o600 });
-      },
-      snapshot: dir => fs.writeFileSync(path.join(dir, 'state.tar.gz'), 'bounded state archive', { mode: 0o600 }),
-    };
-  };
-  return { ...f, migration, review, hostFile, reviewFile, operator, run, createDriver, records, calls, removed,
-    failQualification: () => { qualification = false; }, failBackup: value => { failBackup = value; } };
-}
-
 function existingFixture(name, options = {}) {
   const root = path.join(temp, name);
   fs.mkdirSync(root);
@@ -239,7 +126,6 @@ function existingFixture(name, options = {}) {
     config.existing.environmentTransition = { name: 'BROWSER_LLM_MODEL', from: 'fixture/old', to: 'fixture/new' };
   }
   const services = {};
-  const nodeVersions = {};
   let processStart = '1000', processPid = 77;
   if (options.stable) {
     for (const [role, id] of [['database', dbId], ['native', nativeId], ['cache', 'a'.repeat(64)],
@@ -252,7 +138,6 @@ function existingFixture(name, options = {}) {
       service.Config.Hostname = id.slice(0, 12);
       service.Config.Image = 'upstream:version';
       service.Config.Env.push('NODE_VERSION=24.20.0', 'YARN_VERSION=1.22.22');
-      nodeVersions[role] = '24.20.0';
       service.Config.Labels['com.docker.compose.config-hash'] = 'old';
       service.Config.Labels['com.docker.compose.image'] = service.Image;
       service.NetworkSettings.Networks.external.Aliases = [role, id.slice(0, 12)];
@@ -264,8 +149,7 @@ function existingFixture(name, options = {}) {
     const r = config.existing;
     r.schemaVersion = 2;
     r.independentServices = Object.entries(services).map(([role, info]) => ({ key: role,
-      selector: { name: info.Name.slice(1) },
-      configurationSha256: crypto.createHash('sha256').update(JSON.stringify(independentInvariant(info))).digest('hex') }));
+      selector: { name: info.Name.slice(1) } }));
     delete r.preservedContainers; delete r.preservedStartedAt;
     delete r.database.containerId;
     r.database.serviceKey = 'database';
@@ -337,11 +221,6 @@ function existingFixture(name, options = {}) {
       assert(!options.input.includes('private-test-credential'));
       return JSON.stringify({ cached: true });
     }
-    if (program === 'docker' && args.at(-1) === 'process.versions.node') {
-      const id = args[args.indexOf('node') - 1];
-      const role = Object.keys(services).find(key => services[key].Id === id);
-      return nodeVersions[role];
-    }
     if (program === 'docker' && args.includes('-p')) return product.version;
     if (program === 'docker' && args.includes('-e')) return JSON.stringify({ ...identity, oid: changedOid });
     if (program === 'docker' && args.includes('psql') && options.input?.startsWith('WITH active_native_runs')) {
@@ -397,7 +276,6 @@ function existingFixture(name, options = {}) {
     async (_c, _v, verify) => verify(), () => bridge);
   return { root, config, app, status, page, calls, run, driver, identity, observedStartedAt, applicationState, services,
     setProcess(pid, start) { processPid = pid; processStart = start; },
-    setNodeVersion(role, version) { nodeVersions[role] = version; },
     onCommand(callback) { faults.before = callback; },
     nativeCredentialFile, nativeRequests, nativeInventoryAppRunning, nativeCacheRefreshes, native, retained };
 }
@@ -484,7 +362,7 @@ async function main() {
     f.app.Config.Env.push('PG_DATABASE=other');
     assert.throws(() => applicationInvariant(f.app), /Duplicate/);
   });
-  check('stable review requires exact host-owned names and complete role configuration, not legacy guesses', () => {
+  check('service inventory requires exact names, without a permanent independent configuration policy', () => {
     const f = existingFixture('stable-schema', { stable: true });
     assert.equal(validateReview(f.config), f.config.existing);
     for (const mutate of [
@@ -498,101 +376,14 @@ async function main() {
       r => { r.independentServices[0].selector.name = '--all'; },
       r => { r.independentServices[0].selector.name = 'name;command'; },
       r => { r.independentServices[0].selector.id = '2'.repeat(64); },
-      r => { r.independentServices[0].configurationSha256 = ''; },
+      r => { r.independentServices[0].configurationSha256 = '0'.repeat(64); },
       r => { r.independentServices.push({ ...r.independentServices[0] }); },
     ]) {
       const copy = structuredClone(f.config); mutate(copy.existing);
       assert.throws(() => validateReview(copy), undefined, mutate.toString());
     }
   });
-  check('migration keeps legacy acceptance but requires explicit roles and unchanged stable authority', () => {
-    const f = migrationFixture('migration-schema');
-    const runtime = readJson(path.join(f.root, 'existing-runtime.json'));
-    assert.equal(f.migration.validateMigration(f.config, f.review, runtime, f.operator), f.review);
-    for (const change of [
-      review => { review.roles.pop(); },
-      review => { review.roles[0].oldContainerId = '9'.repeat(64); },
-      review => { review.roles[0].serviceKey = 'native'; },
-      review => { review.host.repository = 'other/repository'; },
-      review => { review.host.existing.database.systemIdentifier = '999'; },
-      review => { review.host.existing.mounts[0].writable = false; },
-      review => { review.operator.image = 'mutable:latest'; },
-      review => { review.checkpoint = '../unsafe'; },
-    ]) {
-      const copy = structuredClone(f.review); change(copy);
-      assert.throws(() => f.migration.validateMigration(f.config, copy, runtime, f.operator));
-    }
-    const replacement = f.migration.operatorDocument(fs.readFileSync(f.review.operator.composeFile, 'utf8'), f.review.operator.image);
-    assert.equal(require('yaml').parse(replacement).services.operator.privileged, false);
-    assert.throws(() => f.migration.operatorDocument('services: {operator: {image: one, image: two}}', f.review.operator.image), /Invalid/);
-  });
-  await test('isolated migration writer survives operator replacement and app-stop backup, then exact cleanup', async () => {
-    const f = migrationFixture('migration-complete');
-    const plan = f.migration.prepare(f.hostFile, f.reviewFile, f);
-    f.migration.dispatch(plan.file, plan.sha256, f.run);
-    const receiptFile = path.join(f.root, 'recovery', 'review-migration.json'), receipt = readJson(receiptFile);
-    const writer = f.records.get(receipt.writerId);
-    assert.equal(writer.HostConfig.PidMode, 'container:' + receipt.anchorId);
-    assert.notEqual(writer.HostConfig.PidMode, 'container:' + f.operator.Id);
-    assert.notEqual(writer.HostConfig.PidMode, 'container:' + f.app.Id);
-    assert.equal((await f.migration.apply(plan.file, plan.sha256, f)).phase, 'ready');
-    assert.equal(writer.State.Running, true, 'faithful namespace kill controls must leave this writer alive');
-    assert.equal(f.app.State.Running, true);
-    assert.equal(readJson(f.hostFile).existing.schemaVersion, 2);
-    assert.equal(readJson(f.review.operator.configFile).capabilities.moduleDeployment, true);
-    assert.equal(readJson(path.join(f.root, 'native-gate-secret.json')).reviewHash,
-      crypto.createHash('sha256').update(JSON.stringify(f.review.host.existing)).digest('hex'));
-    assert(f.calls.some(call => call.args.includes('save')));
-    writer.State.Running = false; writer.State.ExitCode = 0;
-    assert.equal(f.migration.inspectReceipt(plan.file, plan.sha256, f.run).phase, 'ready');
-    assert.equal(f.migration.cleanup(plan.file, plan.sha256, f.run).helpersRemoved, true);
-    assert.deepEqual(f.removed, [receipt.writerId, receipt.anchorId]);
-  });
-  await test('migration rejects missing/wrong anchor, stale plan/config, failed qualification and deadline before mutation', async () => {
-    const f = migrationFixture('migration-rejections');
-    f.failQualification();
-    assert.throws(() => f.migration.prepare(f.hostFile, f.reviewFile, f), /exact new helper/);
-    const good = migrationFixture('migration-anchor-rejections');
-    const plan = good.migration.prepare(good.hostFile, good.reviewFile, good);
-    assert.throws(() => good.migration.dispatch(plan.file, '0'.repeat(64), good.run), /changed after approval/);
-    good.migration.dispatch(plan.file, plan.sha256, good.run);
-    const file = path.join(good.root, 'recovery', 'review-migration.json'), receipt = readJson(file);
-    const anchor = good.records.get(receipt.anchorId);
-    anchor.HostConfig.NetworkMode = 'host';
-    await assert.rejects(good.migration.apply(plan.file, plan.sha256, good), /no-authority/);
-    anchor.HostConfig.NetworkMode = 'none';
-    anchor.State.StartedAt += '-changed';
-    await assert.rejects(good.migration.apply(plan.file, plan.sha256, good), /restarted/);
-    anchor.State.StartedAt = receipt.anchorStartedAt;
-    atomicJson(file, { ...receipt, deadlineAt: '2000-01-01T00:00:00Z' });
-    await assert.rejects(good.migration.apply(plan.file, plan.sha256, good), /deadline/);
-    assert.equal(readJson(file).phase, 'failed_unknown');
-    assert.equal(good.calls.some(call => call.args[0] === 'compose' && call.args.includes('up')), false);
-    assert.throws(() => good.migration.cleanup(plan.file, plan.sha256, good.run), /completed migration/);
-    await assert.rejects(createHostUpdater(good.config, good.createDriver(good.review.host)).tick(), /unfinished/);
-  });
-  await test('interrupted backup preserves v2 receipt and supports only exact stopped-writer recovery', async () => {
-    const f = migrationFixture('migration-checkpoint-recovery');
-    const plan = f.migration.prepare(f.hostFile, f.reviewFile, f);
-    f.migration.dispatch(plan.file, plan.sha256, f.run); f.failBackup(true);
-    await assert.rejects(f.migration.apply(plan.file, plan.sha256, f), /planted backup/);
-    const file = path.join(f.root, 'recovery', 'review-migration.json'), receipt = readJson(file);
-    assert.equal(receipt.phase, 'failed_unknown'); assert.equal(receipt.interruptedPhase, 'needs_checkpoint');
-    assert.throws(() => f.migration.recover(plan.file, plan.sha256, f.run), /still running/);
-    f.records.get(receipt.writerId).State.Running = false;
-    f.records.get(receipt.writerId).State.ExitCode = 1;
-    const lock = path.join(f.root, 'recovery', 'host.lock');
-    fs.writeFileSync(lock, '999999', { mode: 0o600 });
-    assert.throws(() => f.migration.recover(plan.file, plan.sha256, f.run), /exact stopped/);
-    fs.writeFileSync(lock, String(receipt.writerPid));
-    f.failBackup(false);
-    assert.equal(f.migration.recover(plan.file, plan.sha256, f.run).phase, 'recovery_queued');
-    assert.equal(fs.existsSync(lock), false);
-    assert.equal((await f.migration.recoverCheckpoint(plan.file, plan.sha256, f)).phase, 'ready');
-    assert.equal(f.app.State.Running, true);
-    assert(fs.readdirSync(path.dirname(plan.file)).some(name => name.startsWith('partial-checkpoint-')));
-  });
-  check('all stable independent roles may restart or replace before a transaction, not drift data/security', () => {
+  check('independent service changes before a transaction do not require configuration approval', () => {
     const f = existingFixture('stable-replacement', { stable: true }), driver = f.driver();
     assert.equal(driver.preflight().version, product.version);
     for (const [index, info] of Object.values(f.services).entries()) {
@@ -600,9 +391,9 @@ async function main() {
       info.Id = String(index + 4).repeat(64);
       info.Config.Hostname = info.Id.slice(0, 12);
       info.Config.Image = 'upstream:new-version';
-      const role = Object.keys(f.services).find(key => f.services[key] === info);
       info.Config.Env = info.Config.Env.map(value => value.startsWith('NODE_VERSION=') ? 'NODE_VERSION=24.22.1' : value);
-      f.setNodeVersion(role, '24.22.1');
+      info.Config.Env.push('INTEGRATION_SETTING=operator-changed');
+      info.Config.Labels['operator.integration'] = 'changed';
       info.Config.Labels['com.docker.compose.config-hash'] = 'new';
       info.Image = `sha256:${'c'.repeat(64)}`;
       info.Config.Labels['com.docker.compose.image'] = info.Image;
@@ -622,27 +413,6 @@ async function main() {
     f.status.pid = 91; f.setProcess(91, '2000');
     assert.equal(driver.preflight().version, product.version, 'A new current native process is valid before binding');
     for (const [apply, revert] of [
-      [() => { f.services.database.Mounts[0].Source += '-other'; },
-        () => { f.services.database.Mounts[0].Source = path.join(f.root, 'database'); }],
-      [() => { f.services.cache.HostConfig.Privileged = true; },
-        () => { delete f.services.cache.HostConfig.Privileged; }],
-      [() => { f.services.worker.HostConfig.PortBindings = {}; },
-        () => { f.services.worker.HostConfig.PortBindings = structuredClone(f.app.HostConfig.PortBindings); }],
-      [() => { f.services.native.Config.Env.push('PRIVATE_KEY=changed'); },
-        () => { f.services.native.Config.Env.pop(); }],
-      [() => { f.services.worker.Config.Labels['operator.security.policy'] = 'unreviewed'; },
-        () => { delete f.services.worker.Config.Labels['operator.security.policy']; }],
-      [() => { f.services.native.Config.Env.push('NODE_OPTIONS=--require=/unreviewed.js'); },
-        () => { f.services.native.Config.Env.pop(); }],
-      [() => { f.services.native.Config.Env.push('NODE_ENV=changed-authority'); },
-        () => { f.services.native.Config.Env.pop(); }],
-      [() => { f.setNodeVersion('native', '24.20.0'); }, () => { f.setNodeVersion('native', '24.22.1'); }],
-      [() => { f.services.native.Config.Env = f.services.native.Config.Env.map(value =>
-        value.startsWith('NODE_VERSION=') ? 'NODE_VERSION=unreviewed' : value); },
-      () => { f.services.native.Config.Env = f.services.native.Config.Env.map(value =>
-        value.startsWith('NODE_VERSION=') ? 'NODE_VERSION=24.22.1' : value); }],
-      [() => { f.services.worker.NetworkSettings.Networks.external.Aliases.push('unreviewed'); },
-        () => { f.services.worker.NetworkSettings.Networks.external.Aliases.pop(); }],
       [() => { f.services.cache.State.Running = false; }, () => { f.services.cache.State.Running = true; }],
       [() => { f.identity.systemIdentifier = '999'; }, () => { f.identity.systemIdentifier = '12345678'; }],
       [() => { f.identity.owner = 'other'; }, () => { f.identity.owner = 'app_owner'; }],

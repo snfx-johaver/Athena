@@ -85,20 +85,6 @@ update journals and locks still require explicit recovery. Operator replacement
 is separately installation-owned; module provisioning uses a fixed ephemeral
 helper that survives operator recreation.
 
-Legacy-to-v2 existing-review bootstrap is the fixed host-only
-`scripts/athena-existing-migration.cjs` API/CLI. Follow the
-[review and migration procedure](../../docs/athena-lifecycle.md#stable-service-review-and-migration):
-prepare a separately reviewed operator image and explicit role mappings, then
-dispatch the SHA-bound private plan. The qualified writer shares an isolated
-temporary PID anchor, **not** the operator/app namespace; replacing the operator
-and stopping the app for its new checkpoint cannot kill its own writer.
-The anchor has no host paths/socket/network/capabilities, a finite hard lifetime,
-and explicit exact-identity cleanup. An unfinished private receipt blocks normal
-updates/provisioning/native maintenance and ordinary unlock. Only scoped
-checkpoint recovery can prove the recorded writer dead in its actual context.
-Queued/expired helpers and old incompatible checkpoints are never successful
-adoption. No application request can dispatch migration or choose its images.
-
 `EVENT` and `HOSTSTAT` retain their historical fields with host/timestamp
 attribution. `IMAGESTAT` reports current, update-available, pinned, local or
 unknown evidence; missing registry evidence is never "everything current".

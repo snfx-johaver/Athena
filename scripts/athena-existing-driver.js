@@ -52,31 +52,7 @@ function applicationInvariant(info) {
 }
 function independentInvariant(info) {
   const invariant = applicationInvariant(info);
-  const config = { ...info.Config, Env: invariant.config.Env };
-  delete config.Image;
-  config.Env = config.Env.filter(([name, value]) => {
-    if (!['NODE_VERSION', 'YARN_VERSION'].includes(name)) return true;
-    requireValue(/^\d+\.\d+\.\d+$/.test(value), 'Invalid informational Node/Yarn image version metadata');
-    return false;
-  });
-  if (config.Hostname === info.Id.slice(0, 12)) delete config.Hostname;
-  config.Labels = { ...config.Labels };
-  for (const key of ['com.docker.compose.config-hash', 'com.docker.compose.version', 'com.docker.compose.image']) delete config.Labels[key];
-  for (const key of ['created', 'authors', 'url', 'documentation', 'source', 'version', 'revision', 'vendor',
-    'licenses', 'ref.name', 'title', 'description', 'base.name', 'base.digest']) {
-    delete config.Labels['org.opencontainers.image.' + key];
-  }
-  for (const key of ['build-date', 'name', 'description', 'url', 'vcs-url', 'vcs-ref', 'vendor', 'version', 'schema-version']) {
-    delete config.Labels['org.label-schema.' + key];
-  }
-  delete config.Labels.maintainer;
-  invariant.config = config;
-  invariant.networks = invariant.networks.map(network => {
-    const actual = info.NetworkSettings.Networks[network.name];
-    const aliases = actual.Aliases || [];
-    return { ...network, aliases: aliases.filter(alias => ![info.Id, info.Id.slice(0, 12)].includes(alias)).sort(),
-      links: actual.Links, driverOpts: actual.DriverOpts };
-  });
+  invariant.config = { ...info.Config, Env: invariant.config.Env };
   return ordered(invariant);
 }
 function composeInvariant(text, independentImages) {
@@ -138,13 +114,12 @@ function validateReview(config) {
       && r.independentServices.length <= 64
       && new Set(r.independentServices.map(value => value?.key)).size === r.independentServices.length
       && new Set(r.independentServices.map(value => value?.selector?.name)).size === r.independentServices.length
-      && r.independentServices.every(value => value && Object.keys(value).sort().join(',') === 'configurationSha256,key,selector'
+      && r.independentServices.every(value => value && Object.keys(value).sort().join(',') === 'key,selector'
         && typeof value.key === 'string' && SERVICE_KEY.test(value.key)
         && value.selector && Object.keys(value.selector).join(',') === 'name'
-        && typeof value.selector.name === 'string' && CONTAINER_NAME.test(value.selector.name)
-        && HASH.test(value.configurationSha256))
+        && typeof value.selector.name === 'string' && CONTAINER_NAME.test(value.selector.name))
       && r.independentServices.some(value => value.key === db.serviceKey),
-    'Explicit stable independent service selectors/configuration review required');
+    'Explicit independent service names required');
   } else {
     requireValue(r.independentServices === undefined, 'Stable service selectors require review version 2');
     requireValue(Array.isArray(r.preservedContainers) && r.preservedContainers.length > 0
@@ -289,17 +264,10 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
         requireValue(info.Name === '/' + service.selector.name && info.Id !== runtime().appContainerId
           && !(r.retainedContainers || []).some(value => value.containerId === info.Id)
           && info.State.Running === true && Number.isFinite(Date.parse(info.State.StartedAt))
-          && /^sha256:[a-f0-9]{64}$/.test(info.Image)
-          && seal(independentInvariant(info)) === service.configurationSha256,
-        'Independent service data/security/configuration drift');
-        const nodeVersion = info.Config.Env.find(value => value.startsWith('NODE_VERSION='));
-        if (nodeVersion) requireValue(run('docker', ['exec', '-e', 'NODE_OPTIONS=', '-e', 'NODE_PATH=',
-          info.Id, 'node', '-p', 'process.versions.node']) === nodeVersion.slice('NODE_VERSION='.length),
-        'Node image metadata does not match its actual executable');
-        if (service.key === r.nativeGate.serviceKey) requireValue(info.State.Health?.Status === 'healthy',
-          'Native health is unavailable');
+          && /^sha256:[a-f0-9]{64}$/.test(info.Image),
+        'Independent service missing, stopped or unverifiable');
         observed.push({ key: service.key, id: info.Id, image: info.Image, startedAt: info.State.StartedAt,
-          configurationSha256: service.configurationSha256, networksSha256: seal(info.NetworkSettings.Networks) });
+          configurationSha256: seal(independentInvariant(info)), networksSha256: seal(info.NetworkSettings.Networks) });
       }
       requireValue(new Set(observed.map(value => value.id)).size === observed.length, 'Ambiguous service role inventory');
     } else for (const id of r.preservedContainers) {

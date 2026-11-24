@@ -1855,7 +1855,6 @@ snfx-online/
 
   scripts/
     athena-existing-driver.js Explicit reviewed external-DB deployment driver; no automatic adoption
-    athena-existing-migration.cjs Explicit reviewed operator/v2 bootstrap, isolated writer and checkpoint
     athena-host.js            Host-only named checkpoints, updates and full-state recovery
     athena-install.js         Generic opt-in installation artifacts and verified bootstrap
     frost-onboarding.cjs      Selected disabled board jobs and sandbox-preserving native browser checks

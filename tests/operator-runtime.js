@@ -45,7 +45,7 @@ async function main() {
     try {
       const inputs = [
         'package.json', 'lib/updateSpool.js', 'lib/platformRelease.js', 'lib/platformReleaseArchive.js', 'lib/kometaLog.js',
-        'scripts/athena-host.js', 'scripts/athena-existing-driver.js', 'scripts/athena-existing-migration.cjs', 'scripts/app-deployment-readiness.cjs',
+        'scripts/athena-host.js', 'scripts/athena-existing-driver.js', 'scripts/app-deployment-readiness.cjs',
         'scripts/openclaw-native-cli.cjs', 'scripts/openclaw-native-cli-runner.cjs',
         'integrations/openclaw/guidance-sync.cjs', 'integrations/openclaw/configure-model-efficiency.cjs',
         'apps/operator/runtime.js', 'apps/operator/updates.js', 'apps/operator/telemetry.js', 'apps/operator/provisioning.js',
@@ -59,7 +59,6 @@ async function main() {
       const requireImage = createRequire(entry);
       assert.equal(typeof requireImage(entry).run, 'function');
       assert.equal(typeof requireImage(path.join(image, 'scripts/athena-existing-driver.js')).createExistingDriver, 'function');
-      assert.equal(typeof requireImage(path.join(image, 'scripts/athena-existing-migration.cjs')).prepare, 'function');
       assert.equal(typeof requireImage(path.join(image, 'scripts/openclaw-native-cli.cjs')).mainCached, 'function');
       assert.equal(typeof requireImage(path.join(image, 'apps/operator/telemetry.js')).run, 'function');
       assert.equal(typeof requireImage(path.join(image, 'lib/platformReleaseArchive.js')).prepareReleaseImage, 'function');

@@ -286,9 +286,9 @@ maintained Docker/Compose services. Athena does not select or install their
 upgrades. Keep PostgreSQL extension/major-version compatibility and native
 image build requirements with those service owners. An existing installation's
 legacy ID-based safety review must be deliberately migrated or refreshed after
-an independent replacement. Version 2 reviews allow replacements/restarts with
-the same reviewed service/data/security configuration before an app transaction,
-but never accept changed data identity or rebaseline drift during an operation.
+an independent replacement. Version 2 resolves current service names and captures identities/configuration
+for each operation, not as permanent independent-integration approval rules.
+Existing database identity, app configuration and native-readiness checks remain.
 
 GitHub schema-version 2 manifests bind `repository`, immutable Docker
 `image` (`sha256:...`), and `archive` (`name`, `bytes`, `sha256`), plus the
@@ -539,7 +539,7 @@ For ordinary independently owned service updates, explicitly migrate to
 `existing.schemaVersion: 2`. Preserve the app service/invariant, original
 Compose paths, mount policies, dedicated database identity and all release trust.
 Replace `preservedContainers`/`preservedStartedAt` with `independentServices`:
-an array of `{key, selector: {name}, configurationSha256}` for **every** selected
+an array of `{key, selector: {name}}` for the existing inventory of selected
 running independent DB/cache/native/worker/other service. Keys are unique
 lowercase role names; names are exact operator-selected Docker container names
 without `/`, not commands, regexes, discovery heuristics or request inputs.
@@ -552,28 +552,14 @@ declaration. Replace `nativeGate` with `{serviceKey}`; do not carry forward a
 permanent container ID, PID or image pin. The native image/version remains
 operator-owned and is **not** selected, downgraded or upgraded by Athena.
 
-Compute each configuration hash as SHA-256 of
-`JSON.stringify(independentInvariant(actualDockerInspect))`, exported by
-`scripts/athena-existing-driver.js`. Review the actual current inventory first.
-This invariant preserves environment values, execution/security configuration,
-host options, complete persistent mounts, network identities and configured
-aliases/IPAM/links/options. It omits the independently selected image,
-Docker-generated hostname/ID aliases and Compose image-derived image/config-hash/version
-labels, standard OCI/label-schema descriptive image-version/build metadata and
-the image maintainer label. Unknown labels, including operator ownership and
-security labels, remain bound. Runtime endpoint IDs and assigned addresses are
-not permanent policy. Exact-name independent roles do not require Compose
-labels; removing ownership labels still requires explicit current-state review.
-The fixed informational `NODE_VERSION`/`YARN_VERSION` image metadata variables
-may change between valid three-component release versions without repinning.
-When present, `NODE_VERSION` must match a read-only query of the selected image's
-actual Node executable; that query clears `NODE_OPTIONS`/`NODE_PATH` and cannot
-use the annotation as proof of runtime identity. This is not a generic
-`*_VERSION` or image-default environment exemption. `NODE_ENV`, `NODE_OPTIONS`,
-credentials, unknown environment values, startup commands and actual
-security/data/network changes still require review; an image update is not
-authority to accept arbitrary new config.
-Never print private inspect/environment values into shared diagnostics.
+No permanent independent-service configuration hash, Env/label policy or
+critical/external classification is added. Independently owned service changes
+before an operation do not require historical-image equivalence or another
+approval. Their actual identity/configuration is captured immediately before
+the operation and compared afterward to verify Athena left them untouched.
+Exact names also work for services not owned by Compose. The existing app mount/
+configuration, database identity, native readiness and signed-release safeguards
+still apply; this change does not create service-management authority.
 
 Files remain byte-pinned by default. A version 2 Compose file in `composeFiles`
 may explicitly declare `independentImages: ["reviewed-compose-service"]` in its
@@ -587,94 +573,20 @@ This does not exempt environment files, arbitrary image variables, commands,
 mounts, ports or security options. Formatting/comments are not configuration
 identity in this explicit semantic mode. Unmarked files keep their old hashes.
 
-Use the supported Linux/root host-only
-`scripts/athena-existing-migration.cjs` entrypoint, not an app request or a manual
-rewrite of review hashes. Its exported `prepare`, `dispatch`, `apply`, `recover`,
-`recoverCheckpoint`, `inspectReceipt` and `cleanup` APIs support source/fixture
-qualification. An old operator always runs helpers from its own immutable image:
-copying new scripts to the host or updating the app alone does not replace it.
-The bootstrap separately qualifies and replaces **only the reviewed operator**.
-It never upgrades the database, cache, native gateway or other independent roles.
+Install the matching host tools/operator image through the existing installation
+process; an app-image update or host file copy cannot change an immutable operator.
+Replace the operator from outside its old supervisor PID context, then use the
+normal updater helper in the new operator context. No migration anchor service,
+approval plan or new automatic operator-upgrade mechanism is introduced.
 
-Before preparing, hold overlapping write admission through existing maintenance
-controls, confirm no active transaction/unresolved recovery, and keep the app
-running for native-cache qualification. Preserve the trusted old tool bundle and
-all old checkpoints. Preserve the original selected operator capabilities/configuration;
-the migration receipt and shared lock block new module execution, rather than
-requiring a permanent lane-disable setting. Select every replacement name from operator-owned
-configuration and review actual current security/data/network identity. A
-vanished ID or unavailable historical image cannot establish its replacement.
-Unknown mappings and changed data/security identities require operator review.
-
-Place a private `0600` migration review inside the lifecycle root containing
-exactly these fields:
-
-| Field | Required operator selection |
-| --- | --- |
-| `host` | Complete candidate `host.json` with the v2 review above; host/release authority, app/mount boundaries, original file inventory and retained rollback material stay unchanged |
-| `roles` | `{oldContainerId, serviceKey}` for **every** legacy preserved ID, including vanished ones; database/native mappings must match their respective role keys |
-| `operator` | `{name, image, composeFile, configFile}`: actual running Compose operator name, separately trusted local immutable `sha256:` image ID containing the complete new tool closure/parser, existing operator Compose input to change, and actual private configuration file resolved from its persistent mount |
-| `checkpoint` | New explicit checkpoint name; bootstrap stops/restarts the original app to create it, without applying an app release |
-
-If the operator Compose input is also an app review input, explicitly review its
-operator image exception as described above. Do not add overrides or new topology
-paths. Every input must be canonical, host-owned, private, and already accessible
-through the existing reviewed helper root/checkpoint-parent mount grants.
-Source preparation requires the matching Node/tool bundle and YAML dependency;
-the separately built operator image installs its locked parser itself.
-
-```sh
-sudo node /opt/athena-tools/scripts/athena-existing-migration.cjs \
-  prepare /srv/athena/lifecycle/host.json /srv/athena/lifecycle/migration-review.json
-```
-
-`prepare` accepts the old review without trying to resolve vanished IDs. It
-validates the explicit v2 roles against current capability/database identity,
-qualifies the complete target-image helper closure, checks resolved Compose is
-image-only, and returns a private plan path and SHA-256. Inspect that local plan;
-it contains private deployment information and must not be shared. Approval
-expires after 30 minutes. Then use the exact returned path/hash:
-
-```sh
-sudo node /opt/athena-tools/scripts/athena-existing-migration.cjs dispatch PLAN_JSON SHA256
-sudo node /opt/athena-tools/scripts/athena-existing-migration.cjs status PLAN_JSON SHA256
-```
-
-Dispatch is asynchronous: `queued` is not success. The fixed temporary PID anchor
-has no host mounts, Docker socket, network, capabilities or host PID exposure;
-it is limited to 128 MiB/32 processes and a 90-minute hard lifetime. The bounded
-qualified writer joins that namespace, not the operator/app namespace, so both
-operator replacement and app-stop backup leave its receipt writer alive. It
-reuses only the existing helper filesystem/control grants, has a one-hour
-command deadline and retains a host-owned `recovery/review-migration.json`.
-Ordinary update/module/native-maintenance mutations and normal unlock refuse an
-unfinished receipt. Before changing anything it privately preserves original
-configuration/cache/runtime and app/operator image archives. Under the shared
-host lock it rechecks exact transaction identities, replaces only the operator
-image with `--no-deps`, verifies unrelated services, publishes the v2 review/runtime
-binding and fresh authenticated cache, then creates/verifies the new v2 checkpoint
-and original running app. `status` requires both its `ready` receipt and exact
-writer exit 0/checkpoint readback; an expired/killed/incomplete writer is not ready.
-
-For an interrupted **published-review checkpoint** only, after the exact writer
-has exited, use `recover PLAN_JSON SHA256`. This verifies the exact anchor/image
-and stopped writer; any stale lock must contain that recorded writer's PID.
-It proves the writer dead via Docker, never interprets its PID in another
-namespace. Recovery reuses/restarts the qualified anchor explicitly, performs
-the existing original-image recovery, preserves an incomplete checkpoint under
-the private plan directory, and creates a new verified checkpoint. Missing or
-changed anchor context, concurrent writers, other lock ownership and uncertain
-replacement/publication effects fail closed for explicit operator inspection.
-Never delete a receipt/baseline or use ordinary `unlock` to bypass this.
-
-After `status` reports ready, run `cleanup PLAN_JSON SHA256` to remove only its
-exact completed writer/anchor. Retained original inputs, images, receipts and
-checkpoints are not deleted. Release the external maintenance hold separately;
-selected operator capabilities remain unchanged.
-Old checkpoints remain bound to their old review; never rewrite their manifests
-to claim v2 compatibility. If independently replaced services already invalidate
-old v1 rollback, it is not a recovery-ready checkpoint. After any mutable-state
-change recovery requires the newly verified v2 checkpoint.
+Configure the service names in the existing host configuration while no operation
+is active. Keep the app/data/database/release fields and operator capabilities
+unchanged. Update only the existing runtime `reviewHash` to SHA-256 of
+`JSON.stringify(existing)`, preserving its current app ID/database OID. The running
+app's normal preflight refreshes the native credential cache. Use the existing
+`backup` CLI to create a named checkpoint under that configuration before an app
+update. Old checkpoints keep their original review and must not be rewritten.
+No vanished container ID is treated as a way to guess a replacement.
 
 After full capability/data prevalidation and before the first app mutation,
 the host persists `recovery/existing-operation.json` (`0600`) with the operation

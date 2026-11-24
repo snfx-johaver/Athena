@@ -7,7 +7,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { isIP } = require('node:net');
 const { spawnSync } = require('node:child_process');
-const { atomicJson, readJson, assertMigrationReady } = require('../lib/updateSpool');
+const { atomicJson, readJson } = require('../lib/updateSpool');
 const { SEMVER, REPOSITORY, compareVersions, fetchRelease, readBoundedJson } = require('../lib/platformRelease');
 
 const CHECKPOINT = /^[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}$/;
@@ -314,7 +314,7 @@ function withHostLock(root, fn) {
   return Promise.resolve().then(fn).finally(() => fs.unlinkSync(lock));
 }
 
-function createHostUpdater(config, driver = createHostDriver(config), getRelease = fetchRelease, { migrationId } = {}) {
+function createHostUpdater(config, driver = createHostDriver(config), getRelease = fetchRelease) {
   const root = config.root, statusDir = path.join(root, 'status'), requestDir = path.join(root, 'requests');
   const journalFile = path.join(statusDir, 'operation.json');
   let journal = readJson(journalFile);
@@ -326,10 +326,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
     atomicJson(path.join(statusDir, 'executor.json'), { ready, checkedAt: new Date().toISOString() }, 0o644);
   }
   function withLock(fn) {
-    return withHostLock(root, () => {
-      assertMigrationReady(root, migrationId);
-      return fn();
-    });
+    return withHostLock(root, fn);
   }
   function validateCheckpoint(name) {
     if (!CHECKPOINT.test(name)) throw new Error('Explicit valid checkpoint name required');
@@ -521,7 +518,6 @@ async function main() {
   if (!['tick', 'backup', 'restore', 'unlock', 'recover-original'].includes(action) || !configFile) throw new Error('Usage: athena-host.js tick|backup|restore|unlock|recover-original host.json [checkpoint-name]');
   const config = loadConfig(configFile);
   if (action === 'unlock') {
-    assertMigrationReady(config.root);
     const file = path.join(config.root, 'recovery', 'host.lock');
     const pid = Number(fs.readFileSync(file, 'utf8'));
     if (!Number.isInteger(pid) || pid <= 0) throw new Error('Invalid lock PID; operator inspection required');

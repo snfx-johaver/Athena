@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
-const { atomicJson, readJson, assertMigrationReady } = require('../lib/updateSpool');
+const { atomicJson, readJson } = require('../lib/updateSpool');
 const { MODULES, PROVIDERS, selection, generateModuleCompose, immutableImage, containerArgs, iconBytes } = require('./athena-compose.cjs');
 
 const digest = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -148,7 +148,6 @@ function reconcile(config, intent, run = docker) {
 
 function tick(configFile, run = docker) {
   const config = readConfig(configFile);
-  assertMigrationReady(config.root);
   const requests = path.join(config.root, 'requests', 'modules');
   const status = path.join(config.root, 'status', 'modules');
   for (const directory of [requests, status]) {
@@ -188,7 +187,6 @@ function tick(configFile, run = docker) {
   fs.fsyncSync(descriptor);
   fs.closeSync(descriptor);
   try {
-    assertMigrationReady(config.root);
     atomicJson(receipt, { ...intent, status: 'running' }, 0o644);
     const outcome = reconcile(config, intent, run);
     atomicJson(receipt, { ...intent, status: 'succeeded', ...outcome }, 0o644);
@@ -200,7 +198,6 @@ function tick(configFile, run = docker) {
 
 function dispatch(configFile, run = docker) {
   const config = readConfig(configFile);
-  assertMigrationReady(config.root);
   const relative = path.relative(config.root, path.resolve(configFile));
   if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Provision configuration must reside under the instance root');
   const image = immutableImage(config.images?.operator);

@@ -14,7 +14,7 @@ COPY apps/kometa-runner/runner.js ./apps/kometa-runner/runner.js
 COPY apps/media-worker/*.js apps/media-worker/accept.py ./apps/media-worker/
 COPY lib/updateSpool.js lib/platformRelease.js lib/platformReleaseArchive.js lib/kometaLog.js ./lib/
 COPY package.json ./
-COPY scripts/athena-host.js scripts/athena-existing-driver.js scripts/athena-existing-migration.cjs scripts/app-deployment-readiness.cjs scripts/openclaw-native-cli*.cjs ./scripts/
+COPY scripts/athena-host.js scripts/athena-existing-driver.js scripts/app-deployment-readiness.cjs scripts/openclaw-native-cli*.cjs ./scripts/
 COPY scripts/athena-compose.cjs scripts/athena-module-deployment.cjs ./scripts/
 COPY integrations/openclaw/guidance-sync.cjs integrations/openclaw/configure-model-efficiency.cjs ./integrations/openclaw/
 COPY public/images/athena-fox.png ./public/images/athena-fox.png
