@@ -65,10 +65,10 @@ release/update/recovery boundaries remain unchanged.
 Existing-instance `module-deployment.json` may specify
 `database: {user: "<existing-role>", name: "<existing-database>"}` for the bounded
 read-only module-selection query; omission uses the fresh `athena` identity.
-Existing driver service/configuration reviews remain independently authoritative.
-Changed data/security/topology requires deliberate review through the existing
-installation's owner. Ordinary independent replacements can use the stable
-selector review below; the module helper does not silently replace that review.
+Existing app/database configuration safeguards remain authoritative.
+Independent services use the name inventory below; their actual identities
+are checked per operation rather than permanently pinned. The module helper
+does not change that inventory.
 
 ATHENA OS means **AI Tool-enabled Human-centric Network Architecture OS**.
 It is the platform, not the configured instance name. `package.json.version`
@@ -286,7 +286,8 @@ maintained Docker/Compose services. Athena does not select or install their
 upgrades. Keep PostgreSQL extension/major-version compatibility and native
 image build requirements with those service owners. An existing installation's
 legacy ID-based safety review must be deliberately migrated or refreshed after
-an independent replacement. Version 2 resolves current service names and captures identities/configuration
+an independent replacement. Version 2 resolves current service names and
+captures identities/configuration
 for each operation, not as permanent independent-integration approval rules.
 Existing database identity, app configuration and native-readiness checks remain.
 
@@ -699,8 +700,7 @@ prune or retirement is authorized by reconciliation. Preserve every unrelated
 service, file pin, mount policy, application invariant and reviewed environment
 transition. Rebind the runtime review and native credential cache under the
 exclusive host lock; do not silently repin an unrelated mismatch.
-Version 2 native cutovers retain the stable role review when its data/security
-configuration is unchanged. Their separately authorized maintenance plan still
+Version 2 native cutovers retain the name inventory. Their existing maintenance plan still
 pins exact original/candidate images, IDs, starts, PID and file state for that
 cutover/recovery; these transaction identities must not be removed. Changed
 native configuration cannot be automatically reconciled as an image-only change.
