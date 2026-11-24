@@ -996,18 +996,38 @@ try {
     const oldTranscription = transcriptionVoice._transcribeAudio(new Blob([new Uint8Array(6000)]));
     for (let index = 0; index < 10; index += 1) await Promise.resolve();
     assert(finishOldModel, 'transcription ownership control must reach the old model await');
+    assert.strictEqual(transcriptionVoice._activeTranscription, null,
+      'transcription ownership must end before model execution');
     const nextTranscription = transcriptionVoice._transcribeAudio(new Blob([new Uint8Array(6000)]));
     for (let index = 0; index < 10; index += 1) await Promise.resolve();
     finishOldModel();
     await oldTranscription;
     assert.strictEqual(transcriptionVoice.isTranscribing, true,
-      'old model finally must not clear the replacement transcription');
+      'a completed model must not clear the replacement transcription');
     transcriptionVoice.conversationActive = false;
     finishNextTranscription({ ok: true, json: async () => ({ text: '' }) });
     await nextTranscription;
     assert.strictEqual(transcriptionVoice.isTranscribing, false);
 
-    for (const status of [200, 502]) {
+    let finishEmpty, finishReplacement;
+    transcriptionRequests = 0;
+    transcriptionVoice._fetchWithRetry = () => new Promise(resolve => {
+      if (++transcriptionRequests === 1) finishEmpty = resolve;
+      else finishReplacement = resolve;
+    });
+    const emptyTranscription = transcriptionVoice._transcribeAudio(new Blob([new Uint8Array(6000)]));
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+    const replacementTranscription = transcriptionVoice._transcribeAudio(new Blob([new Uint8Array(6000)]));
+    for (let index = 0; index < 10; index += 1) await Promise.resolve();
+    finishEmpty({ ok: true, json: async () => ({ text: '' }) });
+    await emptyTranscription;
+    assert.strictEqual(transcriptionVoice.isTranscribing, true,
+      'an older empty transcript must not clear the replacement transcription');
+    finishReplacement({ ok: true, json: async () => ({ text: '' }) });
+    await replacementTranscription;
+    assert.strictEqual(transcriptionVoice.isTranscribing, false);
+
+    for (const status of [200, 401, 424, 502, 504]) {
       const errors = [];
       const transcripts = [];
       const httpVoice = new VoiceController({}, {
@@ -1025,12 +1045,17 @@ try {
       httpVoice.resumeListening = () => { resumes += 1; };
       httpVoice.startRecording = () => { captures += 1; };
       httpVoice._doChat = async () => { chats += 1; };
-      httpVoice._fetchWithRetry = async () => ({
-        ok: status === 200,
-        status,
-        json: async () => { jsonReads += 1; return status === 200
-          ? { text: '', filtered: 'empty' } : { error: 'Transcription failed' }; },
-      });
+      httpVoice._fetchWithRetry = async (_url, _options, retry) => {
+        assert.strictEqual(retry.maxRetries, 1, 'one clip must not dispatch duplicate STT work');
+        assert.strictEqual(retry.retryOnTimeout, false);
+        assert.strictEqual(retry.timeoutMs, 35000, 'client must outlast the server STT deadline');
+        return {
+          ok: status === 200,
+          status,
+          json: async () => { jsonReads += 1; return status === 200
+            ? { text: '', filtered: 'empty' } : { error: 'Transcription failed' }; },
+        };
+      };
       try {
         globalThis.setTimeout = callback => { callback(); return 1; };
         await httpVoice._transcribeAudio(new Blob([new Uint8Array(6000)]));
@@ -1042,8 +1067,11 @@ try {
       assert.strictEqual(httpVoice.isProcessing, false);
       assert.strictEqual(httpVoice._activeTranscription, null);
       assert.strictEqual(httpVoice.conversationActive, true, 'HTTP recovery must preserve continuous conversation');
-      if (status === 502) {
-        assert.deepStrictEqual(errors, ['Transcription failed.'], 'non-OK STT must surface a visible failure');
+      if (status !== 200) {
+        const message = status === 401 ? 'Sign in again to use transcription.'
+          : status === 424 ? 'Transcription service is not configured.'
+            : status === 504 ? 'Transcription timed out.' : 'Transcription failed (HTTP 502).';
+        assert.deepStrictEqual(errors, [message], 'non-OK STT must surface a specific visible failure');
         assert.deepStrictEqual(transcripts, [], 'non-OK STT is not a successful empty transcript');
         assert.strictEqual(jsonReads, 0, 'failed response must not enter successful transcript parsing');
         assert.strictEqual(httpVoice._unusableTurns, 1, 'backend error must not consume the silent-turn allowance');
@@ -1057,6 +1085,33 @@ try {
         assert.strictEqual(captures, 1, 'empty VAD result must rearm continuous capture');
         assert.strictEqual(resumes, 0);
       }
+    }
+
+    for (const stage of ['delivery', 'chat']) {
+      const failures = [];
+      let modelCalls = 0;
+      const downstream = new VoiceController({}, {
+        onStateChange() {},
+        onTranscript: () => { if (stage === 'delivery') throw new Error('Presentation unavailable'); },
+        onError: message => failures.push(message),
+      });
+      downstream.conversationActive = true;
+      downstream.resumeListening = () => {};
+      downstream._blobToBase64 = async () => '';
+      downstream._fetchWithRetry = async () => ({
+        ok: true, json: async () => ({ text: 'Show the requested view.' }),
+      });
+      downstream._doChat = async () => {
+        modelCalls++;
+        assert.strictEqual(downstream.isTranscribing, false);
+        throw new Error('Native chat unavailable');
+      };
+      await downstream._transcribeAudio(new Blob([new Uint8Array(6000)]));
+      assert.deepStrictEqual(failures, ['Sorry, the chat request failed.'],
+        'successful STT followed by delivery/chat failure must not report a transcription failure');
+      assert.strictEqual(modelCalls, stage === 'chat' ? 1 : 0);
+      assert.strictEqual(downstream.isTranscribing, false);
+      assert.strictEqual(downstream.isProcessing, false);
     }
 
     amplitude = 0;
@@ -1148,8 +1203,9 @@ try {
       '', 'Cleanup detaches audio-thread messages'],
     ['captured onset acoustics', 'acoustics.peak = Math.max(acoustics.peak, capturedPeak);',
       '', 'Captured onset evidence must survive missed analyser polls'],
-    ['transcription HTTP error', "if (!res.ok) throw new Error('Transcription returned HTTP ' + res.status);",
-      '', 'non-OK STT must surface a visible failure'],
+    ['transcription HTTP error', "if (!res.ok) {\n        const error = new Error('Transcription returned HTTP ' + res.status);",
+      "if (false) {\n        const error = new Error('Transcription returned HTTP ' + res.status);",
+      'non-OK STT must surface a specific visible failure'],
     ['room-floor admission', 'if (isMeasuredRoomFloor(this._turnAcoustics))',
       'if (false)', 'room floor must not reach the recognizer'],
     ['typed microphone boundary', 'const armed = voiceInput && !this.muted',
@@ -1188,7 +1244,7 @@ try {
     ['pending model ownership', 'if (this._pendingModelTurn !== turn) return;',
       '/* pending ownership removed */', 'typed terminal paths must never resume microphone listening'],
     ['transcription ownership', 'if (this._activeTranscription === transcription)',
-      'if (true)', 'old model finally must not clear'],
+      'if (true)', 'an older empty transcript must not clear'],
     ['pending acquisition race', 'bargeInMode && (this.muted || (!this.isSpeaking && !this._pendingModelTurn))',
       'false', 'model ending during mic acquisition must not fabricate'],
     ['explicit stop acquisition', 'this._responseStopGeneration = (this._responseStopGeneration || 0) + 1;',

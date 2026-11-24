@@ -332,6 +332,9 @@ const HTTP_BARGE_IN_GAP_MS = 150;
  */
 const CHAT_TIMEOUT_MS = 150000;
 
+// Outlast the server's 30-second STT deadline without duplicating queued audio.
+const STT_TIMEOUT_MS = 35000;
+
 /**
  * How long a single TTS synthesis may take before the client gives up.
  *
@@ -2605,6 +2608,7 @@ export class VoiceController {
     const transcription = {};
     const responseStopGeneration = this._responseStopGeneration || 0;
     this._activeTranscription = transcription;
+    let transcript = '';
     try {
       // Two flags, not one, because these are two different waits and the UI
       // has a distinct animation for each that has never been reachable.
@@ -2652,9 +2656,13 @@ export class VoiceController {
           // in server.js at the transcribe route.
           acoustics: this._turnAcoustics || null,
         }),
-      }, { timeoutMs: 15000, maxRetries: 2 });
+      }, { timeoutMs: STT_TIMEOUT_MS, maxRetries: 1, retryOnTimeout: false });
 
-      if (!res.ok) throw new Error('Transcription returned HTTP ' + res.status);
+      if (!res.ok) {
+        const error = new Error('Transcription returned HTTP ' + res.status);
+        error.status = res.status;
+        throw error;
+      }
       const data = await res.json();
       if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
       const rawText = (data.text || '').trim();
@@ -2738,46 +2746,23 @@ export class VoiceController {
       console.log('[Frost] Transcript:', text);
       recordVoiceActivity('transcribe', 'Transcribe', text, transcribeMs, true);
 
-      // DEFECT: `transcribing` outlived transcription by the length of the
-      // whole turn.
-      //
-      // The flag was raised before the STT request and lowered in the
-      // `finally` at the bottom of this method -- but `await this._doChat()`
-      // sits INSIDE the same try, so the flag spanned the chat dispatch and
-      // its TTS as well. `stateFromFlags` resolves `isTranscribing` FIRST, so
-      // it outranks `isProcessing`, `isStreaming` and `isSpeaking`: whatever
-      // the rest of the turn set, the UI kept saying `transcribing`.
-      //
-      // Measured on a real turn: STT finished in 779 ms, the gateway took
-      // 53 295 ms, and the UI showed `transcribing` for all 53.3 s. The owner
-      // read that as a hung transcription and asked for a rollback of a
-      // release that was not involved.
-      //
-      // Transcription is over at exactly this point: `text` exists. Lower it
-      // here, BEFORE the dispatch, so `isProcessing` can surface as `thinking`
-      // and the later speech states can surface as themselves.
-      //
-      // The `finally` below is deliberately KEPT. It is not redundant: it
-      // covers the no-speech return, the throw, and the catch -- the exit
-      // paths that never reach this line. It was added to fix a stuck
-      // `transcribing` animation and it still does that job. Its comment and
-      // `stateFromFlags`'s ordering comment are each correct on their own;
-      // only the two together produced this bug.
+      // Clear before delivery so the UI can leave transcription immediately.
+      // Chat runs outside this try: its failure is not a transcription failure.
       this._setState('isTranscribing', false);
 
-      this.onTranscript(text);
-
-      // Full pipeline: if conversation is active, run chat → TTS → resume listening
-      if (this.conversationActive) {
-        this._unusableTurns = 0;
-        await this._doChat(text);
-      }
+      transcript = text;
     } catch (err) {
       if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
-      recordVoiceActivity('transcribe', 'Transcribe', 'failed', null, false);
-      this.onError('Transcription failed.');
+      const detail = err.status ? 'HTTP ' + err.status : isTimeoutError(err) ? 'timeout' : 'request or response error';
+      console.error('[Frost] Transcription failed:', detail);
+      recordVoiceActivity('transcribe', 'Transcribe', detail, null, false);
+      this.onError(err.status === 504 || isTimeoutError(err) ? 'Transcription timed out.'
+        : err.status === 401 ? 'Sign in again to use transcription.'
+          : err.status === 424 ? 'Transcription service is not configured.'
+            : 'Transcription failed' + (err.status ? ' (HTTP ' + err.status + ')' : '') + '.');
       this._setState('isProcessing', false);
       this.resumeListening();
+      return;
     } finally {
       // A finally, not a line on each exit path. This method has a success
       // return, a no-speech return, a throw, and a catch that itself returns.
@@ -2788,6 +2773,22 @@ export class VoiceController {
       if (this._activeTranscription === transcription) {
         this._activeTranscription = null;
         this._setState('isTranscribing', false);
+      }
+    }
+    if (transcript && responseStopGeneration === (this._responseStopGeneration || 0)) {
+      try {
+        this.onTranscript(transcript);
+        if (this.conversationActive) {
+          this._unusableTurns = 0;
+          await this._doChat(transcript);
+        }
+      } catch (error) {
+        if (responseStopGeneration !== (this._responseStopGeneration || 0)) return;
+        console.error('[Frost] Voice response failed:', error);
+        recordVoiceActivity('model', 'Voice response', 'failed', null, false);
+        this.onError(voiceChatFailureMessage(error));
+        this._setState('isProcessing', false);
+        this.resumeListening();
       }
     }
   }

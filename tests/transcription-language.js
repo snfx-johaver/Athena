@@ -43,6 +43,10 @@ console.log('Transcription language: automatic speech detection, explicit overri
 const vm = require('node:vm');
 const { assessTranscription } = require('../lib/speechEvidence');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('../lib/turnAcoustics');
+const { bindClientAbandonment } = require('../lib/clientAbandonment');
+const { EventEmitter } = require('node:events');
+const sttTimeout = Number(server.match(/^const STT_TIMEOUT_MS = (\d+);/m)?.[1]);
+assert.ok(sttTimeout > 0 && sttTimeout <= 30000, 'STT upstream has a finite request/body budget');
 const routeStart = server.indexOf("app.post('/api/ai/transcribe',");
 const routeEnd = server.indexOf('// Wake word telemetry', routeStart);
 assert.ok(routeStart >= 0 && routeEnd > routeStart, 'actual batch handler must be found');
@@ -58,6 +62,17 @@ async function requestBatch(source, route, language, filtered = false, failure =
   const rows = [];
   let status = 200;
   const audio = Buffer.from('offline-audio-fixture');
+  const deadline = new AbortController();
+  const req = Object.assign(new EventEmitter(), {
+    id: requestId,
+    headers: { 'x-snfx-stt-request-id': 'INVALID\r\nINJECTED' },
+    body: { audio: audio.toString('base64'), language, source: 'frost-voice' },
+  });
+  const res = Object.assign(new EventEmitter(), {
+    setHeader(name, value) { headers[name] = value; },
+    status(code) { status = code; return this; },
+    json(value) { response = value; this.writableEnded = true; },
+  });
   vm.runInNewContext(source, {
     app: { post(_path, _limiter, _auth, fn) { handler = fn; } },
     transcribeLimiter: null, requireAuth: null,
@@ -69,43 +84,63 @@ async function requestBatch(source, route, language, filtered = false, failure =
     getLocalAIKey: () => '',
     getOpenAIKey: () => 'offline-fixture-key',
     Buffer,
+    AbortController, STT_TIMEOUT_MS: sttTimeout, bindClientAbandonment,
+    AbortSignal: { any: AbortSignal.any, timeout(ms) {
+      assert.equal(ms, sttTimeout);
+      return deadline.signal;
+    } },
     console: { log() {}, warn() {}, error() {} },
     logger: { info(category, event, row) { rows.push({ category, event, row }); } },
     fetch: async (_url, options) => {
       upstream = options;
       if (failure === 'network') throw new Error('offline connection failure');
-      return { ok: failure !== 'upstream', status: 500, json: async () => filtered
-        ? { text: '', segments: [] }
-        : { text: 'Quiet multilingual speech.', language: detectedLanguage, segments: [
+      if (failure === 'request-timeout') {
+        deadline.abort(new DOMException('Deadline expired', 'TimeoutError'));
+        options.signal.throwIfAborted();
+      }
+      return { ok: failure !== 'upstream', status: 500, json: async () => {
+        if (failure === 'body-timeout') deadline.abort(new DOMException('Deadline expired', 'TimeoutError'));
+        if (failure === 'abandoned') res.emit('close');
+        options.signal.throwIfAborted();
+        if (failure === 'malformed') throw new SyntaxError('not JSON');
+        if (failure === 'invalid') return {};
+        return filtered ? { text: '', segments: [] }
+          : { text: 'Quiet multilingual speech.', language: detectedLanguage, segments: [
           { no_speech_prob: 0.01, avg_logprob: -0.2 },
-        ] } };
+        ] };
+      } };
     },
   });
-  const res = {
-    setHeader(name, value) { headers[name] = value; },
-    status(code) { status = code; return this; },
-    json(value) { response = value; },
-  };
-  await handler({
-    id: requestId,
-    headers: { 'x-snfx-stt-request-id': 'INVALID\r\nINJECTED' },
-    body: { audio: audio.toString('base64'), language, source: 'frost-voice' },
-  }, res);
+  await handler(req, res);
+  assert.equal(req.listenerCount('aborted'), 0, 'request-abandonment listener must be released');
+  assert.equal(res.listenerCount('close'), 0, 'response-abandonment listener must be released');
   assert.ok(upstream, 'actual handler must reach mock upstream');
   assert.ok(upstream.body.includes(audio), 'audio bytes must remain unchanged');
   assert.match(upstream.body.toString(), /name="response_format"\r\n\r\nverbose_json\r\n/);
   assert.doesNotMatch(upstream.body.toString(), /name="(?:prompt|prefix|hotwords|task)"/);
   assert.equal(upstream.headers['X-SNFX-STT-Request-ID'], requestId, 'forward only middleware-owned ID');
   assert.equal(headers['X-SNFX-STT-Request-ID'], requestId);
-  assert.equal(response.requestId, requestId);
-  assert.equal(status, failure ? 502 : 200);
+  if (failure === 'abandoned') {
+    assert.equal(response, undefined, 'never write to a departed caller');
+    assert.equal(upstream.signal.aborted, true, 'abandonment must cancel upstream body processing');
+  } else {
+    assert.equal(response.requestId, requestId);
+    assert.equal(status, failure?.endsWith('timeout') ? 504 : failure ? 502 : 200);
+  }
   assert.equal(rows.length, 1, 'one terminal correlation row');
   assert.equal(rows[0].row.requestId, requestId);
   if (failure) {
     assert.equal(rows[0].event, 'whisper-request');
-    assert.deepEqual(Object.keys(rows[0].row).sort(), ['outcome', 'requestId', 'status']);
+    const reason = failure === 'abandoned' ? 'client_gone' : failure.endsWith('timeout') ? 'timeout'
+      : ['malformed', 'invalid'].includes(failure) ? 'invalid_response'
+        : failure === 'upstream' ? 'upstream_error' : 'exception';
+    assert.equal(rows[0].row.reason, reason);
+    assert.equal(rows[0].row.status, failure === 'abandoned' ? 499 : status);
     assert.equal(rows[0].row.outcome, 'error');
-    assert.equal(response.text, undefined);
+    if (response) {
+      assert.equal(response.reason, reason);
+      assert.equal(response.text, undefined);
+    }
   } else {
     assert.equal(rows[0].event, 'whisper-turn');
   }
@@ -133,6 +168,38 @@ async function checkBatchVad(source) {
 
 (async () => {
   await checkBatchVad(handlerSource);
+  for (const failure of ['request-timeout', 'body-timeout', 'abandoned', 'malformed', 'invalid']) {
+    await requestBatch(handlerSource, 'local', 'auto', false, failure);
+  }
+  const app = read('public/js/app.js');
+  const micStart = app.indexOf("                fetch('/api/ai/transcribe', {");
+  const micEnd = app.indexOf('\n              };', micStart);
+  assert.ok(micStart > 0 && micEnd > micStart);
+  async function panelMic(status, dispatchThrows = false) {
+    const messages = [], activity = [];
+    let sent = 0, parsed = 0;
+    await vm.runInNewContext(app.slice(micStart, micEnd), {
+      base64: 'offline', transcribeStarted: 0, performance: { now: () => 1 },
+      console: { error() {} }, inputEl: { value: '' },
+      fetch: async () => ({ ok: status === 200, status, json: async () => {
+        parsed++;
+        return { text: 'A real transcript.' };
+      } }),
+      recordActivity: (...args) => activity.push(args),
+      appendMessage: (...args) => messages.push(args),
+      sendMessage: () => { sent++; if (dispatchThrows) throw new Error('Chat dispatch failed'); },
+    });
+    return { messages, activity, sent, parsed };
+  }
+  const panelFailure = await panelMic(502);
+  assert.equal(panelFailure.sent, 0, 'panel must not send a failed transcription to the model');
+  assert.equal(panelFailure.parsed, 0, 'HTTP errors must not masquerade as an empty successful transcript');
+  assert.deepEqual(panelFailure.messages, [['assistant', 'Transcription failed (HTTP 502).']]);
+  assert.equal((await panelMic(200)).sent, 1);
+  const dispatchFailure = await panelMic(200, true);
+  assert.deepEqual(dispatchFailure.messages, [['assistant', 'Voice response failed. Please try again.']],
+    'post-transcription dispatch errors must remain visible without being relabelled STT failures');
+  assert.equal(dispatchFailure.activity.filter(row => row[0] === 'transcribe' && row[4] === false).length, 0);
   for (const detected of ['English', 'Dutch']) {
     const kept = await requestBatch(handlerSource, 'local', 'auto', false, null, detected, ['en', 'nl']);
     assert.equal(kept.response.text, 'Quiet multilingual speech.');
