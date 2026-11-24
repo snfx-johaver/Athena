@@ -698,8 +698,14 @@ D. SOCIAL SCHEDULER & INSIGHTS (social/)
   Saving credentials alone does not replace the current token or renew expiry.
   Posting, schedule warnings, status and Insights select the latest updated
   account (ID breaks ties), including when a new app creates a new member ID.
+  Shared LinkedIn connection is opt-in: saving it pins the current login's
+  selected account for all authenticated site users. Status, account lists,
+  Insights and publishing (including existing schedules) use that exact row,
+  never another owner's fallback. Reconnecting replaces the shared selection;
+  disabling sharing restores per-login selection. Tokens are not copied,
+  Instagram remains per-login, and posts/publishing counts remain owner-scoped.
   Reporting uses the
-  202610 memberCreatorPostAnalytics API for the signed-in owner's account.
+  202610 memberCreatorPostAnalytics API for the selected LinkedIn account.
   Rest.li date-range record delimiters remain literal, not form-encoded.
   Aggregate member totals cover all their posts, not just SNFX publications;
   absent metric values stay unavailable, not zero. Invalid requests surface as
@@ -1562,6 +1568,7 @@ snfx-online/
     cameraLiveStreams.js      Certificate-pinned native camera stream transport
     chatProviderPolicy.js     Chat provider policy
     socialInsights.js         Read-only GA4/LinkedIn reporting, validation and owner-scoped cache
+    socialAccountSelection.js Explicit shared LinkedIn selection with per-login defaults
     nativeCancellationDiagnostic.js Native cancellation diagnostics
     nativeInventoryBridge.js  Native inventory bridge
     nativeTaskContinuity.js   Native task continuity

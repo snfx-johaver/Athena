@@ -30,6 +30,7 @@ const {
   deriveEmbeddingState,
 } = require('../lib/embeddingAdmin');
 const { summariseOAuthAccount } = require('../lib/oauthAccountStatus');
+const { selectLinkedInAccount } = require('../lib/socialAccountSelection');
 const { countAtRiskSchedules, describeScheduleWarning } = require('../lib/socialTokenPreflight');
 const { describeTokenError } = require('../lib/oauthTokenError');
 const postOrder = require('../lib/postOrder');
@@ -173,6 +174,7 @@ function publicLinkedInSettings(settings = {}) {
     clientId: settings.clientId || '', clientSecret: settings.clientSecret ? '••••••••' : '',
     redirectUri: settings.redirectUri || '', profileAccess: settings.profileAccess || 'openid',
     analyticsEnabled: settings.analyticsEnabled === true,
+    sharedConnection: settings.sharedConnection === true,
   };
 }
 
@@ -551,14 +553,21 @@ router.get('/api/oauth/linkedin/callback', async (req, res) => {
     const db = getPool();
 
     // Upsert account
-    await db.query(
+    const savedAccount = await db.query(
       `INSERT INTO social_accounts (user_id, provider, provider_account_id, account_name, access_token, refresh_token, token_expires_at, scopes)
        VALUES ($1, 'linkedin', $2, $3, $4, $5, NOW() + interval '1 second' * $6, $7)
        ON CONFLICT (user_id, provider, provider_account_id)
-       DO UPDATE SET access_token = $4, refresh_token = $5, token_expires_at = NOW() + interval '1 second' * $6, scopes = $7, updated_at = NOW()`,
+       DO UPDATE SET access_token = $4, refresh_token = $5, token_expires_at = NOW() + interval '1 second' * $6, scopes = $7, updated_at = NOW()
+       RETURNING id`,
       [user.id, profile.id, profile.name, tokens.accessToken, tokens.refreshToken, tokens.expiresIn, tokens.scope || '']
     );
 
+    const settings = loadSocialSettings(true);
+    if (settings.linkedin?.sharedConnection === true) {
+      if (!savedAccount.rows[0]?.id) throw new Error('LinkedIn connection was not selected');
+      settings.linkedin.sharedAccountId = savedAccount.rows[0].id;
+      saveSocialSettings(settings);
+    }
     insights.clear();
     res.redirect(oauthRedirect({ connected: 'linkedin' }));
   } catch (err) {
@@ -628,10 +637,14 @@ router.get('/api/accounts', async (req, res) => {
   try {
     const user = await getOrCreateUser(req.session);
     const db = getPool();
+    const settings = loadSocialSettings(true);
+    const shared = settings.linkedin?.sharedConnection === true;
     const result = await db.query(
       `SELECT id, provider, account_name, token_expires_at, connected_at, metadata
-       FROM social_accounts WHERE user_id = $1 ORDER BY connected_at DESC`,
-      [user.id]
+       FROM social_accounts WHERE ${shared
+    ? "(user_id = $1 AND provider <> 'linkedin') OR (id = $2 AND provider = 'linkedin')"
+    : 'user_id = $1'} ORDER BY connected_at DESC`,
+      shared ? [user.id, settings.linkedin.sharedAccountId || null] : [user.id]
     );
     res.json(result.rows);
   } catch (err) {
@@ -644,10 +657,14 @@ router.delete('/api/accounts/:id', async (req, res) => {
   try {
     const user = await getOrCreateUser(req.session);
     const db = getPool();
+    const settings = loadSocialSettings(true);
+    const shared = settings.linkedin?.sharedConnection === true
+      && settings.linkedin.sharedAccountId === req.params.id;
     await db.query(
-      `DELETE FROM social_accounts WHERE id = $1 AND user_id = $2`,
-      [req.params.id, user.id]
+      `DELETE FROM social_accounts WHERE id = $1 AND ${shared ? "provider = 'linkedin'" : 'user_id = $2'}`,
+      shared ? [req.params.id] : [req.params.id, user.id]
     );
+    insights.clear();
     res.json({ success: true });
   } catch (err) {
     console.error('[Social] Failed to disconnect account:', err.message);
@@ -731,21 +748,9 @@ async function scheduleWarningsFor(db, username, platforms, scheduledAt) {
   try {
     if (!scheduledAt) return [];
     if (!Array.isArray(platforms) || !platforms.includes('linkedin')) return [];
-    // --- SECURITY: token_expires_at ONLY. access_token and refresh_token live
-    // in this table and must never leave the server. Scoped through
-    // social_users so this describes THIS admin's account. ---
-    const account = await db.query(
-      `SELECT a.token_expires_at
-         FROM social_accounts a
-         JOIN social_users u ON u.id = a.user_id
-        WHERE u.session_username = $1
-          AND a.provider = 'linkedin'
-        ORDER BY a.updated_at DESC, a.id DESC
-        LIMIT 1`,
-      [username]
-    );
+    const account = await selectLinkedInAccount(db, username, loadSocialSettings(true), 'a.token_expires_at');
     const warning = describeScheduleWarning(
-      account.rows.length ? account.rows[0].token_expires_at : null,
+      account?.token_expires_at || null,
       scheduledAt,
       'linkedin'
     );
@@ -1342,27 +1347,19 @@ router.get('/api/status', async (req, res) => {
       // column list here is the first of the two guards, summariseOAuthAccount
       // building its result field by field is the second. ---
       //
-      // Scoped to the signed-in admin through social_users rather than "any
-      // LinkedIn row anywhere", so the badge describes THIS account. Read-only
-      // on purpose: a status check must not create a social_users row as a
-      // side effect the way getOrCreateUser would.
+      // Shared mode is explicitly pinned in Admin; otherwise retain ownership.
+      // Status never creates an account or falls back to another connection.
       try {
-        const linkedin = await db.query(
-          `SELECT a.account_name, a.token_expires_at, a.scopes
-             FROM social_accounts a
-             JOIN social_users u ON u.id = a.user_id
-            WHERE u.session_username = $1
-              AND a.provider = 'linkedin'
-            ORDER BY a.updated_at DESC, a.id DESC
-            LIMIT 1`,
-          [req.session && req.session.username]
-        );
-        status.linkedin = summariseOAuthAccount(linkedin.rows[0] || null);
+        const settings = loadSocialSettings(true);
+        const linkedin = await selectLinkedInAccount(db, req.session?.username, settings,
+          'a.account_name, a.token_expires_at, a.scopes');
+        status.linkedin = { ...summariseOAuthAccount(linkedin),
+          connectionScope: settings.linkedin?.sharedConnection === true ? 'shared' : 'personal' };
         status.linkedinReporting = {
-          state: !linkedin.rows.length ? 'not_linked'
+          state: !linkedin ? 'not_linked'
             : status.linkedin.state === 'unknown_expiry' ? 'unavailable'
             : !status.linkedin.connected ? 'expired'
-              : String(linkedin.rows[0].scopes || '').split(/[\s,]+/).includes('r_member_postAnalytics')
+              : String(linkedin.scopes || '').split(/[\s,]+/).includes('r_member_postAnalytics')
                 ? 'granted' : 'permission_required',
         };
 
@@ -1546,6 +1543,12 @@ router.put('/api/admin/settings', async (req, res) => {
     if (update.linkedin?.analyticsEnabled !== undefined && typeof update.linkedin.analyticsEnabled !== 'boolean') {
       return res.status(400).json({ error: 'Invalid LinkedIn analytics preference' });
     }
+    if (update.linkedin?.sharedConnection !== undefined && typeof update.linkedin.sharedConnection !== 'boolean') {
+      return res.status(400).json({ error: 'Invalid LinkedIn connection scope' });
+    }
+    if (update.linkedin && Object.hasOwn(update.linkedin, 'sharedAccountId')) {
+      return res.status(400).json({ error: 'Share your current connection using the connection scope setting' });
+    }
 
     // Merge settings, preserving masked passwords
     if (update.postgres) {
@@ -1556,6 +1559,13 @@ router.put('/api/admin/settings', async (req, res) => {
       current.redis = { ...current.redis, ...update.redis };
     }
     if (update.linkedin) {
+      if (update.linkedin.sharedConnection === true && current.linkedin?.sharedConnection !== true) {
+        const account = await selectLinkedInAccount(getPool(), req.session.username, current, 'a.id');
+        current.linkedin = { ...current.linkedin, sharedAccountId: account?.id || '' };
+      }
+      if (update.linkedin.sharedConnection === false) {
+        delete current.linkedin?.sharedAccountId;
+      }
       if (update.linkedin.clientSecret === '••••••••') delete update.linkedin.clientSecret;
       current.linkedin = { ...current.linkedin, ...update.linkedin };
     }

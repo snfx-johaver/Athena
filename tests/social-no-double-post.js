@@ -45,6 +45,7 @@
 
 const fs = require('fs');
 const path = require('path');
+const Module = require('module');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -92,7 +93,24 @@ inject(require.resolve('bullmq'), {
 });
 inject(require.resolve('../social/db'), { getPool: () => currentDb });
 
-const queueModule = require('../social/queue');
+let connectionSettings = {};
+const originalLoad = Module._load;
+let queueModule;
+try {
+  Module._load = function (name, parent, ...args) {
+    if (name === 'fs' && parent?.filename === require.resolve('../social/queue')) return {
+      ...fs,
+      readFileSync(file, ...readArgs) {
+        if (String(file).endsWith('social-settings.json')) {
+          return typeof connectionSettings === 'string' ? connectionSettings : JSON.stringify(connectionSettings);
+        }
+        return fs.readFileSync(file, ...readArgs);
+      },
+    };
+    return originalLoad.call(this, name, parent, ...args);
+  };
+  queueModule = require('../social/queue');
+} finally { Module._load = originalLoad; }
 const { startWorker, publishedPlatforms } = queueModule;
 
 const POST_ID = '671ef6e0-0000-4000-8000-000000000000';
@@ -134,10 +152,12 @@ function makeDb(opts) {
 
       if (/^SELECT \* FROM social_posts/i.test(flat)) return { rows: [{ ...post }] };
 
-      if (/^SELECT \* FROM social_accounts/i.test(flat)) {
+      if (/^SELECT (?:\*|a\.\*) FROM social_accounts/i.test(flat)) {
         if (o.noAccountFor && o.noAccountFor.includes(params[1])) return { rows: [] };
         if (o.accounts) {
-          let accounts = o.accounts.filter(account => account.user_id === params[0] && account.provider === params[1]);
+          let accounts = o.accounts.filter(account => /a\.id = \$1/.test(flat)
+            ? account.id === params[0] && account.provider === 'linkedin'
+            : account.user_id === params[0] && account.provider === params[1]);
           if (/ORDER BY updated_at DESC, id DESC/.test(flat)) {
             accounts = [...accounts].sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at) || b.id.localeCompare(a.id));
           }
@@ -326,6 +346,32 @@ async function main() {
     const error = await runAttempt(db, { linkedin: provider }, 0);
     ok(!error, 'switching LinkedIn apps keeps publishing available');
     eq(tokens[0], 'shared-app-token', 'posting selects the same newest connection as Insights, with an ID tie-break');
+  }
+  {
+    const sharedId = '00000000-0000-4000-8000-000000000001';
+    const accounts = [
+      { id: sharedId, user_id: 'other-owner', provider: 'linkedin', access_token: 'selected-shared-token',
+        token_expires_at: '2099-01-01T00:00:00Z' },
+      { id: 'personal', user_id: 'u1', provider: 'linkedin', access_token: 'personal-token',
+        updated_at: '2099-01-01T00:00:00Z', token_expires_at: '2099-01-01T00:00:00Z' },
+    ];
+    const tokens = [];
+    const provider = { async publishPost(account) {
+      tokens.push(account.access_token);
+      return { platform: 'linkedin', postId: URN };
+    } };
+    connectionSettings = { linkedin: { sharedConnection: true, sharedAccountId: sharedId } };
+    try {
+      const error = await runAttempt(makeDb({ accounts }), { linkedin: provider }, 0);
+      ok(!error, 'explicitly shared connection can serve another creator without changing post ownership');
+      eq(tokens[0], 'selected-shared-token', 'worker uses the exact pinned shared account, not the creator or newest row');
+      const missing = await runAttempt(makeDb({ accounts: accounts.slice(1) }), { linkedin: provider }, 0);
+      ok(Boolean(missing), 'missing shared connection fails instead of falling back to a personal token');
+      connectionSettings = '{invalid';
+      const unreadable = await runAttempt(makeDb({ accounts }), { linkedin: provider }, 0);
+      ok(Boolean(unreadable), 'invalid connection settings fail instead of selecting a personal account');
+      eq(tokens.length, 1, 'neither invalid shared selection publishes with another account');
+    } finally { connectionSettings = {}; }
   }
 
   // -------------------------------------------------------------------------

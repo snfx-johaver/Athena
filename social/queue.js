@@ -13,6 +13,7 @@
 
 const { Queue, Worker, QueueEvents, UnrecoverableError } = require('bullmq');
 const { getPool } = require('./db');
+const { selectLinkedInAccount } = require('../lib/socialAccountSelection');
 const { resolveRedisHost, resolveRedisPort } = require('../lib/redisDefaults');
 const { validateLinkedInUrl, linkedInUrlFromUrn } = require('../lib/linkedInUrl');
 const {
@@ -305,18 +306,22 @@ async function publishedPlatforms(db, postId) {
  */
 async function publishToPlatform(db, providers, post, platform, userId, postId, attemptNumber, assertCurrentActivity = assertActivity) {
   assertCurrentActivity();
+  let settings = {};
+  if (platform === 'linkedin') {
+    try { settings = JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')); } catch (error) {
+      if (error.code !== 'ENOENT') throw new Error('LinkedIn connection settings could not be read', { cause: error });
+    }
+  }
   // Get the connected account for this platform
-  const accountResult = await db.query(
+  const shared = platform === 'linkedin' && settings.linkedin?.sharedConnection === true;
+  const account = shared ? await selectLinkedInAccount(db, null, settings, 'a.*') : (await db.query(
     `SELECT * FROM social_accounts WHERE user_id = $1 AND provider = $2
      ORDER BY updated_at DESC, id DESC LIMIT 1`,
     [userId, platform]
-  );
-
-  if (accountResult.rows.length === 0) {
+  )).rows[0];
+  if (!account) {
     throw new Error(`No connected ${platform} account`);
   }
-
-  const account = accountResult.rows[0];
 
   // --- TOKEN PREFLIGHT ---
   //

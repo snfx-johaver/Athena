@@ -22,8 +22,9 @@ async function main() {
   };
   let saved = { propertyId: '12345', credentialsConfigured: true, linkedinAnalyticsEnabled: false };
   let linkedin = { clientId: 'fixture-id', clientSecret: '••••••••', redirectUri: 'https://fixture.invalid/callback',
-    profileAccess: 'openid', analyticsEnabled: false };
+    profileAccess: 'openid', analyticsEnabled: false, sharedConnection: false };
   let failure = null, invalidResponse = false, confirm = true;
+  let connectionRefreshes = 0;
   const requests = [];
   const help = { open: false, dataset: {}, listeners: new Map(),
     offsetWidth: 26.4,
@@ -40,6 +41,7 @@ async function main() {
     csrfToken: '',
     headers: () => ({ 'X-CSRF-Token': context.csrfToken }),
     fetchCsrf: async () => { context.csrfToken = 'fixture-csrf'; },
+    checkDbStatus: async () => { connectionRefreshes++; },
     fetch: async (url, init) => {
       requests.push({ url, ...init });
       const body = init.body && JSON.parse(init.body);
@@ -91,6 +93,7 @@ async function main() {
   assert.equal(element('db-li-analytics').checked, false);
   assert.equal(element('db-li-client-id').value, linkedin.clientId);
   assert.equal(element('db-li-profile-access').value, 'openid');
+  assert.equal(element('db-li-shared').checked, false);
 
   element('int-ga-property').value = '67890';
   googleKey.value = 'fixture-replacement';
@@ -105,6 +108,7 @@ async function main() {
   assert.equal(saved.linkedinAnalyticsEnabled, false, 'Google saves never change LinkedIn permission');
 
   element('db-li-analytics').checked = true;
+  element('db-li-shared').checked = true;
   element('db-li-client-id').value = 'unified-app';
   element('db-li-client-secret').value = 'fixture-new-secret';
   element('db-li-profile-access').value = 'basic';
@@ -115,9 +119,11 @@ async function main() {
   assert.equal(requests.at(-1).url, '/social/api/admin/settings');
   assert.deepEqual(JSON.parse(requests.at(-1).body), { linkedin: {
     clientId: 'unified-app', clientSecret: 'fixture-new-secret', redirectUri: linkedin.redirectUri,
-    profileAccess: 'basic', analyticsEnabled: true,
+    profileAccess: 'basic', analyticsEnabled: true, sharedConnection: true,
   } }, 'credentials, profile mode and analytics preference use a single provider-only save');
   assert.equal(element('db-li-client-secret').value, '••••••••', 'successful writes replace the pasted secret with its mask');
+  assert.equal(element('db-li-shared').checked, true, 'shared scope persists through the same provider-only save');
+  assert.equal(connectionRefreshes, 1, 'saving the connection refreshes the actual status table immediately');
   assert.equal(state('linkedin').dirty, false);
   assert.equal(saved.propertyId, '67890', 'LinkedIn saves never change Google property/key');
   assert.match(element('db-li-report-status').textContent, /Reconnect.*permissions/);
@@ -145,6 +151,7 @@ async function main() {
   await run("loadSocialReportAccess('linkedin')");
   assert.equal(element('db-li-report-save').disabled, true);
   assert.equal(element('db-li-link-btn').disabled, true, 'unreadable credentials cannot start consent');
+  assert.equal(element('db-li-shared').disabled, true, 'unreadable scope cannot be overwritten');
   assert.equal(element('db-li-report-reload').disabled, false);
   failure = null;
   invalidResponse = true;

@@ -5042,7 +5042,7 @@
       socialReportElement(group, 'key').disabled = disabled;
       socialReportElement(group, 'clear').disabled = disabled;
     } else {
-      for (const id of ['db-li-client-id', 'db-li-client-secret', 'db-li-redirect-uri', 'db-li-profile-access', 'db-li-analytics', 'db-li-link-btn']) {
+      for (const id of ['db-li-client-id', 'db-li-client-secret', 'db-li-redirect-uri', 'db-li-profile-access', 'db-li-analytics', 'db-li-shared', 'db-li-link-btn']) {
         document.getElementById(id).disabled = disabled;
       }
     }
@@ -5055,6 +5055,7 @@
       redirectUri: document.getElementById('db-li-redirect-uri').value.trim(),
       profileAccess: document.getElementById('db-li-profile-access').value,
       analyticsEnabled: document.getElementById('db-li-analytics').checked,
+      sharedConnection: document.getElementById('db-li-shared').checked,
     };
   }
 
@@ -5070,7 +5071,7 @@
       const settings = result?.linkedin;
       if (!settings || typeof settings.clientId !== 'string' || typeof settings.clientSecret !== 'string'
           || typeof settings.redirectUri !== 'string' || !['openid', 'basic'].includes(settings.profileAccess)
-          || typeof settings.analyticsEnabled !== 'boolean') {
+          || typeof settings.analyticsEnabled !== 'boolean' || typeof settings.sharedConnection !== 'boolean') {
         throw new Error('Invalid LinkedIn settings response. Reload before saving.');
       }
       return settings;
@@ -5096,6 +5097,7 @@
       document.getElementById('db-li-redirect-uri').value = settings.redirectUri;
       document.getElementById('db-li-profile-access').value = settings.profileAccess;
       document.getElementById('db-li-analytics').checked = settings.analyticsEnabled;
+      document.getElementById('db-li-shared').checked = settings.sharedConnection;
     }
   }
 
@@ -5141,9 +5143,10 @@
     try {
       applySocialReportAccess(group, await socialReportRequest(body, group));
       state.dirty = false;
+      if (group === 'linkedin') void checkDbStatus();
       status.className = 'status-msg success';
       status.textContent = group === 'linkedin'
-        ? 'Connection saved. Reconnect to apply changed credentials or permissions.'
+        ? 'Connection saved. Reconnect only for changed credentials or permissions.'
         : clear ? 'Report key removed. Website tracking is unchanged.'
           : 'Saved securely. Open Website Insights to verify property access; a saved key is not proof reports can be read.';
       return true;
@@ -5168,7 +5171,7 @@
     });
     const inputs = group === 'google'
       ? [document.getElementById('int-ga-property'), socialReportElement(group, 'key')]
-      : ['db-li-client-id', 'db-li-client-secret', 'db-li-redirect-uri', 'db-li-profile-access', 'db-li-analytics']
+      : ['db-li-client-id', 'db-li-client-secret', 'db-li-redirect-uri', 'db-li-profile-access', 'db-li-analytics', 'db-li-shared']
         .map(id => document.getElementById(id));
     inputs.forEach(input => input.addEventListener('input', () => { socialReportState[group].dirty = true; }));
   }
@@ -5346,11 +5349,14 @@
       });
 
       renderLinkedInStatus(liStatus, status.linkedin, status.linkedinScheduledAtRisk);
+      const connectionScope = document.getElementById('db-li-scope');
+      if (connectionScope) connectionScope.textContent = status.linkedin?.connectionScope === 'shared'
+        ? 'Shared across signed-in users' : status.linkedin?.connectionScope === 'personal' ? 'Per site login' : 'Unavailable';
       const reportStatus = document.getElementById('db-li-report-access');
       if (reportStatus) {
         const access = status.linkedinReporting;
         reportStatus.textContent = access?.state === 'granted'
-          ? 'Read permission granted — open Insights to verify reports'
+          ? 'Read permission granted — verify reports in Insights'
           : access?.state === 'permission_required' ? 'Reconnect to grant analytics permission'
             : access?.state === 'expired' ? 'Reconnect to renew report access'
               : access?.state === 'not_linked' ? 'No linked account'
@@ -5371,6 +5377,8 @@
       }
       const reportStatus = document.getElementById('db-li-report-access');
       if (reportStatus) reportStatus.textContent = 'Unable to check report permission';
+      const connectionScope = document.getElementById('db-li-scope');
+      if (connectionScope) connectionScope.textContent = 'Unavailable';
     }
   }
   document.getElementById('db-li-refresh-btn').addEventListener('click', () => void checkDbStatus());
