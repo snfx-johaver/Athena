@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.62.1](https://github.com/snfx-johaver/Athena/compare/v5.62.0...v5.62.1) (2026-11-24)
+
+
+### Fixed
+
+* **social:** correct LinkedIn analytics request records ([00cbce5](https://github.com/snfx-johaver/Athena/commit/00cbce523df844f0b2ee04bd4cc53475413a29e4))
+
 ## [5.62.0](https://github.com/snfx-johaver/Athena/compare/v5.61.1...v5.62.0) (2026-11-24)
 
 
