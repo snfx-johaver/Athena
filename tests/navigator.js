@@ -326,6 +326,35 @@ test('current location requires a recent explicit observation and never aliases 
   assert.equal(cleared.currentLocation.available, false);
   assert.equal(cleared.state.currentLocation, null);
 });
+test('new destinations default to current position while explicit origins and route-only follow-ups are preserved', async () => {
+  const f = fixture();
+  await assert.rejects(f.change({ operation: 'calculate-route', destination }), /Use my location/);
+  assert.equal(f.routes(), 0, 'missing browser consent cannot request a provider route');
+  await f.change({ operation: 'update-journey', currentLocation: {
+    coordinates: origin.coordinates, observedAt: new Date(at).toISOString(),
+  } });
+  let receipt = await f.change({ operation: 'calculate-route', destination });
+  assert.equal(receipt.state.journey.origin.id, 'CURRENT_LOCATION');
+  assert.deepEqual(receipt.state.journey.origin.coordinates, origin.coordinates);
+  const explicit = { name: 'Explicit from', coordinates: { latitude: 51, longitude: 3 } };
+  receipt = await f.change({ operation: 'calculate-route', origin: explicit, destination });
+  assert.equal(receipt.state.journey.origin.name, explicit.name);
+  receipt = await f.change({ operation: 'compare-route-options' });
+  assert.equal(receipt.state.journey.origin.name, explicit.name, 'route-only changes must not replace an explicit origin');
+  receipt = await f.change({ operation: 'calculate-route', destination: origin });
+  assert.equal(receipt.state.journey.origin.id, 'CURRENT_LOCATION', 'a new destination must not inherit the previous explicit origin');
+  const latest = { latitude: 50, longitude: 2 };
+  await f.change({ operation: 'update-journey', currentLocation: {
+    coordinates: latest, observedAt: new Date(at).toISOString(),
+  } });
+  receipt = await f.change({ operation: 'compare-route-options' });
+  assert.deepEqual(receipt.state.journey.origin.coordinates, latest, 'current-position follow-ups use the newest observation');
+  f.advance(900000);
+  await assert.rejects(f.change({ operation: 'compare-route-options' }), /Use my location/);
+  await assert.rejects(f.change({ operation: 'calculate-route', destination }), /Use my location/);
+  receipt = await f.change({ operation: 'calculate-route', origin: explicit, destination });
+  assert.equal(receipt.state.journey.origin.name, explicit.name, 'from-to routes do not require browser positioning');
+});
 test('Navigator Admin icon controls save through the real contract without rendering saved keys', async () => {
   const dom = fixtureDom();
   const form = dom.document.createElement('div'); form.setAttribute('data-navigator-admin', '');
@@ -1108,10 +1137,14 @@ test('browser location consent reaches native state without prompt coordinates a
   dom.document.body.append(widget.element);
   widget.start(); await settle();
   const location = dom.button(widget.element, 'Use my location');
+  assert.equal(location.disabled, true, 'opening Navigator automatically requests permission');
+  assert.equal(f.state().currentLocation, undefined, 'asking permission alone shares nothing');
+  success({ coords: origin.coordinates, timestamp: at }); await settle();
+  assert.equal(widget.element.querySelector('[aria-label="Journey origin"]').value, 'Origin',
+    'automatic sharing must preserve the existing explicit journey origin');
   location.fire('click');
   assert.equal(location.disabled, true);
   assert.equal(options.maximumAge, 0);
-  assert.equal(f.state().currentLocation, undefined, 'asking permission alone shares nothing');
   await success({ coords: origin.coordinates, timestamp: at });
   await settle();
   assert.equal(f.state().currentLocation.coordinates.latitude, origin.coordinates.latitude);
@@ -1141,6 +1174,70 @@ test('browser location consent reaches native state without prompt coordinates a
   const afterRestart = requests.length;
   await beforeStop({ coords: destination.coordinates, timestamp: at }); await settle();
   assert.equal(requests.length, afterRestart, 'stop/restart also invalidates a permission prompt');
+  widget.destroy();
+});
+test('automatic position waits for in-flight snapshots, preserves typed origins and defaults destination-only form requests', async () => {
+  const dom = fixtureDom(), f = fixture();
+  let accepted, prompts = 0, holdSnapshot = false, releaseSnapshot;
+  dom.globals.window.navigator = { geolocation: { getCurrentPosition(success) { prompts++; accepted = success; } } };
+  const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+  const requests = [];
+  f.provider.geocode = async query => [query === destination.name ? destination : origin];
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id: 'default-location' }),
+    fetch: async (_url, init) => {
+      const input = JSON.parse(init.body); requests.push(input);
+      if (holdSnapshot && input.operation === 'snapshot') await new Promise(resolve => { releaseSnapshot = resolve; });
+      return new Response(JSON.stringify({ ...await f.execute(input), conversationId: 'default-location' }));
+    } });
+  dom.document.body.append(widget.element);
+  assert.equal(prompts, 0, 'an inactive widget cannot ask for location');
+  widget.start(); await settle(); assert.equal(prompts, 1);
+  const originInput = widget.element.querySelector('[aria-label="Journey origin"]');
+  originInput.value = 'Explicit typed origin'; originInput.fire('input');
+  holdSnapshot = true; const refresh = widget.refresh(); await settle();
+  accepted({ coords: origin.coordinates, timestamp: at }); await settle();
+  assert.equal(requests.filter(input => input.currentLocation).length, 0, 'position must wait rather than be dropped while busy');
+  holdSnapshot = false; releaseSnapshot(); await refresh; await settle();
+  assert.equal(requests.filter(input => input.currentLocation).length, 1);
+  assert.equal(originInput.value, 'Explicit typed origin', 'automatic positioning never overwrites a typed from-to origin');
+  await widget.refresh(); assert.equal(prompts, 1, 'polling cannot repeat the permission request');
+  originInput.value = ''; originInput.fire('input');
+  widget.element.querySelector('[aria-label="Journey destination"]').value = destination.name;
+  widget.element.querySelector('.frost-navigator-plan').fire('submit'); await settle();
+  assert.equal(requests.find(input => input.operation === 'calculate-route').origin, 'CURRENT_LOCATION');
+  assert.equal(f.state().journey.origin.id, 'CURRENT_LOCATION');
+  originInput.value = 'Explicit from-to'; originInput.fire('input');
+  widget.element.querySelector('.frost-navigator-plan').fire('submit'); await settle();
+  assert.equal(requests.filter(input => input.operation === 'calculate-route').at(-1).origin, 'Explicit from-to');
+  widget.element.querySelector('[aria-label="Journey destination"]').value = 'New destination';
+  widget.element.querySelector('.frost-navigator-plan').fire('submit'); await settle();
+  assert.equal(requests.filter(input => input.operation === 'calculate-route').at(-1).origin, 'CURRENT_LOCATION',
+    'a new destination must not silently reuse the previous from-to origin');
+  widget.destroy();
+});
+test('automatic permission denial is not repeated on polling and manual retry still defaults an empty origin', async () => {
+  const dom = fixtureDom(), f = fixture();
+  let accepted, rejected, prompts = 0;
+  dom.globals.window.navigator = { geolocation: { getCurrentPosition(success, failure) {
+    prompts++; accepted = success; rejected = failure;
+  } } };
+  const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
+  const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id: 'denied-location' }),
+    fetch: async (_url, init) => new Response(JSON.stringify({
+      ...await f.execute(JSON.parse(init.body)), conversationId: 'denied-location',
+    })) });
+  dom.document.body.append(widget.element); widget.start(); await settle();
+  rejected({ code: 1 });
+  assert.match(widget.element.textContent, /permission denied/);
+  await widget.refresh(); await widget.refresh();
+  widget.setDisplay('collapsed'); widget.setDisplay('expanded'); await settle();
+  assert.equal(prompts, 1);
+  assert.equal(f.state().currentLocation, undefined);
+  dom.button(widget.element, 'Use my location').fire('click');
+  accepted({ coords: origin.coordinates, timestamp: at }); await settle();
+  assert.equal(prompts, 2);
+  assert.equal(widget.element.querySelector('[aria-label="Journey origin"]').value, 'Current location');
+  assert.equal(f.state().journey, null, 'permission alone must not plan a route');
   widget.destroy();
 });
 test('day time scrubbing is local, exposes bounded plan references and clears in driving-safe mode or another conversation', async () => {
@@ -1401,7 +1498,7 @@ test('orb toggles the real panel and exits card minimization with synchronized c
   assert.deepEqual(displays.slice(-2), ['minimized', 'expanded']);
   widget.destroy();
 });
-test('unavailable visuals show standard mode, disable unsupported choices and allow a real map reload', async () => {
+test('raster visuals show standard mode and advanced choices retry the actual map', async () => {
   const dom = fixtureDom();
   const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
   const f = fixture();
@@ -1417,15 +1514,19 @@ test('unavailable visuals show standard mode, disable unsupported choices and al
     })) });
   dom.document.body.append(widget.element); widget.start(); await settle();
   assert.equal(dom.button(widget.element, 'Eco map visuals').getAttribute('aria-pressed'), 'true');
-  assert.equal(dom.button(widget.element, 'Cinematic map visuals').disabled, true);
-  assert.equal(dom.button(widget.element, 'Balanced map visuals').disabled, true);
+  assert.equal(dom.button(widget.element, 'Cinematic map visuals').disabled, false);
+  assert.equal(dom.button(widget.element, 'Balanced map visuals').disabled, false);
   assert.match(widget.element.querySelector('.frost-navigator-quality-label').textContent, /Standard map only/);
-  assert.match(widget.element.querySelector('.frost-navigator-map').parent.textContent, /Google Cloud.*browser hardware acceleration/);
-  dom.button(widget.element, 'Reload map').fire('click'); await settle();
+  assert.match(widget.element.querySelector('.frost-navigator-map').parent.textContent, /edge:\/\/gpu/);
+  dom.button(widget.element, 'Balanced map visuals').fire('click'); await settle();
   assert.equal(loads, 2); assert.equal(destroyed, 1);
+  assert.equal(dom.button(widget.element, 'Eco map visuals').getAttribute('aria-pressed'), 'true',
+    'a failed retry must not claim advanced graphics are active');
+  dom.button(widget.element, 'Reload map').fire('click'); await settle();
+  assert.equal(loads, 3); assert.equal(destroyed, 2);
   report('ready');
   assert.equal(dom.button(widget.element, 'Cinematic map visuals').disabled, false);
-  assert.equal(dom.button(widget.element, 'Cinematic map visuals').getAttribute('aria-pressed'), 'true');
+  assert.equal(dom.button(widget.element, 'Balanced map visuals').getAttribute('aria-pressed'), 'true');
   report('quality:Balanced');
   assert.equal(dom.button(widget.element, 'Balanced map visuals').getAttribute('aria-pressed'), 'true');
   dom.button(widget.element, 'Cinematic map visuals').fire('click');
