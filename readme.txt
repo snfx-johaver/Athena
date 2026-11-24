@@ -702,9 +702,13 @@ D. SOCIAL SCHEDULER & INSIGHTS (social/)
   202610 memberCreatorPostAnalytics API for the signed-in owner's account.
   Rest.li date-range record delimiters remain literal, not form-encoded.
   Aggregate member totals cover all their posts, not just SNFX publications;
-  absent metric values stay unavailable, not zero. Rejected requests surface as
+  absent metric values stay unavailable, not zero. Invalid requests surface as
   report errors; an entirely empty report is no-data, not ready. No network
   split is exposed.
+  Individual upstream HTTP 5xx metric failures retain confirmed results with a
+  partial status and per-metric warnings, without retries or invented values.
+  Entirely failed reports remain errors; authorization, invalid requests and
+  malformed responses still fail the source. Partial reports use error backoff.
 - GA4 uses its property timezone; LinkedIn uses UTC. Totals for unique visitors
   and reach come from provider aggregates, never sums of daily unique counts.
   Separate audiences are not combined. Rankings show at most 100 returned rows;

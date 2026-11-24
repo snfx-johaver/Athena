@@ -117,6 +117,7 @@
   }
   function buildView(data, tab, cumulative) {
     const web = data.website, li = data.linkedin;
+    const liAvailable = li.state === 'ready' || li.state === 'partial';
     const current = googleSummary(web, 0), previous = googleSummary(web, 1);
     const labels = dates(data.range);
     let kpis = '', charts = '';
@@ -146,16 +147,16 @@
       })), cumulative);
     };
     const liTrend = () => {
-      if (li.daily.IMPRESSION === null) return empty('Daily impressions unavailable');
+      if (!li.daily.IMPRESSION?.length) return empty('Daily impressions unavailable');
       const values = new Map(li.daily.IMPRESSION.map(r => [r.date, r.value]));
-      return lineChart('LinkedIn impressions', labels, [{ label: 'Impressions', values: labels.map(date => values.get(date) || 0) }], cumulative);
+      return lineChart('LinkedIn impressions', labels, [{ label: 'Impressions', values: labels.map(date => values.get(date) ?? null) }], cumulative);
     };
     if (tab === 'overview') {
       kpis = kpi('LinkedIn impressions', li.totals?.IMPRESSION, li.totals?.previousImpressions)
         + kpi('LinkedIn reach', li.totals?.MEMBERS_REACHED, null)
         + kpi('Website visitors', current?.totalUsers, previous?.totalUsers)
         + kpi('Page views', current?.screenPageViews, previous?.screenPageViews);
-      charts += card('LinkedIn impressions over time', li.state === 'ready' ? liTrend() : empty('LinkedIn analytics', li.message));
+      charts += card('LinkedIn impressions over time', liAvailable ? liTrend() : empty('LinkedIn analytics', li.message));
       charts += card('Website momentum', web.state === 'ready' ? webTrend() : empty('Google Analytics', web.message));
       if (web.state === 'ready') {
         charts += card('Where visitors come from \u00b7 sessions', ranks(web.channels.rows, 'sessionDefaultChannelGroup', 'sessions'));
@@ -166,13 +167,13 @@
       false, '<span class="si-muted">Posts created in this period \u00b7 not engagement</span>');
     } else if (tab === 'linkedin') {
       kpis = liKpis();
-      if (li.state === 'ready') {
+      if (liAvailable) {
         charts += card('Content performance', liTrend(), true);
         charts += card('Engagement mix', ranks(['REACTION', 'COMMENT', 'RESHARE', 'POST_SAVE', 'POST_SEND']
           .filter(key => li.totals[key] != null).map(key => ({ label: key.toLowerCase().replace(/_/g, ' '), count: li.totals[key] })), 'label', 'count'));
-        const engagementSeries = ['REACTION', 'COMMENT', 'RESHARE'].filter(key => Array.isArray(li.daily[key])).map(key => {
+        const engagementSeries = ['REACTION', 'COMMENT', 'RESHARE'].filter(key => li.daily[key]?.length).map(key => {
           const map = new Map(li.daily[key].map(r => [r.date, r.value]));
-          return { label: key.toLowerCase(), values: labels.map(date => map.get(date) || 0) };
+          return { label: key.toLowerCase(), values: labels.map(date => map.get(date) ?? null) };
         });
         charts += card('Daily conversations', engagementSeries.length
           ? lineChart('LinkedIn daily engagement', labels, engagementSeries, cumulative)
@@ -207,7 +208,13 @@
     }
     const notes = web.state === 'ready' ? Object.values(web).filter(r => r && typeof r === 'object' && r.rows)
       .some(r => r.truncated || r.thresholded || r.sampled) : false;
-    return `<div class="si-kpis">${kpis}</div><div class="si-grid">${charts}</div>
+    const warning = ['overview', 'linkedin'].includes(tab) && li.failures?.length
+      ? card('LinkedIn report incomplete', `<p role="status">${escape(li.message)}</p>
+        <div class="si-table-wrap"><table class="si-table"><caption class="si-sr">Failed LinkedIn metric requests</caption>
+        <thead><tr><th>Metric</th><th>Period</th><th>Aggregation</th><th>Failure</th></tr></thead><tbody>${li.failures.map(failure =>
+          `<tr><td>${escape(failure.metric.toLowerCase().replace(/_/g, ' '))}</td><td>${escape(failure.period)}</td><td>${escape(failure.aggregation)}</td><td>${escape(failure.message)}</td></tr>`
+        ).join('')}</tbody></table></div>`, true) : '';
+    return `<div class="si-kpis">${kpis}</div><div class="si-grid">${warning}${charts}</div>
       ${notes ? '<p class="si-footnote">Some Google reports are limited to the top 100 rows, sampled or privacy-thresholded. Rankings and article totals describe returned rows only.</p>' : ''}
       <p class="si-footnote">Complete days only. Google Analytics property time zone: ${escape(web.summary?.timeZone || 'not available')}${web.range ? ` (${escape(dateLabel(web.range.start))} \u2013 ${escape(dateLabel(web.range.end))})` : ''}. LinkedIn: UTC. Separate audiences are not combined into a unique-person total. Reports refresh at most every 5 minutes.</p>`;
   }
