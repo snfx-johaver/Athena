@@ -1055,6 +1055,25 @@ async function checkGreenContinuationRetirement(root) {
   console.log('OpenClaw 2026.11.3 continuation retirement: exact receipt preserved, missing receipt and rollback stay fail-closed.');
 }
 
+function checkNativeBuildQualificationOrder() {
+  const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/upgrade-runtime.Dockerfile'), 'utf8');
+  const authority = 'RUN --network=none env SNFX_AGENT_AUTHORITY_DISPOSABLE=yes';
+  const request = 'RUN --network=none node /tmp/snfx-upgrade/native-request-contracts.cjs';
+  const qualifier = 'RUN --network=none env HOME=/tmp OPENCLAW_STATE_DIR=/tmp/native-request-qualification';
+  const check = value => {
+    const positions = [authority, request, qualifier].map(marker => {
+      assert.equal(value.split(marker).length, 2, `Missing/ambiguous native build owner: ${marker}`);
+      return value.indexOf(marker);
+    });
+    assert(positions[0] < positions[1] && positions[1] < positions[2],
+      'Validate exact profile hashes before extending their owners, then qualify the final request runtime');
+  };
+  check(source);
+  const broken = source.replace(authority, '__authority__').replace(request, authority).replace('__authority__', request);
+  assert.throws(() => check(broken), /Validate exact profile hashes/,
+    'CONTROL: qualifying the old profile after the incremental patch must fail');
+}
+
 (async () => {
   checkCompactionThinkingOverride();
   await checkDeferredSearch();
@@ -1066,6 +1085,7 @@ async function checkGreenContinuationRetirement(root) {
     console.log('Actual installed native admission: conditional recovery, unchanged directory/declared calls, zero execution and drift controls passed.');
   }
   checkReleasePatcher();
+  checkNativeBuildQualificationOrder();
   checkContextPressureBoundary();
   if (process.argv[2] === '--openclaw-2026.11.1-root') {
     assert.ok(process.argv[3], 'Pass the extracted OpenClaw 2026.11.1 /app root');
