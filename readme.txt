@@ -1458,6 +1458,7 @@ snfx-online/
   integrations/
     media-worker/
       README.md               Opt-in isolated worker setup, limits and review workflow
+      compose.yaml            Separate private sidecar recipe; no root-compose mutation
       worker.example.json     Generic private root/digest/profile configuration shape
       provision-models.py      Explicit checksum-pinned offline CPU model provisioning
     openclaw/
@@ -1554,7 +1555,6 @@ snfx-online/
     execPolicyRebuild.js      Native execution policy rebuild
     frostPresentation.js      Native presentation projection
     instanceMedia.js          Instance media
-    instanceMusic.js          Background music catalogue and removed-track admission
     instancePresentation.js   Instance presentation
     instancePresentationRouter.js Instance presentation routes
     instanceSettingsPersistence.js Instance settings persistence
@@ -1649,15 +1649,8 @@ snfx-online/
     kometaSeparators.js       Existing-only PNG validation, history and atomic replacement
     plex.js                   Read-only Plex client for the galaxy's titles & posters
     platformRelease.js        Authoritative product version and bounded signed release validation
-    platformReleaseArchive.js Bounded verified release archive download and image preparation
     platformSchema.js         Keep legacy instance seeds out of clean schema replay
     platformUpdates.js        Admin release/status/preflight API and maintenance write guard
-    productModuleDeployment.js Selected-module deployment requests and durable receipts
-    productModuleLifecycle.js Installed/enabled module lifecycle and readiness
-    productModuleRoutes.js    Selected-module route admission and reconciliation
-    productModules.js         Module definitions, selection validation and legacy migration
-    serviceCollectorSettings.js Validated telemetry collector settings and connection configuration
-    serviceCollectors.js      Bounded SABnzbd and MCP connection telemetry collectors
     marketData.js             Bounded cached market quotes with timestamps and explicit failures
     frostClock.js             Authoritative per-request time context and exact clock answers
     weather.js                Bounded Open-Meteo forecast lookup and Frost weather settings
@@ -1911,10 +1904,6 @@ snfx-online/
     providers/                Platform integrations (LinkedIn, Instagram)
 
   tests/
-    module-deployment.js     Selected-only deployment recipes, isolation and provisioning receipts
-    operator-runtime.js     Operator supervision, telemetry and media-worker isolation
-    product-modules.js      Module lifecycle, admission, cancellation and deployment controls
-    service-collectors.js   Telemetry collector bounds, receipts and failure controls
     board-framework.js       Board persistence and HTTP controls
     camera-live-streams.js    Pinned camera transport, cancellation and stream cleanup
     agent-cancellation-contract.js Agent cancellation contract

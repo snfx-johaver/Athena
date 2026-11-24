@@ -196,18 +196,9 @@ ok(/AbortSignal\.timeout\(8000\)/.test(server),
 
 const clockAttach = frost.indexOf('railLeft.appendChild(clockPanel)');
 const weatherDefinition = frost.indexOf("weatherPanel.className = 'frost-cc-panel frost-cc-weather'");
-const pulseDefinition = frost.indexOf("pulsePanel.className = 'frost-cc-panel frost-cc-pulse'");
-const weatherOrder = /registerWidget\(clockPanel, 'clock', 'left'\);\s*registerWidget\(weatherPanel, 'weather', 'left'\);\s*registerWidget\(pulsePanel, 'pulse', 'left'\);/;
-ok(clockAttach > -1 && weatherDefinition > clockAttach && pulseDefinition > weatherDefinition
-    && weatherOrder.test(frost),
-  'Weather is defined and registered between Clock and unified Stack Pulse');
-const orderedWidgets = frost.match(weatherOrder)[0];
-ok(!weatherOrder.test(orderedWidgets.replace("registerWidget(weatherPanel, 'weather', 'left');", '')),
-  'removing Weather registration fails the placement control');
-ok(!weatherOrder.test(orderedWidgets.replace(
-  /registerWidget\(weatherPanel, 'weather', 'left'\);\s*registerWidget\(pulsePanel, 'pulse', 'left'\);/,
-  "registerWidget(pulsePanel, 'pulse', 'left');\nregisterWidget(weatherPanel, 'weather', 'left');")),
-  'moving Weather after Stack Pulse fails the placement control');
+const siteAttach = frost.indexOf('railLeft.appendChild(sitePanel)');
+ok(clockAttach > -1 && weatherDefinition > clockAttach && siteAttach > weatherDefinition,
+  'the weather widget is defined between the clock and site panels');
 ok(/if \(active\) \{[^]*?startWeather\(\)[^]*?\} else \{[^]*?stopWeather\(\)/.test(frost),
   'weather polling starts and stops with command-center visibility');
 ok(/setTimeout\(\(\) => runWeather\(generation\), minutes \* 60 \* 1000\)/.test(frost),

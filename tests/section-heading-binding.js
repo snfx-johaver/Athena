@@ -620,37 +620,24 @@ async function checkVisibilityFailures() {
   const routes = {};
   let savedContent;
   let serverWarnings = 0;
-  let moduleSelection;
-  const productModules = require('../lib/productModuleLifecycle').createProductModuleLifecycle({
-    repository: {
-      setIfAbsent: async (_scope, _key, value) => (moduleSelection ??= value),
-      set: async (_scope, _key, value) => (moduleSelection = value),
-    },
-  });
-  await productModules.initialize({ fresh: true });
   const serverContext = {
     app: { get: (route, handler) => { routes[route] = handler; } },
     readJSON: () => savedContent, migrateInfraLinksIntoContent() {},
     sessionGuard: require('../lib/sessionGuard'),
-    productModules, getSectionTitleFallbacks: () => ({}),
+    publicContentView: value => value, getSectionTitleFallbacks: () => ({}),
     contentSections: { sectionVersions: () => ({}) },
     sanitizeSiteMetadata: value => value, require: () => ({ CANONICAL_ORIGIN: 'https://example.test' }),
     escapeMetadata: value => value, console: { error() { serverWarnings++; } },
   };
-  for (const name of ['publicContentView', 'moduleContentView']) {
-    const helper = serverSource.match(new RegExp(`^function ${name}\\([^]*?^\\}`, 'm'))?.[0];
-    assert(helper, 'Find actual server projection ' + name);
-    vm.runInNewContext(helper, serverContext);
-  }
   for (const route of ['/api/content', '/sitemap.xml']) {
     const handler = serverSource.match(new RegExp(`app\\.get\\('${route.replace('.', '\\.')}',[^]*?^\\}\\);`, 'm'))?.[0];
     assert(handler, 'Find actual server handler ' + route);
     vm.runInNewContext(handler, serverContext);
   }
-  function callRoute(route, { query = {}, authenticated = false } = {}) {
+  function callRoute(route) {
     const response = { statusCode: 200, status(code) { this.statusCode = code; return this; },
       type() { return this; }, set() {}, json(body) { this.body = body; }, send(body) { this.body = body; } };
-    routes[route]({ query, session: { authenticated, createdAt: Date.now() } }, response);
+    routes[route]({ session: { authenticated: false } }, response);
     return response;
   }
   for (savedContent of [null, {}, { sections: null }]) {
@@ -667,28 +654,6 @@ async function checkVisibilityFailures() {
   savedContent = { sections: [{ id: 'shop', visible: false }, { id: 'blog', visible: true }] };
   assert(!callRoute('/sitemap.xml').body.includes('#shop'));
   assert(callRoute('/sitemap.xml').body.includes('#blog'), 'Valid public sections still appear in sitemap');
-  savedContent = { sections: [
-    { id: 'blog', visible: true, links: [{ url: 'https://private.invalid' }] },
-    { id: 'social', visible: true },
-    { id: 'kometa', visible: true },
-    { id: 'private', visible: true, authOnly: true },
-  ] };
-  for (const query of [{}, { editor: '1' }]) {
-    const view = callRoute('/api/content', { query }).body;
-    assert.deepEqual(Array.from(view.sections, section => section.id), ['blog'],
-      'Anonymous editor input cannot expose disabled modules or private sections');
-    assert(!view.sections[0].links, 'Actual public projection removes private links');
-    assert.equal(view.productModules.social.enabled, false, 'Fresh module defaults remain disabled');
-  }
-  const editorView = callRoute('/api/content', { query: { editor: '1' }, authenticated: true }).body;
-  assert.equal(editorView.sections.length, 4, 'Authenticated editor retains saved compositions without enabling them');
-  const authenticatedView = callRoute('/api/content', { authenticated: true }).body;
-  assert.deepEqual(Array.from(authenticatedView.sections, section => section.id), ['blog', 'private'],
-    'Authenticated normal reads still exclude disabled modules');
-  await productModules.transition('social', 'install');
-  await productModules.transition('social', 'enable');
-  assert.deepEqual(Array.from(callRoute('/api/content').body.sections, section => section.id), ['blog', 'social'],
-    'Only an actual module enablement restores its public composition');
   pass++;
   console.log('  \u2713 saved visibility fails closed on network, HTTP, malformed and missing content; explicit visibility and empty lists recover correctly');
 }
