@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.64.1](https://github.com/snfx-johaver/Athena/compare/v5.64.0...v5.64.1) (2026-11-24)
+
+
+### Fixed
+
+* bound voice transcription and native request work ([3536828](https://github.com/snfx-johaver/Athena/commit/35368284f7f430578abdea2865cec261c471f75b))
+
 ## [5.64.0](https://github.com/snfx-johaver/Athena/compare/v5.63.0...v5.64.0) (2026-11-24)
 
 
