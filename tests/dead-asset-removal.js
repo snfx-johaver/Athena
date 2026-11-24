@@ -27,6 +27,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const vm = require('vm');
+const { stripComments } = require('./helpers/stripComments');
 
 const ROOT = path.join(__dirname, '..');
 let passed = 0;
@@ -233,19 +235,38 @@ section('5. every public/ui module a page loads must actually be used there');
 
 // Section 3 encodes this rule for animations.js by name. That only catches the
 // one instance somebody already found. This derives the rule instead: each
-// public/ui/*.js registers exactly one global via `window.X = ...`, so for any
+// public/ui/*.js registers one browser global directly or through UMD, so for any
 // page that loads the module, some OTHER script on that page must mention X.
 // Written by hand this would have caught public/ui/utils.js -- 2,009 bytes
 // exposing SNFXUtils, loaded by both pages, referenced by nothing, while its
 // four helpers sat duplicated inline in app.js and admin.js. It was deleted.
 const uiDir = path.join(ROOT, 'public/ui');
+function registeredGlobal(source) {
+  const code = stripComments(source);
+  const direct = code.match(/window\.(\w+)\s*=/);
+  if (direct) return direct[1];
+  const umd = code.match(/^\(function \(root, factory\) \{[\s\S]*?\belse root\.(\w+) = factory\(\);\s*\}\)\(typeof window === 'undefined' \? globalThis : window, function \(\) \{/);
+  if (!umd) return null;
+  const context = { window: {} };
+  vm.runInNewContext(code, context, { timeout: 1000 });
+  return Object.hasOwn(context.window, umd[1]) && context.window[umd[1]] ? umd[1] : null;
+}
+const musicModule = read('public/ui/musicTracks.js');
+ok('the actual UMD module registers its browser export', registeredGlobal(musicModule) === 'SNFXMusicTracks');
+for (const [before, after] of [
+  ['else root.SNFXMusicTracks = factory();', 'else void factory();'],
+  ["typeof window === 'undefined' ? globalThis : window", "typeof window === 'undefined' ? globalThis : {}"],
+]) {
+  const planted = musicModule.replace(before, after);
+  ok('UMD control refuses removed or misbound browser registration',
+    planted !== musicModule && registeredGlobal(planted) === null);
+}
 const uiModules = fs
   .readdirSync(uiDir)
   .filter((f) => f.endsWith('.js'))
   .map((f) => {
     const rel = `public/ui/${f}`;
-    const m = read(rel).match(/window\.(\w+)\s*=/);
-    return { rel, web: `/ui/${f}`, global: m ? m[1] : null };
+    return { rel, web: `/ui/${f}`, global: registeredGlobal(read(rel)) };
   });
 
 ok(
@@ -258,7 +279,7 @@ for (const mod of uiModules) {
   ok(
     `${mod.rel} registers a global`,
     mod.global !== null,
-    'a ui module with no window.X is not addressable and cannot be shown to be used'
+    'a ui module with no browser global is not addressable and cannot be shown to be used'
   );
   if (!mod.global) continue;
 

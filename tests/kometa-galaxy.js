@@ -33,6 +33,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
+const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
 const log = require(path.join(ROOT, 'lib/kometaLog.js'));
@@ -956,9 +957,40 @@ for (const r of ['/api/kometa/plex/status', '/api/kometa/plex/items', '/api/kome
 }
 const posterAt = serverSrc.indexOf("app.get('/api/kometa/plex/poster'");
 const posterBody = serverSrc.slice(posterAt, posterAt + 2600);
-ok(/const \{ skipGlobalRateLimit, createSiteBootstrapLimiter \} = require\('\.\/lib\/globalRateLimitPolicy'\)/.test(serverSrc)
-    && /const globalLimiter = rateLimit\(\{[\s\S]{0,420}?skip:\s*skipGlobalRateLimit/.test(serverSrc),
+function posterLimitsWired(source) {
+  const code = stripComments(source);
+  const imported = code.match(/const\s*\{([^{}]+)\}\s*=\s*require\('\.\/lib\/globalRateLimitPolicy'\)/);
+  const names = imported ? imported[1].split(',').map(name => name.trim()) : [];
+  const global = code.match(/^const globalLimiter = rateLimit\(\{[\s\S]*?^\}\);/m);
+  const poster = code.match(/^const plexPosterLimiter = rateLimit\(\{[\s\S]*?^\}\);/m);
+  if (!['skipGlobalRateLimit', 'createSiteBootstrapLimiter'].every(name => names.includes(name))
+      || !global || !poster
+      || !/app\.use\(globalLimiter\);/.test(code)
+      || !/app\.get\('\/api\/kometa\/plex\/poster',\s*requireAuth,\s*plexPosterLimiter,/.test(code)) return false;
+  const limits = vm.runInNewContext(`${global[0]}\n${poster[0]}\n({ globalLimiter, plexPosterLimiter });`, {
+    rateLimit: options => options,
+    skipGlobalRateLimit: require('../lib/globalRateLimitPolicy').skipGlobalRateLimit,
+  }, { timeout: 1000 });
+  return limits.globalLimiter.skip === require('../lib/globalRateLimitPolicy').skipGlobalRateLimit
+    && limits.globalLimiter.skip({ method: 'GET', path: '/api/kometa/plex/poster' }) === true
+    && limits.globalLimiter.skip({ method: 'GET', path: '/api/kometa/plex/items' }) === false
+    && limits.plexPosterLimiter.max === 5000
+    && limits.plexPosterLimiter.windowMs === 15 * 60 * 1000;
+}
+ok(posterLimitsWired(serverSrc),
   'poster fan-out does not consume the global navigation rate-limit pool');
+for (const [before, after] of [
+  ['skipGlobalRateLimit, ', ''],
+  ['skip: skipGlobalRateLimit,', 'skip: () => false,'],
+  ['app.use(globalLimiter);', ''],
+  ['max: 5000,', 'max: 500000,'],
+  ["'/api/kometa/plex/poster', requireAuth, plexPosterLimiter,", "'/api/kometa/plex/poster', plexPosterLimiter,"],
+  ["'/api/kometa/plex/poster', requireAuth, plexPosterLimiter,", "'/api/kometa/plex/poster', requireAuth,"],
+]) {
+  const planted = serverSrc.replace(before, after);
+  ok(planted !== serverSrc && !posterLimitsWired(planted),
+    'poster gate control rejects removing or disconnecting ' + before);
+}
 ok(/const plexPosterLimiter = rateLimit\(\{[\s\S]{0,220}?max:\s*5000/.test(serverSrc),
   'poster traffic remains bounded in its own pool');
 ok(/app\.get\('\/api\/kometa\/plex\/poster',\s*requireAuth,\s*plexPosterLimiter,/.test(serverSrc),
