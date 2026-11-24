@@ -107,6 +107,25 @@ async function main() {
     assert.equal(host.existing.nativeGate.containerId, oldId);
     assert.throws(() => replacementReview(host, { ...runtime, reviewHash: 'stale' }, { Id: oldId }, { Id: newId }, 9));
   });
+  await test('stable native review preserves version-independent policy and refuses changed data or security', () => {
+    const { independentInvariant } = require('../scripts/athena-existing-driver');
+    const after = { Id: newId, Name: '/reviewed-native', Image: target,
+      Config: { Env: [], Cmd: ['openclaw', 'gateway'], Labels: {} },
+      HostConfig: {}, Mounts: [{ Type: 'bind', Source: '/private/native-state', Destination: '/state', RW: true }],
+      NetworkSettings: { Networks: {} }, State: { Running: true } };
+    const host = { existing: { schemaVersion: 2, nativeGate: { serviceKey: 'native' },
+      independentServices: [{ key: 'native', selector: { name: 'reviewed-native' },
+        configurationSha256: seal(independentInvariant(after)) }], database: { systemIdentifier: '123', oid: '456' } } };
+    const runtime = { reviewHash: seal(host.existing), appContainerId: otherId, databaseOid: '456' };
+    const updated = replacementReview(host, runtime, { Id: oldId }, after, 91);
+    assert.deepEqual(updated.host, host);
+    assert.deepEqual(updated.runtime, runtime);
+    after.HostConfig.Privileged = true;
+    assert.throws(() => replacementReview(host, runtime, { Id: oldId }, after, 91), /data\/security/);
+    delete after.HostConfig.Privileged;
+    after.Mounts[0].Source = '/other-state';
+    assert.throws(() => replacementReview(host, runtime, { Id: oldId }, after, 91), /data\/security/);
+  });
   const normal = ['gate', 'backup', 'fence', 'select', 'stop', 'replace', 'qualify', 'patch', 'readback',
     'adopt', 'health', 'resume', 'finish'];
   async function exercise(failure) {

@@ -16,6 +16,15 @@ function replacementReview(host, runtime, before, after, pid) {
   const next = clone(host);
   const review = next.existing;
   assert.equal(runtime.reviewHash, seal(review));
+  if (review.schemaVersion === 2) {
+    const { independentInvariant } = require('./athena-existing-driver');
+    const service = review.independentServices.find(value => value.key === review.nativeGate.serviceKey);
+    assert(service && before.Id !== after.Id && after.Name === '/' + service.selector.name);
+    assert.equal(seal(independentInvariant(after)), service.configurationSha256,
+      'Native replacement changed reviewed data/security/configuration');
+    assert(Number.isInteger(pid) && pid > 0);
+    return { host: next, runtime: clone(runtime) };
+  }
   const position = review.preservedContainers.indexOf(before.Id);
   assert(position >= 0 && !review.preservedContainers.includes(after.Id));
   assert.equal(review.nativeGate.containerId, before.Id);

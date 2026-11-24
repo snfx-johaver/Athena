@@ -45,7 +45,7 @@ async function main() {
     try {
       const inputs = [
         'package.json', 'lib/updateSpool.js', 'lib/platformRelease.js', 'lib/platformReleaseArchive.js', 'lib/kometaLog.js',
-        'scripts/athena-host.js', 'scripts/athena-existing-driver.js', 'scripts/app-deployment-readiness.cjs',
+        'scripts/athena-host.js', 'scripts/athena-existing-driver.js', 'scripts/athena-existing-migration.cjs', 'scripts/app-deployment-readiness.cjs',
         'scripts/openclaw-native-cli.cjs', 'scripts/openclaw-native-cli-runner.cjs',
         'integrations/openclaw/guidance-sync.cjs', 'integrations/openclaw/configure-model-efficiency.cjs',
         'apps/operator/runtime.js', 'apps/operator/updates.js', 'apps/operator/telemetry.js', 'apps/operator/provisioning.js',
@@ -59,13 +59,27 @@ async function main() {
       const requireImage = createRequire(entry);
       assert.equal(typeof requireImage(entry).run, 'function');
       assert.equal(typeof requireImage(path.join(image, 'scripts/athena-existing-driver.js')).createExistingDriver, 'function');
+      assert.equal(typeof requireImage(path.join(image, 'scripts/athena-existing-migration.cjs')).prepare, 'function');
       assert.equal(typeof requireImage(path.join(image, 'scripts/openclaw-native-cli.cjs')).mainCached, 'function');
       assert.equal(typeof requireImage(path.join(image, 'apps/operator/telemetry.js')).run, 'function');
       assert.equal(typeof requireImage(path.join(image, 'lib/platformReleaseArchive.js')).prepareReleaseImage, 'function');
+      const existing = requireImage(path.join(image, 'scripts/athena-existing-driver.js'));
+      const compose = 'services:\n  native:\n    image: upstream:qualified\n    privileged: false\n';
+      assert.throws(() => existing.composeInvariant(compose, ['native']), /Invalid reviewed Compose/,
+        'An operator image without its parser must not pass review validation');
+      await fs.cp(path.dirname(require.resolve('yaml/package.json')), path.join(image, 'node_modules', 'yaml'), { recursive: true });
+      assert.deepEqual(existing.composeInvariant(compose, ['native']), {
+        services: { native: { image: '<independently-owned-image>', privileged: false } },
+      });
+      assert.throws(() => existing.composeInvariant(compose + '  native: {image: duplicate}\n', ['native']),
+        /Invalid reviewed Compose/);
       const recipe = await fs.readFile(path.join(root, 'apps/operator/Dockerfile'), 'utf8');
       assert.match(recipe, /FROM node:24\.22\.1-bookworm-slim/);
       assert.match(recipe, /cli-plugins/);
       assert.doesNotMatch(recipe, /^COPY \. /m);
+      assert.match(recipe, /COPY apps\/operator\/package\*\.json \/tmp\/athena-operator-dependencies\//);
+      assert.match(recipe, /npm ci --prefix \/tmp\/athena-operator-dependencies --omit=dev --ignore-scripts/);
+      assert.match(recipe, /mv \/tmp\/athena-operator-dependencies\/node_modules \.\/node_modules/);
     } finally { await fs.rm(image, { recursive: true, force: true }); }
   });
   const memory = 'MemTotal: 1000 kB\nMemAvailable: 400 kB\nSwapTotal: 200 kB\nSwapFree: 50 kB\n';

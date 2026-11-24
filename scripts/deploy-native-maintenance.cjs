@@ -10,6 +10,7 @@ const { seal, read, replacementReview, imageOverride, onlyImageChanged, nativeIn
   waitNativeHealthy, control } = require('./native-maintenance-operator.cjs');
 const { assertOwnerIdle } = require('../integrations/openclaw/guidance-sync.cjs');
 const { FILES } = require('../integrations/openclaw/maintenance-config.cjs');
+const { assertMigrationReady } = require('../lib/updateSpool');
 
 function run(program, args, timeout = 120000, privateFailureLog) {
   try { return execFileSync(program, args, { encoding: 'utf8', timeout, maxBuffer: 4 * 1024 * 1024, stdio: ['ignore', 'pipe', 'pipe'] }).trim(); }
@@ -106,11 +107,18 @@ function prepare(options) {
   assert.equal(fs.realpathSync(root), root);
   assert.equal(fs.statSync(root).mode & 0o077, 0);
   assert(!fs.existsSync(path.join(root, 'recovery/host.lock')), 'An owner transaction is active');
+  assertMigrationReady(root);
+  assert(!fs.existsSync(path.join(root, 'recovery/existing-operation.json')), 'Recover the previous app transaction first');
   assert(!fs.existsSync(path.join(root, 'recovery/native-maintenance.json')), 'Recover the previous native transaction first');
   const hostFile = path.join(root, 'host.json'), runtimeFile = path.join(root, 'existing-runtime.json');
   const host = read(hostFile), runtime = read(runtimeFile);
   assert.equal(runtime.reviewHash, seal(host.existing));
-  const native = inspect(host.existing.nativeGate.containerId), app = inspect(runtime.appContainerId);
+  const hostDriver = require(updater).createHostDriver(host);
+  hostDriver.validateConfig();
+  const nativeBinding = host.existing.schemaVersion === 2 ? hostDriver.nativeIdentity() : host.existing.nativeGate;
+  const native = inspect(nativeBinding.containerId), app = inspect(runtime.appContainerId);
+  const preservedIds = host.existing.schemaVersion === 2
+    ? hostDriver.reviewedServices().map(value => value.id) : host.existing.preservedContainers;
   assert(native.State.Running && native.Image === baseImage && app.State.Running && app.Image === appImage);
   const labels = native.Config.Labels;
   const composeFiles = labels['com.docker.compose.project.config_files'].split(',');
@@ -125,8 +133,9 @@ function prepare(options) {
     id: randomUUID(), root, updater, baseImage, targetImage, appImage, hostFile, runtimeFile,
     project: labels['com.docker.compose.project'], projectDirectory: labels['com.docker.compose.project.working_dir'],
     composeFiles, overrideFile, service, nativeId: native.Id, nativeStartedAt: native.State.StartedAt,
+    nativePid: nativeBinding.pid,
     passwordFile: native.Config.Cmd[passwordAt + 1], before: {},
-    preserved: [runtime.appContainerId, ...host.existing.preservedContainers.filter(id => id !== native.Id)].map(id => {
+    preserved: [runtime.appContainerId, ...preservedIds.filter(id => id !== native.Id)].map(id => {
       const value = inspect(id);
       assert(value.State.Running);
       return { id, image: value.Image, startedAt: value.State.StartedAt };
@@ -308,6 +317,7 @@ async function transaction(io) {
 async function execute(planFile, expectedHash) {
   assert.equal(pin(planFile).sha256, expectedHash, 'Plan changed after review');
   const plan = read(planFile), env = environment(plan);
+  assertMigrationReady(plan.root);
   for (const [file, expected] of Object.entries({ ...plan.sourcePins, ...plan.before })) assert.deepEqual(pin(file), expected);
   const lockFile = path.join(plan.root, 'recovery/host.lock');
   const intentFile = path.join(plan.root, 'recovery/native-maintenance.json');
@@ -376,7 +386,7 @@ async function execute(planFile, expectedHash) {
         const ready = await idle(plan.nativeId);
         client = ready.next; snapshot = ready.inventory; leased = true;
         assert.equal(snapshot.value, 'off');
-        assert.equal(snapshot.pid, beforeHost.existing.nativeGate.pid);
+        assert.equal(snapshot.pid, plan.nativePid ?? beforeHost.existing.nativeGate.pid);
         state.before = snapshot;
         journal('fenced');
       },
