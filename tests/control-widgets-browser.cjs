@@ -20,6 +20,9 @@ const widgetIds = ['frost-awareness', 'autonomous-actions', 'ai-cost-usage', 'ne
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2' };
 
 function fixtureData(id) {
+  if (state === 'unavailable-vehicle' && id === 'audi') {
+    return require('../lib/controlWidgetModels').vehicleSnapshot(new Map(), {}, fixtures.now, 900);
+  }
   const data = fixtures.snapshots()[id];
   if (state === 'stale') {
     if (data.freshness) data.freshness.state = 'stale';
@@ -196,6 +199,8 @@ async function main() {
     const baseline = await measure();
     await client.evaluate(`document.documentElement.dataset.theme='light'`);
     await pause(200); await capture('dashboard-before-light');
+    await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    const visuals = await verifyVisuals();
     await client.send('Page.navigate', { url: base });
     await client.wait('document.querySelectorAll(".frost-control-widget").length === 5 && [...document.querySelectorAll(".frost-control-widget")].every(x=>x.getAttribute("aria-busy")==="false")', 'five native cards');
     await client.evaluate(badge);
@@ -303,6 +308,8 @@ async function main() {
         await client.wait(`getComputedStyle(document.querySelector('#typography-fixture .frost-todo-task-title')).fontSize==='13px'`,
           'typography restored after control');
         await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+        await client.wait(`getComputedStyle(document.querySelector('#typography-fixture input')).fontSize==='16px'`,
+          'mobile field sizing finishes after viewport emulation');
         assertTypography(await readTypography(), true);
         await capture('typography-mobile-' + theme);
       } finally {
@@ -344,6 +351,87 @@ async function main() {
     await client.evaluate(`document.documentElement.dataset.theme='light'`);
     await pause(300); await capture('dashboard-after-light');
     await cardCaptures('dark'); await cardCaptures('light');
+    async function verifyVisuals() {
+      const visuals = await client.evaluate(`(async()=>{
+      const {mountControlScene}=await import('/js/frost/controlWidgetScene.js?v=2');
+      const prototype=WebGL2RenderingContext.prototype;
+      const original=prototype.drawArrays, uploads={}, draws=[];
+      let texture=null;
+      prototype.drawArrays=function(mode,first,count){
+        if(!this.canvas.isConnected && mode===this.POINTS) draws.push({
+          antialias:this.getContextAttributes().antialias,count});
+        return original.call(this,mode,first,count);
+      };
+      for(const name of ['texImage2D','texSubImage2D']){
+        uploads[name]=prototype[name];
+        prototype[name]=function(...args){
+          const image=args.at(-1);
+          if(!this.canvas.isConnected && image instanceof HTMLCanvasElement && image.width===64)texture=image;
+          return uploads[name].apply(this,args);
+        };
+      }
+      const panel=document.createElement('div');
+      panel.style.cssText='position:fixed;inset:30px auto auto 30px;width:320px;height:190px;z-index:99999;background:#0d0e18';
+      panel.className='frost-control-widget';
+      const host=document.createElement('div');host.style.cssText='width:320px;height:190px';panel.append(host);
+      document.body.append(panel);
+      const scene=mountControlScene(host,'network',{wan:{state:'unknown'},deviceGroups:[]},{quality:'balanced'});
+      const wait=async(test)=>{for(let i=0;i<100;i++){if(test())return;await new Promise(r=>setTimeout(r,30))}
+        throw new Error('Visual probe did not render: '+JSON.stringify({draws:draws.length,metrics:scene.metrics(),painted:host.className}))};
+      try{
+        await wait(()=>host.classList.contains('has-control-webgl') && draws.length>1);
+        const first=host.querySelector('canvas').toDataURL();
+        await wait(()=>host.querySelector('canvas').toDataURL()!==first);
+        scene.pause(true);
+        await new Promise(r=>setTimeout(r,180));
+        const frozen=host.querySelector('canvas').toDataURL(), drawCount=draws.length;
+        await new Promise(r=>setTimeout(r,180));
+        const paused=host.querySelector('canvas').toDataURL()===frozen && draws.length===drawCount;
+        const draw=draws.at(-1);
+        const sample=texture?.getContext('2d').getImageData(0,0,texture.width,texture.height);
+        const alpha=(x,y)=>sample?.data[(y*texture.width+x)*4+3] ?? null;
+        const pixels=host.querySelector('canvas').getContext('2d').getImageData(0,0,host.querySelector('canvas').width,host.querySelector('canvas').height).data;
+        let visible=0;for(let i=3;i<pixels.length;i+=4) if(pixels[i]>30)visible++;
+        const result={animated:true,paused,antialias:draw.antialias,particles:draw.count,
+          roundGlow:!!texture && alpha(0,0)===0 && alpha(texture.width/2,texture.height/2)>200,
+          visiblePixels:visible,contexts:scene.metrics().contexts};
+        const beforeEco=draws.length;
+        scene.quality('eco');scene.pause(false);
+        await wait(()=>draws.length>beforeEco);
+        const eco=host.querySelector('canvas').toDataURL(), ecoDraws=draws.length;
+        await new Promise(r=>setTimeout(r,180));
+        result.ecoStatic=host.querySelector('canvas').toDataURL()===eco && draws.length===ecoDraws;
+        return result;
+      }finally{
+        scene.destroy();panel.remove();prototype.drawArrays=original;
+        for(const name of Object.keys(uploads))prototype[name]=uploads[name];
+      }
+    })()`);
+      assert.equal(visuals.animated, true, 'An unknown-traffic snapshot still has explicitly decorative motion');
+      assert.equal(visuals.paused, true, 'Pause freezes the painted frame and stops scheduling');
+      assert.equal(visuals.ecoStatic, true, 'Eco keeps the detailed constellation without animation');
+      assert.equal(visuals.antialias, true, 'Shared renderer requests actual multisample edges');
+      assert.equal(visuals.roundGlow, true, 'Particle texture has a bright center and transparent corners, not squares');
+      assert(visuals.particles > 0 && visuals.particles <= 256, 'Ambient particles are present and bounded');
+      assert(visuals.visiblePixels > 500, 'The actual copied canvas must contain a substantial painted scene');
+      assert.equal(visuals.contexts, 1, 'Visual improvements reuse the shared WebGL context');
+      return visuals;
+    }
+    await client.evaluate(`window.dispatchEvent(new CustomEvent('frost:control-quality',{detail:{quality:'balanced'}}))`);
+    await cardCaptures('dark');
+    state = 'unavailable-vehicle';
+    await client.evaluate(`document.querySelector('[data-widget-id="audi"] .frost-control-toolbar button[aria-label^="Refresh"]').click()`);
+    await client.wait(`document.querySelector('[data-widget-id="audi"] .frost-control-widget').dataset.state==='unavailable'`, 'no vehicle readings remain unavailable');
+    assert.equal(await client.evaluate(`document.querySelector('[data-widget-id="audi"] .frost-control-primary').textContent`), 'Unavailable');
+    assert(await client.evaluate(`(()=>{const buttons=[...document.querySelectorAll('[data-widget-id="audi"] .frost-control-vehicle-actions button')];return buttons.length===3 && buttons.every(x=>x.disabled)})()`),
+      'Decorative vehicle cannot acquire action authority');
+    await client.evaluate(`const fixtureLabel=document.createElement('small');fixtureLabel.id='unavailable-fixture';fixtureLabel.textContent='Synthetic fixture · not live';document.querySelector('[data-widget-id="audi"]').append(fixtureLabel)`);
+    await capture('audi-unavailable-dark', await client.evaluate(`(()=>{const r=document.querySelector('[data-widget-id="audi"]').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`));
+    await client.evaluate(`document.getElementById('unavailable-fixture').remove()`);
+    state = 'current';
+    await client.evaluate(`document.querySelector('[data-widget-id="audi"] .frost-control-toolbar button[aria-label^="Refresh"]').click()`);
+    await client.wait(`document.querySelector('[data-widget-id="audi"] .frost-control-widget').dataset.state!=='unavailable'`, 'vehicle fixture restored');
+    await client.evaluate(`window.dispatchEvent(new CustomEvent('frost:control-quality',{detail:{quality:'eco'}}))`);
     assert.equal(await client.evaluate(`getComputedStyle(document.querySelector('.frost-control-sentence')).borderTopWidth`), '0px',
       'Native generic button styling must not box the briefing');
     await client.evaluate(`document.querySelector('[data-widget-id="audi"] [data-widget-action="toggle"]').click()`);
@@ -410,7 +498,7 @@ async function main() {
     const related = client.exceptions.filter(error => /controlWidget/.test(JSON.stringify(error)));
     assert.equal(related.length, 0, JSON.stringify(related));
     if (directory) await fs.writeFile(path.join(directory, 'dashboard-performance.json'), JSON.stringify(performance, null, 2));
-    console.log(JSON.stringify({ passed: true, captures: directory, performance, pageExceptions: client.exceptions.length }, null, 2));
+    console.log(JSON.stringify({ passed: true, captures: directory, visuals, performance, pageExceptions: client.exceptions.length }, null, 2));
   } finally {
     if (client) {
       try { await client.send('Browser.close'); } catch { browser.kill(); }

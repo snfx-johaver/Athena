@@ -84,6 +84,38 @@ async function main() {
   const approvedProvider = new LinkedInProvider({ clientId: 'fixture', analyticsEnabled: true });
   assert.equal(new URL(baseProvider.getAuthUrl('state')).searchParams.get('scope').includes('r_member_postAnalytics'), false);
   assert.equal(new URL(approvedProvider.getAuthUrl('state')).searchParams.get('scope').includes('r_member_postAnalytics'), true);
+  const communityProvider = new LinkedInProvider({ clientId: 'fixture', profileAccess: 'basic', analyticsEnabled: true });
+  assert.equal(new URL(communityProvider.getAuthUrl('state')).searchParams.get('scope'),
+    'r_basicprofile w_member_social r_member_postAnalytics', 'one Community Management app requests posting and reporting without OpenID');
+  assert.equal(new URL(baseProvider.getAuthUrl('state')).searchParams.get('scope'), 'openid profile w_member_social');
+  assert.equal(new URL(new LinkedInProvider({ profileAccess: 'basic' }).getAuthUrl('state')).searchParams.get('scope'),
+    'r_basicprofile w_member_social', 'Community Management can also connect without analytics consent');
+  assert.throws(() => new LinkedInProvider({ profileAccess: 'unsupported' }), /profile access mode/);
+  const originalFetch = global.fetch;
+  let profileResponse = { id: 'community-member', localizedFirstName: 'Fixture', localizedLastName: 'Member' };
+  let profileStatus = 200;
+  const profileCalls = [];
+  global.fetch = async (url, init) => {
+    profileCalls.push({ url, init });
+    assert.equal(init.headers.Authorization, 'Bearer fixture-token');
+    return { ok: profileStatus === 200, status: profileStatus, json: async () => profileResponse };
+  };
+  try {
+    assert.deepEqual(await communityProvider.getProfile('fixture-token'), { id: 'community-member', name: 'Fixture Member' });
+    assert.match(profileCalls.at(-1).url, /^https:\/\/api\.linkedin\.com\/v2\/me\?projection=/);
+    assert.ok(profileCalls.at(-1).init.signal);
+    assert.equal(profileCalls.at(-1).init.redirect, 'error');
+    for (const id of [undefined, '', {}, 'x'.repeat(256)]) {
+      profileResponse = { id };
+      await assert.rejects(() => communityProvider.getProfile('fixture-token'), /no usable member identity/);
+    }
+    profileStatus = 403;
+    await assert.rejects(() => communityProvider.getProfile('fixture-token'), /basic profile fetch failed: 403/);
+    profileStatus = 200;
+    profileResponse = { sub: 'openid-member', name: 'Existing Member' };
+    assert.equal((await baseProvider.getProfile('fixture-token')).id, 'openid-member');
+    assert.equal(profileCalls.at(-1).url, 'https://api.linkedin.com/v2/userinfo', 'existing installations keep OpenID identity lookup');
+  } finally { global.fetch = originalFetch; }
   const account = { scopes: 'openid r_member_postAnalytics', account_name: 'fixture', access_token: 'fixture-token',
     token_expires_at: new Date(Date.now() + 86400000).toISOString() };
   assert.equal((await linkedinInsights(null, range, () => assert.fail())).state, 'not_connected');

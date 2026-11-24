@@ -208,6 +208,8 @@ console.log('\n  the query (social/router.js)');
     ok(query !== null, 'the LinkedIn query was located in the status route',
       'the assertions below would be vacuous');
     if (query) {
+      ok(/ORDER BY a\.updated_at DESC, a\.id DESC/.test(query),
+        'the badge selects the latest updated account, matching Insights');
       ok(!/select\s+\*/i.test(query),
         'the query does not SELECT *',
         'a star select pulls access_token and refresh_token into the response builder');
@@ -328,7 +330,7 @@ if (RENDER_SRC && FORMAT_SRC && ESCAPE_SRC) {
 // The renderer needs somewhere to render, and checkDbStatus has to call it.
 console.log('\n  the wiring (public/admin/index.html + admin.js)');
 {
-  const LI_BLOCK = (/<h3>\uD83D\uDCBC LinkedIn OAuth<\/h3>[^]*?<\/div>\s*<div class="form-group">/.exec(ADMIN_HTML) || [null])[0];
+  const LI_BLOCK = (/<table class="admin-connection-table">[^]*?id="db-li-status"[^]*?<\/td>/.exec(ADMIN_HTML) || [null])[0];
   ok(ADMIN_HTML.includes('id="db-li-status"'),
     'the LinkedIn block has a status element',
     'the renderer would have nothing to write into');
@@ -343,6 +345,8 @@ console.log('\n  the wiring (public/admin/index.html + admin.js)');
     ok(/db-li-status/.test(CHECK_SRC) && /renderLinkedInStatus/.test(CHECK_SRC),
       'checkDbStatus renders the LinkedIn badge alongside the other two',
       'the badge exists but nothing ever fills it in');
+    ok(/cache:\s*'no-store'/.test(CHECK_SRC), 'status refresh cannot reuse cached expiry');
+    ok(/revision !== dbStatusRevision/.test(CHECK_SRC), 'older status responses cannot overwrite a newer refresh');
     const catchBlock = CHECK_SRC.slice(CHECK_SRC.lastIndexOf('} catch'));
     ok(/liStatus/.test(catchBlock),
       'a failed status check clears the LinkedIn badge too',
@@ -361,5 +365,50 @@ console.log('\n  cache busting (public/admin/index.html)');
     `this change edits admin.js; a cached copy renders no badge at all (found v=${adminJs && adminJs[1]})`);
 }
 
-console.log(`\n${pass} passed, ${fail} failed\n`);
-process.exit(fail === 0 ? 0 : 1);
+async function checkStatusRefresh() {
+  const check = /^  async function checkDbStatus\(\)[^]*?^  \}$/m.exec(ADMIN_JS)?.[0];
+  const elements = new Map(['db-pg-status', 'db-redis-status', 'db-li-status', 'db-li-report-access']
+    .map(id => [id, { innerHTML: '', className: '', textContent: '' }]));
+  const pending = [];
+  const sandbox = {
+    dbStatusRevision: 0,
+    document: {
+      getElementById: id => elements.get(id) || null,
+      createElement: () => ({
+        set textContent(text) { this.innerHTML = String(text); },
+      }),
+    },
+    moduleInstalled: () => true, headers: () => ({}), updateRedisIntegrationStatus() {},
+    fetch: (url, options) => {
+      ok(options.cache === 'no-store', 'each live refresh requests uncached status');
+      return new Promise(resolve => pending.push(resolve));
+    },
+  };
+  vm.createContext(sandbox);
+  vm.runInContext([ESCAPE_SRC, FORMAT_SRC, RENDER_SRC, check].join('\n'), sandbox);
+  const stale = sandbox.checkDbStatus();
+  const fresh = sandbox.checkDbStatus();
+  const current = { postgres: true, tables: true, redis: true,
+    linkedin: summariseOAuthAccount({ token_expires_at: '2027-01-20T00:00:00Z' }, Date.parse('2026-11-24T00:00:00Z')),
+    linkedinReporting: { state: 'granted' } };
+  pending[1]({ ok: true, json: async () => current });
+  await fresh;
+  pending[0]({ ok: true, json: async () => ({ ...current,
+    linkedin: summariseOAuthAccount({ token_expires_at: '2026-10-31T00:00:00Z' }, Date.parse('2026-11-24T00:00:00Z')) }) });
+  await stale;
+  ok(elements.get('db-li-status').innerHTML.includes('20 Jan 2027'),
+    'an older October response cannot overwrite the refreshed January token');
+  ok(elements.get('db-li-report-access').textContent.startsWith('Read permission granted'),
+    'saved read permission is distinguished from verified report access');
+  const failed = sandbox.checkDbStatus();
+  pending[2]({ ok: false });
+  await failed;
+  ok(elements.get('db-li-status').className === 'integration-status error'
+    && elements.get('db-li-report-access').textContent === 'Unable to check report permission',
+  'a failed refresh clears both stale token and permission claims');
+}
+
+checkStatusRefresh().then(() => {
+  console.log(`\n${pass} passed, ${fail} failed\n`);
+  process.exitCode = fail === 0 ? 0 : 1;
+}).catch(error => { console.error(error); process.exitCode = 1; });

@@ -70,6 +70,9 @@ export function createNavigatorWidget(options = {}) {
   for (const [index, [label, icon]] of [['Eco', 'leaf'], ['Balanced', 'map'], ['Cinematic', 'sparkles']].entries()) {
     const control = widgetIconButton(`${label} map visuals`, icon, () => {
       visualQuality = index; adaptedQuality = null; updateQuality(); map?.quality(index);
+      if (['raster', 'unavailable'].includes(visualStatus) && index > 0) {
+        cancelMorph(); destroyMap(); void loadMap();
+      }
     }, doc);
     qualityButtons.push(control); qualityControls.append(control);
   }
@@ -80,7 +83,7 @@ export function createNavigatorWidget(options = {}) {
     const selected = unavailable ? 0 : adaptedQuality ?? visualQuality;
     for (const [index, control] of qualityButtons.entries()) {
       control.setAttribute('aria-pressed', String(index === selected));
-      control.disabled = unavailable && index > 0;
+      control.disabled = visualStatus === 'unconfigured' && index > 0;
     }
     qualityLabel.textContent = unavailable ? 'Standard map only'
       : `Map visuals: ${labels[selected]}${adaptedQuality !== null ? ' (adapted)' : ''}`;
@@ -115,7 +118,7 @@ export function createNavigatorWidget(options = {}) {
   }, doc);
   timeline.append(scrubber, previewLabel, returnToJourney);
   const form = node('form', 'frost-navigator-plan');
-  const origin = node('input'); origin.placeholder = 'Origin or HOME'; origin.maxLength = 250; origin.setAttribute('aria-label', 'Journey origin');
+  const origin = node('input'); origin.placeholder = 'Current location (or enter origin)'; origin.maxLength = 250; origin.setAttribute('aria-label', 'Journey origin');
   const destination = node('input'); destination.placeholder = 'Destination'; destination.maxLength = 250; destination.setAttribute('aria-label', 'Journey destination');
   const mode = node('div', 'frost-navigator-mode-icons');
   mode.setAttribute('role', 'group'); mode.setAttribute('aria-label', 'Travel mode');
@@ -136,10 +139,11 @@ export function createNavigatorWidget(options = {}) {
   const search = node('input'); search.placeholder = 'Search places'; search.maxLength = 250; search.setAttribute('aria-label', 'Search places');
   const searchButton = widgetIconButton('Search places', 'search', () => {}, doc); searchButton.type = 'submit';
   searchForm.append(search, searchButton);
-  const locationButton = widgetIconButton('Use my location', 'location', () => {
+  const locationButton = widgetIconButton('Use my location', 'location', () => requestLocation(), doc);
+  function requestLocation(automatic = false) {
     if (!active || busy || !state) { notice('Wait for this conversation to load before sharing location.', true); return; }
     if (win.isSecureContext === false) { notice('Location requires HTTPS or localhost. Enter an origin manually.', true); return; }
-    if (!win.navigator.geolocation) { notice('Location is unavailable. Enter an origin manually.', true); return; }
+    if (!win.navigator?.geolocation) { notice('Location is unavailable. Enter an origin manually.', true); return; }
     notice('Waiting for your explicit location permission...');
     const id = conversation().id, token = generation, locationToken = ++locationGeneration;
     locationButton.disabled = true;
@@ -151,28 +155,47 @@ export function createNavigatorWidget(options = {}) {
         : 'Location could not be determined. Try again or enter an origin manually.', true);
     };
     try {
-      win.navigator.geolocation.getCurrentPosition(async position => {
+      win.navigator.geolocation.getCurrentPosition(position => {
         if (!current()) return;
-        if (!Number.isFinite(position.timestamp)) { failed({}); return; }
-        const shared = await mutate({ operation: 'update-journey', currentLocation: {
-          coordinates: { latitude: position.coords.latitude, longitude: position.coords.longitude },
-          observedAt: new Date(position.timestamp).toISOString(),
-        } });
-        if (!current()) return;
-        locationButton.disabled = false;
-        if (shared) {
-          currentOriginSelected = true; origin.value = 'Current location';
-          notice('Location shared with Frost in this conversation for 15 minutes. Home is unchanged.');
-        }
+        if (!Number.isFinite(position.timestamp) || !Number.isFinite(new Date(position.timestamp).getTime())) { failed({}); return; }
+        pendingLocation = { position, current, selectOrigin: !automatic };
+        void shareLocation();
       }, failed, { enableHighAccuracy: false, timeout: 10000, maximumAge: 0 });
     } catch (error) { failed(error); }
-  }, doc);
+  }
+  async function shareLocation() {
+    if (!pendingLocation || busy) return;
+    const { position, current, selectOrigin } = pendingLocation; pendingLocation = null;
+    if (!current()) return;
+    const shared = await mutate({ operation: 'update-journey', currentLocation: {
+      coordinates: { latitude: position.coords.latitude, longitude: position.coords.longitude },
+      observedAt: new Date(position.timestamp).toISOString(),
+    } });
+    if (!current()) return;
+    locationButton.disabled = false;
+    if (shared) {
+      if (selectOrigin || !origin.value.trim() && !state?.journey) {
+        currentOriginSelected = true; originEdited = false; origin.value = 'Current location';
+      }
+      notice('Location shared with Frost in this conversation for 15 minutes. Home is unchanged.');
+    }
+  }
+  function requestDefaultLocation() {
+    if (locationAttempted || !active || busy || !state || body.hidden || state.drivingSafe || !win.navigator) return;
+    locationAttempted = true;
+    if (receipt?.currentLocation?.available) {
+      if (!origin.value.trim() && !state.journey) { currentOriginSelected = true; origin.value = 'Current location'; }
+      return;
+    }
+    requestLocation(true);
+  }
   controls.append(locationButton);
   body.append(form, searchForm, controls, qualityControls, mapStatus, mapHost, routeList, places, path, calculation, contexts, timeline, day);
   panel.append(heading, summary, toolbar, progress, body);
   let active = false, busy = false, generation = 0, locationGeneration = 0, timer = null;
-  let state = null, receipt = null, conversationId = '', pointerTarget = null, mapView = null, currentOriginSelected = false;
-  origin.addEventListener('input', () => { currentOriginSelected = false; });
+  let locationAttempted = false, pendingLocation = null;
+  let state = null, receipt = null, conversationId = '', pointerTarget = null, mapView = null, currentOriginSelected = false, originEdited = false;
+  origin.addEventListener('input', () => { currentOriginSelected = false; originEdited = true; });
   let displayState = 'expanded', map = null, mapLoading = false, mapGeneration = 0;
   let localDisplayRequested = false;
   let scrubAt = null;
@@ -227,6 +250,7 @@ export function createNavigatorWidget(options = {}) {
         toggle.setAttribute('aria-expanded', String(!minimized));
       }
       if (body.hidden) destroyMap(); else void loadMap();
+      if (!body.hidden) requestDefaultLocation();
       if (changed) options.onDisplayChange?.(value);
     };
     const folding = changed && closingRoute && active && !state?.drivingSafe && morph.run('collapsing', closingRoute, apply);
@@ -319,7 +343,9 @@ export function createNavigatorWidget(options = {}) {
   });
   form.addEventListener('submit', event => {
     event.preventDefault();
-    void mutate({ operation: 'calculate-route', origin: origin.value === 'Current location' ? 'CURRENT_LOCATION' : origin.value,
+    const sameDestination = state?.journey && destination.value === (state.journey.destination.symbolicName || state.journey.destination.name);
+    const from = !originEdited && !sameDestination || !origin.value.trim() || origin.value === 'Current location' ? 'CURRENT_LOCATION' : origin.value;
+    void mutate({ operation: 'calculate-route', origin: from,
       destination: destination.value, mode: selectedMode });
   });
   searchForm.addEventListener('submit', event => { event.preventDefault(); void mutate({ operation: 'search-places', query: search.value }); });
@@ -348,6 +374,8 @@ export function createNavigatorWidget(options = {}) {
     generation++;
     for (const controller of controllers) controller.abort();
     controllers.clear(); destroyMap(); state = null; receipt = null; conversationId = id;
+    locationAttempted = false; pendingLocation = null;
+    originEdited = false;
     pointerTarget = null; mapView = null; currentOriginSelected = false; locationButton.disabled = false; origin.value = ''; destination.value = '';
     scrubAt = null;
     selectMode('driving');
@@ -360,7 +388,7 @@ export function createNavigatorWidget(options = {}) {
       return false;
     }
     if (conversationId !== conversation().id) reset(conversation().id);
-    if (input.operation === 'clear') { locationGeneration++; locationButton.disabled = false; }
+    if (input.operation === 'clear') { locationGeneration++; pendingLocation = null; locationButton.disabled = false; }
     busy = true; panel.setAttribute('aria-busy', 'true');
     updateOrb();
     map?.activity('checking');
@@ -372,8 +400,10 @@ export function createNavigatorWidget(options = {}) {
       handoffReview.replaceChildren();
       if (input.operation === 'clear') {
         currentOriginSelected = false;
+        originEdited = false;
         if (origin.value === 'Current location') origin.value = '';
       }
+      if (input.operation === 'calculate-route' && !result.result?.clarificationRequired) originEdited = false;
       receipt = result; state = result.state; setDisplay(state.displayState, true); render();
       notice(result.result?.clarificationRequired ? 'Choose one of the highlighted places, then complete the route.' : 'Journey updated. Provider times are estimates.');
       return true;
@@ -383,6 +413,8 @@ export function createNavigatorWidget(options = {}) {
       busy = false; panel.setAttribute('aria-busy', 'false');
       updateOrb();
       map?.activity(panel.dataset.voiceState || 'idle');
+      void shareLocation();
+      requestDefaultLocation();
     }
   }
   async function refresh(announce = false) {
@@ -403,7 +435,7 @@ export function createNavigatorWidget(options = {}) {
         : state.journey?.status === 'stale' ? 'Route estimate expired. Recalculate before relying on departure.'
           : state.journey ? 'Journey synchronized with Frost.' : 'Ask Frost where you want to go.');
     } catch (error) { if (current === generation) notice(error.message, true); }
-    finally { busy = false; }
+    finally { busy = false; void shareLocation(); requestDefaultLocation(); }
   }
   function select(target) {
     pointerTarget = target;
@@ -441,7 +473,7 @@ export function createNavigatorWidget(options = {}) {
           mapStatus.textContent = status === 'initializing' ? 'Loading Google map. Cinematic visuals wait for its vector renderer.'
             : status === 'ready' ? 'Google vector map. Route energy shows a plan, not live vehicle tracking.'
             : status === 'unconfigured' ? 'Google map. Cinematic visuals require a configured vector map ID.'
-              : status === 'raster' ? 'Google selected raster rendering; advanced visuals are off. Check that the Admin Navigator map ID is a JavaScript vector map in Google Cloud and that browser hardware acceleration is enabled, then reload the map. GPU model alone does not enable vector rendering.'
+              : status === 'raster' ? 'Google selected raster rendering; advanced visuals are off. Select Balanced or Cinematic to retry. If it persists, check edge://gpu in the browser running Navigator; an enabled acceleration setting alone does not confirm hardware WebGL.'
               : 'Google map. Cinematic WebGL layer unavailable; standard route controls remain available.';
           if (status === 'ready') openMorph();
           else cancelMorph();
@@ -505,7 +537,7 @@ export function createNavigatorWidget(options = {}) {
     summary.textContent = journey ? `${journey.origin.symbolicName || journey.origin.name} -> ${journey.destination.symbolicName || journey.destination.name}`
       + (journey.leaveBy ? ` | Leave by ${clock(journey.leaveBy.recommendedDeparture)}` : '') : 'No active journey';
     if (journey) {
-      if (doc.activeElement !== origin && !currentOriginSelected) origin.value = journey.origin.symbolicName || journey.origin.name;
+      if (doc.activeElement !== origin && !currentOriginSelected && !originEdited) origin.value = journey.origin.symbolicName || journey.origin.name;
       if (doc.activeElement !== destination) destination.value = journey.destination.symbolicName || journey.destination.name;
       selectMode(journey.mode);
     }
@@ -603,7 +635,7 @@ export function createNavigatorWidget(options = {}) {
   return {
     element: panel,
     start() { if (!active) { active = true; tick(); } },
-    stop() { active = false; generation++; locationButton.disabled = false; clearTimeout(timer); cancelMorph(); for (const controller of controllers) controller.abort(); destroyMap(); },
+    stop() { active = false; generation++; pendingLocation = null; locationButton.disabled = false; clearTimeout(timer); cancelMorph(); for (const controller of controllers) controller.abort(); destroyMap(); },
     destroy() { this.stop(); reset(); morph.destroy(); panel.remove(); },
     refresh,
     setDisplay,

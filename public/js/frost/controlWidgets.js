@@ -1,4 +1,4 @@
-import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=1';
+import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=2';
 
 export const CONTROL_WIDGET_IDS = Object.freeze(['frost-awareness', 'autonomous-actions', 'ai-cost-usage', 'network', 'audi']);
 const titles = { 'frost-awareness': 'Frost Awareness', 'autonomous-actions': 'Autonomous Actions',
@@ -78,6 +78,9 @@ export async function mountControlWidget(host, signal, id) {
   const anchors = node('div', 'frost-control-anchors');
   const sceneHost = node('div', 'frost-control-scene');
   graphic.append(sceneHost, anchors);
+  graphic.append(node('span', 'frost-control-visual-note', id === 'network'
+    ? 'Ambient particles, not live traffic' : id === 'audi'
+      ? 'Illustrative vehicle, not live movement' : 'Ambient particles, not live activity'));
   const content = node('div', 'frost-control-content');
   const primary = node('strong', 'frost-control-primary', 'Awaiting evidence');
   const briefing = node('div', 'frost-control-briefing');

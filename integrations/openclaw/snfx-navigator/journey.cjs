@@ -197,7 +197,7 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
         return { id: randomUUID(), name: queryText(value.name), coordinates: coordinates(value.coordinates),
           source: 'explicit location', privacyClassification: 'private' };
       }
-      fail('location-required', 'Choose an origin and destination. Location access is never automatic.');
+      fail('location-required', 'Choose an origin and destination. Current location requires browser permission.');
     }
     switch (input.operation) {
       case 'snapshot':
@@ -238,7 +238,9 @@ function createJourneyEngine({ provider, read, write, now = Date.now, symbolicPl
       case 'calculate-route':
       case 'compare-route-options':
       case 'compare-travel-modes': {
-        const origin = input.origin === undefined ? next.journey?.origin : await resolve(input.origin);
+        const origin = input.origin !== undefined ? await resolve(input.origin)
+          : input.destination !== undefined || next.journey?.origin?.id === 'CURRENT_LOCATION'
+            ? await resolve('CURRENT_LOCATION') : next.journey?.origin;
         if (!origin && next.pendingReference) next.pendingReference = { ...next.pendingReference, input, field: 'origin' };
         const destination = origin ? input.destination === undefined ? next.journey?.destination : await resolve(input.destination) : null;
         if (origin && !destination && next.pendingReference) next.pendingReference = { ...next.pendingReference, input, field: 'destination' };

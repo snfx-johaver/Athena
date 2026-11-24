@@ -6,6 +6,12 @@ catalogue choices and account layouts. The normal registry owns collapse,
 expand, close/remove, detach/dock, drag, keyboard movement, resize and reset.
 Both `/` and `/frost` load the same modules and light/dark theme-aware styles.
 
+Admin uses a compact availability table. Open a widget's **Setup** disclosure
+to edit its settings. Inline **?** help retains provider links, prerequisites
+and capability limits; hover, click or keyboard activation opens it, and Escape
+closes it. Widget visibility and native connection setup keep their separate
+save controls.
+
 Shared settings live under Frost Awareness in Admin and are persisted by the
 existing settings/database path, not in source:
 
@@ -149,8 +155,14 @@ network mutations.
 
 `controlWidgetScene.js` owns one lazy-loaded Three.js GPU renderer for all
 five scenes. Each scene copies its rendered frame to its local 2D canvas,
-avoiding five GPU contexts. Fixed pooled particle buffers, bounded pixel ratio
-(maximum 1.5), one scheduler, viewport/document visibility, idle suspension,
+avoiding five GPU contexts. Antialiased geometry, soft radial sprites, cyan/violet
+constellation particles and layered orbit/connection halos follow the Systems
+Routing map's visual language without a full-screen bloom pass. Ambient particles
+are explicitly labelled decorative, not live traffic, usage or action rates;
+the illustrative vehicle stays stationary and unavailable telemetry stays unavailable.
+Only confirmed charging with positive power enables particles along its cable.
+Fixed pooled particle buffers (48 static / 128 / 256), bounded pixel ratio
+(maximum 2; 1.5 in Eco), one scheduler, viewport/document visibility, idle suspension,
 reduced motion and per-card pause govern rendering. Sustained frames over
 40 ms fall back to Eco. GPU context loss reveals the semantic SVG fallback;
 restoration rebuilds resources. Unmounting the last card disposes the renderer,
@@ -178,7 +190,10 @@ committed. No home, vehicle, model or network service is contacted.
 The suite checks native chrome, collapse/remount, detach/reattach, keyboard
 dialog dismissal, real computed button styling, mobile overflow, shared GPU
 context counts, actual context loss/restoration, unavailable/stale states,
-refresh recovery and repeated teardown. Complete fixture-dashboard timing
+refresh recovery and repeated teardown. An isolated real-WebGL probe also checks
+antialiasing, round glow texture alpha, painted pixels, decorative motion without
+traffic evidence, and frozen Pause/Eco frames. Missing vehicle readings are
+captured with unavailable metrics and disabled commands. Complete fixture-dashboard timing
 includes the pre-existing Frost renderer, chat and native cards; each quality
 mode is reported alongside a warmed baseline. Headless software-WebGL frame
 times are not deployment-hardware performance guarantees. The native mobile

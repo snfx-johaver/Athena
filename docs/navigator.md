@@ -158,9 +158,17 @@ Home/Work requires clarification, never a guess based on an earlier journey.
 The styled **Widget settings** link at the top of the catalogue opens the
 existing protected Admin Widgets panel.
 
-**Use my location** requests browser permission over HTTPS or localhost.
+Opening Navigator automatically requests browser location permission over HTTPS
+or localhost, once per conversation while the widget is active and expanded.
+**Use my location** explicitly retries after a denial or failed observation.
 After consent, the widget shares the observed position with native Navigator
-in the current conversation and sets the origin to `CURRENT_LOCATION`.
+in the current conversation and defaults an empty origin to `CURRENT_LOCATION`.
+Automatic sharing never overwrites an explicitly entered origin or existing
+journey. With native plugin **1.0.6 or later**, a new destination without an
+explicit from-to origin uses current location, not the previous journey's origin.
+Route-only follow-ups keep the existing journey; a current-location origin is
+resolved against the latest unexpired observation. Explicit from-to requests
+always retain their supplied origin. Permission denial is not retried on polling.
 Frost can use that token for 15 minutes; normal prompt context includes only
 availability and observation time, never raw browser coordinates. Selection
 does not calculate a route or change Home. Conversation switches, account
@@ -310,13 +318,22 @@ normal user-facing copy nor sent to a server.
 
 An absent vector ID, unavailable context or shader failure explicitly reports
 the cinematic layer unavailable and keeps the standard map and controls usable.
-Raster or unavailable overlays select the standard/Eco presentation and disable
-unsupported Balanced/Cinematic choices. Reload map rebuilds the map and retries
-the overlay. A runtime switch back to vector rendering restores the overlay with
+Raster or unavailable overlays select the standard/Eco presentation.
+Balanced/Cinematic remain clickable and rebuild the map to retry the requested
+quality; a failed retry still reports standard rendering, never active cinematic
+graphics. Missing vector-map configuration disables advanced choices until setup.
+Reload map also rebuilds the map and retries the overlay.
+A runtime switch back to vector rendering restores the overlay with
 the current route, selected quality and driving-safe state; obsolete asynchronous
-callbacks cannot restore a discarded overlay. Raster fallback guidance names both
-the operator's JavaScript vector map ID in Google Cloud and browser hardware
-acceleration. A powerful GPU alone does not prove either prerequisite is satisfied.
+callbacks cannot restore a discarded overlay. Both the operator's JavaScript
+vector map ID in Google Cloud and browser hardware acceleration are prerequisites.
+On Edge, inspect `edge://gpu` in the actual viewing browser when
+fallback persists: the preference toggle alone does not establish hardware WebGL.
+A powerful GPU alone does not prove either prerequisite is satisfied.
+The application CSP permits `mapsresources-pa.googleapis.com` for connections
+and images, alongside the Maps API and static hosts. Google loads resources and
+tiles from that separate host internally; reverse-proxy CSP overrides must also
+permit it. Hardware WebGL availability does not bypass a blocked network request.
 Cloud map styling belongs to the operator's vector-map configuration; no demo
 map ID, key or instance style is supplied. A configured vector map explicitly
 requests Google's stock vector rendering type; unsupported browsers still need

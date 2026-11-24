@@ -836,6 +836,10 @@
       header.className = 'integration-card-heading';
       section.insertBefore(header, heading);
       header.appendChild(heading);
+      const help = section.querySelector(':scope > .report-field-help');
+      const description = section.querySelector(':scope > p.block-desc:not([id])');
+      if (help) header.append(help);
+      else if (description) header.append(createAdminHelp(heading.textContent.trim(), description));
 
       const body = document.createElement('div');
       body.className = 'integration-card-body';
@@ -3480,6 +3484,92 @@
   });
 
   // ---- SETTINGS ----
+  function createAdminHelp(label, content) {
+    const help = document.createElement('details');
+    help.className = 'report-field-help';
+    const summary = document.createElement('summary');
+    summary.setAttribute('aria-label', 'Help: ' + label);
+    summary.textContent = '?';
+    const body = document.createElement('div');
+    body.append(content);
+    help.append(summary, body);
+    return help;
+  }
+
+  function initAdminHelp(root = document) {
+    root.querySelectorAll('.report-field-help').forEach(help => {
+      if (help.dataset.helpReady) return;
+      help.dataset.helpReady = 'true';
+      const label = help.previousElementSibling;
+      if (label?.matches('label, h3, h4')) {
+        const heading = document.createElement('div');
+        heading.className = 'admin-field-heading';
+        label.before(heading);
+        heading.append(label, help);
+      }
+      help.addEventListener('toggle', () => {
+        if (!help.open) return;
+        const body = help.querySelector('div');
+        const rect = help.getBoundingClientRect();
+        const scale = rect.width / help.offsetWidth;
+        if (!scale) return;
+        const width = body.getBoundingClientRect().width;
+        const left = Math.max(24, Math.min(rect.right - width, window.innerWidth - width - 24));
+        body.style.left = `${(left - rect.left) / scale}px`;
+        body.style.right = 'auto';
+      });
+      let openedByHover = false;
+      help.addEventListener('pointerenter', event => {
+        if (event.pointerType === 'mouse' && !help.open) {
+          help.open = true;
+          openedByHover = true;
+        }
+      });
+      help.addEventListener('pointerleave', () => {
+        if (openedByHover) help.open = false;
+        openedByHover = false;
+      });
+      help.querySelector('summary').addEventListener('click', event => {
+        if (openedByHover) {
+          event.preventDefault();
+          openedByHover = false;
+        }
+      });
+      help.addEventListener('keydown', event => {
+        if (event.key === 'Escape') {
+          help.open = false;
+          openedByHover = false;
+          help.querySelector('summary').focus();
+        }
+      });
+    });
+  }
+
+  function compactWidgetHelp(root) {
+    const targets = new Map();
+    root.querySelectorAll('p.block-desc, small.form-hint, p.form-hint').forEach(copy => {
+      if (copy.getAttribute('role') || (copy.id && copy.id !== 'widget-github-token-help')) return;
+      const group = copy.closest('.form-group, fieldset');
+      const label = group?.querySelector('label');
+      const target = label || root;
+      let body = targets.get(target);
+      if (!body) {
+        body = document.createElement('div');
+        targets.set(target, body);
+      }
+      body.append(copy);
+    });
+    targets.forEach((body, target) => {
+      const help = createAdminHelp(target === root ? 'Widget setup' : target.textContent.trim(), body);
+      if (target === root) {
+        const heading = document.createElement('h4');
+        heading.textContent = 'Connection & limits';
+        root.prepend(heading, help);
+      } else target.after(help);
+    });
+    initAdminHelp(root);
+  }
+
   let widgetsLoaded = false;
   async function loadWidgets() {
     const list = document.getElementById('widgets-list');
@@ -3504,37 +3594,59 @@
       const enabled = new Set(Array.isArray(data.enabled) ? data.enabled : []);
       const catalog = Array.isArray(data.catalog) ? data.catalog : [];
       list.replaceChildren();
+      const table = document.createElement('table');
+      table.className = 'widget-admin-table';
+      const caption = document.createElement('caption');
+      caption.textContent = 'Widget availability and setup';
+      const tableHead = document.createElement('thead');
+      tableHead.innerHTML = '<tr><th scope="col">Enabled</th><th scope="col">Widget</th><th scope="col">Configuration</th></tr>';
+      const tableBody = document.createElement('tbody');
+      table.append(caption, tableHead, tableBody);
+      list.append(table);
       for (const item of catalog) {
-        const row = document.createElement('div');
-        row.className = 'content-block';
-        row.style.display = 'grid';
-        row.style.gridTemplateColumns = 'auto minmax(0, 1fr)';
-        row.style.gap = '12px';
-        row.style.alignItems = 'start';
-        row.style.margin = '0';
+        const row = document.createElement('tr');
+        const enabledCell = document.createElement('td');
         const checkbox = document.createElement('input');
         checkbox.type = 'checkbox';
         checkbox.checked = enabled.has(item.id);
         checkbox.dataset.widgetId = item.id;
-        checkbox.style.marginTop = '4px';
-        const copy = document.createElement('div');
+        enabledCell.append(checkbox);
+        const copy = document.createElement('th');
+        copy.setAttribute('scope', 'row');
+        const heading = document.createElement('div');
+        heading.className = 'admin-field-heading';
         const title = document.createElement('strong');
         title.id = `widget-${item.id}-title`;
         title.textContent = item.title || item.id;
         checkbox.setAttribute('aria-labelledby', title.id);
         const description = document.createElement('span');
-        description.className = 'block-desc';
-        description.style.display = 'block';
         description.textContent = item.description || '';
-        copy.append(title, description);
+        heading.append(title, createAdminHelp(item.title || item.id, description));
+        copy.append(heading);
+        const configuration = document.createElement('td');
         const settingsTemplate = document.getElementById(`widget-${item.id}-settings-template`);
-        if (settingsTemplate) copy.append(settingsTemplate.content.cloneNode(true));
-        row.append(checkbox, copy);
-        list.appendChild(row);
+        if (settingsTemplate) {
+          const setup = document.createElement('details');
+          setup.className = 'widget-admin-setup';
+          const summary = document.createElement('summary');
+          summary.textContent = 'Setup';
+          summary.setAttribute('aria-label', 'Setup: ' + (item.title || item.id));
+          const fields = document.createElement('div');
+          fields.append(settingsTemplate.content.cloneNode(true));
+          compactWidgetHelp(fields);
+          setup.append(summary, fields);
+          configuration.append(setup);
+        } else {
+          configuration.textContent = '—';
+          configuration.setAttribute('aria-label', 'No setup required');
+        }
+        row.append(enabledCell, copy, configuration);
+        tableBody.appendChild(row);
       }
       if (!catalog.length) {
         list.innerHTML = '<p class="block-desc">No widgets are registered.</p>';
       }
+      initAdminHelp(list);
       const settings = data.settings || {};
       const { mountMicrosoftTodoAdmin } = await import('/js/frost/microsoftTodoAdmin.js?v=2');
       mountMicrosoftTodoAdmin(list, async refresh => {
@@ -4929,17 +5041,40 @@
       document.getElementById('int-ga-property').disabled = disabled;
       socialReportElement(group, 'key').disabled = disabled;
       socialReportElement(group, 'clear').disabled = disabled;
-    } else document.getElementById('db-li-analytics').disabled = disabled;
+    } else {
+      for (const id of ['db-li-client-id', 'db-li-client-secret', 'db-li-redirect-uri', 'db-li-profile-access', 'db-li-analytics', 'db-li-link-btn']) {
+        document.getElementById(id).disabled = disabled;
+      }
+    }
   }
 
-  async function socialReportRequest(body) {
+  function linkedInSettingsFromForm() {
+    return {
+      clientId: document.getElementById('db-li-client-id').value.trim(),
+      clientSecret: document.getElementById('db-li-client-secret').value,
+      redirectUri: document.getElementById('db-li-redirect-uri').value.trim(),
+      profileAccess: document.getElementById('db-li-profile-access').value,
+      analyticsEnabled: document.getElementById('db-li-analytics').checked,
+    };
+  }
+
+  async function socialReportRequest(body, group = 'google') {
     if (body !== undefined && !csrfToken) await fetchCsrf();
-    const response = await fetch('/social/api/insights/settings', {
+    const response = await fetch(group === 'linkedin' ? '/social/api/admin/settings' : '/social/api/insights/settings', {
       method: body === undefined ? 'GET' : 'PUT', headers: headers(), cache: 'no-store',
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || 'Report access could not be loaded or saved.');
+    if (group === 'linkedin') {
+      const settings = result?.linkedin;
+      if (!settings || typeof settings.clientId !== 'string' || typeof settings.clientSecret !== 'string'
+          || typeof settings.redirectUri !== 'string' || !['openid', 'basic'].includes(settings.profileAccess)
+          || typeof settings.analyticsEnabled !== 'boolean') {
+        throw new Error('Invalid LinkedIn settings response. Reload before saving.');
+      }
+      return settings;
+    }
     if (!result || typeof result.propertyId !== 'string'
       || typeof result.credentialsConfigured !== 'boolean'
       || typeof result.linkedinAnalyticsEnabled !== 'boolean') {
@@ -4955,7 +5090,13 @@
       socialReportElement(group, 'key-state').textContent = settings.credentialsConfigured
         ? 'A report key is stored. Leave blank to keep it; paste JSON only to replace it.'
         : 'No report key is stored. Website tracking is independent and stays unchanged.';
-    } else document.getElementById('db-li-analytics').checked = settings.linkedinAnalyticsEnabled;
+    } else {
+      document.getElementById('db-li-client-id').value = settings.clientId;
+      document.getElementById('db-li-client-secret').value = settings.clientSecret;
+      document.getElementById('db-li-redirect-uri').value = settings.redirectUri;
+      document.getElementById('db-li-profile-access').value = settings.profileAccess;
+      document.getElementById('db-li-analytics').checked = settings.analyticsEnabled;
+    }
   }
 
   async function loadSocialReportAccess(group) {
@@ -4966,14 +5107,16 @@
     updateSocialReportControls(group);
     const status = socialReportElement(group, 'status');
     status.className = 'status-msg';
-    status.textContent = 'Loading report access...';
+    status.textContent = group === 'linkedin' ? 'Loading connection...' : 'Loading report access...';
     try {
-      applySocialReportAccess(group, await socialReportRequest());
+      applySocialReportAccess(group, await socialReportRequest(undefined, group));
       state.loaded = true;
       status.textContent = '';
     } catch (error) {
       status.className = 'status-msg error';
-      status.textContent = error.message + ' Nothing was written. Use Reload Report Settings to retry.';
+      status.textContent = error.message + (group === 'linkedin'
+        ? ' Nothing was written. Use Reload settings to retry.'
+        : ' Nothing was written. Use Reload Report Settings to retry.');
     } finally {
       state.busy = false;
       updateSocialReportControls(group);
@@ -4982,10 +5125,10 @@
 
   async function saveSocialReportAccess(group, clear = false) {
     const state = socialReportState[group];
-    if (!state.loaded || state.busy) return;
-    if (clear && !window.confirm('Remove the Google report key? Website tracking stays enabled.')) return;
+    if (!state.loaded || state.busy) return false;
+    if (clear && !window.confirm('Remove the Google report key? Website tracking stays enabled.')) return false;
     const body = group === 'linkedin'
-      ? { linkedinAnalyticsEnabled: document.getElementById('db-li-analytics').checked }
+      ? { linkedin: linkedInSettingsFromForm() }
       : clear ? { clearCredentials: true } : {
         propertyId: document.getElementById('int-ga-property').value.trim(),
         serviceAccountJson: socialReportElement(group, 'key').value,
@@ -4994,18 +5137,20 @@
     updateSocialReportControls(group);
     const status = socialReportElement(group, 'status');
     status.className = 'status-msg';
-    status.textContent = 'Saving report access...';
+    status.textContent = group === 'linkedin' ? 'Saving connection...' : 'Saving report access...';
     try {
-      applySocialReportAccess(group, await socialReportRequest(body));
+      applySocialReportAccess(group, await socialReportRequest(body, group));
       state.dirty = false;
       status.className = 'status-msg success';
       status.textContent = group === 'linkedin'
-        ? 'Saved. If you changed the permission, reconnect LinkedIn after app approval. Open LinkedIn Insights to verify reporting.'
+        ? 'Connection saved. Reconnect to apply changed credentials or permissions.'
         : clear ? 'Report key removed. Website tracking is unchanged.'
           : 'Saved securely. Open Website Insights to verify property access; a saved key is not proof reports can be read.';
+      return true;
     } catch (error) {
       status.className = 'status-msg error';
       status.textContent = error.message + ' Your input has been kept for correction or retry.';
+      return false;
     } finally {
       state.busy = false;
       updateSocialReportControls(group);
@@ -5016,42 +5161,19 @@
     socialReportElement(group, 'save').addEventListener('click', () => void saveSocialReportAccess(group));
     socialReportElement(group, 'reload').addEventListener('click', () => {
       const state = socialReportState[group];
-      if (state.dirty && !window.confirm('Discard unsaved report-access changes and reload?')) return;
+      if (state.dirty && !window.confirm(group === 'linkedin'
+        ? 'Discard unsaved LinkedIn changes and reload?' : 'Discard unsaved report-access changes and reload?')) return;
       state.dirty = false;
       void loadSocialReportAccess(group);
     });
     const inputs = group === 'google'
       ? [document.getElementById('int-ga-property'), socialReportElement(group, 'key')]
-      : [document.getElementById('db-li-analytics')];
+      : ['db-li-client-id', 'db-li-client-secret', 'db-li-redirect-uri', 'db-li-profile-access', 'db-li-analytics']
+        .map(id => document.getElementById(id));
     inputs.forEach(input => input.addEventListener('input', () => { socialReportState[group].dirty = true; }));
   }
   socialReportElement('google', 'clear').addEventListener('click', () => void saveSocialReportAccess('google', true));
-  document.querySelectorAll('.report-field-help').forEach(help => {
-    let openedByHover = false;
-    help.addEventListener('pointerenter', event => {
-      if (event.pointerType === 'mouse' && !help.open) {
-        help.open = true;
-        openedByHover = true;
-      }
-    });
-    help.addEventListener('pointerleave', () => {
-      if (openedByHover) help.open = false;
-      openedByHover = false;
-    });
-    help.querySelector('summary').addEventListener('click', event => {
-      if (openedByHover) {
-        event.preventDefault();
-        openedByHover = false;
-      }
-    });
-    help.addEventListener('keydown', event => {
-      if (event.key === 'Escape') {
-        help.open = false;
-        openedByHover = false;
-        help.querySelector('summary').focus();
-      }
-    });
-  });
+  initAdminHelp();
 
   // ---- DATABASE & SERVICES PANEL ----
   let databaseSettingsLoaded = false;
@@ -5119,10 +5241,6 @@
       document.getElementById('db-emb-model').value = settings.embeddings?.model || 'nomic-embed-text:latest';
       document.getElementById('db-emb-dimensions').value = settings.embeddings?.dimensions || 768;
 
-      document.getElementById('db-li-client-id').value = settings.linkedin?.clientId || '';
-      document.getElementById('db-li-client-secret').value = settings.linkedin?.clientSecret || '';
-      document.getElementById('db-li-redirect-uri').value = settings.linkedin?.redirectUri || '';
-
       document.getElementById('db-ig-client-id').value = settings.instagram?.clientId || '';
       document.getElementById('db-ig-client-secret').value = settings.instagram?.clientSecret || '';
       document.getElementById('db-ig-redirect-uri').value = settings.instagram?.redirectUri || '';
@@ -5175,6 +5293,9 @@
     } else if (info.state === 'expired') {
       el.innerHTML = `<span class="status-dot red"></span> Token expired${expiry ? ` on ${escapeHtml(expiry)}` : ''} — reconnect to resume posting${risk}`;
       el.className = 'integration-status error';
+    } else if (info.state === 'unavailable') {
+      el.innerHTML = '<span class="status-dot red"></span> Unable to check LinkedIn connection';
+      el.className = 'integration-status error';
     } else {
       el.innerHTML = '<span class="status-dot yellow"></span> Not connected — authorise LinkedIn to enable posting';
       el.className = 'integration-status warning';
@@ -5187,15 +5308,18 @@
     return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
   }
 
+  let dbStatusRevision = 0;
   async function checkDbStatus() {
+    const revision = ++dbStatusRevision;
     const pgStatus = document.getElementById('db-pg-status');
     const redisStatus = document.getElementById('db-redis-status');
     const liStatus = document.getElementById('db-li-status');
     const embStatus = document.getElementById('db-emb-status');
     try {
-      const res = await fetch(moduleInstalled('social') ? '/social/api/status' : '/api/admin/storage/status', { headers: headers() });
+      const res = await fetch(moduleInstalled('social') ? '/social/api/status' : '/api/admin/storage/status', { headers: headers(), cache: 'no-store' });
       if (!res.ok) throw new Error('Status check failed');
       const status = await res.json();
+      if (revision !== dbStatusRevision) return;
 
       if (status.postgres && status.tables) {
         pgStatus.innerHTML = '<span class="status-dot green"></span> Connected &amp; migrated';
@@ -5222,23 +5346,37 @@
       });
 
       renderLinkedInStatus(liStatus, status.linkedin, status.linkedinScheduledAtRisk);
+      const reportStatus = document.getElementById('db-li-report-access');
+      if (reportStatus) {
+        const access = status.linkedinReporting;
+        reportStatus.textContent = access?.state === 'granted'
+          ? 'Read permission granted — open Insights to verify reports'
+          : access?.state === 'permission_required' ? 'Reconnect to grant analytics permission'
+            : access?.state === 'expired' ? 'Reconnect to renew report access'
+              : access?.state === 'not_linked' ? 'No linked account'
+                : 'Report permission unavailable';
+      }
       if (embStatus) {
         const presentation = window.SNFXEmbeddingStatus.format(status.embeddings);
         embStatus.textContent = presentation.text;
         embStatus.className = presentation.className;
       }
     } catch {
+      if (revision !== dbStatusRevision) return;
       pgStatus.innerHTML = '<span class="status-dot red"></span> Unable to check status';
       pgStatus.className = 'integration-status error';
       if (liStatus) {
         liStatus.innerHTML = '<span class="status-dot red"></span> Unable to check status';
         liStatus.className = 'integration-status error';
       }
+      const reportStatus = document.getElementById('db-li-report-access');
+      if (reportStatus) reportStatus.textContent = 'Unable to check report permission';
     }
   }
+  document.getElementById('db-li-refresh-btn').addEventListener('click', () => void checkDbStatus());
 
   document.querySelectorAll('#panel-integrations [id^="db-"]').forEach(input => {
-    if (input.matches('input, select, textarea') && input.id !== 'db-li-analytics') {
+    if (input.matches('input, select, textarea') && !input.id.startsWith('db-li-')) {
       input.addEventListener('input', () => {
         databaseSettingsDirty = true;
         databaseSettingsRevision++;
@@ -5352,11 +5490,6 @@
           model: document.getElementById('db-emb-model').value,
           dimensions: parseInt(document.getElementById('db-emb-dimensions').value, 10),
         },
-        linkedin: {
-          clientId: document.getElementById('db-li-client-id').value,
-          clientSecret: document.getElementById('db-li-client-secret').value,
-          redirectUri: document.getElementById('db-li-redirect-uri').value,
-        },
         instagram: {
           clientId: document.getElementById('db-ig-client-id').value,
           clientSecret: document.getElementById('db-ig-client-secret').value,
@@ -5364,7 +5497,7 @@
         },
       };
 
-      if (!moduleInstalled('social')) { delete settings.linkedin; delete settings.instagram; }
+      if (!moduleInstalled('social')) delete settings.instagram;
       try {
         const res = await fetch('/api/admin/storage/settings', {
           method: 'PUT',
@@ -5468,7 +5601,7 @@
   // rather than a way to overwrite the real secret with bullets.
   async function linkSocialAccount(provider, opts) {
     const statusEl = document.getElementById(opts.statusId);
-    const creds = {
+    const creds = provider === 'linkedin' ? linkedInSettingsFromForm() : {
       clientId: (document.getElementById(opts.clientIdId) || {}).value || '',
       clientSecret: (document.getElementById(opts.clientSecretId) || {}).value || '',
       redirectUri: (document.getElementById(opts.redirectUriId) || {}).value || '',
@@ -5483,19 +5616,31 @@
     }
 
     try {
+      if (provider === 'linkedin') {
+        const report = socialReportState.linkedin;
+        if (!report.loaded || report.busy) {
+          throw new Error('Load LinkedIn settings before connecting.');
+        }
+      }
       statusEl.textContent = 'Saving credentials...';
       statusEl.className = 'status-msg';
-      const saved = await fetch('/social/api/admin/settings', {
-        method: 'PUT',
-        headers: headers(),
-        body: JSON.stringify({ [provider]: creds }),
-      });
-      if (!saved.ok) {
-        let reason = '';
-        try { reason = ((await saved.json()) || {}).error || ''; } catch {}
-        statusEl.textContent = '✕ Could not save credentials' + (reason ? ': ' + reason : '');
-        statusEl.className = 'status-msg error';
-        return;
+      if (provider === 'linkedin') {
+        if (!await saveSocialReportAccess('linkedin')) {
+          throw new Error(socialReportElement('linkedin', 'status').textContent + ' Connection was not started.');
+        }
+      } else {
+        const saved = await fetch('/social/api/admin/settings', {
+          method: 'PUT',
+          headers: headers(),
+          body: JSON.stringify({ [provider]: creds }),
+        });
+        if (!saved.ok) {
+          let reason = '';
+          try { reason = ((await saved.json()) || {}).error || ''; } catch {}
+          statusEl.textContent = '✕ Could not save credentials' + (reason ? ': ' + reason : '');
+          statusEl.className = 'status-msg error';
+          return;
+        }
       }
 
       const res = await fetch('/social/api/oauth/' + provider, { headers: headers() });

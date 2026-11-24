@@ -1073,10 +1073,10 @@ app.use(helmet({
       scriptSrcAttr: ["'unsafe-inline'"],
       styleSrc: ["'self'", "'unsafe-inline'", "fonts.googleapis.com", "cdn.quilljs.com", "cdn.jsdelivr.net"],
       fontSrc: ["'self'", "fonts.gstatic.com"],
-      imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com",
+      imgSrc: ["'self'", "data:", "blob:", "media.licdn.com", "i.ytimg.com", "*.ytimg.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://mapsresources-pa.googleapis.com",
         req => aboutImageSource(readJSON('content.json'), req.session?.authenticated === true)],
       mediaSrc: ["'self'", "blob:"],
-      connectSrc: ["'self'", "blob:", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://analytics.google.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com"],
+      connectSrc: ["'self'", "blob:", "https://login.microsoftonline.com", "https://login.live.com", "https://cdn.jsdelivr.net", "https://cdn.quilljs.com", "https://www.linkedin.com", "https://www.facebook.com", "https://www.google-analytics.com", "https://*.google-analytics.com", "https://analytics.google.com", "https://www.googletagmanager.com", "https://maps.googleapis.com", "https://maps.gstatic.com", "https://mapsresources-pa.googleapis.com"],
       // --- SECURITY: Allow LinkedIn embed iframes ---
       frameSrc: ["'self'", "https://www.linkedin.com", "https://login.microsoftonline.com", "https://login.live.com", "https://www.facebook.com"],
       // --- SECURITY: Prevent embedding in iframes (clickjacking) ---

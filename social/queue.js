@@ -307,7 +307,8 @@ async function publishToPlatform(db, providers, post, platform, userId, postId, 
   assertCurrentActivity();
   // Get the connected account for this platform
   const accountResult = await db.query(
-    `SELECT * FROM social_accounts WHERE user_id = $1 AND provider = $2 LIMIT 1`,
+    `SELECT * FROM social_accounts WHERE user_id = $1 AND provider = $2
+     ORDER BY updated_at DESC, id DESC LIMIT 1`,
     [userId, platform]
   );
 

@@ -13,7 +13,8 @@ async function main() {
   const realFs = require('node:fs');
   let stored = JSON.stringify({ linkedin: { clientId: 'original-publishing-id' } });
   let inaccessible = false;
-  let linkedinAccount = null, rejectAccountWrite = false;
+  let linkedinAccount = null, rejectAccountWrite = false, rejectAccountRead = false;
+  let linkedinScopes = 'openid profile w_member_social';
   const queries = [];
   const sandboxFs = { ...realFs,
     existsSync(p) { return String(p).endsWith('social-settings.json') ? true : realFs.existsSync(p); },
@@ -33,23 +34,32 @@ async function main() {
   const normalRequire = routerModule.require.bind(routerModule);
   routerModule.require = function (name) {
     if (name === 'fs') return sandboxFs;
+    if (name === 'net') return { createConnection() { throw new Error('fixture Redis unavailable'); } };
     if (name === './db') return {
       getOrCreateSocialUser: async username => ({ id: username + '-social' }),
-      getPool: () => ({ query: async (sql, params) => {
-        queries.push({ sql, params });
-        if (sql.includes('INSERT INTO social_accounts')) {
-          if (rejectAccountWrite) throw new Error('fixture account write failed');
-          linkedinAccount = { account_name: params[2], access_token: params[3], scopes: params[6],
-            token_expires_at: new Date(Date.now() + params[5] * 1000).toISOString() };
-        }
-        return { rows: sql.includes('SELECT a.account_name, a.access_token') && linkedinAccount ? [linkedinAccount] : [] };
-      } }),
+      getPool: () => ({
+        connect: async () => ({ query: async () => ({ rows: [] }), release() {} }),
+        query: async (sql, params) => {
+          queries.push({ sql, params });
+          if (sql.includes('FROM pg_tables')) return { rows: [{}, {}, {}] };
+          if (sql.includes('SELECT COUNT(*)')) return { rows: [{ count: '0' }] };
+          if (sql.includes('INSERT INTO social_accounts')) {
+            if (rejectAccountWrite) throw new Error('fixture account write failed');
+            linkedinAccount = { account_name: params[2], access_token: params[3], scopes: params[6],
+              token_expires_at: new Date(Date.now() + params[5] * 1000).toISOString() };
+          }
+          if (sql.includes('SELECT a.account_name')) {
+            if (rejectAccountRead) throw new Error('fixture LinkedIn account unreadable');
+            return { rows: linkedinAccount ? [linkedinAccount] : [] };
+          }
+          return { rows: [] };
+        },
+      }),
     };
-    if (name === './providers/linkedinProvider') return class {
-      getAuthUrl(state) { return 'https://linkedin.invalid/authorize?state=' + state; }
+    if (name === './providers/linkedinProvider') return class extends require('../social/providers/linkedinProvider') {
       async exchangeCode(code) {
         assert.equal(code, 'fixture-code');
-        return { accessToken: 'fixture-token', expiresIn: 3600, scope: 'openid profile w_member_social' };
+        return { accessToken: 'fixture-token', expiresIn: 3600, scope: linkedinScopes };
       }
       async getProfile() { return { id: 'fixture-member', name: 'Fixture member' }; }
     };
@@ -132,12 +142,37 @@ async function main() {
     inaccessible = true;
     assert.equal((await req('/api/insights/settings')).status, 500);
     assert.equal((await req('/api/insights/settings', { clearCredentials: true })).status, 500);
+    assert.equal((await req('/api/admin/settings')).status, 500);
+    assert.equal((await req('/api/admin/settings', { linkedin: { clientId: 'must-not-write' } })).status, 500);
     assert.equal(stored, beforeUnreadable, 'unreadable configuration is not replaced with defaults');
     inaccessible = false;
     assert.equal((await req('/api/insights/settings', { clearCredentials: true })).body.credentialsConfigured, false);
     assert.equal(JSON.parse(stored).linkedin.clientId, 'original-publishing-id');
     assert.equal((await req('/api/insights?days=7')).body.linkedin.state, 'not_connected');
+    const unified = await req('/api/admin/settings', { linkedin: {
+      clientId: 'unified-fixture-app', clientSecret: 'fixture-client-secret', redirectUri: 'https://fixture.invalid/callback',
+      profileAccess: 'basic', analyticsEnabled: true,
+    } });
+    assert.equal(unified.status, 200);
+    assert.deepEqual(unified.body.linkedin, {
+      clientId: 'unified-fixture-app', clientSecret: '••••••••', redirectUri: 'https://fixture.invalid/callback',
+      profileAccess: 'basic', analyticsEnabled: true,
+    });
+    assert.ok(!unified.text.includes('fixture-client-secret') && !stored.includes('fixture-client-secret'));
+    assert.ok(JSON.parse(stored).linkedin.clientSecret.startsWith('enc:'));
+    assert.equal((await req('/api/admin/settings')).body.linkedin.profileAccess, 'basic');
+    assert.equal((await req('/api/insights/settings')).body.credentialsConfigured, false, 'unified LinkedIn save preserves Google settings');
+    await req('/api/admin/settings', { linkedin: { clientSecret: '••••••••' } });
+    assert.equal(routerModule.exports.loadSocialSettings(true).linkedin.clientSecret, 'fixture-client-secret');
+    const beforeBadLinkedIn = stored;
+    for (const linkedin of [{ profileAccess: 'unsupported' }, { analyticsEnabled: 'yes' }, { clientId: {} }, null, []]) {
+      assert.equal((await req('/api/admin/settings', { linkedin })).status, 400);
+      assert.equal(stored, beforeBadLinkedIn, 'invalid unified settings cannot partly overwrite credentials');
+    }
     const start = await req('/api/oauth/linkedin');
+    const authorization = new URL(start.body.url);
+    assert.equal(authorization.searchParams.get('scope'), 'r_basicprofile w_member_social r_member_postAnalytics');
+    assert.equal(authorization.searchParams.get('client_id'), 'unified-fixture-app');
     const state = new URL(start.body.url).searchParams.get('state');
     const callback = await req('/api/oauth/linkedin/callback?code=fixture-code&state=' + state);
     assert.equal(callback.status, 302);
@@ -152,6 +187,31 @@ async function main() {
     const beforeCachedRead = queries.length;
     assert.equal((await req('/api/insights?days=7')).body.linkedin.state, 'permission_required');
     assert.equal(queries.length, beforeCachedRead, 'a failed account write does not invalidate existing reports');
+    const postingStatus = await req('/api/status');
+    assert.match(postingStatus.cache, /no-store/);
+    assert.equal(postingStatus.body.linkedinReporting.state, 'permission_required');
+    linkedinScopes = 'r_basicprofile w_member_social r_member_postAnalytics';
+    rejectAccountWrite = false;
+    const approved = await req('/api/oauth/linkedin');
+    await req('/api/oauth/linkedin/callback?code=fixture-code&state=' + new URL(approved.body.url).searchParams.get('state'));
+    const approvedStatus = await req('/api/status');
+    assert.equal(approvedStatus.body.linkedinReporting.state, 'granted',
+      'approved consent is projected from the actual saved token scopes, not the opt-in checkbox');
+    assert.equal(approvedStatus.body.linkedin.expiresAt, linkedinAccount.token_expires_at,
+      'status uses the expiry written by the successful callback');
+    assert.ok(!approvedStatus.text.includes('fixture-token'), 'connection status never returns the access token');
+    for (const query of queries.filter(q => q.sql.includes('SELECT a.account_name'))) {
+      assert.match(query.sql, /ORDER BY a\.updated_at DESC, a\.id DESC/,
+        'status and reports select the same most recently updated account');
+    }
+    linkedinAccount.token_expires_at = new Date(Date.now() - 1000).toISOString();
+    const expiredStatus = await req('/api/status');
+    assert.equal(expiredStatus.body.linkedinReporting.state, 'expired', 'scope alone cannot claim usable report access');
+    rejectAccountRead = true;
+    const failedStatus = await req('/api/status');
+    assert.equal(failedStatus.body.linkedin.state, 'unavailable');
+    assert.equal(failedStatus.body.linkedinReporting.state, 'unavailable',
+      'failed account reads are not presented as disconnected or approved');
     const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
     assert.match(serverSource, /app\.use\('\/social', sessionGuard\.requireAuthOrRedirect, verifyCsrfUnsafe, social\.router\)/,
       'production retains the real shared CSRF and auth boundaries');

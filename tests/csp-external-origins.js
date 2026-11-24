@@ -342,6 +342,15 @@ serialiseCsp((header) => {
   // the gtag runtime and appear in no file under public/. Only an assertion on
   // the serialised header closes it.
   const imgTokens = directiveTokens(header, 'img-src') || [];
+  // Maps loads its resource/tile host internally, outside the static scanner.
+  for (const [label, tokens] of [['connect-src', connectTokens], ['img-src', imgTokens]]) {
+    ok(tokens.some(t => sourcePermits(t, 'mapsresources-pa.googleapis.com')),
+      `${label} permits Google Maps resources and tiles on the wire`);
+    for (const denied of ['mapsresources-pa.googleapis.com.evil.example', 'unrelated.googleapis.com']) {
+      ok(!tokens.some(t => sourcePermits(t, denied)),
+        `${label} still refuses ${denied} without widening to all Google APIs`);
+    }
+  }
   for (const origin of [
     'https://www.google-analytics.com',
     'https://*.google-analytics.com',

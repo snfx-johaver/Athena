@@ -686,10 +686,19 @@ D. SOCIAL SCHEDULER & INSIGHTS (social/)
   the key; Remove Report Key deletes it without disabling tracking. Report
   fields save separately from the measurement ID and other integrations.
   Field help supports hover, keyboard and touch, with provider setup locations.
-- LinkedIn analytics is opt-in: the developer app must first be approved for
-  r_member_postAnalytics, then enable and save Analytics Permission beside
-  LinkedIn OAuth in Admin > Integrations > Social Accounts and reconnect. Default publishing
-  scopes and existing scheduled publishing are unchanged. Reporting uses the
+- Admin > Integrations > Social Accounts has one LinkedIn - Posting & Insights
+  section: credentials, profile access and analytics permission share Save
+  connection. Connect LinkedIn saves those same fields before consent; database
+  saves cannot overwrite them. Match Profile access to the app's Auth scopes:
+  OpenID Connect (default) uses openid/profile and /v2/userinfo; Community
+  Management uses r_basicprofile and /v2/me. Both request w_member_social.
+  Register /social/api/oauth/linkedin/callback on the same origin as Athena.
+  Analytics is opt-in: enable it only when that same app is approved for
+  r_member_postAnalytics, then reconnect. One token serves posting and Insights.
+  Saving credentials alone does not replace the current token or renew expiry.
+  Posting, schedule warnings, status and Insights select the latest updated
+  account (ID breaks ties), including when a new app creates a new member ID.
+  Reporting uses the
   202610 memberCreatorPostAnalytics API for the signed-in owner's account.
   Aggregate member totals cover all their posts, not just SNFX publications;
   unsupported metrics stay unavailable. No network split is exposed.

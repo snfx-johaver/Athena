@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=50" />
+  <link rel="stylesheet" href="/css/admin.css?v=52" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
@@ -1403,13 +1403,15 @@
               <input type="text" id="int-ga-id" class="input" placeholder="G-XXXXXXXXXX" />
             </div>
             <h4>Social Insights report access</h4>
-            <p class="form-hint">Read-only access to the same GA4 property. These fields save separately from the tracking ID.</p>
+            <details class="report-field-help"><summary aria-label="Help: Google reporting setup">?</summary><div>
+            <p>Read-only access to the same GA4 property. These fields save separately from the tracking ID.</p>
             <ol class="form-hint" aria-label="Google reporting setup">
               <li>Open <a href="https://analytics.google.com/analytics/web/" target="_blank" rel="noopener noreferrer">Google Analytics</a> and select the property that owns your existing web stream.</li>
               <li>In your chosen Google Cloud project, <a href="https://console.cloud.google.com/apis/library/analyticsdata.googleapis.com" target="_blank" rel="noopener noreferrer">enable Google Analytics Data API</a>.</li>
               <li>Open <a href="https://console.cloud.google.com/iam-admin/serviceaccounts" target="_blank" rel="noopener noreferrer">Service Accounts</a>, create a reporting account without Google Cloud project roles, then download its JSON key under Keys &gt; Add Key &gt; Create New Key.</li>
               <li>In GA4 Admin &gt; Property Access Management, add the key's <code>client_email</code> with Viewer access. Enter the numeric Property ID and JSON key below, save, then open Website Insights to verify real report access.</li>
             </ol>
+            </div></details>
             <div class="form-group">
               <label for="int-ga-property">GA4 Property ID</label>
               <details class="report-field-help"><summary aria-label="Help: GA4 property ID">?</summary><div>In Google Analytics: Admin &gt; Property Settings &gt; Property Details. Copy the numeric Property ID, not the G- measurement ID. Use the property that owns your existing web stream.</div></details>
@@ -1422,12 +1424,12 @@
               <p id="int-ga-report-key-state" class="form-hint">Report credentials have not been checked.</p>
             </div>
             <div class="form-group form-group--row">
-              <button type="button" class="btn btn-accent" id="int-ga-report-save" disabled>Save Google Report Access</button>
-              <button type="button" class="btn btn-secondary" id="int-ga-report-clear" disabled>Remove Report Key</button>
-              <button type="button" class="btn btn-secondary" id="int-ga-report-reload">Reload Report Settings</button>
+              <button type="button" class="btn btn-accent" id="int-ga-report-save" disabled>Save access</button>
+              <button type="button" class="btn btn-secondary" id="int-ga-report-clear" disabled>Remove key</button>
+              <button type="button" class="btn btn-secondary" id="int-ga-report-reload">Refresh settings</button>
             </div>
             <p id="int-ga-report-status" class="status-msg" role="status" aria-live="polite"></p>
-            <a href="/?socialView=insights&amp;insightTab=website#social">Open Website Insights to verify access</a>
+            <a href="/?socialView=insights&amp;insightTab=website#social">↗ Website Insights</a>
           </div>
 
           <!-- Redis -->
@@ -1514,14 +1516,27 @@
 
           <!-- LinkedIn OAuth -->
           <div class="content-block" data-integration-section="social">
-            <h3>💼 LinkedIn OAuth</h3>
-            <p class="block-desc">Posting credentials and the saved LinkedIn connection for your signed-in Athena account.</p>
-            <div class="integration-status" id="db-li-status"></div>
+            <h3>💼 LinkedIn — Posting &amp; Insights</h3>
+            <details class="report-field-help"><summary aria-label="Help: LinkedIn connection setup">?</summary><div>
+            <p>Posting and reporting for your signed-in Athena account.</p>
             <ol class="form-hint" aria-label="LinkedIn connection setup">
-              <li>Open <a href="https://www.linkedin.com/developers/apps" target="_blank" rel="noopener noreferrer">LinkedIn Developer apps</a> and select the app matching the Client ID below. Under <strong>Auth</strong>, check its credentials and authorized redirect URL. Under <strong>Products</strong>, confirm Share on LinkedIn and Sign In with LinkedIn using OpenID Connect are available.</li>
+              <li>Open <a href="https://www.linkedin.com/developers/apps" target="_blank" rel="noopener noreferrer">LinkedIn Developer apps</a> and select the app matching the Client ID below. Under <strong>Auth</strong>, check its credentials and authorized redirect URL. Select OpenID Connect for apps with <code>openid</code> and <code>profile</code>, or Community Management for apps with <code>r_basicprofile</code>. Both use <code>w_member_social</code> for posting.</li>
               <li>For personal-post analytics, obtain <a href="https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access" target="_blank" rel="noopener noreferrer">Community Management API approval</a> for that same app. Wait until <code>r_member_postAnalytics</code> appears under <strong>Auth &gt; OAuth 2.0 scopes</strong> before enabling the analytics option. A pending review or approval for another app does not grant this app access. <a href="https://learn.microsoft.com/en-us/linkedin/marketing/community-management/members/post-statistics" target="_blank" rel="noopener noreferrer">Personal-post analytics requirements</a>.</li>
-              <li>Use <strong>Link LinkedIn Account</strong> below and finish LinkedIn consent to save a fresh token for this Athena account. Signing into LinkedIn or replacing a client secret does not renew Athena's saved access token. Leave analytics off while approval is pending so posting can reconnect.</li>
+              <li>Use <strong>Connect LinkedIn</strong> below and finish LinkedIn consent to save a fresh token for this Athena account. Signing into LinkedIn or replacing a client secret does not renew Athena's saved access token. Leave analytics off while approval is pending so posting can reconnect.</li>
             </ol>
+            </div></details>
+            <table class="admin-connection-table">
+              <caption>LinkedIn connection</caption>
+              <tbody>
+                <tr><th scope="row">Posting</th><td><div class="integration-status" id="db-li-status" role="status" aria-live="polite">Checking connection…</div></td></tr>
+                <tr><th scope="row">Insights</th><td id="db-li-report-access" role="status" aria-live="polite">Checking report permission…</td></tr>
+              </tbody>
+            </table>
+            <div class="form-group form-group--row">
+              <button type="button" class="btn btn-secondary" id="db-li-refresh-btn">↻ Refresh status</button>
+              <a href="/?socialView=insights&amp;insightTab=linkedin#social">↗ LinkedIn Insights</a>
+            </div>
+            <div class="admin-settings-grid">
             <div class="form-group">
               <label for="db-li-client-id">Client ID</label>
               <input type="text" id="db-li-client-id" class="input" placeholder="" />
@@ -1534,25 +1549,29 @@
               </div>
             </div>
             <div class="form-group">
+              <label for="db-li-profile-access">Profile access</label>
+              <details class="report-field-help"><summary aria-label="Help: LinkedIn profile access">?</summary><div>Match Auth &gt; OAuth 2.0 scopes in your LinkedIn app. Community Management uses r_basicprofile and does not request OpenID scopes. With w_member_social and r_member_postAnalytics, the same app can post and read analytics. Changing app credentials requires a new consent; saving alone does not replace the token.</div></details>
+              <select id="db-li-profile-access" class="input">
+                <option value="openid">OpenID Connect</option>
+                <option value="basic">Community Management (r_basicprofile)</option>
+              </select>
+            </div>
+            <div class="form-group">
               <label for="db-li-redirect-uri">Redirect URI</label>
               <input type="text" id="db-li-redirect-uri" class="input" placeholder="https://yourdomain.com/social/api/oauth/linkedin/callback" />
             </div>
-            <h4>Social Insights report access</h4>
+            </div>
             <div class="form-group">
-              <label for="db-li-analytics"><input type="checkbox" id="db-li-analytics" disabled /> Request personal-post analytics on the next connection</label>
-              <details class="report-field-help"><summary aria-label="Help: LinkedIn analytics permission">?</summary><div>Posting permission alone is insufficient. Follow the LinkedIn connection setup above: Community Management API approval and r_member_postAnalytics under Auth &gt; OAuth 2.0 scopes must belong to this same app. Only then enable this option, save it, and reconnect with consent. Enabling it before approval can prevent sign-in. Existing tokens and scheduled publishing are unchanged until reconnect.</div></details>
-              <p class="form-hint">Opt-in and saved separately from OAuth credentials. Approval and a new consent are required; saving alone does not connect reporting.</p>
+              <label for="db-li-analytics"><input type="checkbox" id="db-li-analytics" disabled /> Include personal-post analytics</label>
+              <details class="report-field-help"><summary aria-label="Help: LinkedIn analytics permission">?</summary><div>Posting and Insights share this app and connection. Enable analytics when r_member_postAnalytics is available under Auth &gt; OAuth 2.0 scopes. Save connection stores credentials and permissions together; Connect LinkedIn also saves them before consent. Saving alone does not renew or replace the current token.</div></details>
             </div>
             <div class="form-group form-group--row">
-              <button type="button" class="btn btn-accent" id="db-li-report-save" disabled>Save Analytics Permission</button>
-              <button type="button" class="btn btn-secondary" id="db-li-report-reload">Reload Report Settings</button>
+              <button type="button" class="btn btn-secondary" id="db-li-report-save" disabled>Save connection</button>
+              <button type="button" class="btn btn-accent" id="db-li-link-btn" disabled>🔗 Connect LinkedIn</button>
+              <button type="button" class="btn btn-secondary" id="db-li-report-reload">Reload settings</button>
             </div>
             <p id="db-li-report-status" class="status-msg" role="status" aria-live="polite"></p>
-            <a href="/?socialView=insights&amp;insightTab=linkedin#social">Open LinkedIn Insights to verify access</a>
-            <div class="form-group mt-md">
-              <button class="btn btn-accent" id="db-li-link-btn">🔗 Link LinkedIn Account</button>
-              <span id="db-li-link-status" class="status-msg ml-sm"></span>
-            </div>
+            <p id="db-li-link-status" class="status-msg" role="status" aria-live="polite"></p>
           </div>
 
           <!-- Instagram OAuth -->
@@ -1587,7 +1606,7 @@
         <div class="panel-header-sticky">
           <div>
             <h2>Widgets</h2>
-            <p class="panel-desc">Choose which widgets are available in the Frost command-center catalogue. Personal placement, order, minimized state, and removal remain stored in each browser.</p>
+            <p class="panel-desc">Availability and connection setup.</p>
           </div>
           <div class="panel-header-actions">
             <div id="widgets-status" class="status-msg" role="status" aria-live="polite"></div>
@@ -1597,7 +1616,7 @@
         <div class="settings-sections">
           <div class="content-block">
             <h3>Frost widget catalogue</h3>
-            <p class="block-desc">Disabled widgets are removed from the user catalogue. Widget data is loaded only while Frost is visible.</p>
+            <details class="report-field-help"><summary aria-label="Help: Widget catalogue">?</summary><div>Disabled widgets are removed from the user catalogue. Data loads only while Frost is visible. Personal placement, order, minimized state and removal stay in each browser.</div></details>
             <div id="widgets-list" class="settings-sections" aria-live="polite">
               <p class="block-desc">Loading widget catalogue…</p>
             </div>
@@ -2233,7 +2252,7 @@
 
         <div class="settings-sections">
           <div class="content-block">
-            <h3>Microsoft Authentication <button type="button" class="btn btn-secondary btn-sm" id="ms-setup-help-toggle" aria-label="Microsoft authentication setup instructions" aria-expanded="false" aria-controls="ms-setup-help">?</button></h3>
+            <h3>Microsoft Authentication <button type="button" class="admin-help-button" id="ms-setup-help-toggle" aria-label="Microsoft authentication setup instructions" aria-expanded="false" aria-controls="ms-setup-help">?</button></h3>
             <p class="block-desc">Optional sign-in for personal Microsoft accounts using authorization code flow with PKCE. Local login remains available.</p>
             <div id="ms-setup-help" hidden>
               <ol>
@@ -2397,7 +2416,7 @@
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=2"></script>
   <script src="/js/account-security.js?v=1"></script>
-  <script src="/js/admin.js?v=132"></script>
+  <script src="/js/admin.js?v=134"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
