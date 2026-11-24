@@ -167,7 +167,55 @@ async function main() {
     new URL(url).searchParams.get('queryType') === 'PREMIUM_CTA_CLICKS' ? { ok: false, status: 400 }
       : { ok: true, json: async () => ({ elements: [] }) }), /HTTP 400/,
   'an HTTP 400 is a rejected request, not proof that an optional metric is unsupported');
-  await assert.rejects(() => linkedinInsights(account, range, async () => ({ ok: false, status: 500 })), /HTTP 500/);
+  const mixedCalls = [];
+  const mixedFetch = async url => {
+    const q = new URL(url).searchParams;
+    mixedCalls.push(q.toString());
+    if (q.get('queryType') === 'FOLLOWER_GAINED_FROM_CONTENT') return { ok: false, status: 500 };
+    return { ok: true, json: async () => ({ elements: [{
+      count: q.get('queryType') === 'REACTION' ? 0 : 12, metricType: q.get('queryType'),
+      dateRange: { start: { day: 22, month: 2, year: 2026 } },
+    }] }) };
+  };
+  const mixedLinkedin = await linkedinInsights(account, range, mixedFetch);
+  assert.equal(mixedLinkedin.state, 'partial', 'one genuine upstream metric failure preserves other successful measurements');
+  assert.equal(mixedLinkedin.totals.IMPRESSION, 12);
+  assert.equal(mixedLinkedin.totals.REACTION, 0, 'measured zero survives a partial report');
+  assert.equal(mixedLinkedin.totals.FOLLOWER_GAINED_FROM_CONTENT, null, 'a failed metric is missing, never zero');
+  assert.equal(mixedLinkedin.daily.IMPRESSION[0].value, 12, 'collection continues after the failing total');
+  assert.deepEqual(mixedLinkedin.failures, [{
+    metric: 'FOLLOWER_GAINED_FROM_CONTENT', aggregation: 'TOTAL', period: 'current', status: 500,
+    message: 'LinkedIn returned HTTP 500. Try again or check the report configuration.',
+  }]);
+  assert.equal(mixedCalls.length, 16, 'bounded report collection makes no retries');
+  assert.equal(new Set(mixedCalls).size, 16, 'every requested metric and period is fetched only once');
+  const failedLinkedin = await linkedinInsights(account, range, async () => ({ ok: false, status: 500 }));
+  assert.equal(failedLinkedin.state, 'error', 'an entirely failed report cannot be partial or ready');
+  assert.equal(failedLinkedin.failures.length, 16);
+  assert.ok(Object.values(failedLinkedin.totals).every(value => value === null));
+  assert.ok(Object.values(failedLinkedin.daily).every(value => value === null));
+  const missingWithFailure = await linkedinInsights(account, range, async url =>
+    new URL(url).searchParams.get('queryType') === 'FOLLOWER_GAINED_FROM_CONTENT' ? { ok: false, status: 500 }
+      : { ok: true, json: async () => ({ elements: [] }) });
+  assert.equal(missingWithFailure.state, 'error', 'empty successful responses do not turn a failed report into partial success');
+  const missingDaily = await linkedinInsights(account, range, async url => {
+    const q = new URL(url).searchParams;
+    return q.get('queryType') === 'IMPRESSION' && q.get('aggregation') === 'DAILY' ? { ok: false, status: 500 }
+      : { ok: true, json: async () => ({ elements: [{
+        count: 0, metricType: q.get('queryType'), dateRange: { start: { day: 22, month: 2, year: 2026 } },
+      }] }) };
+  });
+  assert.equal(missingDaily.state, 'partial');
+  assert.equal(missingDaily.totals.IMPRESSION, 0);
+  assert.equal(missingDaily.daily.IMPRESSION, null, 'a failed daily series has no invented data points');
+  for (const status of [401, 403, 429]) {
+    await assert.rejects(() => linkedinInsights(account, range, async url =>
+      new URL(url).searchParams.get('queryType') === 'FOLLOWER_GAINED_FROM_CONTENT' ? { ok: false, status }
+        : { ok: true, json: async () => ({ elements: [] }) }), new RegExp('HTTP ' + status),
+    'authorization and quota failures remain source-level failures');
+  }
+  await assert.rejects(() => linkedinInsights(account, range, async () => { throw new Error('fixture internal failure'); }),
+    /fixture internal failure/, 'unexpected internal failures are never swallowed as partial data');
   await assert.rejects(() => linkedinInsights(account, range, async () => ({ ok: true, json: async () => ({}) })), /invalid analytics report/);
   await assert.rejects(() => linkedinInsights(account, range, async () => ({ ok: false, status: 429 })), /HTTP 429/);
   const queries = [];
@@ -203,6 +251,29 @@ async function main() {
     assert.match(rejected.linkedin.message, new RegExp('HTTP ' + status));
     assert.ok(!JSON.stringify([rejected, logs]).includes('fixture-token'), 'error output never exposes credentials or raw upstream bodies');
   }
+  const realNow = Date.now;
+  let clock = realNow();
+  Date.now = () => clock;
+  try {
+    const logs = [];
+    let metricRequests = 0;
+    const partialService = createInsightsService({
+      now: () => new Date('2026-03-01T12:00:00Z'), loadSettings: () => ({}), log: message => logs.push(message),
+      getPool: () => ({ query: async sql => ({ rows: sql.includes('a.access_token') ? [account] : [] }) }),
+      fetchImpl: url => { metricRequests++; return mixedFetch(url); },
+    });
+    assert.equal((await partialService.report('alice', '7')).linkedin.state, 'partial');
+    assert.equal(metricRequests, 16);
+    assert.ok(logs.some(message => message.includes('FOLLOWER_GAINED_FROM_CONTENT TOTAL (current): HTTP 500')),
+      'handled provider failures remain explicit in server diagnostics');
+    clock += 29999;
+    await partialService.report('alice', '7');
+    assert.equal(metricRequests, 16, 'partial results are cached during the error backoff');
+    clock++;
+    await partialService.report('alice', '7');
+    assert.equal(metricRequests, 32, 'partial results do not stay cached as healthy five-minute reports');
+    assert.ok(!JSON.stringify(logs).includes('fixture-token'));
+  } finally { Date.now = realNow; }
   const timedOut = createInsightsService({ loadSettings: () => ({}), getPool: () => ({
     query: async () => { throw new DOMException('fixture deadline', 'TimeoutError'); },
   }), log() {} });
@@ -233,6 +304,17 @@ async function main() {
   assert.ok(emptyLinkedinView.includes(noLinkedinData.message), 'the actual view explains a report with no measurements');
   assert.ok(!emptyLinkedinView.includes('Additional access needed'), 'missing data does not require repeating authorization');
   assert.ok(!emptyLinkedinView.includes('Interaction rate ='), 'an empty report is not rendered as ready metrics');
+  for (const tab of ['overview', 'linkedin']) {
+    const partialHtml = view.buildView({ ...report, linkedin: mixedLinkedin }, tab, false);
+    assert.ok(partialHtml.includes('si-kpi-value">12<'), 'confirmed metric values remain visible in partial reports');
+    assert.ok(partialHtml.includes('LinkedIn impressions. Exact values'), 'successful daily measurements still render');
+    assert.ok(partialHtml.includes('LinkedIn report incomplete'));
+    assert.ok(partialHtml.includes('follower gained from content'));
+    assert.ok(partialHtml.includes('HTTP 500'), 'the per-metric upstream failure is visible alongside measured results');
+    assert.ok(partialHtml.includes('<td>\u2014</td>'), 'unreturned days remain gaps instead of zeroes');
+    assert.ok(!partialHtml.includes('not supported'), 'a server error is never presented as metric incompatibility');
+  }
+  assert.ok(view.buildView({ ...report, linkedin: missingDaily }, 'linkedin', false).includes('Daily impressions unavailable'));
 
   for (const [query, hash, expectedScroll, socialEnabled = true] of [
     ['?socialView=insights&insightTab=website', '#social', 1],
