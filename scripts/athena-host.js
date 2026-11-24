@@ -472,8 +472,10 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
       const installed = driver.preflight();
       record({ state: 'running', phase: 'backup', checkpoint: name, originalVersion: installed.version,
         originalImage: installed.image, interruptedPhase: null, error: null, operationId: crypto.randomUUID() });
+      let bound = false;
       try {
         driver.beginOperation?.(journal.operationId);
+        bound = true;
         driver.stop();
         checkpoint(name, installed);
         driver.start(); await driver.health(installed.version);
@@ -481,6 +483,15 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         record({ state: 'checkpoint_created', phase: 'verified', installedVersion: installed.version });
         return name;
       } catch (e) {
+        if (!bound) {
+          try { driver.endOperation?.(journal.operationId, { admissionFailed: true }); }
+          catch (baselineError) {
+            record({ state: 'recovery_required', phase: 'operation_baseline_drift', error: baselineError.message });
+            throw baselineError;
+          }
+          record({ state: 'failed', phase: 'prevalidation', error: e.message, reasonCode: e.code });
+          throw e;
+        }
         record({ state: 'recovery_required', phase: 'backup', error: e.message });
         throw e;
       }

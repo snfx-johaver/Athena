@@ -378,10 +378,6 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     requireValue(Number.isSafeInteger(pid) && pid > 0, 'Invalid native process identity');
     const source = `const fs=require('fs'),pid=Number(process.argv[1]);
       const stat=fs.readFileSync('/proc/'+pid+'/stat','utf8');
-      const command=fs.readFileSync('/proc/'+pid+'/cmdline','utf8');
-      const argv=command.split('\\0').filter(Boolean);
-      if(argv[0]!=='openclaw-gateway' && !(argv.some(arg=>/(?:^|\\/)openclaw(?:\\.mjs)?$/.test(arg))
-        && argv.includes('gateway')))throw Error('Not a native Gateway process');
       const start=stat.slice(stat.lastIndexOf(')')+2).split(' ')[19];
       if(!/^\\d+$/.test(start))throw Error('Native process start identity unavailable');
       console.log(JSON.stringify({pid,start}));`;

@@ -506,23 +506,24 @@ async function main() {
     copy.existing.files[0].independentImages.push('web');
     assert.throws(() => validateReview(copy), /image exceptions/);
   });
-  check('native process binding reads the actual in-container process and rejects non-Gateway or incomplete stat controls', () => {
+  check('native process binding reads start identity without imposing binary or command names', () => {
     const f = existingFixture('stable-native-process', { stable: true });
     f.driver().preflight();
     const source = f.calls.find(call => call.args.some(arg => arg.includes("'/proc/'"))).args.at(-2);
-    function execute(command, start) {
+    function execute(start) {
       let output;
       const stat = `77 (openclaw-gateway) ${Array.from({ length: 20 }, (_, i) => i === 19 ? start : '0').join(' ')}`;
       vm.runInNewContext(source, { require: name => {
         assert.equal(name, 'fs');
-        return { readFileSync: file => file.endsWith('/stat') ? stat : command };
+        return { readFileSync: file => {
+          assert.equal(file, '/proc/77/stat');
+          return stat;
+        } };
       }, process: { argv: ['node', '77'] }, console: { log(value) { output = JSON.parse(value); } } });
       return output;
     }
-    assert.deepEqual(JSON.parse(JSON.stringify(execute('openclaw-gateway\0', '1234'))), { pid: 77, start: '1234' });
-    assert.throws(() => execute('unrelated-node-process\0', '1234'), /Not a native/);
-    assert.throws(() => execute("node\0-e\0console.log('openclaw-gateway')\0", '1234'), /Not a native/);
-    assert.throws(() => execute('openclaw-gateway\0', 'missing'), /start identity/);
+    assert.deepEqual(JSON.parse(JSON.stringify(execute('1234'))), { pid: 77, start: '1234' });
+    assert.throws(() => execute('missing'), /start identity/);
   });
   await test('existing backup transaction checkpoints stable policy but retains exact private bindings until verified', async () => {
     const f = existingFixture('stable-backup-flow', { stable: true });
@@ -1185,6 +1186,22 @@ async function main() {
     assert.equal(journal.reasonCode, refusal.code);
     assert.equal(fs.existsSync(path.join(f.root, 'recovery', 'existing-operation.json')), false);
     assert.equal(f.calls.some(call => call.args[0] === 'stop'), false);
+  });
+  await test('backup admission refusal without a baseline does not leave a false recovery gate', async () => {
+    const f = existingFixture('backup-admission-refusal', { stable: true });
+    const driver = f.driver();
+    const refusal = Object.assign(new Error('backup admission refusal'), { code: 'APP_STATE_UNVERIFIABLE' });
+    driver.beginOperation = () => { throw refusal; };
+    await assert.rejects(createHostUpdater(f.config, driver).backup('refused-checkpoint'), error => error === refusal);
+    const journal = readJson(path.join(f.root, 'status', 'operation.json'));
+    assert.equal(journal.state, 'failed');
+    assert.equal(journal.phase, 'prevalidation');
+    assert.equal(journal.error, refusal.message);
+    assert.equal(journal.reasonCode, refusal.code);
+    assert.equal(fs.existsSync(path.join(f.root, 'recovery', 'existing-operation.json')), false);
+    assert.equal(f.calls.some(call => call.args[0] === 'stop'), false);
+    await createHostUpdater(f.config, f.driver()).backup('verified-checkpoint');
+    assert.equal(readJson(path.join(f.root, 'status', 'operation.json')).state, 'checkpoint_created');
   });
   const sameVersionRelease = {
     ...release, version: product.version, minimumVersion: product.version,
