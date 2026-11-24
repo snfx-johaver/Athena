@@ -26,11 +26,24 @@ function transformNativeRequestContracts(sources) {
     if (!accepted.includes(hash(sources.get(name) || ''))) throw new Error(`Unqualified native request owner: ${name}`);
   }
   let search = sources.get('tool-search-CGFLo52n.mjs');
-  search = 'import { discoverySchema, prepareNativeToolResult } from "./snfx-native-tool-results.mjs";\n' + search;
+  search = 'import { discoverySchema, projectNativeDiscoveryResult, prepareNativeToolResult } from "./snfx-native-tool-results.mjs";\n' + search;
+  search = once(search, '\tconst serialized = serializeToolSearchControlResult(payload, options.compact);',
+    '\tconst serialized = serializeToolSearchControlResult(Array.isArray(payload) ? projectNativeDiscoveryResult(payload) : payload, options.compact);');
+  const batchFormatter = search.match(/function formatToolSearchBatchResponse\(results, networkContent\) \{[\s\S]+?\n\}\n(?=function shouldExposeControlTool)/)?.[0];
+  if (!batchFormatter) throw new Error('Native batch discovery formatter missing');
+  search = once(search, batchFormatter,
+    'function formatToolSearchBatchResponse(results, networkContent) {\n'
+      + '\tconst payload = { results };\n'
+      + '\tconst { text } = renderToolSearchControlText(JSON.stringify(projectNativeDiscoveryResult(payload), null, 2), networkContent);\n'
+      + '\tconst result = textResult(text, payload);\n'
+      + '\treturn networkContent ? attachInternalToolResultContentSource(result, "network") : result;\n}\n');
   search = once(search,
     '\t\tinput: entry.source === "openclaw" ? compactToolInputHint(entry.parameters) : "unknown",',
     '\t\tinput: entry.source === "openclaw" ? compactToolInputHint(entry.parameters) : "unknown",\n'
       + '\t\t...discoverySchema(resolveAgentToolExecutionSchema(entry.tool, entry.parameters)),');
+  search = once(search, '\t\tparameters: entry.parameters ?? {},',
+    '\t\tparameters: resolveAgentToolExecutionSchema(entry.tool, entry.parameters) ?? {},\n'
+      + '\t\tschemaCoverage: "complete",\n\t\tschemaInstruction: void 0,');
   search = once(search,
     '\treturn `Invalid arguments for tool "${entry.id}": ${details}.${hint}${signature}`;',
     '\tconst contract = discoverySchema(schema);\n'
