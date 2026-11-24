@@ -5,6 +5,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 tar gzi
 COPY --from=docker-client /usr/local/bin/docker /usr/local/bin/docker
 COPY --from=docker-client /usr/local/libexec/docker/cli-plugins/ /usr/local/libexec/docker/cli-plugins/
 WORKDIR /opt/athena
+COPY apps/operator/package*.json /tmp/athena-operator-dependencies/
+RUN npm ci --prefix /tmp/athena-operator-dependencies --omit=dev --ignore-scripts --no-audit --no-fund \
+    && mv /tmp/athena-operator-dependencies/node_modules ./node_modules \
+    && rm -rf /tmp/athena-operator-dependencies
 COPY apps/operator/ ./apps/operator/
 COPY apps/kometa-runner/runner.js ./apps/kometa-runner/runner.js
 COPY apps/media-worker/*.js apps/media-worker/accept.py ./apps/media-worker/

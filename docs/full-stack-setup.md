@@ -100,6 +100,14 @@ The native option is source-only; signed app updates do not upgrade the
 Gateway. An existing independently managed Gateway should stay with its owner;
 install core only and connect that Gateway in Admin instead.
 
+For an existing installation, ordinary independent DB/cache/native/worker
+restarts or replacements should not become permanent app-update blockers.
+The lifecycle guide's [stable service review and migration](athena-lifecycle.md#stable-service-review-and-migration)
+defines explicit service names, with actual identities/configuration captured
+only for each update/recovery operation. Existing app/database/native safeguards
+remain unchanged. Install the matching operator/host tools, configure the names,
+and qualify a new checkpoint; independent services remain operator-owned.
+
 Use `--generate-only` instead of `--start` only for artifact review. It builds
 and starts nothing, and is **not resumable by rerunning the installer**: a
 nonempty target is rejected. Manual completion then requires the ownership,
