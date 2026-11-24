@@ -177,8 +177,9 @@
         charts += card('Daily conversations', engagementSeries.length
           ? lineChart('LinkedIn daily engagement', labels, engagementSeries, cumulative)
           : empty('Daily engagement unavailable'));
-        charts += `<p class="si-footnote si-wide">${escape(li.note)} Interaction rate = (reactions + comments + reposts) / impressions.${li.unavailable.length ? ' Some metrics are not supported for this account.' : ''}</p>`;
-      } else charts = card('LinkedIn reporting', empty('Additional access needed', li.message), true);
+        charts += `<p class="si-footnote si-wide">${escape(li.note)} Interaction rate = (reactions + comments + reposts) / impressions.${li.unavailable.length ? ' Some metrics have no returned values for this period.' : ''}</p>`;
+      } else charts = card('LinkedIn reporting',
+        empty(li.state === 'no_data' ? 'No LinkedIn data' : 'LinkedIn report unavailable', li.message), true);
     } else if (tab === 'website') {
       kpis = webKpis();
       if (web.state === 'ready') {
