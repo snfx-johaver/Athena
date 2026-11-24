@@ -142,13 +142,23 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
 
   api.registerTool({
     name: "presentation_catalog",
-    description: "Read the existing SNFX widget IDs, enabled state and private board personas. Optional persona returns only that persona's canonical board targets and evidence adapters, without unrelated widgets. Does not read widget data or change layouts.",
-    parameters: objectSchema({ persona: text(64) }),
+    catalogMode: "direct-only",
+    description: "List existing SNFX widget IDs, titles and enabled state without reading their source data. Compact by default; use detail full only when widget descriptions or layout metadata are needed. Optional persona returns only that persona's canonical board targets and evidence adapters. Does not change layouts.",
+    parameters: objectSchema({
+      persona: text(64),
+      detail: { type: "string", enum: ["compact", "full"] },
+    }),
     async execute(_id, params) {
-      exactObject(params, ["persona"]);
+      exactObject(params, ["persona", "detail"]);
       if (params.persona !== undefined && !products.has(params.persona)) throw new Error("Unknown Council persona");
+      if (params.detail !== undefined && !["compact", "full"].includes(params.detail)) {
+        throw new Error("Unknown presentation catalog detail");
+      }
       const data = await catalog();
-      if (params.persona === undefined) return result(data);
+      if (params.persona === undefined) return result(params.detail === "full" ? data : {
+        ...data,
+        catalog: data.catalog.map(({ id, title, enabled }) => ({ id, title, enabled })),
+      });
       if (!data.boards.personas.includes(params.persona)) throw new Error("Council persona is unavailable");
       return result({
         version: data.version,
@@ -161,6 +171,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
 
   api.registerTool({
     name: "presentation_present_widget",
+    catalogMode: "direct-only",
     description: "Request opening, expanding, focusing or highlighting an existing enabled SNFX widget in the active native turn. Resolve/select a specific requested target with its native control when needed; this operation only presents the widget. The widget loads its own source. For display-only requests, briefly acknowledge the returned request and finish; do not add source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
     parameters: {
       ...objectSchema({
@@ -194,7 +205,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     api.registerTool({
       contextVersion: 2,
       create: context => ({
-        name, description,
+        name, description, catalogMode: "direct-only",
         parameters: { ...objectSchema({ widgetId: text(128) }), required: ["widgetId"] },
         async execute(_id, params) {
           const assertCurrent = () => {

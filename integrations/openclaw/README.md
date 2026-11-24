@@ -30,6 +30,42 @@ of those by itself.
 
 ## Native Frost guidance
 
+### Stock-image boundary and efficiency
+
+A stock deployment uses the official upstream image unchanged. Install Athena
+plugins through native plugin discovery from persistent external state, not by
+copying code into `/app/dist`, changing dependencies or building a derived image.
+The `--with-frost` source recipe uses the pinned stock Gateway image; optional
+Athena plugins live in persistent external state.
+App updates do not select or rebuild the independently operated Gateway.
+
+Check the installed release's schema and bundled documentation before applying
+online examples. In particular, 2026.11.3 does not support the later Tool Search
+`include`/`exclude` selectors. Do not patch core to emulate them. Its documented
+`catalogMode: "direct-only"` tool property lets the existing presentation plugin
+expose its four small controls directly, with ordinary native policy and
+invocation handling unchanged. Large board publication tools remain deferred.
+
+`presentation_catalog` returns complete widget IDs, titles and enabled states by
+default, without duplicating layout/image/description metadata in model context.
+Request `detail: "full"` explicitly when that metadata is needed. The
+authenticated browser catalog and persona-scoped board targets are unchanged.
+This changes capability presentation, not domain intent routing or turn ownership.
+
+Inspect native `/context detail` and actual run reports before changing context
+limits. Keep required preferences in injected bootstrap files and methods in
+on-demand skills; verify skill precedence instead of stacking contradictory rules.
+Native loop protection and compaction do not replace bounded source reads, and
+cache-TTL pruning must be checked against the actual provider's eligibility.
+Do not enable memory flushing, replace Keeper, switch models/providers, widen
+permissions or add workers merely as a generic performance adjustment.
+
+References: [Tool Search](https://docs.openclaw.ai/tools/tool-search),
+[context](https://docs.openclaw.ai/concepts/context),
+[skills](https://docs.openclaw.ai/tools/skills) and
+[session pruning](https://docs.openclaw.ai/concepts/session-pruning).
+Those online pages are rolling documentation, not proof of pinned-version support.
+
 ### Standard-first runtime upgrades
 
 Prefer stock native runtime behavior, bundled skills and configured
