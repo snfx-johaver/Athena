@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.64.0](https://github.com/snfx-johaver/Athena/compare/v5.63.0...v5.64.0) (2026-11-24)
+
+
+### Added
+
+* **architecture:** consolidate infrastructure actions and constraints ([11aebe2](https://github.com/snfx-johaver/Athena/commit/11aebe2bbae695cf9ac85494a25b885b9dd42c81))
+
 ## [5.63.0](https://github.com/snfx-johaver/Athena/compare/v5.62.2...v5.63.0) (2026-11-24)
 
 
