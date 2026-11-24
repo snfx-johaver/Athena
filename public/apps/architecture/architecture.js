@@ -1689,6 +1689,8 @@
       summary.prepend(icon);
     });
     paintExecutive(panel, model);
+    const actions = panel.querySelector('[data-architecture-actions]');
+    if (actions && window.mountArchitectureActions) window.mountArchitectureActions(actions);
   }
 
   function paintTab(host) {
@@ -1699,7 +1701,9 @@
     if (!panel || !tab) return;
     host.querySelector('.arch-root')?.classList.toggle('is-viewer-first', tab.id === 'flow');
     clearUniverses(host);
-    renderTabContent(panel, tab);
+    if (tab.id === 'actions' && panel.dataset.archTab === 'actions' && panel.querySelector('[data-architecture-actions]')) {
+      panel.dataset.archRevision = t.revision || '';
+    } else renderTabContent(panel, tab);
     paintRouting(host);
     panel.setAttribute('aria-labelledby', 'arch-tab-' + tab.id);
     host.querySelectorAll('.arch-tab').forEach(b => {
@@ -1796,6 +1800,10 @@
       Object.assign(state, section, { error: null });
       await readOperationalData(current);
       if (state === current && current.tab === 'ollama') await readOllama(host, true);
+      if (state === current && current.tab === 'actions') {
+        const actions = host.querySelector('[data-architecture-actions]');
+        if (actions && window.mountArchitectureActions) await window.mountArchitectureActions(actions, true);
+      }
       if (state !== current) return;
     } catch (err) {
       if (state !== current) return;
@@ -2028,6 +2036,9 @@
       const tabBtn = e.target.closest('.arch-tab');
       if (tabBtn) {
         state.tab = tabBtn.dataset.archTab;
+        const url = new URL(window.location.href);
+        url.searchParams.set('architectureTab', state.tab);
+        window.history.replaceState(window.history.state, '', url);
         paintTab(host);
         return;
       }
@@ -2093,7 +2104,10 @@
       return;
     }
 
-    if (!state.tab) state.tab = state.topology.tabs[0] && state.topology.tabs[0].id;
+    if (!state.tab) {
+      const requested = new URLSearchParams(window.location.search).get('architectureTab');
+      state.tab = state.topology.tabs.some(tab => tab.id === requested) ? requested : state.topology.tabs[0]?.id;
+    }
     list.forEach(host => {
       clearUniverses(host);
       host.innerHTML = shell(state.topology);
@@ -2108,6 +2122,9 @@
     await readOperationalData(current);
     if (state !== current) return;
     synchronizeArchitecture({ topology: state.topology, status: state.status }, state.readings, current);
+    if (new URLSearchParams(window.location.search).has('architectureTab')) {
+      list[0]?.closest('section[id]')?.scrollIntoView({ block: 'start' });
+    }
 
     if (state !== current) return;
     if (!state.deepLinkApplied) {
@@ -2152,6 +2169,24 @@
     }, POLL_MS);
   }
   window.loadArchitecture = loadArchitecture;
+
+  window.openArchitectureActions = async function (view = 'executive') {
+    const current = state;
+    await loadArchitecture(false);
+    if (state !== current || !state.topology?.tabs.some(tab => tab.id === 'actions')) {
+      return { ok: false, error: 'Architecture Actions is unavailable.' };
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set('architectureTab', 'actions');
+    url.searchParams.set('architectureView', ['executive', 'markdown', 'history'].includes(view) ? view : 'executive');
+    window.history.replaceState(window.history.state, '', url);
+    state.tab = 'actions';
+    const host = Array.from(hosts())[0];
+    if (!host) return { ok: false, error: 'Architecture Actions is unavailable.' };
+    paintTab(host);
+    host.closest('section[id]')?.scrollIntoView({ block: 'start' });
+    return { ok: true, key: 'grid', boardSlug: 'openclaw-grid-presentation-actions' };
+  };
 
   window.openArchitectureComponent = async function (id) {
     if (typeof id !== 'string' || !id) return { ok: false, error: 'A component ID is required.' };

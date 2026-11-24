@@ -21,7 +21,7 @@ const executive = {
   kpis: [{ id: 'zero', label: 'Measured failures', value: '0', measured_at: '2026-11-11T11:00:00Z' }],
 };
 const board = {
-  slug: 'openclaw-grid-presentation-infrastructure-pulse', agent_key: 'grid', visibility: 'private',
+  slug: 'openclaw-grid-presentation-actions', agent_key: 'grid', visibility: 'private',
   metadata: { action_runtime: 'openclaw', trust_domain: 'private' },
 };
 let checks = 0;
@@ -62,6 +62,60 @@ function actionHarness(fetchImpl) {
   return { queue, button, state, status, renders: () => renders };
 }
 async function main() {
+  await check('Architecture Actions merges retained GRID findings and controls without refreshing old evidence', () => {
+    const make = (slug, checksum) => ({ ...board, slug, checksum, body_html: '<p>Retained source report</p>',
+      metadata: { ...board.metadata, executive: structuredClone(executive), action_items: [{
+        id: 'inspect', capability: 'investigation.run', target: { operation: 'infrastructure.inspect' },
+      }] } });
+    const first = make('openclaw-grid-presentation-infrastructure-pulse', 'a'.repeat(64));
+    const second = make('openclaw-grid-presentation-graphs-insights', 'b'.repeat(64));
+    second.metadata.executive.as_of = '2026-11-10T11:00:00Z';
+    second.metadata.executive.items.push({ id: 'topology-only', type: 'issue', title: 'Uninspected network segment' });
+    const input = [first, second];
+    const before = structuredClone(input);
+    const merged = ui.mergeGridBoards(input);
+    assert.equal(merged.slug, ui.gridActionsSlug);
+    assert.equal(merged.sourceBoards.length, 2);
+    assert.equal(merged.actionControls.length, 1, 'Do not duplicate the shared inspection command');
+    assert.equal(merged.metadata.executive.items.length, executive.items.length + 1);
+    assert.equal(merged.metadata.executive.kpis.length, executive.kpis.length);
+    assert.equal(merged.metadata.executive.source_sections.length, executive.source_sections.length);
+    assert.equal(merged.metadata.executive.as_of, '2026-11-10T11:00:00.000Z');
+    const control = merged.actionControls[0];
+    assert.equal(control.board.checksum, first.checksum);
+    const html = ui.render({ board: merged, executive: merged.metadata.executive, now,
+      actionControls: { [control.key]: '<button>Inspect now</button>' } });
+    assert.equal(html.split('Inspect now').length - 1, 1);
+    assert.match(html, /Uninspected network segment/);
+    assert.match(html, /boardFollowup=openclaw-grid-presentation-infrastructure-pulse/);
+    assert.deepEqual(input, before);
+    const withHistory = ui.mergeGridBoards(input, {
+      actions: [{ board_slug: second.slug, item_id: 'inspect', status: 'queued' }],
+    });
+    assert.equal(withHistory.actionControls.length, 2, 'An existing source-bound request must remain reviewable');
+  });
+  await check('the single new Actions publication supersedes legacy findings but retains their histories and existing actions', () => {
+    const legacy = { ...board, slug: 'openclaw-grid-presentation-infrastructure-pulse',
+      metadata: { ...board.metadata, executive: structuredClone(executive), action_items: [{
+        id: 'inspect', capability: 'investigation.run', target: { operation: 'infrastructure.inspect' },
+      }] } };
+    const current = { ...board, metadata: { ...board.metadata, executive: {
+      ...executive, items: [{ id: 'new', title: 'New inspection finding', type: 'issue' }],
+    } } };
+    const merged = ui.mergeGridBoards([legacy, current], {
+      actions: [{ board_slug: legacy.slug, item_id: 'inspect', status: 'queued' }],
+    });
+    assert.deepEqual(merged.sourceBoards, [current]);
+    assert.equal(merged.historyBoards.length, 2);
+    assert.equal(merged.actionControls[0].board, legacy);
+    assert.deepEqual(merged.metadata.executive.items.map(item => item.title), ['New inspection finding', 'Expired restore proof']);
+    for (const altered of [
+      { ...legacy, agent_key: 'forge' }, { ...legacy, visibility: 'public' },
+      { ...legacy, metadata: { ...legacy.metadata, trust_domain: 'work' } },
+      { ...legacy, metadata: { ...legacy.metadata, action_runtime: 'scout' } },
+    ]) assert.equal(ui.mergeGridBoards([altered]), null);
+    assert.equal(ui.mergeGridBoards([]), null);
+  });
   await check('only architecture products appear, with one backing board per product and trust domain', () => {
     const old = { ...board, slug: 'openclaw-grid-runtime' };
     const current = { ...board, metadata: { ...board.metadata, trust_domain: 'private', board_structure_version: 2 } };
@@ -94,7 +148,7 @@ async function main() {
     assert.deepEqual(ui.visibleBoards([duplicate, team]), [team], 'Keep the source-bound HUB team identity');
     const products = require('../public/js/frost/boardProducts');
     assert.equal(products.title({ ...team, title: 'One-on-One Prep Board' }), 'Team Pulse');
-    assert.equal(products.title({ ...current, title: 'Infrastructure status - date' }), 'Infra Pulse');
+    assert.equal(products.title({ ...current, title: 'Infrastructure status - date' }), 'Infrastructure Actions');
     assert.equal(products.find({ ...current, agent_key: 'constructor' }), null);
   });
   await check('compact rows remove duplicate descriptions while full context and follow-up stay accessible', () => {
@@ -123,7 +177,7 @@ async function main() {
     const html = render({ executive: { ...executive, items: [item] } });
     assert.match(html, /href="https:\/\/example.org\/article"/);
     assert.match(html, /data-eb-action="inspect"/);
-    assert.match(html, /boardFollowup=openclaw-grid-presentation-infrastructure-pulse/);
+    assert.match(html, /boardFollowup=openclaw-grid-presentation-actions/);
     assert.match(html, /<textarea readonly/);
     const work = render({ board: { ...board, metadata: { action_runtime: 'scout', trust_domain: 'work' } },
       executive: { ...executive, items: [item] } });
@@ -164,7 +218,7 @@ async function main() {
       return { input, started, opened, errors };
     }
     const result = await run();
-    assert.match(result.input.value, /Infra Pulse: Current finding/);
+    assert.match(result.input.value, /Infrastructure Actions: Current finding/);
     assert.match(result.input.value, /reviewed checksum: b{64}/);
     assert.equal(result.started, 1);
     assert.equal(result.opened, 1);

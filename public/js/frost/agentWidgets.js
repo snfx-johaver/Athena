@@ -34,7 +34,9 @@ export function agentBoardSummary(key, data, now = Date.now()) {
   if (!catalogue || !executive) throw new Error('Canonical board presentation is unavailable');
   const available = boardRecords(data.boards?.boards);
   const definitions = catalogue.definitions[key] || [];
-  const canonical = available ? executive.visibleBoards(data.boards.boards)
+  const merged = available && key === 'grid' ? executive.mergeGridBoards(data.boards.boards) : null;
+  const canonical = available ? executive.visibleBoards(merged
+    ? [...data.boards.boards.filter(board => !executive.gridSources([board]).length), merged] : data.boards.boards)
     .filter(board => canonicalAgentKey(board.agent_key) === key
       && board.metadata?.profile_board !== true && catalogue.find(board)) : [];
   const products = definitions.filter(product => !product.destination).map(product => ({
@@ -425,6 +427,8 @@ export async function openAgentDestination(template, component, {
   boardView = 'actions',
   fetchImpl = globalThis.fetch,
 } = {}) {
+  const gridActions = template === 'command' && component === 'grid';
+  if (gridActions) { template = 'architecture'; component = null; }
   const destination = sectionDestination(template, doc);
   if (!destination) {
     if (doc.body?.dataset.frostStandalone !== 'true'
@@ -442,6 +446,10 @@ export async function openAgentDestination(template, component, {
         return { ok: false, error: 'Section is unavailable or ambiguous.' };
       }
       const params = new URLSearchParams();
+      if (gridActions) {
+        params.set('architectureTab', 'actions');
+        params.set('architectureView', ['executive', 'markdown', 'history'].includes(boardView) ? boardView : 'executive');
+      }
       if (template === 'command' && component) {
         params.set('frostTab', component);
         if (boardSlug) {
@@ -456,6 +464,15 @@ export async function openAgentDestination(template, component, {
     } catch (error) {
       return { ok: false, error: `Could not open section: ${error.message}` };
     }
+  }
+  if (gridActions) {
+    if (typeof win.openArchitectureActions !== 'function') {
+      return { ok: false, error: 'Architecture Actions navigation is unavailable.' };
+    }
+    const result = await win.openArchitectureActions(boardView);
+    if (!result.ok) return result;
+    leave();
+    return result;
   }
   if (template === 'command' && component && typeof win.openFrostAgentBoard === 'function') {
     const result = await win.openFrostAgentBoard(component, boardSlug, boardSlug ? boardView : 'executive');
@@ -664,10 +681,12 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
           coverage.append(meter, text('span', '', `${report.available}/${report.sources} sources`));
           preview.append(coverage);
         } else preview.append(text('p', 'frost-cc-agent-note', 'Source coverage unverified'));
-        const items = Array.isArray(board.metadata?.action_items) ? board.metadata.action_items : [];
+        const controls = board.actionControls || (Array.isArray(board.metadata?.action_items)
+          ? board.metadata.action_items.map(item => ({ board, item, key: item.id })) : []);
         const shownActions = new Set();
         for (const item of report.attention) {
-          const id = `${board.slug}:${item.id}`;
+          const sourceBoard = board.sourceBoards?.includes(item.sourceBoard) ? item.sourceBoard : board;
+          const id = `${sourceBoard.slug}:${item.id}`;
           const details = document.createElement('details');
           details.className = 'frost-cc-agent-followup';
           details.open = expandedFollowups.has(id);
@@ -684,15 +703,15 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
             context.append(link);
           }
           const bound = typeof item.action_id === 'string' && item.action_id
-            ? items.find(action => action?.id === item.action_id) : null;
-          if (bound) { shownActions.add(bound.id); actionNavigation(context, bound, board); }
-          const privateRuntime = board.visibility === 'private'
-            && board.metadata?.action_runtime === 'openclaw' && board.metadata?.trust_domain === 'private';
-          const workRuntime = board.metadata?.action_runtime === 'scout' && board.metadata?.trust_domain === 'work';
+            ? controls.find(control => control.key === item.action_id) : null;
+          if (bound) { shownActions.add(bound.key); actionNavigation(context, bound.item, bound.board); }
+          const privateRuntime = sourceBoard.visibility === 'private'
+            && sourceBoard.metadata?.action_runtime === 'openclaw' && sourceBoard.metadata?.trust_domain === 'private';
+          const workRuntime = sourceBoard.metadata?.action_runtime === 'scout' && sourceBoard.metadata?.trust_domain === 'work';
           const prompt = document.createElement('textarea');
           prompt.readOnly = true;
           prompt.rows = 4;
-          prompt.value = globalThis.SNFXExecutiveBoards.followupPrompt(board, item);
+          prompt.value = globalThis.SNFXExecutiveBoards.followupPrompt(sourceBoard, item);
           prompt.setAttribute('aria-label', `Reviewed follow-up prompt for ${item.title}`);
           const copy = text('button', 'frost-cc-widget-link', workRuntime ? 'Copy for Scout' : 'Copy follow-up prompt');
           copy.type = 'button';
@@ -710,7 +729,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
           context.append(prompt, copy);
           if (privateRuntime) {
             const review = text('a', 'frost-cc-widget-link', 'Review in Frost');
-            review.href = `/frost?boardFollowup=${encodeURIComponent(board.slug)}&boardItem=${encodeURIComponent(item.id)}`;
+            review.href = `/frost?boardFollowup=${encodeURIComponent(sourceBoard.slug)}&boardItem=${encodeURIComponent(item.id)}`;
             review.title = 'Re-read the current private item and prepare a draft. You review and send it; existing approvals still apply.';
             context.append(review);
           }
@@ -725,7 +744,9 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
         const links = document.createElement('div');
         links.className = 'frost-cc-agent-report-links';
         navigation(links, report.open ? `Review ${report.open} open items` : 'Open report', board.slug);
-        for (const item of items.filter(item => !shownActions.has(item?.id)).slice(0, 2)) actionNavigation(links, item, board);
+        for (const control of controls.filter(control => !shownActions.has(control.key)).slice(0, 2)) {
+          actionNavigation(links, control.item, control.board);
+        }
         preview.append(links);
         section.append(preview);
       }

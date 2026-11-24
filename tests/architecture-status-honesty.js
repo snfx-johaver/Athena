@@ -599,7 +599,61 @@ async function main() {
 
   check('routing is second without a redundant framework tab', () => {
     assert.deepStrictEqual(topology.TABS.map(tab => tab.id),
-      ['now', 'flow', 'ollama', 'agent-fabric', 'proposed', 'evidence']);
+      ['now', 'flow', 'actions', 'ollama', 'agent-fabric', 'evidence']);
+  });
+
+  check('saved fabric and constraints become one executive view without repeating shipped limits', () => {
+    const base = topology.getTopology();
+    const instance = {
+      profile: 'migrated', system: base.system, routing: base.routing,
+      tabs: ['agent-fabric', 'proposed'].map(id => ({
+        id, label: id, html: fs.readFileSync(
+          path.join(ROOT, 'tests/fixtures/architecture-legacy-tabs', id + '.html'), 'utf8'),
+      })),
+    };
+    const before = structuredClone(instance);
+    const projected = topology.getTopology({ instance });
+    const fabric = projected.tabs.find(tab => tab.id === 'agent-fabric');
+    assert.equal(fabric.label, 'Fabric & Constraints');
+    assert.equal(fabric.html, base.tabs.find(tab => tab.id === 'agent-fabric').html);
+    assert.ok(!projected.tabs.some(tab => tab.id === 'proposed'));
+    for (const text of ['Conversation to outcome', 'Clear ownership', 'Operating constraints', 'Recovery',
+      'synthesis is serialized', 'visibility before ranking', 'grant no new permission',
+      'Missing logs or metrics mean unknown', 'Container state does not certify applications']) {
+      assert.equal(fabric.html.split(text).length - 1, 1, text + ' must appear once');
+    }
+    assert.deepStrictEqual(instance, before);
+    assert.deepStrictEqual(topology.getTopology({ instance: { ...instance, tabs: projected.tabs } }).tabs,
+      projected.tabs);
+    instance.tabs[0].html = '<p>Local execution note.</p>';
+    const customized = topology.getTopology({ instance }).tabs[0];
+    assert.match(customized.html, /Local execution note/);
+    assert.match(customized.html, /Operating constraints/);
+    assert.match(customized.html, /synthesis is serialized/);
+  });
+
+  check('consolidation retains local notes and works when only the old constraints tab exists', () => {
+    const base = topology.getTopology();
+    for (const includeFabric of [false, true]) {
+      const instance = {
+        profile: 'custom', system: base.system, routing: base.routing,
+        tabs: [
+          ...(includeFabric ? [{ id: 'agent-fabric', label: 'Local fabric',
+            html: '<p>Local execution note.</p>' }] : []),
+          { id: 'proposed', label: 'Local constraints', html: '<p>Local capacity note.</p>' },
+          base.tabs.find(tab => tab.id === 'evidence'),
+        ],
+      };
+      const before = structuredClone(instance);
+      const projected = topology.getTopology({ instance });
+      assert.deepStrictEqual(projected.tabs.map(tab => tab.id), ['agent-fabric', 'evidence', 'actions', 'ollama']);
+      assert.match(projected.tabs[0].html, /Local capacity note/);
+      if (includeFabric) assert.match(projected.tabs[0].html, /Local execution note/);
+      else assert.match(projected.tabs[0].html, /Operating constraints/);
+      assert.deepStrictEqual(instance, before);
+      assert.deepStrictEqual(topology.getTopology({ instance: { ...instance, tabs: projected.tabs } }).tabs,
+        projected.tabs);
+    }
   });
 
   check('direct-first platform guidance refreshes saved fabric tabs without replacing local content', () => {

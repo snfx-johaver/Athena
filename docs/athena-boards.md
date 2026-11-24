@@ -6,14 +6,21 @@ Boards UI, Council configuration, Executive / Markdown / History
 views remain available. Roles appear once, in architecture order; producer
 categories and the duplicate Recent Activity list are not separate products.
 Shared roles retain WORK (Scout) and PRIVATE (OpenClaw) lists. CURATOR is a link
-to Media, not another media dashboard.
+to Media, not another media dashboard. GRID links to **Architecture > Actions**
+(third tab), where one Infrastructure Actions page replaces Topology, trends &
+causal insights and Infra Pulse. Executive / Markdown / History are retained
+there, including source-bound approvals, follow-ups, action receipts and both
+legacy publication histories. New private GRID publications use only board ID
+`actions` (`openclaw-grid-presentation-actions`); retained legacy reports are
+readable evidence, not additional publication targets.
 
 Executive findings contain their source-bound controls directly, once per action
 identity. Unbound commands appear as available controls in the same overview,
 not invented outstanding obligations or KPI counts. Pending requests, errors,
 approval/send previews and resolved-item reopen controls remain accessible.
 Team Pulse retains its employee preparation and source context within Executive.
-Older Actions deep links resolve to Executive; there is no separate Actions tab.
+Older board-view Actions deep links resolve to Executive; Architecture's Actions
+tab is the consolidated infrastructure destination, not a fourth board subview.
 
 Agent widgets use the same canonical product catalogue and executive source/
 freshness model as Boards. Compact previews keep Work and Private assessments
@@ -27,7 +34,8 @@ Work items offer a Scout prompt and never enter private OpenClaw. Bound actions
 open their existing board review/approval flow; copying or opening a draft does
 not send a command. ENVOY draft links remain disabled unless server readiness is
 explicitly confirmed.
-CURATOR opens Media instead of reproducing its report. Saved widget IDs, rail/
+CURATOR opens Media and GRID opens Architecture Actions instead of reproducing
+their reports. Saved widget IDs, rail/
 floating placement and minimization remain unchanged. Refresh rereads sources;
 it neither runs an automation nor makes a dated assessment fresh.
 
@@ -40,8 +48,8 @@ Generated generic private refresh instructions request only their own
 `presentation_catalog({"persona":"..."})` and discover exact tools with limit 1.
 They do not load the full widget inventory before source reads. This bounds
 discovery context; it does not by itself qualify a model-authored report or
-repair unavailable source access. Existing jobs require a reviewed message-only
-update and real source/publication acceptance before this is a live repair.
+repair unavailable source access. Existing jobs require a reviewed update and
+real source/publication acceptance before this is a live repair.
 
 ## Publishing contract
 
@@ -340,14 +348,30 @@ No live source, job, credential or schedule is altered by editing this repo.
    `AUTOMATIONS` `enabled:false`/`schedule:null` values are catalogue defaults,
    not a live inventory. Regenerate each matching job's message with
    `buildNativeAutomation(persona, {cron: existingCron, timeZone: existingZone})`
-   and use `nativeArguments.at(-1)` as its message. Preserve actual cadence,
-   time zone, delivery and enabled state. Use the existing revision-guarded
+   and use `nativeArguments.at(-1)` as its message. Except for the GRID change
+   below, preserve actual cadence, time zone, delivery and enabled state. Use the existing revision-guarded
    `guidance-sync.cjs` `cronMessagePatch(job, message)` when applying native
    `cron.update`, then read back the exact new message and unchanged scheduling
    fields. Never overwrite a concurrent revision or create duplicate jobs.
+
+   GRID specifically refreshes **twice daily at 08:00 and 20:00 in its existing
+   selected time zone**, publishing one source-backed Actions report. Read the
+   existing `frost-private-grid-boards` job using native `cron.get`; apply
+   `gridActionsCronPatch(job)` from `frost-core/automations.cjs` through native
+   `cron.update`. The patch requires the actual ID/configRevision and isolated
+   main-agent, no-delivery job; it enables that job and replaces only its cron
+   expression and refresh message. Re-read with `cron.get`, then require
+   `verifyGridActionsCronReadback(before, after)` to confirm the new revision,
+   exact schedule/message, future next-run time and preserved definition/receipts.
+   On conflict or mismatch, stop and reread; do not retry an uncertain update.
+   This is a deliberate schedule change, not the generic message-only path.
+   Fresh onboarding still prepares disabled jobs; catalogue defaults do not
+   activate the schedule or prove source freshness. Browser rereads every
+   45 seconds and manual refresh only retrieve the last accepted assessment.
 4. Explicitly retire redundant **board refresh** schedules: standalone CURATOR
    media publication, private ATLAS work reporting, and any old deterministic
-   publisher overlapping the same canonical products. Do not disable other
+   publisher overlapping the same canonical products, including any separate
+   old GRID pulse/topology producers. Do not disable other
    CURATOR media maintenance or unrelated ATLAS work jobs. Consolidate output
    targets, not source history. A scoped one-job listing is not proof of the
    complete Gateway inventory; report uninspected schedules as unknown.

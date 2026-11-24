@@ -812,6 +812,13 @@
 
 /* ---- focused tab content ------------------------------------------------ */
 
+.arch-actions {
+  --fcc-accent: var(--f-accent);
+  --fcc-surface: var(--surface-glass-strong);
+  --fcc-surface-raised: var(--surface-raised);
+  min-width: 0;
+}
+
 .arch-panel {
   display: grid;
   gap: 7px;

@@ -2,6 +2,8 @@
 
 const { PERSONAS } = require('./personas.cjs');
 const { definitions: boardProducts } = require('../../../public/js/frost/boardProducts');
+const { isDeepStrictEqual } = require('node:util');
+const GRID_ACTIONS_CRON = '0 8,20 * * *';
 
 const NEXUS_SOURCE_GUIDANCE = [
   'NEXUS source-backed refresh: determine the actual current date/time in the configured job schedule time zone. Date the combined Daily Brief + Open Loops board and state the checked time range. Use executive schema_version 1 with as_of, stale_after at the next daily refresh, items and source_sections, following the discovered publication contract.',
@@ -23,7 +25,7 @@ const deferredWork = {
 
 const DOMAIN_SOURCE_GUIDANCE = Object.freeze({
   sentinel: 'Risk & Assurance: inspect attributable exposure, access, recovery and backup evidence; a configured backup is not a tested restore. Boundary Watch: compare current observed permissions and trust boundaries with maintained policy, separating actual changes, intentional restrictions and uninspected areas. Do not invent risk scores or a clean bill of health.',
-  grid: 'Discover infrastructure_inspect and invoke its exact returned tool ID with {}. This is the configured read-only infrastructure evidence adapter; do not substitute a fictional run_grid_inspection skill or claim the tool is absent from an old worker contract. Infra Pulse: distinguish inventory membership, process state, API reachability and application health. Topology, Trends & Causal Insights: chart only real comparable measurements with units, timestamps and the same scope; a single snapshot is not a trend or proof of causation. Preserve disconnected, unknown and uninspected records rather than dropping them.',
+  grid: 'Discover infrastructure_inspect and invoke its exact returned tool ID with {} once. This is the configured read-only infrastructure evidence adapter; do not substitute a fictional run_grid_inspection skill or claim the tool is absent from an old worker contract. Publish ONE Infrastructure Actions report in Architecture > Actions, combining infrastructure pulse, topology, capacity and material insights without duplicate findings, source sections, KPIs or inspection controls. Distinguish inventory membership, process state, API reachability and application health. Chart only real comparable measurements with units, timestamps and the same scope; a single snapshot is not a trend or proof of causation. Preserve disconnected, unknown and uninspected records rather than dropping them. For each material exception give its impact, evidence and one concrete proposed next step; retain stable item IDs, and owner/due date only when evidenced. Set stale_after to the next 08:00 or 20:00 refresh in the configured schedule time zone, not a new freshness timestamp for old source data. Do not publish infrastructure-pulse or graphs-insights separately.',
   hearth: 'Household Pulse: use actual configured household device/state reads; distinguish unavailable sensors, freshness and partial room coverage. Communication: discover messaging_readiness by exact name with tool_search limit:1 and invoke the returned ID through tool_call with {} once. Only accept schemaVersion:1, channel:whatsapp, connected:boolean, observedAt and scope:connection-only from its structured result. Preserve the actual observedAt. This is only the source-reported WhatsApp connection flag, not history authorization, send readiness or successful delivery. Errors, denied/malformed evidence and unavailable tools mean unavailable, never disconnected. Do not query raw whatsapp__get_connection_status or private history to work around the status-only path; do not infer Signal status from WhatsApp or transport reachability. Inspect only supported connector readiness unless message content retrieval is independently authorized and necessary; do not infer unread counts, recent contacts or successful delivery from connector status. No pairing, sends or security-sensitive controls.',
   atlas: 'CTO Pulse: use attributable current public/private-approved technology sources, with short strategic implications and clearly marked inference. Learning & Readiness: separate recorded learning activity and demonstrated readiness from proposed learning; never invent completion percentages. Corporate sources remain Scout-only; this private job cannot substitute a work-source report.',
   forge: 'Discover repository_inspect and invoke its exact returned tool ID with {}. It reads only the Admin-configured repository using the app-held credential, not an unavailable generic github plugin or assumed native gh login. Repository Status: preserve repository identity, observed ref/SHA, actual CI state, open changes, links and checked time; workflow results for another SHA are not validation of the current commit. Use currentHeadChecks when supplied: it separately queries the exact observed SHA, so absence from checks (the recent-activity sample) is not absence of a current-head run. Preserve its total and truncation limits; no recorded run is not a failing check or proof of merge readiness. Build & Delivery: distinguish a proposed plan, committed source, passing checks, merged code and deployed verified behavior. GitHub evidence cannot verify the running deployment. Work/Scout source gaps cannot be filled with private repository data. Do not read arbitrary filesystem paths, widen GitHub grants, push, deploy or infer deployment from a tag.',
@@ -53,6 +55,7 @@ function buildNativeAutomation(personaId, { cron, timeZone = 'UTC' } = {}) {
   if (typeof cron !== 'string' || !cron.trim() || cron.length > 256 || /[\r\n]/.test(cron)) {
     throw new Error('An explicit native cron expression is required');
   }
+  if (personaId === 'grid') cron = GRID_ACTIONS_CRON;
   new Intl.DateTimeFormat('en', { timeZone }).format();
   const message = personaId === 'pulse' ? [
     'You are Frost, native main, refreshing the two canonical private PULSE boards with source-generated facts.',
@@ -114,4 +117,36 @@ function buildNativeAutomation(personaId, { cron, timeZone = 'UTC' } = {}) {
   };
 }
 
-module.exports = { AUTOMATIONS, buildNativeAutomation, NEXUS_SOURCE_GUIDANCE, DOMAIN_SOURCE_GUIDANCE };
+function gridActionsCronPatch(job) {
+  if (job?.name !== 'frost-private-grid-boards' || job.agentId !== 'main'
+      || job.sessionTarget !== 'isolated' || job.payload?.kind !== 'agentTurn'
+      || job.delivery?.mode !== 'none' || job.schedule?.kind !== 'cron'
+      || typeof job.schedule.tz !== 'string' || !job.id || !job.configRevision) {
+    throw new Error('Expected the revisioned isolated private GRID refresh with its explicit time zone and no delivery');
+  }
+  const definition = buildNativeAutomation('grid', { cron: GRID_ACTIONS_CRON, timeZone: job.schedule.tz });
+  return { id: job.id, expectedConfigRevision: job.configRevision, patch: {
+    enabled: true,
+    schedule: { ...job.schedule, expr: GRID_ACTIONS_CRON },
+    payload: { kind: 'agentTurn', message: definition.nativeArguments.at(-1) },
+  } };
+}
+
+function verifyGridActionsCronReadback(before, after, now = Date.now()) {
+  const { patch } = gridActionsCronPatch(before);
+  const expected = { ...before, ...patch, payload: { ...before.payload, ...patch.payload } };
+  const definition = job => {
+    const { configRevision, updatedAtMs, state, ...rest } = job;
+    const { nextRunAtMs, ...receipts } = state || {};
+    return { ...rest, state: receipts };
+  };
+  if (!after?.configRevision || after.configRevision === before.configRevision
+      || !Number.isFinite(after.state?.nextRunAtMs) || after.state.nextRunAtMs <= now
+      || !isDeepStrictEqual(definition(expected), definition(after))) {
+    throw new Error('GRID Actions schedule/message readback or preserved job definition failed');
+  }
+  return true;
+}
+
+module.exports = { AUTOMATIONS, buildNativeAutomation, NEXUS_SOURCE_GUIDANCE, DOMAIN_SOURCE_GUIDANCE,
+  GRID_ACTIONS_CRON, gridActionsCronPatch, verifyGridActionsCronReadback };

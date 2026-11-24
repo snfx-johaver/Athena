@@ -493,7 +493,7 @@ check('a board with no visibility field is PRIVATE', () => {
 });
 
 check('ingest passes effective publication visibility into canonical operational catalogue', () => {
-  const raw = { slug: 'openclaw-grid-presentation-infrastructure-pulse', agent_key: 'grid',
+  const raw = { slug: 'openclaw-grid-presentation-actions', agent_key: 'grid',
     metadata: { producer: 'openclaw', action_runtime: 'openclaw' } };
   assert.strictEqual(norm(raw).metadata.action_items.length, 1);
   for (const fields of [{ public: true }, { visibility: 'public' }, { visibility: 'authenticated' }]) {

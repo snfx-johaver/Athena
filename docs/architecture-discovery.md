@@ -4,6 +4,26 @@ Architecture is an authenticated infrastructure view, not another agent runtime.
 OpenClaw continues to own reasoning, native tools, identity and admission.
 Refresh never runs inference, scans subnets or mutates infrastructure.
 
+**Fabric & Constraints** combines execution flow, ownership, operating limits
+and recovery in one executive view. Saved Agent fabric and Active constraints
+tabs are consolidated on read; local notes are preserved without rewriting
+the stored instance configuration.
+
+**Actions**, the third Architecture tab, merges GRID infrastructure findings,
+topology insights and follow-ups into one actionable page. Executive, Markdown
+and History remain subtabs. Existing source reports and action receipts stay
+intact; controls still submit against their original source checksum. Boards
+and GRID widgets link here instead of duplicating the reports. A new native
+`grid/actions` publication supersedes the retained reports without deleting
+their history or recorded action requests.
+
+The browser rereads published boards every 45 seconds; **Refresh now** also
+rereads action state. Neither runs inference nor makes old evidence fresh.
+Native GRID refresh preparation uses 08:00 and 20:00 in the selected schedule
+time zone. Existing installations require the guarded job update and real
+source/publication readback in [Boards deployment](athena-boards.md#deployment-and-verification);
+repository defaults are not evidence of an active live schedule.
+
 **Whole stack status** filters the component list using the same evidence
 classification as the blueprint counts: live, logging, down, unknown, stale,
 configured, standby, disabled or degraded. Empty matches are explicit, and

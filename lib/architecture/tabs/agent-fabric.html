@@ -12,7 +12,7 @@
 <!-- architecture-alignment:end -->
 <div class="zone green">
   <h2>Clear ownership</h2>
-  <div class="grid g3">
+  <div class="grid g2">
     <div class="node g"><span class="dot" data-arch-node="openclaw-agent-runtime"></span>
       <div class="t">OpenClaw</div><div class="d">Reasoning, native tools, sessions and workspace memory.</div></div>
     <div class="node b"><span class="dot" data-arch-node="agent-fabric-api"></span>
@@ -23,6 +23,16 @@
       <div class="t">Redis / BullMQ</div><div class="d">Dispatch, not durable truth. Failed dispatch remains a failed task.</div></div>
   </div>
 </div>
+<!-- fabric-constraints:start -->
+<div class="zone amber">
+  <h2>Operating constraints</h2>
+  <div class="grid g3">
+    <div class="node a"><div class="t">Voice &amp; capacity</div><div class="d">Local models, Whisper and XTTS share GPU capacity; synthesis is serialized. Echo cancellation and interruption depend on the microphone, speakers and room.</div></div>
+    <div class="node b"><div class="t">Permission-aware RAG</div><div class="d">Blog posts only; visibility before ranking, with blog citations. Tool discovery and adapter readiness grant no new permission.</div></div>
+    <div class="node b"><div class="t">Evidence, not assurance</div><div class="d">Missing logs or metrics mean unknown, not failure. Container state does not certify applications, VPN peers, backups or storage redundancy.</div></div>
+  </div>
+</div>
+<!-- fabric-constraints:end -->
 <div class="zone blue">
   <h2>Recovery</h2>
   <div class="grid g3">

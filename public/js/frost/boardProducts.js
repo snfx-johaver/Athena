@@ -3,7 +3,7 @@
   const rows = {
     sentinel: [['risk-assurance', 'Risk & Assurance', 'private work', 'sentinel-status'], ['boundary-watch', 'Boundary Watch', 'private work', 'sentinel-boundary-watch']],
     curator: [['media-pulse', 'Media Pulse', 'private']],
-    grid: [['infrastructure-pulse', 'Infra Pulse', 'private'], ['graphs-insights', 'Topology, trends & causal insights', 'private']],
+    grid: [['actions', 'Infrastructure Actions', 'private']],
     hearth: [['household-pulse', 'Household Pulse', 'private'], ['communication', 'Communication', 'private']],
     atlas: [['cto-pulse', 'CTO Pulse', 'work', 'atlas-cto-radar'], ['learning-readiness', 'Learning & readiness', 'work', 'atlas-learning-readiness']],
     nexus: [['daily-brief', 'Daily Brief + Open Loops', 'private work', 'nexus-daily-brief']],

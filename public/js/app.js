@@ -1343,6 +1343,12 @@
 
   function frostBoardViewUrl(board, view) {
     const url = new URL(window.location.href);
+    if (board.sourceBoards) {
+      for (const key of ['frostTab', 'frostBoard', 'frostView', 'frostPerson']) url.searchParams.delete(key);
+      url.searchParams.set('architectureTab', 'actions');
+      url.searchParams.set('architectureView', view);
+      return url.href;
+    }
     url.searchParams.set('frostTab', frostState.activeTab);
     url.searchParams.set('frostBoard', board.slug);
     url.searchParams.set('frostView', view);
@@ -1366,6 +1372,7 @@
 
   function frostBoardViewTabs(activeView, board) {
     if (activeView === 'actions') activeView = 'executive';
+    const prefix = board?.sourceBoards ? 'architecture' : 'fcc';
     const tabs = [
       ['executive', 'Executive'],
       ['markdown', 'Markdown'],
@@ -1375,8 +1382,8 @@
       tabs.map(tab => '<button type="button" role="tab" class="fcc-board-view' +
         (activeView === tab[0] ? ' is-active' : '') + '" aria-selected="' +
         (activeView === tab[0] ? 'true' : 'false') + '" tabindex="' +
-        (activeView === tab[0] ? '0' : '-1') + '" id="fcc-view-' + tab[0] +
-        '" aria-controls="fcc-board-view-panel" data-fcc-view="' + tab[0] + '">' +
+        (activeView === tab[0] ? '0' : '-1') + '" id="' + prefix + '-view-' + tab[0] +
+        '" aria-controls="' + prefix + '-board-view-panel" data-fcc-view="' + tab[0] + '">' +
         escapeHtml(tab[1]) + '</button>').join('') +
     '</div>';
   }
@@ -1829,11 +1836,15 @@
         '<a class="eb-button" href="/?mediaView=overview">Open Media overview</a> ' +
         '<a class="eb-button" href="/?mediaView=operations">Open Media operations</a></div>';
     }
-    const executive = frostExecutiveData(board, report);
+    const executive = board.sourceBoards ? board.metadata.executive : frostExecutiveData(board, report);
     const hub = board.slug === 'hub-one-on-one-prep' && board.agent_key === 'hub';
-    const sources = hub ? [board, ...(frostState.data?.boards || []).filter(source =>
+    const sources = board.sourceBoards ? [] : hub ? [board, ...(frostState.data?.boards || []).filter(source =>
       source.slug !== board.slug && source.agent_key === 'hub' && source.visibility !== 'public' && !source.is_public)] : [board];
     const actionControls = {};
+    for (const control of board.actionControls || []) {
+      Object.defineProperty(actionControls, control.key, { value: frostBoardActionControls(control.board, undefined,
+        { compact: true, inline: true, itemId: control.item.id }), enumerable: true });
+    }
     for (const source of sources) {
       for (const item of frostBoardActionItems(source)) {
         const key = source === board ? item.id : source.slug + ':' + item.id;
@@ -1858,6 +1869,9 @@
   // Full board, used by the detail view. The durable source remains intact,
   // but Markdown and history are separate subviews and the default is executive.
   function frostPublicationHistory(board) {
+    if (board.historyBoards) return board.historyBoards.map(source =>
+      '<section><h4>' + escapeHtml(source.title || source.slug) + '</h4>' +
+      frostPublicationHistory(source) + '</section>').join('');
     const history = frostState.publicationHistory && frostState.publicationHistory[board.slug];
     if (!history || history.loading) return '<p class="fcc-exec-empty">Loading publication history...</p>';
     if (history.error) return '<p class="fcc-exec-empty" role="alert">' + escapeHtml(history.error) +
@@ -1875,6 +1889,7 @@
 
   async function frostLoadPublicationHistory(board) {
     if (!board) return;
+    if (board.historyBoards) return Promise.all(board.historyBoards.map(frostLoadPublicationHistory));
     const state = frostState;
     const version = [board.checksum, board.published_at, board.updated_at].join(':');
     if (!state.publicationHistory) state.publicationHistory = {};
@@ -1897,11 +1912,17 @@
     if (state.activeBoard === board.slug && state.activeView === 'history') {
       frostSetTab(state.activeTab, state.activeBoard, 'history', { preservePanelState: true });
     }
+    if (state === frostState && state.architectureView === 'history') frostPaintArchitectureActions();
   }
 
   function frostBoardCard(board, activeView) {
     const when = frostTimeAgo(board.published_at || board.updated_at);
-    const report = frostReportParts(board.body_html || '');
+    const parts = board.sourceBoards?.map(source => frostReportParts(source.body_html || ''));
+    const report = parts ? {
+      current: [...new Set(parts.map(part => part.current).filter(Boolean))].join('\n'),
+      history: [...new Set(parts.map(part => part.history).filter(Boolean))].join('\n'),
+    } : frostReportParts(board.body_html || '');
+    const prefix = board.sourceBoards ? 'architecture' : 'fcc';
     const view = ['executive', 'markdown', 'history'].includes(activeView)
       ? activeView : 'executive';
     const content = view === 'executive' ? frostExecutiveView(board, report)
@@ -1929,7 +1950,7 @@
       (view !== 'executive' && !board.synopsis && board.summary
         ? '<p class="fcc-board-summary">' + escapeHtml(board.summary) + '</p>' : '') +
       frostBoardViewTabs(view, board) +
-      '<div class="fcc-board-view-panel" id="fcc-board-view-panel" role="tabpanel" tabindex="0" aria-labelledby="fcc-view-' +
+      '<div class="fcc-board-view-panel" id="' + prefix + '-board-view-panel" role="tabpanel" tabindex="0" aria-labelledby="' + prefix + '-view-' +
         view + '">' + content + '</div>' +
     '</article>';
   }
@@ -1986,6 +2007,11 @@
   }
 
   function frostRenderIndex(key, data) {
+    if (key === 'grid') {
+      return '<div class="fcc-empty"><h3>Infrastructure Actions</h3>' +
+        '<p>Infrastructure findings, topology insights and follow-ups are maintained once in Architecture.</p>' +
+        '<a class="eb-button" href="/?architectureTab=actions">Open Architecture Actions</a></div>';
+    }
     if (key === 'curator') {
       return '<div class="fcc-empty"><h3>Media Pulse</h3>' +
         '<p>Media is maintained once, with service readiness, library charts and pipeline actions.</p>' +
@@ -2177,6 +2203,7 @@
   }
 
   function frostRenderPanel(key, data) {
+    if (key === 'grid') return frostRenderIndex(key, data);
     if (key === 'overview' && !frostState.activeBoard) return frostRenderOverview(data);
     if (frostState.activeBoard) {
       return frostRenderDetail(key, data, frostState.activeBoard, frostState.activeView);
@@ -2284,6 +2311,7 @@
   }
 
   function frostSetTab(key, boardSlug, boardView, options) {
+    frostPaintArchitectureActions();
     const root = document.querySelector('.fcc-cockpit');
     if (!root || !frostState.data) return;
     const tabs = frostState.data.tabs || [];
@@ -2302,6 +2330,7 @@
     frostState.activeView = frostState.activeBoard
       ? (boardView || (boardChanged ? defaultView : frostState.activeView) || defaultView)
       : 'executive';
+    const selectedBoard = (frostState.data.boards || []).find(board => board.slug === frostState.activeBoard);
 
     root.querySelectorAll('.fcc-tab').forEach(btn => {
       const active = btn.dataset.fccTab === key;
@@ -2407,7 +2436,33 @@
       if (btn) frostSetTab(btn.dataset.fccTab);
     });
 
+    frostWireBoardEvents(container);
+    frostSetTab(frostState.activeTab, frostState.activeBoard);
+  }
+
+  function frostWireBoardEvents(container) {
+    if (container.dataset.fccBoardWired) return;
+    container.dataset.fccBoardWired = '1';
     container.addEventListener('click', e => {
+      const architecture = container.matches('[data-architecture-actions]');
+      if (architecture && e.target.closest('[data-architecture-retry]')) {
+        window.mountArchitectureActions(container, true);
+        return;
+      }
+      if (architecture && e.target.closest('[data-fcc-view]')) {
+        frostState.architectureView = e.target.closest('[data-fcc-view]').dataset.fccView;
+        const url = new URL(window.location.href);
+        url.searchParams.set('architectureTab', 'actions');
+        url.searchParams.set('architectureView', frostState.architectureView);
+        window.history.replaceState(window.history.state, '', url);
+        frostPaintArchitectureActions();
+        return;
+      }
+      if (architecture && e.target.closest('[data-fcc-history-retry]')) {
+        delete frostState.publicationHistory;
+        frostPaintArchitectureActions();
+        return;
+      }
       const copyPrompt = e.target.closest('[data-eb-copy]');
       if (copyPrompt) {
         const followup = copyPrompt.closest('.eb-followup');
@@ -2451,7 +2506,7 @@
         return;
       }
       const actionButton = e.target.closest('[data-fcc-action]');
-      if (actionButton && frostState.activeBoard) {
+      if (actionButton && (frostState.activeBoard || architecture)) {
         frostQueueBoardAction(actionButton);
         return;
       }
@@ -2481,7 +2536,18 @@
         body.dataset.messageRevision = String(Number(body.dataset.messageRevision || 1) + 1);
       }
     });
-    container.addEventListener('keydown', frostReportTabKeydown);
+    container.addEventListener('keydown', event => {
+      if (!container.matches('[data-architecture-actions]')) return frostReportTabKeydown(event);
+      const tab = event.target.closest('[data-fcc-view]');
+      if (!tab || !['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      const tabs = Array.from(tab.closest('[role="tablist"]').querySelectorAll('[role="tab"]'));
+      const index = tabs.indexOf(tab);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1
+        : (index + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+      event.preventDefault();
+      tabs[next].click();
+      container.querySelectorAll('[data-fcc-view]')[next].focus({ preventScroll: true });
+    });
     container.addEventListener('input', event => {
       const input = event.target.closest('[data-fcc-action-comment]');
       if (!input) return;
@@ -2489,8 +2555,45 @@
       frostState.actionDrafts[input.dataset.fccActionComment] = input.value;
     });
 
-    frostSetTab(frostState.activeTab, frostState.activeBoard);
   }
+
+  function frostPaintArchitectureActions() {
+    const hosts = document.querySelectorAll('[data-architecture-actions]');
+    if (!hosts.length || !frostState.loaded) return;
+    const board = window.SNFXExecutiveBoards.mergeGridBoards(frostState.data?.boards || [], {
+      executiveFor: source => frostExecutiveData(source, frostReportParts(source.body_html || '')),
+      actions: frostState.actions,
+    });
+    const view = frostState.architectureView || 'executive';
+    hosts.forEach(host => {
+      const snapshot = frostCapturePanelState(host);
+      host.innerHTML = [frostState.boardRefreshError, frostState.actionRefreshError].filter(Boolean)
+        .map(error => '<p class="fcc-empty" role="alert">' + escapeHtml(error) + '</p>').join('') +
+        (board ? frostBoardCard(board, view)
+          : '<div class="fcc-empty"><h3>No infrastructure assessment published</h3>' +
+            '<p>The native GRID refresh has not supplied an Actions report or retained source boards. Source coverage is unknown.</p></div>');
+      frostRestorePanelState(host, snapshot);
+      const evidence = host.querySelector('[data-eb-live]');
+      if (evidence) window.SNFXExecutiveBoards.mount(evidence,
+        { board: board.sourceBoards[0], scope: frostState });
+    });
+    if (board && view === 'history') frostLoadPublicationHistory(board);
+  }
+
+  window.mountArchitectureActions = async function (host, force = false) {
+    frostWireBoardEvents(host);
+    const view = new URLSearchParams(window.location.search).get('architectureView');
+    frostState.architectureView = ['executive', 'markdown', 'history'].includes(view)
+      ? view : frostState.architectureView || 'executive';
+    await loadFrostCommand(force);
+    if (host.isConnected === false) return;
+    if (!frostState.loaded) {
+      host.innerHTML = '<p class="fcc-empty" role="alert">Infrastructure actions could not be loaded.</p>' +
+        '<button type="button" class="eb-button" data-architecture-retry>Retry</button>';
+      return;
+    }
+    frostPaintArchitectureActions();
+  };
 
   async function frostCsrfToken() {
     const current = typeof window.snfxCsrfToken === 'function' ? window.snfxCsrfToken() : '';
@@ -2664,18 +2767,30 @@
         const response = await fetch('/api/frost/actions', {
           cache: 'no-store', credentials: 'same-origin',
         });
-        if (!response.ok || requestState !== frostState) return;
+        if (requestState !== frostState) return;
+        if (response.status === 401) {
+          resetFrostCommand();
+          return;
+        }
+        if (!response.ok) throw new Error('Action refresh returned HTTP ' + response.status);
         const body = await response.json();
-        if (!Array.isArray(body.actions) || requestState !== frostState) return;
+        if (requestState !== frostState) return;
+        if (!Array.isArray(body.actions)) throw new Error('Action refresh returned an invalid response.');
         frostState.actions = body.actions;
+        delete frostState.actionRefreshError;
         if (frostState.activeBoard) {
           frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView,
             { preservePanelState: true });
         }
+        frostPaintArchitectureActions();
       } catch (error) {
+        if (requestState !== frostState) return;
         console.warn('[Frost] Failed to refresh board actions:', error);
+        frostState.actionRefreshError = 'Action status update failed: ' + error.message + '. Previous status retained.';
+        frostPaintArchitectureActions();
+      } finally {
+        if (requestState === frostState) frostScheduleActionRefresh();
       }
-      frostScheduleActionRefresh();
     }, 5000);
   }
 
@@ -2700,12 +2815,22 @@
         if (!Array.isArray(data.boards) || !Array.isArray(data.tabs)) {
           throw new Error('Board refresh returned an invalid catalogue');
         }
-        if (JSON.stringify(data) === JSON.stringify(frostState.data)) return;
+        if (JSON.stringify(data) === JSON.stringify(frostState.data)) {
+          if (frostState.boardRefreshError) {
+            delete frostState.boardRefreshError;
+            frostPaintArchitectureActions();
+          }
+          return;
+        }
         frostState.data = data;
+        delete frostState.boardRefreshError;
         frostSetTab(frostState.activeTab, frostState.activeBoard, frostState.activeView,
           { preservePanelState: true, updateUrl: false });
       } catch (error) {
+        if (requestState !== frostState) return;
         console.warn('[Frost] Failed to refresh boards:', error);
+        frostState.boardRefreshError = 'Actions update failed: ' + error.message + '. Previous assessment retained.';
+        frostPaintArchitectureActions();
       } finally {
         if (requestState === frostState) frostScheduleBoardRefresh();
       }
@@ -2714,23 +2839,31 @@
 
   async function loadFrostCommand(force) {
     const hosts = document.querySelectorAll('.custom-body--command');
-    if (!hosts.length) return;
+    if (!hosts.length && !document.querySelector('[data-architecture-actions]')) return;
     if (frostState.loaded && !force) return;
     const requestState = frostState;
     try {
       const res = await fetch('/api/frost/boards', { cache: 'no-store', credentials: 'same-origin' });
       if (requestState !== frostState) return;
       if (!res.ok) {
-        // 401 simply means the session is gone; leave the shell in place.
-        hosts.forEach(h => { h.innerHTML = '<div class="fcc-empty"><p>Frost is unavailable.</p></div>'; });
-        return;
+        if (res.status === 401) {
+          resetFrostCommand();
+          return;
+        }
+        throw new Error('Board read returned HTTP ' + res.status);
       }
       const data = await res.json();
+      if (!Array.isArray(data.boards) || !Array.isArray(data.tabs)) {
+        throw new Error('Board read returned an invalid catalogue.');
+      }
       const actionsRes = await fetch('/api/frost/actions', {
         cache: 'no-store', credentials: 'same-origin',
       });
       if (requestState !== frostState) return;
-      const actionsBody = actionsRes.ok ? await actionsRes.json() : { actions: [] };
+      if (!actionsRes.ok) throw new Error('Action state unavailable (HTTP ' + actionsRes.status + ').');
+      const actionsBody = await actionsRes.json();
+      if (requestState !== frostState) return;
+      if (!Array.isArray(actionsBody.actions)) throw new Error('Invalid board action state response.');
       frostState.actions = Array.isArray(actionsBody.actions) ? actionsBody.actions : [];
       const params = new URLSearchParams(window.location.search);
       const requestedTab = params.get('frostTab');
@@ -2749,7 +2882,11 @@
         }
       }
       frostState.loaded = true;
+      frostState.data = data;
+      delete frostState.boardRefreshError;
+      delete frostState.actionRefreshError;
       hosts.forEach(host => frostRenderCockpit(host, data));
+      frostPaintArchitectureActions();
       hosts.forEach(host => {
         const section = host.closest('section[id]');
         if (section && window.location.hash === `#${encodeURIComponent(section.id)}`) {
@@ -2759,13 +2896,17 @@
       frostScheduleActionRefresh();
       frostScheduleBoardRefresh();
     } catch (e) {
+      if (requestState !== frostState) return;
       console.warn('[Frost] Failed to load Frost boards:', e);
+      frostState.boardRefreshError = 'Actions could not be loaded: ' + e.message;
+      frostPaintArchitectureActions();
     }
   }
   window.loadFrostCommand = loadFrostCommand;
 
   window.openFrostAgentBoard = async function (key, boardSlug, view = 'executive') {
     if (typeof key !== 'string' || !key) return { ok: false, error: 'An agent ID is required.' };
+    if (key === 'grid' && window.openArchitectureActions) return window.openArchitectureActions(view);
     const current = frostState;
     await loadFrostCommand(false);
     if (current !== frostState || !frostState.data?.tabs?.some(tab => tab.key === key
@@ -2806,6 +2947,7 @@
       actions: [],
     };
     document.querySelectorAll('.custom-body--command').forEach(h => { h.innerHTML = ''; });
+    document.querySelectorAll('[data-architecture-actions]').forEach(h => { h.innerHTML = ''; });
   }
   window.resetFrostCommand = resetFrostCommand;
 
