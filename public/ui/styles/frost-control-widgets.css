@@ -21,6 +21,7 @@
 }
 .frost-control-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-top: 8px; }
 .frost-control-freshness { flex: 1 1 100%; font-size: .64rem; color: var(--text-muted); }
+.frost-control-motion { flex: 1 1 100%; }
 .frost-control-composition { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; align-items: center; }
 .frost-control-graphic { position: relative; min-width: 0; width: 100%; height: 180px; overflow: hidden; }
 .frost-control-widget[data-kind="frost-awareness"] .frost-control-graphic { height: 150px; }
@@ -45,7 +46,7 @@
 .frost-cc-widget .frost-control-widget[data-kind] button.frost-control-anchor[data-state="attention"] { color: var(--control-attention); }
 .frost-cc-widget .frost-control-widget[data-kind] button.frost-control-anchor[data-state="critical"] { color: var(--control-critical); }
 .frost-control-widget .frost-control-anchor.is-selected { outline: 2px solid var(--control-blue); outline-offset: 2px; }
-.frost-control-primary { display: block; font-size: 1.04rem; line-height: 1.45; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.frost-control-primary { display: block; font-variant-numeric: tabular-nums; }
 .frost-control-widget[data-state="critical"] .frost-control-primary { color: var(--control-critical); }
 .frost-control-widget[data-state="attention"] .frost-control-primary,
 .frost-control-widget[data-state="stale"] .frost-control-freshness { color: var(--control-attention); }
@@ -83,7 +84,6 @@
 }
 @container frost-widget (max-width: 280px) {
   .frost-control-graphic { height: 155px; }
-  .frost-control-primary { font-size: .88rem; }
   .frost-control-widget .frost-control-anchor { font-size: .58rem; max-width: 85px; }
   .frost-control-footer { flex-wrap: wrap; }
 }

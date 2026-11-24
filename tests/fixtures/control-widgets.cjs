@@ -36,7 +36,9 @@ const usage = { updatedAt: now, startDate: '2026-11-01', endDate: '2026-11-14', 
     { provider: 'fixture-provider', model: 'fixture-model-a', count: 4, totals: { input: 2000, output: 1000, cacheRead: 500, totalTokens: 3500, totalCost: .9 } },
     { provider: 'fixture-provider', model: 'fixture-model-b', count: 2, totals: { input: 1500, output: 500, cacheRead: 0, totalTokens: 2000, totalCost: .25 } },
   ],
-} }], totals: { input: 3500, output: 1500, cacheRead: 500, totalTokens: 5500, totalCost: 1.15 } };
+} }], totals: { input: 3500, output: 1500, cacheRead: 500, totalTokens: 5500, totalCost: 1.15 },
+aggregates: { tools: { totalCalls: 13 }, messages: { assistant: 8, errors: 1 },
+  latency: { count: 8, avgMs: 250, p95Ms: 450, minMs: 100, maxMs: 500 } } };
 const vehicleMapping = { batterySoc: 'sensor.fixture_soc', estimatedRangeKm: 'sensor.fixture_range',
   pluggedIn: 'binary_sensor.fixture_plug', charging: 'binary_sensor.fixture_charge',
   chargingPowerKw: 'sensor.fixture_power', lockState: 'lock.fixture_vehicle', climateState: 'sensor.fixture_climate' };

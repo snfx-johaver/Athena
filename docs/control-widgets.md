@@ -38,10 +38,10 @@ non-USD budgets are not compared without conversion evidence.
 
 | Widget | Production adapter | Missing capability |
 | --- | --- | --- |
-| Awareness | Configured Home Assistant alert states, mapped vehicle readings, native UniFi WAN evidence | Calendar, communication, work, Keeper, independent security and energy context are not collected. The briefing is deterministic evidence prioritization, not a model-generated personal-context synthesis. |
+| Awareness | Configured Home Assistant alert, security and energy entities, mapped vehicle readings, native UniFi WAN evidence | Calendar, communication, work, Keeper and independent security sources are not collected. Home security and energy require their existing explicit Home Assistant mappings. The briefing is deterministic evidence prioritization, not a model-generated personal-context synthesis. |
 | Autonomous Actions | Existing owner-scoped `frost_board_actions` receipt store | Existing operator-requested tasks do not prove autonomy. Only receipts explicitly supplying autonomous provenance and effects/review/failure evidence qualify. Other native autonomous work is not currently ingested. |
-| AI Cost & Usage | Native `sessions.usage` through the existing paired operator gateway | Provider billing, per-request receipts, local/cloud classification, measured latency/compute/energy and avoided-cost comparisons are unavailable. Native `totalCost` is an estimate, not billing. |
-| Network | Native `unifi_network__read` operations health, devices, clients, networks | The current native projection omits traffic rates, latency, jitter, loss, DNS, exact segment membership and history. Groups represent observed wired/wireless/guest clients, not invented VLAN membership. |
+| AI Cost & Usage | Stock native `sessions.usage` totals, tool-call/message/error aggregates and response latency through the existing paired operator gateway | Provider billing, per-request receipts, local/cloud classification, compute/energy and avoided-cost comparisons are unavailable. Native `totalCost` is an estimate, not billing; entries missing cost evidence remain incomplete. |
+| Network | Existing native `unifi_network__read` operations health, devices, clients, networks, including available health latency and WAN byte rates | Jitter, loss, DNS, exact segment membership and history are not supplied by these reads. Groups represent observed wired/wireless/guest clients, not invented VLAN membership. |
 | Audi | Explicit mapped Home Assistant states through the existing read-only MCP adapter | Vehicle commands, acknowledgements, precise charging-energy attribution and a licensed vehicle model are unavailable. Controls remain disabled; no command or successful acknowledgement is simulated. |
 
 Offline/denied reads fail visibly. Empty activity is limited receipt coverage,
@@ -58,9 +58,9 @@ binary_sensor, lock and climate; arbitrary services/scripts are rejected.
 | Field | Accepted evidence |
 | --- | --- |
 | `batterySoc` | Numeric state with `%`, range 0–100 |
-| `estimatedRangeKm` | Nonnegative numeric state with `km` |
-| `chargingPowerKw` | Nonnegative numeric state with `kW` |
-| `cabinTemperature`, `climateTarget` | Numeric state with `°C` |
+| `estimatedRangeKm` | Nonnegative numeric state with `km`, `m` or `mi`, converted to km |
+| `chargingPowerKw` | Nonnegative numeric state with `kW` or `W`, converted to kW |
+| `cabinTemperature`, `climateTarget` | Numeric state with `°C` or `°F`, converted to °C |
 | `pluggedIn`, `charging`, `doors`, `windows`, `chargePort` | Explicit `on`/`off`; for warnings, on means open |
 | `lockState` | `locked`/`unlocked` |
 | `climateState` | `off`/`heat`/`cool`/`auto`/`heat_cool` |
@@ -70,6 +70,25 @@ Every reading needs a valid source `last_updated`. Freshness conservatively
 uses the oldest contributing measurement. Unknown fields and unsupported units
 remain unavailable. No latitude/longitude, arbitrary attributes, vehicle
 credentials or raw MCP receipts reach the browser.
+
+The existing Home Assistant telemetry adapter prefers the first-party
+`homeassistant__render_template` read tool when the configured MCP catalogue
+already exposes it. It submits a fixed template and only explicitly mapped IDs,
+in batches of ten, returning state, source timestamps and a finite attribute
+projection. It never submits user templates, enumerates unmapped entities or
+calls device actions. Existing `ha_get_state` and `homeassistant__get_entity`
+connectors remain supported when the first-party tool is absent; failure of a
+selected first-party read does not silently switch connectors.
+
+This reuses the saved connection and authorization; it does not install a
+plugin, enable HA's administrator tool set, broaden grants, create another
+credential store or patch stock OpenClaw/HA. The exposed-entity Assist
+`homeassistant__GetLiveContext` response lacks the exact IDs and source timestamps
+required here and is not relabelled as verified vehicle telemetry.
+No vehicle mapping means **not mapped**, not a fabricated healthy or offline car.
+If the selected connection cannot read the mapped entities, the refresh fails
+visibly. See HA's [first-party MCP](https://www.home-assistant.io/integrations/mcp_server/)
+and [read-tool documentation](https://www.home-assistant.io/integrations/llm/).
 
 ### Autonomous receipt contract
 
@@ -116,9 +135,34 @@ health or produce a forecast. Entry counts are not assumed to be request
 counts. Report freshness uses the native timestamp, not the browser fetch
 time. A mismatched report period fails rather than relabelling its totals.
 These contracts follow OpenClaw's public
-[`usage-types`](https://github.com/openclaw/openclaw/blob/main/src/shared/usage-types.ts)
-and [`session-cost-usage.types`](https://github.com/openclaw/openclaw/blob/main/src/infra/session-cost-usage.types.ts);
+[`usage-types`](https://github.com/openclaw/openclaw/blob/v2026.11.3/src/shared/usage-types.ts)
+and [`session-cost-usage.types`](https://github.com/openclaw/openclaw/blob/v2026.11.3/src/infra/session-cost-usage.types.ts);
 unsupported gateway versions report unavailable, not guessed compatibility.
+
+`aggregates.tools.totalCalls` is labelled **Tool calls**, never provider API
+requests; assistant messages, errors and response-latency statistics retain their
+native meanings in details. Missing aggregates remain unavailable, rather than
+being reconstructed from capped session details or model-entry counts.
+Native `usageReport.state: "unavailable"` marks known subtotals as partial and
+disables complete cost/forecast claims. Forecasts apply only to the UTC month.
+No provider price or subscription cost is invented to fill a missing rate.
+
+### Network measurements
+
+The existing native UniFi connector projects only finite nonnegative health
+fields: `www.latency` (milliseconds) and WAN `rx_bytes-r`/`tx_bytes-r` (bytes per
+second). Athena converts the latter to decimal Mbps using `bytes * 8 / 1e6`.
+Historical speed-test throughput/ping and cumulative byte counters are not
+substituted for live measurements. The oldest source read determines snapshot
+freshness. Existing connector authority, local controller authentication and
+read operations are unchanged; no new API, plugin or stock runtime patch is
+introduced. The connector field extension must be deployed with the app to
+expose fields discarded by older installed versions.
+
+Field references: maintained [UniFi health types](https://github.com/unpoller/unifi/blob/master/site.go);
+native usage contracts above, verified against OpenClaw `v2026.11.3`.
+These establish adapter contracts, not evidence that an installation has
+configured or returned any particular metric.
 
 ### Awareness contract and persistence
 
@@ -162,9 +206,15 @@ are explicitly labelled decorative, not live traffic, usage or action rates;
 the illustrative vehicle stays stationary and unavailable telemetry stays unavailable.
 Only confirmed charging with positive power enables particles along its cable.
 Fixed pooled particle buffers (48 static / 128 / 256), bounded pixel ratio
-(maximum 2; 1.5 in Eco), one scheduler, viewport/document visibility, idle suspension,
-reduced motion and per-card pause govern rendering. Sustained frames over
-40 ms fall back to Eco. GPU context loss reveals the semantic SVG fallback;
+(maximum 2; 1.5 in Eco), one scheduler, viewport/document visibility,
+reduced motion and per-card pause govern rendering. Eco is explicitly static;
+Balanced and Cinematic continue decorative motion on visible passive dashboards,
+including stale/unavailable source states. Motion never establishes telemetry
+freshness. Sustained frames over 40 ms use adaptive 12-fps motion, 48 particles
+and pixel ratio 1 rather than silently freezing as Eco. Selecting a different
+quality retries the requested quality. The card reports its effective motion
+state, including adaptive quality, reduced motion, explicit pause and static
+fallback. GPU context loss reveals the semantic SVG fallback;
 restoration rebuilds resources. Unmounting the last card disposes the renderer,
 geometries, materials and observers. Audi uses an abstract generic electric
 SUV, never an unlicensed downloaded model.
@@ -172,6 +222,9 @@ SUV, never an unlicensed downloaded model.
 Labels, source evidence, metrics, buttons, native dialogs and summaries remain
 DOM content. SVG fallback does not require WebGL; data and detail interactions
 remain available in Eco/reduced-motion mode.
+Primary status text uses the shared widget primary text role (13px at the default
+root size), including unavailable states, rather than a separate headline scale.
+Semantic warning and critical colours remain unchanged.
 
 Run `npm run test:control-widgets` and `npm run test:widgets`.
 The evidence tests are enrolled through `test:agent-widgets` in `test:unit`.

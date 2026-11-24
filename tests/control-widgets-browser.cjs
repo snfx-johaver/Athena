@@ -244,6 +244,7 @@ async function main() {
         return {
           headings:[...document.querySelectorAll('[data-widget-id] .frost-cc-title, #typography-fixture .frost-cc-title')].map(style),
           primary:[...root.querySelectorAll('.frost-cc-system h3,.frost-cc-github-repo-link,.frost-todo-task-title,.frost-media-result strong,.frost-cc-agent-metric-value,.frost-cc-kv dd')].filter(x=>!x.closest('.frost-cc-agent-briefing')).map(style),
+          controlStatuses:[...document.querySelectorAll('[data-widget-id] .frost-control-primary')].map(style),
           secondary:[...root.querySelectorAll('.frost-todo-task-copy small,.frost-media-result span,.frost-cc-kv dt,.frost-media-album')].map(style),
           supporting:[...root.querySelectorAll('.frost-request-flow-request,.frost-media-help,.frost-cc-agent-briefing .frost-cc-agent-metric-value')].map(style),
           buttons:[...root.querySelectorAll('.frost-cc-weather-view button,.frost-control-button')].map(style),
@@ -266,6 +267,12 @@ async function main() {
           assert.equal(item.family, result.primary[0].family, 'Primary items share one UI family');
           assert.equal(item.size, '13px'); assert.equal(item.weight, '500');
           assert.equal(item.style, 'normal'); assert.equal(item.color, result.primary[0].color);
+        }
+        assert.equal(result.controlStatuses.length, widgetIds.length, 'Measure every mounted control widget status');
+        for (const item of result.controlStatuses) {
+          for (const key of ['family', 'size', 'weight', 'style', 'line', 'tracking', 'transform']) {
+            assert.equal(item[key], result.primary[0][key], 'Control statuses use the shared primary text role: ' + key);
+          }
         }
         for (const item of [...result.secondary, ...result.supporting]) {
           assert.equal(item.family, result.primary[0].family);
@@ -307,6 +314,15 @@ async function main() {
         await client.evaluate(`document.querySelector('#typography-fixture .frost-todo-task-title').style.removeProperty('font-size')`);
         await client.wait(`getComputedStyle(document.querySelector('#typography-fixture .frost-todo-task-title')).fontSize==='13px'`,
           'typography restored after control');
+        await client.evaluate(`document.querySelector('[data-widget-id="network"] .frost-control-primary').style.fontSize='18px'`);
+        await client.wait(`getComputedStyle(document.querySelector('[data-widget-id="network"] .frost-control-primary')).fontSize==='18px'`,
+          'planted oversized status reaches computed style');
+        const oversized = await readTypography();
+        assert.throws(() => assertTypography(oversized), /Control statuses use the shared primary text role: size/,
+          'CONTROL: oversized mounted status must fail');
+        await client.evaluate(`document.querySelector('[data-widget-id="network"] .frost-control-primary').style.removeProperty('font-size')`);
+        await client.wait(`getComputedStyle(document.querySelector('[data-widget-id="network"] .frost-control-primary')).fontSize==='13px'`,
+          'status typography restored after control');
         await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
         await client.wait(`getComputedStyle(document.querySelector('#typography-fixture input')).fontSize==='16px'`,
           'mobile field sizing finishes after viewport emulation');
@@ -353,13 +369,20 @@ async function main() {
     await cardCaptures('dark'); await cardCaptures('light');
     async function verifyVisuals() {
       const visuals = await client.evaluate(`(async()=>{
-      const {mountControlScene}=await import('/js/frost/controlWidgetScene.js?v=2');
+      const {mountControlScene}=await import('/js/frost/controlWidgetScene.js?v=3');
       const prototype=WebGL2RenderingContext.prototype;
       const original=prototype.drawArrays, uploads={}, draws=[];
+      const originalNow=performance.now.bind(performance), nowDescriptor=Object.getOwnPropertyDescriptor(performance,'now');
+      const originalFrame=window.requestAnimationFrame;
+      let clockOffset=0, simulatedCost=0, slow=false;
+      performance.now=()=>originalNow()+clockOffset+simulatedCost;
+      window.requestAnimationFrame=callback=>originalFrame.call(window,time=>callback(time+clockOffset+simulatedCost));
       let texture=null;
       prototype.drawArrays=function(mode,first,count){
-        if(!this.canvas.isConnected && mode===this.POINTS) draws.push({
-          antialias:this.getContextAttributes().antialias,count});
+        if(!this.canvas.isConnected && mode===this.POINTS) {
+          draws.push({antialias:this.getContextAttributes().antialias,count});
+          if(slow)simulatedCost+=50;
+        }
         return original.call(this,mode,first,count);
       };
       for(const name of ['texImage2D','texSubImage2D']){
@@ -375,13 +398,26 @@ async function main() {
       panel.className='frost-control-widget';
       const host=document.createElement('div');host.style.cssText='width:320px;height:190px';panel.append(host);
       document.body.append(panel);
-      const scene=mountControlScene(host,'network',{wan:{state:'unknown'},deviceGroups:[]},{quality:'balanced'});
+      const states=[];
+      const scene=mountControlScene(host,'network',{wan:{state:'unknown'},deviceGroups:[]},
+        {quality:'balanced',onMotionState:state=>states.push(state)});
       const wait=async(test)=>{for(let i=0;i<100;i++){if(test())return;await new Promise(r=>setTimeout(r,30))}
         throw new Error('Visual probe did not render: '+JSON.stringify({draws:draws.length,metrics:scene.metrics(),painted:host.className}))};
       try{
         await wait(()=>host.classList.contains('has-control-webgl') && draws.length>1);
         const first=host.querySelector('canvas').toDataURL();
         await wait(()=>host.querySelector('canvas').toDataURL()!==first);
+        clockOffset+=61000;
+        const idleFrame=host.querySelector('canvas').toDataURL(), idleDraws=draws.length;
+        await wait(()=>draws.length>idleDraws+1 && host.querySelector('canvas').toDataURL()!==idleFrame);
+        const survivesIdle=true;
+        slow=true;
+        await wait(()=>scene.metrics().degraded);
+        slow=false;
+        const adaptiveFrame=host.querySelector('canvas').toDataURL(), adaptiveDraws=draws.length;
+        await wait(()=>draws.length>adaptiveDraws+1 && host.querySelector('canvas').toDataURL()!==adaptiveFrame);
+        const adaptiveAnimated=states.at(-1).state==='animated' && states.at(-1).degraded
+          && host.dataset.qualityFallback==='adaptive';
         scene.pause(true);
         await new Promise(r=>setTimeout(r,180));
         const frozen=host.querySelector('canvas').toDataURL(), drawCount=draws.length;
@@ -392,7 +428,7 @@ async function main() {
         const alpha=(x,y)=>sample?.data[(y*texture.width+x)*4+3] ?? null;
         const pixels=host.querySelector('canvas').getContext('2d').getImageData(0,0,host.querySelector('canvas').width,host.querySelector('canvas').height).data;
         let visible=0;for(let i=3;i<pixels.length;i+=4) if(pixels[i]>30)visible++;
-        const result={animated:true,paused,antialias:draw.antialias,particles:draw.count,
+        const result={animated:true,survivesIdle,adaptiveAnimated,paused,antialias:draw.antialias,particles:draw.count,
           roundGlow:!!texture && alpha(0,0)===0 && alpha(texture.width/2,texture.height/2)>200,
           visiblePixels:visible,contexts:scene.metrics().contexts};
         const beforeEco=draws.length;
@@ -401,13 +437,23 @@ async function main() {
         const eco=host.querySelector('canvas').toDataURL(), ecoDraws=draws.length;
         await new Promise(r=>setTimeout(r,180));
         result.ecoStatic=host.querySelector('canvas').toDataURL()===eco && draws.length===ecoDraws;
+        scene.quality('cinematic');
+        await wait(()=>!scene.metrics().degraded && draws.at(-1).count===256);
+        const cinematic=host.querySelector('canvas').toDataURL();
+        await wait(()=>host.querySelector('canvas').toDataURL()!==cinematic);
+        result.cinematicAnimated=states.at(-1).state==='animated' && !states.at(-1).degraded;
         return result;
       }finally{
         scene.destroy();panel.remove();prototype.drawArrays=original;
         for(const name of Object.keys(uploads))prototype[name]=uploads[name];
+        window.requestAnimationFrame=originalFrame;
+        if(nowDescriptor)Object.defineProperty(performance,'now',nowDescriptor);else delete performance.now;
       }
     })()`);
       assert.equal(visuals.animated, true, 'An unknown-traffic snapshot still has explicitly decorative motion');
+      assert.equal(visuals.survivesIdle, true, 'Painted animation continues beyond the old one-minute idle cutoff');
+      assert.equal(visuals.adaptiveAnimated, true, 'Slow rendering reduces quality without permanently freezing motion');
+      assert.equal(visuals.cinematicAnimated, true, 'Selecting Cinematic recovers the requested animated quality');
       assert.equal(visuals.paused, true, 'Pause freezes the painted frame and stops scheduling');
       assert.equal(visuals.ecoStatic, true, 'Eco keeps the detailed constellation without animation');
       assert.equal(visuals.antialias, true, 'Shared renderer requests actual multisample edges');
@@ -417,12 +463,23 @@ async function main() {
       assert.equal(visuals.contexts, 1, 'Visual improvements reuse the shared WebGL context');
       return visuals;
     }
-    await client.evaluate(`window.dispatchEvent(new CustomEvent('frost:control-quality',{detail:{quality:'balanced'}}))`);
+    await client.evaluate(`const quality=document.querySelector('[data-widget-id="network"] .frost-control-quality');
+      quality.value='balanced';quality.dispatchEvent(new Event('change'))`);
+    const mountedMotion = async id => {
+      await client.evaluate(`document.querySelector('[data-widget-id="${id}"]').scrollIntoView({block:'center'})`);
+      await client.wait(`document.querySelector('[data-widget-id="${id}"] .frost-control-motion').textContent.startsWith('Motion active')
+        && !!document.querySelector('[data-widget-id="${id}"] .frost-control-canvas')`, id + ' reports effective animated mode');
+      const before = await client.evaluate(`document.querySelector('[data-widget-id="${id}"] .frost-control-canvas').toDataURL()`);
+      await client.wait(`document.querySelector('[data-widget-id="${id}"] .frost-control-canvas').toDataURL()!==${JSON.stringify(before)}`,
+        id + ' actually changes painted pixels');
+    };
+    for (const id of widgetIds) await mountedMotion(id);
     await cardCaptures('dark');
     state = 'unavailable-vehicle';
     await client.evaluate(`document.querySelector('[data-widget-id="audi"] .frost-control-toolbar button[aria-label^="Refresh"]').click()`);
     await client.wait(`document.querySelector('[data-widget-id="audi"] .frost-control-widget').dataset.state==='unavailable'`, 'no vehicle readings remain unavailable');
     assert.equal(await client.evaluate(`document.querySelector('[data-widget-id="audi"] .frost-control-primary').textContent`), 'Unavailable');
+    await mountedMotion('audi');
     assert(await client.evaluate(`(()=>{const buttons=[...document.querySelectorAll('[data-widget-id="audi"] .frost-control-vehicle-actions button')];return buttons.length===3 && buttons.every(x=>x.disabled)})()`),
       'Decorative vehicle cannot acquire action authority');
     await client.evaluate(`const fixtureLabel=document.createElement('small');fixtureLabel.id='unavailable-fixture';fixtureLabel.textContent='Synthetic fixture · not live';document.querySelector('[data-widget-id="audi"]').append(fixtureLabel)`);

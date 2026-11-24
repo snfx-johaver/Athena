@@ -1,4 +1,4 @@
-import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=2';
+import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=3';
 
 export const CONTROL_WIDGET_IDS = Object.freeze(['frost-awareness', 'autonomous-actions', 'ai-cost-usage', 'network', 'audi']);
 const titles = { 'frost-awareness': 'Frost Awareness', 'autonomous-actions': 'Autonomous Actions',
@@ -50,10 +50,12 @@ export async function mountControlWidget(host, signal, id) {
   root.setAttribute('aria-label', titles[id]);
   const toolbar = node('div', 'frost-control-toolbar');
   const freshness = node('span', 'frost-control-freshness', 'Loading confirmed state...');
+  const motionStatus = node('span', 'frost-control-motion', 'Loading visual...');
+  motionStatus.setAttribute('role', 'status');
   const status = node('p', 'frost-control-message', 'Reading configured sources...');
   status.setAttribute('role', 'status');
   const pause = button('Pause motion', () => {
-    paused = !paused; scene.pause(paused || ['stale', 'unavailable'].includes(root.dataset.state));
+    paused = !paused; scene.pause(paused);
     pause.setAttribute('aria-pressed', String(paused));
     pause.textContent = paused ? 'Resume motion' : 'Pause motion';
   });
@@ -72,7 +74,7 @@ export async function mountControlWidget(host, signal, id) {
   }
   const refresh = button('Refresh', () => read(id === 'frost-awareness'));
   refresh.setAttribute('aria-label', 'Refresh ' + titles[id]);
-  toolbar.append(freshness, ...(id === 'ai-cost-usage' ? [period] : []), quality, pause, refresh);
+  toolbar.append(freshness, ...(id === 'ai-cost-usage' ? [period] : []), quality, pause, refresh, motionStatus);
   const composition = node('div', 'frost-control-composition');
   const graphic = node('div', 'frost-control-graphic');
   const anchors = node('div', 'frost-control-anchors');
@@ -95,7 +97,16 @@ export async function mountControlWidget(host, signal, id) {
   footer.append(status, detailsButton);
   root.append(toolbar, composition, summary, footer);
   host.replaceChildren(root);
-  let data = {}, settings = {}, scene = mountControlScene(sceneHost, id, data),
+  let data = {}, settings = {}, scene = mountControlScene(sceneHost, id, data, {
+    onMotionState: ({ state, degraded }) => {
+      motionStatus.textContent = ({
+        animated: degraded ? 'Motion active \u00b7 adaptive quality' : 'Motion active',
+        eco: 'Eco \u00b7 static', paused: 'Motion paused', 'reduced-motion': 'Motion off \u00b7 reduced motion',
+        hidden: 'Motion suspended \u00b7 offscreen', loading: 'Loading visual...',
+        fallback: 'Visual fallback \u00b7 static',
+      })[state];
+    },
+  }),
     destroyed = false, paused = false, loading = null, generation = 0, timer = null, visible = true, lastRead = 0;
   let dialog = null, detailBody = null, selectedLine = null, usagePath = [];
   let hasPeriodPreference = ['today', 'week', 'month'].includes(stored('frost-control-period', ''));
@@ -164,17 +175,19 @@ export async function mountControlWidget(host, signal, id) {
     } else if (id === 'ai-cost-usage') {
       primary.textContent = money(data.totals?.cost) + (data.partial ? ' (partial)' : '');
       metric(metrics, 'Tokens', value(data.totals?.tokens));
-      metric(metrics, 'Calls', value(data.totals?.requests));
-      metric(metrics, 'Forecast', money(data.forecast?.cost));
+      metric(metrics, 'Tool calls', value(data.toolCalls));
+      metric(metrics, 'Month forecast', data.period !== 'month' ? 'Select month' : money(data.forecast?.cost));
       metric(metrics, 'Budget', data.budget ? money(data.budget) : 'Not configured');
       status.textContent = (stale ? 'Stale estimate \u00b7 ' : data.partial ? 'Incomplete native estimate \u00b7 ' : 'Estimated native model cost \u00b7 ')
         + 'UTC \u00b7 not provider billing';
+      if (data.missingCostEntries > 0) status.textContent += ` \u00b7 ${value(data.missingCostEntries)} entries lack cost evidence`;
     } else if (id === 'network') {
       primary.textContent = 'WAN ' + ({ ok: 'connected', warning: 'degraded', error: 'disconnected', unknown: 'unknown' }[data.wan?.state] || 'unknown');
       metric(metrics, 'Observed clients', String(data.clients?.length || 0));
       metric(metrics, 'Access points', String(data.accessPoints?.length || 0));
       metric(metrics, 'Latency', value(data.wan?.latencyMs, ' ms'));
-      metric(metrics, 'Throughput', value(data.throughput?.downloadMbps, ' Mbps'));
+      metric(metrics, 'Download', value(data.throughput?.downloadMbps, ' Mbps', 1));
+      metric(metrics, 'Upload', value(data.throughput?.uploadMbps, ' Mbps', 1));
       if (!stale) status.textContent = 'Controller snapshot \u00b7 ' + (data.partial ? 'partial inventory' : 'bounded read-only inventory');
     } else {
       primary.textContent = value(data.batterySoc, '%');
@@ -191,13 +204,14 @@ export async function mountControlWidget(host, signal, id) {
       }
       briefing.append(actions);
       if (!stale) status.textContent = 'Read-only telemetry \u00b7 ' + (data.missingFields?.length ? 'partial vehicle state' : 'confirmed snapshot');
+      if (data.setupRequired) status.textContent = data.setupRequired;
     }
     updateAnchors();
     for (const [index, item] of sceneNodes(id, data).entries()) if (anchors.children[index]) anchors.children[index].dataset.domain = item.id;
     summary.textContent = titles[id] + ': ' + primary.textContent + '. ' + freshness.textContent + '. '
       + [...metrics.children].map(item => item.textContent).join('. ') + '. ' + status.textContent;
     scene.update(data);
-    scene.pause(paused || stale || timing.state === 'unavailable');
+    scene.pause(paused);
     if (dialog?.open) renderDetails();
   }
   function detailText(label, text) {
@@ -206,6 +220,10 @@ export async function mountControlWidget(host, signal, id) {
     detailBody.append(section);
   }
   function renderUsage() {
+    rows(detailBody, [['Input tokens', value(data.totals?.inputTokens)], ['Output tokens', value(data.totals?.outputTokens)],
+      ['Cached tokens', value(data.totals?.cachedTokens)], ['Tool calls', value(data.toolCalls)],
+      ['Assistant messages', value(data.assistantMessages)], ['Errors', value(data.errors)],
+      ['Mean response latency', value(data.latency?.avgMs, ' ms')], ['P95 response latency', value(data.latency?.p95Ms, ' ms')]]);
     const breadcrumb = node('nav', 'frost-control-breadcrumb');
     breadcrumb.setAttribute('aria-label', 'Usage drill-down');
     breadcrumb.append(button('Total', () => { usagePath = []; renderDetails(); }));
@@ -265,7 +283,9 @@ export async function mountControlWidget(host, signal, id) {
       }
     } else if (id === 'ai-cost-usage') renderUsage();
     else if (id === 'network') {
-      rows(detailBody, [['WAN', data.wan?.state], ['Jitter', value(data.wan?.jitterMs, ' ms')],
+      rows(detailBody, [['WAN', data.wan?.state], ['Latency', value(data.wan?.latencyMs, ' ms')],
+        ['Download', value(data.throughput?.downloadMbps, ' Mbps', 1)], ['Upload', value(data.throughput?.uploadMbps, ' Mbps', 1)],
+        ['Jitter', value(data.wan?.jitterMs, ' ms')],
         ['Packet loss', value(data.wan?.packetLoss, '%')], ['Gateway', data.gateway?.name]]);
       const filter = node('select', 'frost-control-group-filter');
       filter.setAttribute('aria-label', 'Client group');
@@ -361,7 +381,7 @@ export async function mountControlWidget(host, signal, id) {
       status.textContent = error.message + (Object.keys(data).length ? ' Displayed values are last known, not current.' : ' Configure sources in Admin and retry.');
       primary.textContent = Object.keys(data).length ? primary.textContent : 'Data unavailable';
       freshness.textContent = Object.keys(data).length ? 'Last known snapshot \u00b7 not current' : 'No confirmed reading';
-      scene.pause(true);
+      scene.pause(paused);
       summary.textContent = titles[id] + ': ' + status.textContent;
       console.warn('[Frost] ' + titles[id] + ' data unavailable:', error);
     } finally {

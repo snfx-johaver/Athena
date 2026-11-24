@@ -14,6 +14,12 @@ bounded field projections, not raw console payloads. Credentials, cookies,
 stream URLs, camera images, recordings, WLAN passphrases and VPN keys are not
 returned.
 
+Health also retains finite nonnegative `www.latency` (ms) and WAN
+`rx_bytes-r`/`tx_bytes-r` (bytes/s) for the read-only Network widget.
+Missing measurements stay absent; speed-test values and cumulative byte counts
+are not live latency or throughput. This extends the existing field projection,
+not the operation set, stock runtime or connection/credential ownership.
+
 Read executors require a current native GRID invocation, including the trusted
 agent and session identity supplied by a version-2 factory. MAIN retains tool
 discovery and inherited transport visibility for GRID children, not permission
