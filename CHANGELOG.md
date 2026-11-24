@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.62.0](https://github.com/snfx-johaver/Athena/compare/v5.61.1...v5.62.0) (2026-11-24)
+
+
+### Added
+
+* **ui:** combine Navigator, LinkedIn setup and particle-glow widgets ([233c95c](https://github.com/snfx-johaver/Athena/commit/233c95c4fad39319f830a62c396beaee3af55cc0))
+
 ## [5.61.1](https://github.com/snfx-johaver/Athena/compare/v5.61.0...v5.61.1) (2026-11-24)
 
 
