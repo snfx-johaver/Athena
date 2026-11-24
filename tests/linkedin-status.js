@@ -204,8 +204,10 @@ console.log('\n  the query (social/router.js)');
   const STATUS_SRC = STATUS_RAW ? STATUS_RAW.replace(/^\s*\/\/.*$/gm, '') : null;
 
   if (STATUS_SRC) {
-    const query = (/SELECT\s+a\.[^`]*FROM social_accounts a[^`]*/i.exec(STATUS_SRC) || [null])[0];
-    ok(query !== null, 'the LinkedIn query was located in the status route',
+    const selection = /selectLinkedInAccount\(db, req\.session\?\.username, settings,\s*'([^']+)'\)/.exec(STATUS_SRC);
+    const selectorSource = fs.readFileSync(path.join(ROOT, 'lib', 'socialAccountSelection.js'), 'utf8');
+    const query = selection && (/`(SELECT[^`]+)`/.exec(selectorSource)?.[1] || '').replace('${columns}', selection[1]);
+    ok(Boolean(query), 'the status projection and shared selector query were located',
       'the assertions below would be vacuous');
     if (query) {
       ok(/ORDER BY a\.updated_at DESC, a\.id DESC/.test(query),
@@ -219,11 +221,12 @@ console.log('\n  the query (social/router.js)');
           'the column list is the first of the two guards on the secret boundary');
       }
       ok(/account_name/.test(query) && /token_expires_at/.test(query),
-        'the query reads exactly the two columns the badge needs',
+        'the query reads the account and expiry needed by the badge',
         `got: ${query.replace(/\s+/g, ' ').slice(0, 160)}`);
       ok(/session_username\s*=\s*\$1/.test(query),
-        'the query is scoped to the signed-in admin',
-        'a provider-wide lookup would describe somebody else\'s connection');
+        'personal selection remains scoped to the signed-in admin');
+      ok(/sharedConnection === true/.test(selectorSource) && /a\.id = \$1/.test(query),
+        'cross-login selection requires explicit shared mode and an exact pinned account ID');
       ok(/provider\s*=\s*'linkedin'/.test(query),
         'the query asks for the LinkedIn account specifically');
     }

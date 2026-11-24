@@ -1518,7 +1518,7 @@
           <div class="content-block" data-integration-section="social">
             <h3>💼 LinkedIn — Posting &amp; Insights</h3>
             <details class="report-field-help"><summary aria-label="Help: LinkedIn connection setup">?</summary><div>
-            <p>Posting and reporting for your signed-in Athena account.</p>
+            <p>One connection for posting and reporting; sharing is opt-in.</p>
             <ol class="form-hint" aria-label="LinkedIn connection setup">
               <li>Open <a href="https://www.linkedin.com/developers/apps" target="_blank" rel="noopener noreferrer">LinkedIn Developer apps</a> and select the app matching the Client ID below. Under <strong>Auth</strong>, check its credentials and authorized redirect URL. Select OpenID Connect for apps with <code>openid</code> and <code>profile</code>, or Community Management for apps with <code>r_basicprofile</code>. Both use <code>w_member_social</code> for posting.</li>
               <li>For personal-post analytics, obtain <a href="https://learn.microsoft.com/en-us/linkedin/marketing/increasing-access" target="_blank" rel="noopener noreferrer">Community Management API approval</a> for that same app. Wait until <code>r_member_postAnalytics</code> appears under <strong>Auth &gt; OAuth 2.0 scopes</strong> before enabling the analytics option. A pending review or approval for another app does not grant this app access. <a href="https://learn.microsoft.com/en-us/linkedin/marketing/community-management/members/post-statistics" target="_blank" rel="noopener noreferrer">Personal-post analytics requirements</a>.</li>
@@ -1528,8 +1528,9 @@
             <table class="admin-connection-table">
               <caption>LinkedIn connection</caption>
               <tbody>
+                <tr><th scope="row">Scope</th><td id="db-li-scope" role="status" aria-live="polite">Checking…</td></tr>
                 <tr><th scope="row">Posting</th><td><div class="integration-status" id="db-li-status" role="status" aria-live="polite">Checking connection…</div></td></tr>
-                <tr><th scope="row">Insights</th><td id="db-li-report-access" role="status" aria-live="polite">Checking report permission…</td></tr>
+                <tr><th scope="row">Read access</th><td id="db-li-report-access" role="status" aria-live="polite">Checking report permission…</td></tr>
               </tbody>
             </table>
             <div class="form-group form-group--row">
@@ -1564,6 +1565,10 @@
             <div class="form-group">
               <label for="db-li-analytics"><input type="checkbox" id="db-li-analytics" disabled /> Include personal-post analytics</label>
               <details class="report-field-help"><summary aria-label="Help: LinkedIn analytics permission">?</summary><div>Posting and Insights share this app and connection. Enable analytics when r_member_postAnalytics is available under Auth &gt; OAuth 2.0 scopes. Save connection stores credentials and permissions together; Connect LinkedIn also saves them before consent. Saving alone does not renew or replace the current token.</div></details>
+            </div>
+            <div class="form-group">
+              <label for="db-li-shared"><input type="checkbox" id="db-li-shared" disabled /> Shared LinkedIn connection</label>
+              <details class="report-field-help"><summary aria-label="Help: Shared LinkedIn connection">?</summary><div>Save to share your current connection with signed-in site users. Admin, Insights and posting use that exact account, including existing scheduled posts. Posts stay owned by their creators. Reconnecting replaces the shared connection; disabling sharing restores per-login connections.</div></details>
             </div>
             <div class="form-group form-group--row">
               <button type="button" class="btn btn-secondary" id="db-li-report-save" disabled>Save connection</button>
@@ -2416,7 +2421,7 @@
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=2"></script>
   <script src="/js/account-security.js?v=1"></script>
-  <script src="/js/admin.js?v=134"></script>
+  <script src="/js/admin.js?v=135"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

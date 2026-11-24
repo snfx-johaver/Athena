@@ -233,6 +233,28 @@ async function main() {
   service.clear();
   await service.report('alice', '7');
   assert.equal(queries.length, 6, 'saved report settings invalidate the cache');
+  {
+    const settings = { linkedin: { sharedConnection: true,
+      sharedAccountId: '00000000-0000-4000-8000-000000000001' } };
+    const sharedQueries = [];
+    const sharedService = createInsightsService({
+      loadSettings: () => settings, log() {},
+      getPool: () => ({ query: async (sql, params) => { sharedQueries.push({ sql, params }); return { rows: [] }; } }),
+    });
+    await sharedService.report('alice', '7');
+    await sharedService.report('alice', '7');
+    assert.equal(sharedQueries.length, 2);
+    settings.linkedin.sharedAccountId = '00000000-0000-4000-8000-000000000002';
+    await sharedService.report('alice', '7');
+    assert.equal(sharedQueries.length, 4, 'changing the shared selection cannot reuse reports for the previous connection');
+    assert.ok(sharedQueries.filter(q => q.sql.includes('FROM social_accounts')).every(q => /a\.id = \$1/.test(q.sql)));
+    assert.ok(sharedQueries.filter(q => q.sql.includes('FROM social_posts')).every(q => q.params[0] === 'alice'
+      && /u\.session_username = \$1/.test(q.sql)), 'only the connection is shared, never publishing counts');
+    settings.linkedin.sharedAccountId = 'invalid';
+    const invalidShared = (await sharedService.report('alice', '7')).linkedin;
+    assert.equal(invalidShared.state, 'error');
+    assert.equal(invalidShared.connectionScope, 'shared', 'failed reports retain the configured connection scope');
+  }
   const broken = createInsightsService({ loadSettings: () => ({}), getPool() { throw new Error('secret db host'); }, log() {} });
   const partial = await broken.report('alice', '7');
   assert.equal(partial.website.state, 'setup_required', 'a database outage cannot hide independent Google configuration');
