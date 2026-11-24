@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.64.6](https://github.com/snfx-johaver/Athena/compare/v5.64.5...v5.64.6) (2026-11-24)
+
+
+### Fixed
+
+* **widgets:** restore motion and native metrics ([244ac06](https://github.com/snfx-johaver/Athena/commit/244ac06c407db1f7d0edf732abd2aea700d34f48))
+
 ## [5.64.5](https://github.com/snfx-johaver/Athena/compare/v5.64.4...v5.64.5) (2026-11-24)
 
 ## [5.64.4](https://github.com/snfx-johaver/Athena/compare/v5.64.3...v5.64.4) (2026-11-24)
