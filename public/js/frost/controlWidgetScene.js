@@ -1,6 +1,6 @@
 const TAU = Math.PI * 2;
 export const QUALITY = Object.freeze({
-  eco: { fps: 0, particles: 0 }, balanced: { fps: 20, particles: 32 }, cinematic: { fps: 30, particles: 64 },
+  eco: { fps: 0, particles: 48 }, balanced: { fps: 24, particles: 128 }, cinematic: { fps: 30, particles: 256 },
 });
 
 export function sceneNodes(kind, data) {
@@ -90,7 +90,7 @@ let engine = null;
 function createEngine() {
   const entries = new Set();
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
-  let renderer = null, THREE = null, timer = null, frame = null, stopped = false, importing = false;
+  let renderer = null, THREE = null, glowTexture = null, timer = null, frame = null, stopped = false, importing = false;
   let lastFrame = 0, slowFrames = 0, degraded = false;
   const metrics = { frames: 0, draws: 0, maxFrameMs: 0, fallback: false };
   function schedule() {
@@ -123,6 +123,8 @@ function createEngine() {
       else object.material?.dispose();
     });
     entry.scene = null;
+    entry.car = null;
+    entry.chargeCurve = null;
   }
   function build(entry) {
     disposeScene(entry);
@@ -132,6 +134,10 @@ function createEngine() {
     entry.canvas = null;
     if (!THREE || !renderer || metrics.fallback) return;
     const scene = new THREE.Scene();
+    scene.add(new THREE.AmbientLight(0xffffff, 1.8));
+    const light = new THREE.DirectionalLight(0xcce6ff, 3);
+    light.position.set(-2, 4, 5);
+    scene.add(light);
     const camera = entry.kind === 'audi' ? new THREE.PerspectiveCamera(36, 400 / 240, .1, 100)
       : new THREE.OrthographicCamera(-2, 2, 1.2, -1.2, .1, 100);
     camera.position.set(0, 0, 6.5);
@@ -142,7 +148,25 @@ function createEngine() {
       scene.add(mesh);
       return mesh;
     };
-    const ring = (radius, color, position = [0, 0, 0], opacity = .65) => add(new THREE.TorusGeometry(radius, .013, 6, 64), color, position, opacity);
+    const glow = (color, size, position = [0, 0, 0], opacity = .6) => {
+      const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture, color, opacity,
+        transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+      sprite.position.set(...position);
+      sprite.scale.set(size, size, 1);
+      scene.add(sprite);
+      return sprite;
+    };
+    const ring = (radius, color, position = [0, 0, 0], opacity = .65) => {
+      const group = new THREE.Group();
+      for (const [tube, alpha] of [[.006, opacity], [.025, opacity * .12]]) {
+        const mesh = new THREE.Mesh(new THREE.TorusGeometry(radius, tube, 12, 128), material(color, alpha));
+        mesh.material.depthWrite = false;
+        group.add(mesh);
+      }
+      group.position.set(...position);
+      scene.add(group);
+      return group;
+    };
     entry.animated = [];
     if (entry.kind === 'audi') {
       const car = new THREE.Group();
@@ -151,7 +175,7 @@ function createEngine() {
         const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material(color, opacity));
         mesh.position.set(...position);
         car.add(mesh);
-        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), new THREE.LineBasicMaterial({ color: colors.blue, transparent: true, opacity: .65 }));
+        const edges = new THREE.LineSegments(new THREE.EdgesGeometry(mesh.geometry), new THREE.LineBasicMaterial({ color: colors.blue, transparent: true, opacity: .25 }));
         edges.position.copy(mesh.position);
         car.add(edges);
         return mesh;
@@ -165,25 +189,34 @@ function createEngine() {
       silhouette.quadraticCurveTo(1.42, .03, 1.42, -.13); silhouette.lineTo(1.36, -.33);
       silhouette.closePath();
       const body = new THREE.Mesh(new THREE.ExtrudeGeometry(silhouette, { depth: .98, bevelEnabled: true,
-        bevelSegments: 2, steps: 1, bevelSize: .055, bevelThickness: .045 }), material(colors.surface));
+        curveSegments: 20, bevelSegments: 5, steps: 1, bevelSize: .055, bevelThickness: .045 }),
+      new THREE.MeshPhongMaterial({ color: new THREE.Color(colors.surface).lerp(new THREE.Color(colors.blue), .12),
+        specular: colors.blue, shininess: 85 }));
       body.position.z = -.49; car.add(body);
       const outline = new THREE.LineSegments(new THREE.EdgesGeometry(body.geometry, 25),
-        new THREE.LineBasicMaterial({ color: colors.blue, transparent: true, opacity: .75 }));
+        new THREE.LineBasicMaterial({ color: colors.blue, transparent: true, opacity: .3 }));
       outline.position.copy(body.position); car.add(outline);
       box([1.28, .28, 1.04], [-.02, .32, 0],
         entry.data.climateState === 'heat' ? colors.attention : colors.blue, .16);
-      box([.065, .035, .88], [1.38, -.01, 0], colors.healthy);
+      box([.065, .035, .88], [1.38, -.01, 0], colors.blue, .7);
       box([.03, .035, .86], [-1.41, -.06, 0], colors.muted);
       box([2.2 * Math.max(0, entry.data.batterySoc || 0) / 100, .055, .85],
         [-1.1 + 1.1 * (entry.data.batterySoc || 0) / 100, -.41, 0], colors.local);
       for (const x of [-.85, .85]) for (const z of [-.62, .62]) {
-        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(.24, .24, .13, 20), material(colors.muted));
+        const wheel = new THREE.Mesh(new THREE.CylinderGeometry(.24, .24, .13, 40),
+          new THREE.MeshPhongMaterial({ color: colors.surface, shininess: 30 }));
         wheel.rotation.x = Math.PI / 2;
         wheel.position.set(x, -.42, z);
         car.add(wheel);
+        const hub = new THREE.Mesh(new THREE.TorusGeometry(.14, .018, 10, 48), material(colors.muted));
+        hub.position.set(x, -.42, z + Math.sign(z) * .075);
+        car.add(hub);
       }
       car.rotation.set(.25, -.6, .035);
       entry.car = car;
+      const platform = ring(1.65, colors.blue, [0, -.77, 0], .3);
+      platform.rotation.x = Math.PI / 2;
+      glow(colors.blue, 3.5, [0, -.3, -.9], .16);
       if (entry.data.doors === true || entry.data.windows === true) {
         box([.78, .28, .025], [.02, -.01, .57], colors.attention, .5);
       }
@@ -196,20 +229,30 @@ function createEngine() {
         const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(1.25, -.1, .55), new THREE.Vector3(2, -.1, .55), new THREE.Vector3(1.9, -.9, .55));
         const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(32)), new THREE.LineBasicMaterial({ color: colors.local }));
         scene.add(line);
-        if (entry.data.charging === true && entry.data.chargingPowerKw > 0) entry.chargeCurve = curve;
+        if (entry.data.freshness?.state === 'current' && entry.data.charging === true
+            && entry.data.chargingPowerKw > 0) entry.chargeCurve = curve;
       }
     } else {
-      if (entry.kind !== 'autonomous-actions') add(new THREE.IcosahedronGeometry(.17, 1), colors.blue, [0, 0, 0], .85);
+      glow(entry.kind === 'ai-cost-usage' ? colors.cloud : colors.blue, 1.7, [0, 0, -.4], .45);
+      if (entry.kind !== 'autonomous-actions') {
+        const core = add(new THREE.IcosahedronGeometry(.13, 3), colors.blue, [0, 0, .1]);
+        core.material.dispose();
+        core.material = new THREE.MeshPhongMaterial({ color: colors.blue, emissive: colors.blue,
+          emissiveIntensity: .35, shininess: 90 });
+        glow(colors.blue, .65, [0, 0, .05], .85);
+      }
       ring(entry.kind === 'ai-cost-usage' ? .85 : entry.kind === 'network' ? .25 : .42, colors.blue);
       const outer = ring(entry.kind === 'ai-cost-usage' ? 1.2 : .58,
         colors[entry.data.budgetState] || colors.blue, [0, 0, -.1], .25);
       if (entry.kind === 'ai-cost-usage') {
-        outer.rotation.x = .55;
-        const torus = add(new THREE.TorusGeometry(.83, .055, 8, 64), colors.cloud);
-        torus.rotation.x = .7;
+        outer.rotation.set(.55, -.3, .15);
+        const torus = ring(.83, colors.cloud, [0, 0, 0], .95);
+        torus.rotation.set(.9, .25, -.2);
+        const inner = ring(.64, colors.blue, [0, 0, 0], .5);
+        inner.rotation.set(-.6, .6, .2);
         if (entry.data.budget && typeof entry.data.totals?.cost === 'number') {
           const angle = Math.min(1, entry.data.totals.cost / entry.data.budget) * TAU;
-          add(new THREE.TorusGeometry(1.2, .025, 6, 64, Math.max(.001, angle)), colors[entry.data.budgetState] || colors.healthy);
+          add(new THREE.TorusGeometry(1.2, .018, 12, 128, Math.max(.001, angle)), colors[entry.data.budgetState] || colors.healthy);
         }
       }
       for (const node of sceneNodes(entry.kind, entry.data)) {
@@ -219,17 +262,31 @@ function createEngine() {
         const origin = previous || [0, 0, 0];
         const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(...origin),
           new THREE.Vector3((position[0] + origin[0]) * .4, position[1], -.2), new THREE.Vector3(...position));
-        scene.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(curve.getPoints(24)), new THREE.LineBasicMaterial({ color, transparent: true, opacity: .25 })));
+        for (const [radius, opacity] of [[.005, .55], [.027, .08]]) {
+          const link = add(new THREE.TubeGeometry(curve, 48, radius, 6, false), color, [0, 0, 0], opacity);
+          link.material.depthWrite = false;
+        }
         const geometry = node.shape === 'triangle' ? new THREE.ConeGeometry(.085, .17, 3)
-          : node.shape === 'diamond' ? new THREE.OctahedronGeometry(.08) : new THREE.TorusGeometry(.06, .012, 6, 16);
+          : node.shape === 'diamond' ? new THREE.OctahedronGeometry(.08) : new THREE.TorusGeometry(.045, .009, 12, 48);
         const mesh = add(geometry, color, position);
+        glow(color, .36, position, .8);
+        if (node.shape === 'circle') add(new THREE.SphereGeometry(.02, 16, 12), color, position);
         entry.animated.push({ mesh, position });
       }
     }
-    const particlePositions = new Float32Array(64 * 3);
+    const particlePositions = new Float32Array(QUALITY.cinematic.particles * 3);
+    const particleColors = new Float32Array(particlePositions.length);
+    const blue = new THREE.Color(colors.blue), violet = new THREE.Color(colors.cloud);
+    for (let i = 0; i < QUALITY.cinematic.particles; i++) {
+      const color = blue.clone().lerp(violet, (i % 7) / 6);
+      color.toArray(particleColors, i * 3);
+    }
     const particleGeometry = new THREE.BufferGeometry();
     particleGeometry.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
-    const particles = new THREE.Points(particleGeometry, new THREE.PointsMaterial({ color: colors.blue, size: .026, transparent: true, opacity: .65 }));
+    particleGeometry.setAttribute('color', new THREE.BufferAttribute(particleColors, 3));
+    const particles = new THREE.Points(particleGeometry, new THREE.PointsMaterial({ map: glowTexture, vertexColors: true,
+      size: .11, transparent: true, opacity: .85, blending: THREE.AdditiveBlending, depthWrite: false }));
+    particles.frustumCulled = false;
     scene.add(particles);
     entry.particles = particles;
     entry.scene = scene;
@@ -251,29 +308,33 @@ function createEngine() {
       if (!shouldAnimate({ quality: degraded ? 'eco' : entry.quality, paused: entry.paused,
         reduced: reduced.matches, hidden: document.hidden, visible: entry.visible, idle, dirty: entry.dirty })) continue;
       if (!entry.scene || !renderer || metrics.fallback || !entry.canvas) { entry.dirty = false; continue; }
-      const width = Math.min(900, Math.ceil(entry.host.clientWidth * Math.min(devicePixelRatio || 1, 1.5)));
-      const height = Math.min(600, Math.ceil(entry.host.clientHeight * Math.min(devicePixelRatio || 1, 1.5)));
+      const pixelRatio = Math.min(devicePixelRatio || 1, entry.quality === 'eco' || degraded ? 1.5 : 2);
+      const width = Math.min(1100, Math.ceil(entry.host.clientWidth * pixelRatio));
+      const height = Math.min(700, Math.ceil(entry.host.clientHeight * pixelRatio));
       if (!width || !height) continue;
-      const motion = entry.paused || reduced.matches || entry.quality === 'eco' || idle || degraded ? 0 : time / 1000;
+      const moving = !entry.paused && !reduced.matches && entry.quality !== 'eco' && !idle && !degraded;
+      if (moving) entry.motionTime += Math.min(.1, Math.max(0, (time - entry.lastDraw) / 1000));
+      const motion = entry.motionTime;
+      entry.lastDraw = time;
       const count = QUALITY[degraded ? 'eco' : entry.quality].particles;
-      const measured = entry.kind === 'frost-awareness' ? entry.data.evidence?.length > 0
-        : entry.kind === 'autonomous-actions' ? entry.data.actions?.length > 0
-          : entry.kind === 'audi' ? !!entry.chargeCurve : entry.kind === 'ai-cost-usage' ? entry.data.totals?.tokens > 0 : false;
-      entry.particles.geometry.setDrawRange(0, measured && motion ? count : 0);
+      // The constellation is decorative, never a packet/action/usage rate.
+      entry.particles.geometry.setDrawRange(0, count);
       const positions = entry.particles.geometry.attributes.position;
       for (let i = 0; i < count; i++) {
         const phase = (i / Math.max(1, count) + motion * .07) % 1;
-        if (entry.chargeCurve) {
+        if (entry.chargeCurve && i < count / 4) {
           const point = entry.chargeCurve.getPoint(1 - phase);
           positions.setXYZ(i, point.x, point.y, point.z);
         } else {
-          const angle = i * 2.39996;
-          const radius = entry.kind === 'frost-awareness' ? 1.9 * (1 - phase) : .8 + phase * .35;
-          positions.setXYZ(i, Math.cos(angle + motion * .015) * radius, Math.sin(angle + motion * .015) * radius * .65, -.2);
+          const angle = i * 2.39996 + motion * .035;
+          const radius = .5 + ((i * .618034) % 1) * 1.28;
+          const vehicle = entry.kind === 'audi';
+          positions.setXYZ(i, Math.cos(angle) * radius, vehicle ? -.8 : Math.sin(angle) * radius * .58,
+            vehicle ? Math.sin(angle) * radius * .5 : -.45 + Math.sin(i * 1.7) * .3);
         }
       }
       positions.needsUpdate = true;
-      if (entry.car) entry.car.rotation.y = -.6 + (reduced.matches ? 0 : entry.parallax * .12);
+      if (entry.car && moving) entry.car.rotation.y = -.6 + entry.parallax * .12;
       for (const node of entry.animated) {
         node.mesh.position.x = node.position[0] + (entry.kind === 'autonomous-actions' ? Math.sin(motion * .06) * .018 : 0);
       }
@@ -306,9 +367,21 @@ function createEngine() {
     try {
       THREE = await import('three');
       if (stopped) return;
-      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: false, powerPreference: 'low-power' });
+      renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, powerPreference: 'default' });
       renderer.setPixelRatio(1);
       renderer.setClearColor(0, 0);
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 64;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Glow texture requires a 2D canvas.');
+      const gradient = context.createRadialGradient(32, 32, 0, 32, 32, 32);
+      gradient.addColorStop(0, 'rgba(255,255,255,1)');
+      gradient.addColorStop(.12, 'rgba(255,255,255,.95)');
+      gradient.addColorStop(.35, 'rgba(255,255,255,.28)');
+      gradient.addColorStop(1, 'rgba(255,255,255,0)');
+      context.fillStyle = gradient;
+      context.fillRect(0, 0, 64, 64);
+      glowTexture = new THREE.CanvasTexture(canvas);
       renderer.domElement.addEventListener('webglcontextlost', lost);
       renderer.domElement.addEventListener('webglcontextrestored', restored);
       for (const entry of entries) build(entry);
@@ -353,7 +426,8 @@ function createEngine() {
   return {
     add(host, kind, data, options) {
       const entry = { host, kind, data, quality: options.quality || 'balanced', paused: false,
-        dirty: true, visible: true, focused: false, lastInteraction: performance.now(), parallax: 0 };
+        dirty: true, visible: true, focused: false, lastInteraction: performance.now(), parallax: 0,
+        motionTime: 0, lastDraw: performance.now() };
       entries.add(entry);
       const interact = event => {
         entry.lastInteraction = performance.now();
@@ -390,6 +464,7 @@ function createEngine() {
             renderer.domElement.removeEventListener('webglcontextrestored', restored);
             renderer.dispose(); renderer.forceContextLoss();
           }
+          glowTexture?.dispose();
           engine = null;
         },
       };

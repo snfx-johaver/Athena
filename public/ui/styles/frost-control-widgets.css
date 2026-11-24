@@ -27,6 +27,7 @@
 .frost-control-scene, .frost-control-anchors { position: absolute; inset: 0; }
 .frost-control-canvas, .frost-control-fallback { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .has-control-webgl .frost-control-fallback { visibility: hidden; }
+.frost-control-visual-note { position: absolute; bottom: 1px; inset-inline: 0; text-align: center; font-size: 10px; color: var(--text-muted); pointer-events: none; }
 .frost-control-widget[data-state="unavailable"] .frost-control-graphic { opacity: .5; }
 .frost-control-anchors { pointer-events: none; }
 .frost-cc-widget .frost-control-widget[data-kind] button.frost-control-anchor {
