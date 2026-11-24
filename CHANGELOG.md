@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.64.4](https://github.com/snfx-johaver/Athena/compare/v5.64.3...v5.64.4) (2026-11-24)
+
+
+### Fixed
+
+* **openclaw:** retain bounded native discovery contracts inline ([#391](https://github.com/snfx-johaver/Athena/issues/391)) ([0c9099f](https://github.com/snfx-johaver/Athena/commit/0c9099f4e869de57c8268baf2561fa4ec2e40760))
+
 ## [5.64.3](https://github.com/snfx-johaver/Athena/compare/v5.64.2...v5.64.3) (2026-11-24)
 
 
