@@ -161,7 +161,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
 
   api.registerTool({
     name: "presentation_present_widget",
-    description: "Request opening, expanding, focusing or highlighting an existing enabled SNFX widget in the active native turn. Returns a typed UI request, not proof the browser rendered it. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
+    description: "Request opening, expanding, focusing or highlighting an existing enabled SNFX widget in the active native turn. Resolve/select a specific requested target with its native control when needed; this operation only presents the widget. The widget loads its own source. For display-only requests, briefly acknowledge the returned request and finish; do not add source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
     parameters: {
       ...objectSchema({
         widgetId: text(128),

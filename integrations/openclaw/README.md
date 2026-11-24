@@ -96,6 +96,23 @@ Preserve private personality, writing preferences, identity and avatar when
 consolidating an existing installation. This is a guidance change, not a change
 to permissions, model configuration or an active turn's injected context.
 
+The bootstrap response style follows local length preferences and uses one
+sentence when sufficient. The runtime stop condition is generic: once the
+requested outcome is supported, finish. A display-only request uses the
+presentation operation and a brief receipt-matched acknowledgement, not
+automatic source inspection or a worker. Widgets retain their own source
+loading and failure display. A `requested` presentation receipt does not prove
+rendering, camera playback or source health; inspecting or troubleshooting
+contents remains native tool work when requested. Tool descriptions repeat
+this operation scope at discovery, without a camera/To Do intent classifier,
+forced termination or a second reasoning loop. These instructions do not
+qualify live model compliance or lookup latency.
+
+Deferred calls use the dispatcher declared by the current runtime, not a
+hardcoded dispatcher name. Missing schemas are described before invocation.
+Visible widget context remains untrusted reference data; attaching it to a
+request does not prescribe a source read or change the user's requested work.
+
 The native workspace's `AGENTS.md` is hand-maintained, not a projection.
 Retire an obsolete workspace projection generator before changing its guidance,
 using supported native file APIs and exact revision checks; preserve rollback
@@ -2431,6 +2448,17 @@ the existing Whisper stream. Conversation transcription auto-detects the spoken
 language by omitting Whisper's language override; `auto` is not forwarded as an
 upstream language code. Explicit lowercase language codes remain supported.
 The short wake-name pre-listener intentionally retains English recognition.
+
+The HTTP batch fallback bounds the upstream request and response-body read to
+30 seconds and aborts its fetch when the caller disconnects. Frost's browser
+budget is 35 seconds with one attempt per clip, avoiding duplicate queued
+transcriptions after a timeout. Aborting the HTTP request is not proof the STT
+backend stopped inference. Timeout, upstream HTTP failure and invalid response
+remain distinct in correlated server diagnostics. Both microphone surfaces
+reject non-success HTTP responses; delivery/model failures after a successful
+transcript are not labelled transcription failures. These are transport/error
+guarantees, not evidence that a particular reported failure was caused by an
+update or that production speech recognition is healthy.
 
 The browser sends 24 kHz mono PCM16 over the authenticated WebSocket. SNFX:
 

@@ -9562,6 +9562,7 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
 
 // Audio transcription — proxy to STT service (Faster-Whisper local or OpenAI)
 
+const STT_TIMEOUT_MS = 30000;
 app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) => {
   const requestId = req.id;
   res.setHeader('X-SNFX-STT-Request-ID', requestId);
@@ -9574,6 +9575,10 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     return res.status(400).json({ error: error.message, requestId });
   }
 
+  const transcriptionAbort = new AbortController();
+  const unbindTranscription = bindClientAbandonment(req, res, transcriptionAbort);
+  const transcriptionSignal = AbortSignal.any([transcriptionAbort.signal, AbortSignal.timeout(STT_TIMEOUT_MS)]);
+  let readingTranscription = false;
   try {
     // STT route is resolved independently of the chat provider — see
     // lib/ttsProvider.js. This used to be `getCloudProvider() === 'openai'`,
@@ -9644,14 +9649,23 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
         ...authHeaders,
       },
       body: body,
+      signal: transcriptionSignal,
     });
+    transcriptionSignal.throwIfAborted();
 
-    const data = await aiRes.json();
     if (!aiRes.ok) {
-      logger.info('voice', 'whisper-request', { requestId, outcome: 'error', status: 502 });
-      console.log('[AI] Whisper error:', data.error || aiRes.status);
-      return res.status(502).json({ error: 'Transcription failed', requestId });
+      await aiRes.body?.cancel();
+      logger.info('voice', 'whisper-request', { requestId, outcome: 'error', status: 502,
+        reason: 'upstream_error', upstreamStatus: aiRes.status });
+      return res.status(502).json({ error: 'Transcription service returned an error', reason: 'upstream_error', requestId });
     }
+    readingTranscription = true;
+    const data = await aiRes.json();
+    transcriptionSignal.throwIfAborted();
+    if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.text !== 'string') {
+      throw new Error('Invalid transcription response');
+    }
+    readingTranscription = false;
 
     // The silence gate lives HERE, on the server, and not in either client.
     //
@@ -9793,10 +9807,20 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
       speech: verdict.evidence || null,
       filtered: verdict.keep ? null : verdict.reason,
     });
-  } catch (e) {
-    logger.info('voice', 'whisper-request', { requestId, outcome: 'error', status: 502 });
-    console.error('[AI] Whisper proxy error:', e.message);
-    res.status(502).json({ error: 'Cannot reach STT service', requestId });
+  } catch {
+    const abandoned = transcriptionAbort.signal.aborted;
+    const reason = abandoned ? 'client_gone' : transcriptionSignal.aborted ? 'timeout'
+      : readingTranscription ? 'invalid_response' : 'exception';
+    const status = abandoned ? 499 : reason === 'timeout' ? 504 : 502;
+    logger.info('voice', 'whisper-request', { requestId, outcome: 'error', status, reason });
+    if (abandoned) return;
+    console.error('[AI] Whisper proxy error:', reason);
+    const error = reason === 'timeout' ? 'Transcription service timed out'
+      : reason === 'invalid_response' ? 'Transcription service returned an invalid response'
+        : 'Cannot reach STT service';
+    res.status(status).json({ error, reason, requestId });
+  } finally {
+    unbindTranscription();
   }
 });
 

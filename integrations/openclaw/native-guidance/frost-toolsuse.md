@@ -18,6 +18,8 @@ A search result is not the user-selected target. Start with small results and fo
 
 Complete requested presentation and effects through the existing native lifecycle. Preserve widgets, browser interaction, voice, attachments, approvals, cancellation and durable continuation. Widget creation is not browser navigation, a UI request is not rendering proof and a reply is not action evidence.
 
+For a display-only request, discover the existing presentation capability, resolve/select the requested target when necessary, request the intended view and give a brief acknowledgement matching its receipt. A `requested` receipt supports "I've requested the view", not verified rendering or source health. The widget owns its normal source loading; do not investigate that source, launch a worker, or verify unrelated state after presentation unless the user asked for it or the presentation operation failed. Requests to summarize, inspect, change or troubleshoot the contents still need the relevant native tools and evidence.
+
 Use deterministic collectors for routine measurements and reasoning for interpretation and priorities.
 
 When the native communications plugin is enabled for the current caller, its task guidance owns messaging discovery, history coverage and draft approval. Read its declared tool/skill detail for that task; do not infer messaging access or history from an unrelated channel's connection state.
