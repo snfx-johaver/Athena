@@ -30,51 +30,6 @@ of those by itself.
 
 ## Native Frost guidance
 
-### Native request contracts
-
-Native text and voice submit one original request to OpenClaw. They do not
-independently classify that text to open a widget; native presentation receipts
-drive the existing authenticated renderer. Legacy non-native commands and
-explicit Browser UI controls remain separate.
-
-The qualified 2026.11.3 request repair exposes bounded complete execution
-schemas, or explicitly requires `tool_describe`; compact enum hints must never
-silently become unrestricted strings. Exact structured/text duplication is
-removed only from model input, not native result custody.
-
-Single and batched search retain a bounded inline model-facing index (3072 UTF-8
-bytes), prioritizing exact identifiers over optional schemas and marking omitted
-candidates and descriptions explicitly. Complete programmatic search payloads
-remain available. `tool_describe` returns the complete selected execution schema,
-not another describe-required placeholder. Trusted native search/describe results
-do not become filesystem references under request pressure; the unchanged native
-precheck/compaction path handles irreducible control-plane pressure. Content that
-merely resembles discovery receives no such exemption.
-
-Large model results are preserved before native truncation in private workspace
-`.openclaw-tool-result-*` directories. References distinguish a complete
-model-visible result from an already-projected context text snapshot, carry
-readback-verified UTF-8 byte counts and SHA-256, and provide bounded JSON-fragment
-read views for long original lines. Prefix previews are explicitly incomplete.
-These files are private runtime evidence, not source or publication material;
-retain them while native history references them. There is no automatic expiry.
-Storage/ownership errors fail explicitly and never authorize repeating effects.
-
-At the final native model boundary, after current prompt/tools preparation,
-the native owner budgets the complete combined request against its existing
-fresh and applicable provider-measured estimates. It projects text only, keeps
-source messages, images and effect receipts intact, and leaves the original
-precheck/compaction guard enabled for irreducible pressure. No model, permissions,
-context window or reply-length policy is substituted.
-
-`native-request-runtime.Dockerfile` applies only SHA-qualified owners over an
-explicit reviewed local native base image. `upgrade-runtime.Dockerfile` applies
-the same repair after its existing profile. Both run the actual-native offline
-qualifier; compare its `original` rejecting control separately against the
-unmodified base. Neither build activates a running Gateway. Existing installations
-require an independently operated idle/checkpoint/rollback native rollout;
-ordinary Athena app updates never upgrade OpenClaw.
-
 ### Standard-first runtime upgrades
 
 Prefer stock native runtime behavior, bundled skills and configured
