@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.61.1](https://github.com/snfx-johaver/Athena/compare/v5.61.0...v5.61.1) (2026-11-24)
+
+
+### Fixed
+
+* **lifecycle:** scope independent service pins to each operation ([0073304](https://github.com/snfx-johaver/Athena/commit/0073304502abbad75a3e6582d3d312c6e2e9e048))
+
 ## [5.61.0](https://github.com/snfx-johaver/Athena/compare/v5.60.7...v5.61.0) (2026-11-23)
 
 
