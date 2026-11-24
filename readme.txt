@@ -700,8 +700,11 @@ D. SOCIAL SCHEDULER & INSIGHTS (social/)
   account (ID breaks ties), including when a new app creates a new member ID.
   Reporting uses the
   202610 memberCreatorPostAnalytics API for the signed-in owner's account.
+  Rest.li date-range record delimiters remain literal, not form-encoded.
   Aggregate member totals cover all their posts, not just SNFX publications;
-  unsupported metrics stay unavailable. No network split is exposed.
+  absent metric values stay unavailable, not zero. Rejected requests surface as
+  report errors; an entirely empty report is no-data, not ready. No network
+  split is exposed.
 - GA4 uses its property timezone; LinkedIn uses UTC. Totals for unique visitors
   and reach come from provider aggregates, never sums of daily unique counts.
   Separate audiences are not combined. Rankings show at most 100 returned rows;

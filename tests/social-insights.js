@@ -123,20 +123,51 @@ async function main() {
   assert.equal((await linkedinInsights({ ...account, token_expires_at: 'bad' }, range, () => assert.fail())).state, 'expired');
   const linkedinCalls = [];
   const linkedin = await linkedinInsights(account, range, async (url, init) => {
+    if (!/&dateRange=\(start:\(day:\d{1,2},month:\d{1,2},year:\d{4}\),end:\(day:\d{1,2},month:\d{1,2},year:\d{4}\)\)$/.test(url)) {
+      return { ok: false, status: 400,
+        json: async () => ({ message: 'Invalid param. Please see errorDetails for more information.' }) };
+    }
     const q = new URL(url).searchParams;
     linkedinCalls.push(q);
     assert.equal(init.headers['LinkedIn-Version'], '202610');
     assert.equal(q.get('q'), 'me');
     if (q.get('aggregation') === 'DAILY') assert.ok(!['MEMBERS_REACHED', 'LINK_CLICKS', 'FOLLOWER_GAINED_FROM_CONTENT', 'PROFILE_VIEW_FROM_CONTENT'].includes(q.get('queryType')));
-    if (q.get('queryType') === 'PREMIUM_CTA_CLICKS') return { ok: false, status: 400 };
+    if (q.get('queryType') === 'PREMIUM_CTA_CLICKS') return { ok: true, json: async () => ({ elements: [] }) };
     return { ok: true, json: async () => ({ elements: [{ count: 12, metricType: q.get('queryType'),
       dateRange: { start: { day: 22, month: 2, year: 2026 } } }] }) };
   });
   assert.equal(linkedin.state, 'ready');
   assert.equal(linkedinCalls.length, 16);
+  assert.equal(linkedinCalls[0].get('dateRange'), '(start:(day:22,month:2,year:2026),end:(day:1,month:3,year:2026))');
+  assert.equal(linkedinCalls.at(-1).get('dateRange'), '(start:(day:15,month:2,year:2026),end:(day:22,month:2,year:2026))');
   assert.equal(linkedin.totals.MEMBERS_REACHED, 12, 'unique reach is a provider total, never summed daily');
-  assert.equal(linkedin.totals.PREMIUM_CTA_CLICKS, null, 'unsupported metric is not a fabricated zero');
+  assert.equal(linkedin.totals.PREMIUM_CTA_CLICKS, null, 'an omitted metric is not a fabricated zero');
   assert.deepEqual(linkedin.unavailable, ['PREMIUM_CTA_CLICKS']);
+  await assert.rejects(() => linkedinInsights(account, range, async () => ({ ok: false, status: 400 })),
+    /HTTP 400/, 'a rejected report request must not become a ready report with every metric unavailable');
+  const noLinkedinData = await linkedinInsights(account, range, async () => ({
+    ok: true, json: async () => ({ elements: [] }),
+  }));
+  assert.equal(noLinkedinData.state, 'no_data', 'a response without any measurements is not ready');
+  assert.equal(noLinkedinData.totals.IMPRESSION, null, 'an absent provider total is not a measured zero');
+  assert.deepEqual(noLinkedinData.daily.IMPRESSION, [], 'an empty daily report contains no measured points');
+  const previousLinkedinData = await linkedinInsights(account, range, async url => ({
+    ok: true, json: async () => ({ elements: new URL(url).searchParams.get('dateRange').startsWith('(start:(day:15,')
+      ? [{ count: 12, metricType: 'IMPRESSION' }] : [] }),
+  }));
+  assert.equal(previousLinkedinData.state, 'no_data', 'a prior-period total cannot qualify an empty current report');
+  const zeroLinkedinData = await linkedinInsights(account, range, async url => ({
+    ok: true, json: async () => ({ elements: [{ count: 0,
+      metricType: new URL(url).searchParams.get('queryType'),
+      dateRange: { start: { day: 22, month: 2, year: 2026 } } }] }),
+  }));
+  assert.equal(zeroLinkedinData.totals.IMPRESSION, 0, 'an explicit provider zero remains a measured zero');
+  assert.equal(zeroLinkedinData.state, 'ready');
+  await assert.rejects(() => linkedinInsights(account, range, async url =>
+    new URL(url).searchParams.get('queryType') === 'PREMIUM_CTA_CLICKS' ? { ok: false, status: 400 }
+      : { ok: true, json: async () => ({ elements: [] }) }), /HTTP 400/,
+  'an HTTP 400 is a rejected request, not proof that an optional metric is unsupported');
+  await assert.rejects(() => linkedinInsights(account, range, async () => ({ ok: false, status: 500 })), /HTTP 500/);
   await assert.rejects(() => linkedinInsights(account, range, async () => ({ ok: true, json: async () => ({}) })), /invalid analytics report/);
   await assert.rejects(() => linkedinInsights(account, range, async () => ({ ok: false, status: 429 })), /HTTP 429/);
   const queries = [];
@@ -159,6 +190,19 @@ async function main() {
   assert.equal(partial.website.state, 'setup_required', 'a database outage cannot hide independent Google configuration');
   assert.equal(partial.linkedin.state, 'error');
   assert.ok(!JSON.stringify(partial).includes('secret db host'));
+  for (const status of [400, 500]) {
+    const logs = [];
+    const rejectedReport = createInsightsService({
+      loadSettings: () => ({}), log: message => logs.push(message),
+      getPool: () => ({ query: async sql => ({ rows: sql.includes('a.access_token') ? [account] : [] }) }),
+      fetchImpl: async () => ({ ok: false, status,
+        json: async () => ({ message: 'Invalid param. fixture-token must never escape upstream diagnostics.' }) }),
+    });
+    const rejected = await rejectedReport.report('alice', '7');
+    assert.equal(rejected.linkedin.state, 'error', 'upstream rejection cannot appear as a ready source');
+    assert.match(rejected.linkedin.message, new RegExp('HTTP ' + status));
+    assert.ok(!JSON.stringify([rejected, logs]).includes('fixture-token'), 'error output never exposes credentials or raw upstream bodies');
+  }
   const timedOut = createInsightsService({ loadSettings: () => ({}), getPool: () => ({
     query: async () => { throw new DOMException('fixture deadline', 'TimeoutError'); },
   }), log() {} });
@@ -185,6 +229,10 @@ async function main() {
   assert.ok(view.buildView(report, 'overview', true).includes('Explore exact values'));
   const missing = { ...report, website: { state: 'setup_required', message: 'Configure reports' }, linkedin: { state: 'permission_required', message: 'Reconnect' } };
   for (const tab of ['overview', 'linkedin', 'website', 'articles']) assert.ok(!view.buildView(missing, tab, false).includes('NaN'));
+  const emptyLinkedinView = view.buildView({ ...report, linkedin: noLinkedinData }, 'linkedin', false);
+  assert.ok(emptyLinkedinView.includes(noLinkedinData.message), 'the actual view explains a report with no measurements');
+  assert.ok(!emptyLinkedinView.includes('Additional access needed'), 'missing data does not require repeating authorization');
+  assert.ok(!emptyLinkedinView.includes('Interaction rate ='), 'an empty report is not rendered as ready metrics');
 
   for (const [query, hash, expectedScroll, socialEnabled = true] of [
     ['?socialView=insights&insightTab=website', '#social', 1],
