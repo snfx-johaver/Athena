@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.64.2](https://github.com/snfx-johaver/Athena/compare/v5.64.1...v5.64.2) (2026-11-24)
+
+
+### Fixed
+
+* **frost:** unify native presentation and bound tool context ([77744ce](https://github.com/snfx-johaver/Athena/commit/77744ce3172c5dca9eaee9d68d83db4d71e96d99))
+
 ## [5.64.1](https://github.com/snfx-johaver/Athena/compare/v5.64.0...v5.64.1) (2026-11-24)
 
 
