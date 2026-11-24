@@ -42,6 +42,15 @@ schemas, or explicitly requires `tool_describe`; compact enum hints must never
 silently become unrestricted strings. Exact structured/text duplication is
 removed only from model input, not native result custody.
 
+Single and batched search retain a bounded inline model-facing index (3072 UTF-8
+bytes), prioritizing exact identifiers over optional schemas and marking omitted
+candidates and descriptions explicitly. Complete programmatic search payloads
+remain available. `tool_describe` returns the complete selected execution schema,
+not another describe-required placeholder. Trusted native search/describe results
+do not become filesystem references under request pressure; the unchanged native
+precheck/compaction path handles irreducible control-plane pressure. Content that
+merely resembles discovery receives no such exemption.
+
 Large model results are preserved before native truncation in private workspace
 `.openclaw-tool-result-*` directories. References distinguish a complete
 model-visible result from an already-projected context text snapshot, carry

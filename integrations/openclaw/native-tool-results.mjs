@@ -15,6 +15,55 @@ export function discoverySchema(schema) {
     : { schemaCoverage: 'describe-required', schemaInstruction: 'Use tool_describe with this exact id before calling.' };
 }
 
+export function projectNativeDiscoveryResult(payload) {
+  const single = Array.isArray(payload);
+  const groups = single ? [{ candidates: payload }] : payload.results;
+  const projected = groups.map(group => ({
+    ...(single ? {} : { query: group.query }),
+    tools: [], omitted: group.candidates.length,
+    ...(group.truncated ? { sourceTruncated: true } : {}),
+  }));
+  const output = single ? projected[0] : { results: projected };
+  if (payload.truncated) output.sourceTruncated = true;
+  output.schemaInstruction = 'Use an exact returned id. Describe it with tool_describe when schemaCoverage is describe-required. Narrow the query if needed; omitted counts are not absence.';
+  const fits = () => Buffer.byteLength(JSON.stringify(output, null, 2)) <= 3072;
+  if (!fits()) throw new Error('Native discovery group metadata exceeds its inline budget');
+  const selected = [];
+  for (const [index, group] of groups.entries()) {
+    for (const candidate of group.candidates) {
+      if (typeof candidate.id !== 'string' || typeof candidate.name !== 'string') {
+        throw new Error('Native discovery requires exact catalog identifiers');
+      }
+      let description = '', bytes = 0;
+      for (const character of candidate.description || '') {
+        const size = Buffer.byteLength(character);
+        if (bytes + size > 128) break;
+        description += character;
+        bytes += size;
+      }
+      const entry = { id: candidate.id, name: candidate.name, source: candidate.source,
+        description, schemaCoverage: 'describe-required',
+        ...(description !== candidate.description ? { descriptionTruncated: true } : {}) };
+      projected[index].tools.push(entry);
+      projected[index].omitted--;
+      if (!fits()) {
+        projected[index].tools.pop();
+        projected[index].omitted++;
+      } else selected.push({ entry, candidate });
+    }
+  }
+  for (const { entry, candidate } of selected) {
+    if (candidate.schemaCoverage !== 'complete' || !Object.hasOwn(candidate, 'parameters')) continue;
+    entry.parameters = candidate.parameters;
+    entry.schemaCoverage = 'complete';
+    if (!fits()) {
+      delete entry.parameters;
+      entry.schemaCoverage = 'describe-required';
+    }
+  }
+  return output;
+}
+
 export function deduplicateModelResult(result) {
   if (!record(result) || !Object.hasOwn(result, 'structuredContent')
       || !Array.isArray(result.content) || result.content.length !== 1
@@ -122,6 +171,7 @@ export async function projectNativeToolContext(context, options) {
   if (fits()) return context;
   const candidates = context.messages.flatMap((message, index) => {
     if (message.role !== 'toolResult' || !Array.isArray(message.content)) return [];
+    if (message.toolName === 'tool_search' || message.toolName === 'tool_describe') return [];
     const blocks = message.content.filter(block => block?.type === 'text' && typeof block.text === 'string');
     const bytes = blocks.reduce((sum, block) => sum + Buffer.byteLength(block.text), 0);
     return bytes > 1024 ? [{ index, message, bytes }] : [];

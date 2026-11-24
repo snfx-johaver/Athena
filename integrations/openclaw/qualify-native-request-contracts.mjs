@@ -23,8 +23,14 @@ const data = { status: 'failed', rows: Array.from({ length: 100 }, (_, id) => ({
 const result = { structuredContent: data, content: [{ type: 'text', text: JSON.stringify(data) }], isError: true };
 const fixture = { name: 'fixture_records', description: 'Offline fixture records', parameters,
   execute: async () => { executions++; return result; } };
+const largeParameters = { ...parameters, description: 'Inert schema documentation. '.repeat(200) };
+const discoveryFixtures = [fixture, ...Array.from({ length: 7 }, (_, index) => ({
+  ...fixture, name: `fixture_records_${index}`,
+  description: 'Offline fixture records with inert extended documentation. '.repeat(50),
+  parameters: index === 6 ? largeParameters : parameters,
+}))];
 const catalogRef = native.m();
-native.g({ catalogRef, tools: [fixture] });
+native.g({ catalogRef, tools: discoveryFixtures });
 const ctx = { catalogRef, workspaceDir, agentId: 'offline-fixture', abortSignal: controller.signal };
 const runtime = new native.r(ctx);
 const entry = runtime.all()[0];
@@ -47,6 +53,38 @@ if (patched) {
 const dispatcher = native.n(ctx).find(tool => tool.name === native.y);
 assert(dispatcher, 'Use the actual native dispatcher, not a local imitation');
 try {
+  const search = native.n(ctx).find(tool => tool.name === 'tool_search');
+  const describe = native.n(ctx).find(tool => tool.name === 'tool_describe');
+  assert(search && describe, 'Exercise native model-facing search and describe controls');
+  const searched = await search.execute('fixture-search', { query: 'offline fixture', limit: 8 }, controller.signal);
+  assert.equal(searched.details.length, 8, 'Keep the complete native programmatic search payload');
+  assert(searched.details.some(candidate => candidate.description.length > 2000));
+  const batch = await search.execute('fixture-batch-search', {
+    queries: [{ query: 'offline fixture', limit: 8 }],
+  }, controller.signal);
+  if (patched) {
+    assert.equal(batch.details.results[0].candidates.length, 8,
+      'Model budgeting must not remove candidates from the native programmatic batch');
+    for (const [result, grouped] of [[searched, false], [batch, true]]) {
+      assert(Buffer.byteLength(result.content[0].text) <= 3072,
+        'Bound actual single and batch native model discovery before request pressure projection');
+      const body = JSON.parse(result.content[0].text);
+      const index = grouped ? body.results[0] : body;
+      assert(index.tools.length > 0);
+      assert.equal(index.tools.length + index.omitted, 8);
+      for (const candidate of index.tools) {
+        assert(runtime.all().some(entry => entry.id === candidate.id && entry.name === candidate.name));
+        if (candidate.schemaCoverage === 'complete') assert.deepEqual(candidate.parameters, parameters);
+        else assert.equal(candidate.schemaCoverage, 'describe-required');
+      }
+      assert(!result.content[0].text.includes('openclawResultReference'));
+    }
+    const described = await describe.execute('fixture-describe', { id: runtime.all().at(-1).id }, controller.signal);
+    assert.deepEqual(described.details.parameters, largeParameters);
+    assert.equal(described.details.schemaCoverage, 'complete', 'Describe must not recursively require itself');
+    assert.equal(described.details.schemaInstruction, undefined);
+  } else assert(Buffer.byteLength(searched.content[0].text) > 4096,
+    'CONTROL must reproduce oversized native discovery, not a toy compact fixture');
   await assert.rejects(dispatcher.execute('invalid-input', { id: entry.id, args: { action: 'invalid' } },
     controller.signal), error => {
     assert.match(error.message, /Invalid arguments/);
