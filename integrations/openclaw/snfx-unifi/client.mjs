@@ -73,9 +73,10 @@ export function projectNetwork(operation, response) {
       || new Set(subsystems.map(item => item.subsystem)).size !== subsystems.length) {
       throw failure('invalid_network_health');
     }
-    return { subsystems: subsystems.map(item => pick(item, [
+    return { subsystems: subsystems.map(item => ({ ...pick(item, [
       'subsystem', 'status', 'num_user', 'num_guest', 'num_iot', 'num_gw', 'num_sw', 'num_ap', 'num_sta',
-    ])) };
+    ]), ...Object.fromEntries(['latency', 'rx_bytes-r', 'tx_bytes-r']
+      .filter(field => finite(item[field])).map(field => [field, item[field]])) })) };
   }
   if (operation === 'devices') return list(response.data,
     ['_id', 'mac', 'name', 'model', 'type', 'state', 'uptime', 'version', 'adopted', 'disabled'], '_id');

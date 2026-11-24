@@ -34,9 +34,9 @@ export function sceneNodes(kind, data) {
   return [];
 }
 
-export function shouldAnimate({ quality, paused, reduced, hidden, visible, idle, dirty }) {
+export function shouldAnimate({ quality, paused, reduced, hidden, visible, dirty }) {
   if (hidden || !visible) return false;
-  return dirty || (!paused && !reduced && !idle && quality !== 'eco');
+  return dirty || (!paused && !reduced && quality !== 'eco');
 }
 
 function svgElement(name, attributes, parent) {
@@ -93,15 +93,25 @@ function createEngine() {
   let renderer = null, THREE = null, glowTexture = null, timer = null, frame = null, stopped = false, importing = false;
   let lastFrame = 0, slowFrames = 0, degraded = false;
   const metrics = { frames: 0, draws: 0, maxFrameMs: 0, fallback: false };
+  function notify(entry) {
+    const state = metrics.fallback ? 'fallback' : !entry.scene ? 'loading'
+      : reduced.matches ? 'reduced-motion' : entry.paused ? 'paused' : entry.quality === 'eco' ? 'eco'
+        : document.hidden || !entry.visible ? 'hidden' : 'animated';
+    const key = state + ':' + degraded;
+    if (entry.motionState === key) return;
+    entry.motionState = key;
+    entry.onMotionState?.({ state, degraded });
+  }
   function schedule() {
+    for (const entry of entries) notify(entry);
     if (stopped || timer !== null || frame !== null || document.hidden) return;
     const active = [...entries].filter(entry => entry.visible && shouldAnimate({
-      quality: degraded || !entry.scene || metrics.fallback ? 'eco' : entry.quality, paused: entry.paused, reduced: reduced.matches, hidden: document.hidden,
-      visible: entry.visible, idle: performance.now() - entry.lastInteraction > 60000, dirty: entry.dirty,
+      quality: !entry.scene || metrics.fallback ? 'eco' : entry.quality, paused: entry.paused, reduced: reduced.matches, hidden: document.hidden,
+      visible: entry.visible, dirty: entry.dirty,
     }));
     if (!active.length) return;
     const focused = active.some(entry => entry.focused);
-    const fps = focused ? 60 : Math.max(1, ...active.map(entry => QUALITY[degraded ? 'eco' : entry.quality].fps));
+    const fps = degraded ? 12 : focused ? 30 : Math.max(1, ...active.map(entry => QUALITY[entry.quality].fps));
     timer = setTimeout(() => {
       timer = null;
       frame = requestAnimationFrame(draw);
@@ -304,15 +314,14 @@ function createEngine() {
     const began = performance.now();
     lastFrame = time;
     for (const entry of entries) {
-      const idle = time - entry.lastInteraction > 60000;
-      if (!shouldAnimate({ quality: degraded ? 'eco' : entry.quality, paused: entry.paused,
-        reduced: reduced.matches, hidden: document.hidden, visible: entry.visible, idle, dirty: entry.dirty })) continue;
+      if (!shouldAnimate({ quality: entry.quality, paused: entry.paused,
+        reduced: reduced.matches, hidden: document.hidden, visible: entry.visible, dirty: entry.dirty })) continue;
       if (!entry.scene || !renderer || metrics.fallback || !entry.canvas) { entry.dirty = false; continue; }
-      const pixelRatio = Math.min(devicePixelRatio || 1, entry.quality === 'eco' || degraded ? 1.5 : 2);
+      const pixelRatio = degraded ? 1 : Math.min(devicePixelRatio || 1, entry.quality === 'eco' ? 1.5 : 2);
       const width = Math.min(1100, Math.ceil(entry.host.clientWidth * pixelRatio));
       const height = Math.min(700, Math.ceil(entry.host.clientHeight * pixelRatio));
       if (!width || !height) continue;
-      const moving = !entry.paused && !reduced.matches && entry.quality !== 'eco' && !idle && !degraded;
+      const moving = !entry.paused && !reduced.matches && entry.quality !== 'eco';
       if (moving) entry.motionTime += Math.min(.1, Math.max(0, (time - entry.lastDraw) / 1000));
       const motion = entry.motionTime;
       entry.lastDraw = time;
@@ -326,7 +335,7 @@ function createEngine() {
           const point = entry.chargeCurve.getPoint(1 - phase);
           positions.setXYZ(i, point.x, point.y, point.z);
         } else {
-          const angle = i * 2.39996 + motion * .035;
+          const angle = i * 2.39996 + motion * .22;
           const radius = .5 + ((i * .618034) % 1) * 1.28;
           const vehicle = entry.kind === 'audi';
           positions.setXYZ(i, Math.cos(angle) * radius, vehicle ? -.8 : Math.sin(angle) * radius * .58,
@@ -357,7 +366,7 @@ function createEngine() {
     slowFrames = duration > 40 ? slowFrames + 1 : Math.max(0, slowFrames - 1);
     if (slowFrames >= 10 && !degraded) {
       degraded = true;
-      for (const entry of entries) { entry.dirty = true; entry.host.dataset.qualityFallback = 'eco'; }
+      for (const entry of entries) { entry.dirty = true; entry.host.dataset.qualityFallback = 'adaptive'; }
     }
     schedule();
   }
@@ -389,12 +398,14 @@ function createEngine() {
     } catch (error) {
       metrics.fallback = true;
       console.warn('[Frost] Visual widgets use the functional SVG fallback:', error);
+      schedule();
     }
   }
   function lost(event) {
     event.preventDefault();
     metrics.fallback = true;
     for (const entry of entries) { entry.host.classList.remove('has-control-webgl'); entry.dirty = false; }
+    schedule();
   }
   function restored() {
     metrics.fallback = false;
@@ -426,11 +437,10 @@ function createEngine() {
   return {
     add(host, kind, data, options) {
       const entry = { host, kind, data, quality: options.quality || 'balanced', paused: false,
-        dirty: true, visible: true, focused: false, lastInteraction: performance.now(), parallax: 0,
+        dirty: true, visible: true, focused: false, onMotionState: options.onMotionState, parallax: 0,
         motionTime: 0, lastDraw: performance.now() };
       entries.add(entry);
       const interact = event => {
-        entry.lastInteraction = performance.now();
         entry.focused = event.type !== 'pointerleave' && event.type !== 'focusout';
         entry.parallax = event.type === 'pointermove' ? Math.max(-1, Math.min(1, (event.offsetX / Math.max(1, host.clientWidth) - .5) * 2)) : 0;
         entry.dirty = true;
@@ -445,7 +455,16 @@ function createEngine() {
       schedule();
       return {
         update(data) { entry.data = data; entry.chargeCurve = null; entry.car = null; build(entry); schedule(); },
-        quality(value) { entry.quality = value; entry.dirty = true; schedule(); },
+        quality(value) {
+          if (!Object.hasOwn(QUALITY, value)) throw new Error('Unsupported visual quality');
+          const changed = entry.quality !== value;
+          entry.quality = value; entry.dirty = true;
+          if (changed) {
+            degraded = false; slowFrames = 0;
+            for (const item of entries) delete item.host.dataset.qualityFallback;
+          }
+          schedule();
+        },
         pause(value) { entry.paused = value; entry.dirty = true; schedule(); },
         metrics: () => ({ ...metrics, scenes: entries.size, contexts: renderer ? 1 : 0, degraded }),
         destroy() {

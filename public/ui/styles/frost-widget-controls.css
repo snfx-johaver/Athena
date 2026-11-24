@@ -371,7 +371,7 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
   .frost-cc-ha-badge-value, .frost-cc-agent-metric-value,
   .frost-cc-agent-product-title, .frost-cc-agent-report-heading strong,
   .frost-cc-agent-headline, .frost-cc-agent-source-row > strong,
-  .frost-cc-agent-kpis dd, .frost-control-metric dd,
+  .frost-cc-agent-kpis dd, .frost-control-metric dd, .frost-control-primary,
   .frost-navigator-route-option strong, .frost-navigator-path strong,
   .frost-navigator-place-option span, .frost-navigator-calculation dd,
   .frost-markdown-files button, .kmt-galaxy-kv dd
@@ -416,7 +416,7 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
   .frost-cc-agent-report-state, .frost-cc-agent-kpis dt, .frost-cc-agent-coverage,
   .frost-cc-agent-technical, .frost-cc-agent-refresh,
   .frost-control-metric dt, .frost-control-message,
-  .frost-control-freshness, .frost-navigator-widget small,
+  .frost-control-freshness, .frost-control-motion, .frost-navigator-widget small,
   .frost-navigator-route-option > span:last-of-type,
   .frost-navigator-calculation dt, .frost-markdown-path, .frost-markdown-status,
   .kmt-galaxy-note, .kmt-galaxy-kv dt, .kmt-galaxy-status,
@@ -458,10 +458,6 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
 .frost-cc-widget :is(.frost-cc-weather-condition, .frost-cc-weather-day-temps, .frost-cc-ha-greeting) {
   font: 400 var(--widget-text-size)/1.5 var(--font-body);
   color: var(--text);
-}
-.frost-cc-widget .frost-control-primary {
-  font: 500 1.125rem/1.4 var(--font-body);
-  letter-spacing: normal;
 }
 .frost-cc-widget :is(.frost-cc-agent-status, .frost-request-flow-status, .frost-cc-task-flow-state, .frost-media-state) {
   font: 500 var(--widget-secondary-size)/1.5 var(--font-body);

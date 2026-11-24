@@ -64,6 +64,16 @@ async function main() {
     assert.equal(value.models.length, 2);
     assert.equal(value.agents[0].cost, 1.15);
     assert.equal(value.totals.requests, null, 'Tokens or message counts are not request counts');
+    assert.equal(value.toolCalls, 13);
+    assert.equal(value.assistantMessages, 8);
+    assert.equal(value.errors, 1);
+    assert.equal(value.latency.p95Ms, 450);
+    const old = structuredClone(fixtures.usage); delete old.aggregates;
+    const oldReport = models.nativeUsage(old, 'month', settings, now);
+    assert.equal(oldReport.toolCalls, null, 'Never infer calls from tokens, messages or model usage entries');
+    assert.equal(oldReport.latency, null);
+    const invalidLatency = structuredClone(fixtures.usage); invalidLatency.aggregates.latency.minMs = 501;
+    assert.equal(models.nativeUsage(invalidLatency, 'month', settings, now).latency, null);
     assert.equal(value.localCloudSplit, null);
     assert(value.forecast.estimated);
     assert.equal(models.budgetState(69.99, 100), 'normal');
@@ -85,6 +95,11 @@ async function main() {
     const rates = structuredClone(fixtures.usage); rates.totals.missingCostEntries = 1;
     assert.equal(models.nativeUsage(rates, 'month', settings, now).totals.cost, null);
     assert.equal(models.nativeUsage(rates, 'month', settings, now).forecast, null);
+    const unavailableUsage = structuredClone(fixtures.usage); unavailableUsage.totals.usageReport = { state: 'unavailable' };
+    const unavailableReport = models.nativeUsage(unavailableUsage, 'month', settings, now);
+    assert.equal(unavailableReport.partial, true);
+    assert.equal(unavailableReport.totals.cost, null);
+    assert.equal(unavailableReport.forecast, null);
     const staleReport = structuredClone(fixtures.usage); staleReport.updatedAt -= 3600000;
     assert.equal(models.nativeUsage(staleReport, 'month', settings, now).dataFreshness.state, 'stale');
     assert.equal(models.nativeUsage(staleReport, 'month', settings, now).forecast, null);
@@ -125,6 +140,64 @@ async function main() {
     const empty = models.vehicleSnapshot(new Map(), {}, now, 900);
     assert.equal(empty.lockState, null); assert.equal(empty.freshness.state, 'unavailable');
     assert.equal(models.vehicleSnapshot(fixtures.vehicleStates, fixtures.vehicleMapping, now + 3600000, 900).freshness.state, 'stale');
+    assert.match(empty.setupRequired, /not mapped/);
+    const otherUnits = structuredClone(fixtures.vehicleStates);
+    otherUnits.get(fixtures.vehicleMapping.estimatedRangeKm).state = '100';
+    otherUnits.get(fixtures.vehicleMapping.estimatedRangeKm).attributes.unit_of_measurement = 'mi';
+    otherUnits.get(fixtures.vehicleMapping.chargingPowerKw).state = '7400';
+    otherUnits.get(fixtures.vehicleMapping.chargingPowerKw).attributes.unit_of_measurement = 'W';
+    const converted = models.vehicleSnapshot(otherUnits, fixtures.vehicleMapping, now, 900);
+    assert.equal(converted.estimatedRangeKm, 160.9344);
+    assert.equal(converted.chargingPowerKw, 7.4);
+  });
+  await check('network projects actual health rates and latency without confusing speed tests, counters or invalid values', async () => {
+    const { projectNetwork } = await import('../integrations/openclaw/snfx-unifi/client.mjs');
+    const reads = ['health', 'devices', 'clients', 'networks'].map(fixtures.receipt);
+    const health = reads[0].receipt.output.structuredContent;
+    const input = { meta: { rc: 'ok' }, data: [
+      { subsystem: 'wan', status: 'ok', 'rx_bytes-r': 12500000, 'tx_bytes-r': 1250000, latency: 999,
+        xput_down: 900, wan_ip: 'PRIVATE', nameservers: ['PRIVATE'] },
+      { subsystem: 'www', status: 'ok', latency: 12, speedtest_ping: 88 },
+    ] };
+    health.data = projectNetwork('health', input);
+    const result = models.networkSnapshot(reads, now, 900);
+    assert.equal(result.wan.latencyMs, 12, 'Use the www latency measurement, not an unrelated subsystem or old speedtest');
+    assert.deepEqual(result.throughput, { downloadMbps: 100, uploadMbps: 10 });
+    assert(!JSON.stringify(result).includes('PRIVATE'));
+    reads[1].receipt.output.structuredContent.observedAt = new Date(now - 3600000).toISOString();
+    assert.equal(models.networkSnapshot(reads, now, 900).freshness.state, 'stale', 'Old inventory cannot inherit fresh health');
+    for (const invalid of [-1, null, true, '12', Infinity]) {
+      input.data[0]['rx_bytes-r'] = invalid;
+      input.data[1].latency = invalid;
+      health.data = projectNetwork('health', input);
+      const missing = models.networkSnapshot(reads, now, 900);
+      assert.equal(missing.throughput.downloadMbps, null);
+      assert.equal(missing.wan.latencyMs, null);
+    }
+    input.data[0]['rx_bytes-r'] = 0; input.data[1].latency = 0;
+    health.data = projectNetwork('health', input);
+    assert.equal(models.networkSnapshot(reads, now, 900).throughput.downloadMbps, 0);
+    assert.equal(models.networkSnapshot(reads, now, 900).wan.latencyMs, 0);
+  });
+  await check('awareness reuses configured native home energy and security without inventing other domains', async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-awareness-source-test-'));
+    let security = 'armed home';
+    const widgets = createControlWidgets({ dataDir: directory, settings: () => ({ controlWidgets: settings }),
+      home: async () => ({ alertSignals: [], security, securityObservedAt: new Date(now).toISOString(),
+        measurements: [{ id: 'configured-energy', value: -120, unit: 'W', source_updated_at: new Date(now).toISOString() }] }),
+      readVehicle: async () => new Map(), callNative: async () => { throw new Error('offline'); }, onError() {}, now: () => now });
+    try {
+      const snapshot = await widgets.snapshot('frost-awareness', 'fixture');
+      assert.deepEqual(new Set(snapshot.contributingDomains), new Set(['security', 'energy']));
+      assert(snapshot.missingDomains.includes('calendar'));
+      assert(snapshot.evidence.some(item => item.text.includes('-120 W')));
+      security = 'triggered';
+      const triggered = await widgets.snapshot('frost-awareness', 'fixture', null, true);
+      assert.equal(triggered.overallState, 'critical');
+      assert.equal(triggered.briefingLines[0].id, 'home:security');
+      security = 'pending';
+      assert.equal((await widgets.snapshot('frost-awareness', 'fixture', null, true)).overallState, 'attention');
+    } finally { await fs.rm(directory, { recursive: true, force: true }); }
   });
   await check('awareness persists evidence, caches without extra queries, refreshes explicitly and isolates owners', async () => {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-control-test-'));
@@ -188,16 +261,17 @@ async function main() {
       assert.equal((await fetch(base + '/unknown')).status, 404);
     } finally { await new Promise(resolve => server.close(resolve)); }
   });
-  await check('scene layout and scheduler stop offscreen/hidden and keep eco and reduced motion static', async () => {
+  await check('visible scenes keep animating without interaction while eco, reduced motion and pause remain static', async () => {
     const source = await fs.readFile(path.join(__dirname, '../public/js/frost/controlWidgetScene.js'), 'utf8');
     const scene = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
     assert.equal(scene.sceneNodes('autonomous-actions', fixtures.snapshots()['autonomous-actions']).length, 10);
     const options = { quality: 'balanced', paused: false, reduced: false, hidden: false, visible: true, idle: false, dirty: false };
     assert.equal(scene.shouldAnimate(options), true);
-    for (const override of [{ hidden: true }, { visible: false }, { reduced: true }, { paused: true }, { quality: 'eco' }, { idle: true }]) {
+    for (const override of [{ hidden: true }, { visible: false }, { reduced: true }, { paused: true }, { quality: 'eco' }]) {
       assert.equal(scene.shouldAnimate({ ...options, ...override }), false);
     }
     assert.equal(scene.shouldAnimate({ ...options, quality: 'eco', dirty: true }), true);
+    assert.equal(scene.shouldAnimate({ ...options, idle: true }), true, 'A passive visible dashboard must not silently freeze after a minute');
     assert.equal((source.match(/requestAnimationFrame\(/g) || []).length, 1);
     assert.match(source, /renderer\.dispose\(\); renderer\.forceContextLoss\(\)/);
   });

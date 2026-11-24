@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createRequire } = require('node:module');
 const mdi = require('@mdi/js');
-const { buildHomeSnapshot, loadHomeAssistantSnapshot } = require('../lib/homeAssistantWidget');
+const { buildHomeSnapshot, loadHomeAssistantSnapshot, loadHomeAssistantStates } = require('../lib/homeAssistantWidget');
 const { validateHomeAssistantWidgetConfig, configuredEntityIds } = require('../lib/homeAssistantWidgetConfig');
 const { resolveHomeAssistantTelemetryConfig } = require('../lib/homeAssistantTelemetryConfig');
 const { homeAssistant } = require('../lib/widgetData');
@@ -219,6 +219,35 @@ async function main() {
   assert.equal(snapshot.connected, true);
   assert.deepEqual(requested[0], configuredEntityIds(validated), 'Only exact explicitly mapped entities are requested');
   assert.equal(errors.length, 0);
+  const firstPartyIds = [];
+  const firstParty = {
+    ...config,
+    listTools: async () => ({ ok: true, routes: { homeassistant__render_template: {}, ha_get_state: {} } }),
+    callTool: async (_route, name, args) => {
+      assert.equal(name, 'homeassistant__render_template', 'Prefer HA first-party read tool when configured');
+      assert(args.variables.entity_ids.length <= 10);
+      assert.match(args.template, /states\[id\]/);
+      assert.match(args.template, /last_updated\.isoformat\(\)/);
+      assert.doesNotMatch(args.template, /latitude|longitude|call_service|states\s*\|/);
+      firstPartyIds.push(...args.variables.entity_ids);
+      return { ok: true, text: JSON.stringify({ result: JSON.stringify(args.variables.entity_ids.map(id => states.get(id))) }) };
+    },
+  };
+  const firstPartySnapshot = await loadHomeAssistantSnapshot(firstParty);
+  assert.equal(firstPartySnapshot.connected, true);
+  assert.equal(firstPartySnapshot.security, 'armed home');
+  assert.equal(firstPartySnapshot.securityObservedAt, '2026-10-24T15:59:00Z');
+  assert.deepEqual(firstPartyIds, configuredEntityIds(validated));
+  assert.doesNotMatch(JSON.stringify(firstPartySnapshot), /PRIVATE_ATTRIBUTE/);
+  const energySnapshot = buildHomeSnapshot(states, { ...options, mapping: { ...mapping, energyEntity: 'sensor.energy' } });
+  assert.equal(energySnapshot.measurements.find(item => item.id === 'configured-energy').value, -120);
+  const readVehicle = await loadHomeAssistantStates(firstParty, ['sensor.temperature']);
+  assert.equal(readVehicle.get('sensor.temperature').state, '21.5');
+  for (const result of ['not JSON', '{}', JSON.stringify([{ entity_id: 'sensor.foreign', state: 'on' }])]) {
+    const invalid = { ...firstParty, callTool: async () => ({ ok: true, text: JSON.stringify({ result }) }) };
+    await assert.rejects(loadHomeAssistantStates(invalid, ['sensor.temperature']), /unavailable/);
+  }
+  await assert.rejects(loadHomeAssistantStates({ ...firstParty, callTool: async () => ({ ok: false }) }, ['sensor.temperature']), /unavailable/);
   const legacyIds = [];
   const legacy = {
     ...config,
