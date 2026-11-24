@@ -50,6 +50,14 @@ RUN node /tmp/snfx-upgrade/upgrade-runtime.cjs /app \
     && node --check /app/dist/internal-facade-nifeudVU.mjs \
     && node --check /app/dist/openclaw-state-read-worker-B9_NrpKS.mjs \
     && node --check /app/dist/openclaw-state-read-worker-Bp1MZPYo.mjs
+COPY native-request-contracts.cjs native-tool-results.mjs qualify-native-request-contracts.mjs /tmp/snfx-upgrade/
+RUN --network=none node /tmp/snfx-upgrade/native-request-contracts.cjs --image-build /app \
+    && node --check /app/dist/snfx-native-tool-results.mjs \
+    && node --check /app/dist/tool-search-CGFLo52n.mjs \
+    && node --check /app/dist/tool-contract-error-BvgeNfwy.mjs \
+    && node --check /app/dist/attempt-system-prompt-prepare-DtoGtPmb.mjs \
+    && node --check /app/dist/builtin-openclaw-DBLj2bV-.mjs
+LABEL org.snfx.native-request-contracts="schema-discovery-lossless-results-request-budget-v1"
 LABEL org.snfx.deferred-result-projection="lossless-json-details-v1"
 LABEL org.snfx.compaction-thinking="explicit-off-template-precedence-v1"
 LABEL org.snfx.context-pressure="provider-boundary-foreground-once-v1"
@@ -61,6 +69,8 @@ COPY qualify-browser-runtime.mjs qualify-agent-authority-2026.11.3.mjs /tmp/snfx
 RUN cp /tmp/snfx-upgrade/qualify-browser-runtime.mjs /app/snfx-qualify-browser-runtime.mjs
 USER node
 RUN --network=none env SNFX_AGENT_AUTHORITY_DISPOSABLE=yes node /tmp/snfx-upgrade/qualify-agent-authority-2026.11.3.mjs
+RUN --network=none env HOME=/tmp OPENCLAW_STATE_DIR=/tmp/native-request-qualification \
+    node /tmp/snfx-upgrade/qualify-native-request-contracts.mjs /app patched
 
 FROM candidate AS browser-validation
 RUN --network=none node /app/snfx-qualify-browser-runtime.mjs /app/dist --require-sandbox

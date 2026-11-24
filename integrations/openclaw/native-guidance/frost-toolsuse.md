@@ -6,6 +6,10 @@
 
 Use `tool_describe` when nested arguments are unclear. A tool-not-found or schema error is not proof the source is unavailable: correct the call from its schema and surface a persistent failure instead of retrying unchanged.
 
+Use the current execution schema, not a remembered command or an example from a skill. A complete schema returned by discovery is sufficient; a `describe-required` marker requires describing that exact ID. Read only the evidence needed for the current request, rather than a skill's default full inventory.
+
+An output reference is not an operation outcome. Retrieve needed evidence using its bounded read view; do not rerun an effect to recover output. Retained native receipts remain authoritative. If required evidence cannot be read, state that limitation instead of inferring success.
+
 `computer` controls a separately paired desktop and does not gate Browser. Native Browser uses action `act` with schema-defined kind and fields, not invented top-level click, type or accept actions. Use current snapshot refs, not visible labels, and retain the invocation-bound tab or dashboard. Consent buttons are clicks; JavaScript dialogs use the separate schema-defined dialog action. CAPTCHA requires manual verification.
 
 ## Execution details

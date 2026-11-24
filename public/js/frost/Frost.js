@@ -3521,20 +3521,16 @@ async function setupVoice() {
     };
     window.SNFXHandleWidgetCommand = handleWidgetCommand;
     window.addEventListener('frost:widget-context', event => {
-      if (modes.mode !== 'command-center') return;
+      if (modes.mode !== 'command-center' || event.detail?.presentationOnly) return;
       if (navigatorPresentationIntent(event.detail?.text)) {
         applyTargetedWidgetCommand({ action: 'open', ids: ['navigator'] }, event.detail.text);
         navigatorWidget.setDisplay('expanded');
       }
-      const commandResult = event.detail?.presentationOnly ? null : handleWidgetCommand(event.detail?.text);
+      const commandResult = handleWidgetCommand(event.detail?.text);
       if (commandResult?.handled) {
         if (event.detail && typeof event.detail === 'object') event.detail.result = commandResult;
         if (event.cancelable) event.preventDefault();
         return;
-      }
-      if (event.detail?.presentationOnly && isExplicitWidgetRequest(event.detail.text)) {
-        const ids = contextualWidgetIds(event.detail.text).filter(id => ['microsoft-todo', 'unifi-cameras'].includes(id));
-        if (ids.length) applyTargetedWidgetCommand({ action: 'open', ids }, event.detail.text);
       }
       const clockIntent = clockCoordinatorEnabled && clockPresentationIntent(event.detail?.text);
       if (clockIntent) presentClock('current_time_requested');
@@ -5325,9 +5321,9 @@ async function setupVoice() {
       const nativeTurn = window.SNFXNativeAgentModeEnabled === true
         && window.SNFXFrostChatRouteSelection?.mode === 'agent'
         && window.SNFXFrostChatRouteSelection?.provider === 'openclaw';
-      if (nativeTurn || !parseWidgetCommand(text)) {
+      if (!nativeTurn && !parseWidgetCommand(text)) {
         window.dispatchEvent(new CustomEvent('frost:widget-context', {
-          detail: { text, presentationOnly: nativeTurn },
+          detail: { text },
         }));
       }
       if (window._frostPersistChatMessage) {

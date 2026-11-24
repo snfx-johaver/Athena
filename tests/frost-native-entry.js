@@ -448,6 +448,107 @@ async function voiceTransportControl(source, native) {
       assert.equal(f.lifecycle.filter(event => event.presentation).length, 0);
     }
   });
+  await check('native text submits the original request once without independently opening widgets', () => {
+    const source = read('public/js/app.js');
+    const start = source.indexOf('      function sendMessage() {');
+    const end = source.indexOf("\n      sendBtn.addEventListener('click', sendMessage);", start);
+    assert(start > 0 && end > start, 'Execute the shipped composer submission');
+    function submit(implementation, text, attachments = []) {
+      const events = [], tasks = [], messages = [];
+      const context = vm.createContext({
+        window: { SNFXNativeAgentModeEnabled: true, dispatchEvent: event => events.push(event) },
+        CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+        historyClearGeneration: 0, isStreaming: false, historyClearing: false,
+        inputEl: { value: text }, chatHistory: [],
+        nativeComposer: { prepare: () => attachments }, tryNativeBrowserNavigation: () => null,
+        appendMessage: (...args) => messages.push(args), persistDurableMessage() {},
+        doAgentTask: (...args) => tasks.push(args),
+      });
+      vm.runInContext(implementation, context);
+      context.sendMessage();
+      return { events, tasks, messages };
+    }
+    const implementation = source.slice(start, end);
+    for (const text of ['Show my camera', 'Show my To Do list', 'What is the weather?',
+      'Explain the time widget', 'Show an unfamiliar view']) {
+      const result = submit(implementation, text);
+      assert.equal(result.tasks.length, 1);
+      assert.equal(result.tasks[0][0], text);
+      assert.equal(result.tasks[0][2], 'openclaw');
+      assert.equal(result.events.length, 0, 'Presentation must come from the native turn, not local text matching');
+      assert.equal(result.messages.length, 1);
+    }
+    const attachments = [{ fileName: 'fixture.txt', content: 'fixture' }];
+    const file = submit(implementation, '', attachments);
+    assert.equal(file.tasks.length, 1);
+    assert.strictEqual(file.tasks[0][4].attachments, attachments);
+    assert.equal(file.events.length, 0);
+    assert.equal(submit(implementation, '').tasks.length, 0);
+    const duplicate = implementation.replace(
+      "var objective = text || 'Please review the attached files.';",
+      "var objective = text || 'Please review the attached files.';\n"
+        + "window.dispatchEvent(new CustomEvent('frost:widget-context', {detail:{text:objective,presentationOnly:true}}));");
+    assert.notEqual(duplicate, implementation);
+    assert.throws(() => assert.equal(submit(duplicate, 'Show a view').events.length, 0),
+      'CONTROL: restoring the duplicate native presentation event must fail');
+  });
+  await check('native voice transcripts and stale presentation-only events cannot invoke legacy widget matching', () => {
+    const source = read('public/js/frost/Frost.js');
+    const transcript = source.match(/    onTranscript: \(text\) => \{([\s\S]*?)\n    \},\n\n    onResponseStart:/);
+    assert(transcript, 'Execute the shipped transcript callback');
+    function hear(implementation, native) {
+      const events = [], messages = [];
+      let classifications = 0;
+      const context = vm.createContext({
+        window: {
+          SNFXNativeAgentModeEnabled: native,
+          SNFXFrostChatRouteSelection: { mode: 'agent', provider: 'openclaw' },
+          dispatchEvent: event => events.push(event),
+        },
+        CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+        voiceHistoryClearGeneration: 0, panel: {}, VOICE_CONFIG: { OPENCLAW_BROWSER_TALK: true },
+        appendMessageToChat: (...args) => messages.push(args),
+        parseWidgetCommand: () => { classifications++; return null; },
+      });
+      const callback = vm.runInContext(`(function(text) {${implementation}})`, context);
+      callback('Show my camera');
+      assert.equal(messages.length, 1);
+      return { events, classifications };
+    }
+    assert.equal(hear(transcript[1], true).events.length, 0);
+    assert.equal(hear(transcript[1], true).classifications, 0);
+    assert.equal(hear(transcript[1], false).events.length, 1);
+    const duplicate = transcript[1].replace('!nativeTurn &&', 'nativeTurn ||');
+    assert.notEqual(duplicate, transcript[1]);
+    assert.throws(() => assert.equal(hear(duplicate, true).events.length, 0));
+
+    const start = source.indexOf("    window.addEventListener('frost:widget-context',");
+    const end = source.indexOf("    window.addEventListener('frost:request-path',", start);
+    assert(start > 0 && end > start, 'Execute the shipped legacy event consumer');
+    let callback, classified = 0, prevented = 0;
+    const context = vm.createContext({
+      modes: { mode: 'command-center' },
+      window: { addEventListener: (_name, listener) => { callback = listener; } },
+      navigatorPresentationIntent: () => { classified++; return false; },
+      handleWidgetCommand: () => ({ handled: true, message: 'Legacy fixture' }),
+    });
+    const implementation = source.slice(start, end);
+    vm.runInContext(implementation, context);
+    const event = { detail: { text: 'Show any widget', presentationOnly: true },
+      cancelable: true, preventDefault: () => { prevented++; } };
+    callback(event);
+    assert.equal(classified, 0);
+    assert.equal(prevented, 0);
+    callback({ ...event, detail: { text: 'Show any widget' } });
+    assert.equal(classified, 1);
+    assert.equal(prevented, 1, 'Non-native widget commands retain their existing handling');
+    const broken = implementation.replace(" || event.detail?.presentationOnly", '');
+    assert.notEqual(broken, implementation);
+    vm.runInContext(broken, context);
+    callback(event);
+    assert.throws(() => assert.equal(classified, 1),
+      'CONTROL: removing the retired-event guard must restore the duplicate path');
+  });
   await check('actual browser event consumer presents only the current native task/run/request binding', () => {
     const source = read('public/js/app.js');
     const match = source.match(/            onEvent: function\(eventType, eventData\) \{([\s\S]*?)\n            \},/);
