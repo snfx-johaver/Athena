@@ -382,6 +382,47 @@ check('legacy Actions links resolve to Executive while Markdown and History reta
   }
 });
 
+check('Architecture Actions retains both source reports and histories with independent embedded subtabs', () => {
+  const first = { slug: 'openclaw-grid-presentation-infrastructure-pulse', agent_key: 'grid', visibility: 'private',
+    title: 'Infra Pulse', body_html: '<p>Capacity source report</p>',
+    metadata: { trust_domain: 'private', action_runtime: 'openclaw', executive: executive() } };
+  const second = { ...first, slug: 'openclaw-grid-presentation-graphs-insights', title: 'Topology insights',
+    body_html: '<p>Topology source report</p>' };
+  const state = { employeeViews: {}, publicationHistory: {
+    [first.slug]: { items: [{ body_html: '<p>Original capacity snapshot</p>', received_at: '2026-10-09T12:00:00Z' }] },
+    [second.slug]: { error: 'Topology history unavailable' },
+  } };
+  const render = boardCardRenderer()(
+    value => String(value), () => '', html => ({ current: html, history: '' }),
+    board => executiveBoards.render({ board, executive: board.metadata.executive }),
+    () => '', html => html, () => '', state,
+    { SNFXBoardProducts: require('../public/js/frost/boardProducts') },
+  );
+  const merged = executiveBoards.mergeGridBoards([first, second]);
+  const html = render(merged, 'executive');
+  assert.equal((html.match(/class="fcc-board"/g) || []).length, 1);
+  assert.equal((html.match(/<h5 title="Approve the renewal option">/g) || []).length, 1,
+    'One finding is shown, not duplicated per board');
+  assert.match(html, /id="architecture-view-executive"/);
+  assert.match(html, /aria-labelledby="architecture-view-executive"/);
+  assert.doesNotMatch(html, /id="fcc-view-/);
+  const markdown = render(merged, 'markdown');
+  assert.match(markdown, /Capacity source report/);
+  assert.match(markdown, /Topology source report/);
+  assert.equal((render(executiveBoards.mergeGridBoards([first, { ...second, body_html: first.body_html }]), 'markdown')
+    .match(/Capacity source report/g) || []).length, 1);
+  const history = render(merged, 'history');
+  assert.match(history, /Original capacity snapshot/);
+  assert.match(history, /Topology history unavailable/);
+  assert.match(history, /data-fcc-history-retry/);
+  assert.match(history, /Infra Pulse/);
+  assert.match(history, /Topology insights/);
+  state.publicationHistory[second.slug] = { items: [{
+    body_html: '<p>Original topology snapshot</p>', received_at: '2026-10-08T12:00:00Z',
+  }] };
+  assert.match(render(merged, 'history'), /Original topology snapshot/);
+});
+
 check('board tabs retain keyboard and URL state wiring', () => {
   assert.match(app, /role="tablist"/);
   assert.match(app, /ArrowLeft.*ArrowRight.*Home.*End/);

@@ -8,7 +8,8 @@ const path = require('node:path');
 const { PERSONAS, personaContext } = require('../integrations/openclaw/frost-core/personas.cjs');
 const { createStage, writeStage } = require('../integrations/openclaw/frost-core/stage.cjs');
 const { createTarget } = require('../integrations/openclaw/frost-core/target.cjs');
-const { AUTOMATIONS, buildNativeAutomation, NEXUS_SOURCE_GUIDANCE } = require('../integrations/openclaw/frost-core/automations.cjs');
+const { AUTOMATIONS, buildNativeAutomation, NEXUS_SOURCE_GUIDANCE,
+  gridActionsCronPatch, verifyGridActionsCronReadback } = require('../integrations/openclaw/frost-core/automations.cjs');
 const { buildNativeCandidate } = require('../integrations/openclaw/build-native-candidate.cjs');
 const { replaceExact, cronMessagePatch, verifyCronReadback } = require('../integrations/openclaw/guidance-sync.cjs');
 const { main } = require('../scripts/stage-frost-rebuild');
@@ -169,7 +170,7 @@ check('native automation outputs follow the architecture without duplicate board
   assert.deepEqual(AUTOMATIONS.map(entry => entry.persona), PERSONAS.map(persona => persona.id));
   const expected = {
     nexus: ['daily-brief'],
-    grid: ['infrastructure-pulse', 'graphs-insights'],
+    grid: ['actions'],
     sentinel: ['risk-assurance', 'boundary-watch'],
     hearth: ['household-pulse', 'communication'],
     forge: ['build-delivery', 'repository-status'],
@@ -189,6 +190,43 @@ check('native automation outputs follow the architecture without duplicate board
     assert(Object.isFrozen(automation.boards));
   }
   assert.deepEqual(AUTOMATIONS.find(entry => entry.persona === 'aureus').deferredWorkBoards, ['Work AI Spend']);
+});
+check('GRID refresh publishes one actionable target twice daily and offers only a revision-guarded native update', () => {
+  const definition = buildNativeAutomation('grid', { cron: '0 8 * * *', timeZone: 'Europe/Amsterdam' });
+  assert.deepEqual(definition.schedule, { cron: '0 8,20 * * *', timeZone: 'Europe/Amsterdam' });
+  const message = definition.nativeArguments.at(-1);
+  assert.equal((message.match(/persona=grid; boardId=/g) || []).length, 1);
+  assert.match(message, /boardId=actions; title=Infrastructure Actions/);
+  assert.doesNotMatch(message, /boardId=infrastructure-pulse|boardId=graphs-insights/);
+  assert.match(message, /next 08:00 or 20:00 refresh/);
+  assert.match(message, /one concrete proposed next step/);
+  const job = { id: 'native-grid', name: 'frost-private-grid-boards', configRevision: 'opaque-revision',
+    enabled: false, agentId: 'main', sessionTarget: 'isolated', payload: { kind: 'agentTurn', message: 'Old job' },
+    schedule: { kind: 'cron', expr: '0 8 * * *', tz: 'Europe/Amsterdam' }, delivery: { mode: 'none' } };
+  const before = structuredClone(job);
+  const patch = gridActionsCronPatch(job);
+  assert.equal(patch.expectedConfigRevision, job.configRevision);
+  assert.equal(patch.id, job.id);
+  assert.equal(patch.patch.enabled, true);
+  assert.deepEqual(patch.patch.schedule, { ...job.schedule, expr: '0 8,20 * * *' });
+  assert.equal(patch.patch.payload.message, message);
+  assert.deepEqual(Object.keys(patch.patch).sort(), ['enabled', 'payload', 'schedule']);
+  assert.deepEqual(job, before);
+  const after = { ...job, ...patch.patch, configRevision: 'opaque-new-revision',
+    payload: { ...job.payload, ...patch.patch.payload },
+    state: { nextRunAtMs: Date.now() + 3600000 } };
+  assert.equal(verifyGridActionsCronReadback(job, after), true);
+  for (const change of [{ enabled: false }, { configRevision: job.configRevision },
+    { agentId: 'another-agent' }, { state: { nextRunAtMs: Date.now() - 1 } },
+    { schedule: { ...after.schedule, expr: '0 8 * * *' } },
+    { delivery: { mode: 'announce' } }, { payload: { ...after.payload, model: 'unreviewed/model' } }]) {
+    assert.throws(() => verifyGridActionsCronReadback(job, { ...after, ...change }), /readback/);
+  }
+  for (const change of [{ configRevision: '' }, { name: 'another-job' }, { agentId: 'worker' },
+    { sessionTarget: 'main' }, { delivery: { mode: 'announce' } },
+    { schedule: { kind: 'every', everyMs: 86400000 } }]) {
+    assert.throws(() => gridActionsCronPatch({ ...job, ...change }), /revisioned isolated private GRID/);
+  }
 });
 check('automation preparation uses native scheduling with explicit cadence and no activation', () => {
   const job = buildNativeAutomation('nexus', { cron: '0 8 * * *' });

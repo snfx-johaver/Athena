@@ -579,15 +579,15 @@ async function main() {
     await assert.rejects(invoke(name, { widgetId: 'weather' }), /unavailable|disabled/);
   }
   await assert.rejects(invoke('presentation_update_widget', { widgetId: 'browser-tasks' }), /unavailable/);
-  const board = { persona: 'grid', boardId: 'infrastructure-pulse', title: 'Measured health',
+  const board = { persona: 'grid', boardId: 'actions', title: 'Measured health',
     summary: 'One service unavailable', body_md: '# Measured health\nNo external action taken.',
     executive: { schema_version: 1, headline: 'One service unavailable',
       as_of: '2026-10-23T06:00:00Z', stale_after: '2026-10-24T06:00:00Z', source_sections: [],
       kpis: [{ id: 'unavailable', label: 'Unavailable services', value: '1', status: 'bad' }] } };
   assert.equal((await invoke('presentation_publish_board', board)).details.status, 'persisted');
   const payload = JSON.parse(requests.at(-1).body).boards[0];
-  assert.equal(payload.slug, 'openclaw-grid-presentation-infrastructure-pulse');
-  assert.equal(payload.title, 'Infra Pulse', 'A producer headline must not rename the catalogue product');
+  assert.equal(payload.slug, 'openclaw-grid-presentation-actions');
+  assert.equal(payload.title, 'Infrastructure Actions', 'A producer headline must not rename the catalogue product');
   assert.equal(payload.visibility, 'private');
   assert.equal(payload.metadata.trust_domain, 'private');
   assert.equal(payload.agent_key, 'grid');
@@ -612,6 +612,7 @@ async function main() {
   assert.equal(JSON.parse(requests.at(-1).body).boards[0].metadata.executive.as_of, '2026-10-23T06:00:00.000Z');
   for (const [persona, boardId] of [['sentinel', 'sentinel'],
     ['keeper', 'openclaw-frost-private-source-coverage'], ['grid', 'repository-status'],
+    ['grid', 'infrastructure-pulse'], ['grid', 'graphs-insights'],
     ['curator', 'media-pulse'], ['atlas', 'cto-pulse']]) {
     const invalid = { ...board, persona, boardId };
     const before = requests.filter(request => request.url.endsWith('/boards')).length;

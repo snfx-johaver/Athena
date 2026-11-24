@@ -50,6 +50,74 @@
     [role, products.filter(product => product.domains.includes('private') && !product.destination).map(product => product.id)]));
   const roleOrder = ['sentinel', 'curator', 'grid', 'hearth', 'atlas', 'nexus', 'hub',
     'forge', 'keeper', 'aureus', 'pulse', 'envoy'];
+  const gridActionsSlug = 'openclaw-grid-presentation-actions';
+  const gridLegacySlugs = ['openclaw-grid-presentation-infrastructure-pulse', 'openclaw-grid-presentation-graphs-insights'];
+  function gridSources(boards) {
+    return [gridActionsSlug, ...gridLegacySlugs].flatMap(slug => boards.filter(board =>
+      board.slug === slug && board.agent_key === 'grid' && board.visibility === 'private'
+      && board.metadata?.action_runtime === 'openclaw' && board.metadata?.trust_domain === 'private'));
+  }
+  function mergeGridBoards(boards, { executiveFor = board => board.metadata?.executive || {}, actions = [] } = {}) {
+    const historyBoards = gridSources(boards);
+    if (!historyBoards.length) return null;
+    const current = historyBoards.find(board => board.slug === gridActionsSlug);
+    const sourceBoards = current ? [current] : historyBoards;
+    const retainedActionBoards = current ? historyBoards.filter(board => board !== current
+      && actions.some(action => action.board_slug === board.slug)) : [];
+    const sections = new Map(), kpis = new Map(), links = new Map(), items = new Map(), controls = new Map();
+    const normalized = value => String(value || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const times = [];
+    const expiries = [];
+    const headlines = new Set();
+    for (const board of [...sourceBoards, ...retainedActionBoards]) {
+      const retained = retainedActionBoards.includes(board);
+      const executive = executiveFor(board);
+      if (!retained) {
+        times.push(executive.as_of || '');
+        expiries.push(executive.stale_after || '');
+        if (executive.headline) headlines.add(executive.headline);
+      }
+      const actionKeys = new Map();
+      for (const action of board.metadata?.action_items || []) {
+        const history = actions.some(entry => entry.board_slug === board.slug && entry.item_id === action.id);
+        if (retained && !history) continue;
+        const identity = JSON.stringify([action.id, action.capability, action.target, action.payload,
+          history ? board.slug : '']);
+        if (!controls.has(identity)) controls.set(identity, { board, item: action, key: board.slug + ':' + action.id });
+        actionKeys.set(action.id, controls.get(identity).key);
+      }
+      for (const item of executive.items || []) {
+        if (retained && !actionKeys.has(item.action_id)) continue;
+        const actionId = item.action_id ? actionKeys.get(item.action_id) || '' : '';
+        const key = JSON.stringify([item.type, normalized(item.title), normalized(item.detail),
+          item.url || '', item.owner || '', item.due_date || '', item.status || 'open', actionId]);
+        if (!items.has(key)) items.set(key, { ...item, action_id: actionId, sourceBoard: board });
+      }
+      for (const [field, target, keyFor] of [
+        ['source_sections', sections, entry => [entry.label, entry.source, entry.state, entry.detail, entry.observed_at]],
+        ['kpis', kpis, entry => [entry.label, entry.value, entry.unit, entry.measured_at]],
+        ['source_links', links, entry => [entry.url]],
+      ]) {
+        if (retained) continue;
+        for (const entry of executive[field] || []) {
+          const key = JSON.stringify(keyFor(entry));
+          if (!target.has(key)) target.set(key, { ...entry, id: board.slug + ':' + entry.id });
+        }
+      }
+    }
+    const oldest = values => values.every(value => Number.isFinite(Date.parse(value)))
+      ? new Date(Math.min(...values.map(value => Date.parse(value)))).toISOString() : '';
+    return {
+      ...sourceBoards[0], slug: gridActionsSlug, title: 'Infrastructure Actions',
+      sourceBoards, historyBoards, retainedActionBoards, actionControls: [...controls.values()],
+      metadata: { ...sourceBoards[0].metadata, action_items: [], executive: {
+        schema_version: 1, headline: [...headlines].join(' / '),
+        as_of: oldest(times), stale_after: oldest(expiries),
+        items: [...items.values()], source_sections: [...sections.values()],
+        kpis: [...kpis.values()], source_links: [...links.values()],
+      } },
+    };
+  }
   function visibleBoards(boards) {
     const selected = new Map();
     for (const board of boards) {
@@ -209,7 +277,9 @@
       const controls = item.action_id && !renderedActions.has(item.action_id)
         && Object.hasOwn(actionControls, item.action_id) ? actionControls[item.action_id] : '';
       if (controls) renderedActions.add(item.action_id);
-      return itemCard(item, urls, board, controls);
+      const source = board.sourceBoards?.includes(item.sourceBoard)
+        || board.retainedActionBoards?.includes(item.sourceBoard) ? item.sourceBoard : board;
+      return itemCard(item, urls, source, controls);
     };
     const domain = Object.hasOwn(domains, board.agent_key) ? domains[board.agent_key] : ['Executive overview', 'compass'];
     const kpis = executive.kpis || [];
@@ -252,8 +322,9 @@
   }
   function supportsEvidence(board) {
     return board.visibility === 'private' && board.metadata?.action_runtime === 'openclaw'
-      && (Object.hasOwn(canonical, board.agent_key) ? canonical[board.agent_key] : [])
-        .some(id => board.slug === `openclaw-${board.agent_key}-presentation-${id}`);
+      && (board.agent_key === 'grid' && gridLegacySlugs.includes(board.slug)
+        || (Object.hasOwn(canonical, board.agent_key) ? canonical[board.agent_key] : [])
+          .some(id => board.slug === `openclaw-${board.agent_key}-presentation-${id}`));
   }
   function evidenceView(data, board) {
     const text = value => typeof value === 'string';
@@ -324,7 +395,7 @@
     return refresh();
   }
   const api = { render, preview, model, icon, safeUrl, supportsEvidence, evidenceView, mount,
-    roleOrder, visibleBoards, followupPrompt };
+    roleOrder, visibleBoards, followupPrompt, gridSources, mergeGridBoards, gridActionsSlug };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXExecutiveBoards = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -668,6 +668,55 @@ const snapshot = {
     assert.deepEqual(Array.from(result.products[0].reports, report => report.domain), ['Private', 'Work']);
     assert(result.reports.every(report => report.board.slug !== legacy.slug));
   });
+  await check('GRID previews project both retained reports into one Actions product without duplicating findings', () => {
+    const first = canonicalReport('grid', 'actions');
+    first.slug = 'openclaw-grid-presentation-infrastructure-pulse';
+    first.metadata.executive.items = [{ id: 'risk', type: 'issue', title: 'Review capacity', status: 'open' }];
+    const second = structuredClone(first);
+    second.slug = 'openclaw-grid-presentation-graphs-insights';
+    second.metadata.executive.items.push({ id: 'topology', type: 'issue', title: 'Review topology', status: 'blocked' });
+    const result = agentBoardSummary('grid', { boards: { boards: [first, second] } }, now);
+    assert.equal(result.products.length, 1);
+    assert.equal(result.reports.length, 1);
+    assert.equal(result.reports[0].board.slug, 'openclaw-grid-presentation-actions');
+    assert.equal(result.open, 2);
+    assert.equal(result.missing, 0);
+    assert.equal(result.reports[0].sources, 1);
+  });
+  await check('merged GRID widget follow-ups retain real source identities, checksums and bound action navigation', async () => {
+    const first = canonicalReport('grid', 'actions');
+    first.slug = 'openclaw-grid-presentation-infrastructure-pulse';
+    first.metadata.executive.items = [{
+      id: 'capacity', type: 'issue', title: 'Review capacity', status: 'open', action_id: 'inspect-capacity',
+    }];
+    first.metadata.action_items = [{ id: 'inspect-capacity', label: 'Inspect capacity' }];
+    const second = structuredClone(first);
+    second.slug = 'openclaw-grid-presentation-graphs-insights';
+    second.checksum = 'fixture-topology-checksum';
+    second.metadata.executive.items = [{ id: 'topology', type: 'issue', title: 'Review topology', status: 'open' }];
+    const registered = new Map();
+    const widgets = createAgentWidgets({
+      register(element, id) { registered.set(id, element); }, visible: () => true, leave() {},
+      fetchImpl: async () => ({ ok: true, json: async () => ({ boards: [first, second] }) }),
+    });
+    const descendants = element => [element, ...element.children.flatMap(descendants)];
+    try {
+      widgets.add(CATALOG.find(item => item.agentKey === 'grid'));
+      widgets.start();
+      await new Promise(resolve => setImmediate(resolve));
+      const all = descendants(registered.get('agent-grid'));
+      const links = all.filter(element => element.href?.startsWith('/frost?boardFollowup='));
+      assert.equal(links.length, 2);
+      assert(links.some(link => link.href === `/frost?boardFollowup=${first.slug}&boardItem=capacity`));
+      assert(links.some(link => link.href === `/frost?boardFollowup=${second.slug}&boardItem=topology`));
+      const prompts = all.filter(element => element.tagName === 'textarea');
+      assert(prompts.some(prompt => prompt.value.includes(first.slug) && prompt.value.includes(first.checksum)));
+      assert(prompts.some(prompt => prompt.value.includes(second.slug) && prompt.value.includes(second.checksum)));
+      assert.equal(all.filter(element => element.textContent === 'Inspect capacity').length, 1);
+    } finally {
+      widgets.stop();
+    }
+  });
   await check('source fetch freshness cannot freshen stale assessments or turn absent coverage into zero gaps', () => {
     const board = canonicalReport('pulse', 'wellbeing-trends');
     board.metadata.executive.stale_after = new Date(now - 1).toISOString();
@@ -949,6 +998,21 @@ const snapshot = {
     assert.equal(notice.focused, true);
     assert.equal((await openAgentDestination('architecture', null, { ...options, doc: { querySelector: () => null } })).ok, false);
   });
+  await check('GRID opens the requested Architecture Actions subview and fails explicitly without its bridge', async () => {
+    let left = 0, selected;
+    const options = { doc: { querySelector: () => ({ closest: () => ({ id: 'actual-architecture' }) }) },
+      win: { async openArchitectureActions(view) { selected = view; return { ok: true }; } },
+      leave() { left++; }, boardView: 'history' };
+    assert.equal((await openAgentDestination('command', 'grid', options)).ok, true);
+    assert.equal(selected, 'history');
+    assert.equal(left, 1);
+    options.win.openArchitectureActions = async () => ({ ok: false, error: 'Actions unavailable' });
+    assert.equal((await openAgentDestination('command', 'grid', options)).error, 'Actions unavailable');
+    assert.equal(left, 1);
+    delete options.win.openArchitectureActions;
+    assert.match((await openAgentDestination('command', 'grid', options)).error, /navigation is unavailable/);
+    assert.equal(left, 1);
+  });
   await check('Grid visualization and Architecture section labels retain stable IDs and APIs', async () => {
     const agentSource = read('public/js/frost/agentWidgets.js');
     const renderer = read('public/apps/architecture/architecture.js');
@@ -989,6 +1053,8 @@ const snapshot = {
     assert.equal(assigned, '/?frostTab=keeper&frostBoard=openclaw-keeper-memory&frostView=actions#page-board-123');
     await openAgentDestination('architecture', 'unraid', options);
     assert.equal(assigned, '/?architectureComponent=unraid#page-stack-456');
+    await openAgentDestination('command', 'grid', { ...options, boardView: 'history' });
+    assert.equal(assigned, '/?architectureTab=actions&architectureView=history#page-stack-456');
     assert.equal(left, 0, 'cross-document navigation must not also trigger standalone close navigation');
     for (const response of [
       { ok: false, status: 401 },
@@ -1050,7 +1116,7 @@ const snapshot = {
     const sandbox = { window: { location: { search: '?frostTab=keeper', hash: '#page-board-123' } },
       document: { querySelectorAll: () => [host] }, URLSearchParams, encodeURIComponent, console,
       frostState: state, frostRenderCockpit() { events.push('render'); },
-      frostScheduleActionRefresh() {}, frostScheduleBoardRefresh() {},
+      frostScheduleActionRefresh() {}, frostScheduleBoardRefresh() {}, frostPaintArchitectureActions() {},
       fetch: async url => ({ ok: true, json: async () => url.endsWith('/boards')
         ? { boards: [], tabs: [{ key: 'keeper' }] } : { actions: [] } }) };
     vm.runInNewContext(loader, sandbox);
@@ -1062,6 +1128,36 @@ const snapshot = {
     sandbox.window.location.hash = '#unrelated-section';
     await sandbox.window.loadFrostCommand(false);
     assert.deepEqual(events, ['render']);
+  });
+  await check('embedded action refresh preserves pending receipts on errors and resumes until real completion', async () => {
+    const source = read('public/js/app.js');
+    const polling = source.slice(source.indexOf('  function frostScheduleActionRefresh() {'),
+      source.indexOf('  function frostScheduleBoardRefresh() {'));
+    const timers = [];
+    let response = { ok: false, status: 503 };
+    let paints = 0;
+    const receipt = { id: 'existing', status: 'queued' };
+    const sandbox = { frostState: { actions: [receipt] }, console: { warn() {} },
+      window: { setTimeout(callback) { timers.push(callback); return timers.length; } },
+      fetch: async () => response, frostPaintArchitectureActions() { paints++; }, frostSetTab() {} };
+    vm.runInNewContext('let frostActionPollTimer = null;\n' + polling, sandbox);
+    sandbox.frostScheduleActionRefresh();
+    assert.equal(timers.length, 1);
+    await timers.shift()();
+    assert.equal(sandbox.frostState.actions[0], receipt);
+    assert.match(sandbox.frostState.actionRefreshError, /503/);
+    assert.equal(timers.length, 1, 'HTTP errors must not silently stop polling');
+    response = { ok: true, json: async () => ({ actions: null }) };
+    await timers.shift()();
+    assert.match(sandbox.frostState.actionRefreshError, /invalid response/);
+    assert.equal(sandbox.frostState.actions[0], receipt);
+    assert.equal(timers.length, 1);
+    response = { ok: true, json: async () => ({ actions: [{ ...receipt, status: 'completed' }] }) };
+    await timers.shift()();
+    assert.equal(sandbox.frostState.actionRefreshError, undefined);
+    assert.equal(sandbox.frostState.actions[0].status, 'completed');
+    assert.equal(timers.length, 0, 'Only the terminal receipt stops polling');
+    assert.equal(paints, 3);
   });
   await check('Grid reuses infrastructure adapters without taking ownership of home controls', () => {
     const agentSource = read('public/js/frost/agentWidgets.js');
