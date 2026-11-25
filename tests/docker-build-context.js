@@ -626,15 +626,14 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
 }
 
 {
-  const { runtimeSources, buildIgnore, GUIDANCE } = require('../scripts/frost-install.cjs');
-  const inputs = [...runtimeSources().keys(), 'bundle/extensions/snfx-board-publisher/index.mjs'];
-  const rules = parseDockerignore(buildIgnore(inputs));
-  for (const file of inputs) eq(isExcluded(file, rules), false, `native staged build input survives: ${file}`);
+  const { runtimeSources, GUIDANCE } = require('../scripts/frost-install.cjs');
+  const inputs = runtimeSources();
+  eq(inputs.size > 30, true, 'native plugin/guidance allowlist is populated');
+  eq(inputs.has('Dockerfile'), false, 'stock native installation has no custom image recipe');
   for (const file of ['.env', 'openclaw.json', 'credentials/provider.json',
-    'bundle/openclaw.json', 'bundle/guidance/PRIVATE.md',
-    'bundle/extensions/snfx-todo/credentials.json',
-    'bundle/extensions/snfx-board-publisher/.env']) {
-    eq(isExcluded(file, rules), true, `unlisted native build input stays private: ${file}`);
+    'guidance/PRIVATE.md', 'extensions/snfx-todo/credentials.json',
+    'extensions/snfx-board-publisher/.env', 'upgrade-runtime.cjs']) {
+    eq(inputs.has(file), false, `unlisted native input is not staged: ${file}`);
   }
   const appRules = parseDockerignore(fs.readFileSync(DOCKERIGNORE_PATH, 'utf8'));
   for (const file of GUIDANCE) eq(isExcluded(`integrations/openclaw/native-guidance/${file}`, appRules),

@@ -20,6 +20,15 @@ portable installation defaults and must not supply another instance's values.
 Platform/instance classification: docs/athena-instance-boundaries.md.
 Stable snfx/Frost storage and API identifiers remain for compatibility.
 
+Fresh --with-frost installations pull unchanged, digest-pinned official
+OpenClaw; they do not build a patched native runtime. Athena's selected plugins
+are separate read-only mounts, inventoried in native/bundle-manifest.json.
+Browser/GitHub executables, account authorization and sandbox acceptance are
+explicit prerequisites, not implied by an enabled tool or a running container.
+Athena owns product/auth/settings/persistence; OpenClaw owns reasoning, native
+sessions, tools, approvals and schedules. Independent services retain their
+own lifecycle and source/version ownership (docs/full-stack-setup.md).
+
 Frost shows an in-chat warning when a message cannot be saved. Keep a copy
 before leaving that chat; failed saves are not automatically replayed.
 
@@ -103,7 +112,7 @@ AI / MACHINE LEARNING
 ---------------------
 - Wake Word:        ONNX Runtime Web (browser-side inference)
 - Speech-to-Text:   Whisper (via LocalAI backend)
-- Chat LLM:         Phi-3-mini / Dolphin-2.6-Mistral (via LocalAI)
+- Chat LLM:         Stock OpenClaw with operator-selected models/providers
 - Site RAG:         Opt-in pgvector retrieval over blog posts, with visibility
                     filtering, citations, and exact model/dimension matching
 - Text-to-Speech:   Coqui XTTS custom "frost" voice, health-first with Kokoro
@@ -122,7 +131,7 @@ DEPLOYMENT
 ----------
 - Containerization: Docker Compose (multi-stage Dockerfile build)
 - Healthchecks:     Node.js (/api/health) + Redis (redis-cli ping)
-- Reverse Proxy:    Synology NAS (HTTPS termination)
+- Reverse Proxy:    Operator-selected HTTPS proxy (private instance configuration)
 
 
 ================================================================================
@@ -1473,14 +1482,9 @@ snfx-online/
       runner.js               Fixed collections/overlays commands, timeout and cancel
     tubeqr/
       router.js               YouTube downloader sub-app (auth-gated)
-    kometa-runner/
-      runner.js               Kometa job runner sidecar (owns the Docker socket)
-      Dockerfile              Sidecar image: node + docker-cli
-
   integrations/
     media-worker/
       README.md               Opt-in isolated worker setup, limits and review workflow
-      compose.yaml            Separate private sidecar recipe; no root-compose mutation
       worker.example.json     Generic private root/digest/profile configuration shape
       provision-models.py      Explicit checksum-pinned offline CPU model provisioning
     openclaw/
@@ -1578,6 +1582,7 @@ snfx-online/
     execPolicyRebuild.js      Native execution policy rebuild
     frostPresentation.js      Native presentation projection
     instanceMedia.js          Instance media
+    instanceMusic.js          Durable instance music catalogue and built-in removal settings
     instancePresentation.js   Instance presentation
     instancePresentationRouter.js Instance presentation routes
     instanceSettingsPersistence.js Instance settings persistence
@@ -1672,8 +1677,13 @@ snfx-online/
     kometaSeparators.js       Existing-only PNG validation, history and atomic replacement
     plex.js                   Read-only Plex client for the galaxy's titles & posters
     platformRelease.js        Authoritative product version and bounded signed release validation
+    platformReleaseArchive.js Signed release archive verification and immutable image loading
     platformSchema.js         Keep legacy instance seeds out of clean schema replay
     platformUpdates.js        Admin release/status/preflight API and maintenance write guard
+    productModules.js         Authoritative product-module selection and admission
+    productModuleRoutes.js    Module-aware route admission
+    productModuleLifecycle.js Supported module activation and deactivation
+    productModuleDeployment.js Fixed module recipe requests and deployment receipts
     marketData.js             Bounded cached market quotes with timestamps and explicit failures
     frostClock.js             Authoritative per-request time context and exact clock answers
     weather.js                Bounded Open-Meteo forecast lookup and Frost weather settings
@@ -1694,6 +1704,8 @@ snfx-online/
     openclawRealtime.js       Authenticated browser audio relay through Whisper, OpenClaw and XTTS
     openclawGateway.js        Fail-safe OpenClaw WebSocket status probe
     runtimeRegistry.js        Typed, sanitized runtime inventory and support flags
+    serviceCollectors.js      Bounded independently configured service readings
+    serviceCollectorSettings.js Validated private collector endpoint configuration
     capabilityProfiles.js     Bounded Direct-mode MCP capability policy
     agentRuntimeAdapters.js   OpenClaw/Copilot adapter contract and support truth
     agentFabric.js            Durable agent task lifecycle and normalized events
@@ -2102,6 +2114,10 @@ snfx-online/
     kometa-people.js          Kometa YAML engine, validation & route hardening
     kometa-log.js             Kometa log stats, against real NAS log excerpts
     platform-updates.js       Release trust, role/CSRF/UI, durable updates, failures and clean schema
+    module-deployment.js      Selected dependency recipes and guarded module reconciliation
+    operator-runtime.js       Bounded privileged operator lifecycle and worker contracts
+    product-modules.js        Module state, activation, admission and persistence
+    service-collectors.js     Collector configuration, bounded reads and unavailable states
     curator-services.js       Curator truth states, credentials, read-only boundaries & mobile UI
     curator-pulse.js          Media Pulse evidence, consolidation, history and action confirmation
     media-executive.js        Main Media evidence, exact-item controls and excluded-tab preservation

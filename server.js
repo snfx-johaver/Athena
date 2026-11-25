@@ -199,6 +199,7 @@ const {
   MCP_PROVIDERS,
   MCP_UNSUPPORTED_PROVIDERS,
   resolveServers: resolveMcpServers,
+  maskServers: maskMcpServers,
   resolveTimeoutMs: resolveMcpTimeoutMs,
 } = require('./lib/mcpSettings');
 const {
@@ -5664,9 +5665,14 @@ app.get('/api/admin/settings', requireAuth, async (req, res) => {
     const result = normalizeSettingsStore(readJSON('settings.json'));
     if (result.changed && !await persistSettingsForRequest(req, res, result.settings, 'settings normalization')) return;
     const design = instancePresentationSettings?.design;
-    res.json(redactSettingsCredentials(design
+    const responseSettings = redactSettingsCredentials(design
       ? { ...result.settings, ...effectiveModels(result.settings, design, path.join(__dirname, 'public')) }
-      : result.settings));
+      : result.settings);
+    responseSettings.voiceTextRetentionDays = logger.validateVoiceTextRetentionDays(
+      result.settings.voiceTextRetentionDays === undefined
+        ? logger.DEFAULT_VOICE_TEXT_RETENTION_DAYS : result.settings.voiceTextRetentionDays
+    );
+    res.json(responseSettings);
   } catch (error) {
     console.error('[SETTINGS] Failed to load settings:', error && error.message ? error.message : error);
     res.status(500).json({ error: 'Failed to load settings' });
@@ -5677,7 +5683,15 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
   const current = readJSON('settings.json');
   // --- SECURITY: Whitelist allowed settings fields (prevent mass assignment) ---
   const ALLOWED_SETTINGS_KEYS = ['siteName', 'siteTagline', 'accentColor', 'theme', 'infraLinks',
-    'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture', FROST_CC_SETTING];
+    'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture', FROST_CC_SETTING,
+    'voiceTextRetentionDays'];
+  if (Object.hasOwn(req.body, 'voiceTextRetentionDays')) {
+    try {
+      logger.validateVoiceTextRetentionDays(req.body.voiceTextRetentionDays);
+    } catch (error) {
+      return res.status(400).json({ error: error.message });
+    }
+  }
   const normalizedResult = normalizeSettingsStore(current);
   const updated = { ...normalizedResult.settings };
   // Keys the caller sent that this route refuses to persist. The allowlist is a
@@ -5746,6 +5760,15 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
     }
   }
   if (!await persistSettingsForRequest(req, res, updated, 'settings')) return;
+  if (Object.hasOwn(req.body, 'voiceTextRetentionDays')) {
+    logger.configureVoiceTextRetention(updated.voiceTextRetentionDays);
+    try {
+      await logger.expireVoiceText();
+    } catch (error) {
+      console.error('[LOGGER] Voice text retention saved but cleanup failed:', error.message);
+      return res.status(503).json({ error: 'Retention was saved, but applying it failed; inspect logging health' });
+    }
+  }
   dal.audit.log(req.session.username, 'settings_updated', null, req.ip);
   console.log(`[ADMIN] Settings updated by ${req.session.username}`);
   if (ignoredKeys.length) {
@@ -6384,8 +6407,11 @@ app.get('/api/admin/logs', requireAuth, async (req, res) => {
 
     const where = conditions.length > 0 ? 'WHERE ' + conditions.join(' AND ') : '';
     const rows = await pool.query(
-      `SELECT id, level, category, message, metadata, ip, created_at FROM logs ${where} ORDER BY created_at DESC LIMIT $${idx++} OFFSET $${idx++}`,
-      [...params, Math.min(parseInt(limit) || 100, 500), parseInt(offset) || 0]
+      `SELECT id, level, category, message,
+        CASE WHEN category = 'voice' AND created_at < NOW() - ($${params.length + 3} * INTERVAL '1 day')
+          THEN metadata - 'text' ELSE metadata END AS metadata,
+        ip, created_at FROM logs ${where} ORDER BY created_at DESC LIMIT $${idx++} OFFSET $${idx++}`,
+      [...params, Math.min(parseInt(limit) || 100, 500), parseInt(offset) || 0, logger.voiceTextRetentionDays]
     );
     const countResult = await pool.query(`SELECT COUNT(*) as total FROM logs ${where}`, params);
 
@@ -6522,6 +6548,8 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   // claiming something the server stopped doing three releases ago.
   masked.mcpUnsupportedProviders = MCP_UNSUPPORTED_PROVIDERS;
   masked.mcpProviders = MCP_PROVIDERS;
+  masked.mcpServers = maskMcpServers(integrations);
+  delete masked.mcpBearerTokens;
   masked.redis = {
     host: resolveRedisHost(redisConfig.host),
     port: resolveRedisPort(redisConfig.port),
@@ -6775,7 +6803,12 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   // that saving one provider's checkbox cannot clear another's -- the
   // independence the admin screen promises in its own copy. Pinned by
   // tests/mcp-settings-independence.js.
-  Object.assign(updated, applyMcpSettings(updated, body));
+  try {
+    Object.assign(updated, applyMcpSettings(updated, body));
+  } catch (error) {
+    if (error.code === 'MCP_INVALID_INPUT') return res.status(400).json({ error: error.message });
+    throw error;
+  }
   try {
     Object.assign(updated, applyCollectorSettings(updated, body));
     if (updated.connectionMonitoring?.enabled) connectionCollectorConfig(updated);
@@ -6858,11 +6891,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
     process.env.REDIS_PORT = String(socialSettings.redis.port);
   }
 
-  // The tool catalogue is cached by enabled-server URL set, so most edits
-  // invalidate themselves. A rename or a re-enable of the same URL does not,
-  // and an operator who just fixed their config should not have to wait out a
-  // TTL to see it. Cheap, and it removes a class of "I changed it and nothing
-  // happened" that is indistinguishable from the feature being broken.
+  // Saved configuration must be visible immediately, including renamed servers.
   clearMcpCatalogueCache();
 
   // Update runtime variables so changes take effect without restart
@@ -6932,16 +6961,27 @@ app.post('/api/admin/integrations/test-mcp', requireAuth, async (req, res) => {
   const settings = readJSON('settings.json');
   const int = settings.integrations || {};
   let url = String(body.url || '').slice(0, 300).trim();
-  if (!url && body.id) {
-    const saved = resolveMcpServers(int).find((s) => s.id === String(body.id));
-    url = saved ? saved.url : '';
-  }
+  const saved = body.id && resolveMcpServers(int).find((s) => s.id === String(body.id));
+  if (!url && saved) url = saved.url;
   if (!/^https?:\/\//i.test(url)) {
     return res.json({ ok: false, error: 'Enter an http:// or https:// MCP endpoint' });
   }
 
+  let testServer;
+  try {
+    const candidate = { id: String(body.id || 'test'), name: url, url, enabled: true };
+    if (Object.hasOwn(body, 'bearerToken')) candidate.bearerToken = body.bearerToken;
+    if (Object.hasOwn(body, 'clearBearerToken')) candidate.clearBearerToken = body.clearBearerToken;
+    testServer = resolveMcpServers(applyMcpSettings(int, { mcpServers: [candidate] }))[0];
+    if (!testServer) return res.status(400).json({ ok: false, error: 'Invalid MCP endpoint' });
+  } catch (error) {
+    if (error.code === 'MCP_INVALID_INPUT') return res.status(400).json({ ok: false, error: error.message });
+    throw error;
+  }
   const timeoutMs = resolveMcpTimeoutMs(int);
-  const handshake = await mcpInitialize(url, { timeoutMs, clientVersion: pkg.version });
+  const handshake = await mcpInitialize(url, {
+    timeoutMs, clientVersion: pkg.version, bearerToken: testServer.bearerToken,
+  });
   if (!handshake.ok) {
     return res.json({ ok: false, stage: 'initialize', reason: handshake.reason, error: handshake.error });
   }
@@ -6949,7 +6989,7 @@ app.post('/api/admin/integrations/test-mcp', requireAuth, async (req, res) => {
 
   // Probed as a single ad-hoc server rather than through the cache, so a test
   // always measures the host instead of replaying an earlier answer.
-  const catalogue = await listMcpTools([{ id: 'test', name: url, url, enabled: true }], { timeoutMs });
+  const catalogue = await listMcpTools([testServer], { timeoutMs });
   if (!catalogue.ok) {
     const first = catalogue.errors[0] || {};
     return res.json({
@@ -9729,7 +9769,7 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
       client: clientAcoustics,
     };
 
-    console.log('[AI] Whisper turn:', JSON.stringify(turnRow));
+    console.log('[AI] Whisper turn:', JSON.stringify(logger.withoutVoiceText(turnRow)));
 
     // --- THE CORPUS IS THE ARTEFACT, AND `docker logs` IS NOT STORAGE. ---
     //
@@ -9754,8 +9794,9 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     // and the new failure was worse than the one being fixed: a rebuild wiping
     // the corpus is discrete and gets noticed, whereas a 30-day rolling window
     // always returns rows and never reports that it is truncated. So `voice` is
-    // exempt from age-based retention and from the operational row cap, and has
-    // its own bound instead. See DURABLE_CATEGORIES in lib/logger.js and
+    // acoustic evidence is exempt from age-based retention and has its own row
+    // bound. Transcript excerpts expire under the configurable voice-text policy.
+    // See DURABLE_CATEGORIES in lib/logger.js and
     // tests/log-corpus-durability.js.
     //
     // Size is measured, not assumed: driving every field to the widest value its
@@ -9781,7 +9822,6 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
         JSON.stringify({
           source: turnSource,
           reason: verdict.reason,
-          text: String(data.text || '').slice(0, 120),
           evidence: verdict.evidence,
         })
       );
@@ -10442,7 +10482,9 @@ initData().then(async () => {
     console.warn('[DAL] Short links schema note:', err.message);
   }
   // Initialize logger with PG pool
-  await logger.init(dal.getPool());
+  await logger.init(dal.getPool(), {
+    voiceTextRetentionDays: readJSON('settings.json')?.voiceTextRetentionDays,
+  });
   agentDispatcher.start();
   try {
     await agentFabricService.recoverHandoffs();

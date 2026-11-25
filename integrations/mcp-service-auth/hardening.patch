@@ -1,0 +1,76 @@
+diff --git a/mcp-hub/src/index.ts b/mcp-hub/src/index.ts
+--- a/mcp-hub/src/index.ts
++++ b/mcp-hub/src/index.ts
+@@ -10,3 +10,4 @@
+ import { loadConfig } from './config.js';
+ import { createLogger } from './logger.js';
+ import { Registry } from './registry.js';
++import { createServiceBearerAuth } from './serviceBearer.js';
+@@ -17,3 +18,4 @@
+ async function main(): Promise<void> {
+   const cfg = loadConfig(CONFIG_PATH);
++  const authenticate = createServiceBearerAuth();
+   const logger = createLogger(cfg.logLevel, SERVICE);
+@@ -58,2 +60,3 @@
+   const app = express();
++  app.use(authenticate);
+   app.use(express.json({ limit: '4mb' }));
+diff --git a/mcp-hub/src/config.ts b/mcp-hub/src/config.ts
+--- a/mcp-hub/src/config.ts
++++ b/mcp-hub/src/config.ts
+@@ -24,2 +24,3 @@
+   enabled: z.boolean().default(true),
++  bearerTokenFile: z.string().min(1).optional(),
+ });
+diff --git a/mcp-hub/src/upstream.ts b/mcp-hub/src/upstream.ts
+--- a/mcp-hub/src/upstream.ts
++++ b/mcp-hub/src/upstream.ts
+@@ -10,2 +10,3 @@
+ import type { Upstream } from './config.js';
+ import type { Logger } from './logger.js';
++import { readServiceCredential } from './serviceBearer.js';
+@@ -88,6 +89,11 @@
+     this.state = this.state === 'ready' ? 'ready' : 'connecting';
+     try {
++      const credential = this.spec.bearerTokenFile
++        ? readServiceCredential(this.spec.bearerTokenFile) : undefined;
++      const requestInit: RequestInit | undefined = credential
++        ? { headers: { authorization: `Bearer ${credential.token}` }, redirect: 'error' }
++        : undefined;
+       const transport =
+         this.spec.transport === 'http'
+-          ? new StreamableHTTPClientTransport(this.endpoint())
+-          : new SSEClientTransport(this.endpoint());
++          ? new StreamableHTTPClientTransport(this.endpoint(), { requestInit })
++          : new SSEClientTransport(this.endpoint(), { requestInit });
+diff --git a/mcp-media/src/index.ts b/mcp-media/src/index.ts
+--- a/mcp-media/src/index.ts
++++ b/mcp-media/src/index.ts
+@@ -11,1 +11,2 @@
+ import { registerTools, type Backends } from './tools/index.js';
++import { createServiceBearerAuth } from './serviceBearer.js';
+@@ -15,3 +16,4 @@
+ async function main(): Promise<void> {
+   const cfg = loadConfig();
++  const authenticate = createServiceBearerAuth();
+   const logger = createLogger(cfg.logLevel, SERVICE);
+@@ -45,2 +47,3 @@
+   const app = express();
++  app.use(authenticate);
+   app.use(express.json({ limit: '2mb' }));
+diff --git a/mcp-hub/Dockerfile b/mcp-hub/Dockerfile
+--- a/mcp-hub/Dockerfile
++++ b/mcp-hub/Dockerfile
+@@ -28,3 +28,3 @@
+ HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
+-  CMD wget -qO- http://127.0.0.1:10550/healthz > /dev/null || exit 1
++  CMD node -e "const fs=require('node:fs'),c=JSON.parse(fs.readFileSync(process.env.MCP_AUTH_FILE,'utf8'));fetch('http://127.0.0.1:10550/healthz',{headers:{authorization:'Bearer '+c.token},signal:AbortSignal.timeout(4000)}).then(r=>{if(!r.ok)console.error('MCP health HTTP '+r.status);process.exit(r.ok?0:1)}).catch(e=>{console.error('MCP health request failed: '+e.name);process.exit(1)})"
+ CMD ["node", "dist/index.js"]
+diff --git a/mcp-media/Dockerfile b/mcp-media/Dockerfile
+--- a/mcp-media/Dockerfile
++++ b/mcp-media/Dockerfile
+@@ -28,3 +28,3 @@
+ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+-  CMD wget -qO- http://127.0.0.1:10516/healthz > /dev/null || exit 1
++  CMD node -e "const fs=require('node:fs'),c=JSON.parse(fs.readFileSync(process.env.MCP_AUTH_FILE,'utf8'));fetch('http://127.0.0.1:10516/healthz',{headers:{authorization:'Bearer '+c.token},signal:AbortSignal.timeout(4000)}).then(r=>{if(!r.ok)console.error('MCP health HTTP '+r.status);process.exit(r.ok?0:1)}).catch(e=>{console.error('MCP health request failed: '+e.name);process.exit(1)})"
+ CMD ["node", "dist/index.js"]

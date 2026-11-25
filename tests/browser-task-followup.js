@@ -883,7 +883,30 @@ async function check(label, fn) {
       await pending;
       assert.strictEqual(writes.length, switchPhase === 'none' ? 1 : 0);
     }
-    assert.match(app, /function openConversation\(id\) \{\s*if \(!id\) return Promise\.resolve\(\);\s*if \(historyClearing\) return Promise\.resolve\(\);\s*(?:if \(nativeConversationMode\) nativeConversationReadOnly = true;\s*)?var clearGeneration = historyClearGeneration;\s*if \(nativeBrowserView\) nativeBrowserView\.close\(\);\s*browserConversationGeneration \+= 1;/);
+    const open = app.match(/^      function openConversation\(id\) \{[^]*?^      \}/m)[0];
+    for (const phase of ['missing-id', 'clearing', 'switch']) {
+      const reads = [];
+      let closed = 0;
+      const context = {
+        Promise, encodeURIComponent, nativeConversationMode: false,
+        historyClearing: phase === 'clearing', historyClearGeneration: 0,
+        browserConversationGeneration: 1, historyStatus: {},
+        nativeBrowserView: { close() { closed++; } },
+        window: { Frost: { voiceController: { stopNativeSpeech() {} } } },
+        conversationApi: () => '/api/frost/conversations',
+        fetch: url => {
+          reads.push({ url, generation: context.browserConversationGeneration, closed });
+          return new Promise(() => {});
+        },
+      };
+      vm.runInNewContext(`${open}\nthis.open = openConversation;`, context);
+      context.open(phase === 'missing-id' ? '' : 'thread-2');
+      assert.strictEqual(reads.length, phase === 'switch' ? 1 : 0);
+      assert.strictEqual(context.browserConversationGeneration, phase === 'switch' ? 2 : 1,
+        'Switching invalidates older browser writes before starting the history read');
+      if (reads.length) assert.deepStrictEqual(reads[0],
+        { url: '/api/frost/conversations/thread-2', generation: 2, closed: 1 });
+    }
     assert.match(app, /newConversationBtn\.addEventListener\('click', function\(\) \{\s*(?:if \(nativeConversationMode\) \{[^}]*\}\s*)?if \(historyClearing\) return;\s*nativeComposer\.reset\(\);\s*browserConversationGeneration \+= 1;/);
   });
 

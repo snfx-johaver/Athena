@@ -123,16 +123,19 @@ async function loadNativeGatewayApi({ distDirectory = '/app/dist' } = {}) {
   const files = fs.readdirSync(distDirectory);
   const authFiles = files.filter(file => /^gateway-secret-options-[^/]+\.mjs$/.test(file));
   const rpcFiles = files.filter(file => /^gateway-rpc\.runtime-[^/]+\.mjs$/.test(file));
-  if (authFiles.length !== 1 || rpcFiles.length !== 1) {
+  if (authFiles.length !== 1 || rpcFiles.length === 0) {
     throw new Error('Installed Gateway CLI runtime modules are missing or ambiguous');
   }
   const auth = await import(pathToFileURL(path.join(distDirectory, authFiles[0]).replace(/\\/g, '/')).href);
   if (typeof auth.t !== 'function') throw new Error('Installed Gateway password-file loader is unsupported');
-  const rpc = await import(pathToFileURL(path.join(distDirectory, rpcFiles[0]).replace(/\\/g, '/')).href);
-  if (typeof rpc.callGatewayFromCliRuntime !== 'function') {
-    throw new Error('Installed Gateway CLI RPC runtime is unsupported');
+  // Stock builds may ship both a named-export facade and a minified implementation.
+  const rpcModules = await Promise.all(rpcFiles.map(file =>
+    import(pathToFileURL(path.join(distDirectory, file).replace(/\\/g, '/')).href)));
+  const candidates = rpcModules.filter(module => typeof module.callGatewayFromCliRuntime === 'function');
+  if (candidates.length !== 1) {
+    throw new Error('Installed Gateway CLI RPC runtime is unsupported or ambiguous');
   }
-  return { readPasswordFile: auth.t, callGateway: rpc.callGatewayFromCliRuntime };
+  return { readPasswordFile: auth.t, callGateway: candidates[0].callGatewayFromCliRuntime };
 }
 
 async function createNativeInvoker({

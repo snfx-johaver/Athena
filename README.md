@@ -51,12 +51,17 @@ sudo env FROST_MODEL='provider/model' node scripts/athena-install.js \
   --local /srv/athena 9900 --start --with-frost
 ```
 
-Replace `provider/model` before running. This adds the pinned Gateway,
+Replace `provider/model` before running. This pulls the **unchanged official,
+digest-pinned OpenClaw Browser image** (no core patches or custom runtime build), adding
 persistent native state, eight generic guidance files, native UI mode and the
-private board-publisher/Browser binding. Provider login,
+private board-publisher/Browser binding. Repository plugins are separate
+read-only mounts with a file-hash manifest. Provider login,
 device pairing, sandbox readiness and optional account/source plugins still require the
 [configuration steps](docs/full-stack-setup.md#4-critical-openclaw-configuration).
 It does not deploy speech, search, model servers or household integrations.
+Qualify native Browser discovery/sandbox and configure GitHub authorization or
+an operator-owned CLI before enabling those tools. Missing prerequisites
+are not a reason to patch the image or weaken its sandbox.
 
 Canonical board definitions and the source-backed Keeper/PULSE implementations
 are included. [Select board automations](docs/full-stack-setup.md#board-automations-and-ai-browser-acceptance)
@@ -84,6 +89,11 @@ The managed fresh-install path starts with generic content and no configured
 personal integrations. Connection details belong in your instance's Admin
 settings, not in source code. Database credentials and bootstrap secrets belong
 in private runtime configuration. Never commit them.
+
+Athena updates only its app. OpenClaw, PostgreSQL/extensions and independent
+services retain their own lifecycle owners. Custom MCP services/bridges need
+their own recorded source revision and build recipe; an Athena restore does not
+recreate them. See [source/version ownership](docs/full-stack-setup.md#source-and-version-ownership).
 
 Keep backups of both PostgreSQL and persistent files, including encryption keys.
 A database backup without its key is a very committed way to forget a password.

@@ -216,8 +216,8 @@ async function main() {
   }
   else command('docker', ['pull', image]);
   if (withFrost) {
-    command('docker', [...composeArgs, 'build', '--quiet', 'gateway'], { timeout: 1200000, capture: false });
-    const nativeImage = `athena-frost:${require('../package.json').version}`;
+    const nativeImage = require('./frost-install.cjs').NATIVE_IMAGE;
+    command('docker', ['pull', nativeImage], { timeout: 1200000, capture: false });
     const probe = containerArgs(config.project, 'gateway-probe', options['--icon-path'] || path.join(root, 'branding', 'athena-fox.png'));
     const nativeUid = Number(command('docker', ['run', '--rm', ...probe, '--network', 'none', '--entrypoint', 'id', nativeImage, '-u']));
     const nativeGid = Number(command('docker', ['run', '--rm', ...probe, '--network', 'none', '--entrypoint', 'id', nativeImage, '-g']));

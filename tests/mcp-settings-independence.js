@@ -38,12 +38,14 @@
 
 const fs = require('fs');
 const path = require('path');
+const assert = require('node:assert/strict');
 const {
   MCP_PROVIDERS,
   MCP_UNSUPPORTED_PROVIDERS,
   applyMcpSettings,
   defaultMcpSettings,
   isMcpEnabledFor,
+  maskServers,
   resolveEnabledProviders,
   resolveServers,
   resolveTimeoutMs,
@@ -241,5 +243,113 @@ ok(Object.keys(resolved).join(',') === MCP_PROVIDERS.join(','),
   'resolveEnabledProviders returns exactly the known providers',
   JSON.stringify(resolved));
 
-console.log(`\npassed ${pass}   failed ${fail}\n`);
-process.exit(fail === 0 ? 0 : 1);
+const authServer = { id: 'auth', name: 'Private MCP', url: 'https://mcp.invalid/mcp', enabled: true };
+const authenticated = applyMcpSettings({}, {
+  mcpServers: [{ ...authServer, bearerToken: 'fixture-mcp-token' }],
+});
+assert.strictEqual(authenticated.mcpServers[0].bearerToken, undefined);
+assert.strictEqual(resolveServers(authenticated)[0].bearerToken, 'fixture-mcp-token');
+assert.deepStrictEqual(maskServers(authenticated), [{ ...authServer, hasBearerToken: true }]);
+for (const bearerToken of [undefined, '']) {
+  const saved = applyMcpSettings(authenticated, { mcpServers: [{ ...authServer, bearerToken }] });
+  assert.strictEqual(resolveServers(saved)[0].bearerToken, 'fixture-mcp-token');
+}
+assert.strictEqual(resolveServers(applyMcpSettings(authenticated, {
+  mcpServers: [{ ...authServer, bearerToken: 'fixture-rotated-token' }],
+}))[0].bearerToken, 'fixture-rotated-token');
+for (const server of [
+  { ...authServer, clearBearerToken: true },
+  { ...authServer, url: 'https://other.invalid/mcp' },
+  { ...authServer, url: 'https://mcp.invalid/another-path' },
+  { ...authServer, id: 'another' },
+]) {
+  const saved = applyMcpSettings(authenticated, { mcpServers: [server] });
+  assert.strictEqual(resolveServers(saved)[0].bearerToken, undefined);
+  assert.strictEqual(saved.mcpBearerTokens, '{}');
+}
+assert.strictEqual(applyMcpSettings(authenticated, { mcpServers: [] }).mcpBearerTokens, '{}');
+assert.strictEqual(applyMcpSettings(authenticated, { gaId: 'unrelated' }).mcpBearerTokens,
+  authenticated.mcpBearerTokens);
+assert.strictEqual(resolveServers({ ...authenticated,
+  mcpServers: [{ ...authServer, url: 'https://other.invalid/mcp' }],
+})[0].bearerToken, undefined);
+for (const bearerToken of ['token\r\nInjected: true', 'a'.repeat(4097), {}, 'masked ••••']) {
+  assert.throws(() => applyMcpSettings(authenticated, {
+    mcpServers: [{ ...authServer, bearerToken }],
+  }), { code: 'MCP_INVALID_INPUT' });
+}
+assert.throws(() => applyMcpSettings(authenticated, {
+  mcpServers: [{ ...authServer, clearBearerToken: 'true' }],
+}), { code: 'MCP_INVALID_INPUT' });
+assert.throws(() => applyMcpSettings(authenticated, {
+  mcpServers: [{ ...authServer, url: 'https://user:fixture-secret@mcp.invalid/mcp' }],
+}), { code: 'MCP_INVALID_INPUT' });
+assert.throws(() => applyMcpSettings(authenticated, {
+  mcpServers: [authServer, { ...authServer, url: 'https://other.invalid/mcp' }],
+}), { code: 'MCP_INVALID_INPUT' });
+assert.throws(() => resolveServers({ ...authenticated, mcpBearerTokens: 'broken' }),
+  { code: 'MCP_INVALID_INPUT' });
+console.log('  MCP credential preservation, masking, clearing, endpoint binding and rejecting controls passed');
+
+async function adminCredentialBoundaries() {
+  const start = serverSource.indexOf("app.post('/api/admin/integrations/test-mcp', requireAuth, ");
+  const end = serverSource.indexOf('\n});', start);
+  assert.ok(start >= 0 && end > start, 'Actual MCP test handler must be found');
+  const calls = [];
+  const handler = require('node:vm').runInNewContext(
+    '(' + serverSource.slice(start, end).slice(serverSource.slice(start, end).indexOf('async (req, res)')) + '\n})',
+    {
+      readJSON: () => ({ integrations: authenticated }),
+      resolveMcpServers: resolveServers,
+      resolveMcpTimeoutMs: resolveTimeoutMs,
+      applyMcpSettings,
+      pkg: { version: 'fixture' },
+      mcpInitialize: async (url, options) => {
+        calls.push({ url, token: options.bearerToken });
+        return { ok: true, result: {} };
+      },
+      listMcpTools: async ([server]) => {
+        calls.push({ url: server.url, token: server.bearerToken });
+        return { ok: true, tools: [{ name: 'fixture' }], warnings: [] };
+      },
+    },
+  );
+  for (const [body, expected] of [
+    [{ id: authServer.id }, 'fixture-mcp-token'],
+    [{ id: authServer.id, url: authServer.url, bearerToken: '' }, 'fixture-mcp-token'],
+    [{ id: authServer.id, url: 'https://other.invalid/mcp' }, undefined],
+    [{ url: authServer.url }, undefined],
+    [{ id: authServer.id, bearerToken: 'fixture-unsaved-token' }, 'fixture-unsaved-token'],
+    [{ id: authServer.id, clearBearerToken: true }, undefined],
+  ]) {
+    calls.length = 0;
+    let response;
+    await handler({ body }, { json: value => { response = value; } });
+    assert.strictEqual(response.ok, true);
+    assert.strictEqual(calls.length, 2);
+    assert.ok(calls.every(call => call.token === expected));
+    assert.ok(!JSON.stringify(response).includes('fixture-mcp-token'));
+    assert.ok(!JSON.stringify(response).includes('fixture-unsaved-token'));
+  }
+  for (const body of [
+    { id: authServer.id, bearerToken: 'token\r\nInjected: true' },
+    { url: 'http://' },
+  ]) {
+    calls.length = 0;
+    let status;
+    const res = { status: value => { status = value; return res; }, json: () => {} };
+    await handler({ body }, res);
+    assert.strictEqual(status, 400);
+    assert.strictEqual(calls.length, 0);
+  }
+  assert.strictEqual(resolveServers(authenticated)[0].bearerToken, 'fixture-mcp-token');
+  console.log('  Actual Admin connection handler preserves saved credentials without leaking them to changed URLs');
+}
+
+adminCredentialBoundaries().then(() => {
+  console.log(`\npassed ${pass}   failed ${fail}\n`);
+  process.exit(fail === 0 ? 0 : 1);
+}).catch(error => {
+  console.error(error);
+  process.exit(1);
+});

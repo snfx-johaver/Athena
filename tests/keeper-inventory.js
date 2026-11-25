@@ -16,6 +16,7 @@ const {
 const { packageKeeperNativeRefresh, FILES: refreshPackageFiles } = require('../scripts/package-keeper-native-refresh');
 const {
   acquireLock,
+  createNativeInvoker,
   failureSummary,
   findGatewayPasswordFile,
   gatewayPasswordFile,
@@ -79,6 +80,32 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
     assert.throws(() => findGatewayPasswordFile({ procRoot, startPid: 21 }),
       { code: 'GATEWAY_PASSWORD_FILE_AMBIGUOUS' },
       'An ambiguous nearer Gateway source must not fall through to an ancestor credential');
+
+    const distDirectory = path.join(refreshRoot, 'native-dist');
+    fs.mkdirSync(distDirectory);
+    fs.writeFileSync(path.join(distDirectory, 'gateway-secret-options-fixture.mjs'),
+      "export const t = () => ({ gatewayPassword: 'fixture-password' });");
+    fs.writeFileSync(path.join(distDirectory, 'gateway-rpc.runtime-implementation.mjs'),
+      'export const t = async (_method, _options, params) => ({ ok: true, toolName: params.name,'
+      + ' output: { structuredContent: { capabilities: { graph: { available: true } } } } });');
+    const facade = path.join(distDirectory, 'gateway-rpc.runtime-facade.mjs');
+    fs.writeFileSync(facade,
+      "export { t as callGatewayFromCliRuntime } from './gateway-rpc.runtime-implementation.mjs';");
+    const configPath = path.join(refreshRoot, 'native-config.json');
+    fs.writeFileSync(configPath, JSON.stringify({ gateway: { mode: 'local', auth: { mode: 'password' } } }));
+    const invokerOptions = { procRoot, startPid: 20, distDirectory, configPath };
+    const nativeInvoker = await createNativeInvoker(invokerOptions);
+    assert.deepEqual(await nativeInvoker('keeper_capabilities', {}),
+      { capabilities: { graph: { available: true } } },
+      'A stock facade plus implementation chunk resolves the named RPC contract');
+    const duplicateFacade = path.join(distDirectory, 'gateway-rpc.runtime-duplicate.mjs');
+    fs.copyFileSync(facade, duplicateFacade);
+    await assert.rejects(createNativeInvoker(invokerOptions), /unsupported or ambiguous/,
+      'Multiple named RPC entry points must not pick an arbitrary implementation');
+    fs.unlinkSync(duplicateFacade);
+    fs.unlinkSync(facade);
+    await assert.rejects(createNativeInvoker(invokerOptions), /unsupported or ambiguous/,
+      'A minified chunk alone must not be mistaken for the named RPC contract');
 
     const packagePath = path.join(refreshRoot, 'package');
     const packageResult = packageKeeperNativeRefresh(packagePath);
