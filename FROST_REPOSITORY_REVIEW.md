@@ -39,7 +39,7 @@ Do **not** consolidate unlike responsibilities just because both are called “m
 | 2 | ⚪ LOW | `social\crypto.js` | 18–23,54–69 | Provider-token encryption prefers the session secret. Rotating that secret without token migration can make stored tokens unreadable; failed decryption returns an empty value. Establish and test token-preserving key rotation with clear failure reporting. | 9/10 |
 
 - [ ] **Confirm Grafana-to-Signal alert-ingress protection.** Current authentication/rejection evidence for its message-triggering routes is still needed; Seerr–HA bridge acceptance does not prove this separate bridge's protection. This is an unverified control, not a claim that it is unauthenticated. Do not send a real Signal notification to test it.
-- [ ] **Define deletion and retention across all private stores.** Cover native sessions/memory, Keeper, embeddings, audio, historical Docker/Loki records and provider-held copies. State what survives deletion and prove the agreed behavior with synthetic data; the voice-diagnostic policy does not govern every store.
+- [ ] **Document explicit deletion across private stores.** State what a user-requested deletion removes—and leaves behind—in native memory, Keeper, embeddings, audio, Docker/Loki records and provider-held copies. Preserve indefinite chat retention: no automatic chat purging. Prove the agreed behavior with synthetic data; voice-diagnostic retention does not govern saved conversations.
 - [ ] **Complete the remaining exposure audit.** Check full Git history, external-provider permission grants and public ingress/TLS. Record secret names/locations and remediation only, never values. No complete-history or end-to-end TLS clearance is claimed.
 
 ## 5. Acceptance still needed — not another redesign
