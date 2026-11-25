@@ -1719,6 +1719,7 @@ snfx-online/
     agentRouter.js            Authenticated task/runtime/capability API and SSE
     chatHistoryRouter.js      Authenticated owner-scoped Frost conversation API
     nativeConversations.js    Native agent-grouped chat directory, retained history and archive
+    nativeReplyMedia.js       Native reply media projection and ticket-bound artifact downloads
     embeddingAdmin.js         Validated embedding settings and single-flight rebuild lifecycle
     jobs/
       agentDispatch.js        Separate BullMQ agent dispatch queue and worker
@@ -1854,6 +1855,7 @@ snfx-online/
         mediaWidgets.js       Unified Spotify/Sonos library and device playback
         floatingWidgets.js    Detachable music widgets with account-owned geometry
         nativeBrowser.js      Native OpenClaw screenshot window and explicit controls
+        nativeReplyMedia.js   Native image, audio, video and file reply rendering
         chatModeBar.js        Accessible Chat / Agent segmented routing control
         persona.js            Shared public-safe Frost writing and voice persona
         sourcePolicy.js       Shared current-turn public-source restriction and research intent
@@ -1985,6 +1987,7 @@ snfx-online/
     native-composer.js      Native file and text composer
     native-execution-details.js Exact-run activity, bounded redaction and lazy silent UI
     native-conversations.js   Native session mapping, history, archive and selected-agent controls
+    native-reply-media.js     Native media delivery, persistence, downloads and rejecting controls
     openclaw-runtime-patches.js Generic native patch and transactional preflight controls
     openclaw-tool-replay.cjs Native terminal argument decoding and wrapper controls
     openclaw-tool-parser-replay.py Offline installed parser qualification

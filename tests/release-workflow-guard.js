@@ -39,6 +39,9 @@ const fs = require('fs');
 const path = require('path');
 const yaml = require('js-yaml');
 const vm = require('vm');
+const os = require('os');
+const assert = require('node:assert/strict');
+const { spawnSync } = require('node:child_process');
 
 const ROOT = path.join(__dirname, '..');
 const WF = path.join(ROOT, '.github', 'workflows', 'release.yml');
@@ -169,6 +172,60 @@ ok(Boolean(pushStep), 'the release job still pushes with git');
 ok(Boolean(pushStep) && /--follow-tags/.test(pushStep.run),
   'the push still uses --follow-tags -- the non-atomic ref update this guard protects',
   pushStep && pushStep.run.trim());
+
+{
+  const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-detached-publish-'));
+  const remote = path.join(fixture, 'remote.git');
+  const publisher = path.join(fixture, 'publisher');
+  fs.mkdirSync(publisher);
+  const git = (cwd, args, allowFailure = false) => {
+    const result = spawnSync('git', cwd === remote ? ['--git-dir=' + remote, ...args] : args,
+      { cwd, encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024 });
+    if (result.error || result.status === null || !allowFailure && result.status !== 0) {
+      throw new Error(result.error?.message || result.stderr || 'Disposable Git command failed');
+    }
+    return result;
+  };
+  const run = args => git(publisher, args).stdout.trim();
+  try {
+    git(fixture, ['init', '--bare', remote]);
+    run(['init', '--initial-branch=seed']);
+    run(['config', 'user.name', 'Release fixture']);
+    run(['config', 'user.email', 'release-fixture@example.invalid']);
+    run(['config', 'commit.gpgsign', 'false']);
+    run(['config', 'tag.gpgsign', 'false']);
+    fs.writeFileSync(path.join(publisher, 'release.txt'), 'base\n');
+    run(['add', 'release.txt']);
+    run(['commit', '-m', 'chore: fixture base']);
+    run(['remote', 'add', 'origin', remote]);
+    run(['push', 'origin', 'HEAD:refs/heads/main']);
+    const base = run(['rev-parse', 'HEAD']);
+    run(['checkout', '--detach', base]);
+    run(['branch', '-D', 'seed']);
+    assert.notEqual(git(publisher, ['show-ref', '--verify', 'refs/heads/main'], true).status, 0);
+    fs.writeFileSync(path.join(publisher, 'release.txt'), 'release\n');
+    run(['commit', '-am', 'chore(release): fixture']);
+    run(['tag', '-a', 'v0.0.1', '-m', 'fixture release']);
+    const head = run(['rev-parse', 'HEAD']);
+    const tag = run(['rev-parse', 'refs/tags/v0.0.1']);
+    const original = git(publisher, ['push', '--atomic', '--follow-tags', 'origin', 'main'], true);
+    assert.notEqual(original.status, 0);
+    assert.match(original.stderr, /src refspec main does not match any/);
+    assert.equal(git(remote, ['rev-parse', 'refs/heads/main']).stdout.trim(), base);
+    assert.notEqual(git(remote, ['show-ref', '--verify', 'refs/tags/v0.0.1'], true).status, 0);
+    const command = pushStep.run.trim().split(/\s+/);
+    assert.equal(command.shift(), 'git');
+    run(command);
+    assert.equal(git(remote, ['rev-parse', 'refs/heads/main']).stdout.trim(), head);
+    assert.equal(git(remote, ['rev-parse', 'refs/tags/v0.0.1']).stdout.trim(), tag);
+    assert.equal(git(remote, ['rev-parse', 'refs/tags/v0.0.1^{}']).stdout.trim(), head);
+    ok(true, 'detached publisher without local main publishes exact HEAD and annotated tag; original command changes neither');
+  } catch (error) {
+    ok(false, 'detached publisher must update remote main and tag from the tested workflow command', error.message);
+  } finally {
+    fs.rmSync(fixture, { recursive: true, force: true });
+  }
+}
 
 function immutableActionRefVerdict(uses) {
   const match = /^([^@\s]+)@([0-9a-f]{40})$/.exec(String(uses || ''));

@@ -544,7 +544,26 @@ async function main() {
     assert.equal(validatePublication(invalid), false, 'Reject the invalid shape before a model invokes the tool');
   }
   const invoke = (name, params) => registered[name].execute('tool-fixture', params);
-  assert.deepEqual((await invoke('presentation_catalog', {})).details, catalog);
+  const compactCatalog = (await invoke('presentation_catalog', {})).details;
+  assert.deepEqual(compactCatalog, {
+    ...catalog,
+    catalog: catalog.catalog.map(({ id, title, enabled }) => ({ id, title, enabled })),
+  });
+  assert.deepEqual((await invoke('presentation_catalog', { detail: 'compact' })).details, compactCatalog);
+  assert.deepEqual((await invoke('presentation_catalog', { detail: 'full' })).details, catalog,
+    'Complete metadata remains available explicitly; the browser catalog is unchanged');
+  assert(Buffer.byteLength(JSON.stringify(compactCatalog)) < 4000,
+    'The complete current widget identity catalog must fit a small tool response');
+  assert(Buffer.byteLength(JSON.stringify(compactCatalog)) < Buffer.byteLength(JSON.stringify(catalog)) / 2,
+    'Default model output must omit most unrelated UI metadata, not merely rename it');
+  await assert.rejects(invoke('presentation_catalog', { detail: 'invented' }), /Unknown presentation catalog detail/);
+  for (const name of ['presentation_catalog', 'presentation_present_widget',
+    'presentation_update_widget', 'presentation_clear_widget']) {
+    assert.equal(registered[name].catalogMode, 'direct-only',
+      'Small presentation controls expose their exact schemas without deferred discovery');
+  }
+  assert.equal(registered.presentation_publish_board.catalogMode, undefined,
+    'The large board publication schema must remain eligible for native deferral');
   const keeperCatalog = (await invoke('presentation_catalog', { persona: 'keeper' })).details;
   assert.deepEqual(keeperCatalog.boards.personas, ['keeper']);
   assert.deepEqual(keeperCatalog.boards.targets.map(target => target.id), ['source-coverage', 'knowledge-browser']);

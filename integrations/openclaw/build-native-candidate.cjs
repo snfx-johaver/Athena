@@ -70,6 +70,19 @@ function buildNativeCandidate(source) {
   candidate.tools = object(candidate.tools || {}, 'tools');
   candidate.tools.profile ??= 'full';
   candidate.tools.toolSearch = { enabled: true, mode: 'tools', ...candidate.tools.toolSearch };
+  const byProvider = object(candidate.tools.byProvider ?? {}, 'tools.byProvider');
+  const localKeys = new Set(['ollama', 'vllm', ...Object.keys(byProvider)
+    .filter(key => /^(?:ollama|vllm)(?:\/|$)/i.test(key))]);
+  for (const key of localKeys) {
+    const policy = object(byProvider[key] ?? {}, `tools.byProvider.${key}`);
+    if (policy.deny !== undefined && (!Array.isArray(policy.deny)
+        || policy.deny.some(name => typeof name !== 'string'))) {
+      throw new Error(`tools.byProvider.${key}.deny must be a tool-name array`);
+    }
+    byProvider[key] = { ...policy, deny: [...new Set([...(policy.deny || []),
+      'image_generate', 'music_generate', 'video_generate', 'tts'])] };
+  }
+  candidate.tools.byProvider = byProvider;
   // Discovery does not grant optional plugin tools or erase native restrictions.
   const plugins = candidate.plugins?.entries || {};
   object(plugins, 'plugins.entries');

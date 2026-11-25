@@ -189,9 +189,10 @@ jobs:
       # the tag behind and publishes a version whose tree is not on main. With
       # it, both refs land or neither does. The step above should mean this
       # never fires; it is here because "should" is not an invariant.
+      # Exact-SHA checkout is detached; publish its release commit, not a local main ref.
       - name: Push changes and tag
         run: |
-          git push --atomic --follow-tags origin main
+          git push --atomic --follow-tags origin HEAD:refs/heads/main
 
       - name: Extract release notes
         id: notes

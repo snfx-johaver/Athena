@@ -390,6 +390,7 @@ async function main() {
         requestPath: { id: 'request-1' },
         agentLabel: 'GRID',
         nativeTurn,
+        window: { SNFXNativeReplyMedia: require('../public/js/frost/nativeReplyMedia') },
         surface: 'voice',
         nativeActivity: nativeTurn ? activity : null,
         taskMessage: { appendChild(node) { assert.strictEqual(node, activity); } },
@@ -413,7 +414,8 @@ async function main() {
         EventSource: FakeEventSource,
         fetch: () => Promise.resolve({
           ok: true,
-          json: () => Promise.resolve({ task: { ...task, status, result_summary: 'Actual GRID result' } }),
+          json: () => Promise.resolve({ task: { ...task, status, result_summary: 'Actual GRID result',
+            repository_context: { nativeAgent: { conversationId: 'fixture-conversation', runId: 'fixture-run' } } } }),
         }),
         onProgress() {},
         onReconnecting() {},

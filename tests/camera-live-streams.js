@@ -178,3 +178,59 @@ test('actual MediaSource player uses the local HLS library and tears down on fat
   assert.equal(calls.filter(url => url.endsWith('/stop')).length, 1);
   assert.match(errors[0], /interrupted/);
 });
+for (const nativeSupport of ['maybe', 'probably']) {
+  test(`MediaSource is preferred over advertised native HLS (${nativeSupport})`, async () => {
+    const dom = fixtureDom(), video = dom.document.createElement('video'), errors = [];
+    dom.globals.window.MediaSource = {};
+    video.pause = video.load = () => {};
+    video.canPlayType = () => nativeSupport;
+    let library, played = 0;
+    video.play = async () => { played++; };
+    class Hls {
+      static Events = { ERROR: 'error', MANIFEST_PARSED: 'manifest' };
+      static isSupported() { return true; }
+      constructor() { library = this; this.handlers = new Map(); }
+      on(name, callback) { this.handlers.set(name, callback); }
+      loadSource(url) { this.url = url; }
+      attachMedia(element) { assert.equal(element, video); }
+      destroy() {}
+    }
+    const id = 'c'.repeat(48);
+    const player = dom.load('cameraLivePlayer.js', ['createCameraLivePlayer']).createCameraLivePlayer({
+      video, document: dom.document, load: async () => Hls, onPlaying() {}, onError: error => errors.push(error),
+      fetcher: async url => new Response(JSON.stringify(url.endsWith('/live')
+        ? { id, url: `/api/frost/cameras/live/${id}/live.m3u8` } : { stopped: true })),
+    });
+    await player.start(cameraId, revision);
+    assert(library, 'Advertised native HLS must not bypass the supported MediaSource player');
+    assert.equal(video.src, undefined);
+    assert.equal(library.url, `/api/frost/cameras/live/${id}/live.m3u8`);
+    library.handlers.get('manifest')();
+    await settle();
+    assert.equal(played, 1);
+    assert.deepEqual(errors, []);
+    player.stop();
+    await settle();
+  });
+}
+test('native HLS remains usable when MediaSource exists but its codecs are unsupported', async () => {
+  const dom = fixtureDom(), video = dom.document.createElement('video'), errors = [];
+  dom.globals.window.MediaSource = {};
+  video.pause = video.load = () => {};
+  video.canPlayType = () => 'probably';
+  let played = 0;
+  video.play = async () => { played++; };
+  const id = 'd'.repeat(48);
+  const player = dom.load('cameraLivePlayer.js', ['createCameraLivePlayer']).createCameraLivePlayer({
+    video, document: dom.document, load: async () => ({ isSupported: () => false }),
+    onPlaying() {}, onError: error => errors.push(error),
+    fetcher: async url => new Response(JSON.stringify(url.endsWith('/live')
+      ? { id, url: `/api/frost/cameras/live/${id}/live.m3u8` } : { stopped: true })),
+  });
+  await player.start(cameraId, revision);
+  assert.equal(video.src, `/api/frost/cameras/live/${id}/live.m3u8`);
+  assert.equal(played, 1);
+  assert.deepEqual(errors, []);
+  player.stop();
+  await settle();
+});

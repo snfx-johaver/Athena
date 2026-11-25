@@ -199,6 +199,36 @@ module.exports = async function architectureDiscoveryContracts() {
     assert.equal(source.observedAt, null);
     assert.equal(source.stale, false);
   });
+  await check('visible reads renew snapshots before evidence expiry and credential changes invalidate the cache privately', async () => {
+    const originalNow = Date.now;
+    let now = originalNow(), probes = 0, token = 'fixture-first-token';
+    Date.now = () => now;
+    try {
+      const service = createArchitectureService(options({
+        ttlMs: 1000,
+        resolveMcpServers: () => [{ url: 'http://hub.invalid/mcp', bearerToken: token }],
+        probeAll: async input => {
+          probes++;
+          assert.equal(input.hubTargets[0].bearerToken, token);
+          return raw(input.now);
+        },
+      }));
+      const first = await service.getSection(false);
+      now += 499;
+      assert.equal((await service.getSection(false)).revision, first.revision);
+      assert.equal(probes, 1);
+      now += 1;
+      const renewed = await service.getSection(false);
+      assert.notEqual(renewed.revision, first.revision);
+      assert.equal(renewed.status.stale, false);
+      token = 'fixture-rotated-token';
+      const rotated = await service.getSection(false);
+      assert.notEqual(rotated.revision, renewed.revision);
+      assert.equal(probes, 3);
+      assert.doesNotMatch(JSON.stringify({ section: rotated, endpoints: service.getEndpoints(),
+        described: service.describeEndpoints() }), /fixture-(first|rotated)-token|bearerToken/);
+    } finally { Date.now = originalNow; }
+  });
   await check('native health receipts project API reachability separately from degraded target health', async () => {
     const now = Date.now();
     const health = (domain, data) => ({ ok: true, source: 'plugin', toolName: `unifi_${domain}__read`,

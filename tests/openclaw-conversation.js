@@ -14,7 +14,7 @@ const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic'
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
-  abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference } = {}) {
+  abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture') };
@@ -23,7 +23,9 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
     constructor(options) { this.options = options; }
     start() {
       calls.push({ method: 'connect', params: { caps: this.options.caps } });
-      this.options.onHelloOk(mutateHello ? mutateHello(hello()) : hello());
+      const greeting = hello();
+      if (artifacts) greeting.features.methods.push('artifacts.list');
+      this.options.onHelloOk(mutateHello ? mutateHello(greeting) : greeting);
     }
     stop() { calls.push({ method: 'stop' }); }
     async request(method, params) {
@@ -31,6 +33,12 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
       if (failure === method) throw failureError || new Error('inert transport failure');
       if (method === 'sessions.describe') return describe || { session: { key: native.sessionKey, sessionId: 'physical-session' } };
       if (method === 'sessions.patch') return preference || { ok: true, key: native.sessionKey, entry: { sessionId: 'physical-session' } };
+      if (method === 'artifacts.list') {
+        assert.equal(params.sessionKey, native.sessionKey);
+        assert.equal(params.runId, native.runId);
+        assert.equal(params.messageRole, 'assistant');
+        return { artifacts };
+      }
       if (method === 'sessions.messages.subscribe') return { subscribed: true, key: native.sessionKey, agentId: 'main',
         approvalReplay: { sessionKey: native.sessionKey, approvals: pending, truncated: false, ...replay } };
       if (method === 'approval.resolve') return resolve || { applied: true, approval: {
@@ -186,6 +194,55 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(f.calls.some(call => call.method === 'sessions.list'), false);
     const empty = fixture({ mutateChat: value => ({ ...value, message: { content: [] } }) });
     assert.equal((await empty.run()).ok, false, 'A final without reply text is not success');
+  });
+  await check('native media-only and mixed replies survive final projection without reasoning or tool observations', async () => {
+    const png = 'data:image/png;base64,aW1hZ2U=';
+    const image = fixture({ mutateChat: value => ({ ...value, message: { content: [
+      { type: 'thinking', thinking: 'PRIVATE_REASONING' },
+      { type: 'input_image', image_url: png },
+    ] } }) });
+    const result = await image.run();
+    assert.equal(result.ok, true);
+    assert.equal(result.text, '');
+    assert.equal(result.replyMedia[0].url, png);
+    assert(!JSON.stringify(result).includes('PRIVATE_REASONING'));
+    const artifacts = [{ id: 'generated-image', type: 'image', title: 'Dinosaur on a bike',
+      mimeType: 'image/png', sessionKey: sessionKeyFor('official-fixture'), runId: 'reserved-run',
+      download: { mode: 'url' } }];
+    const mixed = await fixture({ artifacts }).run();
+    assert.equal(mixed.text, 'Runtime-owned reply');
+    assert.equal(mixed.replyMedia[0].artifactId, 'generated-image');
+    const foreign = await fixture({ artifacts: [{ ...artifacts[0], runId: 'foreign' }] }).run();
+    assert.equal(foreign.replyMedia[0].status, 'unavailable');
+    assert(!JSON.stringify(foreign).includes('generated-image'), 'Foreign artifact identities must not escape');
+  });
+  await check('local text replies skip optional generation discovery using the confirmed model selection', async () => {
+    const key = sessionKeyFor('official-fixture');
+    for (const provider of ['ollama', 'vllm']) {
+      for (const model of [`${provider}/local-fixture`, '']) {
+        const f = fixture({ artifacts: [], failure: 'artifacts.list',
+          preference: { ok: true, key, entry: { sessionId: 'physical-session' },
+            resolved: { modelProvider: provider, model: 'local-fixture' } } });
+        const result = await runConversation({ ...f.options, model, sessionId: 'official-fixture',
+          reservedRunId: 'reserved-run', messages: [{ role: 'user', content: 'Hello' }] },
+        { readAgentConfig: () => ({ configured: true, password: 'fixture', timeoutMs: 20 }), sessionKeyFor });
+        assert.equal(result.ok, true);
+        assert.equal(result.text, 'Runtime-owned reply');
+        assert.equal(result.replyMedia, undefined);
+        assert.equal(f.calls.some(call => call.method === 'artifacts.list'), false,
+          'Local replies must not call an unsupported media API or synthesize attachment errors');
+      }
+    }
+    const cloud = fixture({ artifacts: [],
+      describe: { session: { key, sessionId: 'physical-session', modelProvider: 'ollama' } },
+      preference: { ok: true, key, entry: { sessionId: 'physical-session' },
+        resolved: { modelProvider: 'github-copilot', model: 'frontier-fixture' } } });
+    const result = await runConversation({ ...cloud.options, model: 'github-copilot/frontier-fixture',
+      sessionId: 'official-fixture', reservedRunId: 'reserved-run', messages: [{ role: 'user', content: 'Hello' }] },
+    { readAgentConfig: () => ({ configured: true, password: 'fixture', timeoutMs: 20 }), sessionKeyFor });
+    assert.equal(result.ok, true);
+    assert.equal(cloud.calls.some(call => call.method === 'artifacts.list'), true,
+      'Switching from a local model to a frontier model must restore media discovery');
   });
   await check('native setup and dispatch expose coarse prompt-free timing milestones', async () => {
     const f = fixture({ progress: true });

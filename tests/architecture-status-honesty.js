@@ -117,11 +117,12 @@ function rendererHarness(mutate = source => source, environment = {}) {
       paintExecutive, paintCounts, componentStatus, statusChip, renderTabContent, paintOllama, confirmOllama,
       toggleAllSections, updateExpandControl, shell, routingShell, readOperationalData,
       synchronizeArchitecture, watchRoutingSnapshot,
+      componentEndpoints, endpointLabel, paintEndpoints,
       subscribe(view) { routingViews.add(view); },
       setState(value) { state = value; }
     };
   })();`), {
-    window, document: { createElement: element, activeElement: null },
+    window, URL, document: { createElement: element, activeElement: null },
     ...environment,
   });
   assert.ok(window.test, 'the real renderer must be loaded by the harness');
@@ -429,6 +430,30 @@ async function main() {
     });
     assert.strictEqual(r.state, 'unknown');
     assert.strictEqual(r.reason, 'no-hub-identified');
+  });
+
+  await checkAsync('authenticated hub probes bind credentials to their configured origin and retain rejecting controls', async () => {
+    const targets = status.candidateHubTargets([
+      { url: 'http://other.invalid/mcp' },
+      { url: 'http://hub.invalid/mcp', bearerToken: 'fixture-hub-token' },
+      { url: 'http://hub.invalid/mcp', bearerToken: 'fixture-hub-token' },
+    ]);
+    assert.equal(targets.length, 2);
+    const fetchImpl = async (url, init) => {
+      assert.equal(init.redirect, 'manual');
+      if (new URL(url).hostname === 'other.invalid') {
+        assert.equal(init.headers?.Authorization, undefined);
+        return jsonResponse(200, {});
+      }
+      return jsonResponse(init.headers?.Authorization === 'Bearer fixture-hub-token' ? 200 : 401, HUB_PAYLOAD);
+    };
+    const result = await status.probeMcpHub({ targets, fetchImpl });
+    assert.equal(result.state, 'live');
+    assert.equal(result.detail.toolsExposed, 175);
+    assert.doesNotMatch(JSON.stringify(result), /fixture-hub-token|bearerToken/);
+    const rejected = await status.probeMcpHub({ origins: ['http://hub.invalid'], fetchImpl });
+    assert.equal(rejected.state, 'unknown');
+    assert.equal(rejected.detail, null);
   });
 
   await checkAsync('no MCP servers configured at all is `unknown`', async () => {
@@ -828,6 +853,77 @@ async function main() {
     assert.strictEqual(JSON.stringify(main), before);
   });
 
+  check('endpoint labels use current configuration, explicit default ports and no URL secrets or guessed addresses', () => {
+    const { api, element } = rendererHarness();
+    const model = api.initialState();
+    model.topology = topology.getTopology({ configuration: {
+      origins: { gateway: 'wss://user:SECRET@192.0.2.10/path?token=SECRET' },
+      addresses: { postgres: { host: '2001:db8::1', port: 5432 } },
+      links: [{ name: 'SearXNG', origin: 'http://192.0.2.11:8080', state: 'configured' }],
+      hubCandidates: ['http://first.test', 'http://second.test'],
+    } });
+    api.setState(model);
+    const gateway = model.topology.routing.nodes.find(node => node.id === 'gateway');
+    assert.equal(api.componentEndpoints(gateway, model).join(), '192.0.2.10:443');
+    assert.equal(api.componentEndpoints({ id: 'postgres' }, model).join(), '[2001:db8::1]:5432');
+    assert.equal(api.componentEndpoints({ id: 'search', label: 'SearXNG' }, model).join(), '192.0.2.11:8080');
+    assert.equal(api.endpointLabel({ id: 'unknown' }, model), '');
+    assert.equal(api.endpointLabel({ id: 'hub' }, model), '', 'multiple candidates are not an identified hub');
+    model.status = { hubOrigin: 'https://hub.test' };
+    assert.equal(api.componentEndpoints({ id: 'hub' }, model).join(), 'hub.test:443');
+    assert.doesNotMatch(api.endpointLabel(gateway, model), /SECRET|path|token/);
+    const svg = element('svg'), selection = element('selection'), control = element('button');
+    const root = element('root');
+    root.querySelectorAll = () => [];
+    root.querySelector = selector => selector.includes('svg') ? svg
+      : selector.includes('selection') ? selection : control;
+    model.routing.scope = 'routing';
+    model.routing.mode = 'flat';
+    model.routing.selected = gateway.id;
+    api.paintRouting({ querySelector: () => root }, model);
+    assert.match(svg.innerHTML, /arch-routing-endpoint[^>]*>192\.0\.2\.10:443</);
+    assert.match(selection.innerHTML, /192\.0\.2\.10:443/);
+    model.topology.configuration.origins.gateway = 'http://192.0.2.12:9000';
+    api.paintRouting({ querySelector: () => root }, model);
+    assert.match(svg.innerHTML, /192\.0\.2\.12:9000/);
+    assert.doesNotMatch(selection.innerHTML, /192\.0\.2\.10/);
+    delete model.topology.configuration.origins.gateway;
+    api.paintRouting({ querySelector: () => root }, model);
+    assert.doesNotMatch(selection.innerHTML, /192\.0\.2\.12/);
+  });
+
+  check('snapshot tab rebuild retains the live routing viewer and reopens its layer inspector', () => {
+    const { api, element } = rendererHarness();
+    const panel = element('panel'), viewer = element('viewer'), placeholder = element('placeholder');
+    const dialog = element('dialog');
+    dialog.open = true;
+    let closed = 0, reopened = 0, removed = 0;
+    dialog.close = () => { closed++; dialog.open = false; };
+    dialog.showModal = () => { reopened++; dialog.open = true; };
+    viewer.querySelector = () => dialog;
+    viewer.remove = () => { removed++; };
+    panel.dataset.archTab = 'flow';
+    let replaced;
+    const menu = element('details');
+    placeholder.replaceWith = node => { replaced = node; };
+    panel.querySelector = selector => selector === '.arch-routing'
+      ? removed ? placeholder : viewer : null;
+    panel.querySelectorAll = selector => selector === 'details' && replaced ? [menu] : [];
+    const model = api.initialState();
+    model.topology = { revision: 'new' };
+    model.routing.selected = 'gateway';
+    model.routing.zoom = 1.7;
+    api.renderTabContent(panel, { id: 'flow', html: '<div class="arch-routing"></div>' }, model);
+    assert.equal(replaced, viewer, 'must reuse the mounted viewer, not create a new camera/HUD');
+    assert.equal(closed, 1);
+    assert.equal(reopened, 1, 'moving a modal out of the document must restore its modal state');
+    assert.equal(dialog.open, true);
+    assert.equal(menu.open, false, 'refresh must not reopen the preserved viewer controls');
+    assert.equal(panel.dataset.archRevision, 'new');
+    assert.equal(model.routing.selected, 'gateway');
+    assert.equal(model.routing.zoom, 1.7);
+  });
+
   check('main controls follow the new account state after authentication reset', () => assertMainControlsAfterReset());
   check('canonical snapshots synchronize routing subscribers without changing navigation or accepting stale account/older revisions', () => {
     const { api } = rendererHarness();
@@ -882,7 +978,7 @@ async function main() {
       timers.delete(id);
       return entry.fn();
     };
-    assert.equal([...timers.values()][0].delay, 60000);
+    assert.equal([...timers.values()][0].delay, 15000);
     let pending = fire();
     assert.equal(calls, 1);
     events.get('visibilitychange')();
@@ -1123,6 +1219,53 @@ async function main() {
     assert.ok(exports.ArchitectureUniverse);
     return exports.ArchitectureUniverse;
   }
+  check('mounted 3D inspector and labels repaint changed endpoints, facts and connections without losing selection', () => {
+    const { element } = rendererHarness();
+    const elements = new Map();
+    const get = selector => {
+      if (!elements.has(selector)) {
+        const node = element(selector);
+        node.querySelector = get;
+        node.querySelectorAll = () => [];
+        node.addEventListener = () => {};
+        node.focus = () => {};
+        node.clientWidth = 1000;
+        node.clientHeight = 700;
+        elements.set(selector, node);
+      }
+      return elements.get(selector);
+    };
+    const window = { matchMedia: () => ({ matches: true, addEventListener() {} }) };
+    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/apps/architecture/universe.js'), 'utf8'), {
+      window, document: { activeElement: null }, AbortController,
+      performance: { now: () => 0 }, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+      ResizeObserver: class { observe() {} disconnect() {} },
+    });
+    const graph = { layers: [{ id: 'runtime', label: 'Runtime' }],
+      nodes: [{ id: 'gateway', label: 'Gateway', layer: 'runtime', detail: 'Protocol' }], edges: [] };
+    const options = (endpoint, version) => ({
+      graph, endpoints: () => [endpoint], factLabels: {}, select() {},
+      evidence: () => ({ state: 'live', source: 'protocol', badge: 'reachable', rows: [['Version', version]] }),
+    });
+    const universe = window.ArchitectureUniverse.mount(get('host'), options('192.0.2.10:8080', 'one'));
+    assert.equal(universe.focusComponent('gateway'), true);
+    universe.update(options('192.0.2.11:9000', 'two'));
+    const hud = get('.au-hud');
+    assert.equal(hud.hidden, false);
+    assert.match(hud.innerHTML, /192\.0\.2\.11:9000/);
+    assert.match(hud.innerHTML, /<dd>two<\/dd>/);
+    assert.doesNotMatch(hud.innerHTML, /192\.0\.2\.10|<dd>one<\/dd>/);
+    assert.match(get('svg').innerHTML, /au-node-endpoint[^>]*>192\.0\.2\.11:9000</);
+    graph.nodes.push({ id: 'peer', label: 'New peer', layer: 'runtime', detail: 'Peer' });
+    graph.edges.push({ from: 'gateway', to: 'peer', kind: 'tool', label: 'New connection' });
+    universe.update(options('192.0.2.11:9000', 'two'));
+    assert.match(hud.innerHTML, /New peer/);
+    graph.nodes = [];
+    graph.edges = [];
+    universe.update(options('192.0.2.11:9000', 'two'));
+    assert.match(hud.innerHTML, /no longer in the discovery snapshot/);
+    universe.destroy();
+  });
   function assertConstellations(mutate) {
     const graph = topology.getTopology().system;
     const before = JSON.stringify(graph);
@@ -1574,6 +1717,9 @@ async function main() {
         }),
       },
       getGatewayEnv: () => ({ OPENCLAW_GATEWAY_URL: secretUrl, OPENCLAW_GATEWAY_PASSWORD: 'SECRET' }),
+      getKokoroTtsUrl: () => secretUrl,
+      dal: { getPool: () => ({ options: { host: 'database.test', port: 5432, password: 'SECRET' } }) },
+      getSavedRedisConfig: () => ({ host: 'queue.test', port: 6379 }),
       plex: { plexStatus: () => ({ baseUrl: secretUrl }) },
       curatorServices: { resolveServiceConfig: () => ({ url: secretUrl, apiKey: 'SECRET' }) },
       architectureTopology: topology, architectureHeaders() {},
@@ -1592,6 +1738,10 @@ async function main() {
     assert.strictEqual(payload.configuration.providers.local.model, 'model-test');
     assert.strictEqual(payload.configuration.providers.local.websiteMcp, true);
     assert.strictEqual(payload.configuration.origins.ollama, 'http://example.test');
+    assert.strictEqual(payload.configuration.origins.kokoro, 'http://example.test');
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(payload.configuration.addresses)), {
+      postgres: { host: 'database.test', port: 5432 }, redis: { host: 'queue.test', port: 6379 },
+    });
     assert.strictEqual(payload.configuration.mcp[0].origin, 'http://example.test');
     assert.deepStrictEqual(JSON.parse(JSON.stringify(payload.configuration.links)), [
       { name: 'NAS', origin: 'http://example.test', state: 'configured' },
@@ -2095,6 +2245,26 @@ async function main() {
       assert.throws(() => nativeConnection({ valid: true, config }), /credential_unavailable/);
     }
     assert.throws(() => connectionBase('http://user:password@models.invalid'), /invalid_ollama/);
+  });
+
+  check('redacted native credentials reuse only the exact configured application service', () => {
+    const config = { models: { providers: { ollama: {
+      baseUrl: 'http://models.invalid/prefix/v1', apiKey: '__OPENCLAW_REDACTED__',
+    } } }, agents: { defaults: { model: 'ollama/main:latest' } } };
+    const original = structuredClone(config);
+    const target = nativeConnection({ valid: true, config },
+      { baseUrl: 'http://models.invalid/prefix/', apiKey: 'fixture-app-key' });
+    assert.equal(target.apiKey, 'fixture-app-key');
+    assert.equal(target.assignments[0].model, 'main:latest');
+    assert.deepEqual(config, original);
+    for (const baseUrl of ['http://other.invalid/prefix', 'http://models.invalid/other']) {
+      assert.throws(() => nativeConnection({ valid: true, config },
+        { baseUrl, apiKey: 'fixture-app-key' }), /connection_mismatch/);
+    }
+    assert.throws(() => nativeConnection({ valid: true, config },
+      { baseUrl: 'http://models.invalid/prefix', apiKey: '__OPENCLAW_REDACTED__' }), /credential_unavailable/);
+    assert.throws(() => nativeConnection({ valid: false, config },
+      { baseUrl: 'http://models.invalid/prefix', apiKey: 'fixture-app-key' }), /config_unavailable/);
   });
 
   await checkAsync('Ollama inspection is single-flight, bounded, cached and has no inference or mutation request', async () => {

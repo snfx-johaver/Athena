@@ -1,3 +1,8 @@
+.frost-msg-media { display: grid; gap: 12px; min-width: 0; }
+.frost-msg-media figure { margin: 0; min-width: 0; display: grid; gap: 6px; }
+.frost-msg-media :is(img, video) { display: block; max-width: 100%; max-height: 60vh; object-fit: contain; border-radius: 10px; }
+.frost-msg-media audio { width: 100%; }
+.frost-msg-media :is(a, figcaption, p) { overflow-wrap: anywhere; }
 .frost-native-widget { --native-accent: var(--accent, #8ccaff); }
 .frost-native-widget [hidden] { display: none !important; }
 .frost-native-widget :is(button, input, textarea, select) {

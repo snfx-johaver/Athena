@@ -30,6 +30,42 @@ of those by itself.
 
 ## Native Frost guidance
 
+### Stock-image boundary and efficiency
+
+A stock deployment uses the official upstream image unchanged. Install Athena
+plugins through native plugin discovery from persistent external state, not by
+copying code into `/app/dist`, changing dependencies or building a derived image.
+The `--with-frost` source recipe uses the pinned stock Gateway image; optional
+Athena plugins live in persistent external state.
+App updates do not select or rebuild the independently operated Gateway.
+
+Check the installed release's schema and bundled documentation before applying
+online examples. In particular, 2026.11.3 does not support the later Tool Search
+`include`/`exclude` selectors. Do not patch core to emulate them. Its documented
+`catalogMode: "direct-only"` tool property lets the existing presentation plugin
+expose its four small controls directly, with ordinary native policy and
+invocation handling unchanged. Large board publication tools remain deferred.
+
+`presentation_catalog` returns complete widget IDs, titles and enabled states by
+default, without duplicating layout/image/description metadata in model context.
+Request `detail: "full"` explicitly when that metadata is needed. The
+authenticated browser catalog and persona-scoped board targets are unchanged.
+This changes capability presentation, not domain intent routing or turn ownership.
+
+Inspect native `/context detail` and actual run reports before changing context
+limits. Keep required preferences in injected bootstrap files and methods in
+on-demand skills; verify skill precedence instead of stacking contradictory rules.
+Native loop protection and compaction do not replace bounded source reads, and
+cache-TTL pruning must be checked against the actual provider's eligibility.
+Do not enable memory flushing, replace Keeper, switch models/providers, widen
+permissions or add workers merely as a generic performance adjustment.
+
+References: [Tool Search](https://docs.openclaw.ai/tools/tool-search),
+[context](https://docs.openclaw.ai/concepts/context),
+[skills](https://docs.openclaw.ai/tools/skills) and
+[session pruning](https://docs.openclaw.ai/concepts/session-pruning).
+Those online pages are rolling documentation, not proof of pinned-version support.
+
 ### Standard-first runtime upgrades
 
 Prefer stock native runtime behavior, bundled skills and configured
@@ -319,8 +355,10 @@ existing FFmpeg binary to convert video to browser-compatible H.264 in short
 fragmented-MP4 HLS segments, without audio. Single view is capped at 1280x720
 and 12 fps; grid tiles at 640x360 and 6 fps, preserving aspect ratio without
 upscaling. Decoder, encoder and filter threading are bounded. This consumes
-application CPU, not camera recording quality. HLS.js is pinned and served locally;
-Safari can use native HLS. Startup latency depends on camera keyframes.
+application CPU, not camera recording quality. HLS.js is pinned and served locally
+and is preferred when MediaSource playback is supported, even if the browser
+also advertises native HLS. Native HLS remains available when MediaSource playback
+is unsupported. Startup latency depends on camera keyframes.
 Grid mode prefers the lowest already-enabled main channel.
 
 The browser receives only same-origin, session-bound viewing URLs, never
@@ -450,6 +488,41 @@ guidance, tool schemas, history or the provider's rendered token input. Native
 status and dispatch acceptance do not expose provider queue/generation timing;
 these measurements distinguish app-side setup from later native work without
 claiming a model-start timestamp.
+
+Native replies preserve images, audio, video and downloadable files, including
+media-only responses. Athena discovers assistant-delivered artifacts through
+OpenClaw's `artifacts.list` API, scoped to the exact native session and run;
+uploads and tool observations are not treated as generated results. Terminal
+task metadata retains media references, while reopened chats read native history
+and artifacts rather than mirroring native artifact bytes into Athena's database.
+Small inline raster images remain supported and retained as a fallback when no
+artifact API is advertised.
+Unavailable media and failed discovery are displayed explicitly, not silently
+replaced by captions.
+
+Local-model mode (Ollama/vLLM) does not offer media-generation services. Native
+candidates deny `image_generate`, `music_generate`, `video_generate` and `tts`
+for those providers, including existing exact-model policy overrides; frontier
+policies and other tools remain unchanged. Guidance also avoids offering document
+generation services in local mode or switching to cloud automatically.
+Confirmed local text replies and text-only local history skip artifact discovery,
+so unavailable media APIs do not turn ordinary chat into attachment errors.
+Existing attachments remain readable, and Athena's application voice playback
+is unchanged. These changes require deploying Athena and applying the reviewed
+native configuration/guidance; they do not modify a running Gateway by themselves.
+
+Downloads use owner-bound native conversation handles and `artifacts.download`.
+Gateway-signed HTTP tickets remain server-side; Athena accepts only the configured
+Gateway's native media routes for proxying, rejects upstream redirects, and bounds
+each proxied download to 64 MB. Native remote HTTP(S) artifact URLs are redirected
+to the browser, never fetched by Athena or given Gateway credentials.
+Remote previews remain subject to the existing site CSP; their open/download
+links remain available without relaxing that policy.
+Images display inline; audio/video have playback controls and files have
+download links. Reasoning and tool-call blocks are not copied into the reply.
+Changing a chat model does not install or configure image/audio/video providers:
+the selected native agent's existing tools, accounts, grants and approvals still
+determine which generation capabilities are available.
 
 Validated native answer previews feed the existing browser speech pipeline for
 typed and voice-input turns; speech no longer waits for terminal reconciliation.

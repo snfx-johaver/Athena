@@ -11943,6 +11943,7 @@
         var div = document.createElement('div');
         div.className = 'frost-msg frost-msg-' + role;
         div.innerHTML = formatMarkdown(content, role);
+        window.SNFXNativeReplyMedia.append(div, metadata);
         if (role === 'assistant' && metadata && metadata.nativeRootResponse === true) {
           window.SNFXNativeExecutionDetails.append(div, metadata);
         }
@@ -12701,6 +12702,15 @@
                     + (latest.result_summary ? '\n\n' + latest.result_summary : '');
                 if (latest.error_code) body += '\n\nReason: `' + latest.error_code + '`';
                 taskMessage.innerHTML = formatMarkdown(body, 'assistant');
+                if (nativeTurn) {
+                  const replyMedia = latest.repository_context?.nativeReplyMedia;
+                  if (replyMedia?.length && !latest.result_summary) taskMessage.innerHTML = '';
+                  window.SNFXNativeReplyMedia.append(taskMessage, {
+                    replyMedia,
+                    nativeConversationId: latest.repository_context.nativeAgent.conversationId,
+                    nativeRunId: latest.repository_context.nativeAgent.runId,
+                  });
+                }
                 if (nativeActivity) {
                   taskMessage.appendChild(nativeActivity);
                   nativeActivity.finishLive();

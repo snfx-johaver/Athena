@@ -38,7 +38,11 @@ assert.equal(Object.hasOwn(candidate.agents.entries.grid, 'default'), false);
 assert.deepEqual(candidate.agents.entries.grid.identity, source.agents.entries.grid.identity);
 assert.deepEqual(candidate.agents.entries.main.tools, source.agents.entries.main.tools);
 assert.deepEqual(candidate.agents.entries.grid.tools, source.agents.entries.grid.tools);
-assert.deepEqual(candidate.tools.byProvider, source.tools.byProvider);
+const localGenerationPolicies = {
+  ollama: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
+  vllm: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
+};
+assert.deepEqual(candidate.tools.byProvider, { ...source.tools.byProvider, ...localGenerationPolicies });
 assert.equal(candidate.tools.profile, source.tools.profile);
 assert.equal(candidate.tools.alsoAllow, undefined, 'Enabled plugins do not imply optional tool grants');
 assert.deepEqual(candidate.tools.exec, source.tools.exec);
@@ -55,7 +59,8 @@ delete unrestricted.tools;
 delete unrestricted.agents.entries.main.tools;
 delete unrestricted.agents.entries.grid.tools;
 const shared = buildNativeCandidate(unrestricted);
-assert.deepEqual(shared.tools, { profile: 'full', toolSearch: { enabled: true, mode: 'tools' } });
+assert.deepEqual(shared.tools, { profile: 'full', toolSearch: { enabled: true, mode: 'tools' },
+  byProvider: localGenerationPolicies });
 assert.equal(shared.agents.entries.main.tools, undefined, 'No persona-specific route or allowlist is required');
 assert.equal(shared.agents.entries.grid.tools, undefined);
 const restrictive = structuredClone(source);
@@ -64,7 +69,8 @@ restrictive.tools.deny = ['exec', 'snfx-unifi'];
 restrictive.tools.toolsBySender = { fixture: { allow: ['read'] } };
 restrictive.agents.defaults.tools = { deny: ['write'] };
 assert.deepEqual(buildNativeCandidate(restrictive).tools,
-  { ...restrictive.tools, toolSearch: { enabled: true, mode: 'tools' } });
+  { ...restrictive.tools, byProvider: { ...restrictive.tools.byProvider, ...localGenerationPolicies },
+    toolSearch: { enabled: true, mode: 'tools' } });
 assert.deepEqual(buildNativeCandidate(restrictive).agents.defaults.tools, restrictive.agents.defaults.tools);
 assert.deepEqual(preservedPolicyPaths(source), [
   'agents.entries.grid.tools.allow', 'agents.entries.main.tools.deny',
@@ -105,6 +111,18 @@ for (const thinking of [undefined, 'off', 'high']) {
   assert.deepEqual(buildNativeCandidate(rebuilt), rebuilt);
 }
 assert.deepEqual(local, localBefore, 'source model configuration is untouched');
+const scoped = structuredClone(source);
+scoped.tools.byProvider['ollama/local-fixture'] = { allow: ['read', 'image_generate'], deny: ['exec'] };
+scoped.tools.byProvider['github-copilot/frontier-fixture'] = { allow: ['image_generate'] };
+const scopedCandidate = buildNativeCandidate(scoped);
+assert.deepEqual(scopedCandidate.tools.byProvider['ollama/local-fixture'], {
+  allow: ['read', 'image_generate'], deny: ['exec', 'image_generate', 'music_generate', 'video_generate', 'tts'],
+}, 'Exact-model overrides must not reoffer generation to local models');
+assert.deepEqual(scopedCandidate.tools.byProvider['github-copilot/frontier-fixture'],
+  scoped.tools.byProvider['github-copilot/frontier-fixture'], 'Frontier tool authority is unchanged');
+assert.deepEqual(buildNativeCandidate(scopedCandidate), scopedCandidate);
+assert.throws(() => buildNativeCandidate({ ...source, tools: { byProvider: [] } }));
+assert.throws(() => buildNativeCandidate({ ...source, tools: { byProvider: { ollama: { deny: 'exec' } } } }));
 const graph = structuredClone(source);
 graph.plugins.entries['microsoft-graph'] = { enabled: true, config: {
   enabled: true, warningApprovalsRequired: true, policy: {

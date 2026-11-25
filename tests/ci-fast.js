@@ -45,7 +45,7 @@ function checkWorkflow(ci, regression, release) {
   assert.equal(release.jobs.release.steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref,
     '${{ github.sha }}');
   assert.equal(Object.hasOwn(release.on, 'workflow_run'), false);
-  assert(release.jobs.release.steps.some(step => step.run?.includes('git push --atomic --follow-tags origin main')));
+  assert(release.jobs.release.steps.some(step => step.run?.includes('git push --atomic --follow-tags origin HEAD:refs/heads/main')));
   assert(release.jobs.release.steps.some(step => step.name === 'Refuse to publish if main moved under this run'));
   const releaseSteps = release.jobs.release.steps;
   const packaged = releaseSteps.findIndex(step => step.run?.includes('node scripts/package-release.cjs'));

@@ -77,6 +77,7 @@ async function dispatch(secureCrypto, surface, native = true, source = app, reje
     window: {
       crypto: wrappedCrypto,
       SNFXNativeAgentModeEnabled: native,
+      SNFXNativeReplyMedia: require('../public/js/frost/nativeReplyMedia'),
       SNFXChatHistoryState: { buildAgentTaskObjective: (_history, text) => text },
       SNFXNativeExecutionDetails: { append: () => null },
       Frost: { voiceController: { beginPendingModelTurn() {

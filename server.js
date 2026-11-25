@@ -316,6 +316,7 @@ const { createAgentRouter } = require('./lib/agentRouter');
 const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
 const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
 const { createNativeConversations } = require('./lib/nativeConversations');
+const { downloadReplyMedia } = require('./lib/nativeReplyMedia');
 const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
 const { createWidgetLayoutRouter, microsoftWidgetOwner, widgetAccountScope } = require('./lib/widgetLayout');
 const { createAgentDispatcher } = require('./lib/jobs/agentDispatch');
@@ -370,6 +371,7 @@ const agentFabricService = createAgentFabric({
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
   persistNativeAnswers: (owner, id) => createChatHistoryRepository(dal.getPool()).recoverNativeAnswers(owner, id),
   validateModel: validateOpenclawModel,
+  downloadMedia: (raw, options) => downloadReplyMedia(raw, getGatewayEnv().OPENCLAW_GATEWAY_URL, options),
   readEnabledWidgets: () => frostEnabledWidgetIds(),
   adapters: createRuntimeAdapters({
     nativeAgentAdmission: createNativeAgentAdmission({
@@ -3414,6 +3416,8 @@ function architectureConfiguration() {
   const endpoints = architecture.getEndpoints();
   const endpointEvidence = architecture.describeEndpoints();
   const gateway = getGatewayEnv();
+  const postgres = dal.getPool().options;
+  const redis = getSavedRedisConfig();
   const origin = architectureTopology.endpointOrigin;
   const provider = (id, model) => ({
     configured: isChatProviderUsable(id, int),
@@ -3437,6 +3441,8 @@ function architectureConfiguration() {
         search: origin(endpoints.searxngUrl),
         whisper: origin(endpoints.sttUrl),
         xtts: origin(endpoints.xttsUrl),
+        kokoro: origin(getKokoroTtsUrl()),
+        'unraid-metrics': origin(process.env.UNRAID_METRICS_URL),
         loki: origin(endpoints.lokiUrl),
         grafana: origin(endpoints.grafanaUrl),
         alloy: origin(endpoints.alloyUrl),
@@ -3447,6 +3453,10 @@ function architectureConfiguration() {
         radarr: origin(curatorServices.resolveServiceConfig('radarr', int).url),
         sonarr: origin(curatorServices.resolveServiceConfig('sonarr', int).url),
         homeassistant: origin(settings.frostWidgets?.homeAssistantUrl || int.homeAssistantUrl || process.env.HOME_ASSISTANT_URL),
+      },
+      addresses: {
+        postgres: { host: postgres.host, port: postgres.port },
+        redis: { host: redis.host, port: redis.port },
       },
       endpointSources: {
         ollama: endpointEvidence.ollamaUrl.source,
@@ -3528,7 +3538,8 @@ const ollamaExplorer = createOllamaExplorer({
         scopes: ['operator.read'], clientDisplayName: 'SNFX Ollama explorer (read only)',
       });
       try {
-        const target = nativeOllamaConnection(await connection.request('config.get', {}, 4000));
+        const target = nativeOllamaConnection(await connection.request('config.get', {}, 4000),
+          { baseUrl: getLocalAIBase(), apiKey: getLocalAIKey() });
         target.assignments.push(...declared);
         return target;
       } finally { connection.stop(); }

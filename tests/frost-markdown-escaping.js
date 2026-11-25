@@ -209,8 +209,10 @@ if (appendMessageSource) {
     'formatMarkdown',
     'stripAssistantStatusBlocks',
     'messagesEl',
+    'window',
     `${appendMessageSource}\nreturn appendMessage;`
-  )(documentStub, formatMarkdown, stripAssistantStatusBlocks, messagesEl);
+  )(documentStub, formatMarkdown, stripAssistantStatusBlocks, messagesEl,
+    { SNFXNativeReplyMedia: require('../public/js/frost/nativeReplyMedia') });
 
   const unsafeNodes = [];
   const unsafeMessages = { appendChild(node) { this.lastChild = node; }, scrollHeight: 1, scrollTop: 0 };
