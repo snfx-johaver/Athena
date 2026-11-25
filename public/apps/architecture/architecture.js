@@ -23,7 +23,7 @@
 (function () {
   const STATUS_URL = '/api/architecture/status';
   const REFRESH_URL = '/api/architecture/status/refresh';
-  const POLL_MS = 60 * 1000;
+  const POLL_MS = 15 * 1000;
   const SNAPSHOT_TTL_MS = 60 * 1000;
   const MEDIA_URL = '/api/curator/overview';
   const MEDIA_COMPONENTS = ['plex', 'seerr', 'radarr', 'sonarr', 'kometa'];
@@ -2141,13 +2141,12 @@
         }
       }
     }
-    // Operational endpoints refresh each minute; the Architecture sweep retains its server TTL.
-    if (pollTimer) clearInterval(pollTimer);
-    let pollPending = false;
-    pollTimer = setInterval(async () => {
+    if (pollTimer) pollTimer();
+    pollTimer = watchRoutingSnapshot({
+      getClientRects: () => Array.from(hosts()).flatMap(host => Array.from(host.getClientRects())),
+    }, new AbortController().signal, async () => {
       if (!window.SNFXProductModules?.architecture?.enabled) { resetArchitecture(); return; }
-      if (pollPending || current.busy || document.hidden || !Array.from(hosts()).some(host => host.getClientRects().length)) return;
-      pollPending = true;
+      if (current.busy) return;
       try {
         const [status] = await Promise.all([
           getJSON(STATUS_URL), readOperationalData(current),
@@ -2165,8 +2164,8 @@
           if (button) button.textContent = 'Update failed: ' + err.message;
         });
         paintAll();
-      } finally { pollPending = false; }
-    }, POLL_MS);
+      }
+    });
   }
   window.loadArchitecture = loadArchitecture;
 
@@ -2227,7 +2226,7 @@
     for (const view of routingViews) view.destroy?.();
     routingViews.clear();
     sharedArchitecture = null;
-    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (pollTimer) { pollTimer(); pollTimer = null; }
     state = initialState();
     clearUniverses();
     hosts().forEach(h => { h.innerHTML = ''; });

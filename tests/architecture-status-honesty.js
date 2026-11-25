@@ -431,6 +431,30 @@ async function main() {
     assert.strictEqual(r.reason, 'no-hub-identified');
   });
 
+  await checkAsync('authenticated hub probes bind credentials to their configured origin and retain rejecting controls', async () => {
+    const targets = status.candidateHubTargets([
+      { url: 'http://other.invalid/mcp' },
+      { url: 'http://hub.invalid/mcp', bearerToken: 'fixture-hub-token' },
+      { url: 'http://hub.invalid/mcp', bearerToken: 'fixture-hub-token' },
+    ]);
+    assert.equal(targets.length, 2);
+    const fetchImpl = async (url, init) => {
+      assert.equal(init.redirect, 'manual');
+      if (new URL(url).hostname === 'other.invalid') {
+        assert.equal(init.headers?.Authorization, undefined);
+        return jsonResponse(200, {});
+      }
+      return jsonResponse(init.headers?.Authorization === 'Bearer fixture-hub-token' ? 200 : 401, HUB_PAYLOAD);
+    };
+    const result = await status.probeMcpHub({ targets, fetchImpl });
+    assert.equal(result.state, 'live');
+    assert.equal(result.detail.toolsExposed, 175);
+    assert.doesNotMatch(JSON.stringify(result), /fixture-hub-token|bearerToken/);
+    const rejected = await status.probeMcpHub({ origins: ['http://hub.invalid'], fetchImpl });
+    assert.equal(rejected.state, 'unknown');
+    assert.equal(rejected.detail, null);
+  });
+
   await checkAsync('no MCP servers configured at all is `unknown`', async () => {
     const r = await status.probeMcpHub({ origins: [], fetchImpl: fetchReturning({}) });
     assert.strictEqual(r.state, 'unknown');
@@ -882,7 +906,7 @@ async function main() {
       timers.delete(id);
       return entry.fn();
     };
-    assert.equal([...timers.values()][0].delay, 60000);
+    assert.equal([...timers.values()][0].delay, 15000);
     let pending = fire();
     assert.equal(calls, 1);
     events.get('visibilitychange')();
@@ -2095,6 +2119,26 @@ async function main() {
       assert.throws(() => nativeConnection({ valid: true, config }), /credential_unavailable/);
     }
     assert.throws(() => connectionBase('http://user:password@models.invalid'), /invalid_ollama/);
+  });
+
+  check('redacted native credentials reuse only the exact configured application service', () => {
+    const config = { models: { providers: { ollama: {
+      baseUrl: 'http://models.invalid/prefix/v1', apiKey: '__OPENCLAW_REDACTED__',
+    } } }, agents: { defaults: { model: 'ollama/main:latest' } } };
+    const original = structuredClone(config);
+    const target = nativeConnection({ valid: true, config },
+      { baseUrl: 'http://models.invalid/prefix/', apiKey: 'fixture-app-key' });
+    assert.equal(target.apiKey, 'fixture-app-key');
+    assert.equal(target.assignments[0].model, 'main:latest');
+    assert.deepEqual(config, original);
+    for (const baseUrl of ['http://other.invalid/prefix', 'http://models.invalid/other']) {
+      assert.throws(() => nativeConnection({ valid: true, config },
+        { baseUrl, apiKey: 'fixture-app-key' }), /connection_mismatch/);
+    }
+    assert.throws(() => nativeConnection({ valid: true, config },
+      { baseUrl: 'http://models.invalid/prefix', apiKey: '__OPENCLAW_REDACTED__' }), /credential_unavailable/);
+    assert.throws(() => nativeConnection({ valid: false, config },
+      { baseUrl: 'http://models.invalid/prefix', apiKey: 'fixture-app-key' }), /config_unavailable/);
   });
 
   await checkAsync('Ollama inspection is single-flight, bounded, cached and has no inference or mutation request', async () => {

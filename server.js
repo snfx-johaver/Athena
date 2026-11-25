@@ -3528,7 +3528,8 @@ const ollamaExplorer = createOllamaExplorer({
         scopes: ['operator.read'], clientDisplayName: 'SNFX Ollama explorer (read only)',
       });
       try {
-        const target = nativeOllamaConnection(await connection.request('config.get', {}, 4000));
+        const target = nativeOllamaConnection(await connection.request('config.get', {}, 4000),
+          { baseUrl: getLocalAIBase(), apiKey: getLocalAIKey() });
         target.assignments.push(...declared);
         return target;
       } finally { connection.stop(); }

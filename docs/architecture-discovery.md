@@ -30,6 +30,11 @@ configured, standby, disabled or degraded. Empty matches are explicit, and
 refresh retains the selected filter. Logging is not verified health;
 configuration, registration and running-only inventory remain configured.
 The filter does not hide graph dependencies or change source observations.
+Visible Architecture views reread every 15 seconds and resume immediately when
+the browser returns to the foreground. Demand-driven server snapshots refresh
+after half their one-minute evidence TTL, leaving time for bounded source reads
+before positive evidence expires. Unavailable sources still remain unknown or
+stale; configuration and logging are never relabelled as verified health.
 
 Admin groups the SearXNG reachability endpoint and MCP hub inventory under
 **Architecture discovery and probes**, alongside the observability endpoints.
@@ -51,11 +56,19 @@ The authenticated `GET /api/architecture/ollama` reads the existing native
 `models.providers.ollama` through the paired Gateway with `operator.read` when
 OpenClaw is enabled. Otherwise it reuses the saved local service URL/key.
 A native lookup failure never selects a different backend. Native unresolved
-or redacted credentials fail explicitly. `GET /api/version` verifies the
+or redacted credentials use the existing application URL/key only when its
+normalized service URL exactly matches the native provider. Missing matching
+configuration or a different endpoint fails explicitly; native state and model
+assignments are unchanged. `GET /api/version` verifies the
 Ollama protocol before inventory is accepted. `GET /api/tags` and `GET /api/ps`
 then report installed models and residency independently; a missing/invalid
 source is unavailable, not an empty success. Shared digests are not labelled
 parent/alias relationships.
+
+Hub health probes reuse each resolved MCP server's existing ID/URL-bound
+credential for that server's origin only. Credentials stay server-side and
+redirects are not followed; anonymous failures are not treated as an empty
+successful registry.
 
 `POST /api/architecture/ollama/details` is an authenticated, CSRF-protected,
 rate-limited metadata read of an installed model using Ollama `/api/show`.
