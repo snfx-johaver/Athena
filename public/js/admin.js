@@ -3654,8 +3654,8 @@
         return headers();
       });
       const { mountNavigatorAdmin } = await import('/js/frost/navigatorAdmin.js?v=3');
-      mountNavigatorAdmin(list, async () => {
-        if (!csrfToken) await fetchCsrf();
+      mountNavigatorAdmin(list, async refresh => {
+        if (refresh || !csrfToken) await fetchCsrf();
         return headers();
       });
       const setValue = (id, value) => {
@@ -4581,6 +4581,20 @@
     url.maxLength = 300;
     url.value = server.url || '';
 
+    const token = document.createElement('input');
+    token.type = 'password';
+    token.className = 'input mcp-server-token';
+    token.placeholder = server.hasBearerToken ? 'Bearer token saved; blank keeps it' : 'Bearer token (optional)';
+    token.setAttribute('aria-label', 'MCP bearer token');
+    token.autocomplete = 'new-password';
+    token.maxLength = 4096;
+    const clearLabel = document.createElement('label');
+    clearLabel.className = 'mcp-server-enable';
+    const clearToken = document.createElement('input');
+    clearToken.type = 'checkbox';
+    clearToken.className = 'mcp-server-clear-token';
+    clearLabel.append(clearToken, document.createTextNode('Remove saved token'));
+
     const enableLabel = document.createElement('label');
     enableLabel.className = 'mcp-server-enable';
     const enable = document.createElement('input');
@@ -4607,14 +4621,17 @@
     idHint.className = 'mcp-server-result';
     idHint.textContent = server.id ? 'Monitoring ID: ' + server.id : 'Save and reload to get this server monitoring ID.';
 
-    testBtn.addEventListener('click', () => testMcpServer(url.value.trim(), result, testBtn));
+    testBtn.addEventListener('click', () => testMcpServer({
+      id: row.dataset.id || '', url: url.value.trim(),
+      bearerToken: token.value.trim(), clearBearerToken: clearToken.checked,
+    }, result, testBtn));
     removeBtn.addEventListener('click', () => {
       const list = document.getElementById('int-mcp-servers');
       row.remove();
       if (!list.querySelector('.mcp-server-row')) renderMcpServers([]);
     });
 
-    row.append(name, url, enableLabel, testBtn, removeBtn, result, idHint);
+    row.append(name, url, token, clearLabel, enableLabel, testBtn, removeBtn, result, idHint);
     return row;
   }
 
@@ -4624,16 +4641,18 @@
       name: row.querySelector('.mcp-server-name').value.trim(),
       url: row.querySelector('.mcp-server-url').value.trim(),
       enabled: row.querySelector('.mcp-server-enabled').checked,
+      bearerToken: row.querySelector('.mcp-server-token').value.trim(),
+      clearBearerToken: row.querySelector('.mcp-server-clear-token').checked,
     })).filter((s) => s.url);
   }
 
-  async function testMcpServer(url, resultEl, btn) {
+  async function testMcpServer(server, resultEl, btn) {
     resultEl.className = 'mcp-server-result';
     resultEl.textContent = 'Testing…';
     btn.disabled = true;
     try {
       const res = await fetch('/api/admin/integrations/test-mcp', {
-        method: 'POST', headers: headers(), body: JSON.stringify({ url }),
+        method: 'POST', headers: headers(), body: JSON.stringify(server),
       });
       const data = await res.json();
       if (data.ok) {
@@ -6205,6 +6224,38 @@
   // ---- LOGS PANEL ----
   let logsPage = 0;
   const LOGS_PER_PAGE = 100;
+  async function loadVoiceTextRetention() {
+    const status = document.getElementById('logs-retention-status');
+    try {
+      const response = await fetch('/api/admin/settings', { headers: headers() });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Failed to load voice retention');
+      document.getElementById('logs-voice-text-retention').value = data.voiceTextRetentionDays;
+      status.textContent = '';
+    } catch (error) {
+      status.textContent = error.message;
+      console.error('[Logs] Voice retention load failed:', error.message);
+    }
+  }
+  document.getElementById('logs-retention-save-btn').addEventListener('click', async () => {
+    const status = document.getElementById('logs-retention-status');
+    const button = document.getElementById('logs-retention-save-btn');
+    button.disabled = true;
+    status.textContent = 'Saving...';
+    try {
+      const response = await fetch('/api/admin/settings', {
+        method: 'PUT', headers: headers(),
+        body: JSON.stringify({ voiceTextRetentionDays: Number(document.getElementById('logs-voice-text-retention').value) }),
+      });
+      const data = await response.json();
+      if (!response.ok || !data.success) throw new Error(data.error || 'Failed to save voice retention');
+      status.textContent = 'Saved. Older text has been removed.';
+      loadLogs();
+    } catch (error) {
+      status.textContent = error.message;
+      console.error('[Logs] Voice retention save failed:', error.message);
+    } finally { button.disabled = false; }
+  });
 
   async function loadLogsVersionInfo() {
     try {
@@ -6318,6 +6369,7 @@
       logsPage = 0;
       loadLogs();
       loadLogsVersionInfo();
+      loadVoiceTextRetention();
     });
   });
 

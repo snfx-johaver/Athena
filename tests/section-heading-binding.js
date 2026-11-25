@@ -625,6 +625,8 @@ async function checkVisibilityFailures() {
     readJSON: () => savedContent, migrateInfraLinksIntoContent() {},
     sessionGuard: require('../lib/sessionGuard'),
     publicContentView: value => value, getSectionTitleFallbacks: () => ({}),
+    moduleContentView: value => value,
+    productModules: { snapshot: () => ({ modules: {} }) },
     contentSections: { sectionVersions: () => ({}) },
     sanitizeSiteMetadata: value => value, require: () => ({ CANONICAL_ORIGIN: 'https://example.test' }),
     escapeMetadata: value => value, console: { error() { serverWarnings++; } },
@@ -637,7 +639,7 @@ async function checkVisibilityFailures() {
   function callRoute(route) {
     const response = { statusCode: 200, status(code) { this.statusCode = code; return this; },
       type() { return this; }, set() {}, json(body) { this.body = body; }, send(body) { this.body = body; } };
-    routes[route]({ session: { authenticated: false } }, response);
+    routes[route]({ session: { authenticated: false }, query: {} }, response);
     return response;
   }
   for (savedContent of [null, {}, { sections: null }]) {

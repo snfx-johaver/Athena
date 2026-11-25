@@ -173,6 +173,7 @@ function fakeRes() {
   let written = null;
   const deps = {
     contentSections,
+    productModules: { compositionError: () => null },
     previewPublicScrub: guard.previewPublicScrub,
     readJSON: () => ({ sections: [] }),
     writeJSON: (file, data) => { written = { file, data }; },
@@ -274,6 +275,7 @@ function fakeRes() {
   let sectionWritten = null;
   const sectionDeps = {
     contentSections,
+    productModules: { compositionError: () => null },
     previewPublicScrub: guard.previewPublicScrub,
     readJSON: () => JSON.parse(JSON.stringify(STORED)),
     writeJSON: (file, data) => { sectionWritten = { file, data }; },

@@ -23,6 +23,7 @@ const route = pattern => {
   return found[0];
 };
 const routes = [
+  route(/function moduleContentView\(content\) \{[\s\S]*?\n\}/),
   route(/app\.get\(\['\/', '\/index.html'\], \(req, res\) => \{[\s\S]*?\n\}\);/),
   route(/app\.get\('\/frost', requireAuthOrRedirect, \(req, res\) => \{[\s\S]*?\n\}\);/),
 ].join('\n');
@@ -47,6 +48,7 @@ async function probe(code, directory, environment) {
     app, express, path, __dirname: directory,
     fs, renderSiteIndex: require('../lib/siteMetadata').renderSiteIndex,
     readJSON: () => content, instancePresentationSettings: {},
+    productModules: { templateEnabled: () => true },
     process: { env: { NODE_ENV: environment } },
     requireAuthOrRedirect(req, res, next) {
       if (req.headers['x-test-auth'] === 'yes') next();

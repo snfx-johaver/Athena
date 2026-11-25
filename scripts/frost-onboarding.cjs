@@ -38,7 +38,7 @@ function installedConfig(root) {
   }
   if (digest(path.join(root, 'compose.yaml')) !== config.composeSha256) throw new Error('Compose changed; operator review and repin required');
   const compose = JSON.parse(fs.readFileSync(path.join(root, 'compose.yaml'), 'utf8'));
-  if (!compose.services?.gateway || !fs.existsSync(path.join(root, 'native', 'build-manifest.json'))) {
+  if (!compose.services?.gateway || !fs.existsSync(path.join(root, 'native', 'bundle-manifest.json'))) {
     throw new Error('Install with --with-frost first');
   }
   return config;
@@ -97,7 +97,7 @@ async function applyBoards(root, jobs, run = command) {
 async function checkBrowser(root, run = command) {
   return withInstallation(root, config => {
     const nonce = randomUUID();
-    const receipt = nativeCommand(config, ['node', '/tmp/snfx-upgrade/qualify-browser-runtime.mjs',
+    const receipt = nativeCommand(config, ['node', '/app/athena-tools/qualify-browser-runtime.mjs',
       '/app/dist', '--require-sandbox', '--nonce', nonce], run);
     if (receipt.nonce !== nonce || receipt.nativeExecutableDetected !== true || receipt.subprocessExit !== 0
         || receipt.syntheticDomVerified !== true || receipt.missingExecutableDenied !== true

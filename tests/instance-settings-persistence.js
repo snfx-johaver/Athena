@@ -9,6 +9,7 @@ const { createInstanceSettingsRepository } = require('../lib/instanceSettingsRep
 const {
   applyGatewaySettings, applyGatewayRuntimeEnv, gatewayRuntimeEnv,
 } = require('../lib/gatewayIntegrationSettings');
+const { applyMcpSettings, resolveServers } = require('../lib/mcpSettings');
 
 class MemoryPool {
   constructor() {
@@ -322,6 +323,33 @@ async function main() {
     },
   });
   assert.strictEqual(clearedLegacy.read().integrations.hermesApiKey, undefined);
+
+  const mcpRepository = createInstanceSettingsRepository(new MemoryPool());
+  const mcpPersistence = createInstanceSettingsPersistence({ repository: mcpRepository, crypto });
+  const server = { id: 'private', name: 'Private', url: 'https://mcp.invalid/mcp', enabled: true };
+  await mcpPersistence.initialize({ legacyPresent: false });
+  await mcpPersistence.write({ integrations: applyMcpSettings({}, {
+    mcpServers: [{ ...server, bearerToken: 'fixture-mcp-secret' }],
+  }) });
+  const publicSettings = await mcpRepository.get('system', 'settings');
+  const encryptedSecrets = await mcpRepository.get('secrets', 'integrations');
+  assert.strictEqual(publicSettings.integrations.mcpBearerTokens, undefined);
+  assert.ok(!JSON.stringify(publicSettings).includes('fixture-mcp-secret'));
+  assert.ok(encryptedSecrets.mcpBearerTokens.startsWith('enc:'));
+  assert.ok(!JSON.stringify(encryptedSecrets).includes('fixture-mcp-secret'));
+  const mcpRestart = createInstanceSettingsPersistence({ repository: mcpRepository, crypto });
+  await mcpRestart.initialize({ legacyPresent: false });
+  assert.strictEqual(resolveServers(mcpRestart.read().integrations)[0].bearerToken, 'fixture-mcp-secret');
+  for (const servers of [[server], [{ ...server, clearBearerToken: true }], []]) {
+    const settings = mcpRestart.read();
+    settings.integrations = applyMcpSettings(settings.integrations, { mcpServers: servers });
+    await mcpRestart.write(settings);
+    assert.ok(!JSON.stringify(await mcpRepository.get('system', 'settings')).includes('fixture-mcp-secret'));
+  }
+  const mcpCleared = createInstanceSettingsPersistence({ repository: mcpRepository, crypto });
+  await mcpCleared.initialize({ legacyPresent: false });
+  assert.deepStrictEqual(resolveServers(mcpCleared.read().integrations), []);
+  assert.strictEqual(mcpCleared.read().integrations.mcpBearerTokens, '{}');
 
   console.log('instance settings persistence: PASS');
 }

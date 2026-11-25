@@ -148,31 +148,28 @@ FROST_MODEL=provider/model node scripts/athena-install.js \
 
 Replace `provider/model` with an explicit model supported by your native
 installation. Missing/invalid `FROST_MODEL` fails before creating state.
-`--generate-only` starts nothing. `--start` instead builds both images, checks
+`--generate-only` starts nothing. `--start` instead builds the app, pulls the stock Gateway, checks
 native configuration, and waits for database, Redis, Gateway and app health.
 The host prerequisites remain Linux, Node >=24.20, Docker Compose v2 and the
 permissions required for Docker and bind-mount ownership. Image construction
-requires access to the pinned upstream image and its package/browser downloads.
+requires access to the pinned upstream images and application package downloads.
 This option is source-only; signed app updates do not upgrade the Gateway.
 
-The installer stages an explicit source allowlist into `native/build`,
-reuses the complete digest-pinned `integrations/openclaw/upgrade-runtime.Dockerfile`
-including native patches, and adds immutable `/opt/athena/guidance` and
-`/opt/athena/extensions`. Board Publisher uses its existing standalone packager;
-the media, To Do, Navigator, UniFi, Portainer, Keeper-native and market-data plugin sources
-retain their sibling dependency layout. `native/build-manifest.json`
-records each build input's full byte count and SHA-256. No installed container,
-volume, raw host configuration, OAuth token or live guidance is read.
-The recipe pins OpenClaw 2026.11.3 and explicitly stages both its profile and
-the retained 2026.11.2 compatibility profile, the version-specific authority
-bridge, and the checksum-verified browser installer. The staged patcher is
-actually imported offline to catch missing transitive source dependencies.
-Building the default `runtime` target is not browser-sandbox acceptance:
-the separate `browser-validation` target requires a compatible builder, or the
-resulting image must pass the mandatory standalone sandbox-required qualifier
-before activation. See [runtime qualification](frost-rebuild.md#openclaw-2026113-source-and-disposable-runtime-qualification).
-The staged build context has its own generated file-exact `.dockerignore`;
-unlisted files remain excluded even if accidentally placed beside the sources.
+The installer selects the unchanged official OpenClaw 2026.11.8 Browser image,
+digest-pinned in `scripts/frost-install.cjs`, and preserves its entrypoint.
+It does not use `integrations/openclaw/upgrade-runtime.Dockerfile` or any native
+patcher. Repository plugins and a non-mutating Browser qualifier are copied
+from an explicit allowlist into `native/bundle` and mounted read-only at
+`/app/athena-plugins` and `/app/athena-tools`. Board Publisher uses its existing
+standalone packager; sibling plugin dependencies retain their layout.
+`native/bundle-manifest.json` records the stock image and every plugin/tool
+file's full byte count and SHA-256. No installed container, volume, raw host
+configuration, OAuth token or live guidance is read.
+
+Stock image selection is not Browser/GitHub acceptance. Check supported
+executables/connections and account authorization separately; missing binaries
+must remain explicit prerequisites, not trigger a patched image or sandbox
+relaxation. The Browser qualifier fails when its required executable is absent.
 
 Only a fresh `native/state/workspace` receives the eight generic guidance files,
 byte-for-byte. The native bootstrap remains AGENTS/SOUL/IDENTITY/USER; FROST and
@@ -194,8 +191,9 @@ Fresh native installs also enable native UI mode and the native-primary
 presentation/Browser binding. A separate `state/secrets/native.env` exposes
 only the generated publisher token to the Gateway, matching the app's ingest
 token; it contains no database/admin/session credentials. Other source/account
-plugins and action-consumer credentials remain opt-in. The pinned image build
-checks actual native authority callbacks, not just plugin declarations.
+plugins and action-consumer credentials remain opt-in. Offline bundle checks
+exercise plugin dependency loading; installed native registration and authority
+still need runtime qualification.
 Use [the board/Browser onboarding steps](full-stack-setup.md#board-automations-and-ai-browser-acceptance)
 to prepare selected disabled jobs and qualify sandbox-preserving rendering.
 Neither installation nor preparation starts a board run or enables schedules.
@@ -207,7 +205,7 @@ continue using their configured native service and private policies.
 
 After generation, configure provider authentication and authorized optional
 plugins through OpenClaw's normal private configuration/onboarding. Bundling a
-plugin does not enable it or grant tools; add its `/opt/athena/extensions/<id>`
+plugin does not enable it or grant tools; add its `/app/athena-plugins/<id>`
 load path and native configuration only for integrations you use. Keep identity,
 preferences, endpoints, credentials, channels and provider settings in private
 state/Admin, never edit generic source templates to encode an installation.
@@ -579,6 +577,12 @@ process; an app-image update or host file copy cannot change an immutable operat
 Replace the operator from outside its old supervisor PID context, then use the
 normal updater helper in the new operator context. No migration anchor service,
 approval plan or new automatic operator-upgrade mechanism is introduced.
+An older immutable operator may still require version 1 container IDs even
+after its mounted review has migrated to version 2 service names. Qualify the
+matching host/driver pair against that review and a rejecting dedicated-database
+control before replacement; do not weaken the database identity guard.
+After replacement, require recurring successful helper ticks and advancing
+`status/executor.json` readbacks with `ready: true`, not just a running container.
 
 Configure the service names in the existing host configuration while no operation
 is active. Keep the app/data/database/release fields and operator capabilities

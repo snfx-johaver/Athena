@@ -66,7 +66,7 @@ async function main() {
     const browserRun = (program, args) => {
       assert.equal(program, 'docker');
       assert(fs.existsSync(lock));
-      assert(args.includes('/tmp/snfx-upgrade/qualify-browser-runtime.mjs'));
+      assert(args.includes('/app/athena-tools/qualify-browser-runtime.mjs'));
       assert(args.includes('--require-sandbox'));
       return JSON.stringify({ nonce: args.at(-1), nativeExecutableDetected: true, subprocessExit: 0,
         syntheticDomVerified: true, missingExecutableDenied: true, sandboxRelaxedForDisposableFixture: false });

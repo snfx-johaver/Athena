@@ -196,9 +196,10 @@ ok(/AbortSignal\.timeout\(8000\)/.test(server),
 
 const clockAttach = frost.indexOf('railLeft.appendChild(clockPanel)');
 const weatherDefinition = frost.indexOf("weatherPanel.className = 'frost-cc-panel frost-cc-weather'");
-const siteAttach = frost.indexOf('railLeft.appendChild(sitePanel)');
-ok(clockAttach > -1 && weatherDefinition > clockAttach && siteAttach > weatherDefinition,
-  'the weather widget is defined between the clock and site panels');
+ok(clockAttach > -1 && weatherDefinition > clockAttach
+  && /widgetManager\.attach\(weatherPanel, 'left'\)/.test(frost)
+  && /railLeft\.appendChild\(weatherPanel\)/.test(frost),
+  'weather is defined after the clock and supports managed and standalone left rails');
 ok(/if \(active\) \{[^]*?startWeather\(\)[^]*?\} else \{[^]*?stopWeather\(\)/.test(frost),
   'weather polling starts and stops with command-center visibility');
 ok(/setTimeout\(\(\) => runWeather\(generation\), minutes \* 60 \* 1000\)/.test(frost),

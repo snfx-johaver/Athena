@@ -341,3 +341,186 @@ check('CONTROL: retention and the durable cap use OPPOSITE category predicates',
 
 console.log(`\npassed ${passed}   failed ${failed}\n`);
 if (failed > 0) process.exit(1);
+
+(async () => {
+  const { PGlite } = require('@electric-sql/pglite');
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const vm = require('node:vm');
+  async function captureLog(metadata, { category = 'app', fileOnly = false, statError, appendError } = {}) {
+    const module = { exports: {} };
+    const errors = [];
+    const entries = [];
+    let appendCalls = 0;
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'lib', 'logger.js'), 'utf8'), {
+      module, Buffer, __dirname: path.join(__dirname, '..', 'lib'),
+      require(name) {
+        if (name === 'path') return path;
+        if (name === 'fs') return {
+          existsSync: () => false,
+          statSync() {
+            throw Object.assign(new Error('synthetic-private-error-canary'), { code: statError || 'ENOENT' });
+          },
+          appendFileSync(_file, line) {
+            appendCalls++;
+            if (appendError) throw Object.assign(new Error('synthetic-private-error-canary'), { code: appendError });
+            entries.push(JSON.parse(line));
+          },
+        };
+        throw new Error(`Unexpected logger dependency ${name}`);
+      },
+      console: { log() {}, warn() {}, error(...args) { errors.push(args.join(' ')); } },
+      setInterval: () => 1, clearInterval() {}, setTimeout: () => 1,
+    });
+    const isolated = module.exports;
+    await isolated.init(fileOnly ? null : {
+      async query(sql, params) {
+        if (sql.startsWith('INSERT INTO logs')) entries.push({ metadata: JSON.parse(params[3]) });
+        return { rows: [] };
+      },
+    });
+    isolated.info(category, 'synthetic log', metadata);
+    await isolated.shutdown();
+    return { entries, errors, appendCalls };
+  }
+  const oversized = {
+    nested: { values: Array(3000).fill('large nested value') },
+    detail: '界'.repeat(4000), status: 'retained', count: 42,
+  };
+  const bounded = (await captureLog(oversized)).entries[0].metadata;
+  assert.equal(bounded._truncated, true);
+  assert.equal(bounded.status, 'retained');
+  assert.equal(bounded.count, 42);
+  assert.equal(bounded.nested, undefined);
+  assert(Buffer.byteLength(JSON.stringify(bounded), 'utf8') <= 8192);
+  assert.equal(oversized.detail.length, 4000, 'Logging must not mutate caller metadata');
+  const unicode = (await captureLog({ detail: '界'.repeat(3000) })).entries[0].metadata;
+  assert.equal(unicode._truncated, true, 'The metadata limit is UTF-8 bytes, not UTF-16 length');
+  const exact = { detail: 'x'.repeat(8192 - Buffer.byteLength(JSON.stringify({ detail: '' }))) };
+  assert.deepEqual((await captureLog(exact)).entries[0].metadata, exact, 'Metadata exactly at the byte limit is preserved');
+  const circular = {};
+  circular.self = circular;
+  for (const invalid of [circular, () => undefined]) {
+    const result = await captureLog(invalid);
+    assert.deepEqual(result.entries[0].metadata, { _serialization_error: true });
+    assert.equal(result.errors.length, 1, 'Serialization failure must be visible without recursive logging');
+  }
+  for (const options of [{ appendError: 'ENOSPC' }, { statError: 'EACCES' }]) {
+    const result = await captureLog({ text: 'private-transcript-canary', acoustic: 12 },
+      { ...options, category: 'voice', fileOnly: true });
+    assert.equal(result.entries.length, 0);
+    assert.equal(result.errors.length, 1);
+    assert.match(result.errors[0], /Fallback write failed; log entry lost:/);
+    assert(result.errors[0].includes(options.appendError || options.statError));
+    assert(!result.errors[0].includes('canary'), 'Fallback errors must not disclose entry data or raw error text');
+    assert.equal(result.appendCalls, options.appendError ? 1 : 0);
+  }
+  const fallback = await captureLog({ text: 'private-transcript-canary', acoustic: 12 },
+    { category: 'voice', fileOnly: true });
+  assert.deepEqual(fallback.entries[0].metadata, { acoustic: 12 });
+  assert.equal(fallback.errors.length, 0);
+  console.log('Logging failures: bounded valid metadata, UTF-8 limits and non-recursive private fallback diagnostics passed');
+  for (const invalid of [0, -1, 1.5, '90', null, NaN, Infinity, 3651]) {
+    assert.throws(() => logger.voiceTextRetentionPlan(invalid), RangeError);
+  }
+  const db = new PGlite();
+  try {
+    await db.waitReady;
+    await db.exec(`CREATE TABLE logs (
+      id integer, level text, category text, message text, metadata jsonb,
+      ip text, created_at timestamptz);
+      INSERT INTO logs VALUES
+        (1, 'info', 'voice', 'whisper-turn', '{"text":"old","client":{"level":12}}', NULL, NOW() - INTERVAL '91 days'),
+        (2, 'info', 'voice', 'whisper-turn', '{"text":"recent","client":{"level":13}}', NULL, NOW() - INTERVAL '89 days'),
+        (3, 'info', 'app', 'unrelated', '{"text":"other"}', NULL, NOW() - INTERVAL '91 days');`);
+    const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    const start = source.indexOf("app.get('/api/admin/logs',");
+    const end = source.indexOf("app.delete('/api/admin/logs',", start);
+    assert.ok(start >= 0 && end > start, 'Admin logs handler must be found');
+    let handler;
+    vm.runInNewContext(source.slice(start, end), {
+      app: { get(_route, _auth, callback) { handler = callback; } },
+      requireAuth() {},
+      dal: { getPool: () => ({ query: (...args) => db.query(...args) }) },
+      logger: { isReady: true, voiceTextRetentionDays: 90 },
+    });
+    let response;
+    await handler({ query: { category: 'voice', search: 'whisper', limit: '100', offset: '0' } },
+      { json(value) { response = value; } });
+    assert.equal(response.available, true, response.error);
+    assert.equal(response.total, 2);
+    assert.equal(response.entries.find(row => row.id === 1).metadata.text, undefined,
+      'Admin reads must hide expired text before periodic cleanup');
+    assert.equal(response.entries.find(row => row.id === 2).metadata.text, 'recent');
+
+    const defaultPlan = logger.voiceTextRetentionPlan();
+    assert.deepEqual(defaultPlan.params, [90]);
+    const expired = await db.query(defaultPlan.sql, defaultPlan.params);
+    assert.equal(expired.affectedRows, 1, 'Only the expired voice excerpt is removed');
+    let rows = (await db.query('SELECT * FROM logs ORDER BY id')).rows;
+    assert.deepEqual(rows[0].metadata, { client: { level: 12 } });
+    assert.equal(rows[1].metadata.text, 'recent');
+    assert.equal(rows[2].metadata.text, 'other');
+    const shorter = logger.voiceTextRetentionPlan(30);
+    await db.query(shorter.sql, shorter.params);
+    rows = (await db.query('SELECT * FROM logs ORDER BY id')).rows;
+    assert.equal(rows.length, 3, 'Text expiry must preserve all acoustic rows');
+    assert.deepEqual(rows[1].metadata, { client: { level: 13 } });
+
+    const metadata = { text: 'private', client: { level: 12 }, chars: 7 };
+    assert.deepEqual(logger.withoutVoiceText(metadata), { client: { level: 12 }, chars: 7 });
+    assert.equal(metadata.text, 'private', 'Console/fallback redaction must not mutate the DB entry');
+
+    const module = { exports: {} };
+    const queries = [];
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '..', 'lib', 'logger.js'), 'utf8'), {
+      module, __dirname: path.join(__dirname, '..', 'lib'),
+      require(name) {
+        if (name === 'fs') return { existsSync: () => false };
+        if (name === 'path') return path;
+        throw new Error(`Unexpected logger dependency ${name}`);
+      },
+      console, setInterval: () => 1, clearInterval() {}, setTimeout: () => 1,
+    });
+    const isolated = module.exports;
+    await isolated.init({ query: async (sql, params) => { queries.push({ sql, params }); return { rows: [] }; } });
+    assert.equal(queries.at(-1).params[0], 90, 'Startup must expire existing text immediately');
+    let saved;
+    let statusCode = 200;
+    const auth = () => {};
+    const csrf = () => {};
+    let saveHandler;
+    const saveStart = source.indexOf("app.put('/api/admin/settings',");
+    const saveEnd = source.indexOf('// --- SECURITY: Only allow known content fields', saveStart);
+    assert.ok(saveStart >= 0 && saveEnd > saveStart);
+    vm.runInNewContext(source.slice(saveStart, saveEnd), {
+      app: { put(_route, authGuard, csrfGuard, callback) {
+        assert.equal(authGuard, auth);
+        assert.equal(csrfGuard, csrf);
+        saveHandler = callback;
+      } },
+      requireAuth: auth, verifyCsrf: csrf, FROST_CC_SETTING: 'frostCommandCenter',
+      readJSON: () => ({ siteName: 'Test', unrelated: 'preserved' }),
+      normalizeSettingsStore: settings => ({ settings }),
+      persistSettingsForRequest: async (_req, _res, settings) => { saved = settings; return true; },
+      logger: isolated, dal: { audit: { log() {} } }, console,
+    });
+    const res = { status(code) { statusCode = code; return this; }, json(value) { response = value; } };
+    await saveHandler({ body: { voiceTextRetentionDays: 0 } }, res);
+    assert.equal(statusCode, 400);
+    assert.equal(saved, undefined, 'Rejected settings must not be persisted');
+    statusCode = 200;
+    await saveHandler({ body: { voiceTextRetentionDays: 180 }, session: { username: 'test' }, ip: '127.0.0.1' }, res);
+    assert.equal(statusCode, 200);
+    assert.equal(response.success, true);
+    assert.equal(saved.voiceTextRetentionDays, 180);
+    assert.equal(saved.unrelated, 'preserved');
+    assert.equal(queries.at(-1).params[0], 180, 'Saving must apply the new policy immediately');
+    console.log('Voice text retention: expiry, Admin reads, configurable period and rejecting controls passed');
+  } finally {
+    await db.close();
+  }
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

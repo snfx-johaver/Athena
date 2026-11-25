@@ -38,7 +38,7 @@ recipes; it has no all-services flag or arbitrary package/command input.
 | Voice input | Transcription service, microphone, HTTPS or browser localhost secure context | Optional Whisper recipe below, or your compatible service; endpoint in Athena Admin |
 | Voice output | XTTS and/or compatible TTS service such as Kokoro/LocalAI, installed voices/models | Separately deploy chosen upstream runtime; endpoint/voice in Admin |
 | Web search | SearXNG with JSON search; official OpenClaw SearXNG plugin | Separately deploy SearXNG; configure native plugin and, if used, Athena's direct search |
-| Native Browser / GitHub tools | Gateway Chromium and `gh`, private provider/account authorization | Included binaries in the native image; native configuration and account authorization still required |
+| Native Browser / GitHub tools | Supported native browser connection/executable and GitHub integration, private provider/account authorization | Verify capabilities of the selected stock image; use supported external Browser/account integrations when binaries are absent, never silently patch the runtime |
 | Knowledge / semantic retrieval | Keeper schema, compatible PostgreSQL extensions, embedding provider | Explicit staged qualification/migrations; **not** part of the default database bootstrap |
 | Home / infrastructure widgets | Your Home Assistant, UniFi, Portainer or other supported services; selected native plugins/MCP servers | Operator-owned services and private native configuration; enable relevant widgets in Admin |
 | Music / tasks | Spotify/Sonos/Cast or Microsoft To Do accounts, native plugins and optional CLIs | Private account authorization; no new model server required |
@@ -91,7 +91,7 @@ sudo env FROST_MODEL='provider/model' node scripts/athena-install.js \
 ```
 
 The installer generates distinct private database/session/admin credentials,
-prepares persistent storage ownership, builds images, applies the app schema
+prepares persistent storage ownership, builds the app image, pulls the stock native image when selected, applies the app schema
 and checks service health. The native option also generates a private Gateway
 password, native configuration and generic workspace guidance. It does **not**
 authenticate your model, activate optional plugins or provision unselected
@@ -140,8 +140,8 @@ The generated layout is:
   branding/athena-fox.png         verified reusable local container icon
   deployment/                    private operator/worker config and derived inventory
   native/                        only with --with-frost
-    build/                       allowlisted native image inputs; no secrets
-    build-manifest.json          input byte counts and SHA-256 hashes
+    bundle/                      allowlisted plugins and read-only qualification tools
+    bundle-manifest.json         stock image digest, plugin/tool byte counts and hashes
     state/                       private native sessions/config/credentials
       openclaw.json
       workspace/                 guidance files described below
@@ -271,11 +271,21 @@ sudo docker compose -f compose.yaml -f active-image.json up -d --wait app
 
 ## 4. Critical OpenClaw configuration
 
-Use the **generated pinned image/configuration**, not a random latest upstream
-image or a copied household config. The source recipe is
-`integrations/openclaw/upgrade-runtime.Dockerfile`; it pins the upstream digest
-and applies repository compatibility patches. The native image also contains
-Chromium and GitHub CLI. Installed binaries are not account or sandbox readiness.
+Use the **official digest-pinned image/configuration**, not a random latest
+image or a copied household config. `scripts/frost-install.cjs` selects stock
+OpenClaw 2026.11.8's official `-browser` variant; the installer does not build,
+patch or upgrade its core.
+Repository plugins are mounted read-only at `/app/athena-plugins`, beneath the
+runtime's existing dependency tree. Private state remains a separate writable
+mount. `integrations/openclaw/upgrade-runtime.Dockerfile` is a legacy custom
+recipe, not the fresh-install path.
+
+The official Browser variant supplies upstream's browser runtime; verify native
+discovery and the host sandbox before enabling it. GitHub CLI is not supplied
+by Athena: configure a supported native GitHub integration or operator-owned
+executable/account setup. A missing executable is an unmet prerequisite, not
+permission to install packages into a running Gateway, relax its sandbox or
+replace its official image.
 
 The generated configuration deliberately uses these native contracts:
 
@@ -353,8 +363,8 @@ application network, not an instruction to expose an unauthenticated public API.
 External action execution requires separate action credentials and native
 approval/policy setup; no action consumer credential is provisioned here.
 
-Selected bundled plugins live at `/opt/athena/extensions/<plugin-id>`:
-`snfx-board-publisher`, `snfx-media`, `snfx-todo`, `snfx-unifi`,
+Selected bundled plugins live at `/app/athena-plugins/<plugin-id>`:
+`snfx-board-publisher`, `snfx-media`, `snfx-todo`, `snfx-navigator`, `snfx-unifi`,
 `snfx-portainer`, `snfx-keeper-native`, and `snfx-market-data`.
 Use `plugins.load.paths`, include selected IDs in an explicit `plugins.allow`
 list if present, set `plugins.entries.<id>.enabled`, configure required private
@@ -363,6 +373,21 @@ See [native integration setup](../integrations/openclaw/README.md) for individua
 prerequisites. Additional integrations are not implied by this bundle.
 Apply changes through the native configuration/lifecycle owner, validate them,
 and verify runtime registration; do not hot-edit its internal databases.
+
+### Source and version ownership
+
+| Component | Reproducible source/version | Owner and private inputs |
+| --- | --- | --- |
+| Athena app | Repository revision and `package.json`; signed app release/image | App lifecycle; Admin/database settings and private bootstrap environment |
+| Stock OpenClaw | Official image/digest in `scripts/frost-install.cjs`; copied to the private bundle manifest | Native operator; provider accounts, runtime state and approvals |
+| Athena native plugins | Allowlisted repository files plus Board Publisher's standalone packager; exact installed hashes in `native/bundle-manifest.json` | Native operator; optional plugin settings and credentials remain private |
+| Existing MCP services and custom bridges | Their own source repository/revision and image digest, recorded by their operator | Not recreated by an app restore; repository auth adapters are not complete service source |
+| Database, cache, voice, search and monitoring | Selected upstream image digests and external service configuration | Independent operator; no implicit upgrade or all-services deployment |
+
+For an existing runtime-only service, record its actual source location,
+revision/build recipe, image digest, configuration paths and consumers privately.
+If source/version is unknown, leave it explicitly unqualified; do not invent a
+generic recipe from another installation or commit its local files.
 
 ### Board automations and AI Browser acceptance
 
@@ -436,14 +461,13 @@ render witness and a missing-executable rejecting control. It does not change
 seccomp, capabilities, device grants or `browser.noSandbox`. Docker's default
 sandbox can fail on some hosts; treat that as a blocked prerequisite and use
 the separately reviewed [sandbox provisioning guidance](frost-rebuild.md),
-never an automatic `--no-sandbox` fallback. The build-time disposable smoke
-is not sandbox admission.
+never an automatic `--no-sandbox` fallback. Historical custom-image build
+results are not acceptance evidence for the selected stock image.
 
-The pinned native image build also runs the actual installed authority-module
-and native SQLite positive/rejecting controls for current invocation,
-permission ceilings, revocation and missing sessions. Merely declaring plugins
-or `tools.alsoAllow` does not supply these callbacks. Those build controls do
-not exercise Gateway/model transport.
+Qualify each selected plugin against the installed upstream SDK and its native
+current-invocation/permission callbacks. Merely declaring plugins or
+`tools.alsoAllow` does not supply authority or prove Gateway/model transport.
+The installer does not patch native authority modules or SQLite contracts.
 
 Finally, in an authenticated Athena native conversation, ask the agent to
 discover **Browser** with `tool_search`, inspect the returned schema and invoke
@@ -522,6 +546,25 @@ enabled. Inspect the reported TTS provider/fallback rather than treating any
 audio as proof that the selected engine ran. Writing and embeddings are
 separate capabilities, not automatically supplied by a chat model.
 
+Admin's **System Logs → Voice text retention** controls diagnostic transcript
+excerpts: 90 days by default, configurable from 1 to 3,650 whole days. The setting
+is persisted in the instance database as `voiceTextRetentionDays`. Expired text
+is removed at application startup, when the setting is saved, and during the
+six-hour cleanup; Admin log reads also hide expired excerpts between cleanups.
+Acoustic measurements retain their existing separate row cap. New console and
+fallback-file logs omit transcript text. This policy does not erase historical
+Docker/Loki copies or govern native conversation and memory retention.
+
+Saved conversations are separate from those diagnostic excerpts. Athena's
+Direct chat store has no automatic age-based deletion; clearing chats is an
+explicit user action. For an instance choosing indefinite native chat history,
+use stock OpenClaw's private configuration: `session.maintenance.mode: "warn"`,
+`maxDiskBytes: false`, `resetArchiveRetention: false` and
+`archiveDashboardAfter: false` under that maintenance object, plus
+`cron.sessionRetention: false` to retain automation conversations. These settings
+disable automatic history eviction, not manual deletion or context compaction.
+Storage grows with retained history; previously deleted history is not restored.
+
 ### Search and external integrations
 
 Deploy SearXNG with JSON in `search.formats` and `server.method: "GET"`.
@@ -532,6 +575,44 @@ migrate a legacy route; review its steps before using it on an existing Gateway.
 Athena's optional direct search also needs its own configured endpoint.
 Neither SearXNG nor the Gateway implies an MCP hub: deploy/configure MCP servers
 only for integrations you actually select.
+
+For Athena's retained direct-provider MCP transport and endpoint probes, configure
+per-server bearer tokens in Admin's **Architecture discovery and probes → MCP hub
+discovery endpoints** section. Tokens are encrypted with other integration secrets
+in the instance database and are not returned by the Admin API. Blank keeps a saved
+token; **Remove saved token** clears it. Changing an endpoint requires entering its
+token again. Connection tests use the matching saved token or the unsaved value
+without saving it. The MCP server must enforce authentication independently; these
+client settings do not secure an anonymous server or change native OpenClaw tools.
+Use HTTPS outside a trusted private network; authenticated requests do not follow
+HTTP redirects.
+
+For existing custom hub/media services, the reusable adapter and source patch in
+`integrations/mcp-service-auth/` use the stock MCP SDK bearer middleware. Copy the
+adapter to each service's `src/serviceBearer.ts`, apply the reviewed patch with
+`git apply --recount` to
+matching source, and run that service's build/tests before recreating it. Set
+`MCP_AUTH_FILE` to a read-only private JSON secret containing `token` (at least 32
+characters). Omit `expiresAt` for a credential with no automatic expiry. An
+explicit `expiresAt` must be future Unix seconds and enables SDK expiry checks.
+Revoke or rotate credentials when needed by replacing the private server file,
+recreating the service, and updating each legitimate client's saved token.
+Do not commit this file or put it in a build context. Protect health probes with
+the same credential. Hub upstreams may use `bearerTokenFile` for a matching
+private credential file, including authenticated SSE and HTTP requests.
+Remove published MCP ports only after configuring persistent private Docker
+connections and updating all active callers. Networking is not authentication;
+the adapter protects all routes and does not replace native tool permissions.
+Keep OpenClaw's direct MCP server IDs, enabled states and tool filters unchanged.
+Use stock native configuration for private endpoints and required bearer headers;
+do not redirect native tools through Athena's hub. Persist network memberships in
+the actual deployment manager as well as any reusable Compose definition.
+Unmodified proxies without authentication must remain on a trusted, unpublished
+backend network; Athena only needs access to the authenticated hub frontend.
+Existing watchdogs must use private authenticated probes, not the removed host
+ports. The reusable `probe.mjs` runs inside the hardened hub with its existing SDK,
+checks full upstream readiness and a real nonempty tool catalogue, and emits only
+counts and catalogue hashes. Test the probe directly, without triggering alerts.
 
 Home Assistant needs your authorized native/MCP integration and explicit Admin
 widget entity mapping. UniFi/Portainer need their own endpoints, certificate
@@ -559,6 +640,25 @@ app schema bootstrap does not apply these. The integrated routes use the app
 pool; a second unused PostgreSQL container alone does not wire Keeper into the
 app. Qualify an approved compatible database topology before a production
 cutover; do not silently repoint the whole app or use superuser credentials.
+
+Use a non-superuser application login with only the demonstrated privileges in
+its application database. Keep extension installation and cluster administration
+operator-owned, with their credentials outside application mounts/environment.
+For AGE 1.7, an administrator can configure standard PostgreSQL session preloading
+without restarting PostgreSQL:
+
+```sql
+ALTER ROLE athena_app IN DATABASE athena SET session_preload_libraries = 'age';
+```
+
+Use the actual reviewed role/database names, not these example names. Qualify
+startup and real Keeper graph/vector operations with synthetic data first.
+Athena detects AGE's registered setting and skips privileged `LOAD` for an
+initialized session; a missing preload still fails explicitly rather than
+reporting usable graph support. Existing privileged sessions can still load AGE
+normally. Retain necessary application-object ownership/schema privileges while
+startup performs schema evolution; do not blindly grant only row-read/write
+permissions or transfer extension/cluster ownership to the application.
 
 Configure the exact embedding provider/model/dimensions, selected
 `snfx-keeper-native` plugin HTTPS endpoint, and distinct native knowledge

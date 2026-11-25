@@ -109,8 +109,8 @@ const mutants = [
   // --- the feedback loop -------------------------------------------------
   ['pause only the detector at the chunked speaking site',
     'vc',
-    "    this._pauseTriggerSources();\n    this._setState('isSpeaking', true);\n    this._activeSpeech = pipeline;",
-    "    if (this.wakeWordDetector) this.wakeWordDetector.pause();\n"
+    "    if (voiceInput) this._pauseTriggerSources();\n    this._setState('isSpeaking', true);\n    this._activeSpeech = pipeline;",
+    "    if (voiceInput && this.wakeWordDetector) this.wakeWordDetector.pause();\n"
     + "    this._setState('isSpeaking', true);\n    this._activeSpeech = pipeline;"],
 
   ['stop pausing the pre-listener in the shared pause helper',

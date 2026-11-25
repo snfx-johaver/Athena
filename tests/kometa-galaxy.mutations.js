@@ -251,6 +251,18 @@ const MUTATIONS = [
   // Each of these was first run as a planted positive control and confirmed to
   // turn tests/kometa-galaxy.js red before being fixed here as a permanent arm.
   {
+    name: 'poster requests consume the global navigation rate-limit pool',
+    file: 'server.js',
+    from: '  skip: skipGlobalRateLimit,',
+    to: '  skip: () => false,',
+  },
+  {
+    name: 'ordinary API writes bypass the global navigation rate-limit pool',
+    file: 'server.js',
+    from: '  skip: skipGlobalRateLimit,',
+    to: '  skip: () => true,',
+  },
+  {
     name: 'the Plex token moves into a query string, where access logs would keep it',
     file: 'lib/plex.js',
     from: "    'X-Plex-Token': token,",

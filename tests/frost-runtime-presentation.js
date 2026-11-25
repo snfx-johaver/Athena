@@ -276,16 +276,15 @@ async function main() {
     CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
   });
   onTranscript('show the browser task widget');
-  assert.equal(dispatched.length, 1, 'Native voice still presents relevant widgets');
-  assert.equal(dispatched[0].detail.presentationOnly, true, 'Presentation cannot intercept a native model turn');
+  assert.equal(dispatched.length, 0, 'Native voice leaves widget choice to the authoritative model turn');
   voiceWindow.SNFXFrostChatRouteSelection.mode = 'direct';
   onTranscript('show the browser task widget');
-  assert.equal(dispatched.length, 2, 'Direct voice preserves contextual widget handling');
-  assert.equal(dispatched[1].detail.presentationOnly, false);
+  assert.equal(dispatched.length, 1, 'Direct voice preserves contextual widget handling');
+  assert.equal(dispatched[0].detail.text, 'show the browser task widget');
   voiceWindow.SNFXFrostChatRouteSelection.mode = 'agent';
   voiceWindow.SNFXNativeAgentModeEnabled = false;
   onTranscript('show the browser task widget');
-  assert.equal(dispatched.length, 3, 'Default-off preserves the existing voice path');
+  assert.equal(dispatched.length, 2, 'Default-off preserves the existing voice path');
   {
     const contextStart = frost.indexOf("    window.addEventListener('frost:widget-context', event => {");
     const contextEnd = frost.indexOf("    window.addEventListener('frost:request-path'", contextStart);
@@ -332,18 +331,29 @@ async function main() {
     for (const text of ['What time is it?', "What's the weather today?"]) {
       contextualListener({ detail: { text, presentationOnly: true }, cancelable: false });
     }
+    assert.deepEqual(presentations, [], 'Native context cannot infer Clock or Weather presentation');
+    contextualListener({ detail: { text: 'Do not open the clock', presentationOnly: true }, cancelable: false });
+    assert.equal(presentations.length, 0, 'Native context must not reveal the clock');
+    contextualListener({ detail: { text: 'Show me the route', presentationOnly: true }, cancelable: false });
+    assert.equal(navigatorCommands.length, 0, 'Native context cannot infer Navigator commands');
+    contextualListener({ detail: { text: 'Do not open Navigator', presentationOnly: true }, cancelable: false });
+    assert.equal(navigatorCommands.length, 0, 'Native context must not reveal Navigator');
+    context.handleWidgetCommand = () => null;
+    for (const text of ['What time is it?', "What's the weather today?"]) {
+      contextualListener({ detail: { text }, cancelable: false });
+    }
     assert.deepEqual(presentations.map(action => action.widgetId), ['clock', 'weather']);
     for (const action of presentations) assert.deepEqual([...action.behavior], ['open', 'expand', 'focus', 'highlight']);
-    contextualListener({ detail: { text: 'Do not open the clock', presentationOnly: true }, cancelable: false });
-    assert.equal(presentations.length, 2, 'Negated presentation must not reveal the clock');
-    contextualListener({ detail: { text: 'Show me the route', presentationOnly: true }, cancelable: false });
+    contextualListener({ detail: { text: 'Do not open the clock' }, cancelable: false });
+    assert.equal(presentations.length, 2, 'Negated Direct presentation must not reveal the clock');
+    contextualListener({ detail: { text: 'Show me the route' }, cancelable: false });
     assert.equal(navigatorCommands.length, 1);
-    assert.equal(navigatorCommands[0].action, 'open');
     assert.deepEqual([...navigatorCommands[0].ids], ['navigator']);
     assert.deepEqual(navigatorDisplays, ['expanded']);
-    contextualListener({ detail: { text: 'Do not open Navigator', presentationOnly: true }, cancelable: false });
-    assert.equal(navigatorCommands.length, 1, 'Negated presentation must not reveal Navigator');
-    const oldHandler = handler.replace('event.detail?.presentationOnly ? null : ', '');
+    contextualListener({ detail: { text: 'Do not open Navigator' }, cancelable: false });
+    assert.equal(navigatorCommands.length, 1, 'Negated Direct presentation must not reveal Navigator');
+    context.handleWidgetCommand = () => { throw new Error('Native presentation executed a local command'); };
+    const oldHandler = handler.replace(' || event.detail?.presentationOnly', '');
     assert.notEqual(oldHandler, handler);
     vm.runInContext(oldHandler, context);
     assert.throws(() => contextualListener({ detail: { text: 'What time is it?', presentationOnly: true } }),

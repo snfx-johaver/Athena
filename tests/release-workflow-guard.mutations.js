@@ -51,6 +51,18 @@ function runGuard() {
 
 // [label, RegExp anchor, replacement]. The anchor must match exactly once.
 const MUTATIONS = [
+  ['the required Regression dependency is removed',
+    /\r?\n    needs: regression/,
+    ''],
+  ['full Regression is silently skipped',
+    /\r?\n  regression:\r?\n/,
+    '\n  regression:\n    if: false\n'],
+  ['release runs even after its required Regression fails',
+    /!startsWith\(github\.event\.head_commit\.message, 'chore\(release\):'\)/,
+    "always() && !startsWith(github.event.head_commit.message, 'chore(release):')"],
+  ['release checks out an unvalidated moving branch',
+    /ref: \$\{\{ github\.sha \}\}/,
+    'ref: ${{ github.ref }}'],
   ['the explicit skip-release opt-out is disabled',
     /!contains\(github\.event\.head_commit\.message, '\[skip release\]'\)/,
     'true'],

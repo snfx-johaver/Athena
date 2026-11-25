@@ -386,7 +386,7 @@ check('MUST-FAIL: the prepare entry is honoured when renamed', () => {
   assert.strictEqual(classifyDrift(files, { prepareEntry: renamed }).verdict, 'deploy');
 });
 
-check('the Dockerfile still puts scripts/ in the builder stage ONLY', () => {
+check('runtime script copies are executable without admitting the whole builder scripts tree', () => {
   const df = fs.readFileSync(path.join(__dirname, '..', 'Dockerfile'), 'utf8');
   const froms = [...df.matchAll(/^FROM\s+/gm)].map(m => m.index);
   assert.ok(froms.length >= 2, `expected a multi-stage build, found ${froms.length} FROM lines`);
@@ -400,9 +400,17 @@ check('the Dockerfile still puts scripts/ in the builder stage ONLY', () => {
   // how a green suite certifies nothing.
   assert.ok(copiesScripts(builder), 'builder stage no longer copies scripts/ -- matcher or Dockerfile changed');
 
-  assert.ok(!copiesScripts(final),
-    'the final image now copies scripts/, so scripts/ IS in the runtime image ' +
-    'and classifyDrift must stop calling it build-only');
+  assert.ok(copiesScripts(final), 'the runtime module seed must actually be copied');
+  const targets = parseRuntimeTargets(df);
+  assert.strictEqual(isInRuntimeImage('scripts/athena-module-seed.cjs', targets), true);
+  assert.strictEqual(isInRuntimeImage('scripts/dev-only-fixture.cjs', targets), false,
+    'a selective runtime COPY must not admit the whole builder scripts tree');
+  const changed = file => [{ path: file, before: 'module.exports = 1;\n',
+    after: 'module.exports = 2;\n', changedLines: ['+module.exports = 2;'] }];
+  assert.strictEqual(classifyDrift(changed('scripts/athena-module-seed.cjs')).verdict, 'deploy',
+    'the actual shipped seed must not be classified build-only');
+  assert.strictEqual(classifyDrift(changed('scripts/dev-only-fixture.cjs')).verdict, 'stands',
+    'unshipped development scripts retain the opposite control');
 });
 
 // ---------------------------------------------------------------------------
@@ -967,40 +975,47 @@ check('every runtime-image path in the tree is unquoted, none leak an escape', (
 // into a hard failure, which is the point, and also means the unquoting had to
 // land in the same change or the check could never pass on this repo.
 check('a git C-quoted path is covered using its real on-disk name', () => {
-  // Detection reads the RAW ls-tree output, so it does not depend on the
-  // function under test. Removing the unquoting must make this go red, not make
-  // it find nothing and pass -- an empty candidate set is how a check like this
-  // silently stops being one.
-  const rawOut = execFileSync('git', ['ls-tree', '-r', 'HEAD'], { cwd: path.join(__dirname, '..'), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  const rawQuoted = rawOut.split('\n')
-    .map(l => l.match(/^\d+ blob ([0-9a-f]{40})\t(.+)$/))
-    .filter(m => m && m[2].startsWith('"'))
-    .map(m => ({ raw: m[2], sha: m[1] }));
-  assert.ok(rawQuoted.length > 0, 'this repo has a C-quoted path; if that changes, retire this check deliberately');
-
-  const rows = M_IMAGE.map(x => `${x.path}\t${x.sha}`);
-  let exercised = 0;
-  for (const q of rawQuoted) {
-    // Quote-stripping alone is independent of the ESCAPE handling under test,
-    // and a prefix match is all this gate needs. Gating on unquoteGitPath's own
-    // output would let the mutation skip the loop and pass.
-    if (!isInRuntimeImage(q.raw.replace(/^"|"$/g, ''), MTARGETS)) continue;
-    const key = unquoteGitPath(q.raw);
-    const dir = path.dirname(key);
+  // A synthetic tree keeps the control independent of optional shipped media.
+  // Git emits the quoted name; the filesystem supplies the manifest name.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'drift-quoted-'));
+  const previousParameters = process.env.GIT_CONFIG_PARAMETERS;
+  process.env.GIT_CONFIG_PARAMETERS = `${previousParameters ? previousParameters + ' ' : ''}'core.quotePath=true'`;
+  try {
+    const name = 'caf\u00e9.js';
+    fs.writeFileSync(path.join(dir, name), 'quoted-path-fixture\n');
+    const git = (args, input) => execFileSync('git', args, {
+      cwd: path.join(__dirname, '..'), encoding: 'utf8', input, maxBuffer: 64 * 1024 * 1024,
+    });
+    const sha = git(['hash-object', '-w', '--stdin'], fs.readFileSync(path.join(dir, name))).trim();
+    const publicTree = git(['mktree'],
+      git(['ls-tree', 'HEAD:public']) + `100644 blob ${sha}\t${name}\n`).trim();
+    const root = git(['ls-tree', 'HEAD']);
+    const updated = root.replace(/^040000 tree [0-9a-f]{40}\tpublic$/m, `040000 tree ${publicTree}\tpublic`);
+    assert.notEqual(updated, root, 'the fixture must actually add its public file');
+    const ref = git(['mktree'], updated).trim();
+    const quoted = git(['ls-tree', '-r', ref]).split('\n')
+      .map(line => line.match(/^\d+ blob ([0-9a-f]{40})\t(.+)$/))
+      .find(match => match && match[1] === sha && match[2].startsWith('"'));
+    assert.ok(quoted, 'Git must emit the fixture as a real C-quoted path');
+    const key = unquoteGitPath(quoted[2]);
     const base = path.basename(key);
-    const real = fs.readdirSync(path.join(__dirname, '..', dir))
-      .find(n => n === base || n.normalize('NFC') === base.normalize('NFC'));
-    assert.ok(real, `no on-disk file matches ${key} -- the tree key is not the real name`);
-    const i = rows.indexOf(`${key}\t${q.sha}`);
-    assert.ok(i >= 0, 'the quoted path must be in the synthesised image set');
-    rows[i] = `${dir}/${real}\t${q.sha}`;
-    exercised += 1;
+    const real = fs.readdirSync(dir)
+      .find(filename => filename === base || filename.normalize('NFC') === base.normalize('NFC'));
+    assert.ok(real, 'the decoded Git name must match the independent filesystem name');
+    const rows = refTree(ref).filter(row => isInRuntimeImage(row.path, MTARGETS))
+      .map(row => `${row.path}\t${row.sha}`);
+    const index = rows.indexOf(`${key}\t${sha}`);
+    assert.ok(index >= 0, 'the quoted fixture must be in the runtime-image manifest');
+    rows[index] = `${path.dirname(key)}/${real}\t${sha}`;
+    const result = compareManifest(manifest('ondisk', rows), ref, MTARGETS);
+    assert.strictEqual(result.unmeasured.length, 0, 'the filesystem name must satisfy coverage');
+    assert.strictEqual(result.differ.length, 0);
+    assert.strictEqual(result.trustworthy, true);
+  } finally {
+    if (previousParameters === undefined) delete process.env.GIT_CONFIG_PARAMETERS;
+    else process.env.GIT_CONFIG_PARAMETERS = previousParameters;
+    fs.rmSync(dir, { recursive: true, force: true });
   }
-  assert.ok(exercised > 0, 'the loop must actually run -- a skipped loop is not a passing check');
-  const r = compareManifest(manifest('ondisk', rows), 'HEAD', MTARGETS);
-  assert.strictEqual(r.unmeasured.length, 0, 'the real on-disk name must satisfy coverage');
-  assert.strictEqual(r.differ.length, 0);
-  assert.strictEqual(r.trustworthy, true);
 });
 
 // The predicate a manifest is judged against must come from the ref the
@@ -2287,17 +2302,9 @@ check('an unaccounted .svg in the artefact is a hot patch, not an image', () => 
   assert.strictEqual(isHotPatchSignature('public/uploads/user.svg'), false,
     'uploads are mounted and served as attachments; flagging them cries wolf');
 
-  // The blast-radius claim, measured rather than asserted: isHotPatchSignature
-  // is only consulted for paths ABSENT from the ref, so a tracked .svg can
-  // never reach it. Pinned so that a future commit adding SVG assets has to
-  // come back and re-read this reasoning instead of silently widening it.
+  // Tracked SVGs remain measured image content, not unaccounted hot patches.
   const trackedSvg = refTree('HEAD').filter((x) => x.path.endsWith('.svg'));
-  assert.deepStrictEqual(trackedSvg.map(x => x.path).sort(), [
-    'public/images/favicon.svg',
-    'public/images/themes/gaia.svg',
-    'public/images/themes/space.svg',
-    'public/images/themes/technology.svg',
-  ], 're-read executable-document coverage when adding tracked SVG assets');
+  assert.ok(trackedSvg.length > 0, 'tracked SVG content must exercise the opposite control');
 
   // End to end, through the real comparison: the verdict must actually flip.
   const rows = M_IMAGE.map((x) => `${x.path}\t${x.sha}`);
@@ -2307,6 +2314,8 @@ check('an unaccounted .svg in the artefact is a hot patch, not an image', () => 
     'HEAD', MTARGETS);
   assert.ok(r.hotPatched.includes('public/injected.svg'),
     'an svg in the artefact and absent from the ref must reach hotPatched');
+  assert.ok(trackedSvg.every(svg => !r.hotPatched.includes(svg.path)),
+    'tracked SVG content must not be misreported as an unaccounted hot patch');
   assert.strictEqual(r.differ.length, 0,
     'the injected row is absent from the ref, so it must not be scored as DIFFER');
 });

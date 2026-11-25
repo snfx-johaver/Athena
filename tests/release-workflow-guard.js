@@ -123,6 +123,9 @@ function shouldRelease(message) {
     github: { event: { head_commit: { message } } },
     startsWith: (text, prefix) => text.toLowerCase().startsWith(prefix.toLowerCase()),
     contains: (text, fragment) => text.toLowerCase().includes(fragment.toLowerCase()),
+    always: () => true,
+    failure: () => false,
+    cancelled: () => false,
   }, { timeout: 1000 });
 }
 ok(shouldRelease('feat(web): update music catalogue') === true,
@@ -149,6 +152,18 @@ ok(v.ok && v.cancel === false,
 // --follow-tags the reasoning in the workflow comment needs revisiting, so pin
 // it: this guard should go red when its own premise changes.
 const steps = (doc && doc.jobs && doc.jobs.release && doc.jobs.release.steps) || [];
+ok(doc.jobs.release.needs === 'regression',
+  'release requires successful full Regression before any write-capable step');
+ok(doc.jobs.regression?.uses === './.github/workflows/regression.yml',
+  'the dependency executes the canonical full Regression workflow');
+ok(doc.jobs.regression?.if === undefined,
+  'the required full Regression cannot be conditionally skipped');
+ok(typeof doc.jobs.release.if === 'string' && !/\b(?:always|failure|cancelled)\s*\(/i.test(doc.jobs.release.if),
+  'release preserves the implicit success gate instead of bypassing a failed or cancelled Regression');
+ok(doc.jobs.regression?.permissions?.contents === 'read',
+  'Regression does not inherit release write authority');
+ok(steps.find(step => step.uses?.startsWith('actions/checkout@'))?.with?.ref === '${{ github.sha }}',
+  'release builds the same immutable event revision that Regression validates');
 const pushStep = steps.find(s => s && typeof s.run === 'string' && s.run.includes('git push'));
 ok(Boolean(pushStep), 'the release job still pushes with git');
 ok(Boolean(pushStep) && /--follow-tags/.test(pushStep.run),

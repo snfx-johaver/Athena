@@ -7,6 +7,7 @@ const { packageBoardPublisher } = require('../integrations/openclaw/package-boar
 const { buildNativeCandidate } = require('../integrations/openclaw/build-native-candidate.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
+const NATIVE_IMAGE = 'ghcr.io/openclaw/openclaw:2026.11.8-browser@sha256:23ed6765792c3ea5e3f5199620e4072979a8deb038757b02303b105b00bbfedb';
 const GUIDANCE = ['AGENTS.md', 'SOUL.md', 'IDENTITY.md', 'USER.md', 'FROST.md',
   'frost-writing.md', 'frost-toolsuse.md', 'frost-memory-strategy.md'];
 const PLUGINS = {
@@ -30,47 +31,17 @@ function sourceBytes(root, relative) {
 
 function runtimeSources(root = ROOT) {
   const prefix = 'integrations/openclaw/';
-  const recipe = sourceBytes(root, `${prefix}upgrade-runtime.Dockerfile`).toString('utf8');
   const files = new Map();
-  const copies = [...recipe.matchAll(/^COPY (.+) \/tmp\/snfx-upgrade\/$/gm)];
-  if (copies.length < 2) throw new Error('Native runtime recipe COPY contract changed; review packaging');
-  for (const match of copies) {
-    for (const name of match[1].split(' ')) {
-      if (!/^[a-z0-9][a-z0-9.-]*\.(?:cjs|mjs)$/.test(name) && name !== 'install-pinned-browser.sh') {
-        throw new Error('Unsupported native recipe source');
-      }
-      files.set(name, sourceBytes(root, prefix + name));
-    }
-  }
-  if ((recipe.match(/^COPY /gm) || []).length !== copies.length) {
-    throw new Error('Unpackaged native runtime COPY; review packaging');
-  }
   for (const name of GUIDANCE) {
-    files.set(`bundle/guidance/${name}`, sourceBytes(root, `${prefix}native-guidance/${name}`));
+    files.set(`guidance/${name}`, sourceBytes(root, `${prefix}native-guidance/${name}`));
   }
   for (const [plugin, names] of Object.entries(PLUGINS)) {
     for (const name of names) {
-      files.set(`bundle/extensions/${plugin}/${name}`, sourceBytes(root, `${prefix}${plugin}/${name}`));
+      files.set(`extensions/${plugin}/${name}`, sourceBytes(root, `${prefix}${plugin}/${name}`));
     }
   }
-  files.set('Dockerfile', Buffer.from(`${recipe.trimEnd()}\nUSER root\n`
-    + 'COPY --chown=node:node bundle/ /opt/athena/\n'
-    + 'RUN ln -s /app/node_modules /opt/athena/node_modules\nUSER node\n'));
+  files.set('tools/qualify-browser-runtime.mjs', sourceBytes(root, `${prefix}qualify-browser-runtime.mjs`));
   return files;
-}
-
-function buildIgnore(names) {
-  const files = [...new Set([...names, '.dockerignore'])].sort();
-  const directories = new Set(['.']);
-  for (const file of files) {
-    for (let dir = path.posix.dirname(file); dir !== '.'; dir = path.posix.dirname(dir)) directories.add(dir);
-  }
-  const rules = ['**'];
-  for (const dir of [...directories].sort((a, b) => a.split('/').length - b.split('/').length || a.localeCompare(b))) {
-    if (dir !== '.') rules.push(`!${dir}/`, `${dir}/*`);
-    rules.push(...files.filter(file => path.posix.dirname(file) === dir).map(file => `!${file}`));
-  }
-  return rules.join('\n') + '\n';
 }
 
 function prepareFrost(root, { model, password }) {
@@ -79,19 +50,20 @@ function prepareFrost(root, { model, password }) {
   }
   const files = runtimeSources();
   fs.mkdirSync(path.join(root, 'native'), { mode: 0o700 });
-  const buildRoot = path.join(root, 'native', 'build');
-  fs.mkdirSync(buildRoot, { mode: 0o700 });
+  const bundleRoot = path.join(root, 'native', 'bundle');
+  fs.mkdirSync(bundleRoot, { mode: 0o755 });
   for (const [name, content] of files) {
-    const target = path.join(buildRoot, ...name.split('/'));
-    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o700 });
-    fs.writeFileSync(target, content, { flag: 'wx', mode: 0o600 });
+    if (name.startsWith('guidance/')) continue;
+    const target = path.join(bundleRoot, ...name.split('/'));
+    fs.mkdirSync(path.dirname(target), { recursive: true, mode: 0o755 });
+    fs.writeFileSync(target, content, { flag: 'wx', mode: 0o644 });
   }
-  packageBoardPublisher(path.join(buildRoot, 'bundle', 'extensions', 'snfx-board-publisher'));
+  packageBoardPublisher(path.join(bundleRoot, 'extensions', 'snfx-board-publisher'));
   const nativeRoot = path.join(root, 'native', 'state');
   const workspace = path.join(nativeRoot, 'workspace');
   fs.mkdirSync(workspace, { recursive: true, mode: 0o700 });
   for (const name of GUIDANCE) {
-    fs.writeFileSync(path.join(workspace, name), files.get(`bundle/guidance/${name}`), { flag: 'wx', mode: 0o600 });
+    fs.writeFileSync(path.join(workspace, name), files.get(`guidance/${name}`), { flag: 'wx', mode: 0o600 });
   }
   const config = buildNativeCandidate({
     gateway: { mode: 'local', bind: 'lan', port: 18789, auth: { mode: 'password', password } },
@@ -102,7 +74,7 @@ function prepareFrost(root, { model, password }) {
     tools: { alsoAllow: ['browser', 'pulse_boards_refresh'] },
     plugins: {
       allow: ['browser', 'snfx-board-publisher'],
-      load: { paths: ['/opt/athena/extensions/snfx-board-publisher'] },
+      load: { paths: ['/app/athena-plugins/snfx-board-publisher'] },
       entries: {
         browser: { enabled: true },
         'snfx-board-publisher': {
@@ -116,6 +88,7 @@ function prepareFrost(root, { model, password }) {
     { flag: 'wx', mode: 0o600 });
   const inventory = [];
   function inventoryFiles(directory, relative = '') {
+    fs.chmodSync(directory, 0o755);
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       const name = relative + entry.name;
       if (entry.isDirectory()) inventoryFiles(path.join(directory, entry.name), `${name}/`);
@@ -126,22 +99,18 @@ function prepareFrost(root, { model, password }) {
       }
     }
   }
-  inventoryFiles(buildRoot);
-  const ignore = Buffer.from(buildIgnore(inventory.map(entry => entry.path)));
-  fs.writeFileSync(path.join(buildRoot, '.dockerignore'), ignore, { flag: 'wx', mode: 0o600 });
-  inventory.push({ path: '.dockerignore', bytes: ignore.length,
-    sha256: crypto.createHash('sha256').update(ignore).digest('hex') });
-  fs.writeFileSync(path.join(root, 'native', 'build-manifest.json'),
-    JSON.stringify({ files: inventory }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
+  inventoryFiles(bundleRoot);
+  fs.writeFileSync(path.join(root, 'native', 'bundle-manifest.json'),
+    JSON.stringify({ image: NATIVE_IMAGE, files: inventory }, null, 2) + '\n', { flag: 'wx', mode: 0o600 });
   return {
-    build: { context: './native/build' },
-    image: `athena-frost:${require('../package.json').version}`,
+    image: NATIVE_IMAGE,
     restart: 'unless-stopped', init: true, stop_grace_period: '60s',
-    entrypoint: ['node', '/app/openclaw.mjs'],
-    command: ['gateway', '--port', '18789'],
+    command: ['node', 'openclaw.mjs', 'gateway', '--port', '18789'],
     environment: { OPENCLAW_STATE_DIR: '/home/node/.openclaw' },
     env_file: ['./state/secrets/native.env'],
-    volumes: ['./native/state:/home/node/.openclaw'],
+    volumes: ['./native/state:/home/node/.openclaw',
+      './native/bundle/extensions:/app/athena-plugins:ro',
+      './native/bundle/tools:/app/athena-tools:ro'],
     networks: ['application'],
     healthcheck: {
       test: ['CMD', 'node', '/app/openclaw.mjs', 'health', '--json'],
@@ -150,4 +119,4 @@ function prepareFrost(root, { model, password }) {
   };
 }
 
-module.exports = { prepareFrost, runtimeSources, buildIgnore, GUIDANCE, PLUGINS };
+module.exports = { prepareFrost, runtimeSources, NATIVE_IMAGE, GUIDANCE, PLUGINS };

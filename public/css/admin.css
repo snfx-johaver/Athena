@@ -3536,7 +3536,8 @@ input:checked + .toggle-slider--auth {
   flex: 0 1 180px;
   min-width: 140px;
 }
-.mcp-server-row .mcp-server-url {
+.mcp-server-row .mcp-server-url,
+.mcp-server-row .mcp-server-token {
   flex: 1 1 260px;
   min-width: 200px;
 }

@@ -8,7 +8,7 @@ const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 const { generateInstall } = require('../scripts/athena-install');
 const { createDockerDriver } = require('../scripts/athena-host');
-const { runtimeSources, GUIDANCE, PLUGINS } = require('../scripts/frost-install.cjs');
+const { runtimeSources, NATIVE_IMAGE, GUIDANCE, PLUGINS } = require('../scripts/frost-install.cjs');
 
 const repository = path.resolve(__dirname, '..');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-frost-install-'));
@@ -24,9 +24,13 @@ try {
   assert.equal(compose.services.db.image, 'postgres:16.6-alpine', 'no database topology upgrade');
   assert.equal(compose.services.app.depends_on.gateway.condition, 'service_healthy');
   assert.equal(native.ports, undefined, 'Gateway is not exposed on the host');
-  assert.deepEqual(native.volumes, ['./native/state:/home/node/.openclaw']);
+  assert.deepEqual(native.volumes, ['./native/state:/home/node/.openclaw',
+    './native/bundle/extensions:/app/athena-plugins:ro', './native/bundle/tools:/app/athena-tools:ro']);
   assert.deepEqual(native.networks, ['application']);
-  assert.deepEqual(native.entrypoint, ['node', '/app/openclaw.mjs']);
+  assert.equal(native.entrypoint, undefined, 'preserve the official runtime entrypoint');
+  assert.equal(native.build, undefined, 'never rebuild or patch the stock Gateway');
+  assert.equal(native.image, NATIVE_IMAGE);
+  assert.deepEqual(native.command, ['node', 'openclaw.mjs', 'gateway', '--port', '18789']);
   assert.deepEqual(native.healthcheck.test, ['CMD', 'node', '/app/openclaw.mjs', 'health', '--json']);
   assert.doesNotMatch(JSON.stringify(compose), /docker\.sock|privileged|noSandbox|cap_add|host\.docker/);
   const configPath = path.join(root, 'native', 'state', 'openclaw.json');
@@ -41,7 +45,7 @@ try {
   assert.equal(config.skills.workshop.autonomous.mode, 'auto');
   assert.deepEqual(config.plugins.allow, ['browser', 'snfx-board-publisher']);
   assert.deepEqual(config.plugins.entries.browser, { enabled: true });
-  assert.deepEqual(config.plugins.load.paths, ['/opt/athena/extensions/snfx-board-publisher']);
+  assert.deepEqual(config.plugins.load.paths, ['/app/athena-plugins/snfx-board-publisher']);
   assert.deepEqual(config.plugins.entries['snfx-board-publisher'], {
     enabled: true, config: { nativePrimary: true, endpoint: 'http://app:3000/api/frost/boards' },
   });
@@ -59,22 +63,18 @@ try {
     `SNFX_FROST_INGEST_TOKEN=${presentationToken}\n`, 'native receives only its own publisher token, not database/admin/session secrets');
   assert.match(config.gateway.auth.password, /^[a-f0-9]{64}$/);
 
-  const buildRoot = path.join(root, 'native', 'build');
-  const recipe = fs.readFileSync(path.join(buildRoot, 'Dockerfile'), 'utf8');
-  const original = fs.readFileSync(path.join(repository, 'integrations', 'openclaw', 'upgrade-runtime.Dockerfile'), 'utf8');
-  assert(recipe.startsWith(original.trimEnd()), 'use the complete existing pinned recipe, including runtime patches');
-  assert.match(recipe, /COPY --chown=node:node bundle\/ \/opt\/athena\//);
-  assert.match(recipe, /ln -s \/app\/node_modules \/opt\/athena\/node_modules/);
-  const loadPatcher = spawnSync(process.execPath, ['-e',
-    'require(require("node:path").resolve(process.argv[1]))', path.join(buildRoot, 'upgrade-runtime.cjs')],
-  { encoding: 'utf8' });
-  assert.equal(loadPatcher.status, 0, `staged native patcher dependencies must actually load: ${loadPatcher.stderr}`);
+  const buildRoot = path.join(root, 'native', 'bundle');
+  assert(!fs.existsSync(path.join(root, 'native', 'build')));
+  assert(!fs.existsSync(path.join(buildRoot, 'Dockerfile')));
+  assert(!fs.existsSync(path.join(buildRoot, 'upgrade-runtime.cjs')));
+  assert.deepEqual(fs.readFileSync(path.join(buildRoot, 'tools', 'qualify-browser-runtime.mjs')),
+    fs.readFileSync(path.join(repository, 'integrations', 'openclaw', 'qualify-browser-runtime.mjs')));
   for (const [plugin, files] of Object.entries(PLUGINS)) {
     for (const name of files) assert.deepEqual(
-      fs.readFileSync(path.join(buildRoot, 'bundle', 'extensions', plugin, name)),
+      fs.readFileSync(path.join(buildRoot, 'extensions', plugin, name)),
       fs.readFileSync(path.join(repository, 'integrations', 'openclaw', plugin, name)));
   }
-  const publisher = path.join(buildRoot, 'bundle', 'extensions', 'snfx-board-publisher');
+  const publisher = path.join(buildRoot, 'extensions', 'snfx-board-publisher');
   assert.match(fs.readFileSync(path.join(publisher, 'index.mjs'), 'utf8'), /require\("\.\/safe-mcp-catalogue\.cjs"\)/);
   assert(fs.existsSync(path.join(publisher, 'safe-mcp-catalogue.cjs')));
   assert(fs.existsSync(path.join(publisher, 'agent-authorization.cjs')));
@@ -82,7 +82,7 @@ try {
     'const {pathToFileURL}=await import("node:url");'
       + 'const tools=await import(pathToFileURL(process.argv[1]));'
       + 'if(typeof tools.createKeeperBoardTools!=="function")throw Error("Missing packaged Keeper board factory");',
-    path.join(buildRoot, 'bundle', 'extensions', 'snfx-keeper-native', 'board-tools.mjs')],
+    path.join(buildRoot, 'extensions', 'snfx-keeper-native', 'board-tools.mjs')],
   { encoding: 'utf8', timeout: 10000 });
   assert.equal(loadBoardTools.status, 0,
     `Keeper board tools and sibling canonical publisher must load from the actual fresh bundle: ${loadBoardTools.stderr}`);
@@ -90,7 +90,8 @@ try {
   assert.deepEqual(fs.readdirSync(workspace).sort(), [...GUIDANCE].sort(), 'no legacy projections or automatic detail loading');
   for (const name of GUIDANCE) assert.deepEqual(fs.readFileSync(path.join(workspace, name)),
     fs.readFileSync(path.join(repository, 'integrations', 'openclaw', 'native-guidance', name)));
-  const manifest = json(path.join(root, 'native', 'build-manifest.json'));
+  const manifest = json(path.join(root, 'native', 'bundle-manifest.json'));
+  assert.equal(manifest.image, NATIVE_IMAGE);
   assert(manifest.files.length > 50);
   for (const entry of manifest.files) {
     const bytes = fs.readFileSync(path.join(buildRoot, entry.path));
@@ -101,6 +102,7 @@ try {
     assert(!bytes.includes(Buffer.from(config.agents.defaults.model.primary)), 'private model selection never enters the build');
   }
   if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(publisher).mode & 0o777, 0o755, 'public plugins are readable by the stock non-root runtime');
     for (const file of [configPath, path.join(workspace, 'USER.md'), path.join(root, 'state', 'secrets', 'native.env')]) {
       assert.equal(fs.statSync(file).mode & 0o777, 0o600);
     }
@@ -176,7 +178,8 @@ try {
   fs.copyFileSync(path.join(repository, 'integrations', 'openclaw', 'native-guidance', 'AGENTS.md'),
     path.join(integration, 'native-guidance', 'AGENTS.md'));
   fs.appendFileSync(path.join(integration, 'upgrade-runtime.Dockerfile'), '\nCOPY private.json /app/\n');
-  assert.throws(() => runtimeSources(fixture), /Unpackaged native runtime COPY/);
+  assert.deepEqual([...runtimeSources(fixture).keys()], [...safe.keys()],
+    'legacy patch recipes cannot change the stock plugin bundle');
   console.log('Frost install: fresh/default/CLI/private-preservation, exact bundle hashes and rejecting source controls passed');
 } finally {
   fs.rmSync(temp, { recursive: true, force: true });

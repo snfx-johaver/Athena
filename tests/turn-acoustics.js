@@ -349,13 +349,11 @@ check('the turn row is also written somewhere a rebuild cannot destroy', () => {
     'up --build` deletes the corpus behind the threshold');
 });
 
-check('the durable row and the console row cannot drift apart', () => {
-  // Two producers of the same record is the defect that keeps recurring here.
-  // Both must read the SAME object, so a field added to one is in the other by
-  // construction rather than by remembering.
-  assert.ok(/console\.log\('\[AI\] Whisper turn:',\s*JSON\.stringify\(turnRow\)\)/.test(serverCode),
-    'the console line builds its own object, so it can gain a field the ' +
-    'durable corpus silently lacks');
+check('console acoustic evidence comes from the durable row without its transcript text', () => {
+  // The console is a text-free projection of the same measurement, not a
+  // second producer or an unretained copy of private transcript excerpts.
+  assert.ok(/console\.log\('\[AI\] Whisper turn:',\s*JSON\.stringify\(logger\.withoutVoiceText\(turnRow\)\)\)/.test(serverCode),
+    'the console must redact the shared turn row, preserving its acoustic evidence without transcript text');
 });
 
 check('the corpus write cannot delay or fail the response', () => {

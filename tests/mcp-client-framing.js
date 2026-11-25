@@ -38,6 +38,11 @@
 
 const {
   callTool,
+  clearCatalogueCache,
+  initialize,
+  listTools,
+  listToolsCached,
+  rpc,
   parseJsonRpcBody,
   extractContentText,
   extractSemanticToolError,
@@ -228,7 +233,59 @@ async function conversationReads() {
   ok(!invalid.ok && requests.length === count, 'invalid pagination cannot silently reset to defaults');
 }
 
-conversationReads().then(() => {
+async function authenticatedTransport() {
+  const assert = require('node:assert/strict');
+  const first = { id: 'one', name: 'One', url: 'https://one.invalid/mcp',
+    enabled: true, bearerToken: 'fixture-first-token' };
+  const second = { id: 'two', name: 'Two', url: 'https://two.invalid/mcp',
+    enabled: true, bearerToken: 'fixture-second-token' };
+  const requests = [];
+  const fetchImpl = async (url, options) => {
+    requests.push({ url, options });
+    const { method } = JSON.parse(options.body);
+    return { ok: true, text: async () => JSON.stringify({ result: method === 'tools/list'
+      ? { tools: [{ name: 'sample', inputSchema: { type: 'object' } }] }
+      : { content: [{ type: 'text', text: 'ok' }] } }) };
+  };
+  await initialize(first.url, { fetchImpl, bearerToken: first.bearerToken });
+  assert.strictEqual(requests[0].options.headers.Authorization, 'Bearer fixture-first-token');
+  const catalogue = await listTools([first, second], { fetchImpl });
+  assert.strictEqual(catalogue.ok, true);
+  assert.deepStrictEqual(requests.slice(1).map(r => r.options.headers.Authorization),
+    ['Bearer fixture-first-token', 'Bearer fixture-second-token']);
+  for (const { options } of requests) assert.strictEqual(options.redirect, 'error');
+  await callTool(first, 'sample', {}, { fetchImpl });
+  assert.strictEqual(requests.at(-1).options.headers.Authorization, 'Bearer fixture-first-token');
+  await listTools([{ ...first, bearerToken: undefined }], { fetchImpl, bearerToken: 'fixture-legacy-token' });
+  assert.strictEqual(requests.at(-1).options.headers.Authorization, 'Bearer fixture-legacy-token');
+  clearCatalogueCache();
+  await listToolsCached([first], { fetchImpl });
+  const before = requests.length;
+  await listToolsCached([first], { fetchImpl });
+  assert.strictEqual(requests.length, before);
+  const rotated = await listToolsCached([{ ...first, bearerToken: 'fixture-rotated-token' }], { fetchImpl });
+  assert.strictEqual(requests.length, before + 1);
+  assert.strictEqual(requests.at(-1).options.headers.Authorization, 'Bearer fixture-rotated-token');
+  await callTool(Object.values(rotated.routes)[0], 'sample', {}, { fetchImpl });
+  assert.strictEqual(requests.at(-1).options.headers.Authorization, 'Bearer fixture-rotated-token');
+  const rejected = await listTools([first], { fetchImpl: async () => ({ ok: false, status: 401 }) });
+  assert.strictEqual(rejected.ok, false);
+  assert.strictEqual(rejected.tools.length, 0);
+  for (const fetchImpl of [
+    async () => { throw new Error('Rejected fixture-first-token'); },
+    async () => ({ ok: true, text: async () => JSON.stringify({ error: {
+      message: 'Rejected fixture-first-token',
+    } }) }),
+  ]) {
+    const rejected = await rpc(first.url, 'tools/list', {}, { fetchImpl, bearerToken: first.bearerToken });
+    assert.strictEqual(rejected.ok, false);
+    assert.ok(!JSON.stringify(rejected).includes(first.bearerToken));
+  }
+  clearCatalogueCache();
+  console.log('  MCP per-server authentication, token rotation, redirect protection and rejecting controls passed');
+}
+
+conversationReads().then(authenticatedTransport).then(() => {
   console.log(`\npassed ${pass}   failed ${fail}\n`);
   process.exit(fail === 0 ? 0 : 1);
 }).catch(error => {

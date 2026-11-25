@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
 const { createKeeperRepository } = require('../../migrate/keeperRepository');
 const { applyKeeperMigration, applyKeeperExtensionsMigration } = require('../../migrate/keeperMigration');
-const { createKeeperExtensions, graphName } = require('../../lib/keeperExtensions');
+const { createKeeperExtensions, ensureAgeLoaded, graphName } = require('../../lib/keeperExtensions');
 const { write, verify } = require('../../scripts/keeper-native-import');
 
 async function runKeeperExtensionAcceptance(pool) {
@@ -54,13 +54,13 @@ async function runKeeperExtensionAcceptance(pool) {
   }));
   const foreignFact = await repository.writeObservation(other, observation(foreign.id));
   let fact = await repository.writeObservation(owner, observation(a.id));
-  await check('engine identities are installed AGE1.7.0 and pgvector0.8.1, not emulated', async () => {
+  await check('engine identities are installed AGE1.7.0 and supported pgvector0.8.x, not emulated', async () => {
     assert.deepEqual(await repository.status(), { ready: true, schema_version: 2 });
     const capabilities = await service.capabilities();
     assert.equal(capabilities.graph.available, true);
     assert.equal(capabilities.graph.version, '1.7.0');
     assert.equal(capabilities.semantic.available, true);
-    assert.equal(capabilities.semantic.version, '0.8.1');
+    assert.match(capabilities.semantic.version, /^0\.8\.[1-9]\d*$/);
     assert.equal(capabilities.semantic.provider.dimensions, 3);
     assert.notEqual(graphName(owner), graphName(other));
   });
@@ -116,7 +116,7 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.equal(result.paths[0].relationships[0].live, false);
     const client = await pool.connect();
     try {
-      await client.query("LOAD 'age'");
+      await ensureAgeLoaded(client);
       await client.query('BEGIN');
       await client.query('SET LOCAL search_path=ag_catalog,public');
       const vertices = await client.query(

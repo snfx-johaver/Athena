@@ -17,7 +17,8 @@ function checkWorkflow(ci, regression, release) {
   assert.equal(ci.permissions.contents, 'read');
   assert.equal(ci.concurrency['cancel-in-progress'], true);
   assert.equal(regression.on.pull_request, undefined);
-  assert.deepEqual(regression.on.push.branches, ['main']);
+  assert.equal(regression.on.push, undefined, 'Main regression runs once through the release dependency');
+  assert(Object.hasOwn(regression.on, 'workflow_call'));
   assert(Object.hasOwn(regression.on, 'workflow_dispatch'));
   const fast = ci.jobs['lint-and-test'];
   assert.equal(fast.services, undefined, 'PR must not boot services');
@@ -36,9 +37,13 @@ function checkWorkflow(ci, regression, release) {
   assert(integration.run.includes("'/api/admin/modules/' + id + '/install'"),
     'Module integration must explicitly install its fixture modules');
   assert.equal(regressionSteps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref,
-    '${{ github.ref }}');
+    '${{ github.sha }}');
   assert.equal(release.concurrency['cancel-in-progress'], false);
-  assert.equal(release.jobs.release.needs, undefined);
+  assert.equal(release.jobs.release.needs, 'regression');
+  assert.equal(release.jobs.regression.uses, './.github/workflows/regression.yml');
+  assert.equal(release.jobs.regression.permissions.contents, 'read');
+  assert.equal(release.jobs.release.steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref,
+    '${{ github.sha }}');
   assert.equal(Object.hasOwn(release.on, 'workflow_run'), false);
   assert(release.jobs.release.steps.some(step => step.run?.includes('git push --atomic --follow-tags origin main')));
   assert(release.jobs.release.steps.some(step => step.name === 'Refuse to publish if main moved under this run'));
@@ -74,6 +79,12 @@ async function main() {
   const manualMissing = structuredClone(regression);
   delete manualMissing.on.workflow_dispatch;
   assert.throws(() => checkWorkflow(ci, manualMissing, release));
+  const gateMissing = structuredClone(release);
+  delete gateMissing.jobs.release.needs;
+  assert.throws(() => checkWorkflow(ci, regression, gateMissing));
+  const wrongRevision = structuredClone(regression);
+  wrongRevision.jobs['full-regression'].steps.find(step => step.uses?.startsWith('actions/checkout@')).with.ref = '${{ github.ref }}';
+  assert.throws(() => checkWorkflow(ci, wrongRevision, release));
   const incompleteRelease = structuredClone(release);
   incompleteRelease.jobs.release.steps.find(step => step.name === 'Create GitHub Release').with.draft = false;
   assert.throws(() => checkWorkflow(ci, regression, incompleteRelease));
