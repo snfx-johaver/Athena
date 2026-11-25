@@ -1,0 +1,151 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const time = require('../public/utils/siteTime');
+const root = path.join(__dirname, '..');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const server = read('server.js');
+const instant = new Date('2026-09-30T22:15:31Z');
+let checks = 0;
+async function check(name, fn) {
+  await fn();
+  console.log('  ok ' + name);
+  checks++;
+}
+
+async function main() {
+  await check('site zone and clock format override the browser zone, including midnight and fractional offsets', () => {
+    const previous = process.env.TZ;
+    try {
+      process.env.TZ = 'America/Los_Angeles';
+      assert.notEqual(new Date(instant).getHours(), 0);
+      time.configure({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' });
+      assert.equal(time.time(instant), '00:15:31');
+      assert.equal(time.dateInput(instant), '2026-10-01');
+      assert.equal(time.parts(instant).hour, '00');
+      time.configure({ siteTimeZone: 'Asia/Kolkata', siteTimeFormat: '12' });
+      assert.equal(time.time(instant), '03:45:31 AM');
+      assert.equal(time.time('2026-10-01T07:00:00Z'), '12:30:00 PM');
+      assert.equal(time.time('2026-09-30T18:30:00Z'), '12:00:00 AM');
+    } finally {
+      if (previous === undefined) delete process.env.TZ; else process.env.TZ = previous;
+    }
+  });
+  await check('all formatter paths apply settings without shifting calendar-only dates', () => {
+    time.configure({ siteTimeZone: 'America/Los_Angeles', siteTimeFormat: '12' });
+    assert.equal(time.date('2026-10-01', { year: 'numeric', month: '2-digit', day: '2-digit' }, 'en-GB'), '01/10/2026');
+    assert.match(time.dateTime(instant), /03:15:31 PM/);
+    assert.equal(time.format(instant, { hour: '2-digit', minute: '2-digit', hour12: false }), '03:15 PM');
+    assert.equal(time.timeInput(instant), '15:15');
+  });
+  await check('wall-clock scheduling is independent of browser timezone and roundtrips without drift', () => {
+    time.configure({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' });
+    assert.equal(time.fromWallTime('2026-09-17', '14:41').toISOString(), '2026-09-17T12:41:00.000Z');
+    let date = instant;
+    for (let i = 0; i < 5; i++) date = time.fromWallTime(time.dateInput(date), time.timeInput(date));
+    assert.equal(date.toISOString(), '2026-09-30T22:15:00.000Z');
+    assert.equal(time.dayAfter(instant, 1), '2026-10-02');
+    time.configure({ siteTimeZone: 'Asia/Kolkata' });
+    assert.equal(time.fromWallTime('2026-10-01', '03:45').toISOString(), '2026-09-30T22:15:00.000Z');
+  });
+  await check('AM/PM entry roundtrips noon and midnight and rejects missing or invalid periods', () => {
+    time.configure({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '12' });
+    for (const [clock, displayed] of [['00:00', '12:00 AM'], ['12:00', '12:00 PM'],
+      ['09:00', '9:00 AM'], ['23:59', '11:59 PM']]) {
+      assert.equal(time.clockInput(clock), displayed);
+      assert.equal(time.parseClockInput(displayed), clock);
+    }
+    assert.equal(time.parseClockInput(' 2:30 pm '), '14:30');
+    assert.equal(time.fromWallTime('2026-09-17', time.parseClockInput('2:30 PM')).toISOString(),
+      '2026-09-17T12:30:00.000Z');
+    for (const value of ['14:30', '0:30 AM', '13:00 PM', '1:60 PM', '9:00']) {
+      assert.throws(() => time.parseClockInput(value), /AM or PM/);
+    }
+    time.configure({ siteTimeZone: 'UTC', siteTimeFormat: '24' });
+    assert.equal(time.clockInput('14:30'), '14:30');
+    assert.equal(time.parseClockInput('14:30'), '14:30');
+    assert.throws(() => time.parseClockInput('24:00'), /24-hour time/);
+  });
+  await check('DST gaps, repeated hours and malformed values reject rather than silently moving appointments', () => {
+    time.configure({ siteTimeZone: 'Europe/Amsterdam' });
+    assert.throws(() => time.fromWallTime('2026-03-29', '02:30'), /does not exist/);
+    assert.throws(() => time.fromWallTime('2026-10-25', '02:30'), /occurs twice/);
+    assert.equal(time.fromWallTime('2026-03-29', '03:30').toISOString(), '2026-03-29T01:30:00.000Z');
+    for (const [date, clock] of [['2026-02-30', '12:00'], ['2026-10-01', '24:00'], ['2026-10-01', 'bad']]) {
+      assert.throws(() => time.fromWallTime(date, clock), /valid date and time/);
+    }
+    for (const zone of [null, '', 7, {}, 'Not/AZone', '+02:00']) {
+      assert.throws(() => time.resolve({ siteTimeZone: zone }), /IANA timezone/);
+    }
+    for (const format of [null, '', 12, 'AM/PM']) {
+      assert.throws(() => time.resolve({ siteTimeFormat: format }), /12 or 24/);
+    }
+  });
+  await check('real settings write handler validates atomically, persists both fields, and preserves unrelated settings', async () => {
+    let stored = { siteName: 'Fixture', defaults: { music: 'off' }, unrelated: 'keep' };
+    let writes = 0;
+    let put;
+    let get;
+    const context = vm.createContext({
+      app: { put(_route, ...handlers) { put = handlers.at(-1); }, get(_route, handler) { get = handler; } },
+      requireAuth() {}, verifyCsrf() {}, RangeError, console: { log() {}, warn() {} },
+      siteTime: time, readJSON: () => stored,
+      normalizeSettingsStore: value => ({ settings: value, changed: false }),
+      FROST_CC_SETTING: 'frostCommandCenter',
+      persistSettingsForRequest: async (_req, _res, value) => { stored = structuredClone(value); writes++; return true; },
+      dal: { audit: { log() {} } },
+      instancePresentationSettings: null, resolveDefaults: () => ({}),
+      publicGaId: () => '', getPublicMicrosoftAuthSettings: () => ({}), publicFlagPayload: () => ({}),
+    });
+    const putStart = server.indexOf("app.put('/api/admin/settings'");
+    const putEnd = server.indexOf('\n// --- SECURITY: Only allow known content fields', putStart);
+    const getStart = server.indexOf("app.get('/api/settings/public'");
+    const getEnd = server.indexOf('\nconst weatherForecastCache', getStart);
+    assert.ok(putStart > 0 && putEnd > putStart && getStart > 0 && getEnd > getStart);
+    vm.runInContext(server.slice(putStart, putEnd), context);
+    vm.runInContext(server.slice(getStart, getEnd), context);
+    function response() {
+      return { statusCode: 200, status(code) { this.statusCode = code; return this; },
+        json(body) { this.body = body; return this; } };
+    }
+    const res = response();
+    await put({ body: { siteTimeZone: 'Asia/Kolkata', siteTimeFormat: '12' }, session: { username: 'fixture' } }, res);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.success, true);
+    assert.equal(writes, 1);
+    assert.equal(stored.siteTimeZone, 'Asia/Kolkata');
+    assert.equal(stored.siteTimeFormat, '12');
+    assert.equal(stored.unrelated, 'keep');
+    const publicResponse = response();
+    get({}, publicResponse);
+    assert.equal(publicResponse.body.siteTimeZone, 'Asia/Kolkata');
+    assert.equal(publicResponse.body.siteTimeFormat, '12');
+    for (const body of [{ siteTimeZone: 'Not/AZone', siteTimeFormat: '24' }, { siteTimeFormat: 'bad' }]) {
+      const rejected = response();
+      await put({ body, session: { username: 'fixture' } }, rejected);
+      assert.equal(rejected.statusCode, 400);
+      assert.equal(writes, 1);
+      assert.equal(stored.siteTimeFormat, '12');
+    }
+  });
+  await check('clock hands and digital rows share site parts and every entrypoint loads the formatter first', () => {
+    const frost = read('public/js/frost/Frost.js');
+    assert.match(frost, /const parts = window\.SNFXTime\.parts\(now\)/);
+    assert.match(frost, /Number\(parts\.hour\)/);
+    assert.match(frost, /const time = window\.SNFXTime\.time\(now\);[\s\S]*clockRows\.time\.set\(time\);[\s\S]*digitalClock\.textContent = time/);
+    assert.match(frost, /clockRows\.date\.set\(window\.SNFXTime\.date\(now/);
+    for (const entry of ['public/index.html', 'public/frost/index.html', 'public/admin/index.html']) {
+      const html = read(entry);
+      const formatterAt = html.indexOf('/utils/siteTime.js?v=');
+      const consumerAt = html.indexOf(entry.includes('admin') ? '/js/admin.js?v=' : '/js/app.js?v=');
+      assert.ok(formatterAt > 0 && formatterAt < consumerAt, entry);
+    }
+  });
+  time.configure({});
+  console.log(`Site time: ${checks} checks passed.`);
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

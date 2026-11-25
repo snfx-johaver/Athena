@@ -75,7 +75,7 @@ check('widget content reflows by card width, not just screen width', () => {
   assert.match(widgetControlsCss, /frost-request-flow-track\s*\{[^}]*repeat\(auto-fit, minmax\(min\(120px, 100%\), 1fr\)\)/);
   assert.match(widgetControlsCss, /:has\(> \.frost-cc-widget-controls > :nth-child\(3\)\)/);
   for (const entry of ['public/index.html', 'public/frost/index.html']) {
-    assert.match(read(entry), /frost-widget-controls\.css\?v=9/);
+    assert.match(read(entry), /frost-widget-controls\.css\?v=10/);
   }
 });
 
@@ -124,7 +124,7 @@ check('Navigator registers its whole heading so card controls reserve space besi
   const start = frost.indexOf('        const heading = title.parentElement?.matches(');
   const end = frost.indexOf('        heading.draggable = false;', start);
   assert(start > 0 && end > start);
-  new Function('title', frost.slice(start, end))(title);
+  new Function('title', 'widgetIcon', frost.slice(start, end))(title, () => document.createElement('svg'));
   assert(heading.classList.contains('frost-cc-widget-heading'));
   assert(!title.classList.contains('frost-cc-widget-heading'));
   assert(heading.contains(orb));
@@ -175,7 +175,8 @@ check('shared widget registration enables detachable and spanning chrome for eve
   assert.match(registration, /panel\.dataset\.widgetDetachable = 'true'/);
   assert.match(registration, /panel\.dataset\.widgetResizable = 'true'/);
   assert.match(registration, /\['detach', '\\u2197', 'Detach widget'\]/);
-  assert.match(registration, /\['resize', '\\u2194', 'Use two widget columns when space permits'\]/);
+  assert.match(registration, /\['resize', '', 'Expand across the available rail width'\]/);
+  assert.match(registration, /if \(action === 'resize'\) button\.appendChild\(widgetIcon\('expand'\)\)/);
   assert.doesNotMatch(frost, /\['sonos', 'spotify'\]\.includes\(id\) && validFloatingWidget/);
   assert.doesNotMatch(frost, /\['routing-flow', 'request-flow', 'curator-galaxy'\]\.includes\(id\) && \[1, 2\]/);
   assert.match(widgetControlsCss, /:has\(> \.frost-cc-widget-controls > :nth-child\(5\)\)/);
@@ -340,7 +341,7 @@ check('all existing and new widgets use the shared registry', () => {
   for (const id of [
     'clock', 'weather', 'pulse', 'activity',
     'infrastructure', 'github', 'home-assistant', 'section-metrics',
-    'browser-tasks', 'system-security',
+    'browser-tasks', 'system-security', 'theme-selector',
   ]) {
     assert.match(frost, new RegExp(`registerWidget\\([^,]+, '${id}',`), id);
   }
@@ -375,9 +376,9 @@ check('system routing, request flow and Curator are independent visual widgets',
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-request-flow-node/);
   assert.match(visualWidgets, /dataset\.widgetResizable = 'true'/);
   assert.match(frost, /button\.dataset\.widgetAction === 'resize'/);
-  assert.match(frost, /span: persisted\.span === 2 \? 2 : 1/);
-  assert.match(widgetLayout, /entry\.span !== undefined && !\[1, 2\]\.includes\(entry\.span\)/);
-  assert.match(widgetLayoutStore, /entry\.span === undefined \|\| \[1, 2\]\.includes\(entry\.span\)/);
+  assert.match(frost, /span: persisted\.span === 'full' \? 'full' : persisted\.span === 2 \? 2 : 1/);
+  assert.match(widgetLayout, /entry\.span !== undefined && !\[1, 2, 'full'\]\.includes\(entry\.span\)/);
+  assert.match(widgetLayoutStore, /entry\.span === undefined \|\| \[1, 2, 'full'\]\.includes\(entry\.span\)/);
   assert.match(architecture, /window\.mountFrostRoutingWidget = async function/);
   assert.match(architecture, /container\.className = 'arch-root frost-cc-routing-view'/);
   assert.doesNotMatch(architecture, /frost:request-path/);
@@ -455,7 +456,7 @@ function globalWidgetCommandHarness(source = frost, native = false) {
   const end = source.indexOf('    const handleWidgetCommand = text =>', start);
   assert.ok(start > 0 && end > start, 'global widget command extraction failed');
   const ids = CATALOG.map(item => item.id);
-  assert.equal(ids.length, 36, 'the registry includes one unified operations card instead of three');
+  assert.equal(ids.length, 37, 'the registry includes the theme selector and one unified operations card');
   const savedWidgetLayout = Object.fromEntries(ids.map(id => [id, {
     rail: id === 'activity' ? 'right' : 'left',
     column: 0,
@@ -576,6 +577,7 @@ check('every catalogue widget has an executable natural-language context', () =>
     'curator-galaxy': 'show the Plex movie galaxy',
     clock: 'show me the time',
     weather: 'show the weather forecast',
+    'theme-selector': 'show the theme selector',
     pulse: 'show the stack pulse',
     activity: 'show recent Frost activity',
     'section-metrics': 'show website sections',
@@ -1077,7 +1079,8 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }, source =
   const dropEnd = frost.indexOf('    surface.appendChild(railLeft)', dropStart);
   assert.ok(layoutStart > 0 && layoutEnd > layoutStart && actionStart > 0 && actionEnd > actionStart);
   const api = new Function('widgetRegistry', 'railLeft', 'railRight', 'surface', 'localStorage', 'catalogList', 'saved', 'columnPreferences', 'document', 'window',
-    `let savedWidgetLayout = saved;
+    `let savedWidgetLayout = saved, savedLayouts = [], activeLayoutId = 'preset:balanced';
+     let applyingSavedLayout = false;
      ${nativeActivitySource}
      const nativeActivityEnabled = false;
      let widgetPreferencesReady = true;
@@ -1188,105 +1191,14 @@ check('catalogue focus, unavailable states, and safe admin loading are wired', (
   assert.match(adminHtml, /id="save-widgets-btn" disabled/);
 });
 
-function columnHarness(stored = null, failSave = false, failRead = false) {
-  const nodes = [];
-  const warnings = [];
-  const properties = {};
-  let saved;
-  const start = frost.indexOf("    const columnSettings = document.createElement('fieldset');");
-  const end = frost.indexOf("    weatherPanel.dataset.widgetReady = 'false';", start);
-  assert.ok(start > 0 && end > start);
-  const run = new Function('document', 'localStorage', 'surface', 'console', 'save',
-    'let widgetPreferencesReady = true; function reflowWidgetColumns() {};' +
-    'function persistWidgetLayout() { save(columnPreferences, columnStatus); }' +
-    frost.slice(start, end) + ';return { columnSettings, columnStatus, columnPreferences };');
-  const result = run({
-    createElement(tag) {
-      const node = { tag, children: [], dataset: {}, attributes: {}, handlers: {},
-        appendChild(child) { this.children.push(child); },
-        setAttribute(key, value) { this.attributes[key] = value; },
-        addEventListener(event, fn) { this.handlers[event] = fn; } };
-      nodes.push(node);
-      return node;
-    },
-  }, {
-    getItem(key) {
-      assert.equal(key, 'frost-command-center-columns-v1');
-      if (failRead) throw new Error('Storage blocked');
-      return stored;
-    },
-    setItem(key, value) {
-      assert.equal(key, 'frost-command-center-columns-v1');
-      if (failSave) throw new Error('Storage blocked');
-      saved = value;
-    },
-  }, { style: { setProperty(key, value) { properties[key] = value; } } },
-  { warn(...args) { warnings.push(args); } }, (preferences, status) => {
-    if (failSave) status.textContent = 'Widget settings could not be saved.';
-    else saved = JSON.stringify(preferences);
-  });
-  return { ...result, properties, warnings, saved: () => saved,
-    change(side, value) {
-      const select = nodes.find(node => node.dataset.widgetColumns === side);
-      select.value = String(value);
-      select.handlers.change();
-      return select;
-    } };
-}
-
-check('independent column preferences default to one, persist, and reload without touching widget positions', () => {
-  const h = columnHarness();
-  assert.deepStrictEqual(h.columnPreferences, { left: 1, right: 1 });
-  h.change('left', 3);
-  h.change('right', 2);
-  assert.deepStrictEqual(JSON.parse(h.saved()), { left: 3, right: 2 });
-  const reloaded = columnHarness(h.saved());
-  assert.deepStrictEqual(reloaded.properties, { '--frost-cc-left-max': '3', '--frost-cc-right-max': '2' });
-  assert.equal(reloaded.columnSettings.tag, 'fieldset');
-  const labels = reloaded.columnSettings.children.filter(node => node.tag === 'label');
-  assert.equal(labels.length, 2);
-  for (const label of labels) {
-    assert.equal(label.children[0].tag, 'select');
-    assert.deepStrictEqual(label.children[0].children.map(option => option.value), ['1', '2', '3', '4', '5', '6']);
-  }
+check('column controls are removed while docked columns still adapt to available space', () => {
+  assert.doesNotMatch(frost, /const columnSettings = document\.createElement\('fieldset'\)/);
+  assert.doesNotMatch(frost, /dataset\.widgetColumns/);
+  assert.doesNotMatch(css, /\.frost-cc-column-settings/);
+  assert.match(frost, /const columnPreferences = \{ left: 6, right: 6 \}/);
 });
 
-check('column preferences initialize before the first widget refresh can read them', () => {
-  const reader = frost.indexOf('    function visibleWidgetColumnCount(side)');
-  const preferences = frost.indexOf('    const columnPreferences = { left: 1, right: 1 };');
-  const firstRegistration = frost.indexOf("    registerWidget(clockPanel, 'clock', 'left');");
-  assert.ok(reader > 0, 'the column-count reader must exist');
-  assert.ok(preferences > reader, 'the control requires the reader to close over columnPreferences');
-  assert.ok(firstRegistration > preferences,
-    'registerWidget refreshes columns immediately, so columnPreferences must be initialized first');
-});
-
-check('malformed preferences and failed storage are observable, never success-shaped saves', () => {
-  for (const stored of ['{', 'null', '[]', '{"left":0}', '{"left":7}', '{"right":"3"}', '{"left":2.5}', '{"left":3,"right":0}']) {
-    const h = columnHarness(stored);
-    assert.deepStrictEqual(h.columnPreferences, { left: 1, right: 1 });
-    assert.match(h.columnStatus.textContent, /could not be loaded/);
-    assert.equal(h.warnings.length, 1);
-  }
-  const denied = columnHarness(null, false, true);
-  assert.deepStrictEqual(denied.columnPreferences, { left: 1, right: 1 });
-  assert.match(denied.columnStatus.textContent, /could not be loaded/);
-  assert.equal(denied.warnings.length, 1);
-  const h = columnHarness(null, true);
-  h.change('right', 3);
-  assert.equal(h.properties['--frost-cc-right-max'], '3');
-  assert.match(h.columnStatus.textContent, /could not be saved/);
-  assert.equal(h.saved(), undefined);
-  h.change('right', 99);
-  assert.equal(h.columnPreferences.right, 3);
-  assert.match(h.columnStatus.textContent, /between one and six/);
-});
-
-check('six-column maxima save independently and columns four through six survive responsive merging', () => {
-  const preferences = columnHarness();
-  preferences.change('left', 6);
-  preferences.change('right', 5);
-  assert.deepStrictEqual(columnHarness(preferences.saved()).columnPreferences, { left: 6, right: 5 });
+check('docked columns four through six survive responsive merging without overlap', () => {
   const h = layoutHarness({
     clock: { rail: 'left', order: 0, column: 3 },
     weather: { rail: 'left', order: 1, column: 4 },
@@ -1336,7 +1248,6 @@ check('responsive rails reserve legible cards and chat before adding saved colum
   }
   assert.match(css, /grid-auto-rows:\s*max-content;\s*align-content:\s*start;\s*align-items:\s*start/);
   assert.doesNotMatch(css, /grid-auto-flow:\s*dense/);
-  assert.match(css, /\.frost-cc-column-settings select\s*\{[^}]*min-height:\s*44px/);
   assert.match(css, /\.frost-cc-layout-action,\s*\.frost-cc-catalog-item button,\s*\.frost-cc-widget-link\s*\{\s*min-height: 44px/);
 });
 
@@ -1576,10 +1487,45 @@ check('two-column cards pack between ordinary cards without a separate top dock'
   const narrow = pack(items.map(item => item.id === 'galaxy' ? { ...item, span: 1 } : item), 3);
   assert.equal(narrow.find(item => item.id === 'galaxy').top, 112);
   assert.equal(pack([{ id: 'wide', column: 5, span: 2, height: 100 }], 6)[0].column, 4);
+  const full = pack([
+    { id: 'above', column: 0, span: 1, height: 60 },
+    { id: 'expand', column: 0, span: 'full', height: 120 },
+    { id: 'below', column: 0, span: 1, height: 50 },
+  ], 3);
+  assert.deepEqual(full.find(item => item.id === 'expand'), {
+    id: 'expand', column: 0, span: 3, height: 120, top: 72,
+  });
+  assert.ok(full.find(item => item.id === 'below').top >= 204,
+    'a full-width docked widget reserves every column until its bottom');
   assert.doesNotMatch(frost, /frost-cc-wide-widgets/);
 });
 
 (async () => {
+  const visualModeSource = read('public/js/frost/visualMode.js').replace(/^export /gm, '');
+  const visualEvents = [], storageListeners = [];
+  const values = new Map();
+  const visualDocument = { documentElement: { dataset: {} } };
+  const visualMode = new Function('localStorage', 'document', 'window', 'CustomEvent',
+    `${visualModeSource}; return { getVisualMode, initializeVisualMode, setVisualMode };`)({
+    getItem: key => values.get(key) || null,
+    setItem: (key, value) => values.set(key, value),
+  }, visualDocument, {
+    dispatchEvent: event => visualEvents.push(event),
+    addEventListener: (name, listener) => storageListeners.push([name, listener]),
+  }, class CustomEvent { constructor(type, options) { this.type = type; this.detail = options.detail; } });
+  check('shared visual mode defaults to Cinematic and broadcasts validated saved changes', () => {
+    assert.strictEqual(visualMode.getVisualMode(), 'cinematic');
+    visualMode.initializeVisualMode();
+    assert.strictEqual(visualDocument.documentElement.dataset.visualMode, 'cinematic');
+    assert.strictEqual(visualMode.setVisualMode('eco'), 'eco');
+    assert.strictEqual(visualMode.getVisualMode(), 'eco');
+    assert.strictEqual(visualDocument.documentElement.dataset.visualMode, 'eco');
+    assert.strictEqual(visualEvents.at(-1).detail, 'eco');
+    assert.throws(() => visualMode.setVisualMode('extreme'), /must be eco, balanced, or cinematic/);
+    const listenerCount = storageListeners.length;
+    visualMode.initializeVisualMode();
+    assert.strictEqual(storageListeners.length, listenerCount, 'initialization must not duplicate storage listeners');
+  });
   const start = adminJs.indexOf('  let widgetsLoaded = false;');
   const end = adminJs.indexOf("  document.querySelectorAll('.sidebar-link[data-panel=\"widgets\"]')", start);
   assert.ok(start > 0 && end > start, 'Admin widget implementation extraction failed');

@@ -1,4 +1,5 @@
-import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=2';
+import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=3';
+import { getVisualMode } from './visualMode.js?v=1';
 
 export function draftNavigatorRequest(input, text) {
   if (!input || input.disabled || input.readOnly || typeof text !== 'string' || !text.trim() || input.value.trim()) return false;
@@ -62,29 +63,14 @@ export function createNavigatorWidget(options = {}) {
   const mapStatus = node('p', 'frost-native-message', 'Waiting for Navigator mapping configuration.');
   const mapHost = node('div', 'frost-navigator-map');
   mapHost.setAttribute('aria-label', 'Journey map');
-  const qualityControls = node('div', 'frost-navigator-quality');
-  qualityControls.setAttribute('role', 'group'); qualityControls.setAttribute('aria-label', 'Map visual quality');
   const qualityLabel = node('span', 'frost-navigator-quality-label');
-  let visualQuality = 2, visualStatus = 'loading', adaptedQuality = null;
-  const qualityButtons = [];
-  for (const [index, [label, icon]] of [['Eco', 'leaf'], ['Balanced', 'map'], ['Cinematic', 'sparkles']].entries()) {
-    const control = widgetIconButton(`${label} map visuals`, icon, () => {
-      visualQuality = index; adaptedQuality = null; updateQuality(); map?.quality(index);
-      if (['raster', 'unavailable'].includes(visualStatus) && index > 0) {
-        cancelMorph(); destroyMap(); void loadMap();
-      }
-    }, doc);
-    qualityButtons.push(control); qualityControls.append(control);
-  }
-  qualityControls.append(qualityLabel);
+  const visualModeLevels = { eco: 0, balanced: 1, cinematic: 2 };
+  let visualQuality = visualModeLevels[getVisualMode()] ?? 2;
+  let visualStatus = 'loading', adaptedQuality = null;
   function updateQuality() {
     const unavailable = ['unconfigured', 'raster', 'unavailable'].includes(visualStatus);
     const labels = ['Eco', 'Balanced', 'Cinematic'];
     const selected = unavailable ? 0 : adaptedQuality ?? visualQuality;
-    for (const [index, control] of qualityButtons.entries()) {
-      control.setAttribute('aria-pressed', String(index === selected));
-      control.disabled = visualStatus === 'unconfigured' && index > 0;
-    }
     qualityLabel.textContent = unavailable ? 'Standard map only'
       : `Map visuals: ${labels[selected]}${adaptedQuality !== null ? ' (adapted)' : ''}`;
   }
@@ -190,23 +176,33 @@ export function createNavigatorWidget(options = {}) {
     requestLocation(true);
   }
   controls.append(locationButton);
-  body.append(form, searchForm, controls, qualityControls, mapStatus, mapHost, routeList, places, path, calculation, contexts, timeline, day);
+  body.append(form, searchForm, controls, qualityLabel, mapStatus, mapHost, routeList, places, path, calculation, contexts, timeline, day);
   panel.append(heading, summary, toolbar, progress, body);
   let active = false, busy = false, generation = 0, locationGeneration = 0, timer = null;
   let locationAttempted = false, pendingLocation = null;
   let state = null, receipt = null, conversationId = '', pointerTarget = null, mapView = null, currentOriginSelected = false, originEdited = false;
   origin.addEventListener('input', () => { currentOriginSelected = false; originEdited = true; });
   let displayState = 'expanded', map = null, mapLoading = false, mapGeneration = 0;
+  const updateGlobalQuality = event => {
+    visualQuality = visualModeLevels[event.detail] ?? visualModeLevels[getVisualMode()] ?? 2;
+    adaptedQuality = null;
+    updateQuality();
+    map?.quality(visualQuality);
+    if (['raster', 'unavailable'].includes(visualStatus) && visualQuality > 0) {
+      cancelMorph(); destroyMap(); void loadMap();
+    }
+  };
+  win.addEventListener('snfx-visual-mode-change', updateGlobalQuality);
   let localDisplayRequested = false;
   let scrubAt = null;
   let openingMorph = false, openingDeadline = null;
-  const morph = createNavigatorMorph(panel, orb, mapHost, [form, searchForm, controls, qualityControls, routeList, places]);
+  const morph = createNavigatorMorph(panel, orb, mapHost, [form, searchForm, controls, qualityLabel, routeList, places]);
   const controllers = new Set();
   function conversation() { return options.conversation?.() || win._frostNavigatorConversation?.() || { id: '' }; }
   function notice(text, error = false) { progress.textContent = text; progress.dataset.state = error ? 'error' : 'ready'; }
   function clock(value) {
     if (!value || !Number.isFinite(Date.parse(value))) return 'Unavailable';
-    return new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' }).format(new Date(value));
+    return win.SNFXTime.time(value, { hour: '2-digit', minute: '2-digit', timeZoneName: 'short' });
   }
   function destroyMap() { mapGeneration++; map?.destroy(); map = null; mapLoading = false; }
   function cancelMorph() {
@@ -470,11 +466,11 @@ export function createNavigatorWidget(options = {}) {
             return;
           }
           visualStatus = status; adaptedQuality = null; updateQuality();
-          mapStatus.textContent = status === 'initializing' ? 'Loading Google map. Cinematic visuals wait for its vector renderer.'
+          mapStatus.textContent = status === 'initializing' ? 'Loading Google map. Enhanced visuals wait for its vector renderer.'
             : status === 'ready' ? 'Google vector map. Route energy shows a plan, not live vehicle tracking.'
-            : status === 'unconfigured' ? 'Google map. Cinematic visuals require a configured vector map ID.'
-              : status === 'raster' ? 'Google selected raster rendering; advanced visuals are off. Select Balanced or Cinematic to retry. If it persists, check edge://gpu in the browser running Navigator; an enabled acceleration setting alone does not confirm hardware WebGL.'
-              : 'Google map. Cinematic WebGL layer unavailable; standard route controls remain available.';
+            : status === 'unconfigured' ? 'Google map. Enhanced visuals require a configured vector map ID.'
+              : status === 'raster' ? 'Google selected raster rendering; enhanced visuals are off. Change Visual Mode in the Theme & Visuals widget to retry. If it persists, check edge://gpu in the browser running Navigator; an enabled acceleration setting alone does not confirm hardware WebGL.'
+              : 'Google map. Enhanced WebGL layer unavailable; standard route controls remain available.';
           if (status === 'ready') openMorph();
           else cancelMorph();
         },
@@ -528,7 +524,7 @@ export function createNavigatorWidget(options = {}) {
     panel.dataset.drivingSafe = String(drivingSafe);
     safeMode.setAttribute('aria-pressed', String(drivingSafe));
     safeNotice.hidden = !drivingSafe;
-    for (const element of [form, searchForm, qualityControls, routeList, places, path, calculation, day, timeline]) element.hidden = drivingSafe;
+    for (const element of [form, searchForm, qualityLabel, routeList, places, path, calculation, day, timeline]) element.hidden = drivingSafe;
     for (const element of controls.children) element.hidden = drivingSafe && element !== handoff && element !== handoffReview;
     for (const element of contexts.children) if (element.matches('button')) element.hidden = drivingSafe;
     updateQuality();
@@ -636,7 +632,7 @@ export function createNavigatorWidget(options = {}) {
     element: panel,
     start() { if (!active) { active = true; tick(); } },
     stop() { active = false; generation++; pendingLocation = null; locationButton.disabled = false; clearTimeout(timer); cancelMorph(); for (const controller of controllers) controller.abort(); destroyMap(); },
-    destroy() { this.stop(); reset(); morph.destroy(); panel.remove(); },
+    destroy() { this.stop(); win.removeEventListener('snfx-visual-mode-change', updateGlobalQuality); reset(); morph.destroy(); panel.remove(); },
     refresh,
     setDisplay,
     clear() { reset(); },

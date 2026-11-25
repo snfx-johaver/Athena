@@ -1,4 +1,5 @@
 import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=3';
+import { getVisualMode } from './visualMode.js?v=1';
 
 export const CONTROL_WIDGET_IDS = Object.freeze(['frost-awareness', 'autonomous-actions', 'ai-cost-usage', 'network', 'audi']);
 const titles = { 'frost-awareness': 'Frost Awareness', 'autonomous-actions': 'Autonomous Actions',
@@ -11,7 +12,7 @@ const node = (tag, className, text) => {
 };
 const value = (number, suffix = '', digits = 0) => typeof number === 'number' && Number.isFinite(number)
   ? number.toLocaleString(undefined, { maximumFractionDigits: digits }) + suffix : 'Unavailable';
-const date = timestamp => Number.isFinite(Date.parse(timestamp)) ? new Date(timestamp).toLocaleString() : 'Time unavailable';
+const date = timestamp => Number.isFinite(Date.parse(timestamp)) ? window.SNFXTime.dateTime(timestamp) : 'Time unavailable';
 export function freshnessLabel(data, now = Date.now()) {
   const at = data?.observedAt || data?.generatedAt || data?.checkedAt;
   if (!at || !Number.isFinite(Date.parse(at))) return 'No confirmed reading';
@@ -60,12 +61,6 @@ export async function mountControlWidget(host, signal, id) {
     pause.textContent = paused ? 'Resume motion' : 'Pause motion';
   });
   pause.setAttribute('aria-pressed', 'false');
-  const quality = node('select', 'frost-control-quality');
-  quality.setAttribute('aria-label', 'Dashboard visual quality');
-  for (const name of ['eco', 'balanced', 'cinematic']) {
-    const option = node('option', '', name.charAt(0).toUpperCase() + name.slice(1));
-    option.value = name; quality.append(option);
-  }
   const period = node('select', 'frost-control-period');
   period.setAttribute('aria-label', 'Usage period, UTC');
   for (const name of ['today', 'week', 'month']) {
@@ -74,7 +69,7 @@ export async function mountControlWidget(host, signal, id) {
   }
   const refresh = button('Refresh', () => read(id === 'frost-awareness'));
   refresh.setAttribute('aria-label', 'Refresh ' + titles[id]);
-  toolbar.append(freshness, ...(id === 'ai-cost-usage' ? [period] : []), quality, pause, refresh, motionStatus);
+  toolbar.append(freshness, ...(id === 'ai-cost-usage' ? [period] : []), pause, refresh, motionStatus);
   const composition = node('div', 'frost-control-composition');
   const graphic = node('div', 'frost-control-graphic');
   const anchors = node('div', 'frost-control-anchors');
@@ -111,9 +106,7 @@ export async function mountControlWidget(host, signal, id) {
   let dialog = null, detailBody = null, selectedLine = null, usagePath = [];
   let hasPeriodPreference = ['today', 'week', 'month'].includes(stored('frost-control-period', ''));
   const requestControllers = new Set();
-  quality.value = stored('frost-control-quality', 'balanced');
-  if (!['eco', 'balanced', 'cinematic'].includes(quality.value)) quality.value = 'balanced';
-  scene.quality(quality.value);
+  scene.quality(getVisualMode());
 
   function money(amount) {
     return typeof amount === 'number' && Number.isFinite(amount)
@@ -371,9 +364,6 @@ export async function mountControlWidget(host, signal, id) {
       if (destroyed || current !== generation || controller.signal.aborted) return;
       data = payload.data; settings = payload.settings;
       if (id === 'ai-cost-usage' && !hasPeriodPreference) period.value = data.period || settings.period;
-      const chosen = stored('frost-control-quality', settings.quality);
-      quality.value = ['eco', 'balanced', 'cinematic'].includes(chosen) ? chosen : 'balanced';
-      scene.quality(quality.value);
       lastRead = Date.now(); scene.pause(paused); render();
     } catch (error) {
       if (destroyed || signal?.aborted || current !== generation) return;
@@ -391,20 +381,16 @@ export async function mountControlWidget(host, signal, id) {
     }
   }
   const qualityChanged = event => {
-    if (!['eco', 'balanced', 'cinematic'].includes(event.detail?.quality)) return;
-    quality.value = event.detail.quality; scene.quality(quality.value);
+    if (!['eco', 'balanced', 'cinematic'].includes(event.detail)) return;
+    scene.quality(event.detail);
   };
-  quality.addEventListener('change', () => {
-    save('frost-control-quality', quality.value, status);
-    window.dispatchEvent(new CustomEvent('frost:control-quality', { detail: { quality: quality.value } }));
-  });
   period.value = stored('frost-control-period', 'today');
   if (!['today', 'week', 'month'].includes(period.value)) period.value = 'today';
   period.addEventListener('change', () => {
     hasPeriodPreference = true; usagePath = [];
     save('frost-control-period', period.value, status); read();
   });
-  window.addEventListener('frost:control-quality', qualityChanged);
+  window.addEventListener('snfx-visual-mode-change', qualityChanged);
   const observer = new IntersectionObserver(entries => {
     visible = entries[0].isIntersecting;
     if (!visible) clearTimeout(timer);
@@ -426,7 +412,7 @@ export async function mountControlWidget(host, signal, id) {
     for (const controller of requestControllers) controller.abort();
     observer.disconnect();
     document.removeEventListener('visibilitychange', visibility);
-    window.removeEventListener('frost:control-quality', qualityChanged);
+    window.removeEventListener('snfx-visual-mode-change', qualityChanged);
     signal?.removeEventListener('abort', destroy);
     if (dialog?.open) dialog.close();
     scene.destroy(); root.remove();

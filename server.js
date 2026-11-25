@@ -140,6 +140,7 @@ const {
   weatherCacheKey,
 } = require('./lib/weather');
 const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
+const siteTime = require('./public/utils/siteTime');
 const { configure: configureFrostPersona, simpleCommandKind, simpleReply } = require('./public/js/frost/persona');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
@@ -5216,6 +5217,7 @@ app.get('/api/settings/public', (req, res) => {
     ...getPublicMicrosoftAuthSettings(settings),
     siteName: identity?.systemName || settings.siteName,
     siteTagline: identity?.subtitle || settings.siteTagline,
+    ...siteTime.resolve(settings),
     accentColor: settings.accentColor,
     theme: design?.colorMode || settings.theme || 'dark',
     mainModel: design?.modelOverride || themedModel || '',
@@ -5233,6 +5235,7 @@ app.get('/api/settings/public', (req, res) => {
         subtitle: identity.subtitle,
         assistantName: identity.assistantName,
         userDisplayName: identity.userDisplayName,
+        greetings: identity.greetings,
         iconUrl: identity.iconUrl,
       },
       design,
@@ -5679,6 +5682,7 @@ app.get('/api/admin/settings', requireAuth, async (req, res) => {
     const responseSettings = redactSettingsCredentials(design
       ? { ...result.settings, ...effectiveModels(result.settings, design, path.join(__dirname, 'public')) }
       : result.settings);
+    Object.assign(responseSettings, siteTime.resolve(responseSettings));
     responseSettings.voiceTextRetentionDays = logger.validateVoiceTextRetentionDays(
       result.settings.voiceTextRetentionDays === undefined
         ? logger.DEFAULT_VOICE_TEXT_RETENTION_DAYS : result.settings.voiceTextRetentionDays
@@ -5693,7 +5697,7 @@ app.get('/api/admin/settings', requireAuth, async (req, res) => {
 app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
   const current = readJSON('settings.json');
   // --- SECURITY: Whitelist allowed settings fields (prevent mass assignment) ---
-  const ALLOWED_SETTINGS_KEYS = ['siteName', 'siteTagline', 'accentColor', 'theme', 'infraLinks',
+  const ALLOWED_SETTINGS_KEYS = ['siteName', 'siteTagline', 'siteTimeZone', 'siteTimeFormat', 'accentColor', 'theme', 'infraLinks',
     'mainModel', 'spineModel', 'glowingEyes', 'defaults', 'modelTexture', FROST_CC_SETTING,
     'voiceTextRetentionDays'];
   if (Object.hasOwn(req.body, 'voiceTextRetentionDays')) {
@@ -5705,6 +5709,18 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
   }
   const normalizedResult = normalizeSettingsStore(current);
   const updated = { ...normalizedResult.settings };
+  if ('siteTimeZone' in req.body || 'siteTimeFormat' in req.body) {
+    try {
+      Object.assign(updated, siteTime.resolve({
+        ...current,
+        ...('siteTimeZone' in req.body ? { siteTimeZone: req.body.siteTimeZone } : {}),
+        ...('siteTimeFormat' in req.body ? { siteTimeFormat: req.body.siteTimeFormat } : {}),
+      }));
+    } catch (error) {
+      if (!(error instanceof RangeError)) throw error;
+      return res.status(400).json({ error: error.message });
+    }
+  }
   // Keys the caller sent that this route refuses to persist. The allowlist is a
   // security boundary and stays, but silently discarding a field while
   // answering {success: true} is how a setting can appear to save and be gone
@@ -5714,7 +5730,7 @@ app.put('/api/admin/settings', requireAuth, verifyCsrf, async (req, res) => {
     (k) => !ALLOWED_SETTINGS_KEYS.includes(k) && !TRANSPORT_KEYS.includes(k)
   );
   for (const key of ALLOWED_SETTINGS_KEYS) {
-    if (key in req.body) updated[key] = req.body[key];
+    if (key in req.body && !['siteTimeZone', 'siteTimeFormat'].includes(key)) updated[key] = req.body[key];
   }
   // Sanitize string fields
   if ('siteName' in req.body) updated.siteName = String(req.body.siteName || '').slice(0, 100);
@@ -8510,8 +8526,8 @@ app.post('/api/ai/chat', aiLimiter, requireAuth, async (req, res) => {
   }
   let clock;
   try {
-    clock = buildClockContext(
-      Object.prototype.hasOwnProperty.call(req.body, 'timeZone') ? req.body.timeZone : undefined);
+    const timeSettings = siteTime.resolve(readJSON('settings.json'));
+    clock = buildClockContext(timeSettings.siteTimeZone, new Date(), timeSettings.siteTimeFormat);
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }

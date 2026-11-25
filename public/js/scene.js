@@ -17,7 +17,10 @@ import { buildProceduralGaiaTree, fitGaiaTreeViewport, applyThemeMatcap, applyTh
   attachEstimatedEyeGlow, orientThemeModel, isTreeModel } from './theme-model-assets.js?v=5';
 import { NatureRootJourney, usesNatureRootJourney } from './nature-root-journey.js?v=3';
 import { SpaceGalaxyJourney, usesSpaceGalaxyJourney } from './space-galaxy-journey.js?v=2';
+import { getVisualMode, initializeVisualMode } from './frost/visualMode.js?v=1';
 // FoxHead procedural image removed — models only
+
+initializeVisualMode();
 
 // ---- MOBILE DETECTION ----
 const isMobile = /Android|iPhone|iPad|iPod|webOS/i.test(navigator.userAgent)
@@ -3348,13 +3351,16 @@ let fpsFrameCount = 0;
 let fpsLastTime = performance.now();
 let currentFps = 60;
 let qualityLevel = 2; // 0=low, 1=medium, 2=high
+const visualModeLevels = { eco: 0, balanced: 1, cinematic: 2 };
+let maximumQualityLevel = visualModeLevels[getVisualMode()] ?? 2;
+qualityLevel = maximumQualityLevel;
 const FPS_LOW_THRESHOLD = 25;
 const FPS_RECOVER_THRESHOLD = 50;
 const FPS_SAMPLE_MS = 1500;
 
 function applySceneConfig() {
-  const heavyEffectsEnabled = !SCENE_CONFIG.lowPowerMode;
-  SCENE_CONFIG.profile = SCENE_CONFIG.lowPowerMode ? 'low-power' : 'full';
+  const heavyEffectsEnabled = !SCENE_CONFIG.lowPowerMode && qualityLevel >= 2;
+  SCENE_CONFIG.profile = SCENE_CONFIG.lowPowerMode ? 'low-power' : Object.keys(visualModeLevels)[qualityLevel];
   if (bloom) bloom.enabled = SCENE_CONFIG.postProcessing.bloom && heavyEffectsEnabled;
   if (chromaPass) chromaPass.enabled = SCENE_CONFIG.postProcessing.rgbShift && heavyEffectsEnabled;
   colorPass.enabled = SCENE_CONFIG.postProcessing.colorCorrection;
@@ -3383,7 +3389,7 @@ function checkFpsAndAdapt() {
   if (currentFps < FPS_LOW_THRESHOLD && qualityLevel > 0) {
     qualityLevel--;
     applyQualityPreset(qualityLevel);
-  } else if (currentFps > FPS_RECOVER_THRESHOLD && qualityLevel < 2) {
+  } else if (currentFps > FPS_RECOVER_THRESHOLD && qualityLevel < maximumQualityLevel) {
     qualityLevel++;
     applyQualityPreset(qualityLevel);
   }
@@ -3415,6 +3421,15 @@ function applyQualityPreset(level) {
   }
   applySceneConfig();
 }
+
+function applyGlobalVisualMode(mode = getVisualMode()) {
+  maximumQualityLevel = visualModeLevels[mode] ?? 2;
+  qualityLevel = maximumQualityLevel;
+  applyQualityPreset(qualityLevel);
+}
+
+window.addEventListener('snfx-visual-mode-change', event => applyGlobalVisualMode(event.detail));
+applyQualityPreset(qualityLevel);
 
 function animate() {
   animationFrameId = requestAnimationFrame(animate);

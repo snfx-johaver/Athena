@@ -1,5 +1,6 @@
 (function (root) {
   'use strict';
+  const siteTime = typeof module !== 'undefined' && module.exports ? require('../utils/siteTime') : root.SNFXTime;
   const shared = typeof module !== 'undefined' && module.exports ? require('./media-executive') : root.SNFXMediaExecutive;
   const processing = typeof module !== 'undefined' && module.exports ? require('./media-processing') : root.SNFXMediaProcessing;
   const batches = typeof module !== 'undefined' && module.exports ? require('./media-batches') : root.SNFXMediaBatches;
@@ -176,7 +177,7 @@
     return `<div class="media-executive media-workbench" data-mw-view="${tab}">
       <header class="me-header"><div><p class="me-eyebrow">Media / ${escape(titles[tab])}</p><h3>${{
         index: 'Know every file.', optimize: 'Review before you replace.', subtitles: 'A clear route to subtitles.',
-      }[tab]}</h3><p class="me-note">${stale ? 'Stale evidence. ' : ''}Observed ${escape(new Date(data.checkedAt).toLocaleString())}. ${disk
+      }[tab]}</h3><p class="me-note">${stale ? 'Stale evidence. ' : ''}Observed ${escape(siteTime.dateTime(data.checkedAt))}. ${disk
         ? 'Explicit filesystem census. Reading this view never starts a scan or processor.' : series ? 'Choose a series for file-level detail.' : 'Existing provider metadata; refresh never starts media work.'}</p></div>
         ${button('Refresh workbench evidence', '&#8635;', 'data-cp-refresh')}</header>
       ${data.query.kind === 'episode' ? `<div>${button('Back to series', '&#8592;', 'data-mw-back')}</div>` : ''}

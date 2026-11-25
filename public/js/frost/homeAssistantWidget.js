@@ -59,12 +59,12 @@ export function createHomeAssistantWidget() {
     const live = home && home.connected === true;
     status.textContent = live ? 'Auto-refresh' : 'Unavailable';
     status.dataset.state = live ? 'live' : 'unavailable';
-    greeting.textContent = live ? home.greeting || '' : '';
+    greeting.textContent = live ? window.FrostPersona.greeting(Math.floor(Date.now() / 60000)) : '';
     greeting.hidden = !greeting.textContent;
     summary.textContent = home.summary || 'Home Assistant data is unavailable.';
     const time = live ? Date.parse(home.checkedAt) : NaN;
     updated.textContent = Number.isFinite(time)
-      ? `Updated ${new Date(time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
+      ? `Updated ${window.SNFXTime.time(time, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
       : 'No current reading';
     if (Number.isFinite(time)) updated.dateTime = new Date(time).toISOString();
     else updated.removeAttribute('datetime');

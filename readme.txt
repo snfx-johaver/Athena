@@ -1882,6 +1882,7 @@ snfx-online/
       linkUrl.js              Link-scheme allow-list for stored & rendered hrefs
       postGallery.js          Post image allow-list & inline gallery normalisation
       modalFocus.js           Dialog focus trap, background inerting and restoration
+      siteTime.js             Site-wide timezone, clock format and wall-time scheduling
 
   scripts/
     athena-existing-driver.js Explicit reviewed external-DB deployment driver; no automatic adoption
@@ -2143,6 +2144,7 @@ snfx-online/
                               and restoring each by SHA-256 (npm run
                               test:galaxy-mutations; not in CI)
     suite-enrolment.js        Every tests/ file runs in CI or is allowlisted
+    site-time.js              Shared site timezone, clock format and persisted settings
     api-404.js                Unknown /api/* paths 404 as JSON, never the SPA
     soft-404.js               Unmatched pages 404 with a small dedicated page, not
                              200 + the homepage; must-pass controls for the real

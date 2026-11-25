@@ -1,4 +1,4 @@
-import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=2';
+import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=3';
 
 export function sortTodoTasks(tasks, sort) {
   return [...tasks].sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title)
@@ -169,7 +169,11 @@ export function createMicrosoftTodoWidget(options = {}) {
     const name = node('span', 'frost-todo-task-title', task.title || '(Untitled task)');
     copy.appendChild(name);
     if (task.checklist.length) copy.appendChild(node('small', '', `${task.checklist.filter(step => step.completed).length} of ${task.checklist.length}`));
-    if (task.due) copy.appendChild(node('small', '', `Due ${task.due.dateTime.slice(0, 10)}`));
+    if (task.due) {
+      const due = dueInput(task);
+      copy.appendChild(node('small', '', `Due ${due.includes('T')
+        ? window.SNFXTime.dateTime(dueInstant(task)) : window.SNFXTime.date(due)}`));
+    }
     copy.addEventListener('click', () => openEditor(task, copy));
     const controls = node('div', 'frost-todo-row-actions');
     if (task.checklist.length) {
@@ -224,14 +228,13 @@ export function createMicrosoftTodoWidget(options = {}) {
     if (!task.due) return '';
     const value = task.due.dateTime;
     if (/T00:00:00(?:\.0+)?$/.test(value)) return value.slice(0, 10);
-    if (task.due.timeZone === 'UTC') {
-      const date = new Date(value.replace(/Z$/, '') + 'Z');
-      if (Number.isFinite(date.getTime())) {
-        const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
-        return local.toISOString().slice(0, 16);
-      }
-    }
-    return value.slice(0, 16);
+    const date = dueInstant(task);
+    return window.SNFXTime.dateInput(date) + 'T' + window.SNFXTime.timeInput(date);
+  }
+  function dueInstant(task) {
+    const value = task.due.dateTime;
+    if (task.due.timeZone === 'UTC') return new Date(value.replace(/Z$/, '') + 'Z');
+    return window.SNFXTime.fromWallTime(value.slice(0, 10), value.slice(11, 19), task.due.timeZone);
   }
   function openEditor(task, focus) {
     if (busy || stale) return;
@@ -246,12 +249,14 @@ export function createMicrosoftTodoWidget(options = {}) {
     const due = field('Due date', 'date', dueInput(task).slice(0, 10));
     const time = field('Include time', 'checkbox', '');
     time.input.checked = dueInput(task).includes('T');
-    if (time.input.checked) { due.input.type = 'datetime-local'; due.input.value = dueInput(task); }
+    const dueTime = field(`Due time (${window.SNFXTime.preferences.siteTimeZone})`,
+      window.SNFXTime.preferences.siteTimeFormat === '12' ? 'text' : 'time',
+      window.SNFXTime.clockInput(time.input.checked ? dueInput(task).slice(11) : '09:00'));
+    dueTime.wrapper.hidden = !time.input.checked;
     due.input.addEventListener('input', () => { draft.dueChanged = true; });
+    dueTime.input.addEventListener('input', () => { draft.dueChanged = true; });
     time.input.addEventListener('change', () => {
-      const value = due.input.value;
-      due.input.type = time.input.checked ? 'datetime-local' : 'date';
-      due.input.value = value ? time.input.checked ? value.slice(0, 10) + 'T09:00' : value.slice(0, 10) : '';
+      dueTime.wrapper.hidden = !time.input.checked;
       draft.dueChanged = true;
     });
     const steps = node('div', 'frost-todo-editor-steps');
@@ -263,7 +268,13 @@ export function createMicrosoftTodoWidget(options = {}) {
       if (description.input.value !== draft.originalDescription) changes.description = description.input.value;
       if (draft.dueChanged) {
         const value = due.input.value;
-        if (time.input.checked && value) changes.dueInstant = new Date(value).toISOString();
+        if (time.input.checked && value) {
+          try {
+            changes.dueInstant = window.SNFXTime.fromWallTime(value,
+              window.SNFXTime.parseClockInput(dueTime.input.value)).toISOString();
+          }
+          catch (error) { notice(error.message, true); return; }
+        }
         else changes.dueDate = value || null;
       }
       if (!Object.keys(changes).length) { closeEditor(); return; }
@@ -280,7 +291,7 @@ export function createMicrosoftTodoWidget(options = {}) {
     footer.append(save, cancel, remove);
     draft = { task, focus, title: title.input, description: description.input, steps,
       originalTitle: task.title, originalDescription: description.input.value, dueChanged: false };
-    editor.append(header, title.wrapper, description.wrapper, due.wrapper, time.wrapper, steps, footer);
+    editor.append(header, title.wrapper, description.wrapper, due.wrapper, time.wrapper, dueTime.wrapper, steps, footer);
     renderEditorSteps();
     editor.hidden = false;
     title.input.focus();
@@ -339,7 +350,7 @@ export function createMicrosoftTodoWidget(options = {}) {
     listPicker.value = listId;
     navigation.hidden = !result.lists.length;
     listTitle.textContent = result.lists.find(list => list.id === listId)?.title || 'No Microsoft To Do lists';
-    updated.textContent = `Updated ${new Date(result.checkedAt).toLocaleTimeString()}`;
+    updated.textContent = `Updated ${window.SNFXTime.time(result.checkedAt)}`;
     updated.dateTime = result.checkedAt;
     stale = !listId;
     renderTasks();

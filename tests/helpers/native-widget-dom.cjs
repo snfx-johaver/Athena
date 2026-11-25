@@ -36,6 +36,13 @@ class Element {
     }
   }
   appendChild(node) { this.append(node); return node; }
+  prepend(...nodes) {
+    for (const node of nodes.reverse()) {
+      node.remove();
+      this.children.unshift(node);
+      node.parent = this;
+    }
+  }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(node => node !== this); this.parent = null; }
   replaceChildren(...nodes) { for (const node of this.children || []) node.parent = null; this.children = []; this.append(...nodes); }
   setAttribute(key, value) { this.attributes[key] = String(value); }
@@ -67,8 +74,18 @@ function fixtureDom() {
   const document = { createElement: tag => new Element(tag, document), createElementNS: (_ns, tag) => new Element(tag, document) };
   document.body = new Element('body', document);
   const timers = new Map();
+  const windowListeners = new Map();
+  let visualMode = 'cinematic';
+  const window = {
+    confirm: () => true,
+    SNFXTime: require('../../public/utils/siteTime'),
+    FrostPersona: require('../../public/js/frost/persona'),
+    addEventListener: (name, callback) => (windowListeners.get(name) || windowListeners.set(name, []).get(name)).push(callback),
+    removeEventListener: (name, callback) => windowListeners.set(name,
+      (windowListeners.get(name) || []).filter(listener => listener !== callback)),
+  };
   let seq = 0;
-  const globals = { document, window: { confirm: () => true },
+  const globals = { document, window, getVisualMode: () => visualMode,
     setTimeout: (callback, delay) => { timers.set(++seq, { callback, delay }); return seq; },
     clearTimeout: id => timers.delete(id) };
   const read = file => fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'js', 'frost', file), 'utf8');
@@ -76,7 +93,11 @@ function fixtureDom() {
     const source = (read('widgetIcons.js') + '\n' + read(file)).replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
     return new Function(...Object.keys(globals), source + '\nreturn {' + names.join(',') + '};')(...Object.values(globals));
   }
-  return { document, globals, timers, load, button: (panel, label) => panel.querySelector(`[aria-label="${label}"]`) };
+  return { document, globals, timers, load, button: (panel, label) => panel.querySelector(`[aria-label="${label}"]`),
+    setVisualMode(mode) {
+      visualMode = mode;
+      for (const listener of windowListeners.get('snfx-visual-mode-change') || []) listener({ detail: mode });
+    } };
 }
 const settle = () => new Promise(resolve => setTimeout(resolve, 20));
 module.exports = { fixtureDom, settle };

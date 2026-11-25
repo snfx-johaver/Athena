@@ -29,8 +29,7 @@
   window.addEventListener('frost:lifecycle-config', function(event) {
     if (lifecycleProjector) lifecycleProjector.configure(event && event.detail);
   });
-  const defaultsReady = fetch('/api/settings/public')
-    .then(r => r.json())
+  const defaultsReady = window.SNFXTime.ready
     .then(settings => {
       if (settings.defaults) featureDefaults = settings.defaults;
       if (settings.instancePresentation?.identity && window.FrostPersona?.configure) {
@@ -792,7 +791,7 @@
         return '<article class="blog-card" data-id="' + post.id + '">' +
           cardImage +
           '<div class="blog-card-body">' +
-          '<div class="blog-card-date">' + new Date(post.date).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' }) + liBadge + '</div>' +
+          '<div class="blog-card-date">' + window.SNFXTime.date(post.date, { year: 'numeric', month: 'long', day: 'numeric' }, 'en-US') + liBadge + '</div>' +
           '<h3>' + escapeHtml(post.title) + '</h3>' +
           '<p>' + escapeHtml(post.excerpt || '') + '</p>' +
           '</div>' +
@@ -807,6 +806,7 @@
 
   async function loadContent() {
     try {
+      await window.SNFXTime.ready;
       const [contentRes, postsRes] = await Promise.all([
         fetch('/api/content', { cache: 'no-store', credentials: 'same-origin' }),
         fetch('/api/posts'),
@@ -922,7 +922,7 @@
     if (hrs < 24) return hrs + 'h ago';
     const days = Math.floor(hrs / 24);
     if (days < 30) return days + 'd ago';
-    return new Date(value).toLocaleDateString();
+    return window.SNFXTime.date(value);
   }
 
   // Staleness, as distinct from age. Age is already on every card; what was
@@ -967,8 +967,8 @@
       (stale ? ' is-' + stale : '');
     const title = stale
       ? (stale === 'stale' ? 'No update in over a week — ' : 'No recent update — ') +
-        new Date(value).toLocaleString()
-      : new Date(value).toLocaleString();
+        window.SNFXTime.dateTime(value)
+      : window.SNFXTime.dateTime(value);
     return '<span class="' + cls + '" title="' + escapeHtml(title) + '">' +
       escapeHtml(when) + '</span>';
   }
@@ -1364,10 +1364,10 @@
     if (!value) return '';
     const date = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? value + 'T12:00:00' : value);
     if (Number.isNaN(date.getTime())) return '';
-    return new Intl.DateTimeFormat(undefined, {
+    return window.SNFXTime.format(value, {
       year: 'numeric', month: 'short', day: 'numeric',
       ...(/^\d{4}-\d{2}-\d{2}$/.test(value) ? {} : { hour: '2-digit', minute: '2-digit' }),
-    }).format(date);
+    });
   }
 
   function frostBoardViewTabs(activeView, board) {
@@ -1881,9 +1881,9 @@
       '<details class="fcc-action-history"><summary>' +
         (entry.origin ? 'Retained board: ' + escapeHtml(entry.origin)
           : index === 0 ? 'Current publication' : 'Previous publication') + ' - ' +
-        escapeHtml(new Date(entry.published_at || entry.received_at).toLocaleString()) +
+        escapeHtml(window.SNFXTime.dateTime(entry.published_at || entry.received_at)) +
         '</summary><div class="fcc-board-body">' +
-        '<p>Received: ' + escapeHtml(new Date(entry.received_at).toLocaleString()) + '</p>' +
+        '<p>Received: ' + escapeHtml(window.SNFXTime.dateTime(entry.received_at)) + '</p>' +
         entry.body_html + '</div></details>').join('');
   }
 
@@ -5834,9 +5834,9 @@
       }));
 
       // Populate reader
-      readerDate.textContent = new Date(post.date).toLocaleDateString('en-US', {
+      readerDate.textContent = window.SNFXTime.date(post.date, {
         year: 'numeric', month: 'long', day: 'numeric'
-      });
+      }, 'en-US');
       // A blog post carries the same three things a LinkedIn post does:
       // picture, header (the title, which is line one of the LinkedIn text) and
       // the body text.
@@ -7699,7 +7699,8 @@
     if (socialInitialized) return;
     socialInitialized = true;
 
-    var calDate = new Date();
+    var siteToday = window.SNFXTime.parts(new Date());
+    var calDate = new Date(Number(siteToday.year), Number(siteToday.month) - 1, 1);
     var uploadedMediaUrl = null;
     var socialEditor = null;
     var editingPostId = null;
@@ -7883,7 +7884,7 @@
       document.getElementById('socialRetryBtn').classList.add('hidden');
       document.getElementById('socialDeleteBtn').classList.add('hidden');
       schedDate.value = '';
-      schedTime.value = '09:00';
+      schedTime.value = window.SNFXTime.clockInput('09:00');
       updateScheduleLabel();
       schedPicker.classList.add('hidden');
       uploadedMediaUrl = null;
@@ -7928,7 +7929,7 @@
         schedTime.value = toTimeFieldValue(scheduled);
       } else {
         schedDate.value = '';
-        schedTime.value = '09:00';
+        schedTime.value = window.SNFXTime.clockInput('09:00');
       }
       updateScheduleLabel();
       if (post.media_urls && post.media_urls[0]) {
@@ -8044,26 +8045,19 @@
 
       var firstDay = new Date(year, month, 1).getDay();
       var daysInMonth = new Date(year, month + 1, 0).getDate();
-      var today = new Date();
+      var todayParts = window.SNFXTime.parts(new Date());
+      var today = new Date(Number(todayParts.year), Number(todayParts.month) - 1, Number(todayParts.day));
 
       var start = new Date(year, month, 1 - firstDay);
       var end = new Date(year, month + 1, 0);
-      // start/end are built from LOCAL components above, so render them with
-      // the local calendar day too. toISOString() here would shift the window
-      // a day early for any zone ahead of UTC.
-      var startStr = toDateFieldValue(start);
-      var endStr = toDateFieldValue(end);
+      // Grid dates are calendar values, not instants to convert between zones.
+      var startStr = start.getFullYear() + '-' + pad2(start.getMonth() + 1) + '-' + pad2(start.getDate());
+      var endStr = end.getFullYear() + '-' + pad2(end.getMonth() + 1) + '-' + pad2(end.getDate());
 
       fetch('/social/api/calendar?start=' + startStr + '&end=' + endStr)
         .then(function(r) { return r.json(); })
         .then(function(posts) {
-          // scheduled_at is TIMESTAMPTZ, so what arrives here is a UTC
-          // INSTANT, not a day. The grid below is keyed by the LOCAL calendar
-          // day, so the dots must be too: slicing the date off the ISO string
-          // keys them by the UTC day and draws the dot a day early for
-          // anything scheduled before the offset -- 00:00-01:59 in CEST.
-          // toDateFieldValue is the same helper the window above uses, so
-          // there is one notion of a day in this function, not two.
+          // Received instants belong to the day in the site's timezone.
           var postDays = {};
           (posts || []).forEach(function(p) {
             if (!p.scheduled_at) return;
@@ -8169,6 +8163,9 @@
     var schedLabel = document.getElementById('socialScheduleLabel');
     var schedDate = document.getElementById('socialPickDate');
     var schedTime = document.getElementById('socialPickTime');
+    schedTime.type = window.SNFXTime.preferences.siteTimeFormat === '12' ? 'text' : 'time';
+    schedTime.placeholder = window.SNFXTime.preferences.siteTimeFormat === '12' ? '9:00 AM' : '09:00';
+    schedTime.value = window.SNFXTime.clockInput('09:00');
 
     schedToggle.addEventListener('click', function() {
       schedPicker.classList.toggle('hidden');
@@ -8177,40 +8174,21 @@
 
     // ---- Scheduling across a timezone boundary -----------------------------
     // The author types a wall-clock time in their OWN zone. The server stores
-    // an instant -- Postgres `timestamptz`, plus a BullMQ delay derived from
-    // the same value -- and runs in UTC. Two rules keep those clocks apart:
-    //
-    //   1. Anything SENT must be an unambiguous instant. A bare
-    //      "YYYY-MM-DDTHH:mm" carries no offset, and ECMA-262 says a date-time
-    //      form without one is local to whoever parses it -- which is the UTC
-    //      server, not the browser. The author's 14:41 CEST was therefore read
-    //      as 14:41 UTC and the post fired at 16:41 local.
-    //   2. Anything shown in the form must be derived from the LOCAL clock,
-    //      with BOTH fields from the same source. Taking the date from
-    //      toISOString() (UTC) while taking the time from toTimeString()
-    //      (local) puts two zones in one form: combined with rule 1 that drifts
-    //      the time by one offset on every edit-and-save cycle, and near
-    //      midnight it puts the date a whole day out.
+    // an instant (Postgres timestamptz and BullMQ). Both editor fields use the
+    // site timezone; writes still carry an unambiguous UTC instant.
     function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
     function toDateFieldValue(d) {
-      return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+      return window.SNFXTime.dateInput(d);
     }
 
     function toTimeFieldValue(d) {
-      return pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+      return window.SNFXTime.clockInput(window.SNFXTime.timeInput(d));
     }
 
-    // The inverse. The two fields name a wall-clock time in the author's zone,
-    // so build the Date from local components instead of parsing a bare string
-    // whose meaning depends on who reads it.
     function scheduleFieldsToDate(dateStr, timeStr) {
-      var dParts = String(dateStr || '').split('-');
-      var tParts = String(timeStr || '09:00').split(':');
-      return new Date(
-        Number(dParts[0]), Number(dParts[1]) - 1, Number(dParts[2]),
-        Number(tParts[0]) || 0, Number(tParts[1]) || 0, 0, 0
-      );
+      return window.SNFXTime.fromWallTime(dateStr,
+        window.SNFXTime.parseClockInput(timeStr || window.SNFXTime.clockInput('09:00')));
     }
 
     function getScheduledAt() {
@@ -8226,8 +8204,14 @@
       } else {
         // Same constructor as getScheduledAt, so the label and the transmitted
         // value denote the same instant structurally rather than by luck.
-        var d = scheduleFieldsToDate(schedDate.value, schedTime.value);
-        schedLabel.textContent = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) + ' at ' + (schedTime.value || '09:00');
+        try {
+          var d = scheduleFieldsToDate(schedDate.value, schedTime.value);
+          schedLabel.textContent = window.SNFXTime.date(d, { month: 'short', day: 'numeric' }, 'en-US') +
+            ' at ' + window.SNFXTime.time(d, { hour: '2-digit', minute: '2-digit' }) +
+            ' (' + window.SNFXTime.preferences.siteTimeZone + ')';
+        } catch (error) {
+          schedLabel.textContent = error.message;
+        }
         schedToggle.classList.add('active');
       }
     }
@@ -8240,14 +8224,10 @@
         var offset = parseInt(btn.dataset.offset, 10);
         if (offset === 0) {
           schedDate.value = '';
-          schedTime.value = '09:00';
+          schedTime.value = window.SNFXTime.clockInput('09:00');
         } else {
-          // "Tomorrow" is a LOCAL calendar day. toISOString() would still be
-          // reporting yesterday's date between midnight and the UTC offset.
-          var d = new Date();
-          d.setDate(d.getDate() + offset);
-          schedDate.value = toDateFieldValue(d);
-          schedTime.value = '09:00';
+          schedDate.value = window.SNFXTime.dayAfter(new Date(), offset);
+          schedTime.value = window.SNFXTime.clockInput('09:00');
         }
         updateScheduleLabel();
       });
@@ -8310,7 +8290,13 @@
         return;
       }
 
-      var scheduledAt = getScheduledAt();
+      var scheduledAt;
+      try { scheduledAt = getScheduledAt(); }
+      catch (error) {
+        statusEl.textContent = error.message;
+        statusEl.className = 'social-composer-status error';
+        return;
+      }
       var mediaUrls = uploadedMediaUrl ? [uploadedMediaUrl] : [];
       var title = getComposerTitle();
       var linkedInUrl = getComposerLinkedInUrl();
@@ -8901,7 +8887,8 @@
         '<div class="frost-panel-mid">' +
           '<div class="frost-header-status">Ollama models</div>' +
           '<div class="frost-messages">' +
-            '<div class="frost-msg frost-msg-assistant" data-frost-greeting>Hey 👋 Ask me anything.<span data-frost-wake-promise> Say <strong>"Hey Frost"</strong> to wake me.</span></div>' +
+            '<div class="frost-msg frost-msg-assistant" data-frost-greeting><span data-site-greeting>' +
+              escapeHtml(window.FrostPersona.greeting()) + '</span><span data-frost-wake-promise> Say <strong>"Hey Frost"</strong> to wake me.</span></div>' +
           '</div>' +
         '</div>' +
         '<div class="frost-panel-bottom">' +
@@ -9568,7 +9555,8 @@
         var empty = document.createElement('div');
         empty.className = 'frost-msg frost-msg-assistant';
         empty.setAttribute('data-frost-greeting', '');
-        empty.textContent = message || 'Hey 👋 Ask me anything.';
+        if (!message) empty.setAttribute('data-site-greeting', '');
+        empty.textContent = message || window.FrostPersona.greeting();
         messagesEl.appendChild(empty);
       }
 
@@ -12407,7 +12395,7 @@
                   return [file.name, file.type, Number.isFinite(file.size)
                     ? file.size + ' bytes' : ''].filter(Boolean).join(' · ');
                 }).join('; ') : ''],
-              ['Expires', envelope.expiresAt ? new Date(envelope.expiresAt).toLocaleString() : ''],
+              ['Expires', envelope.expiresAt ? window.SNFXTime.dateTime(envelope.expiresAt) : ''],
             ].forEach(function(entry) {
               if (!entry[1]) return;
               var term = document.createElement('dt');
@@ -13618,7 +13606,7 @@
             }),
             provider: requestProvider,
             mcp: requestMcpEnabled,
-            timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+            timeZone: window.SNFXTime.preferences.siteTimeZone,
             capabilityProfiles: turnCapabilityProfiles,
             conversationOnly: !!(routedMcpTurn && routedMcpTurn.route === 'conversation'),
             requireCapabilityEvidence: !!(routedMcpTurn && routedMcpTurn.route === 'mcp'

@@ -1,25 +1,29 @@
-import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=4';
+import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=5';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
-import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=9';
-import { createMediaWidget } from './mediaWidgets.js?v=4';
-import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=3';
-import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=16';
-import { widgetIcon } from './widgetIcons.js?v=2';
+import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=10';
+import { createMediaWidget } from './mediaWidgets.js?v=5';
+import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=4';
+import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=18';
+import { widgetIcon } from './widgetIcons.js?v=3';
+import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=1';
+import { initializeVisualMode } from './visualMode.js?v=1';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=5';
-import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=3';
-import { createVisualWidgets } from './visualWidgets.js?v=12';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=37';
+import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=4';
+import { createVisualWidgets } from './visualWidgets.js?v=13';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=38';
 import './widgetCoordinator.js?v=33';
-import { createWidgetGrid } from './widgetGrid.js?v=2';
-import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=19';
+import { createWidgetGrid } from './widgetGrid.js?v=3';
+import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=20';
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=6';
-import { VoiceController } from './VoiceController.js?v=108';
+import { VoiceController } from './VoiceController.js?v=109';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=16';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
 import { mountFrostHologram } from './hologram.js?v=16';
+
+initializeVisualMode();
 
 // ---- FROST VOICE INTEGRATION ----
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing
@@ -415,6 +419,20 @@ async function setupVoice() {
     catalogLabel.textContent = 'Widgets';
     catalogButton.append(catalogIcon, catalogLabel);
 
+    const layoutPicker = document.createElement('div');
+    layoutPicker.className = 'frost-cc-layout-picker';
+    const layoutButton = document.createElement('button');
+    layoutButton.type = 'button';
+    layoutButton.className = 'frost-cc-catalog-button frost-cc-layout-button';
+    layoutButton.textContent = 'Layouts';
+    layoutButton.setAttribute('aria-haspopup', 'true');
+    layoutButton.setAttribute('aria-expanded', 'false');
+    layoutButton.disabled = true;
+    const layoutMenu = document.createElement('div');
+    layoutMenu.className = 'frost-cc-layout-menu';
+    layoutMenu.hidden = true;
+    layoutPicker.append(layoutButton, layoutMenu);
+
     // Every meter starts hidden and is revealed by its first real value.
     //
     // This is the whole discipline of this header. A field that renders "--"
@@ -511,6 +529,7 @@ async function setupVoice() {
     } else {
       headerActions.appendChild(catalogButton);
     }
+    catalogButton.parentElement.appendChild(layoutPicker);
 
     // ---- Left rail: service status (spec 260-262) ------------------------
     //
@@ -588,12 +607,12 @@ async function setupVoice() {
 
     // ---- Clock widget --------------------------------------------------
     //
-    // The one widget that needs no backend: local wall-clock time and date,
-    // read straight off `new Date()`. Placed first in the left rail so the
+    // Uses the current instant and saved site timezone, without a live probe.
+    // Placed first in the left rail so the
     // surface never opens to an empty column while the service probes above
     // are still in flight.
     const clockPanel = document.createElement('section');
-    clockPanel.className = 'frost-cc-panel';
+    clockPanel.className = 'frost-cc-panel frost-cc-clock-panel';
 
     const clockTitle = document.createElement('h2');
     clockTitle.className = 'frost-cc-title';
@@ -604,6 +623,12 @@ async function setupVoice() {
     clockLayout.className = 'frost-cc-clock-layout';
     clockPanel.appendChild(clockLayout);
 
+    let clockMode = 'analog';
+    const clockFace = document.createElement('button');
+    clockFace.type = 'button';
+    clockFace.className = 'frost-cc-clock-face';
+    clockFace.setAttribute('aria-label', 'Switch to digital clock');
+    clockFace.title = 'Switch between analogue and digital clock';
     const analogClock = document.createElement('div');
     analogClock.className = 'frost-cc-analog-clock';
     analogClock.setAttribute('aria-hidden', 'true');
@@ -624,7 +649,16 @@ async function setupVoice() {
     const clockPin = document.createElement('span');
     clockPin.className = 'frost-cc-clock-pin';
     analogClock.append(hourHand, minuteHand, secondHand, clockPin);
-    clockLayout.appendChild(analogClock);
+    const digitalClock = document.createElement('span');
+    digitalClock.className = 'frost-cc-clock-digital';
+    digitalClock.setAttribute('aria-hidden', 'true');
+    clockFace.append(analogClock, digitalClock);
+    clockLayout.appendChild(clockFace);
+    clockFace.addEventListener('click', () => {
+      clockMode = clockMode === 'analog' ? 'digital' : 'analog';
+      clockFace.classList.toggle('is-digital', clockMode === 'digital');
+      clockFace.setAttribute('aria-label', `Switch to ${clockMode === 'digital' ? 'analogue' : 'digital'} clock`);
+    });
 
     const clockKv = document.createElement('dl');
     clockKv.className = 'frost-cc-kv';
@@ -640,21 +674,48 @@ async function setupVoice() {
       return { set(text) { dd.textContent = text; } };
     }
 
-    const clockRows = { time: clockRow('Time'), date: clockRow('Date') };
+    const clockRows = {
+      greeting: clockRow('Welcome'),
+      time: clockRow('Time'),
+      date: clockRow('Date'),
+      zone: clockRow('Timezone'),
+      sunrise: clockRow('Sunrise'),
+      sunset: clockRow('Sunset'),
+    };
+    const clockProgress = document.createElement('div');
+    clockProgress.className = 'frost-cc-clock-progress';
+    clockProgress.setAttribute('aria-hidden', 'true');
+    const clockProgressFill = document.createElement('span');
+    clockProgress.appendChild(clockProgressFill);
+    clockPanel.appendChild(clockProgress);
+    function renderSolarTime(data) {
+      for (const [label, value] of [['sunrise', data?.sunrise], ['sunset', data?.sunset]]) {
+        clockRows[label].set(value ? window.SNFXTime.time(value, { hour: '2-digit', minute: '2-digit' }) : 'Unavailable');
+      }
+    }
 
     function renderClock() {
       const now = new Date();
-      const seconds = now.getSeconds();
-      const minutes = now.getMinutes() + seconds / 60;
-      const hours = (now.getHours() % 12) + minutes / 60;
+      clockRows.greeting.set(window.FrostPersona.greeting(Math.floor(now.getTime() / 60000)));
+      const parts = window.SNFXTime.parts(now);
+      const seconds = Number(parts.second);
+      const minutes = Number(parts.minute) + seconds / 60;
+      const hours = (Number(parts.hour) % 12) + minutes / 60;
       hourHand.style.transform = `rotate(${hours * 30}deg)`;
       minuteHand.style.transform = `rotate(${minutes * 6}deg)`;
       secondHand.style.transform = `rotate(${seconds * 6}deg)`;
-      clockRows.time.set(now.toLocaleTimeString());
-      clockRows.date.set(now.toLocaleDateString(undefined, {
+      const time = window.SNFXTime.time(now);
+      clockRows.time.set(time);
+      digitalClock.textContent = time;
+      clockProgressFill.style.transform = `scaleX(${(seconds + 1) / 60})`;
+      clockRows.date.set(window.SNFXTime.date(now, {
         weekday: 'long', year: 'numeric', month: 'long', day: 'numeric',
       }));
+      clockRows.zone.set(window.SNFXTime.preferences.siteTimeZone);
     }
+    window.addEventListener('snfx:time-settings', renderClock);
+    window.addEventListener('snfx:instance-identity', renderClock);
+    renderSolarTime(null);
 
     railLeft.appendChild(clockPanel);
 
@@ -747,6 +808,7 @@ async function setupVoice() {
         return false;
       }
       const current = data.current || {};
+      renderSolarTime(data.days?.[0]);
       weatherPanel.setAttribute('data-weather', String(current.condition || 'unknown').toLowerCase());
       weatherLocation.textContent = String(data.location || '');
       weatherIcon.textContent = String(current.icon || '◌');
@@ -794,13 +856,19 @@ async function setupVoice() {
         const name = document.createElement('span');
         name.className = 'frost-cc-weather-day-name';
         if (hourly) {
-          name.textContent = String(day.time).slice(11, 16);
-          item.title = `${day.time} (${data.timezone || 'location time'}): ${day.condition || ''}`;
+          try {
+            const time = window.SNFXTime.fromWallTime(day.time.slice(0, 10), day.time.slice(11), data.timezone);
+            name.textContent = window.SNFXTime.time(time, { hour: '2-digit', minute: '2-digit' });
+            item.title = `${window.SNFXTime.dateTime(time)} (${window.SNFXTime.preferences.siteTimeZone}): ${day.condition || ''}`;
+          } catch (error) {
+            name.textContent = 'Unavailable';
+            item.title = error.message;
+          }
         } else {
           const date = new Date(`${day.date}T12:00:00`);
           name.textContent = Number.isNaN(date.getTime())
             ? ''
-            : date.toLocaleDateString(undefined, { weekday: 'short' }).slice(0, 2);
+            : window.SNFXTime.date(day.date, { weekday: 'short' }).slice(0, 2);
         }
 
         const icon = document.createElement('span');
@@ -997,7 +1065,7 @@ async function setupVoice() {
       feedIndicators[feed].dataset.reading = panel.dataset.reading;
       feedIndicators[feed].dataset.health = panel.querySelector('[data-bad="true"]') ? 'issue' : 'ok';
       feedNodes[feed].setAttribute('data-reading', panel.dataset.reading);
-      feedChecked[feed].textContent = `${measured ? 'Checked' : 'No data'} · ${new Date().toLocaleTimeString([], {
+      feedChecked[feed].textContent = `${measured ? 'Checked' : 'No data'} · ${window.SNFXTime.time(new Date(), {
         hour: '2-digit', minute: '2-digit', second: '2-digit',
       })}`;
       if (measured && feed !== 'vitals') pulseGlitch();
@@ -1401,7 +1469,7 @@ async function setupVoice() {
         ['Body', preview.body],
         ['Reply/thread', preview.thread ? JSON.stringify(preview.thread) : ''],
         ['Scheduling', preview.scheduling ? JSON.stringify(preview.scheduling) : ''],
-        ['Expires', envelope.expiresAt ? new Date(envelope.expiresAt).toLocaleString() : ''],
+        ['Expires', envelope.expiresAt ? window.SNFXTime.dateTime(envelope.expiresAt) : ''],
       ];
       fields.forEach(([label, value]) => {
         if (!value) return;
@@ -1687,6 +1755,7 @@ async function setupVoice() {
     const mediaWidgets = [createMediaWidget('spotify')];
     const microsoftTodoWidget = createMicrosoftTodoWidget();
     const unifiCameraWidget = createUnifiCameraWidget();
+    const themeSelectorWidget = createThemeSelectorWidget();
     const navigatorWidget = createNavigatorWidget({
       conversation: () => window._frostNavigatorConversation?.() || { id: '' },
       openWidget: id => {
@@ -2020,7 +2089,7 @@ async function setupVoice() {
       renderSectionMetrics(data.sections);
       const checkedAt = typeof data.checkedAt === 'string' ? new Date(data.checkedAt) : null;
       widgetDataChecked.textContent = checkedAt && !Number.isNaN(checkedAt.getTime())
-        ? `Checked ${checkedAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
+        ? `Checked ${window.SNFXTime.time(checkedAt, { hour: '2-digit', minute: '2-digit' })}`
         : 'Checked: unavailable';
       const github = data.github || {};
       agentWidgets.setGithub(github);
@@ -2052,8 +2121,12 @@ async function setupVoice() {
     // layout. The chat is deliberately not a widget: it remains the fixed
     // centre and, on mobile, the first full viewport.
     const WIDGET_LAYOUT_KEY = 'frost-command-center-widgets-v1';
+    const WIDGET_COLUMNS_KEY = 'frost-command-center-columns-v1';
     let widgetPreferencesReady = false;
     let savedWidgetLayout = {};
+    let savedLayouts = [];
+    let activeLayoutId = 'preset:balanced';
+    let applyingSavedLayout = false;
     try {
       const stored = JSON.parse(localStorage.getItem(WIDGET_LAYOUT_KEY) || '{}');
       if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
@@ -2063,7 +2136,7 @@ async function setupVoice() {
             ...(['left', 'right'].includes(entry.rail) ? { rail: entry.rail } : {}),
             ...(Number.isInteger(entry.column) && entry.column >= 0 && entry.column < 6 ? { column: entry.column } : {}),
             ...(Number.isInteger(entry.order) && entry.order >= 0 && entry.order <= 1000 ? { order: entry.order } : {}),
-            ...([1, 2].includes(entry.span) ? { span: entry.span } : {}),
+            ...([1, 2, 'full'].includes(entry.span) ? { span: entry.span } : {}),
             minimized: entry.minimized === true, removed: entry.removed === true,
             ...(validFloatingWidget(entry.floating) ? { floating: entry.floating } : {}),
           };
@@ -2293,11 +2366,15 @@ async function setupVoice() {
         surface.style.setProperty(`--frost-cc-${side}-columns`, String(count));
         const placements = [];
         for (const panel of Array.from(rail.querySelectorAll('.frost-cc-widget'))) {
-          const span = panel.dataset.widgetResizable === 'true' && savedWidgetLayout[panel.dataset.widgetId]?.span === 2 ? 2 : 1;
+          const savedSpan = savedWidgetLayout[panel.dataset.widgetId]?.span;
+          const span = panel.dataset.widgetResizable === 'true' && savedSpan === 'full'
+            ? count : savedSpan === 2 ? 2 : 1;
           const button = panel.querySelector('[data-widget-action="resize"]');
           if (button) {
-            button.setAttribute('aria-pressed', String(span === 2));
-            button.setAttribute('aria-label', span === 2 ? 'Use one widget column' : 'Use two widget columns when space permits');
+            const expanded = savedSpan === 'full';
+            button.setAttribute('aria-pressed', String(expanded));
+            button.setAttribute('aria-label', expanded ? 'Restore standard widget width' : 'Expand across the available rail width');
+            button.title = button.getAttribute('aria-label');
           }
           placements.push({ panel, column: Number(panel.parentNode.dataset.columnIndex),
             span: panel.classList.contains('is-minimized') ? 1 : span });
@@ -2325,7 +2402,8 @@ async function setupVoice() {
           order: persisted.order ?? defaultOrder[id],
           minimized: connected ? panel.classList.contains('is-minimized') : persisted.minimized === true,
           removed: !connected && persisted.removed === true,
-          ...(panel.dataset.widgetResizable === 'true' ? { span: persisted.span === 2 ? 2 : 1 } : {}),
+          ...(panel.dataset.widgetResizable === 'true'
+            ? { span: persisted.span === 'full' ? 'full' : persisted.span === 2 ? 2 : 1 } : {}),
           ...(panel.dataset.widgetDetachable === 'true' && persisted.floating
             ? { floating: floatingWidgets.contains(panel) ? floatingWidgets.geometry(panel) : persisted.floating } : {}),
         };
@@ -2342,6 +2420,16 @@ async function setupVoice() {
         ordered.forEach((id, order) => { next[id].order = order; });
       }
       savedWidgetLayout = next;
+      if (!applyingSavedLayout) {
+        const selected = savedLayouts.find(layout => layout.id === activeLayoutId);
+        if (selected) {
+          savedLayouts = savedLayouts.map(layout => layout.id === activeLayoutId
+            ? { ...layout, columns: { left: 6, right: 6 }, widgets: JSON.parse(JSON.stringify(next)) }
+            : layout);
+        } else {
+          activeLayoutId = 'custom';
+        }
+      }
       queueWidgetPreferences();
     }
 
@@ -2418,6 +2506,11 @@ async function setupVoice() {
           ? title.parentElement
           : title;
         heading.classList.add('frost-cc-widget-heading');
+        if (!heading.querySelector('.frost-cc-widget-grip')) {
+          const grip = widgetIcon('grip');
+          grip.classList.add('frost-cc-widget-grip');
+          heading.prepend(grip);
+        }
         heading.draggable = false;
         heading.tabIndex = 0;
         heading.setAttribute('aria-keyshortcuts', 'Alt+ArrowUp Alt+ArrowDown Alt+ArrowLeft Alt+ArrowRight');
@@ -2468,7 +2561,7 @@ async function setupVoice() {
       for (const [action, text, label] of [
         ['toggle', '−', 'Minimize widget'],
         ...(panel.dataset.widgetDetachable === 'true' ? [['detach', '\u2197', 'Detach widget']] : []),
-        ...(panel.dataset.widgetResizable === 'true' ? [['resize', '\u2194', 'Use two widget columns when space permits']] : []),
+        ...(panel.dataset.widgetResizable === 'true' ? [['resize', '', 'Expand across the available rail width']] : []),
         ['remove', '×', 'Remove widget'],
       ]) {
         const button = document.createElement('button');
@@ -2476,7 +2569,8 @@ async function setupVoice() {
         button.disabled = !widgetPreferencesReady;
         button.className = 'frost-cc-widget-control';
         button.dataset.widgetAction = action;
-        button.textContent = text;
+        if (action === 'resize') button.appendChild(widgetIcon('expand'));
+        else button.textContent = text;
         button.setAttribute('aria-label', label);
         button.title = label;
         controls.appendChild(button);
@@ -3718,69 +3812,16 @@ async function setupVoice() {
     catalogStatus.setAttribute('role', 'status');
     const catalogHelp = document.createElement('p');
     catalogHelp.className = 'frost-cc-empty-state';
-    catalogHelp.textContent = 'Add a widget, then drag its heading or use its arrow controls to move it. Close a widget to remove it; adding it again restores its saved position. Choose up to six columns per side as screen space allows.';
-    const columnSettings = document.createElement('fieldset');
-    columnSettings.className = 'frost-cc-column-settings';
-    const columnLegend = document.createElement('legend');
-    columnLegend.textContent = 'Widget columns';
-    columnSettings.appendChild(columnLegend);
+    catalogHelp.textContent = 'Add a widget, then drag its six-dot heading grip or use the arrow keys to move it. Expand docked widgets across the available rail width; floating widgets remain freely resizable.';
     const columnStatus = document.createElement('p');
     columnStatus.className = 'frost-cc-empty-state';
     columnStatus.setAttribute('role', 'status');
-    const WIDGET_COLUMNS_KEY = 'frost-command-center-columns-v1';
-    const columnPreferences = { left: 1, right: 1 };
-    function validColumnCount(value) {
-      return Number.isInteger(value) && value >= 1 && value <= 6;
-    }
-    try {
-      const storedColumns = JSON.parse(localStorage.getItem(WIDGET_COLUMNS_KEY) || '{}');
-      if (!storedColumns || typeof storedColumns !== 'object' || Array.isArray(storedColumns)) {
-        throw new Error('Invalid widget column preferences');
-      }
-      for (const side of ['left', 'right']) {
-        if (Object.hasOwn(storedColumns, side)) {
-          if (!validColumnCount(storedColumns[side])) throw new Error('Invalid widget column count');
-          columnPreferences[side] = storedColumns[side];
-        }
-      }
-    } catch (error) {
-      columnPreferences.left = 1;
-      columnPreferences.right = 1;
-      columnStatus.textContent = 'Saved column preferences could not be loaded. Using one column per side.';
-      console.warn('[Frost] Widget column preferences could not be loaded:', error);
-    }
-    for (const side of ['left', 'right']) {
-      surface.style.setProperty(`--frost-cc-${side}-max`, String(columnPreferences[side]));
-      const label = document.createElement('label');
-      label.textContent = side === 'left' ? 'Left side maximum' : 'Right side maximum';
-      const select = document.createElement('select');
-      select.dataset.widgetColumns = side;
-      for (const count of [1, 2, 3, 4, 5, 6]) {
-        const option = document.createElement('option');
-        option.value = String(count);
-        option.textContent = `${count} ${count === 1 ? 'column' : 'columns'}`;
-        select.appendChild(option);
-      }
-      select.value = String(columnPreferences[side]);
-      select.addEventListener('change', () => {
-        if (!widgetPreferencesReady) return;
-        const count = Number(select.value);
-        if (!validColumnCount(count)) {
-          select.value = String(columnPreferences[side]);
-          columnStatus.textContent = 'Choose between one and six columns.';
-          return;
-        }
-        columnPreferences[side] = count;
-        surface.style.setProperty(`--frost-cc-${side}-max`, String(count));
-        reflowWidgetColumns();
-        persistWidgetLayout();
-      });
-      label.appendChild(select);
-      columnSettings.appendChild(label);
-    }
+    const columnPreferences = { left: 6, right: 6 };
+    for (const side of ['left', 'right']) surface.style.setProperty(`--frost-cc-${side}-max`, '6');
     weatherPanel.dataset.widgetReady = 'false';
     actPanel.dataset.widgetReady = 'false';
     registerWidget(clockPanel, 'clock', 'left');
+    registerWidget(themeSelectorWidget.element, 'theme-selector', 'right');
     registerWidget(weatherPanel, 'weather', 'left');
     registerWidget(pulsePanel, 'pulse', 'left');
     registerWidget(actPanel, 'activity', 'right');
@@ -3823,7 +3864,7 @@ async function setupVoice() {
     catalogSettings.title = 'Open Admin widget settings';
     catalogSettings.append(widgetIcon('edit'), document.createTextNode('Widget settings'));
     catalogHead.append(catalogTitle, catalogClose, catalogSettings, catalogSearchLabel);
-    catalogDialog.append(catalogHead, catalogHelp, columnSettings, columnStatus, catalogStatus, catalogList);
+    catalogDialog.append(catalogHead, catalogHelp, columnStatus, catalogStatus, catalogList);
     catalogBackdrop.appendChild(catalogDialog);
     surface.appendChild(catalogBackdrop);
 
@@ -4164,7 +4205,10 @@ async function setupVoice() {
       }
       if (button.dataset.widgetAction === 'resize') {
         const id = panel.dataset.widgetId;
-        savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), span: savedWidgetLayout[id]?.span === 2 ? 1 : 2 };
+        savedWidgetLayout[id] = {
+          ...(savedWidgetLayout[id] || {}),
+          span: savedWidgetLayout[id]?.span === 'full' ? 1 : 'full',
+        };
         refreshWidgetColumns();
         persistWidgetLayout();
         button.focus({ preventScroll: true });
@@ -4342,12 +4386,13 @@ async function setupVoice() {
         catalogButton.setAttribute('aria-label', layoutConflict ? catalogExplanation : 'Widget catalogue');
         if (state === 'conflict') setWidgetEditing(false);
         if (state === 'signed-out' || state === 'account-changed') clearAccountWidgets();
+        renderLayoutMenu();
       },
     });
 
     function setWidgetEditing(enabled) {
       widgetPreferencesReady = enabled;
-      columnSettings.disabled = !enabled;
+      layoutButton.disabled = !enabled;
       for (const panel of widgetRegistry.values()) {
         const heading = panel.querySelector('.frost-cc-widget-heading');
         if (heading) heading.draggable = false;
@@ -4356,20 +4401,20 @@ async function setupVoice() {
         }
       }
       if (!catalogBackdrop.hidden) renderCatalog();
+      renderLayoutMenu();
       syncMusic();
     }
 
     function applyWidgetPreferences(layout) {
       const focused = document.activeElement;
+      columnPreferences.left = layout.columns.left;
+      columnPreferences.right = layout.columns.right;
       savedWidgetLayout = activityWidgetLayout(pulseWidgetLayout(layout.widgets), nativeActivityEnabled);
+      savedLayouts = Array.isArray(layout.savedLayouts) ? layout.savedLayouts : [];
+      activeLayoutId = layout.activeLayoutId || 'preset:balanced';
       if (!Object.hasOwn(savedWidgetLayout, 'unifi-cameras')) {
         savedWidgetLayout['unifi-cameras'] = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
           floating: defaultCameraFloatingGeometry(window.innerWidth, window.innerHeight) };
-      }
-      Object.assign(columnPreferences, layout.columns);
-      for (const side of ['left', 'right']) {
-        surface.style.setProperty(`--frost-cc-${side}-max`, String(columnPreferences[side]));
-        columnSettings.querySelector(`[data-widget-columns="${side}"]`).value = String(columnPreferences[side]);
       }
       for (const [id, panel] of widgetRegistry) {
         if (floatingWidgets.contains(panel)) floatingWidgets.release(panel);
@@ -4379,6 +4424,7 @@ async function setupVoice() {
       }
       widgetManager.reconcile();
       reflowWidgetColumns();
+      renderLayoutMenu();
       if (focused?.isConnected) focused.focus({ preventScroll: true });
     }
 
@@ -4396,12 +4442,14 @@ async function setupVoice() {
       agentWidgets.stop();
       visualWidgets.stop();
       setWidgetEditing(false);
-      applyWidgetPreferences({ columns: { left: 1, right: 1 }, widgets: {} });
+      applyWidgetPreferences({ columns: { left: 6, right: 6 }, widgets: {}, savedLayouts: [],
+        activeLayoutId: 'preset:balanced' });
     }
 
     function queueWidgetPreferences() {
       if (!widgetPreferencesReady) return;
-      layoutStore.save({ columns: { ...columnPreferences }, widgets: savedWidgetLayout }).then(saved => {
+      layoutStore.save({ columns: { ...columnPreferences }, widgets: savedWidgetLayout,
+        savedLayouts, activeLayoutId }).then(saved => {
         if (!saved) return;
         try {
           localStorage.removeItem(WIDGET_LAYOUT_KEY);
@@ -4411,6 +4459,189 @@ async function setupVoice() {
         }
       });
     }
+
+    const layoutPresets = [
+      { id: 'preset:balanced', name: 'Balanced', subtitle: 'A responsive spread across both widget rails.' },
+      { id: 'preset:focus', name: 'Focus', subtitle: 'Keep the clock and weather open; collapse supporting cards.' },
+      { id: 'preset:wide', name: 'Wide cards', subtitle: 'Expand docked widgets across their available rail width.' },
+    ];
+    const layoutList = document.createElement('div');
+    layoutList.className = 'frost-cc-layout-list';
+    layoutList.setAttribute('role', 'group');
+    layoutList.setAttribute('aria-label', 'Available layouts');
+    const layoutMenuStatus = document.createElement('p');
+    layoutMenuStatus.className = 'frost-cc-layout-status';
+    layoutMenuStatus.setAttribute('role', 'status');
+    const saveLayoutToggle = document.createElement('button');
+    saveLayoutToggle.type = 'button';
+    saveLayoutToggle.className = 'frost-cc-layout-action frost-cc-save-layout';
+    saveLayoutToggle.textContent = 'Save current layout';
+    const saveLayoutForm = document.createElement('form');
+    saveLayoutForm.className = 'frost-cc-layout-form';
+    saveLayoutForm.hidden = true;
+    const layoutNameLabel = document.createElement('label');
+    layoutNameLabel.textContent = 'Layout name';
+    const layoutNameInput = document.createElement('input');
+    layoutNameInput.type = 'text';
+    layoutNameInput.required = true;
+    layoutNameInput.maxLength = 48;
+    layoutNameInput.autocomplete = 'off';
+    layoutNameLabel.appendChild(layoutNameInput);
+    const layoutSubtitleLabel = document.createElement('label');
+    layoutSubtitleLabel.textContent = 'Subtitle';
+    const layoutSubtitleInput = document.createElement('input');
+    layoutSubtitleInput.type = 'text';
+    layoutSubtitleInput.required = true;
+    layoutSubtitleInput.maxLength = 120;
+    layoutSubtitleInput.autocomplete = 'off';
+    layoutSubtitleLabel.appendChild(layoutSubtitleInput);
+    const saveLayoutSubmit = document.createElement('button');
+    saveLayoutSubmit.type = 'submit';
+    saveLayoutSubmit.className = 'frost-cc-layout-action';
+    saveLayoutSubmit.textContent = 'Save layout';
+    saveLayoutForm.append(layoutNameLabel, layoutSubtitleLabel, saveLayoutSubmit);
+    layoutMenu.append(layoutList, layoutMenuStatus, saveLayoutToggle, saveLayoutForm);
+
+    function renderLayoutMenu() {
+      if (!layoutList) return;
+      layoutList.replaceChildren();
+      const options = [...layoutPresets, ...savedLayouts.map(layout => ({
+        id: layout.id, name: layout.name, subtitle: layout.subtitle, removable: true,
+      }))];
+      for (const option of options) {
+        const row = document.createElement('div');
+        row.className = 'frost-cc-layout-row';
+        const select = document.createElement('button');
+        select.type = 'button';
+        select.className = 'frost-cc-layout-choice';
+        select.setAttribute('role', 'radio');
+        select.setAttribute('aria-checked', String(option.id === activeLayoutId));
+        select.disabled = !widgetPreferencesReady;
+        const name = document.createElement('strong');
+        name.textContent = option.name;
+        const subtitle = document.createElement('span');
+        subtitle.textContent = option.subtitle;
+        select.append(name, subtitle);
+        select.addEventListener('click', () => {
+          activateLayout(option.id);
+          layoutMenu.hidden = true;
+          layoutButton.setAttribute('aria-expanded', 'false');
+        });
+        row.appendChild(select);
+        if (option.removable) {
+          const remove = document.createElement('button');
+          remove.type = 'button';
+          remove.className = 'frost-cc-layout-delete';
+          remove.textContent = 'Delete';
+          remove.setAttribute('aria-label', `Delete ${option.name} layout`);
+          remove.disabled = !widgetPreferencesReady;
+          remove.addEventListener('click', () => {
+            if (!window.confirm(`Delete the "${option.name}" layout?`)) return;
+            savedLayouts = savedLayouts.filter(layout => layout.id !== option.id);
+            if (activeLayoutId === option.id) activateLayout('preset:balanced');
+            else queueWidgetPreferences();
+            layoutMenuStatus.textContent = `${option.name} layout deleted.`;
+            renderLayoutMenu();
+          });
+          row.appendChild(remove);
+        }
+        layoutList.appendChild(row);
+      }
+      saveLayoutToggle.disabled = !widgetPreferencesReady || savedLayouts.length >= 20;
+      saveLayoutSubmit.disabled = !widgetPreferencesReady || savedLayouts.length >= 20;
+      for (const input of [layoutNameInput, layoutSubtitleInput]) input.disabled = !widgetPreferencesReady;
+    }
+
+    function presetWidgetLayout(presetId) {
+      const widgets = {};
+      const orders = { left: 0, right: 0 };
+      for (const [id, panel] of widgetRegistry) {
+        if (activityWidgetId(id, nativeActivityEnabled) !== id) continue;
+        const rail = panel.dataset.defaultRail === 'right' ? 'right' : 'left';
+        const order = orders[rail]++;
+        const previous = savedWidgetLayout[id] || {};
+        widgets[id] = {
+          rail,
+          column: order % 6,
+          order,
+          minimized: presetId === 'preset:focus'
+            && !['clock', 'weather', 'theme-selector', 'navigator'].includes(id),
+          removed: false,
+          span: presetId === 'preset:wide' ? 'full' : 1,
+          ...(previous.floating ? { floating: { ...previous.floating } } : {}),
+        };
+      }
+      return widgets;
+    }
+
+    function activateLayout(id) {
+      const preset = layoutPresets.find(layout => layout.id === id);
+      const custom = savedLayouts.find(layout => layout.id === id);
+      if (!preset && !custom) return;
+      const widgets = custom
+        ? JSON.parse(JSON.stringify(custom.widgets))
+        : presetWidgetLayout(id);
+      applyingSavedLayout = true;
+      activeLayoutId = id;
+      try {
+        applyWidgetPreferences({ columns: { left: 6, right: 6 }, widgets, savedLayouts, activeLayoutId });
+        persistWidgetLayout();
+      } finally {
+        applyingSavedLayout = false;
+      }
+      layoutMenuStatus.textContent = `${preset?.name || custom.name} layout applied.`;
+      renderLayoutMenu();
+    }
+
+    layoutButton.addEventListener('click', () => {
+      if (!widgetPreferencesReady) return;
+      const open = layoutMenu.hidden;
+      layoutMenu.hidden = !open;
+      layoutButton.setAttribute('aria-expanded', String(open));
+      if (open) renderLayoutMenu();
+    });
+    document.addEventListener('pointerdown', event => {
+      if (!layoutPicker.contains(event.target) && !layoutMenu.hidden) {
+        layoutMenu.hidden = true;
+        layoutButton.setAttribute('aria-expanded', 'false');
+      }
+    });
+    layoutPicker.addEventListener('keydown', event => {
+      if (event.key === 'Escape' && !layoutMenu.hidden) {
+        layoutMenu.hidden = true;
+        layoutButton.setAttribute('aria-expanded', 'false');
+        layoutButton.focus();
+      }
+    });
+    saveLayoutToggle.addEventListener('click', () => {
+      saveLayoutForm.hidden = !saveLayoutForm.hidden;
+      if (!saveLayoutForm.hidden) layoutNameInput.focus();
+    });
+    saveLayoutForm.addEventListener('submit', event => {
+      event.preventDefault();
+      const name = layoutNameInput.value.trim();
+      const subtitle = layoutSubtitleInput.value.trim();
+      if (!name || name.length > 48 || !subtitle || subtitle.length > 120) {
+        layoutMenuStatus.textContent = 'Enter a layout name and subtitle within the displayed limits.';
+        return;
+      }
+      if (savedLayouts.length >= 20) {
+        layoutMenuStatus.textContent = 'You can save up to 20 custom layouts.';
+        return;
+      }
+      const id = `saved-${window.crypto.randomUUID()}`;
+      savedLayouts = [...savedLayouts, {
+        id, name, subtitle, columns: { left: 6, right: 6 },
+        widgets: JSON.parse(JSON.stringify(savedWidgetLayout)),
+      }];
+      activeLayoutId = id;
+      layoutNameInput.value = '';
+      layoutSubtitleInput.value = '';
+      saveLayoutForm.hidden = true;
+      layoutMenuStatus.textContent = `${name} layout saved to your account.`;
+      queueWidgetPreferences();
+      renderLayoutMenu();
+    });
 
     function restoreWidgetPreferences(discardRecovery = false) {
       if (restoreTask) return restoreTask;

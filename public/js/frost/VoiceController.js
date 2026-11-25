@@ -2937,7 +2937,7 @@ export class VoiceController {
             && routedProfiles.indexOf('home-control') === -1),
           webSearch: webSearchRequested,
           grounding: webSearchRequested ? 'web-search' : undefined,
-          timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC',
+          timeZone: window.SNFXTime.preferences.siteTimeZone,
         }),
       }, { timeoutMs: CHAT_TIMEOUT_MS, maxRetries: 1, retryOnTimeout: false });
       if (interrupted()) return;

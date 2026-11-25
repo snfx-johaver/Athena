@@ -335,7 +335,7 @@
         + esc(source.count == null ? 'Not measured' : source.count + ' observed') + '</strong>'
         + statusChip(status, source.stale ? 'stale' : source.state)
         + '<details><summary>Evidence</summary><p>' + esc(source.reason) + '</p><p>'
-        + esc(source.observedAt ? new Date(source.observedAt).toISOString() : 'No observation timestamp')
+        + esc(source.observedAt ? window.SNFXTime.dateTime(source.observedAt) : 'No observation timestamp')
         + '</p></details></div>';
     }).join('') + '</div><p class="arch-summary-detail">Partial coverage. Inventory, reachability and logging are different evidence.</p>';
   }
@@ -397,7 +397,7 @@
           }).join(' ') + '</div></div>';
       }).join('') + '</div><details class="arch-catalogue-note"><summary>Coverage &amp; dated placement</summary><p>'
       + esc(system.coverage.note) + '</p>'
-      + (inventory ? '<p>Placement / capacity inventory: ' + esc(inventory.checkedAt)
+      + (inventory ? '<p>Placement / capacity inventory: ' + esc(window.SNFXTime.date(inventory.checkedAt))
         + '. ' + esc(inventory.source) + '. Not a current health reading.</p>' : '') + '</details>';
     const links = state.topology?.configuration?.links;
     const currentLinks = links?.filter(link => link.state !== 'retired-reference');
@@ -637,7 +637,7 @@
       graph.nodes.find(n => n.id === host.from)?.label);
     if (node.observedHosts?.length) add('Host labels (logs only)', node.observedHosts.join(', '));
     const inventory = model.topology.system?.inventory;
-    if (inventory) add('Placement inventory date', inventory.checkedAt);
+    if (inventory) add('Placement inventory date', window.SNFXTime.date(inventory.checkedAt));
     for (const [key, value] of Object.entries(inventory?.hosts?.[node.id] || {})) {
       add('Capacity / ' + key, value === null ? 'Unmeasured' : value);
     }
@@ -672,7 +672,7 @@
     add('Endpoint source', config?.endpointSources?.[node.id]);
     if (provider || config?.origins?.[node.id]) {
       add('Configuration source', config.source);
-      add('Configuration read', config.checkedAt && new Date(config.checkedAt).toISOString());
+      add('Configuration read', config.checkedAt && window.SNFXTime.dateTime(config.checkedAt));
     }
     if (['direct', 'policy', 'hub'].includes(node.id)) {
       config?.mcp?.forEach(server => add('MCP ' + server.name,
@@ -819,13 +819,13 @@
     if (node.id === 'direct') {
       add('Process uptime (s)', process?.data?.uptime);
       add('Heap (MiB)', process?.data?.memHeapUsedMb);
-      add('Process readings received', process?.checkedAt && new Date(process.checkedAt).toISOString());
+      add('Process readings received', process?.checkedAt && window.SNFXTime.dateTime(process.checkedAt));
     }
     const pulse = model.readings.pulse;
     if (node.id === 'xtts') {
       add('Queue depth', pulse?.data?.queue?.xtts?.depth);
       add('Peak queue since process start', pulse?.data?.queue?.xtts?.maxDepth);
-      add('Queue received', pulse?.checkedAt && new Date(pulse.checkedAt).toISOString());
+      add('Queue received', pulse?.checkedAt && window.SNFXTime.dateTime(pulse.checkedAt));
     }
     if (['unraid', 'synology', 'unraid-storage', 'synology-storage'].includes(node.id)) {
       const widgets = model.readings.widgets;
@@ -879,7 +879,7 @@
         add('Last run activity', reading?.latestRun?.lastActivity);
         add('Last run warnings', reading?.latestRun?.warnings);
         add('Last run errors', reading?.latestRun?.errors);
-        add('Run summary received', media?.checkedAt && new Date(media.checkedAt).toISOString());
+        add('Run summary received', media?.checkedAt && window.SNFXTime.dateTime(media.checkedAt));
       }
     }
     if (node.routeState && (node.id === 'talk' || ['disabled', 'standby', 'unknown'].includes(node.routeState))) {
@@ -892,7 +892,7 @@
     const expired = measured && checkedAt && Date.now() - new Date(checkedAt).getTime() >= ttl;
     if (expired) evidence = { ...evidence, state: 'stale', badge: 'stale' };
     add('Evidence', evidence.source + ' / ' + evidence.reason);
-    add('Received / checked', checkedAt ? new Date(checkedAt).toISOString() : 'not measured');
+    add('Received / checked', checkedAt ? window.SNFXTime.dateTime(checkedAt) : 'not measured');
     add('Freshness', expired ? 'stale; refresh required' : checkedAt ? ago(Date.now() - new Date(checkedAt).getTime()) : 'unknown');
     const badge = evidence.badge || (evidence.source === 'loki' && evidence.state === 'live' ? 'logging'
       : evidence.source === 'loki' && evidence.reason === 'quiet-in-window' ? 'quiet'
@@ -1381,7 +1381,7 @@
     ].map(([name, value, checked, source, percent]) => {
       const measured = typeof value === 'number' && Number.isFinite(value);
       const stale = checked && Date.now() - checked >= 90000;
-      const title = source + (checked ? ' / ' + new Date(checked).toISOString() : ' / not measured');
+      const title = source + (checked ? ' / ' + window.SNFXTime.dateTime(checked) : ' / not measured');
       return '<div title="' + esc(title) + '"><span>' + name + '</span><strong>'
         + (measured ? Number(value.toFixed(1)) + (percent ? '%' : '') : 'Unmeasured')
         + (stale ? ' · stale' : '') + '</strong>'
@@ -1452,7 +1452,7 @@
     const stale = checkedAt && Date.now() - checkedAt >= 90000;
     const caption = measured ? Math.round(value) + '%' : '\u2014';
     return '<div class="arch-ollama-gauge" title="' + esc(checkedAt
-      ? 'Observed ' + new Date(checkedAt).toISOString() : 'Not measured') + '">'
+      ? 'Observed ' + window.SNFXTime.dateTime(checkedAt) : 'Not measured') + '">'
       + '<svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="32"/>'
       + '<circle cx="40" cy="40" r="32" stroke-dasharray="' + (measured ? value * 2.01 : 0) + ' 201"/></svg>'
       + '<div><strong>' + caption + '</strong><span>' + esc(label) + '</span>'

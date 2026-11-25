@@ -1,3 +1,5 @@
+import { widgetIcon } from './widgetIcons.js?v=3';
+
 export function validFloatingWidget(value) {
   return value && typeof value === 'object' && !Array.isArray(value)
     && Object.keys(value).length === 4
@@ -69,6 +71,7 @@ export function createFloatingWidgets({ onChange, document: doc = document, wind
       handle.setAttribute('aria-label', 'Resize floating widget. Use arrow keys to resize.');
       handle.title = 'Drag to resize. Use arrow keys to resize.';
       handle.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown ArrowLeft ArrowRight');
+      handle.appendChild(widgetIcon('expand', doc));
       panel.appendChild(handle);
       panel.addEventListener('scroll', pinResizeHandle, { passive: true });
     }

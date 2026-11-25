@@ -1,5 +1,5 @@
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=6';
-import { CONTROL_WIDGET_IDS, mountControlWidget } from './controlWidgets.js?v=3';
+import { CONTROL_WIDGET_IDS, mountControlWidget } from './controlWidgets.js?v=5';
 
 const factories = {
   'routing-flow': 'mountFrostRoutingWidget',

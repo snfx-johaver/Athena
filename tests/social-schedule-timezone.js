@@ -49,6 +49,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const siteTime = require('../public/utils/siteTime');
 
 const ROOT = path.join(__dirname, '..');
 const APP_JS = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
@@ -129,6 +130,7 @@ function frozenDate(nowMs) {
 function makeForm(tz, opts) {
   opts = opts || {};
   process.env.TZ = tz; // set before any Date work in the context
+  siteTime.configure({ siteTimeZone: tz, siteTimeFormat: '24' });
 
   const schedDate = { value: opts.date || '' };
   const schedTime = { value: opts.time === undefined ? '09:00' : opts.time };
@@ -139,6 +141,7 @@ function makeForm(tz, opts) {
 
   const sandbox = {
     console, Number, String, JSON, Intl,
+    window: { SNFXTime: siteTime },
     schedDate, schedTime, schedLabel, schedToggle,
     document: {
       querySelectorAll: () => [{
@@ -408,7 +411,7 @@ if (READY) {
       // rendered in the author's own zone.
       const expectedLabel =
         instant.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) +
-        ' at ' + f.sandbox.toTimeFieldValue(instant);
+        ' at ' + f.sandbox.toTimeFieldValue(instant) + ' (' + siteTime.preferences.siteTimeZone + ')';
 
       eq(label, expectedLabel,
         `the LABEL and the transmitted value denote the SAME instant -- ${c.tz} ${c.date} ${c.time}`);
@@ -456,6 +459,15 @@ if (READY) {
     ok(!/var endStr = end\.toISOString\(\)/.test(CAL_SRC[0]),
       'the calendar range end is a LOCAL calendar day, not a UTC one');
   }
+  const ampm = makeForm('Europe/Amsterdam', { date: '2026-09-17', time: '2:41 PM' });
+  siteTime.configure({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '12' });
+  eq(ampm.sandbox.getScheduledAt(), '2026-09-17T12:41:00.000Z',
+    'AM/PM composer input saves the site-zone instant');
+  ampm.sandbox.loadIntoForm({ scheduled_at: '2026-09-17T22:00:00.000Z' });
+  eq(ampm.schedTime.value, '12:00 AM', 'editing midnight displays AM rather than a 24-hour value');
+  eq(ampm.sandbox.getScheduledAt(), '2026-09-17T22:00:00.000Z',
+    'AM/PM midnight roundtrips without drifting');
+  siteTime.configure({});
 }
 
 console.log(`\npassed ${passed}   failed ${failed}`);

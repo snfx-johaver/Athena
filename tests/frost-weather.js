@@ -88,6 +88,8 @@ const forecastPayload = {
     temperature_2m_max: [16.2, 15.1, 14.4, 17.8, 13.9],
     temperature_2m_min: [9.1, 8.8, 7.5, 10.2, 8.1],
     precipitation_probability_max: [20, 30, 80, 5, 90],
+    sunrise: ['2026-09-25T06:30', '2026-09-26T06:31', '2026-09-27T06:33', '2026-09-28T06:35', '2026-09-29T06:36'],
+    sunset: ['2026-09-25T19:30', '2026-09-26T19:28', '2026-09-27T19:26', '2026-09-28T19:24', '2026-09-29T19:22'],
   },
   hourly: {
     time: ['2026-09-25T22:00', '2026-09-25T23:00', '2026-09-26T00:00', '2026-09-26T01:00', '2026-09-26T02:00', '2026-09-26T03:00'],
@@ -111,9 +113,14 @@ ok(currentWeatherAnswer('What is the weather and time?', forecast) === null
   'combined and other-location weather questions remain on the normal chat route');
 ok(forecast.days.length === 5 && forecast.days[2].precipitationPercent === 80,
   'five daily forecasts survive normalization');
+ok(forecast.days[1].sunrise === '2026-09-26T04:31:00.000Z'
+  && forecast.days[1].sunset === '2026-09-26T17:28:00.000Z',
+  'provider-local sunrise and sunset are normalized to instants for site-time display');
 ok(weatherCodeInfo(95, true).label === 'Thunderstorm', 'WMO weather codes get human labels');
 ok(url.searchParams.get('hourly') === 'temperature_2m,weather_code,precipitation_probability,is_day',
   'hourly temperature, condition, rain probability and day/night come from the provider');
+ok(url.searchParams.get('daily').includes('sunrise') && url.searchParams.get('daily').includes('sunset'),
+  'daily forecast requests solar times for the clock widget');
 ok(forecast.hours.length === 5 && forecast.hours[0].time === '2026-09-25T23:00'
   && forecast.hours[1].time === '2026-09-26T00:00',
   'next five hours use provider-local time across midnight, independent of server timezone');
@@ -157,11 +164,18 @@ function weatherHarness() {
   const start = frost.indexOf("    const weatherPanel = document.createElement('section');");
   const end = frost.indexOf('    // ---- Site telemetry panel', start);
   assert.ok(start > 0 && end > start);
-  return new Function('document', `${frost.slice(start, end)}
-    return { renderWeather, renderWeatherError, weatherForecast, weatherViewButtons };`)({ createElement: node });
+  const solarTimes = [];
+  const siteTime = require('../public/utils/siteTime');
+  siteTime.configure({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '24' });
+  const ui = new Function('document', 'window', 'renderSolarTime', `${frost.slice(start, end)}
+    return { renderWeather, renderWeatherError, weatherForecast, weatherViewButtons };`)(
+    { createElement: node }, { SNFXTime: siteTime }, data => solarTimes.push(data));
+  ui.solarTimes = solarTimes;
+  return ui;
 }
 const ui = weatherHarness();
 ui.renderWeather(forecast);
+ok(ui.solarTimes.at(-1) === forecast.days[0], 'weather refresh supplies solar times to the clock widget');
 ok(ui.weatherForecast.children.length === 5 && ui.weatherViewButtons.get('daily').attributes['aria-pressed'] === 'true',
   'actual widget defaults to daily with pressed-state accessibility');
 ui.weatherViewButtons.get('hourly').listeners.click();
@@ -200,6 +214,10 @@ ok(clockAttach > -1 && weatherDefinition > clockAttach
   && /widgetManager\.attach\(weatherPanel, 'left'\)/.test(frost)
   && /railLeft\.appendChild\(weatherPanel\)/.test(frost),
   'weather is defined after the clock and supports managed and standalone left rails');
+const clockRegistration = frost.indexOf("registerWidget(clockPanel, 'clock', 'left')");
+const weatherRegistration = frost.indexOf("registerWidget(weatherPanel, 'weather', 'left')");
+ok(clockRegistration > -1 && weatherRegistration > clockRegistration,
+  'the weather widget registers after the clock in the shared rail');
 ok(/if \(active\) \{[^]*?startWeather\(\)[^]*?\} else \{[^]*?stopWeather\(\)/.test(frost),
   'weather polling starts and stops with command-center visibility');
 ok(/setTimeout\(\(\) => runWeather\(generation\), minutes \* 60 \* 1000\)/.test(frost),

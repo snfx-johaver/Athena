@@ -1,5 +1,6 @@
 (function (root) {
   'use strict';
+  const siteTime = typeof module !== 'undefined' && module.exports ? require('../utils/siteTime') : root.SNFXTime;
   const boardProducts = typeof module !== 'undefined' && module.exports
     ? require('./frost/boardProducts') : root.SNFXBoardProducts;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
@@ -151,10 +152,10 @@
   function date(value) {
     const parsed = new Date(/^\d{4}-\d{2}-\d{2}$/.test(value) ? `${value}T12:00:00` : value);
     if (!Number.isFinite(parsed.getTime())) return 'Unknown';
-    return new Intl.DateTimeFormat(undefined, {
+    return siteTime.format(value, {
       month: 'short', day: 'numeric', year: 'numeric',
       ...(/^\d{4}-\d{2}-\d{2}$/.test(value) ? {} : { hour: '2-digit', minute: '2-digit' }),
-    }).format(parsed);
+    });
   }
   function link(url, label, name = 'open', className = 'eb-link') {
     const href = safeUrl(url);

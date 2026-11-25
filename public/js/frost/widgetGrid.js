@@ -1,7 +1,7 @@
 export function packWidgetColumns(items, count, gap = 12) {
   const queues = Array.from({ length: count }, () => []);
   for (const item of items) {
-    const span = Math.min(item.span, count);
+    const span = item.span === 'full' ? count : Math.min(item.span, count);
     const column = Math.min(item.column, count - span);
     queues[column].push({ ...item, column, span });
   }
@@ -44,7 +44,9 @@ export function createWidgetGrid() {
   return {
     layout(rail, count, placements) {
       const items = placements.map(item => ({
-        ...item, span: Math.min(item.span, count), column: Math.min(item.column, count - Math.min(item.span, count)),
+        ...item,
+        span: item.span === 'full' ? count : Math.min(item.span, count),
+        column: Math.min(item.column, count - (item.span === 'full' ? count : Math.min(item.span, count))),
       }));
       const spanning = items.some(item => item.span > 1);
       rail.classList.toggle('is-spanning', spanning);

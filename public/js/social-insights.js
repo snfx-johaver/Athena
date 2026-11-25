@@ -266,7 +266,7 @@
     function render() {
       if (!data) return;
       el('siContent').innerHTML = buildView(data, tab, cumulative);
-      el('siPeriod').textContent = `${dateLabel(data.range.start)} \u2013 ${dateLabel(data.range.end)} \u00b7 updated ${new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }).format(new Date(data.generatedAt))}`;
+      el('siPeriod').textContent = `${dateLabel(data.range.start)} \u2013 ${dateLabel(data.range.end)} \u00b7 updated ${window.SNFXTime.time(data.generatedAt, { hour: 'numeric', minute: '2-digit' })}`;
       el('siSources').innerHTML = [['LinkedIn', data.linkedin], ['Google Analytics', data.website], ['Publishing', data.publishing]]
         .map(([name, source]) => `<span class="si-source" data-state="${escape(source.state)}" title="${escape([source.accountName, source.message || 'Report available'].filter(Boolean).join(' \u00b7 '))}">${escape(name)}${source.connectionScope === 'shared' ? ' \u00b7 Shared' : ''} \u00b7 ${escape(source.state === 'ready' ? 'Connected' : source.state.replace(/_/g, ' '))}</span>`).join('');
       if (tab === 'website' && data.website.state === 'ready') explorer(el('siPageExplorer'), data.website.pages.rows, false);

@@ -1,5 +1,6 @@
 (function (root) {
   'use strict';
+  const siteTime = typeof module !== 'undefined' && module.exports ? require('../utils/siteTime') : root.SNFXTime;
   const executive = typeof module !== 'undefined' && module.exports ? require('./media-executive') : root.SNFXMediaExecutive;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -90,10 +91,10 @@
         : policy.maxRuntimeHours ? escape(policy.maxRuntimeHours) + 'h' : 'no fixed deadline'}</span>
       <span>No progress: ${policy.stallMinutes === undefined ? 'not configured' : escape(policy.stallMinutes) + ' min'}</span>
       <span>Automatic: ${policy.automatic ? 'enabled' : 'off'}</span>
-      <span>Weekdays ${escape(policy.weekdays.start)}-${escape(policy.weekdays.end)}</span>
-      <span>Weekends ${escape(policy.weekend.start)}-${escape(policy.weekend.end)}</span>
+      <span>Weekdays ${escape(siteTime.clockInput(policy.weekdays.start))}-${escape(siteTime.clockInput(policy.weekdays.end))}</span>
+      <span>Weekends ${escape(siteTime.clockInput(policy.weekend.start))}-${escape(siteTime.clockInput(policy.weekend.end))}</span>
       <span>Window: ${data.inWindow ? 'open' : 'closed'}</span>
-      <span>Override: ${data.overrideUntil > Date.now() ? escape(new Date(data.overrideUntil).toLocaleString()) : 'off'}</span>
+      <span>Override: ${data.overrideUntil > Date.now() ? escape(siteTime.dateTime(data.overrideUntil)) : 'off'}</span>
       <a href="/admin/#integrations/media">Edit in Admin</a>
       ${control('Apply saved Admin policy', 'settings', 'data-mb-action="apply-policy"')}
       ${control('Open a two-hour processing window', 'play', 'data-mb-action="override" data-mb-hours="2"')}<span>2h</span>

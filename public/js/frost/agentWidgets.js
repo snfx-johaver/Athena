@@ -152,7 +152,7 @@ export function agentRows(key, data) {
           members.map(node => node.label || node.id).join(', ') || 'Unavailable']);
       }
       rows.push(['Placement inventory', system.inventory?.checkedAt
-        ? `${system.inventory.checkedAt} (dated; not health)` : 'Unavailable']);
+        ? `${globalThis.SNFXTime.date(system.inventory.checkedAt)} (dated; not health)` : 'Unavailable']);
     }
     const live = map?.fresh ? data.architecture?.live : null;
     rows.push(
@@ -168,7 +168,7 @@ export function agentRows(key, data) {
     rows.push(
       ['Unraid resources', `CPU ${percent(metrics?.unraid?.cpuPercent)} / GPU ${percent(metrics?.unraid?.gpuPercent)} / storage ${percent(metrics?.unraid?.diskPercent)}`],
       ['Synology resources', `CPU ${percent(metrics?.synology?.cpuPercent)} / memory ${percent(metrics?.synology?.memoryPercent)} / storage ${percent(metrics?.synology?.diskPercent)}`],
-      ['Host readings received', data.stack?.checkedAt || 'Unavailable'],
+      ['Host readings received', data.stack?.checkedAt ? globalThis.SNFXTime.dateTime(data.stack.checkedAt) : 'Unavailable'],
       ['HA read-only adapter', data.stack?.homeAssistant?.status || 'Unavailable'],
       ['Gateway connection', data.gateway?.openclaw?.reachable === true
         ? `Protocol reachable${data.gateway.openclaw.version ? ' / ' + data.gateway.openclaw.version : ''}${data.gateway.openclaw.cached ? ' (cached)' : ''}`
@@ -248,7 +248,7 @@ export function agentRows(key, data) {
         ? `${money(quote.dayLow)} - ${money(quote.dayHigh)}` : 'Unavailable'],
       ['52-week range', quote && number(quote.fiftyTwoWeekLow) !== null && number(quote.fiftyTwoWeekHigh) !== null
         ? `${money(quote.fiftyTwoWeekLow)} - ${money(quote.fiftyTwoWeekHigh)}` : 'Unavailable'],
-      ['Quote time', quote ? `${quote.asOf}${quote.stale ? ' (stale)' : ''}` : 'Unavailable'],
+      ['Quote time', quote?.asOf ? `${globalThis.SNFXTime.dateTime(quote.asOf)}${quote.stale ? ' (stale)' : ''}` : 'Unavailable'],
     );
   }
   if (key === 'sentinel') {
@@ -285,7 +285,8 @@ export function agentRows(key, data) {
   rows.push(['Latest report', latest
     ? String(latest.synopsis?.headline || latest.title || 'Untitled').slice(0, 140)
     : boards ? 'Under construction: no accepted report' : 'Unavailable']);
-  if (latest) rows.push(['Report dated', latest.published_at || latest.updated_at || 'Unknown']);
+  if (latest) rows.push(['Report dated', latest.published_at || latest.updated_at
+    ? globalThis.SNFXTime.dateTime(latest.published_at || latest.updated_at) : 'Unknown']);
   rows.push(['Recent task', tasks ? tasks.length ? tasks[0].status || 'Unavailable' : 'None in latest 100 tasks' : 'Unavailable']);
   if (OPENCLAW_AGENTS.has(key)) {
     const gateway = data.gateway?.openclaw;
@@ -655,7 +656,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
           readings.className = 'frost-cc-agent-kpis';
           for (const kpi of report.kpis) {
             const reading = document.createElement('div');
-            reading.title = `Reported observation: ${kpi.measured_at}; not a new source read`;
+            reading.title = `Reported observation: ${window.SNFXTime.dateTime(kpi.measured_at)}; not a new source read`;
             reading.append(text('dt', '', kpi.label), text('dd', '', `${kpi.value}${kpi.unit ? ' ' + kpi.unit : ''}`));
             readings.append(reading);
           }
@@ -663,11 +664,11 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
         }
         if (Number.isFinite(Date.parse(report.asOf))) {
           const date = new Date(report.asOf);
-          const time = text('time', 'frost-cc-agent-report-date', `Assessed ${date.toLocaleString([], {
+          const time = text('time', 'frost-cc-agent-report-date', `Assessed ${window.SNFXTime.dateTime(date, {
             month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
           })}`);
           time.dateTime = date.toISOString();
-          time.title = `Publisher assessment: ${date.toISOString()}; fetching this widget does not refresh its evidence`;
+          time.title = `Publisher assessment: ${window.SNFXTime.dateTime(date)}; fetching this widget does not refresh its evidence`;
           preview.append(time);
         }
         if (report.sources) {
@@ -806,7 +807,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
     const checked = key === 'curator' ? current.media?.checkedAt : key === 'grid' ? current.architecture?.checkedAt : current.boards?.checkedAt;
     const validTime = checked && Number.isFinite(new Date(checked).getTime());
     footer.textContent = validTime
-      ? new Date(checked).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : '\u2014';
+      ? window.SNFXTime.time(checked, { hour: '2-digit', minute: '2-digit' }) : '\u2014';
     footer.title = validTime ? `Source read: ${new Date(checked).toISOString()}; not report freshness` : 'No current snapshot';
   }
 

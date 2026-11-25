@@ -5,7 +5,7 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  let identity = { assistantName: 'ATHENA', userDisplayName: '' };
+  let identity = { assistantName: 'ATHENA', userDisplayName: 'Operator', greetings: ['Hello, {name}.'] };
 
   function configure(value = {}) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return;
@@ -13,10 +13,15 @@
       assistantName: typeof value.assistantName === 'string' && value.assistantName.trim()
         ? value.assistantName.trim()
         : 'ATHENA',
-      userDisplayName: typeof value.userDisplayName === 'string'
-        ? value.userDisplayName.trim()
-        : '',
+      userDisplayName: typeof value.userDisplayName === 'string' && value.userDisplayName.trim()
+        ? value.userDisplayName.trim() : 'Operator',
+      greetings: Array.isArray(value.greetings) && value.greetings.length
+        ? value.greetings : ['Hello, {name}.'],
     };
+  }
+  function greeting(index = 0) {
+    const template = identity.greetings[Math.abs(Math.floor(index)) % identity.greetings.length];
+    return template.replace(/\{name\}/g, () => userName());
   }
 
   function assistantName() {
@@ -120,7 +125,7 @@
     return null;
   }
 
-  const api = { configure, written, voice, simpleCommandKind, simpleReply };
+  const api = { configure, greeting, written, voice, simpleCommandKind, simpleReply };
   Object.defineProperty(api, 'core', { enumerable: true, get: core });
   return Object.freeze(api);
 }));

@@ -66,6 +66,7 @@ async function checkAppearanceNavigation() {
       location: { get hash() { return hash; } },
       history: { replaceState: (_state, _title, value) => { hash = value; } },
       scrollTo() {}, setTimeout: callback => callback(),
+      SNFXTime: { ready: Promise.resolve() },
       SNFXAccountSecurity: { load() { securityLoads++; } },
     },
     closeMobileMenu() {}, adminPanelGroups: { design: 'appearance' }, panelLabels: { design: 'Theme' },
@@ -325,7 +326,7 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
 test('page controls live under Content and visual controls under Layout & Theme', () => {
   const panels = Object.fromEntries([...html.matchAll(/<div class="panel" id="panel-([^"]+)">([\s\S]*?)(?=\n      (?:<div class="panel"|<section class="panel"|<!--)|$)/g)]
     .map(match => [match[1], match[2]]));
-  for (const id of ['set-accent', 'set-theme', 'set-default-jellyfish', 'set-default-bubbles',
+  for (const id of ['set-accent', 'set-default-jellyfish', 'set-default-bubbles',
     'set-default-snowflakes', 'set-default-coderain', 'set-default-theme']) {
     assert(panels.design.includes(`id="${id}"`), `${id} belongs in Theme`);
     assert(!panels.settings.includes(`id="${id}"`), `${id} must leave general settings`);
@@ -336,7 +337,12 @@ test('page controls live under Content and visual controls under Layout & Theme'
   assert.match(js, /layout: 'content'/);
   assert.match(js, /design: 'appearance'/);
   assert.doesNotMatch(html, /id="panel-appearance"|data-panel="appearance"|href="#appearance"/);
-  assert.match(panels.design, /<h3>Colors<\/h3>/);
+  assert.match(panels.design, /<h3>Theme &amp; Colors<\/h3>/);
+  assert.match(panels.design, /id="instance-color-mode"/);
+  assert.strictEqual(html.split('id="instance-color-mode"').length - 1, 1,
+    'color mode has one authoritative control');
+  assert.doesNotMatch(panels.design, /id="set-theme"/,
+    'the legacy Colors mode selector is removed');
   assert.match(panels.design, /<h3>Visual Feature Defaults<\/h3>/);
   assert.doesNotMatch(html, /data-panel="models3d"|id="panel-models3d"|id="set-main-model"/);
   for (const id of ['instance-model-override', 'instance-spine-model-override',
@@ -481,14 +487,21 @@ async function checkSplitDefaults() {
   const settings = { accentColor: '#123456', theme: 'light', siteName: 'Local instance',
     themeProfiles: { frost: { design: { modelOverride: 'local.glb', glowingEyes: true } } } };
   const context = {
-    window: { dispatchEvent() {} },
+    window: { dispatchEvent() {}, SNFXTime: {
+      ready: Promise.resolve(),
+      configure: () => ({ siteTimeZone: 'Etc/UTC', siteTimeFormat: '24h' }),
+    } },
     CustomEvent: class {},
-    document: { getElementById: id => nodes[id] ||= {
+    document: { createElement: () => ({ value: '', textContent: '' }),
+      getElementById: id => nodes[id] ||= {
       value: '', style: {}, addEventListener(name, handler) { this[name] = handler; },
+      replaceChildren(...children) { this.children = children; },
     } },
     headers: () => ({}),
     fetch: async (url, options) => {
-      if (url === '/api/admin/settings' && !options.method) return { json: async () => ({ ...settings, defaults: current }) };
+      if (url === '/api/admin/settings' && !options.method) return {
+        ok: true, json: async () => ({ ...settings, defaults: current }),
+      };
       if (url === '/api/songs') return { json: async () => [] };
       assert.strictEqual(url, options.method === 'PUT' ? '/api/admin/settings' : '/api/settings/public');
       if (options.method !== 'PUT') return {
@@ -541,14 +554,12 @@ async function checkSplitDefaults() {
   }
   await context.loadSettings();
   assert.strictEqual(nodes['set-accent'].value, '#123456');
-  assert.strictEqual(nodes['set-theme'].value, 'light');
   assert.strictEqual(nodes['set-default-snowflakes'].value, 'on');
   nodes['set-accent'].value = '#abcdef';
-  nodes['set-theme'].value = 'dark';
   nodes['save-appearance-btn'].click();
   for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
   assert.strictEqual(settings.accentColor, '#abcdef');
-  assert.strictEqual(settings.theme, 'dark');
+  assert.strictEqual(settings.theme, 'light', 'accent save must not overwrite the removed duplicate color-mode setting');
   nodes['set-default-bubbles'].value = 'on';
   nodes['set-default-coderain'].value = 'on';
   nodes['save-visual-defaults-btn'].click();
