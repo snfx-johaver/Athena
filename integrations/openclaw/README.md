@@ -489,6 +489,41 @@ status and dispatch acceptance do not expose provider queue/generation timing;
 these measurements distinguish app-side setup from later native work without
 claiming a model-start timestamp.
 
+Native replies preserve images, audio, video and downloadable files, including
+media-only responses. Athena discovers assistant-delivered artifacts through
+OpenClaw's `artifacts.list` API, scoped to the exact native session and run;
+uploads and tool observations are not treated as generated results. Terminal
+task metadata retains media references, while reopened chats read native history
+and artifacts rather than mirroring native artifact bytes into Athena's database.
+Small inline raster images remain supported and retained as a fallback when no
+artifact API is advertised.
+Unavailable media and failed discovery are displayed explicitly, not silently
+replaced by captions.
+
+Local-model mode (Ollama/vLLM) does not offer media-generation services. Native
+candidates deny `image_generate`, `music_generate`, `video_generate` and `tts`
+for those providers, including existing exact-model policy overrides; frontier
+policies and other tools remain unchanged. Guidance also avoids offering document
+generation services in local mode or switching to cloud automatically.
+Confirmed local text replies and text-only local history skip artifact discovery,
+so unavailable media APIs do not turn ordinary chat into attachment errors.
+Existing attachments remain readable, and Athena's application voice playback
+is unchanged. These changes require deploying Athena and applying the reviewed
+native configuration/guidance; they do not modify a running Gateway by themselves.
+
+Downloads use owner-bound native conversation handles and `artifacts.download`.
+Gateway-signed HTTP tickets remain server-side; Athena accepts only the configured
+Gateway's native media routes for proxying, rejects upstream redirects, and bounds
+each proxied download to 64 MB. Native remote HTTP(S) artifact URLs are redirected
+to the browser, never fetched by Athena or given Gateway credentials.
+Remote previews remain subject to the existing site CSP; their open/download
+links remain available without relaxing that policy.
+Images display inline; audio/video have playback controls and files have
+download links. Reasoning and tool-call blocks are not copied into the reply.
+Changing a chat model does not install or configure image/audio/video providers:
+the selected native agent's existing tools, accounts, grants and approvals still
+determine which generation capabilities are available.
+
 Validated native answer previews feed the existing browser speech pipeline for
 typed and voice-input turns; speech no longer waits for terminal reconciliation.
 The first phrase can start at a sentence boundary after 16 characters, with

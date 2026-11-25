@@ -316,6 +316,7 @@ const { createAgentRouter } = require('./lib/agentRouter');
 const { isKeeperKnowledgeWorkflowEnabled } = require('./lib/keeperKnowledgeWorkflow');
 const { createChatHistoryRouter } = require('./lib/chatHistoryRouter');
 const { createNativeConversations } = require('./lib/nativeConversations');
+const { downloadReplyMedia } = require('./lib/nativeReplyMedia');
 const { createChatHistoryRepository } = require('./migrate/chatHistoryRepository');
 const { createWidgetLayoutRouter, microsoftWidgetOwner, widgetAccountScope } = require('./lib/widgetLayout');
 const { createAgentDispatcher } = require('./lib/jobs/agentDispatch');
@@ -370,6 +371,7 @@ const agentFabricService = createAgentFabric({
   readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
   persistNativeAnswers: (owner, id) => createChatHistoryRepository(dal.getPool()).recoverNativeAnswers(owner, id),
   validateModel: validateOpenclawModel,
+  downloadMedia: (raw, options) => downloadReplyMedia(raw, getGatewayEnv().OPENCLAW_GATEWAY_URL, options),
   readEnabledWidgets: () => frostEnabledWidgetIds(),
   adapters: createRuntimeAdapters({
     nativeAgentAdmission: createNativeAgentAdmission({

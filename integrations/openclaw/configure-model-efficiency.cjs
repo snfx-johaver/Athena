@@ -21,6 +21,8 @@ const NATIVE_TOOL_GUIDANCE = [
   'Start with small result counts and focused excerpts; expand only to resolve a specific gap. Stop when sufficient evidence answers the request. Do not fetch more sources merely to lengthen an adequate answer.',
   'Keep ordinary answers brief. Investigation may use more context and steps, but must make evidence-driven progress. Correct a failed call once using its schema; report a persistent blocker instead of repeating an unchanged attempt.',
   'Complete requested presentation and effects through the existing native tools and lifecycle on both short and long turns. Preserve widgets, real browser interaction, voice, attachments, approvals, cancellation and durable continuation. Widget creation is not browser navigation, a UI request is not rendering proof, and a reply is not action evidence.',
+  'When the selected model is local (Ollama or vLLM), do not offer or discover image, audio, video or document generation services, switch to a cloud model, or attempt unavailable generation tools. If asked, explain briefly that generation is unavailable in local-model mode and a capable frontier model must be selected explicitly. Ordinary local replies, existing attachments and application voice playback remain usable.',
+  'For requested images, audio, video or documents with a non-local model, discover and use the available native generation or file tools and return their actual media attachments or artifacts. A caption, emoji or description is not the requested file. If the required provider or capability is unavailable, state that explicitly; selecting a frontier chat model does not configure a media provider or authorize new access.',
 ].join('\n');
 
 function configureExecutionEfficiency(source, {

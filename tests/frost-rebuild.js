@@ -131,7 +131,9 @@ check('native candidate enables authorized Workshop learning without changing ot
   assert.deepEqual(candidate.skills, workshopEnabledSkills(source.skills));
   assert.equal(candidate.skills.workshop.autonomous.mode, 'auto');
   assert.deepEqual(candidate.tools.alsoAllow, source.tools.alsoAllow);
-  assert.deepEqual(candidate.tools.byProvider, source.tools.byProvider);
+  for (const [provider, policy] of Object.entries(source.tools.byProvider)) {
+    assert.deepEqual(candidate.tools.byProvider[provider], policy);
+  }
   assert.deepEqual(candidate.plugins.allow, source.plugins.allow);
   assert.deepEqual(candidate.auth, source.auth);
 });
@@ -722,7 +724,10 @@ check('complete native target preserves connections but replaces active guidance
       keeperEndpoint: 'https://snfx.example.test/api/frost/keeper-native',
       useGenericGuidance: true,
     });
-    assert.deepEqual(target.config.tools, { ...source.tools, profile: 'full' });
+    assert.deepEqual(target.config.tools, { ...source.tools, profile: 'full', byProvider: {
+      ollama: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
+      vllm: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
+    } });
     assert.deepEqual(target.config.skills, workshopEnabledSkills(source.skills));
     assert.equal(target.manifest.skillLearningPolicy,
       'user-authorized-native-workshop-auto; preserve-other-skill-settings');
