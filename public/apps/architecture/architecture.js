@@ -392,7 +392,8 @@
             const evidence = routingEvidence(node);
             return '<button type="button" class="arch-pill" data-arch-component="' + esc(node.id)
               + '" title="' + esc(node.detail + ' / ' + evidence.source + ': ' + evidence.reason) + '">'
-              + esc(node.label) + ' ' + statusChip(evidence.state, evidence.badge) + '</button>';
+              + '<span>' + esc(node.label) + endpointLabel(node) + '</span> '
+              + statusChip(evidence.state, evidence.badge) + '</button>';
           }).join(' ') + '</div></div>';
       }).join('') + '</div><details class="arch-catalogue-note"><summary>Coverage &amp; dated placement</summary><p>'
       + esc(system.coverage.note) + '</p>'
@@ -401,7 +402,8 @@
     const links = state.topology?.configuration?.links;
     const currentLinks = links?.filter(link => link.state !== 'retired-reference');
     if (Array.isArray(currentLinks) && ['all', 'configured'].includes(state.statusFilter)) el.innerHTML += '<h3>Application connections</h3><p class="arch-summary-detail">configured, not health-probed</p><p>'
-      + (currentLinks.length ? currentLinks.map(link => pill(link.name)).join(' ')
+      + (currentLinks.length ? currentLinks.map(link => '<span class="arch-pill"><span>'
+        + esc(link.name) + endpointLabel({ id: link.name, label: link.name }) + '</span></span>').join(' ')
         : 'No infrastructure links configured.')
       + '</p>';
     if (focused) el.querySelector('[data-arch-component="' + focused + '"]')?.focus({ preventScroll: true });
@@ -528,6 +530,56 @@
       : model.topology?.routing;
   }
 
+  function componentEndpoints(node, model = state) {
+    const config = model.topology?.configuration;
+    const normalize = value => String(value || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+    const names = new Set([node.id, node.label, node.container, node.upstream].filter(Boolean).map(normalize));
+    const origins = [config?.origins?.[node.id]];
+    const address = config?.addresses?.[node.id];
+    for (const link of config?.links || []) {
+      if (link.state !== 'retired-reference' && names.has(normalize(link.name))) origins.push(link.origin);
+    }
+    if (node.upstream) {
+      for (const server of config?.mcp || []) {
+        if (normalize(server.name) === normalize(node.upstream)) origins.push(server.origin);
+      }
+    }
+    if (node.id === 'hub') {
+      const origin = model.status?.hubOrigin;
+      if (origin) origins.push(origin);
+      else if (config?.hubCandidates?.length === 1) origins.push(config.hubCandidates[0]);
+    }
+    const endpoints = origins.filter(Boolean).flatMap(origin => {
+      try {
+        const url = new URL(origin);
+        const port = url.port || ({ 'http:': '80', 'https:': '443', 'ws:': '80', 'wss:': '443' })[url.protocol];
+        return port ? [url.hostname + ':' + port] : [];
+      } catch { return []; }
+    });
+    if (address?.host && Number.isInteger(address.port) && address.port > 0 && address.port <= 65535
+        && !address.host.startsWith('/')) {
+      const host = address.host.includes(':') && !address.host.startsWith('[') ? '[' + address.host + ']' : address.host;
+      endpoints.push(host + ':' + address.port);
+    }
+    return [...new Set(endpoints)];
+  }
+
+  function endpointLabel(node, model = state) {
+    const endpoints = componentEndpoints(node, model);
+    return endpoints.length ? '<small class="arch-component-endpoint">' + esc(endpoints.join(', ')) + '</small>' : '';
+  }
+
+  function paintEndpoints(host, model = state) {
+    const nodes = [...(model.topology?.system?.nodes || []), ...(model.topology?.routing?.nodes || [])];
+    host.querySelectorAll('[data-arch-node]').forEach(dot => {
+      const title = dot.closest('.node')?.querySelector('.t');
+      if (!title) return;
+      title.querySelector('.arch-component-endpoint')?.remove();
+      const node = nodes.find(node => node.binding === dot.getAttribute('data-arch-node'));
+      if (node) title.insertAdjacentHTML('beforeend', endpointLabel(node, model));
+    });
+  }
+
   function routingPoint(node, model = state) {
     const state = model;
     if (state.routing.mode === 'flat') return { x: node.x, y: node.y, scale: 1, depth: 0 };
@@ -567,6 +619,7 @@
       }
     };
     add('Purpose', node.detail);
+    add('Address / port', componentEndpoints(node, model).join(', '));
     add('Container state', evidence.containerState);
     add('Inventory endpoint', evidence.endpoint);
     add('Application health', evidence.applicationHealth);
@@ -919,7 +972,6 @@
       Object.assign(model, section, { error: null });
       if (readings) Object.assign(model.readings, readings);
       if (changed) {
-        clearUniverses(container);
         renderTabContent(container.querySelector('.arch-panel'), flowTab, model);
       }
       container.dataset.archRevision = model.status.revision;
@@ -1090,6 +1142,7 @@
     if (model.routing.mode === '3d' && window.ArchitectureUniverse) {
       const options = {
         graph, evidence: node => routingEvidence(node, model), factLabels: FACT_LABELS, metrics: compactMetrics(model),
+        endpoints: node => componentEndpoints(node, model),
         select(id) { model.routing.selected = id; if (id) readComponentMedia(id, model); },
         flat() {
           Object.assign(model.routing, { mode: 'flat', zoom: 1, fit: model.routing.embedded === true });
@@ -1248,6 +1301,7 @@
       const lifted = view.mode === '3d';
       const selected = node.id === view.selected;
       const evidence = routingEvidence(node, model);
+      const endpoints = componentEndpoints(node, model).join(', ');
       const subtitle = routingSubtitle(node, evidence);
       const sourceLabel = {
         'infrastructure widget providers': 'host metrics',
@@ -1264,7 +1318,9 @@
         + (lifted ? '<rect class="arch-routing-plinth" x="' + (-half + 12) + '" y="-63" width="' + (half * 2) + '" height="110" rx="10"/>' : '')
         + '<rect x="' + (-half) + '" y="-50" width="' + (half * 2) + '" height="110" rx="10"/>'
         + '<text class="arch-routing-name" text-anchor="middle" y="-22">' + esc(node.label) + '</text>'
-        + '<text class="arch-routing-detail" text-anchor="middle" y="1">'
+        + (endpoints ? '<text class="arch-routing-endpoint" text-anchor="middle" y="-4">'
+          + esc(endpoints) + '</text>' : '')
+        + '<text class="arch-routing-detail" text-anchor="middle" y="' + (endpoints ? '14' : '1') + '">'
           + esc(subtitle.length > 38 ? subtitle.slice(0, 35) + '...' : subtitle) + '</text>'
         + '<text class="arch-routing-status ' + (STATE_CLASS[evidence.state] || 'is-unknown')
           + '" text-anchor="middle" y="30">' + esc(evidence.badge + ' / ' + sourceLabel) + '</text>'
@@ -1293,7 +1349,7 @@
     const selection = root.querySelector('.arch-routing-selection');
     selection.hidden = true;
     selection.innerHTML = selected
-      ? '<h3>' + esc(selected.label) + '</h3><dl class="arch-routing-facts">'
+      ? '<h3>' + esc(selected.label) + '</h3>' + endpointLabel(selected, model) + '<dl class="arch-routing-facts">'
         + routingEvidence(selected, model).rows.map(([key, value]) => '<div><dt>' + esc(FACT_LABELS[key] || key) + '</dt><dd>'
           + esc(value) + (['cpuPercent', 'gpuPercent', 'gpuMemoryPercent', 'diskPercent', 'memoryPercent'].includes(key)
             && Number.isFinite(Number(value)) ? '<progress max="100" value="' + Number(value)
@@ -1308,7 +1364,7 @@
     const dialog = root.querySelector('.arch-component-dialog');
     if (dialog?.open && selected) paintComponentDialog(root, selected, model.dialogTitleId);
     else if (dialog?.open) root.querySelector('.arch-component-body').innerHTML =
-      '<h3 id="arch-component-title">Component not currently observed</h3>'
+      '<h3 id="' + esc(model.dialogTitleId || 'arch-component-title') + '">Component not currently observed</h3>'
       + '<p>This component is absent from the current discovery snapshot. A quiet or unavailable log window does not prove it is down.</p>';
     if (typeof model.afterPaint === 'function') model.afterPaint();
   }
@@ -1677,6 +1733,13 @@
   }
 
   function renderTabContent(panel, tab, model = state) {
+    // Keep the live viewer (camera, HUD and modal) while replacing snapshot documentation.
+    const viewer = tab.id === 'flow' && panel.dataset.archTab === 'flow'
+      ? panel.querySelector('.arch-routing') : null;
+    const dialog = viewer?.querySelector('.arch-component-dialog');
+    const reopen = dialog?.open === true;
+    if (reopen) dialog.close();
+    if (viewer) viewer.remove();
     panel.innerHTML = tab.html;
     panel.dataset.archTab = tab.id;
     panel.dataset.archRevision = model.topology.revision || '';
@@ -1688,6 +1751,12 @@
       icon.textContent = tab.icon || '•';
       summary.prepend(icon);
     });
+    if (viewer) {
+      const placeholder = panel.querySelector('.arch-routing');
+      if (!placeholder) throw new Error('Architecture routing viewer is missing from the refreshed tab.');
+      placeholder.replaceWith(viewer);
+    }
+    if (reopen) dialog.showModal();
     paintExecutive(panel, model);
     const actions = panel.querySelector('[data-architecture-actions]');
     if (actions && window.mountArchitectureActions) window.mountArchitectureActions(actions);
@@ -1700,7 +1769,7 @@
     const tab = t.tabs.filter(x => x.id === state.tab)[0] || t.tabs[0];
     if (!panel || !tab) return;
     host.querySelector('.arch-root')?.classList.toggle('is-viewer-first', tab.id === 'flow');
-    clearUniverses(host);
+    if (tab.id !== 'flow' || panel.dataset.archTab !== 'flow') clearUniverses(host);
     if (tab.id === 'actions' && panel.dataset.archTab === 'actions' && panel.querySelector('[data-architecture-actions]')) {
       panel.dataset.archRevision = t.revision || '';
     } else renderTabContent(panel, tab);
@@ -1713,6 +1782,7 @@
     });
     updateExpandControl(host);
     paintDots(host);
+    paintEndpoints(host);
     paintStack(host);
     if (tab.id === 'ollama') readOllama(host);
   }
@@ -1744,7 +1814,7 @@
       paintLists(host);
       const panel = host.querySelector('.arch-panel');
       if (!panel || panel.dataset.archTab !== state.tab || panel.dataset.archRevision !== (state.topology?.revision || '')) paintTab(host);
-      else { paintDots(host); paintRouting(host); paintStack(host); paintOllama(host); }
+      else { paintDots(host); paintEndpoints(host); paintRouting(host); paintStack(host); paintOllama(host); }
     });
   }
 
@@ -2075,8 +2145,8 @@
       process: '/api/telemetry',
     };
     if (MEDIA_COMPONENTS.includes(current.routing.selected)
-      && Array.from(hosts()).some(host => host.querySelector('.arch-component-dialog')?.open
-        || host.querySelector('.au-hud:not([hidden])'))) urls.media = MEDIA_URL;
+      && (current.routing.embedded || Array.from(hosts()).some(host => host.querySelector('.arch-component-dialog')?.open
+        || host.querySelector('.au-hud:not([hidden])')))) urls.media = MEDIA_URL;
     await Promise.all(Object.entries(urls).map(([key, url]) => readOperationalSource(current, key, url)));
   }
 

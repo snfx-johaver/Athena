@@ -233,6 +233,7 @@
         const p = points.get(node.id);
         if (!p.visible || p.x < -80 || p.y < -60 || p.x > width + 80 || p.y > height + 60) continue;
         const ev = evidence.get(node.id);
+        const endpoints = (options.endpoints?.(node) || []).join(', ');
         const queued = activity(ev);
         const dim = focus ? !related.has(node.id) : domain && domain !== node.layer;
         const radius = clamp((node.hub ? 13 : 6) * Math.sqrt(p.scale), node.hub ? 9 : 4, 23);
@@ -249,7 +250,8 @@
           + (queued !== null ? `<circle class="au-workload" r="${radius + 18}"><title>${queued} queued at the last source snapshot; not measured edge traffic</title></circle>` : '')
           + (node.hub ? `<circle class="au-hub-ring" r="${radius + 13}"/>` : '')
           + (showLabel ? `<text y="${radius + 30}" text-anchor="${anchor}">${escape(node.label)}</text>` : '')
-          + (showLabel && camera.distance < 800 ? `<text class="au-node-state" y="${radius + 46}" text-anchor="middle">${escape(ev.badge)}</text>` : '')
+          + (showLabel && endpoints ? `<text class="au-node-endpoint" y="${radius + 46}" text-anchor="${anchor}">${escape(endpoints)}</text>` : '')
+          + (showLabel && camera.distance < 800 ? `<text class="au-node-state" y="${radius + (endpoints ? 61 : 46)}" text-anchor="middle">${escape(ev.badge)}</text>` : '')
           + '</g>' });
       }
       html += nodeMarkup.sort((a, b) => Number(a.selected) - Number(b.selected) || b.depth - a.depth).map(n => n.html).join('');
@@ -274,6 +276,7 @@
         || document.activeElement.dataset.auAction || (document.activeElement.tagName === 'SUMMARY' ? 'summary' : null) : null;
       const scroll = hud.scrollTop;
       const ev = evidence.get(node.id);
+      const endpoints = (options.endpoints?.(node) || []).join(', ');
       const connections = graph.edges.filter(e => e.from === node.id || e.to === node.id);
       const peers = new Set(connections.map(e => e.from === node.id ? e.to : e.from));
       const priority = ['Latency (ms)', 'Probe latency (ms)', 'Default model', 'SNFX default model',
@@ -297,7 +300,8 @@
       hud.innerHTML = '<div class="au-hud-actions"><button data-au-action="close" aria-label="Back from component details">Back</button>'
         + '<button data-au-action="refresh">Refresh readings</button></div><span class="au-eyebrow">COMPONENT / '
         + escape(label(model.domains.find(d => d.id === node.layer))) + '</span><h3>' + escape(node.label)
-        + '</h3><div class="au-status au-' + escape(ev.state) + '">' + escape(ev.badge.toUpperCase())
+        + '</h3>' + (endpoints ? '<small class="arch-component-endpoint">' + escape(endpoints) + '</small>' : '')
+        + '<div class="au-status au-' + escape(ev.state) + '">' + escape(ev.badge.toUpperCase())
         + ' <small>' + escape(ev.source) + '</small></div><p>' + escape(node.detail) + '</p>'
         + '<dl class="au-essential"><div><dt>Connected components</dt><dd>' + peers.size + '</dd></div>' + fields(rows.slice(0, 7)) + '</dl>'
         + relations('Inbound') + relations('Outbound')

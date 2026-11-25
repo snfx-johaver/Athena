@@ -627,6 +627,7 @@
 .au-hit { fill: transparent; stroke: none; }
 .au-node text { fill: #dbeaff; font: 11px var(--font); paint-order: stroke; stroke: #030916; stroke-width: 4px; stroke-linejoin: round; }
 .au-node text.au-node-state { fill: var(--node); font: 9px Consolas, monospace; }
+.au-node text.au-node-endpoint { fill: var(--f-dim); font: 10px Consolas, monospace; }
 .au-node.au-selected .au-hub-ring, .au-node:focus-visible .au-hub-ring { stroke-width: 2; opacity: 1; }
 .au-node:focus-visible .au-core { stroke-width: 3; }
 .au-node.au-measured .au-halo { animation: au-health 3.8s ease-in-out infinite; }
@@ -1034,6 +1035,7 @@
 }
 .arch-routing-rim { fill: none; stroke: var(--route-color); opacity: 0.65; }
 .arch-routing-name { fill: var(--f-ink); font-size: 21px; font-weight: 650; }
+.arch-routing-endpoint { fill: var(--f-dim); font: 12px Consolas, monospace; }
 .arch-routing-detail { fill: var(--f-dim); font-size: 14px; }
 .arch-routing-status { fill: var(--f-dim); font-size: 16px; font-weight: 600; }
 .arch-routing-status.is-live { fill: var(--f-live); }
@@ -1155,6 +1157,7 @@
   color: var(--f-ink);
 }
 .arch-root .node .port { color: var(--f-dim); font-weight: 500; }
+.arch-component-endpoint { display: block; color: var(--f-dim); font: 11px Consolas, monospace; overflow-wrap: anywhere; }
 .arch-root .node .d { grid-column: 1 / -1; margin-top: 5px; font-size: 14px; color: var(--f-dim); }
 .arch-root .node .d b { color: var(--f-ink); font-weight: 600; }
 

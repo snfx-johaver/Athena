@@ -36,6 +36,14 @@ after half their one-minute evidence TTL, leaving time for bounded source reads
 before positive evidence expires. Unavailable sources still remain unknown or
 stale; configuration and logging are never relabelled as verified health.
 
+Components with a configured endpoint show a small `host:port` line beneath
+their names in the component list, cards, 3D universe and layer hierarchy.
+Configured IP addresses are shown as supplied; DNS names are not resolved or
+replaced with guessed IPs. HTTP(S)/WebSocket endpoints include their protocol's
+default port when omitted. Database and queue addresses reuse the effective
+runtime configuration. Credentials, URL paths and query strings are excluded;
+components without a known endpoint have no address line.
+
 Admin groups the SearXNG reachability endpoint and MCP hub inventory under
 **Architecture discovery and probes**, alongside the observability endpoints.
 These retain their existing saved values and test/save behavior. Frost web
@@ -170,6 +178,12 @@ The browser and embedded routing widget consume one response, reject mixed
 revisions, and rebuild the active tab when its revision changes. A structural
 failure returns HTTP 503 rather than success with null. The browser retains
 the previous view with its original timestamp and an explicit error.
+
+Refresh retains the routing viewer's camera and selected component, including
+an open 3D inspector or layer-view dialog. Endpoint labels, component facts and
+connections are repainted from the new snapshot in both Architecture and the
+embedded routing widget. A removed component is explicitly no longer observed,
+not assumed offline. Selected media components also reread their service data.
 
 The routing widget renders the same `flow` tab through `renderTabContent` and
 the same graph renderer as the section; it has no separate diagram or reference

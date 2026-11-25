@@ -3416,6 +3416,8 @@ function architectureConfiguration() {
   const endpoints = architecture.getEndpoints();
   const endpointEvidence = architecture.describeEndpoints();
   const gateway = getGatewayEnv();
+  const postgres = dal.getPool().options;
+  const redis = getSavedRedisConfig();
   const origin = architectureTopology.endpointOrigin;
   const provider = (id, model) => ({
     configured: isChatProviderUsable(id, int),
@@ -3439,6 +3441,8 @@ function architectureConfiguration() {
         search: origin(endpoints.searxngUrl),
         whisper: origin(endpoints.sttUrl),
         xtts: origin(endpoints.xttsUrl),
+        kokoro: origin(getKokoroTtsUrl()),
+        'unraid-metrics': origin(process.env.UNRAID_METRICS_URL),
         loki: origin(endpoints.lokiUrl),
         grafana: origin(endpoints.grafanaUrl),
         alloy: origin(endpoints.alloyUrl),
@@ -3449,6 +3453,10 @@ function architectureConfiguration() {
         radarr: origin(curatorServices.resolveServiceConfig('radarr', int).url),
         sonarr: origin(curatorServices.resolveServiceConfig('sonarr', int).url),
         homeassistant: origin(settings.frostWidgets?.homeAssistantUrl || int.homeAssistantUrl || process.env.HOME_ASSISTANT_URL),
+      },
+      addresses: {
+        postgres: { host: postgres.host, port: postgres.port },
+        redis: { host: redis.host, port: redis.port },
       },
       endpointSources: {
         ollama: endpointEvidence.ollamaUrl.source,
