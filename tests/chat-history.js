@@ -903,7 +903,8 @@ async function testNativeRootRecovery() {
     const statusSource = app.match(/^      function stripAssistantStatusBlocks\(text\) \{[^]*?^      \}/m)[0];
     const rendered = [];
     const context = { formatMarkdown: value => value, appendExecutionVisibility() {},
-      window: { SNFXNativeExecutionDetails: { append(node, metadata) {
+      window: { SNFXNativeReplyMedia: require('../public/js/frost/nativeReplyMedia'),
+        SNFXNativeExecutionDetails: { append(node, metadata) {
         node.children.push({ taskId: metadata.taskId });
       } } },
       document: { createElement: () => ({ children: [], appendChild(child) { this.children.push(child); } }) },

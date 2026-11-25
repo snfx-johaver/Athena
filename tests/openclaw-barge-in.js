@@ -1345,6 +1345,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
     window: {
       Frost: { voiceController: voice },
       SNFXNativeAgentModeEnabled: nativePlayback,
+      SNFXNativeReplyMedia: require('../public/js/frost/nativeReplyMedia'),
       SNFXNativeExecutionDetails: { append: () => ({ updateLive() {}, finishLive() {} }) },
       SNFXChatHistoryState: { buildAgentTaskObjective: (_history, objective) => objective },
       SNFXAgentTaskRecovery: {
@@ -1485,7 +1486,8 @@ async function appPendingControls(source) {
       if (outcome === 'interrupted') native.sandbox.activeClientTurn.interrupt();
       if (outcome === 'conversation-changed') native.sandbox.browserConversationGeneration++;
       native.recovery.onTerminal({ id: 'spoken-task',
-        status: outcome === 'failed' ? 'failed' : 'completed', result_summary: 'A native answer.' });
+        status: outcome === 'failed' ? 'failed' : 'completed', result_summary: 'A native answer.',
+        repository_context: { nativeAgent: { conversationId: 'conversation', runId: 'owned-run' } } });
       await settle();
       if (['completed', 'reconnect'].includes(outcome)) {
         assert.equal(native.speechFinishes.length, 1, 'terminal completes the existing speech owner once');

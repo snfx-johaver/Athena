@@ -90,8 +90,8 @@ const MUTATIONS = [
   // Anchored on the INDENTED step line, not the bare command, because the
   // comment above the workflow quotes the same command verbatim. See note 1.
   ['the push drops --follow-tags, so the guard\'s stated premise no longer holds',
-    /\r?\n(\s+)git push --atomic --follow-tags origin main/,
-    '\n$1git push --atomic origin main'],
+    /\r?\n(\s+)git push --atomic --follow-tags origin HEAD:refs\/heads\/main/,
+    '\n$1git push --atomic origin HEAD:refs/heads/main'],
 
   // ---- the 2026-09-14 outage: freshness and atomicity --------------------
   //
@@ -102,8 +102,12 @@ const MUTATIONS = [
   // proves nothing about the assertion that catches it.
 
   ['the push drops --atomic, so a rejected branch update can still strand the tag',
-    /\r?\n(\s+)git push --atomic --follow-tags origin main/,
-    '\n$1git push --follow-tags origin main'],
+    /\r?\n(\s+)git push --atomic --follow-tags origin HEAD:refs\/heads\/main/,
+    '\n$1git push --follow-tags origin HEAD:refs/heads/main'],
+
+  ['the detached publisher names a nonexistent local main instead of its validated HEAD',
+    /\r?\n(\s+)git push --atomic --follow-tags origin HEAD:refs\/heads\/main/,
+    '\n$1git push --atomic --follow-tags origin main'],
 
   ['the freshness re-check is deleted, so the run publishes from a stale tree',
     /\r?\n      - name: Refuse to publish if main moved under this run\r?\n        run: \|\r?\n(?:[^\r\n]*\r?\n)*?          echo "main is still at \$EXPECTED -- safe to publish"\r?\n/,

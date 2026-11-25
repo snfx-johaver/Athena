@@ -1088,8 +1088,10 @@ const snapshot = {
   });
   await check('cross-page Grid focus applies once and exposes a failed component instead of claiming success', async () => {
     const source = read('public/apps/architecture/architecture.js');
-    const block = source.slice(source.indexOf('    if (!state.deepLinkApplied) {'),
-      source.indexOf('    // Operational endpoints refresh'));
+    const start = source.indexOf('    if (!state.deepLinkApplied) {');
+    const end = source.indexOf('    if (pollTimer) pollTimer();', start);
+    assert(start >= 0 && end > start, 'The shipped deep-link block must end before snapshot polling');
+    const block = source.slice(start, end);
     const state = { deepLinkApplied: false };
     let calls = 0, message = {};
     const sandbox = { state, current: state, URLSearchParams,
