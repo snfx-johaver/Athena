@@ -556,7 +556,9 @@ eq(explicitVoiceProvider({ SNFXFrostChatRouteSelection: { mode: 'direct', provid
   'Direct / OpenAI remains an explicit spoken provider');
 
 {
-  const i = VC_JS.indexOf('if (!res.ok) {');
+  const chatStart = VC_JS.indexOf('async _doChat(userText) {');
+  ok(chatStart >= 0, 'the shipped voice chat method is located');
+  const i = VC_JS.indexOf('if (!res.ok) {', chatStart);
   const block = VC_JS.slice(i, i + 900);
   ok(/err\.status = res\.status/.test(block),
     'the chat error carries the HTTP status out to the handler',

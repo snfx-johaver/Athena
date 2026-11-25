@@ -38,7 +38,7 @@ const scenarios = [
   ['E2E-027', 'matrix', 'direct', 'widget:expand:weather', 'Expand the weather widget.'],
   ['E2E-028', 'matrix', 'direct', 'widget:close:weather', 'Close the weather widget.'],
   ['E2E-029', 'matrix', 'direct', 'widget:open:infrastructure', 'Open the infrastructure widget.'],
-  ['E2E-030', 'matrix', 'direct', 'widget:open:service', 'Open the service status widget.'],
+  ['E2E-030', 'matrix', 'direct', 'widget:open:pulse', 'Open the service status widget.'],
   ['E2E-031', 'matrix', 'direct', 'widget:open:github', 'Open the GitHub widget.'],
   ['E2E-032', 'matrix', 'direct', 'widget:open:system-security', 'Open the system security widget.'],
   ['E2E-033', 'matrix', 'direct', 'widget:open:home-assistant', 'Open the Home Assistant widget.'],

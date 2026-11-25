@@ -44,18 +44,9 @@ const { execFileSync } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
-// scripts/ is a special case, and the Dockerfile states the reason itself at
-// line 11: it is copied into the DEPS/BUILDER stage only, so that the `prepare`
-// lifecycle script exists when `npm ci` runs. The final stage never copies it,
-// so nothing under scripts/ is present in the running container.
-//
-// That makes exactly one file under scripts/ able to affect what is built --
-// the entry point named by package.json's `scripts.prepare` -- and it was
-// verified to require only node builtins, so it drags no siblings in with it.
-//
-// This is an assumption about another file, which is the kind that rots
-// silently. tests/deploy-drift-rule.js reads the real Dockerfile and fails if
-// the final stage ever gains a `COPY scripts/`.
+// scripts/ reaches the builder for npm `prepare`, but the final stage can also
+// copy selected runtime scripts. Only scripts absent from that derived runtime
+// set are build-only. The prepare entry remains executable even when unshipped.
 const BUILD_ONLY_PREFIX = 'scripts/';
 const DEFAULT_PREPARE_ENTRY = 'scripts/install-git-hooks.js';
 
@@ -574,10 +565,8 @@ function classifyDrift(files, opts = {}) {
       continue;
     }
 
-    // scripts/ is checked BEFORE the runtime-image test, because it is not in
-    // the runtime image and would otherwise be blanket-inert -- hiding the one
-    // file under it that runs during `npm ci` in the builder stage.
-    if (p.startsWith(BUILD_ONLY_PREFIX)) {
+    // Preserve the builder hook without hiding scripts copied into runtime.
+    if (p.startsWith(BUILD_ONLY_PREFIX) && (p === prepareEntry || !isInRuntimeImage(p, runtime))) {
       if (p === prepareEntry) {
         executable.push({ path: p, reason: 'npm `prepare` entry point, runs during the image build' });
       } else {

@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { EventEmitter } = require('node:events');
+const { bindClientAbandonment } = require('../lib/clientAbandonment');
 const { searchSearxng } = require('../lib/searxngSearch');
 const { transcriptionLanguage, allowedTranscriptionLanguages } = require('../lib/transcriptionLanguage');
 
@@ -104,24 +106,27 @@ async function main() {
       getSttRoute: () => speechMode || 'local', getTtsRoute: () => speechMode || 'coqui',
       getOpenAIKey: () => '', getFrostEnabled: () => true,
       transcriptionLanguage, allowedTranscriptionLanguages, previewText: () => 'fixture',
+      AbortController, AbortSignal, bindClientAbandonment,
+      STT_TIMEOUT_MS: Number(server.match(/^const STT_TIMEOUT_MS = (\d+);/m)?.[1]),
       readJSON: () => ({ integrations: {} }), process: { env: {} }, Buffer,
       fetch: noNetwork, console: { log() {}, error: noNetwork },
       logger: { info: (...args) => assert.fail(`Unexpected proxy failure log: ${JSON.stringify(args)}`) },
     });
     vm.runInContext(server.slice(start, end + 4), context);
-    const response = {
+    const request = Object.assign(new EventEmitter(), { body, query: {}, id: 'fixture' });
+    const response = Object.assign(new EventEmitter(), {
       statusCode: 200, payload: null,
       status(code) { this.statusCode = code; return this; },
       json(payload) { this.payload = payload; return this; },
       setHeader() {},
-    };
+    });
     if (route === '/api/ai/transcribe' && !speechMode) {
       delete context.allowedTranscriptionLanguages;
-      await assert.rejects(handler({ body, query: {}, id: 'fixture' }, response),
+      await assert.rejects(handler(request, response),
         /Unexpected proxy failure log/, 'A missing route dependency must fail, not become an unavailable-service result');
       context.allowedTranscriptionLanguages = allowedTranscriptionLanguages;
     }
-    await handler({ body, query: {}, id: 'fixture' }, response);
+    await handler(request, response);
     assert.equal(response.statusCode, 424, route + ' must report missing configuration');
     assert.equal(response.payload.reason, 'not_configured');
   }

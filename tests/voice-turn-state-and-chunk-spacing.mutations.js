@@ -87,12 +87,14 @@ console.log('voice-turn-state-and-chunk-spacing.mutations');
 
 // --- DEFECT A ---------------------------------------------------------------
 
-mutant('removing the early isTranscribing clear is caught', (src) => {
-  // Reproduces the shipped bug exactly: only the `finally` clears the flag, so
-  // it spans _doChat and the UI says `transcribing` for the whole turn.
-  const anchor = "      this._setState('isTranscribing', false);\n\n      this.onTranscript(text);";
-  if (!src.includes(anchor)) throw new Error('anchor not found for the early clear');
-  return src.replace(anchor, '      this.onTranscript(text);');
+mutant('keeping isTranscribing set through transcript delivery and chat is caught', (src) => {
+  // Delivery now follows finally, so both independent clears precede chat.
+  // Removing only the early clear no longer recreates the stuck-state defect.
+  const anchor = "      this._setState('isTranscribing', false);\n\n      transcript = text;";
+  const safetyNet = "        this._activeTranscription = null;\n        this._setState('isTranscribing', false);";
+  if (!src.includes(anchor) || !src.includes(safetyNet)) throw new Error('anchors not found for the pre-delivery clears');
+  return src.replace(anchor, '      transcript = text;')
+    .replace(safetyNet, '        this._activeTranscription = null;');
 });
 
 mutant('deleting the finally safety net is caught', (src) => {

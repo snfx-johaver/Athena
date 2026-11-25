@@ -1028,11 +1028,11 @@ test('shipped native text and voice route simple URLs once; compound requests an
   context.sendMessage();
   assert.equal(modelTurns.length, 1);
   assert.equal(modelTurns[0][0], complex);
-  assert.equal(presentations.at(-1).presentationOnly, true);
+  assert.equal(presentations.length, 0, 'Native objectives cannot infer browser-side widget presentation');
   context.inputEl.value = 'What time is it?';
   context.sendMessage();
   assert.equal(modelTurns.length, 2);
-  assert.equal(presentations.at(-1).text, 'What time is it?');
+  assert.equal(presentations.length, 0, 'Native widget choice remains with the authoritative model turn');
   attachments = [{ fileName: 'fixture.txt' }];
   context.inputEl.value = 'Open https://example.com';
   context.sendMessage();

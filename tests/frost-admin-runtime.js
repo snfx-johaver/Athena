@@ -14,7 +14,7 @@ async function main() {
   const body = source.slice(start, end);
   const html = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
   for (const id of ['int-frost-runtime-status', 'int-frost-runtime-refresh']) assert.ok(html.includes(`id="${id}"`));
-  assert.match(source, /async function loadIntegrations\(\) \{(?:\s+void loadSocialReportAccess\('google'\);)?(?:\s+void loadNativeInventorySettings\(\);)?\s+integrationsLoaded = false;\s+await refreshFrostRuntime\(\)/);
+  assert.match(source, /async function loadIntegrations\(\) \{(?:\s+(?:if \(moduleInstalled\('social'\)\) )?void loadSocialReportAccess\('google'\);)?(?:\s+void loadNativeInventorySettings\(\);)?\s+integrationsLoaded = false;\s+await refreshFrostRuntime\(\)/);
   assert.match(source, /updateArchIntegrationStatus\(refreshed\);\s+void refreshFrostRuntime\(\)/);
   for (const secret of ['openclawPassword', 'localaiKey', 'openaiApiKey']) {
     assert.ok(source.includes(`if (!data.${secret}) delete data.${secret};`), 'Blank secrets must remain unchanged');
@@ -148,6 +148,7 @@ async function main() {
     },
   });
   const loadContext = vm.createContext({
+    moduleInstalled: () => true,
     frostNativeMode: true,
     integrationsLoaded: false,
     applyFrostIntegrationMode: mode => {

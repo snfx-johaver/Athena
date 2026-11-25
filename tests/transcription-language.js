@@ -90,7 +90,10 @@ async function requestBatch(source, route, language, filtered = false, failure =
       return deadline.signal;
     } },
     console: { log() {}, warn() {}, error() {} },
-    logger: { info(category, event, row) { rows.push({ category, event, row }); } },
+    logger: {
+      withoutVoiceText: require('../lib/logger').withoutVoiceText,
+      info(category, event, row) { rows.push({ category, event, row }); },
+    },
     fetch: async (_url, options) => {
       upstream = options;
       if (failure === 'network') throw new Error('offline connection failure');
