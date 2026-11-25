@@ -61,7 +61,13 @@ permissions:
   contents: write
 
 jobs:
+  regression:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/regression.yml
+
   release:
+    needs: regression
     # Release commits prevent loops; an explicit merge marker skips only release.
     if: >-
       !startsWith(github.event.head_commit.message, 'chore(release):') &&
@@ -122,6 +128,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           fetch-depth: 0
+          ref: ${{ github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
 
       # v6 for the reason given in ci.yml: v5 auto-enables caching from a

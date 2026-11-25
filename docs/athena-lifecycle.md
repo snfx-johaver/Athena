@@ -579,6 +579,12 @@ process; an app-image update or host file copy cannot change an immutable operat
 Replace the operator from outside its old supervisor PID context, then use the
 normal updater helper in the new operator context. No migration anchor service,
 approval plan or new automatic operator-upgrade mechanism is introduced.
+An older immutable operator may still require version 1 container IDs even
+after its mounted review has migrated to version 2 service names. Qualify the
+matching host/driver pair against that review and a rejecting dedicated-database
+control before replacement; do not weaken the database identity guard.
+After replacement, require recurring successful helper ticks and advancing
+`status/executor.json` readbacks with `ready: true`, not just a running container.
 
 Configure the service names in the existing host configuration while no operation
 is active. Keep the app/data/database/release fields and operator capabilities

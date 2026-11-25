@@ -97,6 +97,9 @@ npm run ci:fast
 
 Use Node.js **24.20 or newer**. Fast CI runs offline; do not point tests at a
 live installation.
+Main release promotion requires the complete reusable Regression workflow on
+the same exact source revision. Failed, cancelled or skipped validation cannot
+promote a release; manual Regression runs remain available.
 
 For the longer version:
 [full-stack setup and optional services](docs/full-stack-setup.md),

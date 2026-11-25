@@ -46,6 +46,7 @@ function node() {
     replaceChildren() { this.childNodes = []; },
     appendChild(child) { this.childNodes.push(child); },
     append(...children) { this.childNodes.push(...children); },
+    querySelectorAll() { return []; },
   };
 }
 
@@ -241,7 +242,9 @@ async function widgetAdminContract() {
     navigatorHeaders = headers;
     navigatorMounts++;
   } };
-  vm.runInContext(loadWidgets.replace(todoImport, 'todoAdminModule').replace(navigatorImport, 'navigatorAdminModule'), ui);
+  vm.runInContext(shippedFunction(admin, 'createAdminHelp') + '\n'
+    + shippedFunction(admin, 'initAdminHelp') + '\n'
+    + loadWidgets.replace(todoImport, 'todoAdminModule').replace(navigatorImport, 'navigatorAdminModule'), ui);
   const start = admin.indexOf("  document.getElementById('save-widgets-btn').addEventListener");
   const end = admin.indexOf("\n  document.querySelectorAll('.sidebar-link", start);
   assert.ok(end > start);

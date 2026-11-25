@@ -61,10 +61,10 @@ and an application server. Existing mocked action/publishing contracts stay
 there; real actions, publishing and live Scout/SNFX tests never run in CI.
 There was no separate browser E2E runner; no E2E tool is added by this split.
 Use the Regression workflow's Run workflow trigger for architecture changes.
-release.yml remains independent, serialized and protected by freshness and
-atomic-push guards; it does not wait on expensive post-merge regression.
-Regression checks the selected branch's latest snapshot rather than a queued
-pre-release event SHA, avoiding a false version regression after a release bump.
+release.yml requires the complete reusable Regression job to succeed before
+promotion, retaining serialization, freshness and atomic-push guards.
+Regression and Release check out the same exact event SHA. A failed, cancelled
+or skipped required Regression cannot promote a release. Manual runs remain.
 Schema validation applies both SQL migrations twice without network or disk
 state, checking idempotence and required tables/columns. Optional pgvector
 coverage remains outside the fast check (as with vanilla PostgreSQL CI).
@@ -1448,7 +1448,7 @@ snfx-online/
   AGENTS.md                   Measurement traps a session must read before working
 
   .github/
-    workflows/                Fast PR checks, main/manual regression, independent release
+    workflows/                Fast PR checks, reusable/manual regression, gated release
       ci.yml                  Offline syntax/lint/units/schema/secrets PR gate
       regression.yml          Complete regression and disposable local integration
       release.yml             Serialized release with freshness and atomic ref push

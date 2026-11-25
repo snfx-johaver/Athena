@@ -2,17 +2,15 @@
 name: Regression
 
 on:
-  push:
-    branches: [main]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Read-only regression is cancellable; release.yml writes refs and is not.
-# Release has no dependency on this expensive post-merge/manual workflow.
+# Main runs through Release's required reusable job; manual runs remain available.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: regression-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -66,9 +64,8 @@ jobs:
         with:
           # Complete regression includes merge-base and annotated-tag guards.
           fetch-depth: 0
-          # Judge the selected branch's current snapshot, not a queued event
-          # SHA whose package version may predate an independent release bump.
-          ref: ${{ github.ref }}
+          # Validate exactly the source revision the calling release will use.
+          ref: ${{ github.sha }}
 
       # v6 for the same reason as the checkout above: v5 clears node20 but does
       # not preserve behaviour. v5's release notes carry a "Breaking Changes"

@@ -3654,8 +3654,8 @@
         return headers();
       });
       const { mountNavigatorAdmin } = await import('/js/frost/navigatorAdmin.js?v=3');
-      mountNavigatorAdmin(list, async () => {
-        if (!csrfToken) await fetchCsrf();
+      mountNavigatorAdmin(list, async refresh => {
+        if (refresh || !csrfToken) await fetchCsrf();
         return headers();
       });
       const setValue = (id, value) => {
