@@ -33,6 +33,7 @@
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
+const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
 const log = require(path.join(ROOT, 'lib/kometaLog.js'));
@@ -956,8 +957,16 @@ for (const r of ['/api/kometa/plex/status', '/api/kometa/plex/items', '/api/kome
 }
 const posterAt = serverSrc.indexOf("app.get('/api/kometa/plex/poster'");
 const posterBody = serverSrc.slice(posterAt, posterAt + 2600);
-ok(/const \{ skipGlobalRateLimit, createSiteBootstrapLimiter \} = require\('\.\/lib\/globalRateLimitPolicy'\)/.test(serverSrc)
-    && /const globalLimiter = rateLimit\(\{[\s\S]{0,420}?skip:\s*skipGlobalRateLimit/.test(serverSrc),
+const policyImport = serverSrc.match(/const \{[^}]+\} = require\('\.\/lib\/globalRateLimitPolicy'\);/);
+const globalLimiterDefinition = serverSrc.match(/^const globalLimiter = rateLimit\(\{[^]*?^\}\);/m);
+const globalLimiterOptions = policyImport && globalLimiterDefinition
+  ? vm.runInNewContext(`${policyImport[0]}\n${globalLimiterDefinition[0]}\nglobalLimiter;`, {
+    require: () => require('../lib/globalRateLimitPolicy'),
+    rateLimit: options => options,
+  }) : null;
+ok(globalLimiterOptions && typeof globalLimiterOptions.skip === 'function'
+    && globalLimiterOptions.skip({ method: 'GET', path: '/api/kometa/plex/poster' }) === true
+    && globalLimiterOptions.skip({ method: 'POST', path: '/api/posts' }) === false,
   'poster fan-out does not consume the global navigation rate-limit pool');
 ok(/const plexPosterLimiter = rateLimit\(\{[\s\S]{0,220}?max:\s*5000/.test(serverSrc),
   'poster traffic remains bounded in its own pool');
