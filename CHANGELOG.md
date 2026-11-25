@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.64.7](https://github.com/snfx-johaver/Athena/compare/v5.64.6...v5.64.7) (2026-11-25)
+
+
+### Fixed
+
+* **frost:** gate releases and publish approved hardening ([#394](https://github.com/snfx-johaver/Athena/issues/394)) ([563ebbd](https://github.com/snfx-johaver/Athena/commit/563ebbd5e11aeed3fd059eb4fa485f5645f1de69))
+* **frost:** publish integrated native media and Architecture release ([9fa38a3](https://github.com/snfx-johaver/Athena/commit/9fa38a3a262626920fc30a2afb171d76ff875b86))
+
 ## [5.64.6](https://github.com/snfx-johaver/Athena/compare/v5.64.5...v5.64.6) (2026-11-24)
 
 
