@@ -60,13 +60,13 @@ export function createCameraLivePlayer({ video, fetcher, document: doc, onError,
       video.playsInline = true;
       video.controls = false;
       video.hidden = false;
-      if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = result.url;
-        await video.play();
-      } else {
-        const Hls = await load(doc);
+      const nativeHls = video.canPlayType('application/vnd.apple.mpegurl');
+      let Hls;
+      if (window.MediaSource || window.ManagedMediaSource || !nativeHls) {
+        Hls = await load(doc);
         if (current !== generation) return;
-        if (!Hls.isSupported()) throw new Error('This browser does not support live camera playback');
+      }
+      if (Hls?.isSupported()) {
         hls = new Hls({ enableWorker: false, lowLatencyMode: true,
           backBufferLength: 0, maxBufferLength: 6, liveSyncDurationCount: 2 });
         hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -81,6 +81,11 @@ export function createCameraLivePlayer({ video, fetcher, document: doc, onError,
           if (current !== generation) return;
           void video.play().catch(error => { if (current === generation) { stop(); onError(error); } });
         });
+      } else if (nativeHls) {
+        video.src = result.url;
+        await video.play();
+      } else {
+        throw new Error('This browser does not support live camera playback');
       }
     } catch (error) {
       if (current === generation) { stop(); onError(error); }

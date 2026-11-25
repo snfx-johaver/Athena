@@ -355,8 +355,10 @@ existing FFmpeg binary to convert video to browser-compatible H.264 in short
 fragmented-MP4 HLS segments, without audio. Single view is capped at 1280x720
 and 12 fps; grid tiles at 640x360 and 6 fps, preserving aspect ratio without
 upscaling. Decoder, encoder and filter threading are bounded. This consumes
-application CPU, not camera recording quality. HLS.js is pinned and served locally;
-Safari can use native HLS. Startup latency depends on camera keyframes.
+application CPU, not camera recording quality. HLS.js is pinned and served locally
+and is preferred when MediaSource playback is supported, even if the browser
+also advertises native HLS. Native HLS remains available when MediaSource playback
+is unsupported. Startup latency depends on camera keyframes.
 Grid mode prefers the lowest already-enabled main channel.
 
 The browser receives only same-origin, session-bound viewing URLs, never
