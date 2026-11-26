@@ -248,7 +248,8 @@ async function main() {
       };
       await vm.runInNewContext('(async function () {' + code + '})', {
         window: { ...browser, SNFXFrostChatRouteSelection: { mode: 'direct' },
-          SNFXFrostSearchEnabled: toggle, SNFXShouldUseWebSearch: search },
+          SNFXFrostSearchEnabled: toggle, SNFXShouldUseWebSearch: search,
+          SNFXTime: require('../public/utils/siteTime') },
         userText: text, sourcePolicy: policy.sourceRequestPolicy(text),
         interrupted: () => false, chatAbort: null, explicitVoiceChatProvider: () => 'local',
         CHAT_TIMEOUT_MS: 1000, Intl,

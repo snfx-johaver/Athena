@@ -25,6 +25,7 @@ async function main() {
   let calls;
   const context = vm.createContext({
     document: { getElementById: id => id.endsWith('status') ? status : button },
+    window: { SNFXTime: require('../public/utils/siteTime') },
     AbortSignal, Date, headers: () => ({}),
     applyFrostIntegrationMode: () => {},
     fetch: async (url, options) => {

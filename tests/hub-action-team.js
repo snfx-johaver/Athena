@@ -99,7 +99,8 @@ function renderers(state) {
     names.map(name => extract(name)).join('\n') +
     '\nreturn { team: frostHubTeamView, controls: frostBoardActionControls, tabs: frostBoardViewTabs, executive: frostExecutiveView };')(
     state, escapeHtml, { location: { origin: 'https://example.test', href: 'https://example.test/' },
-      SNFXExecutiveBoards: require('../public/js/executive-boards') }, () => '');
+      SNFXExecutiveBoards: require('../public/js/executive-boards'),
+      SNFXTime: require('../public/utils/siteTime') }, () => '');
 }
 
 async function main() {

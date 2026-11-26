@@ -349,7 +349,8 @@ async function main() {
       ...overrides.get(provider) });
     const context = {
       document: { getElementById: element, querySelectorAll: () => panels },
-      window: { confirm: () => confirm }, headers: () => ({ 'X-CSRF-Token': 'fixture-csrf' }), AbortSignal,
+      window: { confirm: () => confirm, SNFXTime: require('../public/utils/siteTime') },
+      headers: () => ({ 'X-CSRF-Token': 'fixture-csrf' }), AbortSignal,
       fetch: async (url, init) => {
         requests.push({ url, ...init });
         const provider = url.includes('/unifi') ? 'unifi' : 'portainer';
