@@ -149,7 +149,7 @@ async function main() {
           assert.equal(validWidgetLayout(candidate), false);
           assert.throws(() => validateWidgetLayout(candidate));
         }
-        for (const span of [0, 3, '2', 'FULL', null]) {
+        for (const span of [0, 7, '2', 'FULL', null]) {
           const candidate = { ...value, widgets: { [id]: { ...value.widgets[id], span } } };
           assert.equal(validWidgetLayout(candidate), false);
           assert.throws(() => validateWidgetLayout(candidate));

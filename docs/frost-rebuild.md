@@ -39,9 +39,17 @@ Above 6 degrees is daytime. It explicitly reports unavailable when Weather
 location data is unavailable; these phases are not forecast event times.
 
 The Widgets catalogue links to Admin settings when Theme & Visuals is disabled,
-without changing the administrator's choice. The docked corner control toggles
-between one column and the available rail width; detached widgets retain their
-free resize handle.
+without changing the administrator's choice. Drag the docked corner handle to
+snap width to available rail columns and set height (120-1200 CSS pixels).
+The grid repacks other cards without overlap. Arrow keys provide the same
+control, and cancelled drags restore the prior size. Account and named layouts
+retain dimensions; detached widgets retain free resizing. The theme dial rotates
+with pointer dragging and saves the final selection on release; arrow keys,
+Home/End and theme buttons are also supported.
+
+AI usage polling retains its one-minute refresh deadline across rail reflows
+and visibility notifications. Freshness still comes from the native snapshot,
+not the browser's refresh time.
 
 ## Unified Stack Pulse widget
 

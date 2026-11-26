@@ -1,4 +1,4 @@
-import { validFloatingWidget } from './floatingWidgets.js?v=5';
+import { validFloatingWidget } from './floatingWidgets.js?v=6';
 const endpoint = '/api/frost/widgets/layout';
 const cachePrefix = 'frost-widget-account-v1:';
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -7,7 +7,7 @@ const same = (a, b) => {
   const ids = Object.keys(a.widgets);
   return a.columns.left === b.columns.left && a.columns.right === b.columns.right
     && ids.length === Object.keys(b.widgets).length && ids.every(id => b.widgets[id]
-      && ['rail', 'column', 'order', 'minimized', 'removed', 'span'].every(key => a.widgets[id][key] === b.widgets[id][key])
+      && ['rail', 'column', 'order', 'minimized', 'removed', 'span', 'height'].every(key => a.widgets[id][key] === b.widgets[id][key])
       && JSON.stringify(a.widgets[id].floating) === JSON.stringify(b.widgets[id].floating))
     && JSON.stringify(a.savedLayouts || []) === JSON.stringify(b.savedLayouts || [])
     && (a.activeLayoutId || 'preset:balanced') === (b.activeLayoutId || 'preset:balanced');
@@ -34,7 +34,8 @@ export function validWidgetLayout(layout) {
     && Number.isInteger(entry.order) && entry.order >= 0 && entry.order <= 1000
     && typeof entry.minimized === 'boolean' && typeof entry.removed === 'boolean'
     && (entry.floating === undefined || validFloatingWidget(entry.floating))
-    && (entry.span === undefined || [1, 2, 'full'].includes(entry.span)))
+    && (entry.span === undefined || [1, 2, 3, 4, 5, 6, 'full'].includes(entry.span))
+    && (entry.height === undefined || Number.isInteger(entry.height) && entry.height >= 120 && entry.height <= 1200))
     && (layout.savedLayouts === undefined || Array.isArray(layout.savedLayouts)
       && layout.savedLayouts.length <= 20 && layout.savedLayouts.every(saved =>
         saved && typeof saved.id === 'string' && /^saved-[a-f0-9-]{36}$/.test(saved.id)

@@ -1,17 +1,18 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=5';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
-import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=11';
+import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=12';
 import { createMediaWidget } from './mediaWidgets.js?v=5';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=4';
 import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=18';
 import { widgetIcon } from './widgetIcons.js?v=3';
 import { solarPhase } from './solarPhase.js?v=1';
-import { resizeIcon } from './resizeIcon.js?v=1';
-import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=1';
+import { resizeIcon } from './resizeIcon.js?v=2';
+import { createDockedResize } from './dockedResize.js?v=1';
+import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=2';
 import { initializeVisualMode } from './visualMode.js?v=1';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=6';
-import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=5';
-import { createVisualWidgets } from './visualWidgets.js?v=14';
+import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=6';
+import { createVisualWidgets } from './visualWidgets.js?v=15';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=38';
 import './widgetCoordinator.js?v=33';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
@@ -792,12 +793,12 @@ async function setupVoice() {
       weatherView.appendChild(button);
     }
 
+    weatherMetrics.appendChild(weatherView);
     weatherPanel.append(
       weatherHead,
       weatherLocation,
       weatherCurrent,
       weatherMetrics,
-      weatherView,
       weatherForecast,
     );
 
@@ -2147,7 +2148,8 @@ async function setupVoice() {
             ...(['left', 'right'].includes(entry.rail) ? { rail: entry.rail } : {}),
             ...(Number.isInteger(entry.column) && entry.column >= 0 && entry.column < 6 ? { column: entry.column } : {}),
             ...(Number.isInteger(entry.order) && entry.order >= 0 && entry.order <= 1000 ? { order: entry.order } : {}),
-            ...([1, 2, 'full'].includes(entry.span) ? { span: entry.span } : {}),
+            ...([1, 2, 3, 4, 5, 6, 'full'].includes(entry.span) ? { span: entry.span } : {}),
+            ...(Number.isInteger(entry.height) && entry.height >= 120 && entry.height <= 1200 ? { height: entry.height } : {}),
             minimized: entry.minimized === true, removed: entry.removed === true,
             ...(validFloatingWidget(entry.floating) ? { floating: entry.floating } : {}),
           };
@@ -2379,13 +2381,15 @@ async function setupVoice() {
         for (const panel of Array.from(rail.querySelectorAll('.frost-cc-widget'))) {
           const savedSpan = savedWidgetLayout[panel.dataset.widgetId]?.span;
           const span = panel.dataset.widgetResizable === 'true' && savedSpan === 'full'
-            ? count : savedSpan === 2 ? 2 : 1;
+            ? count : Number.isInteger(savedSpan) ? Math.min(savedSpan, count) : 1;
+          const savedHeight = savedWidgetLayout[panel.dataset.widgetId]?.height;
+          panel.style.height = !panel.classList.contains('is-minimized') && savedHeight ? `${savedHeight}px` : '';
+          panel.classList.toggle('is-docked-sized', Boolean(savedHeight));
           const button = panel.querySelector('[data-widget-action="resize"]');
           if (button) {
-            const expanded = savedSpan === 'full';
-            button.setAttribute('aria-pressed', String(expanded));
-            button.setAttribute('aria-label', expanded ? 'Restore standard widget width' : 'Expand across the available rail width');
-            button.title = button.getAttribute('aria-label');
+            button.setAttribute('aria-label', 'Resize docked widget. Drag or use arrow keys.');
+            button.title = 'Drag to resize. Use arrow keys to resize.';
+            button.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown ArrowLeft ArrowRight');
           }
           placements.push({ panel, column: Number(panel.parentNode.dataset.columnIndex),
             span: panel.classList.contains('is-minimized') ? 1 : span });
@@ -2414,7 +2418,8 @@ async function setupVoice() {
           minimized: connected ? panel.classList.contains('is-minimized') : persisted.minimized === true,
           removed: !connected && persisted.removed === true,
           ...(panel.dataset.widgetResizable === 'true'
-            ? { span: persisted.span === 'full' ? 'full' : persisted.span === 2 ? 2 : 1 } : {}),
+            ? { span: persisted.span === 'full' ? 'full' : persisted.span || 1,
+              ...(persisted.height ? { height: persisted.height } : {}) } : {}),
           ...(panel.dataset.widgetDetachable === 'true' && persisted.floating
             ? { floating: floatingWidgets.contains(panel) ? floatingWidgets.geometry(panel) : persisted.floating } : {}),
         };
@@ -2572,7 +2577,7 @@ async function setupVoice() {
       for (const [action, text, label] of [
         ['toggle', '−', 'Minimize widget'],
         ...(panel.dataset.widgetDetachable === 'true' ? [['detach', '\u2197', 'Detach widget']] : []),
-        ...(panel.dataset.widgetResizable === 'true' ? [['resize', '', 'Expand across the available rail width']] : []),
+        ...(panel.dataset.widgetResizable === 'true' ? [['resize', '', 'Resize docked widget. Drag or use arrow keys.']] : []),
         ['remove', '×', 'Remove widget'],
       ]) {
         const button = document.createElement('button');
@@ -4224,23 +4229,34 @@ async function setupVoice() {
         catalogButton.focus({ preventScroll: true });
         return;
       }
-      if (button.dataset.widgetAction === 'resize') {
-        const id = panel.dataset.widgetId;
-        savedWidgetLayout[id] = {
-          ...(savedWidgetLayout[id] || {}),
-          span: savedWidgetLayout[id]?.span === 'full' ? 1 : 'full',
-        };
-        refreshWidgetColumns();
-        persistWidgetLayout();
-        button.focus({ preventScroll: true });
-        return;
-      }
+      if (button.dataset.widgetAction === 'resize') return;
       if (button.dataset.widgetAction === 'clear-history') return;
       setWidgetMinimized(panel, !panel.classList.contains('is-minimized'));
       persistWidgetLayout();
     }
     surface.addEventListener('click', handleWidgetControl);
     floatingWidgets.host.addEventListener('click', handleWidgetControl);
+    createDockedResize({
+      surface, enabled: () => widgetPreferencesReady, persist: persistWidgetLayout,
+      geometry(panel) {
+        const rail = panel.closest('.frost-cc-rail');
+        const columns = visibleWidgetColumnCount(rail === railLeft ? 'left' : 'right');
+        const scale = panel.getBoundingClientRect().width / panel.offsetWidth;
+        const style = getComputedStyle(rail);
+        const gap = parseFloat(style.columnGap);
+        const width = rail.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+        const saved = { ...savedWidgetLayout[panel.dataset.widgetId] };
+        return { columns, scale, gap, columnWidth: (width + gap) / columns,
+          width: panel.offsetWidth, height: panel.offsetHeight,
+          span: saved.span === 'full' ? columns : saved.span || 1, saved };
+      },
+      resize(panel, size) {
+        savedWidgetLayout[panel.dataset.widgetId] = { ...savedWidgetLayout[panel.dataset.widgetId], ...size };
+        if (size.height === undefined) delete savedWidgetLayout[panel.dataset.widgetId].height;
+        if (size.span === undefined) delete savedWidgetLayout[panel.dataset.widgetId].span;
+        refreshWidgetColumns();
+      },
+    });
 
     let draggedWidget = null;
     let pointerDrag = null;
@@ -4267,8 +4283,9 @@ async function setupVoice() {
         const width = rail.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
         const gap = parseFloat(style.columnGap);
         const index = Math.floor((event.clientX - bounds.left - left) / ((width + gap) / columns.length));
+        const savedSpan = draggedWidget && savedWidgetLayout[draggedWidget.dataset.widgetId]?.span;
         const span = draggedWidget && !draggedWidget.classList.contains('is-minimized')
-          && savedWidgetLayout[draggedWidget.dataset.widgetId]?.span === 2 ? 2 : 1;
+          ? savedSpan === 'full' ? columns.length : Math.min(savedSpan || 1, columns.length) : 1;
         column = columns[Math.max(0, Math.min(columns.length - span, index))];
       } else column = event.target.closest('.frost-cc-widget-column') || columns.reduce((nearest, candidate) => {
         const distance = element => {

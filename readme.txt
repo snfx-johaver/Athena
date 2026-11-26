@@ -1856,6 +1856,7 @@ snfx-online/
         markdownWorkspaceWidget.js Agent workspace browser and floating Markdown editor
         mediaWidgets.js       Unified Spotify/Sonos library and device playback
         floatingWidgets.js    Detachable music widgets with account-owned geometry
+        dockedResize.js       Docked pointer sizing, cancellation and keyboard controls
         nativeBrowser.js      Native OpenClaw screenshot window and explicit controls
         nativeReplyMedia.js   Native image, audio, video and file reply rendering
         chatModeBar.js        Accessible Chat / Agent segmented routing control
@@ -2037,6 +2038,7 @@ snfx-online/
     frost-widget-backend.js   Catalogue sanitising and honest metric aggregation
     frost-widget-catalog.js   Catalogue, Admin controls and widget rendering contracts
     frost-widget-persistence.js Account isolation, conflicts, recovery and save lifecycle
+    widget-interactions.js    Docked dimensions, theme rotation and usage refresh deadlines
     frost-agent-widgets.js    Per-agent metrics, freshness, lifecycle and Grid navigation
     control-widgets.js        Native control evidence, freshness, caching and unavailable-source contracts
     control-widgets-browser.cjs Disposable Frost dashboard, light/dark controls and Browser form acceptance
