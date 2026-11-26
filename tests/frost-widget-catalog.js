@@ -75,8 +75,19 @@ check('widget content reflows by card width, not just screen width', () => {
   assert.match(widgetControlsCss, /frost-request-flow-track\s*\{[^}]*repeat\(auto-fit, minmax\(min\(120px, 100%\), 1fr\)\)/);
   assert.match(widgetControlsCss, /:has\(> \.frost-cc-widget-controls > :nth-child\(3\)\)/);
   for (const entry of ['public/index.html', 'public/frost/index.html']) {
-    assert.match(read(entry), /frost-widget-controls\.css\?v=10/);
+    assert.match(read(entry), /frost-widget-controls\.css\?v=11/);
   }
+});
+
+check('visual quality applies to docked and floating widgets without unscoped theme styles', () => {
+  for (const widgetClass of ['frost-cc-widget', 'frost-native-widget', 'frost-media-widget']) {
+    for (const mode of ['eco', 'balanced']) {
+      assert.ok(widgetControlsCss.includes(`html[data-visual-mode="${mode}"] .${widgetClass}`));
+    }
+    assert.ok(widgetControlsCss.includes(`html[data-visual-mode="eco"] .${widgetClass} *`));
+  }
+  assert.match(css, /\.frost-cc-panel\.frost-theme-selector\s*\{/);
+  assert.match(css, /\.frost-cc-panel \.frost-theme-dial\s*\{/);
 });
 
 check('shared card chrome owns button geometry instead of inheriting native content styles', () => {

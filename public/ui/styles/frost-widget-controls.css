@@ -1,3 +1,21 @@
+html[data-visual-mode="eco"] .frost-cc-widget,
+html[data-visual-mode="eco"] .frost-native-widget,
+html[data-visual-mode="eco"] .frost-media-widget,
+html[data-visual-mode="balanced"] .frost-cc-widget,
+html[data-visual-mode="balanced"] .frost-native-widget,
+html[data-visual-mode="balanced"] .frost-media-widget {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+html[data-visual-mode="eco"] .frost-cc-widget *,
+html[data-visual-mode="eco"] .frost-native-widget *,
+html[data-visual-mode="eco"] .frost-media-widget * {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+}
+
 :is(.frost-cc-widget, .frost-native-browser) button:not(.frost-cc-widget-control):not(.frost-native-browser-screen),
 .frost-cc-widget a.frost-cc-widget-link {
   box-sizing: border-box;
