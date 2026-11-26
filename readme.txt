@@ -1593,6 +1593,7 @@ snfx-online/
     keeperInventory.js        Keeper inventory
     keeperInventorySources.js Keeper inventory sources
     keeperKnowledge.js        Keeper knowledge
+    keeperKnowledgeProjection.js Stock Knowledge vocabulary, source identity and explicit relationship reconciliation
     keeperNativeRouter.js     Native Keeper routes
     keeperOntology.js         Keeper ontology
     keeperRouter.js           Keeper routes
@@ -1899,6 +1900,7 @@ snfx-online/
     scan-secrets.js            Scan Git-tracked/unignored text with masked output
     configure-openclaw-searxng.js Idempotent official OpenClaw SearXNG installer and validator
     openclaw-native-cli.cjs   Private PG-backed connection settings for the native operator CLI
+    keeper-native-knowledge-sync.js Stock Knowledge metadata capture, durable pending recovery and exact Keeper projection verification
     install-git-hooks.js      npm `prepare`: installs husky's hooks and verifies it
     release-as.js             prebump hook: honours a Release-As commit footer
     deploy-drift.js           Decides if the production gap contains anything that can execute
@@ -1980,6 +1982,7 @@ snfx-online/
     keeper-image-compatibility.js Disposable database image compatibility
     keeper-inventory-sources.js Keeper inventory source controls
     keeper-inventory.js     Keeper inventory contracts
+    keeper-knowledge-projection.js Native Knowledge capture, eligibility, exact graph proof and replay controls
     keeper-native-unifi-refresh-postgres.js Disposable native UniFi refresh
     keeper-native.js        Native Keeper integration
     keeper-source-boards.js Exact source-generated Keeper facts, immutable snapshots, authority and receipts
