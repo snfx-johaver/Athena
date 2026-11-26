@@ -1050,7 +1050,7 @@ async function checkVoiceDispatch() {
     };
     const context = {
       controller: attachVoiceLifecycle(controller), console, TextDecoder, AbortController, CHAT_TIMEOUT_MS: 1000,
-      window: { FrostSourcePolicy: sourcePolicy,
+      window: { SNFXTime: { preferences: { siteTimeZone: 'UTC' } }, FrostSourcePolicy: sourcePolicy,
         FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
@@ -1087,7 +1087,7 @@ async function checkVoiceDispatch() {
       controller._doChat = ({${method[0]}})._doChat;
     `, {
       controller: attachVoiceLifecycle(controller), console, AbortController, CHAT_TIMEOUT_MS: 1000,
-      window: { FrostSourcePolicy: sourcePolicy },
+      window: { SNFXTime: { preferences: { siteTimeZone: 'UTC' } }, FrostSourcePolicy: sourcePolicy },
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
     });
@@ -1126,7 +1126,7 @@ async function checkVoiceDispatch() {
       controller._doChat = ({${method[0]}})._doChat;
     `, {
       controller: attachVoiceLifecycle(controller), console, AbortController, CHAT_TIMEOUT_MS: 1000,
-      window: { FrostSourcePolicy: sourcePolicy },
+      window: { SNFXTime: { preferences: { siteTimeZone: 'UTC' } }, FrostSourcePolicy: sourcePolicy },
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {},
       voiceChatFailureMessage: error => error.message,
@@ -1171,7 +1171,7 @@ async function checkVoiceDispatch() {
       controller._doChat = ({${method[0]}})._doChat;
     `, {
       controller: attachVoiceLifecycle(controller), console, TextDecoder, AbortController, CHAT_TIMEOUT_MS: 1000,
-      window: { FrostSourcePolicy: sourcePolicy,
+      window: { SNFXTime: { preferences: { siteTimeZone: 'UTC' } }, FrostSourcePolicy: sourcePolicy,
         FrostChatStream: { createChatStreamParser: () => ({ push() {}, finish() {} }) } },
       explicitVoiceChatProvider: () => 'local',
       recordVoiceActivity() {},
@@ -1207,7 +1207,8 @@ async function checkVoiceDispatch() {
       onError(message) { throw new Error(message); },
     });
     vm.runInNewContext(`controller._doChat = ({${method[0]}})._doChat;`, {
-      controller, console, AbortController, CHAT_TIMEOUT_MS: 1000, window: { FrostSourcePolicy: sourcePolicy },
+      controller, console, AbortController, CHAT_TIMEOUT_MS: 1000,
+      window: { SNFXTime: { preferences: { siteTimeZone: 'UTC' } }, FrostSourcePolicy: sourcePolicy },
       explicitVoiceChatProvider: () => '',
       recordVoiceActivity() {}, voiceChatFailureMessage: error => error.message,
     });

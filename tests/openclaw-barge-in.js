@@ -52,6 +52,7 @@ try {
       _frostSetListening() {},
       _frostSetSpeaking() {},
       _frostSetAudioLevel() {},
+      SNFXTime: { preferences: { siteTimeZone: 'UTC' } },
     };
     globalThis.self = globalThis.window;
     globalThis.WebSocket = { OPEN: 1 };
@@ -1344,6 +1345,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
     setInterval: () => 1, clearInterval() {}, setTimeout() {},
     window: {
       Frost: { voiceController: voice },
+      SNFXTime: { preferences: { siteTimeZone: 'UTC' } },
       SNFXNativeAgentModeEnabled: nativePlayback,
       SNFXNativeReplyMedia: require('../public/js/frost/nativeReplyMedia'),
       SNFXNativeExecutionDetails: { append: () => ({ updateLive() {}, finishLive() {} }) },
