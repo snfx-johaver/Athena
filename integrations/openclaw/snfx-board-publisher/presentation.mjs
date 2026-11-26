@@ -4,6 +4,7 @@ import { createPulseRefreshTool } from "./pulse-refresh.mjs";
 
 const require = createRequire(import.meta.url);
 const { validateWidgetPresentation, UPDATE_TYPE, CLEAR_TYPE } = require("../../../public/js/frost/widgetCoordinator");
+const { CATALOG } = require("../../../lib/widgetCatalog");
 const { normaliseExecutiveMetadata } = require("../../../lib/frostExecutiveMetadata");
 const { publicPreviewAction } = require("../../../lib/envoyDraftContract");
 const { AUTOMATIONS } = require("../frost-core/automations.cjs");
@@ -127,6 +128,22 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     }
     return data;
   }
+  const hookPolicy = api.config?.plugins?.entries?.["snfx-board-publisher"]?.hooks;
+  if (hookPolicy?.allowConversationAccess === true && hookPolicy.allowPromptInjection !== false) {
+    api.on("before_prompt_build", (_event, context) => {
+      const authority = context?.toolAuthority;
+      if (!authority?.allows("presentation_present_widget")) return;
+      authority.assertActive();
+      return { appendContext: [
+        "Native presentation contract:",
+        "Call a directly available tool by its declared name and parameters, never through dispatch_action or another catalog dispatcher.",
+        "When asked only to show or open a supported existing widget/view, including a list view, use presentation_present_widget with its canonical target.",
+        "This is a presentation request, not an account inventory: the view loads its own data and saved selection.",
+        "Finish with the returned single-sentence acknowledgement; do not enumerate source lists/pages, investigate, offer more work or start a worker.",
+        "For source-data questions or edits instead, use the required source operation. Describe an abbreviated schema before calling; never guess required arguments or use an empty call to discover them.",
+      ].join(" ") };
+    }, { requiresToolAuthority: true });
+  }
   for (const [name, domain, description] of [
     ["infrastructure_inspect", "infrastructure", "Read configured Athena service, container, network and NAS observations with original times and missing/stale coverage. Read-only; no shell, restarts or configuration changes."],
     ["repository_inspect", "repository", "Read the Admin-configured GitHub repository default ref/SHA, up to 20 open changes and 5 workflow runs. No arbitrary repository, credentials, writes, publication or deployment."],
@@ -143,9 +160,10 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   api.registerTool({
     name: "presentation_catalog",
     catalogMode: "direct-only",
-    description: "List existing Athena widget IDs, titles and enabled state without reading their source data. Compact by default; use detail full only when widget descriptions or layout metadata are needed. Optional persona returns only that persona's canonical board targets and evidence adapters. Does not change layouts.",
+    description: "List existing Athena widget IDs, titles and enabled state without reading their source data. Use empty arguments for general widget lookup. Compact by default; use detail full only when widget descriptions or layout metadata are needed. Optional persona selects Council board targets only, not the user or calling agent's identity. Does not change layouts.",
     parameters: objectSchema({
-      persona: text(64),
+      persona: { ...text(64), enum: [...products.keys()],
+        description: "Council board selector only. Omit for widget lookup; never pass a user/account name or the calling agent's identity." },
       detail: { type: "string", enum: ["compact", "full"] },
     }),
     async execute(_id, params) {
@@ -172,10 +190,14 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   api.registerTool({
     name: "presentation_present_widget",
     catalogMode: "direct-only",
-    description: "Request opening, expanding, focusing or highlighting an existing enabled Athena widget in the active native turn. Resolve/select a specific requested target with its native control when needed; this operation only presents the widget. The widget loads its own source. For display-only requests, briefly acknowledge the returned request and finish; do not add source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
+    description: "Show an existing Athena widget/view using its saved selection by opening, expanding, focusing or highlighting it. Choose the widgetId from this schema; do not enumerate source-data IDs to open a view. The widget loads its own source and supplies its own selection controls. For a display-only request, use the returned acknowledgement as the single-sentence final reply, without follow-up offers, source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is current or healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
     parameters: {
       ...objectSchema({
-        widgetId: text(128),
+        widgetId: {
+          ...text(128),
+          description: "Canonical widget target and title. Availability is checked against the current enabled catalogue when requested; listing a target does not enable it.",
+          oneOf: CATALOG.map(({ id, title }) => ({ const: id, title })),
+        },
         behavior: { type: "array", minItems: 1, maxItems: 4, uniqueItems: true,
           items: { type: "string", enum: ["open", "expand", "focus", "highlight"] } },
       }),
@@ -192,7 +214,10 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         reason: "runtime-request", source: "openclaw", ttlMs: 10000,
       }, { knownWidgetIds: known, enabledWidgetIds: enabled, authorizedWidgetIds: enabled });
       if (!validated.ok) throw new Error(validated.error.message);
-      return result({ status: "requested", presentation: validated.action });
+      const title = requiredText(CATALOG.find(widget => widget.id === validated.action.widgetId)?.title,
+        128, "Canonical widget title");
+      return result({ status: "requested", presentation: validated.action,
+        acknowledgement: `Opening the ${title} view.` });
     },
   });
 

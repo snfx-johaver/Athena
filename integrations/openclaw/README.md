@@ -51,6 +51,28 @@ default, without duplicating layout/image/description metadata in model context.
 Request `detail: "full"` explicitly when that metadata is needed. The
 authenticated browser catalog and persona-scoped board targets are unchanged.
 This changes capability presentation, not domain intent routing or turn ownership.
+The direct `presentation_present_widget` schema includes canonical widget IDs
+and human-readable titles from the shared widget catalogue. A model can select
+a known view without guessing its ID or reading that view's data first. These
+choices describe targets, not availability: every request still checks the live
+enabled catalogue, and disabled or unknown targets remain errors. The standalone
+plugin package includes the same catalogue; no instance settings or source data
+are added to the schema.
+Presentation responses include a single-sentence acknowledgement of the
+requested view, not a claim of source freshness or browser rendering. Display-only
+turns can finish with that acknowledgement; opening a view does not require
+enumerating its underlying source IDs.
+Where the publisher's existing native hook permissions allow it, a bounded
+`before_prompt_build` guide distinguishes display-only requests from source
+queries and reminds the model to describe abbreviated schemas before calling.
+It uses the stock authorized hook's `appendContext` result only while the
+finalized tool authority allows presentation, never reads or classifies the conversation,
+and does not rewrite private Markdown or change model settings. Disabled
+conversation-access or prompt-injection permissions remain disabled.
+The optional catalogue `persona` field enumerates Council board selectors.
+Omit it for general widget lookup; it is not a user/account or calling-agent
+identity. Unsupported selectors fail schema validation rather than being
+silently treated as a default.
 
 Inspect native `/context detail` and actual run reports before changing context
 limits. Keep required preferences in injected bootstrap files and methods in
@@ -246,6 +268,22 @@ the native Frost agent through the existing tool policy. Preserve other plugin,
 agent and permission settings. Reload/restart the native gateway using the
 deployment's normal lifecycle; the website does not install plugins or edit
 native configuration automatically.
+The small revision-aware source tool exposes its complete schema directly under
+Tool Search, without changing its optional grant or gateway authority. Its
+contract distinguishes task edits from displaying a view: use the maintained
+configured Graph reader for ordinary reads when available, and the presentation
+control for showing an existing list widget. Task/checklist revision checks,
+uncertain-write handling and widget gateway operations remain unchanged.
+When selecting an already configured maintained Graph integration for native
+task operations, exclude the duplicate `microsoft_todo` AI tool using the
+existing OpenClaw `tools.deny` policy. Merge that exact name into the existing
+deny list; do not replace other policy entries or disable `snfx-todo`, which
+still supplies the widget gateway. First verify the selected account and
+required operations through the maintained integration. Its existing resource
+policy and native approvals remain authoritative; do not enable additional
+operations merely to match the compatibility tool. Widget edits continue to
+use the bridge's revision checks and readback. Keep this provider choice in
+private deployment configuration, not reusable defaults.
 
 In **Admin > Widgets > Microsoft To Do**, load native status, enter a Microsoft
 Entra application/client ID and tenant (`common`, `consumers`, `organizations`,
