@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.66.0](https://github.com/snfx-johaver/Athena/compare/v5.65.2...v5.66.0) (2026-11-26)
+
+
+### Added
+
+* **keeper:** project stock Knowledge metadata and repair AGE synchronization ([#400](https://github.com/snfx-johaver/Athena/issues/400)) ([65bbd9c](https://github.com/snfx-johaver/Athena/commit/65bbd9cecaca3913021aa1d93dbdedd4f7540e00))
+
 ## [5.65.2](https://github.com/snfx-johaver/Athena/compare/v5.65.1...v5.65.2) (2026-11-26)
 
 
