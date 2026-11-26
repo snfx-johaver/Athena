@@ -65,7 +65,8 @@ enumerating its underlying source IDs.
 Where the publisher's existing native hook permissions allow it, a bounded
 `before_prompt_build` guide distinguishes display-only requests from source
 queries and reminds the model to describe abbreviated schemas before calling.
-It requires native tool authority, never reads or classifies the conversation,
+It uses the stock authorized hook's `appendContext` result only while the
+finalized tool authority allows presentation, never reads or classifies the conversation,
 and does not rewrite private Markdown or change model settings. Disabled
 conversation-access or prompt-injection permissions remain disabled.
 The optional catalogue `persona` field enumerates Council board selectors.

@@ -130,15 +130,19 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   }
   const hookPolicy = api.config?.plugins?.entries?.["snfx-board-publisher"]?.hooks;
   if (hookPolicy?.allowConversationAccess === true && hookPolicy.allowPromptInjection !== false) {
-    api.on("before_prompt_build", () => ({
-      appendSystemContext: [
+    api.on("before_prompt_build", (_event, context) => {
+      const authority = context?.toolAuthority;
+      if (!authority?.allows("presentation_present_widget")) return;
+      authority.assertActive();
+      return { appendContext: [
         "Native presentation contract:",
+        "Call a directly available tool by its declared name and parameters, never through dispatch_action or another catalog dispatcher.",
         "When asked only to show or open a supported existing widget/view, including a list view, use presentation_present_widget with its canonical target.",
         "This is a presentation request, not an account inventory: the view loads its own data and saved selection.",
         "Finish with the returned single-sentence acknowledgement; do not enumerate source lists/pages, investigate, offer more work or start a worker.",
         "For source-data questions or edits instead, use the required source operation. Describe an abbreviated schema before calling; never guess required arguments or use an empty call to discover them.",
-      ].join(" "),
-    }), { requiresToolAuthority: true });
+      ].join(" ") };
+    }, { requiresToolAuthority: true });
   }
   for (const [name, domain, description] of [
     ["infrastructure_inspect", "infrastructure", "Read configured Athena service, container, network and NAS observations with original times and missing/stale coverage. Read-only; no shell, restarts or configuration changes."],

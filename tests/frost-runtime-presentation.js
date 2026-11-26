@@ -532,11 +532,21 @@ async function main() {
   assert.equal(hookName, 'before_prompt_build');
   assert.deepEqual(hookOptions, { requiresToolAuthority: true });
   const privateTripwire = new Proxy({}, { get() { throw Error('Private conversation must not be read'); } });
-  const guidance = promptHook(privateTripwire, privateTripwire);
-  assert.match(guidance.appendSystemContext, /presentation_present_widget/);
-  assert.match(guidance.appendSystemContext, /not an account inventory/);
-  assert.match(guidance.appendSystemContext, /single-sentence acknowledgement/);
-  assert(Buffer.byteLength(guidance.appendSystemContext) < 1500);
+  assert.equal(promptHook(privateTripwire, {}), undefined);
+  assert.equal(promptHook(privateTripwire, { toolAuthority: { allows: () => false } }), undefined);
+  const guidance = promptHook(privateTripwire, { toolAuthority: {
+    allows: name => name === 'presentation_present_widget', assertActive() {},
+  } });
+  assert.deepEqual(Object.keys(guidance), ['appendContext'],
+    'Authorized prompt-build hooks accept turn context, not appendSystemContext');
+  assert.match(guidance.appendContext, /presentation_present_widget/);
+  assert.match(guidance.appendContext, /directly available tool.*never through dispatch_action/);
+  assert.match(guidance.appendContext, /not an account inventory/);
+  assert.match(guidance.appendContext, /single-sentence acknowledgement/);
+  assert(Buffer.byteLength(guidance.appendContext) < 1500);
+  assert.throws(() => promptHook(privateTripwire, { toolAuthority: {
+    allows: () => true, assertActive() { throw Error('revoked'); },
+  } }), /revoked/);
   assert.equal(requests.length, 0, 'Prompt guidance must not inspect source data or fetch a catalogue');
   assert.equal(Object.keys(registered).length, 8);
   for (const name of ['infrastructure_inspect', 'repository_inspect']) {
