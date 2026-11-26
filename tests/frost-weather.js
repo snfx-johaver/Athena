@@ -175,7 +175,9 @@ function weatherHarness() {
 }
 const ui = weatherHarness();
 ui.renderWeather(forecast);
-ok(ui.solarTimes.at(-1) === forecast.days[0], 'weather refresh supplies solar times to the clock widget');
+ok(ui.solarTimes.at(-1) === forecast
+  && forecast.latitude === configured.latitude && forecast.longitude === configured.longitude,
+  'weather refresh supplies configured coordinates to the clock widget');
 ok(ui.weatherForecast.children.length === 5 && ui.weatherViewButtons.get('daily').attributes['aria-pressed'] === 'true',
   'actual widget defaults to daily with pressed-state accessibility');
 ui.weatherViewButtons.get('hourly').listeners.click();

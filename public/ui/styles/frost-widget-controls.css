@@ -124,6 +124,24 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
   --widget-icon-size: 18px;
   --widget-heading-reserve: calc(2 * var(--widget-control-size) + 14px);
 }
+.frost-cc-widget > .frost-cc-widget-control[data-widget-action="resize"] {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 3;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--card-bg);
+  color: var(--accent);
+  cursor: pointer;
+}
+.frost-cc-widget > .frost-cc-widget-control[data-widget-action="resize"] svg { width: 16px; height: 16px; }
+.frost-cc-widget.frost-media-float > .frost-cc-widget-control[data-widget-action="resize"],
+.frost-cc-widget.is-minimized > .frost-cc-widget-control[data-widget-action="resize"] { display: none; }
 .frost-cc-widget:not(.frost-cc-agent-card) > .frost-cc-widget-controls {
   top: 16px;
   right: 16px;
@@ -172,8 +190,21 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
   padding: 0;
   min-height: 0;
 }
-.frost-cc-widget:not(.frost-cc-agent-card) .frost-cc-widget-heading.frost-cc-title {
-  display: block;
+.frost-cc-widget.frost-cc-panel,
+.frost-cc-active .frost-cc-agent-card.is-minimized { padding: 16px; }
+.frost-cc-widget .frost-cc-widget-heading,
+.frost-cc-widget.frost-cc-home-assistant .frost-cc-ha-header,
+.frost-cc-widget.frost-cc-home-assistant.is-minimized .frost-cc-ha-header,
+.frost-cc-active .frost-cc-agent-card .frost-cc-widget-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 6px;
+}
+.frost-cc-widget .frost-cc-widget-heading > .frost-cc-widget-grip { margin-top: 2px; }
+.frost-cc-active .frost-cc-agent-card .frost-cc-widget-heading > .frost-cc-agent-portrait { order: 1; }
+.frost-cc-widget.frost-cc-home-assistant.is-minimized > .frost-cc-ha-header {
+  padding-right: var(--widget-heading-reserve);
 }
 .frost-cc-widget .frost-cc-widget-heading,
 .frost-cc-widget .frost-cc-widget-heading .frost-cc-title {
@@ -192,6 +223,7 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
 .frost-cc-widget .frost-cc-kv {
   grid-template-columns: minmax(0, auto) minmax(0, 1fr);
 }
+.frost-cc-widget .frost-cc-clock-layout .frost-cc-kv { grid-template-columns: minmax(0, 1fr); }
 .frost-cc-widget .frost-cc-kv :is(dt, dd) {
   min-width: 0;
   white-space: normal;

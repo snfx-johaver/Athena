@@ -9,6 +9,7 @@ const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'public/js/app.js'), 'utf8');
 const voice = fs.readFileSync(path.join(root, 'public/js/frost/VoiceController.js'), 'utf8');
 const widgetContextSource = fs.readFileSync(path.join(root, 'public/js/frost/widgetContext.js'), 'utf8');
+const solarSource = fs.readFileSync(path.join(root, 'public/js/frost/solarPhase.js'), 'utf8');
 let checks = 0;
 function check(label, fn) {
   fn();
@@ -17,6 +18,21 @@ function check(label, fn) {
 }
 const instant = new Date('2026-09-30T21:57:21.000Z');
 const amsterdam = buildClockContext('Europe/Amsterdam', instant);
+
+check('solar phase follows position, including polar day and polar night', () => {
+  const solarPhase = new Function(`${solarSource.replace('export function solarPhase', 'function solarPhase')}; return solarPhase;`)();
+  for (const [time, phase] of [
+    ['05:30', 'Night'], ['05:45', 'Dawn'], ['06:05', 'Sunrise'],
+    ['12:00', 'Daytime'], ['18:10', 'Sunset'], ['18:25', 'Dusk'], ['00:00', 'Night'],
+  ]) {
+    assert.equal(solarPhase(new Date(`2026-03-20T${time}:00Z`), 0, 0), phase);
+  }
+  assert.equal(solarPhase(new Date('2026-06-21T00:00:00Z'), 89, 0), 'Daytime');
+  assert.equal(solarPhase(new Date('2026-12-21T12:00:00Z'), 89, 0), 'Night');
+  assert.equal(solarPhase(instant, null, 0), null);
+  assert.equal(solarPhase(new Date('invalid'), 0, 0), null);
+  assert.equal(solarPhase(instant, 91, 0), null);
+});
 
 check('server instant produces the screenshot local time, not the model guess', () => {
   assert.equal(amsterdam.localTime, '23:57:21');

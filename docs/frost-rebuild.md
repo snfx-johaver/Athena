@@ -29,6 +29,20 @@ New widget copy can use `frost-text-heading`, `frost-text-primary`,
 to those same roles centrally. Both Frost entry pages load the shared stylesheet
 after component CSS. Keep its cache version current when changing it.
 
+## Clock and widget controls
+
+The clock uses the site time zone and time format, with an optional analogue
+face. Its solar phase uses the configured Weather location and an approximate
+solar altitude: below -6 degrees is night, -6 to -0.833 degrees is dawn or dusk,
+and -0.833 to 6 degrees is sunrise or sunset, according to the sun's direction.
+Above 6 degrees is daytime. It explicitly reports unavailable when Weather
+location data is unavailable; these phases are not forecast event times.
+
+The Widgets catalogue links to Admin settings when Theme & Visuals is disabled,
+without changing the administrator's choice. The docked corner control toggles
+between one column and the available rail width; detached widgets retain their
+free resize handle.
+
 ## Unified Stack Pulse widget
 
 Site, Services and Stack Pulse share one removable, movable and detachable

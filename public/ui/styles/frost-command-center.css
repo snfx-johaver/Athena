@@ -1234,9 +1234,21 @@
 
 .frost-cc-clock-layout {
   display: flex;
-  align-items: center;
-  gap: 14px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
 }
+.frost-cc-clock-phase { color: var(--accent); font-size: .75rem; margin-bottom: 8px; }
+.frost-cc-clock-layout .frost-cc-clock-face.is-digital {
+  width: auto;
+  height: auto;
+  flex: none;
+  border-radius: 4px;
+}
+.frost-cc-clock-layout .frost-cc-clock-digital { font-size: clamp(1.7rem, 3vw, 2.8rem); }
+.frost-cc-clock-layout .frost-cc-kv { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
+.frost-cc-clock-layout .frost-cc-kv dt { display: none; }
+.frost-cc-clock-layout .frost-cc-kv dd { margin: 0; }
 
 .frost-cc-clock-face {
   display: grid;
@@ -2028,7 +2040,8 @@
   position: absolute;
   z-index: 25;
   top: calc(100% + 8px);
-  right: 0;
+  right: auto;
+  box-sizing: border-box;
   display: grid;
   gap: 8px;
   width: min(360px, calc(100vw - 32px));
@@ -2989,11 +3002,20 @@
   background: color-mix(in srgb, var(--card-bg) 88%, transparent);
 }
 
+.frost-cc-pulse-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-bottom: 10px;
+}
+
 .frost-cc-pulse-section-title {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin: 0 0 10px;
+  margin: 0;
 }
 
 .frost-cc-pulse-section-title::before {
@@ -3013,7 +3035,8 @@
 }
 
 .frost-cc-pulse-section .frost-cc-data-checked {
-  margin: 10px 0 0;
+  margin: 0;
+  white-space: nowrap;
 }
 
 .frost-cc-pulse-legend {

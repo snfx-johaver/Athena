@@ -75,7 +75,7 @@ check('widget content reflows by card width, not just screen width', () => {
   assert.match(widgetControlsCss, /frost-request-flow-track\s*\{[^}]*repeat\(auto-fit, minmax\(min\(120px, 100%\), 1fr\)\)/);
   assert.match(widgetControlsCss, /:has\(> \.frost-cc-widget-controls > :nth-child\(3\)\)/);
   for (const entry of ['public/index.html', 'public/frost/index.html']) {
-    assert.match(read(entry), /frost-widget-controls\.css\?v=11/);
+    assert.match(read(entry), /frost-widget-controls\.css\?v=12/);
   }
 });
 
@@ -104,6 +104,14 @@ check('shared card chrome owns button geometry instead of inheriting native cont
   assert.match(chrome[1], /color:\s*var\(--muted\)/);
   const navigatorCss = read('public/ui/styles/frost-navigator.css');
   assert.doesNotMatch(navigatorCss, /button:not\(\.frost-native-icon-button\)(?!:not\(\.frost-cc-widget-control\))/);
+});
+
+check('widget headings align grips and titles without dropping agent portraits', () => {
+  assert.match(widgetControlsCss, /\.frost-cc-widget\.frost-cc-panel,[^]*?\.frost-cc-agent-card\.is-minimized\s*\{\s*padding:\s*16px/);
+  assert.match(widgetControlsCss, /\.frost-cc-widget\.frost-cc-home-assistant\.is-minimized \.frost-cc-ha-header,[^]*?align-items:\s*flex-start;[^]*?justify-content:\s*flex-start;[^]*?gap:\s*6px/);
+  assert.match(widgetControlsCss, /frost-cc-widget-grip\s*\{\s*margin-top:\s*2px/);
+  assert.match(widgetControlsCss, /frost-cc-agent-portrait\s*\{\s*order:\s*1/);
+  assert.match(widgetControlsCss, /\.frost-cc-home-assistant\.is-minimized > \.frost-cc-ha-header\s*\{\s*padding-right:\s*var\(--widget-heading-reserve\)/);
 });
 
 check('single-line fields and icon actions share compact desktop and accessible touch sizing', () => {
@@ -187,10 +195,41 @@ check('shared widget registration enables detachable and spanning chrome for eve
   assert.match(registration, /panel\.dataset\.widgetResizable = 'true'/);
   assert.match(registration, /\['detach', '\\u2197', 'Detach widget'\]/);
   assert.match(registration, /\['resize', '', 'Expand across the available rail width'\]/);
-  assert.match(registration, /if \(action === 'resize'\) button\.appendChild\(widgetIcon\('expand'\)\)/);
+  assert.match(registration, /if \(action === 'resize'\) button\.appendChild\(resizeIcon\(widgetIcon\)\)/);
   assert.doesNotMatch(frost, /\['sonos', 'spotify'\]\.includes\(id\) && validFloatingWidget/);
   assert.doesNotMatch(frost, /\['routing-flow', 'request-flow', 'curator-galaxy'\]\.includes\(id\) && \[1, 2\]/);
   assert.match(widgetControlsCss, /:has\(> \.frost-cc-widget-controls > :nth-child\(5\)\)/);
+});
+
+check('layout menu escapes the clipped panel and stays within the surface', () => {
+  const start = frost.indexOf("    layoutButton.addEventListener('click'");
+  const end = frost.indexOf("    saveLayoutToggle.addEventListener('click'", start);
+  assert(start > 0 && end > start);
+  const callbacks = {};
+  const layoutButton = {
+    addEventListener(name, fn) { callbacks[name] = fn; },
+    getBoundingClientRect() { return { left: 270, bottom: 620 }; },
+    setAttribute() {},
+    focus() { this.focused = true; },
+  };
+  const layoutPicker = { contains: () => false, addEventListener() {} };
+  const layoutMenu = { hidden: true, style: {}, contains: () => false, addEventListener() {} };
+  const surface = { getBoundingClientRect: () => ({ left: 0, bottom: 700, width: 320, height: 700 }) };
+  const document = { addEventListener(name, fn) { callbacks[name] = fn; } };
+  const window = { addEventListener() {} };
+  new Function('layoutButton', 'layoutPicker', 'layoutMenu', 'surface', 'document', 'window',
+    'widgetPreferencesReady', 'renderLayoutMenu', frost.slice(start, end))(
+    layoutButton, layoutPicker, layoutMenu, surface, document, window, true, () => {},
+  );
+  callbacks.click();
+  assert.equal(layoutMenu.hidden, false);
+  assert.equal(layoutMenu.style.width, '296px');
+  assert.equal(layoutMenu.style.left, '12px');
+  assert.equal(layoutMenu.style.top, '12px');
+  assert.equal(layoutMenu.style.maxHeight, '676px');
+  callbacks.pointerdown({ target: {} });
+  assert.equal(layoutMenu.hidden, true);
+  assert.match(frost, /surface\.appendChild\(layoutMenu\)/);
 });
 
 check('the command-center has one accessible catalogue launcher and dialog', () => {
@@ -308,6 +347,13 @@ check('catalogue search filters real cards locally and keeps permissions, action
   search('clock');
   assert.strictEqual(document.activeElement, api.catalogSearch, 'Filtering never steals input focus');
   assert.equal(registry.get('clock').attached, true);
+  catalog.push({ id: 'theme-selector', title: 'Theme & Visuals', category: 'Essentials' });
+  registry.set('theme-selector', { dataset: { widgetReady: 'true' }, attached: false });
+  search('theme');
+  assert.deepEqual(titles(), ['Theme & Visuals']);
+  assert.equal(cards()[0].children[2].href, '/admin#widgets');
+  assert.match(cards()[0].children[1].children[1].textContent, /Disabled in site settings/);
+  assert.equal(enabled.has('theme-selector'), false, 'Discovery does not override the administrator setting');
   api.setError('Catalogue unavailable');
   search('no match');
   assert.equal(api.catalogStatus.textContent, 'Catalogue unavailable', 'A match count cannot hide a catalogue error');
@@ -342,7 +388,7 @@ check('server catalogue availability is authoritative', () => {
   assert.match(frost, /fetch\('\/api\/frost\/widgets', \{ cache: 'no-store' \}\)/);
   assert.match(frost, /let enabledWidgetIds = new Set\(\)/);
   assert.match(frost, /enabledWidgetIds = new Set\(Array\.isArray\(data\.enabled\) \? data\.enabled : \[\]\)/);
-  assert.match(frost, /catalog\.filter\(item => enabledWidgetIds && enabledWidgetIds\.has\(item\.id\)\s*&& activityWidgetId\(item\.id, nativeActivityEnabled\) === item\.id\)/);
+  assert.match(frost, /catalog\.filter\(item => enabledWidgetIds && \(enabledWidgetIds\.has\(item\.id\) \|\| item\.id === 'theme-selector'\)\s*&& activityWidgetId\(item\.id, nativeActivityEnabled\) === item\.id\)/);
   assert.match(frost, /!enabledWidgetIds\.has\(id\)/);
   assert.match(frost, /panel\.dataset\.defaultRail = item\.defaultRail/);
   assert.match(frost, /registerWidget\(securityPanel, 'system-security', 'right'\);\s*widgetManager\.reconcile\(\)/);

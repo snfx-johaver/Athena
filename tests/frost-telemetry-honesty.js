@@ -365,7 +365,7 @@ async function run() {
     'an empty rail is not exposed as a reversible drop target while dragging');
     assert.ok(/\['toggle', '−', 'Minimize widget'\][\s\S]*\['resize', '', 'Expand across the available rail width'\][\s\S]*\['remove', '×', 'Remove widget'\]/.test(frostCode)
       && /button\.dataset\.widgetAction = action/.test(frostCode)
-      && /if \(action === 'resize'\) button\.appendChild\(widgetIcon\('expand'\)\)/.test(frostCode),
+      && /if \(action === 'resize'\) button\.appendChild\(resizeIcon\(widgetIcon\)\)/.test(frostCode),
     'the accessible minimize/resize/remove controls are missing');
     for (const action of ['up', 'down', 'left', 'right', 'move-up', 'move-down']) {
       assert.ok(!new RegExp(`dataset\\.widgetAction = '${action}'`).test(frostCode),

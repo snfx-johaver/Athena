@@ -57,11 +57,12 @@ class MemoryPool {
 async function main() {
   const warn = console.warn;
   console.warn = (...args) => warn(...args.map(arg => arg instanceof Error ? arg.message : arg));
-  const iconUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/widgetIcons.js')).toString('base64');
+  const iconUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/resizeIcon.js')).toString('base64');
+  const widgetIconUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/widgetIcons.js')).toString('base64');
   const floatingSource = read('public/js/frost/floatingWidgets.js').replace(
-    /'\.\/widgetIcons\.js\?v=\d+'/,
+    /'\.\/resizeIcon\.js\?v=\d+'/,
     JSON.stringify(iconUrl),
-  );
+  ).replace(/'\.\/widgetIcons\.js\?v=\d+'/, JSON.stringify(widgetIconUrl));
   const floatingUrl = 'data:text/javascript;base64,' + Buffer.from(floatingSource).toString('base64');
   const original = read('public/js/frost/widgetLayoutStore.js');
   const imports = original.match(/'\.\/floatingWidgets\.js\?v=\d+'/g);

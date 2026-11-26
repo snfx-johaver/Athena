@@ -114,6 +114,26 @@ check('refreshStackPulse was found in the shipped source', function () {
   assert.ok(pulseSrc.length > 400, `extracted only ${pulseSrc ? pulseSrc.length : 0} bytes`);
 });
 
+check('each pulse section places its own checked status beside its title', function () {
+  const start = frostSrc.indexOf('    const feedPanels = { site: sitePanel');
+  const end = frostSrc.indexOf('    function recordPulseSample(', start);
+  assert.ok(start > 0 && end > start);
+  const titles = ['Site', 'Services', 'Live vitals'].map(textContent => ({ textContent }));
+  const panels = titles.map(() => ({
+    insertBefore(header, title) { this.header = header; this.before = title; },
+  }));
+  const document = { createElement: () => ({ append(...nodes) { this.children = nodes; } }) };
+  const checked = new Function('document', 'sitePanel', 'svcPanel', 'vitalsPanel',
+    'siteTitle', 'svcTitle', 'vitalsTitle', `${frostSrc.slice(start, end)} return feedChecked;`)(
+    document, ...panels, ...titles);
+  for (const [index, id] of ['site', 'services', 'vitals'].entries()) {
+    assert.strictEqual(panels[index].before, titles[index]);
+    assert.deepStrictEqual(panels[index].header.children, [titles[index], checked[id]]);
+    assert.equal(checked[id].textContent, 'Awaiting reading');
+  }
+  assert.match(cssSrc, /\.frost-cc-pulse-section-header\s*\{[^}]*display:\s*flex/);
+});
+
 // --- build a runnable copy of the real function against a mocked fetch -----
 const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
 
