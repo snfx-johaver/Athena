@@ -78,6 +78,7 @@ function serverContext() {
     effects, Date, AbortController, AbortSignal, Object, console,
     CHAT_PROVIDERS: ['local', 'openclaw'], DIRECT_CHAT_TIMEOUT_MS: 90_000,
     ...persona, buildClockContext, currentTimeAnswer,
+    siteTime: require('../public/utils/siteTime'),
     bindClientAbandonment: () => () => {},
     bindMcpDownstreamLifecycle: () => {},
     resolveMcpTrustBoundary: () => ({ trust: 'private', privateMcpAllowed: true }),
@@ -88,7 +89,7 @@ function serverContext() {
     setExecutionVisibilityHeaders: (res, value) => { res.execution = value; },
     startStreamingAiResponse: res => res.setHeader('Content-Type', 'text/event-stream'),
     mcpContentChunk: text => `data: ${JSON.stringify({ choices: [{ delta: { content: text } }] })}\n\n`,
-    readJSON: () => { effects.push('settings'); return { integrations: {} }; },
+    readJSON: () => { effects.push('settings'); return { integrations: {}, siteTimeZone: 'Europe/Amsterdam' }; },
     isChatProviderUsable: () => false,
     connectorTelemetryToolRequirement: () => ({ mode: 'none' }),
     routedReadToolRequirement: () => null,
@@ -197,7 +198,7 @@ function serverContext() {
     assert.throws(() => assert.equal(voice.calls.length, 0));
   });
 
-  await check('actual chat endpoint emits a complete labeled local reply without settings or provider calls', async () => {
+  await check('actual chat endpoint uses only site clock settings for time and avoids provider calls', async () => {
     const context = serverContext();
     const handler = routeHandler('/api/ai/chat', context);
     for (const provider of ['openclaw', 'local', '']) {
@@ -224,12 +225,12 @@ function serverContext() {
         else assert.match(text, /^It is \d{2}:\d{2} \(Europe\/Amsterdam\)\.$/);
       }
     }
-    assert.deepEqual(context.effects, [], 'no model/catalogue/private settings read');
+    assert.deepEqual(context.effects, ['settings', 'settings', 'settings'], 'only live-clock settings reads; no provider/catalogue call');
     const res = response();
     await handler({ body: { messages: [{ role: 'user', content: 'What is the time?' }], timeZone: 'INVALID' } }, res);
-    assert.equal(res.statusCode, 400);
-    assert.match(res.body.error, /Invalid clock time zone/);
-    assert.equal(res.frames.length, 0);
+    assert.equal(res.statusCode, 200, 'client timezone cannot override the configured site clock');
+    assert.equal(res.frames.length, 2);
+    assert.match(res.frames[0], /Europe\/Amsterdam/);
   });
 
   await check('actual route endpoint avoids classifiers only for simple commands', async () => {
@@ -279,7 +280,7 @@ function serverContext() {
         provider: 'openclaw', model: 'unavailable-model', mcp: true, surface: 'voice',
         messages: [{ role: 'user', content: 'What is the weather today?' }],
       } }, res);
-      assert.deepEqual(context.effects, [], 'weather must not select a model or inspect MCP grants');
+      assert.deepEqual(context.effects, ['settings'], 'weather reads site clock settings but must not select a model or inspect MCP grants');
       if (providerState.startsWith('cancelled')) {
         assert.equal(res.frames.length, 0);
         assert.equal(ended, false);

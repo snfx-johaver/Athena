@@ -242,11 +242,12 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
   touch-action: none;
 }
 .frost-widget-resize-handle::before {
-  content: '';
-  width: 10px;
-  height: 10px;
-  border-right: 2px solid currentColor;
-  border-bottom: 2px solid currentColor;
+  content: none;
+}
+.frost-widget-resize-handle svg {
+  width: 16px;
+  height: 16px;
+  transform: rotate(90deg);
 }
 .frost-cc-widget.frost-media-float.is-minimized > .frost-widget-resize-handle {
   display: none;

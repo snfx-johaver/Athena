@@ -1432,7 +1432,7 @@ test('enabled Navigator opens and loads the configured map automatically, preser
   widget.destroy();
   assert.equal(destroyed, 3);
 });
-test('desktop and mobile start Cinematic, preserve manual quality on reopening and retain driving-safe overrides', async () => {
+test('desktop and mobile use the shared visual mode and preserve driving-safe overrides', async () => {
   for (const mobile of [false, true]) {
     const dom = fixtureDom();
     dom.globals.window.matchMedia = query => ({ matches: query === '(max-width: 700px)' && mobile });
@@ -1451,17 +1451,17 @@ test('desktop and mobile start Cinematic, preserve manual quality on reopening a
     dom.document.body.append(widget.element);
     widget.start(); await settle();
     assert.equal(qualities[0], 2, `${mobile ? 'mobile' : 'desktop'} must initialize the actual map in Cinematic`);
-    assert.equal(dom.button(widget.element, 'Cinematic map visuals').getAttribute('aria-pressed'), 'true');
+    assert.equal(dom.button(widget.element, 'Cinematic map visuals'), null,
+      'visual quality is controlled by the shared Theme & Visuals widget');
     dom.button(widget.element, 'Driving-safe presentation').fire('click'); await settle();
-    assert.equal(widget.element.querySelector('.frost-navigator-quality').hidden, true);
+    assert.equal(widget.element.querySelector('.frost-navigator-quality-label').hidden, true);
     assert.deepEqual(safeModes.at(-1), [true, 2], 'driving-safe override must still reach the map');
     dom.button(widget.element, 'Driving-safe presentation').fire('click'); await settle();
     assert.deepEqual(safeModes.at(-1), [false, 2], 'leaving driving-safe mode restores the selected quality');
-    dom.button(widget.element, 'Eco map visuals').fire('click');
+    dom.setVisualMode('eco');
     assert.equal(qualities.at(-1), 0);
-    assert.equal(dom.button(widget.element, 'Cinematic map visuals').getAttribute('aria-pressed'), 'false');
     widget.setDisplay('collapsed'); widget.setDisplay('expanded'); await settle();
-    assert.equal(qualities.at(-1), 0, 'default Cinematic must not override a user choice when reopening');
+    assert.equal(qualities.at(-1), 0, 'reopening must retain the shared visual mode');
     widget.destroy();
   }
 });
@@ -1498,7 +1498,7 @@ test('orb toggles the real panel and exits card minimization with synchronized c
   assert.deepEqual(displays.slice(-2), ['minimized', 'expanded']);
   widget.destroy();
 });
-test('raster visuals show standard mode and advanced choices retry the actual map', async () => {
+test('raster visuals show standard mode and shared visual changes retry the actual map', async () => {
   const dom = fixtureDom();
   const { createNavigatorWidget } = dom.load('navigatorWidget.js', ['createNavigatorWidget']);
   const f = fixture();
@@ -1513,24 +1513,19 @@ test('raster visuals show standard mode and advanced choices retry the actual ma
       mapConfiguration: { configured: true, browserKey: 'fixture-key', vectorMapId: 'fixture-vector' },
     })) });
   dom.document.body.append(widget.element); widget.start(); await settle();
-  assert.equal(dom.button(widget.element, 'Eco map visuals').getAttribute('aria-pressed'), 'true');
-  assert.equal(dom.button(widget.element, 'Cinematic map visuals').disabled, false);
-  assert.equal(dom.button(widget.element, 'Balanced map visuals').disabled, false);
+  assert.equal(dom.button(widget.element, 'Eco map visuals'), null);
   assert.match(widget.element.querySelector('.frost-navigator-quality-label').textContent, /Standard map only/);
   assert.match(widget.element.querySelector('.frost-navigator-map').parent.textContent, /edge:\/\/gpu/);
-  dom.button(widget.element, 'Balanced map visuals').fire('click'); await settle();
+  dom.setVisualMode('balanced'); await settle();
   assert.equal(loads, 2); assert.equal(destroyed, 1);
-  assert.equal(dom.button(widget.element, 'Eco map visuals').getAttribute('aria-pressed'), 'true',
-    'a failed retry must not claim advanced graphics are active');
+  assert.match(widget.element.querySelector('.frost-navigator-quality-label').textContent, /Standard map only/,
+    'a raster fallback must not claim enhanced visuals after a global mode change');
   dom.button(widget.element, 'Reload map').fire('click'); await settle();
   assert.equal(loads, 3); assert.equal(destroyed, 2);
   report('ready');
-  assert.equal(dom.button(widget.element, 'Cinematic map visuals').disabled, false);
-  assert.equal(dom.button(widget.element, 'Balanced map visuals').getAttribute('aria-pressed'), 'true');
+  assert.match(widget.element.querySelector('.frost-navigator-quality-label').textContent, /Balanced/);
   report('quality:Balanced');
-  assert.equal(dom.button(widget.element, 'Balanced map visuals').getAttribute('aria-pressed'), 'true');
-  dom.button(widget.element, 'Cinematic map visuals').fire('click');
-  assert.equal(dom.button(widget.element, 'Cinematic map visuals').getAttribute('aria-pressed'), 'true');
+  assert.match(widget.element.querySelector('.frost-navigator-quality-label').textContent, /Balanced \(adapted\)/);
   widget.destroy();
 });
 test('real widget retains selected context, renders routes, clears on conversation switches and cleans up', async () => {

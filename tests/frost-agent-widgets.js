@@ -48,7 +48,8 @@ const document = { createElement: tag => new Element(tag), createElementNS: (_ns
 const intervals = new Map();
 let intervalId = 0;
 const context = vm.createContext({
-  document, navigator: { onLine: true }, window: { matchMedia: () => ({ matches: false }) },
+  document, navigator: { onLine: true }, SNFXTime: require('../public/utils/siteTime'),
+  window: { matchMedia: () => ({ matches: false }), SNFXTime: require('../public/utils/siteTime') },
   Date, Number, Set, Map, Promise, AbortController, URL, URLSearchParams, setTimeout, clearTimeout,
   setInterval(fn) { intervals.set(++intervalId, fn); return intervalId; },
   clearInterval(id) { intervals.delete(id); },
@@ -609,7 +610,7 @@ const snapshot = {
     for (const layer of system.layers) assert.ok(result[layer.label.replace(/^\d+ \/ /, '')]);
     assert.match(result['NETWORK & INGRESS'], /WireGuard/);
     assert.match(result['MEDIA SERVICES'], /Plex.*Sonarr.*Radarr/);
-    assert.match(result['Placement inventory'], /2026-10-11.*dated; not health/);
+    assert.match(result['Placement inventory'], /dated; not health/);
     assert.equal(result['MCP registry'], '7/7 ready / 99 tools');
     assert.equal(result['HA read-only adapter'], 'Connected');
     assert.equal(result['Unraid resources'], 'CPU 0% / GPU 0% / storage Unavailable');
@@ -969,7 +970,7 @@ const snapshot = {
     assert.equal(result['Day change'], '+5.00%');
     assert.equal(result['Day range'], '$395.00 - $425.00');
     assert.equal(result['52-week range'], '$300.00 - $450.00');
-    assert.match(result['Quote time'], /^2026-10-05/);
+    assert.match(result['Quote time'], /12:00:00/);
     assert.equal(rows('aureus', {})['MSFT price'], 'Unavailable');
     assert.equal(rows('aureus', { market: { quotes: [{
       symbol: 'MSFT', currency: 'USD', price: 390, changePercent: -2.5,

@@ -21,6 +21,16 @@ site name/tagline, assistant/user display names, theme, model selections, and
 music defaults into the new rows. The values are seeded with insert-if-absent,
 so later restarts do not overwrite Admin changes.
 
+**System Identity** also owns the required user display name and site-wide
+greetings. Save Identity persists both in `system/identity`. Configure 1-20
+phrases (200 characters each), each containing `{name}`; the shared
+`FrostPersona.greeting(index)` helper inserts the complete configured display
+name as plain text. Clock and Home Assistant widgets cycle phrases by minute;
+empty chat greetings and sections marked `data-site-greeting` use the first
+phrase. Existing blank names are upgraded once to the generic `Operator`;
+set the intended display name in Admin. New defaults are `Operator` and
+`Hello, {name}.`; empty display-name saves are rejected.
+
 The Frost avatar keeps its core, shell and elliptical ring contours stationary;
 angular highlights and decorative particles animate inside that fixed geometry.
 While the microphone is available and no speech is being captured or processed,
@@ -100,6 +110,19 @@ visible and are not silently erased. Identity, music, microphone and integration
 settings are independent. **None (hide spine)** explicitly disables both the
 spine model and procedural spine, including its flow particles. This choice is
 saved per theme; **Procedural spine** retains the existing default.
+
+**Settings > Site Settings** owns the site-wide IANA timezone and 24-hour or
+12-hour (AM/PM) clock format. `siteTimeZone` and `siteTimeFormat` are persisted
+in PostgreSQL `system/settings` and exposed through `/api/settings/public`;
+unset installations default to UTC and 24-hour time. The shared
+`public/utils/siteTime.js` formatter applies them to timestamps, the digital
+and analogue Clock widget, and scheduling inputs. Stored instants remain UTC.
+In 12-hour mode, social scheduling, task due times and media policy window
+fields accept explicit AM/PM values; media policies retain their own declared
+service timezone. Date and time display retains the browser's date locale.
+Date-only values and external service reporting periods retain their calendar
+meaning. A scheduled wall time that does not exist or occurs twice during a
+timezone transition is rejected explicitly; choose an unambiguous time.
 
 The same panel accepts custom self-contained GLB 2.0 models (50 MiB maximum)
 and PNG/JPEG/WebP textures (5 MiB maximum). Uploading only adds a choice; select

@@ -1,10 +1,11 @@
 (function (root) {
   'use strict';
+  const siteTime = typeof module !== 'undefined' && module.exports ? require('../utils/siteTime') : root.SNFXTime;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const known = value => Number.isSafeInteger(value) && value >= 0;
   const number = value => known(value) ? value.toLocaleString() : '\u2014';
-  const date = value => Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Time unknown';
+  const date = value => Number.isFinite(Date.parse(value)) ? siteTime.dateTime(value) : 'Time unknown';
   const services = { plex: 'Plex', seerr: 'Seerr', radarr: 'Radarr', sonarr: 'Sonarr',
     sabnzbd: 'SABnzbd', bazarr: 'Bazarr', profilarr: 'Profilarr', prowlarr: 'Prowlarr', kometa: 'Kometa' };
   const paths = {

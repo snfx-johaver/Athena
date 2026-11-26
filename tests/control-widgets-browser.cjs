@@ -146,7 +146,7 @@ async function main() {
     await client.send('Page.addScriptToEvaluateOnNewDocument', { source: `
       const OriginalDate = Date;
       window.Date = class extends OriginalDate { constructor(...args) { super(...(args.length ? args : [${fixtures.now}])); } static now() { return ${fixtures.now}; } };
-      localStorage.setItem('frost-control-quality', 'eco');
+      localStorage.setItem('snfx-visual-mode', 'eco');
       localStorage.setItem('frost-muted', 'true');
       const getContext=HTMLCanvasElement.prototype.getContext, observed=new WeakSet();
       window.fixtureGPUContexts=[];
@@ -463,8 +463,10 @@ async function main() {
       assert.equal(visuals.contexts, 1, 'Visual improvements reuse the shared WebGL context');
       return visuals;
     }
-    await client.evaluate(`const quality=document.querySelector('[data-widget-id="network"] .frost-control-quality');
-      quality.value='balanced';quality.dispatchEvent(new Event('change'))`);
+    assert.equal(await client.evaluate(`document.querySelectorAll('.frost-control-quality').length`), 0,
+      'visual quality is no longer set independently in control widgets');
+    await client.evaluate(`localStorage.setItem('snfx-visual-mode','balanced');
+      window.dispatchEvent(new CustomEvent('snfx-visual-mode-change',{detail:'balanced'}))`);
     const mountedMotion = async id => {
       await client.evaluate(`document.querySelector('[data-widget-id="${id}"]').scrollIntoView({block:'center'})`);
       await client.wait(`document.querySelector('[data-widget-id="${id}"] .frost-control-motion').textContent.startsWith('Motion active')
@@ -488,7 +490,8 @@ async function main() {
     state = 'current';
     await client.evaluate(`document.querySelector('[data-widget-id="audi"] .frost-control-toolbar button[aria-label^="Refresh"]').click()`);
     await client.wait(`document.querySelector('[data-widget-id="audi"] .frost-control-widget').dataset.state!=='unavailable'`, 'vehicle fixture restored');
-    await client.evaluate(`window.dispatchEvent(new CustomEvent('frost:control-quality',{detail:{quality:'eco'}}))`);
+    await client.evaluate(`localStorage.setItem('snfx-visual-mode','eco');
+      window.dispatchEvent(new CustomEvent('snfx-visual-mode-change',{detail:'eco'}))`);
     assert.equal(await client.evaluate(`getComputedStyle(document.querySelector('.frost-control-sentence')).borderTopWidth`), '0px',
       'Native generic button styling must not box the briefing');
     await client.evaluate(`document.querySelector('[data-widget-id="audi"] [data-widget-action="toggle"]').click()`);
@@ -522,7 +525,8 @@ async function main() {
     await client.evaluate(`fixtureLoseExtension.restoreContext();delete window.fixtureLoseExtension`);
     await client.wait(visibleScenes, 'restored GPU context');
     await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
-    await client.evaluate(`window.dispatchEvent(new CustomEvent('frost:control-quality',{detail:{quality:'cinematic'}}))`);
+    await client.evaluate(`localStorage.setItem('snfx-visual-mode','cinematic');
+      window.dispatchEvent(new CustomEvent('snfx-visual-mode-change',{detail:'cinematic'}))`);
     await pause(200); await capture('dashboard-reduced-motion-light');
     state = 'offline';
     await client.evaluate(`[...document.querySelectorAll('.frost-control-toolbar button')].filter(x=>x.textContent==='Refresh').forEach(x=>x.click())`);
@@ -548,7 +552,8 @@ async function main() {
     const performance = { baseline, renderer: 'Headless Edge, software WebGL; complete eight-card fixture dashboard, not deployed hardware' };
     await client.evaluate(`document.activeElement?.blur()`);
     for (const quality of ['eco', 'balanced', 'cinematic']) {
-      await client.evaluate(`(()=>{const select=document.querySelector('.frost-control-quality');select.value='${quality}';select.dispatchEvent(new Event('change'))})()`);
+      await client.evaluate(`localStorage.setItem('snfx-visual-mode','${quality}');
+        window.dispatchEvent(new CustomEvent('snfx-visual-mode-change',{detail:'${quality}'}))`);
       await pause(100);
       performance[quality] = await measure();
     }

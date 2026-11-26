@@ -249,7 +249,7 @@ export function createMediaWidget(provider, options = {}) {
     volumeValue.textContent = data.status.volume === null ? 'Unknown' : data.status.volume + '%';
     message.textContent = '';
     message.hidden = true;
-    now.title = 'Updated ' + new Date(data.checkedAt).toLocaleTimeString();
+    now.title = 'Updated ' + window.SNFXTime.time(data.checkedAt);
     updateControls();
   }
   async function request(operation, body) {

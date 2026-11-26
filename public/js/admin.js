@@ -216,8 +216,7 @@
   document.getElementById('modules-refresh').addEventListener('click', () => {
     void loadProductModules().catch(error => { document.getElementById('modules-status').textContent = error.message; });
   });
-  const publicSettingsReady = fetch('/api/settings/public', { cache: 'no-store' })
-    .then(res => res.json())
+  const publicSettingsReady = window.SNFXTime.ready
     .then(settings => {
       msClientId = settings.msClientId || '';
     })
@@ -429,6 +428,12 @@
     document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: true } }));
     document.getElementById('login-screen').classList.add('hidden');
     document.getElementById('admin-dashboard').classList.remove('hidden');
+    try { await window.SNFXTime.ready; }
+    catch (error) {
+      document.getElementById('settings-status').textContent = error.message;
+      document.getElementById('settings-status').className = 'status-msg error';
+      return;
+    }
     try { await loadProductModules(); }
     catch (error) { document.getElementById('modules-status').textContent = error.message; }
     loadDashboard();
@@ -3653,7 +3658,7 @@
         if (refresh || !csrfToken) await fetchCsrf();
         return headers();
       });
-      const { mountNavigatorAdmin } = await import('/js/frost/navigatorAdmin.js?v=3');
+      const { mountNavigatorAdmin } = await import('/js/frost/navigatorAdmin.js?v=4');
       mountNavigatorAdmin(list, async refresh => {
         if (refresh || !csrfToken) await fetchCsrf();
         return headers();
@@ -3775,11 +3780,23 @@
   });
 
   async function loadSettings() {
-    const settings = await (await fetch('/api/admin/settings', { headers: headers() })).json();
+    const response = await fetch('/api/admin/settings', { headers: headers() });
+    if (!response.ok) throw new Error(`Could not load settings (${response.status})`);
+    const settings = await response.json();
+    const timeSettings = window.SNFXTime.configure(settings);
     document.getElementById('set-sitename').value = settings.siteName || '';
     document.getElementById('set-tagline').value = settings.siteTagline || '';
+    const timezone = document.getElementById('set-timezone');
+    const zones = [...new Set(['UTC', timeSettings.siteTimeZone, ...Intl.supportedValuesOf('timeZone')])].sort();
+    timezone.replaceChildren(...zones.map(zone => {
+      const option = document.createElement('option');
+      option.value = zone;
+      option.textContent = zone.replace(/_/g, ' ');
+      return option;
+    }));
+    timezone.value = timeSettings.siteTimeZone;
+    document.getElementById('set-time-format').value = timeSettings.siteTimeFormat;
     document.getElementById('set-accent').value = settings.accentColor || '#6c63ff';
-    document.getElementById('set-theme').value = settings.theme || 'dark';
 
     // Feature defaults
     const defaults = settings.defaults || { jellyfish: true, bubbles: false, theme: 'dark', music: 'off' };
@@ -3951,11 +3968,31 @@
     const data = {
       siteName: document.getElementById('set-sitename').value,
       siteTagline: document.getElementById('set-tagline').value,
+      siteTimeZone: document.getElementById('set-timezone').value,
+      siteTimeFormat: document.getElementById('set-time-format').value,
     };
-    const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
-    statusEl.textContent = res.ok ? '✓ Settings saved' : '✕ Failed';
-    statusEl.className = `status-msg ${res.ok ? 'success' : 'error'}`;
-    setTimeout(() => { statusEl.textContent = ''; }, 3000);
+    statusEl.textContent = 'Saving...';
+    try {
+      const res = await fetch('/api/admin/settings', { method: 'PUT', headers: headers(), body: JSON.stringify(data) });
+      const result = await res.json();
+      if (!res.ok || result.success !== true || result.ignored?.length) {
+        throw new Error(result.error || 'Settings were not saved completely');
+      }
+      const readback = await fetch('/api/settings/public', { cache: 'no-store' });
+      if (!readback.ok) throw new Error('Settings saved, but confirmation could not be loaded');
+      const saved = await readback.json();
+      const expected = window.SNFXTime.resolve(data);
+      if (saved.siteTimeZone !== expected.siteTimeZone || saved.siteTimeFormat !== expected.siteTimeFormat) {
+        throw new Error('Saved time settings did not match');
+      }
+      window.SNFXTime.configure(saved);
+      window.dispatchEvent(new CustomEvent('snfx:time-settings'));
+      statusEl.textContent = 'Settings saved.';
+      statusEl.className = 'status-msg success';
+    } catch (error) {
+      statusEl.textContent = error.message;
+      statusEl.className = 'status-msg error';
+    }
   });
 
   async function saveVisualSettings(data, statusId) {
@@ -3976,7 +4013,6 @@
   document.getElementById('save-appearance-btn').addEventListener('click', () => {
     void saveVisualSettings({
       accentColor: document.getElementById('set-accent').value,
-      theme: document.getElementById('set-theme').value,
     }, 'appearance-status');
   });
 
@@ -4095,7 +4131,7 @@
       lines.push(work
         ? `Separate Copilot work-agent: ${work.availability || 'unknown'}; task admission ${work.canStartTasks === true ? 'advertised' : 'unavailable'}. Not the native GitHub Copilot model provider.`
         : 'Separate Copilot work-agent status unavailable: ' + (registry.reason?.message || 'runtime was not reported') + '.');
-      status.textContent = lines.join(' ') + ' Checked ' + new Date().toISOString() + '.';
+      status.textContent = lines.join(' ') + ' Checked ' + window.SNFXTime.dateTime(new Date()) + '.';
     } catch (error) {
       applyFrostIntegrationMode(null);
       status.textContent = 'Runtime evidence unavailable: ' + error.message;
@@ -4267,7 +4303,7 @@
       if (!response.ok || !data.connection) throw new Error(data.reason || 'HTTP ' + response.status);
       const connection = data.connection;
       output.textContent = connection.source + ' | ' + connection.origin + ' | Ollama ' + connection.version
-        + ' | observed ' + new Date(connection.verifiedAt).toISOString()
+        + ' | observed ' + window.SNFXTime.dateTime(connection.verifiedAt)
         + ' | credential ' + (connection.credentialConfigured ? 'configured (not exposed)' : 'not configured')
         + (data.state === 'partial' ? ' | model inventory or residency partially unavailable; inspect Architecture for details.' : '');
     } catch (error) {
@@ -4407,7 +4443,7 @@
             || !Number.isFinite(Date.parse(data.observedAt))) throw new Error('Inventory read was not verified.');
         field('state').textContent = 'Saved read access verified';
         status.textContent = 'Authenticated inventory read: ' + data.count + ' records; observed '
-          + new Date(data.observedAt).toLocaleString()
+          + window.SNFXTime.dateTime(data.observedAt)
           + '. Tests use saved settings, not unsaved edits. Running state is not application health.';
       } else {
         showNativeInventorySettings(provider, data);
@@ -4479,7 +4515,11 @@
     document.getElementById('int-media-time-zone').value = policy.timeZone;
     document.getElementById('int-media-automatic').checked = policy.automatic;
     for (const [prefix, key] of [['weekday', 'weekdays'], ['weekend', 'weekend']]) {
-      for (const field of ['start', 'end']) document.getElementById(`int-media-${prefix}-${field}`).value = policy[key][field];
+      for (const field of ['start', 'end']) {
+        const input = document.getElementById(`int-media-${prefix}-${field}`);
+        input.type = window.SNFXTime.preferences.siteTimeFormat === '12' ? 'text' : 'time';
+        input.value = window.SNFXTime.clockInput(policy[key][field]);
+      }
     }
     for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
       document.getElementById(`int-${id}-url`).value = data[`${id}Url`] || '';
@@ -4510,10 +4550,10 @@
       concurrency: Number(document.getElementById('int-media-concurrency').value),
       timeZone: document.getElementById('int-media-time-zone').value.trim(),
       automatic: document.getElementById('int-media-automatic').checked,
-      weekdays: { start: document.getElementById('int-media-weekday-start').value,
-        end: document.getElementById('int-media-weekday-end').value },
-      weekend: { start: document.getElementById('int-media-weekend-start').value,
-        end: document.getElementById('int-media-weekend-end').value },
+      weekdays: { start: window.SNFXTime.parseClockInput(document.getElementById('int-media-weekday-start').value),
+        end: window.SNFXTime.parseClockInput(document.getElementById('int-media-weekday-end').value) },
+      weekend: { start: window.SNFXTime.parseClockInput(document.getElementById('int-media-weekend-start').value),
+        end: window.SNFXTime.parseClockInput(document.getElementById('int-media-weekend-end').value) },
     };
     for (const id of ['sabnzbd', 'bazarr', 'profilarr', 'prowlarr']) {
       data[`${id}Url`] = document.getElementById(`int-${id}-url`).value.trim();
@@ -5327,7 +5367,7 @@
   function formatTokenExpiry(iso) {
     const d = new Date(iso);
     if (Number.isNaN(d.getTime())) return '';
-    return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+    return window.SNFXTime.date(iso, { day: 'numeric', month: 'short', year: 'numeric' }, 'en-GB');
   }
 
   let dbStatusRevision = 0;
@@ -6316,7 +6356,7 @@
       }
 
       tbody.innerHTML = data.entries.map(entry => {
-        const time = new Date(entry.created_at).toLocaleString(undefined, {
+        const time = window.SNFXTime.dateTime(entry.created_at, {
           month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'
         });
         return `<tr>
@@ -6412,7 +6452,7 @@
       }
 
       tbody.innerHTML = data.entries.map(entry => {
-        const time = new Date(entry.timestamp).toLocaleString(undefined, {
+        const time = window.SNFXTime.dateTime(entry.timestamp, {
           month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit'
         });
         const details = entry.details ? escapeHtml(JSON.stringify(entry.details)).slice(0, 200) : '—';
@@ -6532,7 +6572,7 @@
     }
 
     tbody.innerHTML = rows.map(b => {
-      const when = b.updated_at ? new Date(b.updated_at).toLocaleString(undefined, {
+      const when = b.updated_at ? window.SNFXTime.dateTime(b.updated_at, {
         month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit',
       }) : '—';
       const isPublic = b.visibility === 'public';
@@ -6567,7 +6607,7 @@
         return;
       }
       tbody.innerHTML = entries.map(e => {
-        const time = new Date(e.created_at).toLocaleString(undefined, {
+        const time = window.SNFXTime.dateTime(e.created_at, {
           month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit',
         });
         return `<tr>
@@ -6649,7 +6689,7 @@
     if (!value) return '<span class="sl-never">never used</span>';
     const d = new Date(value);
     if (Number.isNaN(d.getTime())) return '<span class="sl-never">unreadable timestamp</span>';
-    return escapeHtml(d.toLocaleString());
+    return escapeHtml(window.SNFXTime.dateTime(d));
   }
 
   // hit_count is a real column with NOT NULL DEFAULT 0, so a 0 here genuinely

@@ -72,11 +72,19 @@ check('unrelated, combined and named-location questions stay on the normal route
   }
   assert.equal(currentTimeAnswer([], amsterdam), null);
 });
-check('typed and spoken turns send the browser zone to the authoritative server clock', () => {
-  assert.match(app, /timeZone:\s*Intl\.DateTimeFormat\(\)\.resolvedOptions\(\)\.timeZone/);
-  assert.match(voice, /timeZone:\s*Intl\.DateTimeFormat\(\)\.resolvedOptions\(\)\.timeZone/);
+check('typed and spoken turns use the site zone and the server reads authoritative settings', () => {
+  assert.match(app, /timeZone:\s*window\.SNFXTime\.preferences\.siteTimeZone/);
+  assert.match(voice, /timeZone:\s*window\.SNFXTime\.preferences\.siteTimeZone/);
+  assert.match(server, /siteTime\.resolve\(readJSON\('settings\.json'\)\)/);
   assert.match(server, /buildClockContext\(/);
   assert.match(server, /currentTimeAnswer\(clean, clock\)/);
+});
+check('live clock answers respect the site AM/PM format, including midnight', () => {
+  const clock = buildClockContext('Europe/Amsterdam', instant, '12');
+  assert.equal(currentTimeAnswer([{ role: 'user', content: 'What time is it?' }], clock),
+    'It is 11:57 PM (Europe/Amsterdam).');
+  assert.equal(buildClockContext('UTC', new Date('2026-10-01T00:00:00Z'), '12').displayTime, '12:00 AM');
+  assert.throws(() => buildClockContext('UTC', instant, 'invalid'), /Invalid clock format/);
 });
 check('explicit time-widget commands open the Clock locally instead of reaching a model', () => {
   const module = { exports: {} };

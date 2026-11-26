@@ -457,6 +457,41 @@ test('real task widget sorts, expands, edits, saves via OpenClaw and clears priv
   assert.doesNotMatch(widget.element.textContent, /Unsaved parent|Notes/);
   assert.equal(dom.timers.size, 0);
 });
+test('task editor requires an AM/PM period and stores the selected site-zone due instant', async () => {
+  const time = require('../public/utils/siteTime');
+  time.configure({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: '12' });
+  const dom = fixtureDom();
+  const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);
+  const f = fixture();
+  const calls = [];
+  const widget = createMicrosoftTodoWidget({ document: dom.document, fetch: async (_url, init) => {
+    const input = JSON.parse(init.body); calls.push(input);
+    return json(await f.execute(input));
+  } });
+  try {
+    dom.document.body.appendChild(widget.element);
+    widget.start(); await settle();
+    dom.button(widget.element, 'Edit task').fire('click');
+    const date = dom.button(widget.element, 'Due date');
+    const clock = dom.button(widget.element, 'Due time (Europe/Amsterdam)');
+    assert.equal(clock.type, 'text');
+    date.value = '2026-10-01'; date.fire('input');
+    const include = dom.button(widget.element, 'Include time');
+    include.checked = true; include.fire('change');
+    clock.value = '13:30'; clock.fire('input');
+    dom.button(widget.element, 'Save task').fire('click'); await settle();
+    assert.equal(calls.filter(input => input.operation === 'update').length, 0);
+    assert.match(widget.element.textContent, /AM or PM/);
+    clock.value = '1:30 PM'; clock.fire('input');
+    dom.button(widget.element, 'Save task').fire('click'); await settle();
+    assert.equal(calls.find(input => input.operation === 'update').changes.dueInstant, '2026-10-01T11:30:00.000Z');
+    assert.deepEqual(f.tasks.get('task-one').dueDateTime,
+      { dateTime: '2026-10-01T11:30:00.000', timeZone: 'UTC' });
+  } finally {
+    widget.clear();
+    time.configure({});
+  }
+});
 test('list picker switches by ID, preserves selection and drafts, and clears account options', async () => {
   const dom = fixtureDom();
   const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);

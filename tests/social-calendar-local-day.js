@@ -49,6 +49,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const siteTime = require('../public/utils/siteTime');
 
 const ROOT = path.join(__dirname, '..');
 const APP_JS = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
@@ -101,6 +102,7 @@ function serverRow(instantMs) {
 // sleeping and hoping.
 function renderWith(tz, monthDate, posts) {
   process.env.TZ = tz; // set before any Date work in the context
+  siteTime.configure({ siteTimeZone: tz, siteTimeFormat: '24' });
 
   const monthLabel = { textContent: '' };
   const grid = {};
@@ -115,6 +117,7 @@ function renderWith(tz, monthDate, posts) {
   const requested = [];
   const sandbox = {
     console, Number, String, JSON, Date, Promise, isNaN, Math,
+    window: { SNFXTime: siteTime },
     calDate: monthDate,
     document: {
       getElementById(id) {
@@ -307,7 +310,9 @@ async function main() {
   ]) {
     if (!zoneGuard(c.tz, Date.UTC(2026, 8, 18, 2, 0), c.offsetMin, 'end to end')) continue;
 
-    const box = { schedDate: { value: c.date }, schedTime: { value: c.time }, Number, String, Date };
+    siteTime.configure({ siteTimeZone: c.tz, siteTimeFormat: '24' });
+    const box = { schedDate: { value: c.date }, schedTime: { value: c.time }, Number, String, Date,
+      window: { SNFXTime: siteTime } };
     vm.createContext(box);
     vm.runInContext([PAD_SRC, TO_DATE_SRC, FIELDS_SRC, GET_SRC].join('\n\n'), box);
     const sent = vm.runInContext('getScheduledAt()', box);
@@ -336,9 +341,8 @@ async function main() {
   // cannot tell prose from code would read that explanation as the defect it
   // warns about -- red forever, for the wrong reason.
   const RENDER_CODE = RENDER_SRC.replace(/^\s*\/\/.*$/gm, '');
-  ok(/toISOString/.test(RENDER_SRC) && !/toISOString/.test(RENDER_CODE),
-    'the comment/code split is real: #222\'s note survives, no call does',
-    'if this fails the strip is wrong and the next two assertions mean nothing');
+  ok(!/toISOString/.test(RENDER_CODE),
+    'calendar day code never converts grid dates to UTC instants');
 
   ok(!/scheduled_at \|\| ''\)\.split\('T'\)\[0\]/.test(RENDER_CODE),
     'the dot key is no longer the UTC day sliced off the ISO string');
@@ -350,12 +354,12 @@ async function main() {
   ok(dotKey !== null, 'the dot key expression was located');
   if (dotKey) {
     ok(/toDateFieldValue\(/.test(dotKey[1]),
-      'the dot key is built with toDateFieldValue, the same helper as the window',
+      'the dot key is built with the site-time date helper',
       `key expression is ${JSON.stringify(dotKey[1].trim())} -- a second notion of ` +
       '"day" in this function is how the dots and the grid disagreed');
   }
-  ok(/toDateFieldValue\(start\)/.test(RENDER_SRC) && /toDateFieldValue\(end\)/.test(RENDER_SRC),
-    'the window still uses toDateFieldValue too, so all three days share one definition');
+  ok(/start\.getFullYear\(\)/.test(RENDER_SRC) && /end\.getFullYear\(\)/.test(RENDER_SRC),
+    'grid window dates retain their calendar components instead of converting instants');
 }
 
 main().then(() => {

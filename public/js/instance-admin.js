@@ -8,6 +8,41 @@
   let models = [];
   let textures = [];
   let previewRevision = 0;
+  function greetingPreview() {
+    const first = byId('instance-greetings').querySelector('input');
+    const name = byId('instance-user-display-name').value.trim();
+    byId('instance-greeting-preview').textContent = name && first
+      ? 'Preview: ' + first.value.replace(/\{name\}/g, () => name) : 'Enter a user display name to preview greetings.';
+  }
+  function addGreeting(value = '') {
+    const list = byId('instance-greetings');
+    const index = list.children.length + 1;
+    if (index > 20) {
+      status('instance-identity-status', 'A maximum of 20 greetings is supported.', false);
+      return;
+    }
+    const row = document.createElement('div');
+    row.className = 'form-group';
+    const label = document.createElement('label');
+    label.textContent = `Greeting ${index}`;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'input';
+    input.maxLength = 200;
+    input.required = true;
+    input.value = value;
+    label.appendChild(input);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'btn btn-danger';
+    remove.textContent = 'Remove Greeting';
+    remove.addEventListener('click', () => { row.remove(); greetingPreview(); });
+    input.addEventListener('input', greetingPreview);
+    row.append(label, remove);
+    list.appendChild(row);
+    greetingPreview();
+    return input;
+  }
 
   function status(id, message, success) {
     const node = byId(id);
@@ -181,6 +216,8 @@
     byId('instance-subtitle').value = data.identity.subtitle;
     byId('instance-assistant-name').value = data.identity.assistantName;
     byId('instance-user-display-name').value = data.identity.userDisplayName;
+    byId('instance-greetings').replaceChildren();
+    data.identity.greetings.forEach(addGreeting);
     byId('instance-icon-preview').src = data.identity.iconUrl;
     byId('instance-theme').value = data.design.themeId;
     byId('instance-color-mode').value = data.design.colorMode;
@@ -215,21 +252,35 @@
   }
 
   async function saveIdentity() {
+    const displayName = byId('instance-user-display-name');
+    if (!displayName.value.trim()) {
+      displayName.focus();
+      throw new Error('User display name is required');
+    }
     const payload = {
       systemName: byId('instance-system-name').value,
       subtitle: byId('instance-subtitle').value,
       assistantName: byId('instance-assistant-name').value,
       userDisplayName: byId('instance-user-display-name').value,
+      greetings: Array.from(byId('instance-greetings').querySelectorAll('input')).map(input => input.value),
     };
     const data = await request('/api/instance/admin/identity', {
       method: 'PUT',
       headers: headers(),
       body: JSON.stringify(payload),
     });
-    config.identity = { ...config.identity, ...payload, ...data.identity };
+    const saved = data.identity;
+    if (!saved || saved.userDisplayName !== payload.userDisplayName.trim()
+      || !Array.isArray(saved.greetings) || saved.greetings.length !== payload.greetings.length
+      || saved.greetings.some((value, index) => value !== payload.greetings[index].trim())) {
+      throw new Error('Saved identity and greetings were not confirmed');
+    }
+    config.identity = saved;
     status('instance-identity-status', 'Identity saved.', true);
     window.dispatchEvent(new CustomEvent('snfx:instance-identity', { detail: config.identity }));
   }
+  byId('instance-greeting-add').addEventListener('click', () => addGreeting('Hello, {name}.')?.focus());
+  byId('instance-user-display-name').addEventListener('input', greetingPreview);
 
   async function saveDesign() {
     const payload = selectedDesign();

@@ -24,14 +24,20 @@ async function testThemeAdmin() {
   const { listThemes } = require('../lib/instanceThemes');
   const nodes = new Map();
   const events = new Map();
-  function element() {
+  function element(tagName = 'div') {
     return {
-      value: '', checked: false, children: [], style: {}, listeners: new Map(),
+      tagName, value: '', checked: false, children: [], style: {}, listeners: new Map(),
       addEventListener(name, handler) { this.listeners.set(name, handler); },
       setAttribute(name, value) { this[name] = value; },
       replaceChildren() { this.children = []; },
-      appendChild(child) { this.children.push(child); },
-      append(...children) { this.children.push(...children); },
+      appendChild(child) { child.parent = this; this.children.push(child); },
+      append(...children) { children.forEach(child => this.appendChild(child)); },
+      querySelectorAll(tag) { return this.children.flatMap(child => [
+        ...(child.tagName === tag ? [child] : []), ...child.querySelectorAll(tag),
+      ]); },
+      querySelector(tag) { return this.querySelectorAll(tag)[0] || null; },
+      focus() {},
+      remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); },
     };
   }
   const byId = id => {
@@ -889,7 +895,7 @@ async function testFrostAccentOverride() {
   assert.deepEqual(freshSettings.identity, DEFAULT_INSTANCE_SETTINGS.identity);
   assert.equal(freshSettings.identity.systemName, 'ATHENA OS');
   assert.equal(freshSettings.identity.assistantName, 'ATHENA');
-  assert.equal(freshSettings.identity.userDisplayName, '');
+  assert.equal(freshSettings.identity.userDisplayName, 'Operator');
 
   const upgraded = buildLegacyInstanceSettings({
     siteName: 'Existing instance',
@@ -905,6 +911,7 @@ async function testFrostAccentOverride() {
     subtitle: 'Existing tagline',
     assistantName: 'Frost',
     userDisplayName: 'Previous display',
+    greetings: ['Hello, {name}.'],
     iconUrl: '/images/favicon.svg',
   });
   assert.equal(upgraded.design.colorMode, 'light');
@@ -941,6 +948,29 @@ async function testFrostAccentOverride() {
 
   assert.throws(() => normalizeIdentity({ systemName: 'x'.repeat(49) }), SettingsValidationError);
   assert.throws(() => normalizeIdentity({ iconUrl: 'https://example.invalid/icon.png' }), SettingsValidationError);
+  assert.throws(() => normalizeIdentity({ userDisplayName: '  ' }), /required/);
+  assert.throws(() => normalizeIdentity({ userDisplayName: null }), /required/);
+  for (const greetings of [[], null, ['Hello.'], ['Hello, {name}.'.repeat(30)], Array(21).fill('Hi {name}')]) {
+    assert.throws(() => normalizeIdentity({ greetings }), SettingsValidationError);
+  }
+  const greetingIdentity = normalizeIdentity({ userDisplayName: 'Example User',
+    greetings: ['Hello, {name}.', 'Welcome back, {name}.'] });
+  const persona = require('../public/js/frost/persona');
+  persona.configure(greetingIdentity);
+  assert.equal(persona.greeting(0), 'Hello, Example User.');
+  assert.equal(persona.greeting(1), 'Welcome back, Example User.');
+  assert.equal(persona.greeting(2), 'Hello, Example User.');
+  persona.configure({ ...greetingIdentity, userDisplayName: '$& <name>' });
+  assert.equal(persona.greeting(0), 'Hello, $& <name>.', 'Name replacement is literal, not template/HTML evaluation');
+  const upgradeRepository = memoryRepository({ identity: {
+    systemName: 'Keep name', subtitle: '', assistantName: 'Keep assistant', userDisplayName: '', iconUrl: '/images/favicon.svg',
+  } });
+  const upgradedGreetings = await initializeInstanceSettings(upgradeRepository);
+  assert.equal(upgradedGreetings.identity.userDisplayName, 'Operator');
+  assert.deepEqual(upgradedGreetings.identity.greetings, ['Hello, {name}.']);
+  assert.deepEqual(await upgradeRepository.get('system', 'identity'), upgradedGreetings.identity);
+  await upgradeRepository.set('system', 'identity', greetingIdentity);
+  assert.deepEqual((await initializeInstanceSettings(upgradeRepository)).identity, greetingIdentity);
   assert.throws(() => normalizeDesign({ themeId: 'unknown' }), SettingsValidationError);
   assert.throws(() => normalizeDesign({ modelOverride: '../fox.glb' }), SettingsValidationError);
   assert.throws(() => normalizeMusic({ mode: 'loop' }), SettingsValidationError);
@@ -1040,6 +1070,24 @@ async function testFrostAccentOverride() {
     assert.equal(identity.statusCode, 200);
     assert.equal((await repository.get('system', 'identity')).systemName, 'Renamed Instance');
     assert.equal(persistence.read().siteName, 'Renamed Instance');
+    const customGreetings = { userDisplayName: 'Example User', greetings: ['Hello, {name}.', 'Welcome back, {name}.'] };
+    const savedGreetings = await invokeRoute(fake.routes.get('PUT /admin/identity'), {
+      body: customGreetings, session: { username: 'admin' },
+    });
+    assert.equal(savedGreetings.statusCode, 200);
+    assert.deepEqual(savedGreetings.body.identity.greetings, customGreetings.greetings);
+    assert.equal(savedGreetings.body.identity.userDisplayName, customGreetings.userDisplayName);
+    const reloadedIdentity = await invokeRoute(fake.routes.get('GET /admin/config'), {});
+    assert.deepEqual(reloadedIdentity.body.identity.greetings, customGreetings.greetings);
+    assert.deepEqual(persistence.read().greetings, customGreetings.greetings);
+    const beforeRejection = await repository.get('system', 'identity');
+    for (const body of [{ userDisplayName: '' }, { greetings: ['No placeholder'] }, { greetings: [] }]) {
+      const invalidGreetings = await invokeRoute(fake.routes.get('PUT /admin/identity'), {
+        body, session: { username: 'admin' },
+      });
+      assert.equal(invalidGreetings.statusCode, 400);
+      assert.deepEqual(await repository.get('system', 'identity'), beforeRejection);
+    }
 
     const design = await invokeRoute(fake.routes.get('PUT /admin/design'), {
       body: { ...DEFAULT_INSTANCE_SETTINGS.design, themeId: 'space', colorMode: 'light' },

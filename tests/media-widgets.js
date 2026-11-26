@@ -383,7 +383,9 @@ test('floating geometry is account-persisted for music and non-music widgets and
     spotify: { rail: 'right', column: 0, order: 0, minimized: false, removed: false, floating },
   } };
   assert.deepEqual(validateWidgetLayout(layout).widgets.spotify.floating, floating);
-  const { validFloatingWidget } = await import('data:text/javascript;base64,' + Buffer.from(read('public/js/frost/floatingWidgets.js')).toString('base64'));
+  const floatingSource = read('public/js/frost/floatingWidgets.js').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '')
+    + '\nexport { validFloatingWidget };';
+  const { validFloatingWidget } = await import('data:text/javascript;base64,' + Buffer.from(floatingSource).toString('base64'));
   assert(validFloatingWidget(floating));
   for (const invalid of [{ ...floating, x: -1 }, { ...floating, height: 0 }, { ...floating, width: Infinity },
     { ...floating, command: 'exec' }]) {
@@ -533,12 +535,16 @@ test('shared floating controller moves, touch-resizes, keyboard-resizes, clamps 
     observe(panel) { this.panel = panel; }
     unobserve(panel) { assert.equal(panel, this.panel); this.panel = null; }
   }
-  const create = new Function('ResizeObserver', 'setTimeout', 'clearTimeout',
-    read('public/js/frost/floatingWidgets.js').replace(/^export /gm, '') + ';return createFloatingWidgets;')(
-    Observer, fn => { pending.set(++timerId, fn); return timerId; }, id => pending.delete(id));
+  const iconSource = read('public/js/frost/widgetIcons.js').replace(/^export /gm, '');
+  const create = new Function('ResizeObserver', 'setTimeout', 'clearTimeout', 'widgetIcon',
+    read('public/js/frost/floatingWidgets.js').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '')
+      + ';return createFloatingWidgets;')(
+    Observer, fn => { pending.set(++timerId, fn); return timerId; }, id => pending.delete(id),
+    new Function(`${iconSource};return widgetIcon;`)());
   const window = new FloatingElement('window');
   window.innerWidth = 1000; window.innerHeight = 800;
-  const document = { body: new FloatingElement('body'), createElement: tag => new FloatingElement(tag) };
+  const document = { body: new FloatingElement('body'), createElement: tag => new FloatingElement(tag),
+    createElementNS: (_namespace, tag) => new FloatingElement(tag) };
   let changes = 0;
   const floating = create({ document, window, onChange: () => { changes++; } });
   const panel = new FloatingElement('section');
@@ -601,6 +607,8 @@ test('shared floating controller moves, touch-resizes, keyboard-resizes, clamps 
 test('real Spotify widget loads playlists by default and applies slider changes without duplicate actions', async () => {
   const { createMediaWidget } = await import('data:text/javascript;base64,' + Buffer.from(read('public/js/frost/mediaWidgets.js')).toString('base64'));
   const calls = [];
+  const previousWindow = global.window;
+  global.window = { SNFXTime: require('../public/utils/siteTime') };
   let fail = false;
   let pending = null;
   const widget = createMediaWidget('spotify', { document: { createElement: tag => new Element(tag),
@@ -692,5 +700,9 @@ test('real Spotify widget loads playlists by default and applies slider changes 
     assert.equal(results.children.length, 0);
     assert.equal(panel.querySelectorAll('select')[0].children.length, 0);
     assert.equal(query.value, '');
-  } finally { widget.stop(); }
+  } finally {
+    widget.stop();
+    if (previousWindow === undefined) delete global.window;
+    else global.window = previousWindow;
+  }
 });

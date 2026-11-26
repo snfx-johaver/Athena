@@ -65,9 +65,9 @@
       el('security-tokens').replaceChildren(...data.tokens.map(t => {
         const inactive = t.revoked_at || t.invalidated || Date.parse(t.expires_at) <= Date.now();
         return item(t.label + ' (' + t.prefix + '...) - ' + t.scopes.join(', ')
-          + ' - expires ' + new Date(t.expires_at).toLocaleString()
+          + ' - expires ' + window.SNFXTime.dateTime(t.expires_at)
           + (inactive ? ' - inactive' : '')
-          + (t.last_used_at ? ' - last used ' + new Date(t.last_used_at).toLocaleString() : ' - never used'),
+          + (t.last_used_at ? ' - last used ' + window.SNFXTime.dateTime(t.last_used_at) : ' - never used'),
         'Revoke', inactive ? null : async () => {
           if (!window.confirm('Revoke ' + t.label + '?')) return;
           await request('/tokens/' + encodeURIComponent(t.id), 'DELETE', {});

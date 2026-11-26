@@ -28,6 +28,12 @@
 
   function applyIdentity(identity) {
     if (!identity) return;
+    if (window.FrostPersona?.configure) {
+      window.FrostPersona.configure(identity);
+      document.querySelectorAll('[data-site-greeting]').forEach(node => {
+        node.textContent = window.FrostPersona.greeting();
+      });
+    }
     const name = String(identity.systemName || 'ATHENA OS');
     const subtitle = String(identity.subtitle || '');
     const iconUrl = effectiveIconUrl(identity);

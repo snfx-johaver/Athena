@@ -1,5 +1,6 @@
 (function (root) {
   'use strict';
+  const siteTime = typeof module !== 'undefined' && module.exports ? require('../utils/siteTime') : root.SNFXTime;
   const SLUG = 'openclaw-curator-presentation-media-pulse';
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
@@ -57,7 +58,7 @@
     return `<div class="si-rank">${rows.map(row => `<div><div class="si-rank-label"><span>${escape(row.label)}</span><strong>${number(row.total)}</strong></div><div class="si-rank-track"><div class="si-rank-fill" style="width:${row.total / maximum * 100}%"></div></div></div>`).join('')}</div>`;
   }
   function date(value) {
-    return Number.isFinite(Date.parse(value)) ? new Date(value).toLocaleString() : 'Unknown observation time';
+    return Number.isFinite(Date.parse(value)) ? siteTime.dateTime(value) : 'Unknown observation time';
   }
   function providerCards(data) {
     const sab = data.sabnzbd || {};

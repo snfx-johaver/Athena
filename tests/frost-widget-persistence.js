@@ -57,7 +57,12 @@ class MemoryPool {
 async function main() {
   const warn = console.warn;
   console.warn = (...args) => warn(...args.map(arg => arg instanceof Error ? arg.message : arg));
-  const floatingUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/floatingWidgets.js')).toString('base64');
+  const iconUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/widgetIcons.js')).toString('base64');
+  const floatingSource = read('public/js/frost/floatingWidgets.js').replace(
+    /'\.\/widgetIcons\.js\?v=\d+'/,
+    JSON.stringify(iconUrl),
+  );
+  const floatingUrl = 'data:text/javascript;base64,' + Buffer.from(floatingSource).toString('base64');
   const original = read('public/js/frost/widgetLayoutStore.js');
   const imports = original.match(/'\.\/floatingWidgets\.js\?v=\d+'/g);
   assert.equal(imports?.length, 1, 'floating module substitution must match exactly once');
@@ -113,15 +118,21 @@ async function main() {
     return { store, states, local, latest: () => states.at(-1) };
   }
   try {
-    await check('every canonical widget persists floating geometry and a two-column span through API and reload', async () => {
+    await check('canonical widgets persist full spans and named layouts through API and reload', async () => {
       const { CATALOG } = require('../lib/widgetCatalog');
       const floating = { x: 25, y: 30, width: 640, height: 480 };
-      const value = { columns: { left: 6, right: 6 }, widgets: Object.fromEntries(
+      const widgets = Object.fromEntries(
         CATALOG.map((item, index) => [item.id, {
           rail: item.defaultRail, column: index % 6, order: index,
           minimized: false, removed: false, span: 2, floating,
         }]),
-      ) };
+      );
+      widgets.clock.span = 'full';
+      const savedId = `saved-${crypto.randomUUID()}`;
+      const value = { columns: { left: 6, right: 6 }, widgets,
+        savedLayouts: [{ id: savedId, name: 'Evening', subtitle: 'A focused view',
+          columns: { left: 6, right: 6 }, widgets: copy(widgets) }],
+        activeLayoutId: savedId };
       assert.equal(validWidgetLayout(value), true);
       assert.deepEqual(validateWidgetLayout(value), value);
       const account = client({ account: 'b' });
@@ -137,7 +148,7 @@ async function main() {
           assert.equal(validWidgetLayout(candidate), false);
           assert.throws(() => validateWidgetLayout(candidate));
         }
-        for (const span of [0, 3, '2', null]) {
+        for (const span of [0, 3, '2', 'FULL', null]) {
           const candidate = { ...value, widgets: { [id]: { ...value.widgets[id], span } } };
           assert.equal(validWidgetLayout(candidate), false);
           assert.throws(() => validateWidgetLayout(candidate));
@@ -152,6 +163,12 @@ async function main() {
       assert.deepEqual(validateWidgetLayout(layout()), layout());
       for (const value of [null, [], {}, { ...layout(), columns: { left: 7, right: 1 } },
         { ...layout(), widgets: { unknown: layout().widgets.clock } },
+        { ...layout(), savedLayouts: [{ id: 'saved-invalid', name: 'Layout', subtitle: '',
+          columns: { left: 6, right: 6 }, widgets: {} }] },
+        { ...layout(), savedLayouts: Array.from({ length: 21 }, (_, index) => ({
+          id: `saved-${crypto.randomUUID()}`, name: `Layout ${index}`, subtitle: '',
+          columns: { left: 6, right: 6 }, widgets: {},
+        })) },
         ...['column', 'order', 'minimized', 'removed', 'rail'].map(key => ({
           ...layout(), widgets: { clock: { ...layout().widgets.clock, [key]: 'invalid' } },
         }))]) assert.throws(() => validateWidgetLayout(value));
@@ -580,10 +597,11 @@ async function main() {
       const onStatus = new Function(
         'catalogButton', 'columnStatus', 'layoutRetry', 'layoutReload', 'setCatalogButtonLabel',
         'setWidgetEditing', 'clearAccountWidgets', 'restoreWidgetPreferences', 'persistWidgetLayout', 'localStorage',
+        'renderLayoutMenu',
         `let layoutState; return ({ ${frost.slice(start, end + '\n      }'.length)} }).onStatus;`
       )(catalogButton, columnStatus, layoutRetry, layoutReload, value => { label = value; },
         enabled => editing.push(enabled), unexpectedWrite, unexpectedWrite, unexpectedWrite,
-        { setItem: unexpectedWrite, removeItem: unexpectedWrite, clear: unexpectedWrite });
+        { setItem: unexpectedWrite, removeItem: unexpectedWrite, clear: unexpectedWrite }, () => {});
 
       const message = 'A newer account layout exists. Your unsaved recovery copy is retained; reload the saved layout to continue.';
       onStatus({ state: 'conflict', message });
@@ -617,7 +635,15 @@ async function main() {
       const end = frost.indexOf('    document.body.appendChild(scrim);', start);
       assert.ok(start > 0 && end > start);
       const events = {};
-      const node = () => ({ dataset: {}, setAttribute() {}, addEventListener() {}, querySelectorAll: () => [] });
+      const node = () => ({
+        dataset: {}, style: {}, children: [], hidden: false, disabled: false, value: '',
+        setAttribute() {}, addEventListener() {}, querySelectorAll: () => [],
+        appendChild(child) { this.children.push(child); return child; },
+        append(...children) { this.children.push(...children); },
+        replaceChildren(...children) { this.children = children; },
+        focus() {},
+        classList: { toggle() {}, add() {}, remove() {} },
+      });
       const heading = {};
       const panel = { dataset: {}, querySelector: () => heading, querySelectorAll: () => [], remove() { this.placement = null; } };
       const controls = { left: {}, right: {} };
@@ -651,12 +677,14 @@ async function main() {
         const catalogDialog = { insertBefore() {} }, catalogBackdrop = { hidden: true };
         const columnSettings = { querySelector: selector => controls[selector.includes('"left"') ? 'left' : 'right'] };
         const widgetRegistry = new Map([['clock', panel]]);
-        const columnPreferences = { left: 1, right: 1 };
+        const layoutPicker = node(), layoutButton = node(), layoutMenu = node();
+        const columnPreferences = { left: 6, right: 6 };
         const surface = { style: { setProperty() {} } };
         const floatingWidgets = { contains: () => false, release() {} };
         const widgetManager = { reconcile() { panel.placement = savedWidgetLayout.clock || { rail: 'left', column: 0 }; } };
         const WIDGET_LAYOUT_KEY = 'legacy-layout', WIDGET_COLUMNS_KEY = 'legacy-columns';
-        let widgetPreferencesReady = false, savedWidgetLayout = {};
+        let widgetPreferencesReady = false, savedWidgetLayout = {}, savedLayouts = [];
+        let activeLayoutId = 'preset:balanced';
         function setWidgetMinimized(panel, value) { panel.minimized = value; }
         function reflowWidgetColumns() {}
         function syncMusic() {}
@@ -692,7 +720,7 @@ async function main() {
       const defaultCamera = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
         floating: { x: 250, y: 40, width: 900, height: 720 } };
       assert.deepEqual(ui.widgets, { 'unifi-cameras': defaultCamera });
-      assert.equal(ui.columns.left, 1);
+      assert.equal(ui.columns.left, 6);
       assert.equal(panel.placement.column, 0);
       assert.equal(panel.minimized, false);
       assert.equal(ui.ready, false);

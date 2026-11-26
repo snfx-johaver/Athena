@@ -1841,7 +1841,7 @@
       <!-- Settings Panel -->
       <div class="panel" id="panel-settings">
         <h2>Settings</h2>
-        <p class="panel-desc">Configure site identity and playback or microphone startup behavior. Visual settings are in Layout &amp; Theme.</p>
+        <p class="panel-desc">Configure site identity, timezone, clock format and playback or microphone startup behavior. Visual settings are in Layout &amp; Theme.</p>
 
         <div class="settings-sections">
           <div class="content-block">
@@ -1853,6 +1853,20 @@
             <div class="form-group">
               <label for="set-tagline">Site Tagline</label>
               <input type="text" id="set-tagline" class="input" />
+            </div>
+            <div class="form-group">
+              <label for="set-timezone">Site Timezone</label>
+              <select id="set-timezone" class="input" aria-describedby="site-time-help">
+                <option value="UTC">UTC</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="set-time-format">Clock Format</label>
+              <select id="set-time-format" class="input">
+                <option value="24">24-hour (14:30)</option>
+                <option value="12">12-hour (2:30 PM)</option>
+              </select>
+              <p id="site-time-help" class="panel-desc">Applies site-wide to clocks, timestamps and scheduling. Date-only values and service reporting periods keep their calendar dates.</p>
             </div>
             <button class="btn btn-primary" id="save-settings-btn">Save Settings</button>
             <div id="settings-status" class="status-msg"></div>
@@ -1922,20 +1936,28 @@
               <input type="text" id="instance-assistant-name" class="input" maxlength="64" />
             </div>
             <div class="form-group">
-              <label for="instance-user-display-name">User display name (optional)</label>
-              <input type="text" id="instance-user-display-name" class="input" maxlength="64" />
+              <label for="instance-user-display-name">User display name</label>
+              <input type="text" id="instance-user-display-name" class="input" maxlength="64" required />
             </div>
             <p class="block-desc">These values change human-facing conversation context only; they do not change account permissions.</p>
+          </div>
+          <div class="content-block">
+            <h3>Site-wide Greetings</h3>
+            <p class="block-desc">Widgets and greeting sections use these phrases. Include {name} to insert the required user display name. Add up to 20 greetings, each up to 200 characters.</p>
+            <div id="instance-greetings"></div>
+            <button type="button" class="btn" id="instance-greeting-add">Add Greeting</button>
+            <p id="instance-greeting-preview" class="block-desc" aria-live="polite"></p>
+            <p class="block-desc">Save greetings and display names with Save Identity.</p>
           </div>
         </div>
       </div>
 
       <div class="panel" id="panel-design">
         <h2>Theme</h2>
-        <p class="panel-desc">Select a theme to edit its own models, texture and visual settings. Save Design applies the selected theme; other themes retain their settings. Colors and visitor startup effects are configured here too.</p>
+        <p class="panel-desc">Select a theme to edit its own models, texture, color mode and accent. Save Design applies the selected theme; other themes retain their settings.</p>
         <div class="settings-sections">
           <div class="content-block">
-            <h3>Theme</h3>
+            <h3>Theme &amp; Colors</h3>
             <div class="form-group">
               <label for="instance-theme">Visual theme</label>
               <select id="instance-theme" class="input"></select>
@@ -1948,6 +1970,12 @@
                 <option value="auto">Follow system</option>
               </select>
             </div>
+            <div class="form-group">
+              <label for="set-accent">Accent Color</label>
+              <input type="color" id="set-accent" class="input-color" />
+            </div>
+            <button class="btn btn-primary" id="save-appearance-btn">Save Colors</button>
+            <div id="appearance-status" class="status-msg" role="status"></div>
             <div id="instance-theme-description" class="block-desc"></div>
           </div>
           <div class="content-block">
@@ -1988,23 +2016,6 @@
             <div id="instance-preview-status" class="status-msg" role="status"></div>
             <button type="button" class="btn btn-primary" id="instance-design-save">Save Design</button>
             <div id="instance-design-status" class="status-msg" role="status"></div>
-          </div>
-          <div class="content-block">
-            <h3>Colors</h3>
-            <div class="form-group">
-              <label for="set-accent">Accent Color</label>
-              <input type="color" id="set-accent" class="input-color" />
-            </div>
-            <div class="form-group">
-              <label for="set-theme">Theme</label>
-              <select id="set-theme" class="input" title="Site theme">
-                <option value="dark">Dark</option>
-                <option value="light">Light</option>
-                <option value="auto">Auto (system)</option>
-              </select>
-            </div>
-            <button class="btn btn-primary" id="save-appearance-btn">Save Colors</button>
-            <div id="appearance-status" class="status-msg" role="status"></div>
           </div>
           <div class="content-block">
             <h3>Visual Feature Defaults</h3>
@@ -2413,7 +2424,7 @@
   </script>
 
   <!-- WebGL 3D Scene (shared with main site) -->
-  <script type="module" src="/js/scene.js?v=48"></script>
+  <script type="module" src="/js/scene.js?v=49"></script>
 
   <!-- SNFX Design System modules -->
   <script src="/ui/theme.js?v=3"></script>
@@ -2429,13 +2440,15 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=2"></script>
-  <script src="/js/account-security.js?v=1"></script>
-  <script src="/js/admin.js?v=137"></script>
+  <script src="/utils/siteTime.js?v=1"></script>
+  <script src="/js/frost/persona.js?v=6"></script>
+  <script src="/js/account-security.js?v=2"></script>
+  <script src="/js/admin.js?v=138"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
-  <script src="/js/instance-admin.js?v=6"></script>
-  <script src="/js/instance-presentation.js?v=3"></script>
+  <script src="/js/instance-admin.js?v=7"></script>
+  <script src="/js/instance-presentation.js?v=4"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
