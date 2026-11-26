@@ -21,6 +21,7 @@ const {
   findGatewayPasswordFile,
   gatewayPasswordFile,
   runUnifiRefresh,
+  indexObservations,
   unwrapNativeInvokeResponse,
 } = require('../scripts/keeper-native-unifi-refresh');
 const { snapshot, write, verify } = require('../scripts/keeper-native-import');
@@ -109,7 +110,7 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
 
     const packagePath = path.join(refreshRoot, 'package');
     const packageResult = packageKeeperNativeRefresh(packagePath);
-    assert.equal(packageResult.files, 5);
+    assert.equal(packageResult.files, 7);
     assert.equal(packageResult.includes_secrets, false);
     const manifest = JSON.parse(fs.readFileSync(path.join(packagePath, 'manifest.json'), 'utf8'));
     assert.equal(manifest.includesSecrets, false);
@@ -217,6 +218,17 @@ const { snapshot, write, verify } = require('../scripts/keeper-native-import');
       ok: true, toolName: 'keeper_capabilities', source: 'plugin',
       output: { content: [{ type: 'text', text: '{"capabilities":{"graph":{"available":true}}}' }] },
     }), { capabilities: { graph: { available: true } } });
+    const indexingBatches = [];
+    const indexIds = ['00000000-0000-4000-8000-000000000001', '00000000-0000-4000-8000-000000000002'];
+    const indexed = await indexObservations(async (name, args) => {
+      if (name === 'keeper_capabilities') return { capabilities: { semantic: { available: true } } };
+      assert.equal(name, 'keeper_semantic_index');
+      indexingBatches.push(args.observation_ids);
+      return { engine: 'pgvector', indexed: args.observation_ids.map(id => ({ observation_id: id })) };
+    }, indexIds);
+    assert.deepEqual(indexingBatches, indexIds.map(id => [id]),
+      'A scheduled refresh cannot place several serial provider calls behind one native request deadline');
+    assert.equal(indexed.indexed, 2);
     for (const invalidEnvelope of [
       { toolName: 'keeper_capabilities', output: { structuredContent: {} } },
       { ok: true, toolName: 'another_tool', output: { structuredContent: {} } },

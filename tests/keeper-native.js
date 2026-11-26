@@ -44,13 +44,14 @@ async function main() {
     let domains = ['private', 'shared'];
     const indexed = [];
     let indexingUnavailable = false;
+    let graphUnavailable = false;
     const app = express();
     app.use(express.json({ limit: '16kb' }));
     app.use('/native', createKeeperNativeRouter({
       pool, repository,
       extensions: {
         capabilities: async () => ({ ready: true }),
-        traverse: async (owner, params) => ({ owner, ...params }),
+        traverse: async (owner, params) => ({ owner, ...params, engine: graphUnavailable ? 'unavailable' : 'apache_age' }),
         search: async (owner, params) => ({ owner, results: [], query: params.query }),
         index: async (owner, params) => {
           if (indexingUnavailable) throw new KeeperError('Keeper semantic retrieval has no server-owned embedding configuration', 503);
@@ -125,6 +126,45 @@ async function main() {
       });
       assert.equal(result.status, 200);
       assert.equal((await result.json()).entities.length, 1);
+      const projection = {
+        idempotency_key: 'http-knowledge', vault_id: '00000000-0000-4000-8000-000000000001',
+        scope: 'private', captured_at: new Date().toISOString(), snapshot: 'a'.repeat(64),
+        ontology: { name: 'http-fixture', version: '1', fingerprint: 'b'.repeat(64), definitions: [{
+          name: 'http_node', kind: 'page', primitive: 'entity', aliases: [], fromTypes: [], toTypes: [],
+        }] },
+        records: [{ id: 'http-page', title: 'HTTP knowledge metadata', kind: 'page', type: 'http_node',
+          path: 'http-page.md', revision: 1, hash: 'c'.repeat(64), lifecycle: 'active',
+          valid: true, eligible: true, metadata: {} }],
+      };
+      const project = (body, authHeaders) => fetch(base + '/native/knowledge/projection', {
+        method: 'POST', headers: { ...authHeaders, 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      assert.equal((await project(projection, { ...headers, authorization: 'Bearer write-fixture' })).status, 403,
+        'Even a write-authorized model run cannot publish a Knowledge projection');
+      assert.equal((await project(projection, operatorHeaders)).status, 401);
+      const authenticatedOperator = { ...operatorHeaders, authorization: 'Bearer write-fixture' };
+      graphUnavailable = true;
+      const originalConsoleError = console.error;
+      try {
+        console.error = () => {};
+        assert.equal((await project(projection, authenticatedOperator)).status, 503,
+          'A canonical receipt alone cannot claim a successful AGE projection');
+      } finally {
+        console.error = originalConsoleError;
+        graphUnavailable = false;
+      }
+      const completed = await project(projection, authenticatedOperator);
+      assert.equal(completed.status, 200);
+      const projected = await completed.json();
+      assert.equal(projected.projected_records, 1);
+      assert.equal(projected.graph_engine, 'apache_age');
+      assert.equal((await repository.history(PRIVATE_KEEPER_OWNER, projected.observation_ids[0])).length, 1,
+        'Retry after graph failure reuses the original canonical receipt without duplicating revisions');
+      const withdrawal = await project({ ...projection, idempotency_key: 'http-knowledge-withdrawal',
+        captured_at: new Date().toISOString(), records: [] }, authenticatedOperator);
+      assert.equal(withdrawal.status, 200);
+      assert.equal((await withdrawal.json()).retracted_observations, 1);
     }
     for (const format of ['json', 'turtle', 'shacl']) {
       const nativeOntology = await get('/native/ontology?format=' + format);

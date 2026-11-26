@@ -2,6 +2,7 @@
 
 const { randomUUID } = require('node:crypto');
 const { normalizeInventory, reconcileInventory } = require('../lib/keeperInventory');
+const { normalizeKnowledgeProjection, reconcileKnowledgeProjection } = require('../lib/keeperKnowledgeProjection');
 const {
   KeeperError, text, uuid, timestamp, jsonValue, provenance, expectedRevision,
   fingerprint, observationProjection, stateProjection,
@@ -260,7 +261,13 @@ function createKeeperRepository(pool) {
     return write(owner, input, 'inventory', payload, (client, scope) => reconcileInventory(client, scope, payload));
   }
 
-  return { resolveEntity, listEntities, writeObservation, listObservations, history, writeState, listState, status, ontology, inventory };
+  async function knowledgeProjection(owner, input) {
+    const payload = normalizeKnowledgeProjection(input);
+    return write(owner, input, 'knowledge_projection', payload,
+      (client, scope) => reconcileKnowledgeProjection(client, scope, payload));
+  }
+
+  return { resolveEntity, listEntities, writeObservation, listObservations, history, writeState, listState, status, ontology, inventory, knowledgeProjection };
 }
 
 module.exports = { createKeeperRepository };

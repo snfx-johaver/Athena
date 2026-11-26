@@ -57,7 +57,15 @@ function failureSummary(error) {
   const failure = error instanceof KeeperRefreshFailure
     ? error
     : atFailureStage('startup', error, 'KEEPER_REFRESH_FAILED');
-  return { stage: failure.stage, code: failure.code };
+  const result = { stage: failure.stage, code: failure.code };
+  let cause = failure;
+  for (let depth = 0; cause && depth < 8; depth++, cause = cause.cause) {
+    if (NATIVE_TOOLS.has(cause.nativeTool)) {
+      result.native_tool = cause.nativeTool;
+      break;
+    }
+  }
+  return result;
 }
 
 async function atFailureStageAsync(stage, fallback, action) {
@@ -160,18 +168,23 @@ async function createNativeInvoker({
       throw codedError('NATIVE_TOOL_NOT_ALLOWLISTED', 'Keeper refresh attempted an unapproved native tool');
     }
     return atFailureStageAsync('native_tool', 'NATIVE_TOOL_CALL_FAILED', async () => {
-      const response = await callGateway('tools.invoke', {
-        config,
-        password: gatewayPassword,
-        json: true,
-        timeout: '25000',
-      }, {
-        name,
-        args,
-        agentId: 'main',
-        conversationReadOrigin: 'direct-operator',
-      });
-      return unwrapNativeInvokeResponse(name, response);
+      try {
+        const response = await callGateway('tools.invoke', {
+          config,
+          password: gatewayPassword,
+          json: true,
+          timeout: '25000',
+        }, {
+          name,
+          args,
+          agentId: 'main',
+          conversationReadOrigin: 'direct-operator',
+        });
+        return unwrapNativeInvokeResponse(name, response);
+      } catch (error) {
+        if (error instanceof Error) error.nativeTool = name;
+        throw error;
+      }
     });
   };
 }
@@ -311,8 +324,9 @@ async function indexObservations(invoke, observationIds) {
   }
   let indexed = 0;
   let engine;
-  for (let offset = 0; offset < observationIds.length; offset += 50) {
-    const batch = observationIds.slice(offset, offset + 50);
+  // The native request deadline covers the whole call, not each provider request.
+  for (let offset = 0; offset < observationIds.length; offset++) {
+    const batch = observationIds.slice(offset, offset + 1);
     const result = await invoke('keeper_semantic_index', { observation_ids: batch });
     if (result.engine !== 'pgvector' || !Array.isArray(result.indexed)
         || result.indexed.length !== batch.length
