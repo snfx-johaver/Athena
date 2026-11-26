@@ -819,6 +819,8 @@ function testMusicPlayerRefresh() {
 async function testFrostAccentOverride() {
   const events = new Map();
   const properties = new Map();
+  const brand = {};
+  const login = {};
   const root = {
     dataset: {},
     style: {
@@ -830,7 +832,9 @@ async function testFrostAccentOverride() {
     body: { dataset: {} },
     title: 'SNFX',
     head: { appendChild() {} },
-    querySelectorAll() { return []; },
+    querySelectorAll(selector) {
+      return selector === '.snfx-nav-brand-text, [data-instance-name]' ? [brand, login] : [];
+    },
     getElementById() { return null; },
     querySelector() { return null; },
     createElement() { return { isConnected: false }; },
@@ -863,6 +867,42 @@ async function testFrostAccentOverride() {
   });
   assert.equal(properties.get('--accent'), '#123abc');
   assert.equal(properties.get('--instance-theme-accent'), '#123abc');
+  assert.equal(brand.textContent, 'ATHENA OS');
+  assert.equal(login.textContent, 'ATHENA OS', 'Login branding does not depend on an Admin sidebar');
+  assert.equal(document.title, 'SNFX', 'Public SEO is instance content, not a product-name replacement target');
+  for (const page of ['admin', 'apps/tubeqr']) {
+    const template = fs.readFileSync(path.join(__dirname, '..', 'public', page, 'index.html'), 'utf8');
+    assert.match(template, /data-instance-name/);
+    const title = template.match(/<body data-instance-title="([^"]+)"/)?.[1];
+    assert.ok(title, 'Standalone product page must declare its title template');
+    document.body.dataset.instanceTitle = title;
+    for (const systemName of ['SNFX', 'My <site> $&', 'New local name']) {
+      events.get('snfx:instance-identity')({ detail: { ...DEFAULT_INSTANCE_SETTINGS.identity, systemName } });
+      assert.equal(document.title, title.replace('{name}', () => systemName));
+      assert.equal(brand.textContent, systemName);
+      assert.equal(login.textContent, systemName, 'Saved names must be rendered literally after repeated edits');
+    }
+  }
+  const tubeqr = fs.readFileSync(path.join(__dirname, '..', 'public', 'apps', 'tubeqr', 'index.html'), 'utf8');
+  assert.match(tubeqr, /data-instance-identity-only="true"/);
+  document.body.dataset.instanceIdentityOnly = 'true';
+  const beforeColors = new Map(properties);
+  const beforeTheme = { ...root.dataset };
+  events.get('snfx:instance-presentation')({
+    detail: {
+      identity: { ...DEFAULT_INSTANCE_SETTINGS.identity, systemName: 'My TubeQR instance' },
+      design: { themeId: 'space', colorMode: 'light' },
+      theme: require('../lib/instanceThemes').getTheme('space'),
+      accentColor: '#ffffff',
+    },
+  });
+  events.get('snfx-theme-change')({ detail: 'light' });
+  assert.equal(document.title, 'TubeQR — My TubeQR instance');
+  assert.equal(brand.textContent, 'My TubeQR instance');
+  assert.deepEqual(properties, beforeColors, 'Adding instance branding must not replace TubeQR colors');
+  assert.deepEqual(root.dataset, beforeTheme, 'TubeQR keeps its existing theme controller');
+  delete document.body.dataset.instanceIdentityOnly;
+  delete document.body.dataset.instanceTitle;
   events.get('snfx:instance-presentation')({
     detail: {
       identity: DEFAULT_INSTANCE_SETTINGS.identity,

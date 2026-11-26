@@ -1042,7 +1042,7 @@ async function executionControls() {
         assert.deepStrictEqual(options.allowedTools, HOME_ASSISTANT_READ_TOOLS);
         assert.strictEqual(options.sessionId, homeAssistantSessionId('test', false));
         assert.notStrictEqual(scenario, 'control-unavailable', 'unbounded control cannot reach inference');
-        assert.match(options.messages[0].content, /^SNFX RESPONSE AND SOURCE POLICY:/);
+        assert.match(options.messages[0].content, /^ATHENA RESPONSE AND SOURCE POLICY:/);
         assert.ok(options.signal instanceof AbortSignal);
         if (scenario === 'throw') throw new Error('upstream failed');
         return {

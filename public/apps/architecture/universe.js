@@ -62,7 +62,7 @@
   function mount(host, options) {
     host.innerHTML = '<section class="arch-universe" aria-label="Interactive Grid universe">'
       + '<div class="au-stage">'
-      + '<header class="au-header"><div><span class="au-eyebrow">SNFX / SYSTEM NAVIGATION</span>'
+      + '<header class="au-header"><div><span class="au-eyebrow">ATHENA / SYSTEM NAVIGATION</span>'
       + '<h3>Grid universe</h3></div><div class="au-search"><label>'
       + '<span class="au-sr">Search Grid components</span><input type="search" placeholder="Find a component…" '
       + 'aria-label="Search Grid components" autocomplete="off"></label>'
@@ -193,7 +193,7 @@
       const related = new Set(focus ? [focus, ...links.flatMap(e => [e.from, e.to])] : []);
       points = new Map(model.nodes.map(n => [n.id, screen(n)]));
       const focusedNode = svg.contains(document.activeElement) ? document.activeElement.dataset.auNode : null;
-      let html = '<title>SNFX Grid constellations</title><desc>Real components, configuration and timestamped probe states. Decorative stars are not telemetry.</desc>';
+      let html = '<title>Athena Grid constellations</title><desc>Real components, configuration and timestamped probe states. Decorative stars are not telemetry.</desc>';
       for (let i = 0; i < 90; i++) {
         const star = screen({ x: Math.sin(i * 127.1) * 2600, y: Math.cos(i * 91.7) * 1900,
           z: 650 + Math.sin(i * 17) * 400 });
@@ -279,7 +279,7 @@
       const endpoints = (options.endpoints?.(node) || []).join(', ');
       const connections = graph.edges.filter(e => e.from === node.id || e.to === node.id);
       const peers = new Set(connections.map(e => e.from === node.id ? e.to : e.from));
-      const priority = ['Latency (ms)', 'Probe latency (ms)', 'Default model', 'SNFX default model',
+      const priority = ['Latency (ms)', 'Probe latency (ms)', 'Default model', 'Athena default model',
         'Version', 'Service version', 'Queue depth', 'CPU utilization (%)', 'Configured protocol', 'Runtime (catalogue)',
         'Host (catalogue)', 'Received / checked', 'Freshness'];
       const rows = ev.rows.filter(([key]) => !['Purpose', 'Layer', 'Inventory source'].includes(key))

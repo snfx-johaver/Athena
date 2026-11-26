@@ -1,5 +1,5 @@
 /**
- * SNFX Design System — Audio Engine
+ * Athena Design System — Audio Engine
  *
  * Shared background music player with Web Audio analyser.
  * The main site uses the analyser for WebGL reactivity;

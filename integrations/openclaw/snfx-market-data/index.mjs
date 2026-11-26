@@ -62,7 +62,7 @@ async function loadQuote(symbol) {
 
 export default definePluginEntry({
   id: "snfx-market-data",
-  name: "SNFX Market Data",
+  name: "Athena Market Data",
   description: "Read-only bounded stock quotes for AUREUS.",
   register(api) {
     api.registerTool({

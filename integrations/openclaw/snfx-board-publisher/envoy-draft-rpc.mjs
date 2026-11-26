@@ -79,13 +79,13 @@ export function createDraftRpc({
       if (stopped || typeof hasCurrentClientAuthority !== "function"
           || hasCurrentClientAuthority() !== true) throw new Error("Authenticated draft caller is no longer active");
       const configured = runtime.config.current()?.plugins?.entries?.["snfx-board-publisher"]?.config?.trustedSNFXDeviceId;
-      if (configured !== trustedDeviceId) throw new Error("Trusted SNFX draft identity changed");
+      if (configured !== trustedDeviceId) throw new Error("Trusted Athena draft identity changed");
     };
     try {
       if (!/^[a-f0-9]{64}$/.test(trustedDeviceId || "")
           || client?.connect?.role !== "operator"
           || client?.connect?.device?.id !== trustedDeviceId) {
-        throw new Error("Only the configured paired SNFX operator device may prepare a draft");
+        throw new Error("Only the configured paired Athena operator device may prepare a draft");
       }
       if (!params || typeof params !== "object" || Array.isArray(params)
           || Object.keys(params).length !== 2
@@ -118,7 +118,7 @@ export function createDraftRpc({
         });
         if (!response.ok) throw new Error("Current authorized ENVOY draft source is unavailable");
         if (response.headers?.get("x-snfx-envoy-draft-transport-ready") !== "true") {
-          throw new Error("SNFX has not enabled the verified ENVOY draft transport");
+          throw new Error("Athena has not enabled the verified ENVOY draft transport");
         }
         const source = await response.json();
         if (source.action?.id !== params.action_id) throw new Error("Claimed draft identity mismatch");

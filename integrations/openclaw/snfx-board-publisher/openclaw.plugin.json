@@ -8,8 +8,8 @@
   "contracts": {
     "tools": ["knowledge_search", "knowledge_get_document", "presentation_catalog", "presentation_present_widget", "presentation_publish_board", "presentation_update_widget", "presentation_clear_widget", "infrastructure_inspect", "repository_inspect", "pulse_boards_refresh"]
   },
-  "name": "SNFX Board Publisher",
-  "description": "Publishes completed private OpenClaw runs to canonical SNFX Command Centre agent boards.",
+  "name": "Athena Board Publisher",
+  "description": "Publishes completed private OpenClaw runs to canonical Athena Command Centre agent boards.",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
@@ -91,19 +91,19 @@
       "help": "Absolute native path to preserved local public-writing guidance; alternatively set SNFX_ENVOY_VOICE_PATH."
     },
     "endpoint": {
-      "label": "SNFX board endpoint",
-      "help": "HTTPS URL for the existing SNFX /api/frost/boards ingest route."
+      "label": "Athena board endpoint",
+      "help": "HTTPS URL for the existing Athena /api/frost/boards ingest route."
     },
     "agentIds": {
       "label": "Published agent IDs",
-      "help": "Canonical OpenClaw agent IDs whose private board segment is published to SNFX."
+      "help": "Canonical OpenClaw agent IDs whose private board segment is published to Athena."
     },
     "timeoutMs": {
       "label": "Publish timeout",
       "help": "Maximum time for one board publish request."
     },
     "actionEndpoint": {
-      "label": "SNFX action endpoint",
+      "label": "Athena action endpoint",
       "help": "HTTPS URL ending in /api/frost/actions. Defaults from the board endpoint."
     },
     "actionPollMs": {
@@ -123,7 +123,7 @@
       "help": "Exact capabilities this OpenClaw runtime may execute."
     },
     "knowledgeEndpoint": {
-      "label": "SNFX knowledge endpoint",
+      "label": "Athena knowledge endpoint",
       "help": "Base URL ending in /api/frost/knowledge for read-only tools and selective publishing."
     },
     "knowledgeManifestPath": {
@@ -132,7 +132,7 @@
     },
     "knowledgeSyncMs": {
       "label": "Knowledge sync interval",
-      "help": "How often allowlisted OpenClaw knowledge is projected to SNFX."
+      "help": "How often allowlisted OpenClaw knowledge is projected to Athena."
     }
   }
 }

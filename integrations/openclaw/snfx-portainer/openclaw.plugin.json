@@ -1,6 +1,6 @@
 {
   "id": "snfx-portainer",
-  "name": "SNFX Portainer inventory",
+  "name": "Athena Portainer inventory",
   "version": "1.0.0",
   "enabledByDefault": false,
   "activation": { "onStartup": true },

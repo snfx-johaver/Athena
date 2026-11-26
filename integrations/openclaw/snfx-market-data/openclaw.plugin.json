@@ -8,7 +8,7 @@
   "contracts": {
     "tools": ["stock_quote"]
   },
-  "name": "SNFX Market Data",
+  "name": "Athena Market Data",
   "description": "Read-only bounded stock quotes for AUREUS.",
   "version": "1.0.0",
   "configSchema": {

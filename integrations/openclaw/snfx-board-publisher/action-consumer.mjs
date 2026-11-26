@@ -283,7 +283,7 @@ function actionPrompt(action, permission = executionPermission(action)) {
   const isChannelStatus = permission.operation === "channels.inspect";
   const statusChannels = isChannelStatus ? ["signal", "whatsapp"] : null;
   return [
-    "You are processing an exact SNFX board action authorized by the owner.",
+    "You are processing an exact Athena board action authorized by the owner.",
     "Do not broaden, reinterpret, or add targets. If any scope differs or a required tool is unavailable, return blocked.",
     `Mandate: ${permission.contract?.mandate || "Unavailable"}`,
     `Decision boundary: ${permission.contract?.decisionBoundary || "Unavailable"}`,
@@ -463,7 +463,7 @@ export function createActionConsumer({
         : null;
       const final = {
         id: action.id, status: "blocked", operation: "linkedin.draft",
-        summary: terminal.receipt?.summary || terminal.error || `SNFX ended this request as ${terminal.status}.`,
+        summary: terminal.receipt?.summary || terminal.error || `Athena ended this request as ${terminal.status}.`,
         server_status: terminal.status,
         ...(failureDiagnostics ? { failure_diagnostics: failureDiagnostics } : {}),
       };
@@ -473,7 +473,7 @@ export function createActionConsumer({
       return;
     }
     if (!response.response.ok) {
-      throw new Error(`SNFX action acknowledgement returned HTTP ${response.response.status}`);
+      throw new Error(`Athena action acknowledgement returned HTTP ${response.response.status}`);
     }
     if (action.capability === "linkedin.scheduler.draft" && result.status === "completed") {
       const saved = response.body?.action;
@@ -483,7 +483,7 @@ export function createActionConsumer({
           || saved.receipt.scheduler_draft.status !== "draft"
           || saved.receipt.scheduler_draft.scheduled_at !== null
           || JSON.stringify(saved.receipt.scheduler_draft.platforms) !== '["linkedin"]') {
-        throw new Error("SNFX did not verify saved scheduler draft persistence");
+        throw new Error("Athena did not verify saved scheduler draft persistence");
       }
     }
   }
@@ -669,9 +669,9 @@ export function createActionConsumer({
         body: { worker_id: normalizedWorker, lease_seconds: 300 },
       });
       if (claim.response.status === 204) return;
-      if (!claim.response.ok) throw new Error(`SNFX action claim returned HTTP ${claim.response.status}`);
+      if (!claim.response.ok) throw new Error(`Athena action claim returned HTTP ${claim.response.status}`);
       const action = safeAction(claim.body && claim.body.action);
-      if (!action) throw new Error("SNFX action claim returned an invalid action envelope");
+      if (!action) throw new Error("Athena action claim returned an invalid action envelope");
       await processAction(action);
     } catch (error) {
       logger.error?.(`snfx-board-publisher: action consumer failed: ${error.message}`);

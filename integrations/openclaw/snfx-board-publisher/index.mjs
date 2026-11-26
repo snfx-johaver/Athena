@@ -49,8 +49,8 @@ function safeMessagingStatus(channels) {
 
 export default definePluginEntry({
   id: "snfx-board-publisher",
-  name: "SNFX Board Publisher",
-  description: "Publishes private OpenClaw agent results to canonical SNFX boards.",
+  name: "Athena Board Publisher",
+  description: "Publishes private OpenClaw agent results to canonical Athena boards.",
   register(api) {
     const config = api.pluginConfig || {};
     const endpoint = String(config.endpoint || process.env.SNFX_BOARD_INGEST_URL || "").trim();

@@ -1,5 +1,5 @@
 // ============================================
-// SNFX — App Logic (GSAP animations, data loading, cursor)
+// Athena — App Logic (GSAP animations, data loading, cursor)
 // ============================================
 
 (function() {
@@ -10191,8 +10191,8 @@
       });
 
       if (frostStandalonePage) {
-        closeBtn.setAttribute('aria-label', 'Return to SNFX');
-        closeBtn.title = 'Return to SNFX';
+        closeBtn.setAttribute('aria-label', 'Return to site');
+        closeBtn.title = 'Return to site';
         openFrostPanel();
       }
 
@@ -10617,18 +10617,18 @@
           ],
           'agent-status': [
             ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
-            ['direct', 'SNFX request router'],
+            ['direct', 'Athena request router'],
             ...directProviderPath,
           ],
           search: [
             ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
-            ['direct', 'SNFX request router'],
+            ['direct', 'Athena request router'],
             ['search', 'SearXNG'],
             ...directProviderPath,
           ],
           'direct-chat': [
             ['frost', surface === 'voice' ? 'Voice input' : 'Text input'],
-            ['direct', 'SNFX request router'],
+            ['direct', 'Athena request router'],
             ...directProviderPath,
           ],
         };

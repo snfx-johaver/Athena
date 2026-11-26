@@ -66,7 +66,7 @@ export function nativeRequestJourney(task, events) {
     if (metadata.runtimeRunId && metadata.runtimeRunId !== binding.runId) continue;
     if (metadata.runId && !dispatchRuns.has(metadata.runId)) continue;
     const at = time(event);
-    if (event.event_type === 'task.created') add('user', 'SNFX request', 'Request admitted', at);
+    if (event.event_type === 'task.created') add('user', 'Athena request', 'Request admitted', at);
     if (event.event_type === 'task.started') add('dispatch', 'Native dispatch', event.safe_summary, at);
     if (metadata.runtimeRunId === binding.runId) {
       add('openclaw', 'OpenClaw Gateway', 'Native run accepted', at);

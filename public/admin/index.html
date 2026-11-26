@@ -9,13 +9,13 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0a0a12" />
   <meta name="robots" content="noindex, nofollow, noarchive, nosnippet" />
-  <title>My Space — SNFX Admin</title>
+  <title>My Space — ATHENA OS Admin</title>
   <link rel="icon" type="image/svg+xml" href="/images/favicon.svg?v=2" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet" />
   <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
-  <!-- SNFX Design System -->
+  <!-- Athena Design System -->
   <link rel="stylesheet" href="/ui/styles/tokens.css?v=6" />
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
@@ -27,7 +27,7 @@
   <link rel="stylesheet" href="/ui/styles/code-rain.css?v=1" />
   <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=1" />
 </head>
-<body>
+<body data-instance-title="My Space — {name} Admin">
   <!-- WebGL 3D Scene (same as main site) -->
   <canvas id="webgl" aria-hidden="true"></canvas>
 
@@ -43,7 +43,7 @@
   <div id="login-screen">
     <div class="login-container">
       <a href="/" class="login-back" title="Back to site">← Back to site</a>
-      <div class="login-logo"><span class="fox-emoji">🦊</span> SNFX</div>
+      <div class="login-logo"><span class="fox-emoji">🦊</span> <span data-instance-name>ATHENA OS</span></div>
       <h1>My Space</h1>
       <p class="login-sub">Secure admin area</p>
       <form id="login-form">
@@ -99,9 +99,9 @@
   <!-- Admin Dashboard -->
   <div id="admin-dashboard" class="hidden">
     <header class="admin-topbar snfx-nav-shell">
-      <button type="button" class="admin-topbar-brand snfx-nav-brand" id="admin-brand-menu-button" aria-label="Open SNFX account menu" aria-expanded="false" aria-controls="admin-brand-menu">
+      <button type="button" class="admin-topbar-brand snfx-nav-brand" id="admin-brand-menu-button" aria-label="Open ATHENA OS account menu" aria-expanded="false" aria-controls="admin-brand-menu">
         <img class="admin-brand-mark snfx-nav-brand-mark" src="/images/favicon.svg?v=2" width="24" height="24" alt="" />
-        <span class="snfx-nav-brand-text">SNFX</span>
+        <span class="snfx-nav-brand-text">ATHENA OS</span>
       </button>
       <div class="admin-brand-menu hidden" id="admin-brand-menu">
         <div class="admin-brand-menu-status">Signed in as <strong>admin</strong></div>
@@ -215,7 +215,7 @@
     <!-- Sidebar -->
     <aside class="sidebar" id="admin-sidebar" role="navigation" aria-label="Admin navigation">
       <div class="sidebar-logo">
-        <span class="fox-emoji">🦊</span> SNFX
+        <span class="fox-emoji">🦊</span> ATHENA OS
       </div>
       <nav class="sidebar-nav" aria-label="Admin sections">
         <div class="sidebar-group">
@@ -790,7 +790,7 @@
         <div class="settings-sections integrations-grouped">
           <div class="content-block" id="int-native-architecture" data-integration-section="assistant">
             <h3>Frost native Gateway integration</h3>
-            <p class="block-desc">Frost is the identity, guidance and skills on native OpenClaw main, not another agent layer, router, planner or orchestrator. Council personas are contextual lenses; workers are exceptional. OpenClaw owns sessions, reasoning, tools, delegation and approvals. SNFX owns authentication, persistence, UI transport and presentation, including the existing widgets and boards.</p>
+            <p class="block-desc">Frost is the identity, guidance and skills on native OpenClaw main, not another agent layer, router, planner or orchestrator. Council personas are contextual lenses; workers are exceptional. OpenClaw owns sessions, reasoning, tools, delegation and approvals. Athena owns authentication, persistence, UI transport and presentation, including the existing widgets and boards.</p>
             <p id="int-frost-runtime-status" role="status" aria-live="polite">Runtime evidence has not been checked.</p>
             <button type="button" class="btn" id="int-frost-runtime-refresh">Refresh runtime evidence</button>
             <p class="form-hint">Configure the Gateway endpoint and password below, then save. Native admission is selected only for Agent + OpenClaw with server setting <code>SNFX_NATIVE_AGENT_MODE_ENABLED=true</code>. This is not a browser toggle or a readiness guarantee. Direct chat remains independent; an unavailable native path must report its reason, never silently fall back.</p>
@@ -807,7 +807,7 @@
           <!-- Voice (TTS/STT) Provider — independent of the chat/LLM provider above -->
           <div class="content-block" data-integration-section="voice">
             <h3>🎙️ Voice (TTS/STT) Provider</h3>
-            <p class="block-desc">Speech synthesis and transcription remain SNFX services for native OpenClaw answers. These settings do not select the reasoning model or runtime. OpenAI speech credentials remain below if used.</p>
+            <p class="block-desc">Speech synthesis and transcription remain Athena services for native OpenClaw answers. These settings do not select the reasoning model or runtime. OpenAI speech credentials remain below if used.</p>
             <div class="form-group">
               <label for="int-tts-provider">Text-to-speech</label>
               <select id="int-tts-provider" class="input">
@@ -1013,7 +1013,7 @@
             </div>
             <div class="form-group">
               <h4>GitHub Copilot subscription account</h4>
-              <p class="form-hint">Managed by OpenClaw's native provider. Changing this account affects the selected OpenClaw agent's subscription access, not your SNFX login.</p>
+              <p class="form-hint">Managed by OpenClaw's native provider. Changing this account affects the selected OpenClaw agent's subscription access, not your Athena login.</p>
               <p id="int-openclaw-copilot-status" role="status" aria-live="polite">Account status has not been checked.</p>
               <label for="int-openclaw-copilot-login-choice">GitHub sign-in method</label>
               <select id="int-openclaw-copilot-login-choice" class="input" disabled></select>
@@ -1455,11 +1455,11 @@
             </div>
             <div class="form-group">
               <label for="db-pg-database">Database</label>
-              <input type="text" id="db-pg-database" class="input" value="snfx" />
+              <input type="text" id="db-pg-database" class="input" placeholder="Deployment default" />
             </div>
             <div class="form-group">
               <label for="db-pg-user">Username</label>
-              <input type="text" id="db-pg-user" class="input" value="snfx" />
+              <input type="text" id="db-pg-user" class="input" placeholder="Deployment default" />
             </div>
             <div class="form-group">
               <label for="db-pg-password">Password</label>
@@ -2229,7 +2229,7 @@
       </div>
 
       <!-- Users Panel -->
-      <!-- SHORT LINKS: admin-only management for snfx.nl/<slug> redirects.
+      <!-- SHORT LINKS: admin-only management for this instance's /<slug> redirects.
            There is deliberately no public listing anywhere on the site; this
            panel is the whole inventory surface. -->
       <div class="panel" id="panel-shortlinks">
@@ -2426,11 +2426,11 @@
   <!-- WebGL 3D Scene (shared with main site) -->
   <script type="module" src="/js/scene.js?v=49"></script>
 
-  <!-- SNFX Design System modules -->
-  <script src="/ui/theme.js?v=3"></script>
-  <script src="/ui/animations.js?v=2"></script>
+  <!-- Athena Design System modules -->
+  <script src="/ui/theme.js?v=4"></script>
+  <script src="/ui/animations.js?v=3"></script>
   <script src="/ui/musicTracks.js?v=1"></script>
-  <script src="/ui/audio.js?v=2"></script>
+  <script src="/ui/audio.js?v=3"></script>
   <!-- Admin application -->
   <script src="/utils/linkedinFormatter.js?v=2"></script>
   <script src="/utils/linkUrl.js?v=1"></script>
@@ -2443,12 +2443,12 @@
   <script src="/utils/siteTime.js?v=1"></script>
   <script src="/js/frost/persona.js?v=6"></script>
   <script src="/js/account-security.js?v=2"></script>
-  <script src="/js/admin.js?v=138"></script>
+  <script src="/js/admin.js?v=139"></script>
   <script src="/js/platform-updates.js?v=5"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
   <script src="/js/instance-admin.js?v=7"></script>
-  <script src="/js/instance-presentation.js?v=4"></script>
+  <script src="/js/instance-presentation.js?v=5"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">

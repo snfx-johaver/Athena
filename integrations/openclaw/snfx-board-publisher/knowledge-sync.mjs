@@ -123,7 +123,7 @@ async function requestJson(endpoint, token, body, timeoutMs) {
     });
     const text = await response.text();
     const payload = text ? JSON.parse(text) : {};
-    if (!response.ok) throw new Error(`SNFX returned HTTP ${response.status}: ${text.slice(0, 500)}`);
+    if (!response.ok) throw new Error(`Athena returned HTTP ${response.status}: ${text.slice(0, 500)}`);
     return payload;
   } finally {
     clearTimeout(timer);
@@ -167,7 +167,7 @@ export function createKnowledgeSyncService(options = {}) {
       const documents = await manifestDocuments(manifestPath);
       const result = await requestJson(endpoint, token, { documents, replace: true }, timeoutMs);
       if (result.success !== true || result.accepted.length !== documents.length) {
-        throw new Error(`SNFX did not confirm the complete knowledge projection: ${JSON.stringify(result).slice(0, 500)}`);
+        throw new Error(`Athena did not confirm the complete knowledge projection: ${JSON.stringify(result).slice(0, 500)}`);
       }
       logger.info?.(`snfx-board-publisher: synchronized ${documents.length} knowledge documents`);
     } catch (error) {
@@ -211,7 +211,7 @@ export function registerKnowledgeTools(api, options = {}) {
 
   api.registerTool({
     name: "knowledge_search",
-    description: "Search permission-aware SNFX knowledge. Read-only compact previews, at most three per page. "
+    description: "Search permission-aware Athena knowledge. Read-only compact previews, at most three per page. "
       + "Use next_result_offset with the same query/limit for more matches. Each result_hash identifies the complete "
       + "original result, including metadata/provenance: pass it with the same query/limit to read JSON in bounded "
       + "Unicode-code-point pages using offset/next_offset. Previews are not full evidence. If evidence changes, "
@@ -230,7 +230,7 @@ export function registerKnowledgeTools(api, options = {}) {
       required: ["query"],
     },
     async execute(_id, params) {
-      if (!endpoint || token.length < 32) throw new Error("SNFX knowledge read access is not configured");
+      if (!endpoint || token.length < 32) throw new Error("Athena knowledge read access is not configured");
       if (!params || typeof params !== "object" || Array.isArray(params)
           || Object.keys(params).some(key => !searchFields.includes(key))
           || typeof params.query !== "string" || !params.query.trim() || params.query.length > 500) {
@@ -252,7 +252,7 @@ export function registerKnowledgeTools(api, options = {}) {
       }, timeoutMs);
       if (!result || !Array.isArray(result.results) || result.results.length > limit
           || result.results.some(row => !row || typeof row !== "object" || Array.isArray(row))) {
-        throw new Error("SNFX returned an invalid knowledge search result");
+        throw new Error("Athena returned an invalid knowledge search result");
       }
       const encoded = result.results.map(row => JSON.stringify(row));
       const sourceBytes = Buffer.byteLength(JSON.stringify(result));
@@ -298,7 +298,7 @@ export function registerKnowledgeTools(api, options = {}) {
 
   api.registerTool({
     name: "knowledge_get_document",
-    description: "Read one exact permission-aware SNFX knowledge document by source system/key. Read-only. "
+    description: "Read one exact permission-aware Athena knowledge document by source system/key. Read-only. "
       + "Returns bounded JSON text pages, including all content, metadata and provenance. Follow next_offset "
       + "with the returned result_hash and same source. Offsets count Unicode code points. Evidence changes "
       + "fail explicitly; start a new read rather than combine different versions.",
@@ -315,7 +315,7 @@ export function registerKnowledgeTools(api, options = {}) {
       required: ["source_system", "source_key"],
     },
     async execute(_id, params) {
-      if (!endpoint || token.length < 32) throw new Error("SNFX knowledge read access is not configured");
+      if (!endpoint || token.length < 32) throw new Error("Athena knowledge read access is not configured");
       if (!params || typeof params !== "object" || Array.isArray(params)
           || Object.keys(params).some(key => !["source_system", "source_key", "result_hash", "offset", "max_chars"].includes(key))
           || !["scout", "openclaw"].includes(params.source_system)
@@ -331,7 +331,7 @@ export function registerKnowledgeTools(api, options = {}) {
         source_system: params.source_system, source_key: params.source_key,
       }, timeoutMs);
       if (!result || typeof result !== "object" || Array.isArray(result) || typeof result.content !== "string") {
-        throw new Error("SNFX returned an invalid knowledge document");
+        throw new Error("Athena returned an invalid knowledge document");
       }
       const encoded = JSON.stringify(result);
       const text = JSON.stringify(evidencePage(encoded, params, offset, maxChars));

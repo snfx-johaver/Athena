@@ -90,11 +90,11 @@ function requiredText(value, limit, name) {
 export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10000, fetchImpl = fetch }) {
   const pulseStore = new Map();
   async function request(path, body, assertCurrent, signal) {
-    if (!endpoint || token.length < 32) throw new Error("SNFX presentation access is not configured");
+    if (!endpoint || token.length < 32) throw new Error("Athena presentation access is not configured");
     const url = new URL(endpoint);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
         || url.search || url.hash || !/\/api\/frost\/boards\/?$/.test(url.pathname)) {
-      throw new Error("SNFX presentation requires the canonical board ingest URL");
+      throw new Error("Athena presentation requires the canonical board ingest URL");
     }
     url.pathname = url.pathname.replace(/\/boards\/?$/, path);
     assertCurrent?.();
@@ -104,7 +104,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       body: JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
-    if (!response.ok) throw new Error(`SNFX presentation request failed: HTTP ${response.status}`);
+    if (!response.ok) throw new Error(`Athena presentation request failed: HTTP ${response.status}`);
     return response.json();
   }
 
@@ -114,7 +114,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         || data.widgetPresentation?.type !== "widget.present" || data.widgetPresentation.version !== 1
         || !Array.isArray(data.boards?.personas)
         || data.catalog.some(widget => typeof widget?.id !== "string" || typeof widget.enabled !== "boolean")) {
-      throw new Error("SNFX did not return a supported presentation catalog");
+      throw new Error("Athena did not return a supported presentation catalog");
     }
     return data;
   }
@@ -123,7 +123,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     const data = await request(`/presentation/${domain}`, {});
     if (data?.schema_version !== 1 || !Number.isFinite(Date.parse(data.checkedAt))
         || !Array.isArray(data.sections) || !Array.isArray(data.kpis)) {
-      throw new Error(`SNFX returned invalid ${domain} evidence`);
+      throw new Error(`Athena returned invalid ${domain} evidence`);
     }
     return data;
   }
@@ -143,7 +143,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   api.registerTool({
     name: "presentation_catalog",
     catalogMode: "direct-only",
-    description: "List existing SNFX widget IDs, titles and enabled state without reading their source data. Compact by default; use detail full only when widget descriptions or layout metadata are needed. Optional persona returns only that persona's canonical board targets and evidence adapters. Does not change layouts.",
+    description: "List existing Athena widget IDs, titles and enabled state without reading their source data. Compact by default; use detail full only when widget descriptions or layout metadata are needed. Optional persona returns only that persona's canonical board targets and evidence adapters. Does not change layouts.",
     parameters: objectSchema({
       persona: text(64),
       detail: { type: "string", enum: ["compact", "full"] },
@@ -172,7 +172,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   api.registerTool({
     name: "presentation_present_widget",
     catalogMode: "direct-only",
-    description: "Request opening, expanding, focusing or highlighting an existing enabled SNFX widget in the active native turn. Resolve/select a specific requested target with its native control when needed; this operation only presents the widget. The widget loads its own source. For display-only requests, briefly acknowledge the returned request and finish; do not add source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
+    description: "Request opening, expanding, focusing or highlighting an existing enabled Athena widget in the active native turn. Resolve/select a specific requested target with its native control when needed; this operation only presents the widget. The widget loads its own source. For display-only requests, briefly acknowledge the returned request and finish; do not add source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
     parameters: {
       ...objectSchema({
         widgetId: text(128),
@@ -198,9 +198,9 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
 
   for (const [name, type, description] of [
     ["presentation_update_widget", UPDATE_TYPE,
-      "Request a supported existing SNFX widget to refresh from its real source. No AI data, HTML or layout changes. Publish persona board changes with presentation_publish_board first. Returns requested, not proof the browser refreshed."],
+      "Request a supported existing Athena widget to refresh from its real source. No AI data, HTML or layout changes. Publish persona board changes with presentation_publish_board first. Returns requested, not proof the browser refreshed."],
     ["presentation_clear_widget", CLEAR_TYPE,
-      "Request dismissal of an existing enabled SNFX widget using its existing close control. Does not delete source data, boards, task history or audit records. Returns requested, not proof the browser closed it."],
+      "Request dismissal of an existing enabled Athena widget using its existing close control. Does not delete source data, boards, task history or audit records. Returns requested, not proof the browser closed it."],
   ]) {
     api.registerTool({
       contextVersion: 2,
@@ -339,7 +339,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         if (receipt?.accepted !== 1 || receipt.rejected !== 0 || receipt.results?.length !== 1
             || receipt.results[0].slug !== slug || receipt.results[0].agent_key !== params.persona
             || receipt.results[0].visibility !== "private") {
-          throw new Error("SNFX did not confirm the requested private board upsert; it may already be stored. Do not retry automatically; verify the exact slug.");
+          throw new Error("Athena did not confirm the requested private board upsert; it may already be stored. Do not retry automatically; verify the exact slug.");
         }
         return result({ status: "persisted", ...receipt.results[0] });
       },

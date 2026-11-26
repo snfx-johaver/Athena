@@ -1506,6 +1506,8 @@ async function main() {
     assert.ok(compose.services.app.volumes.includes('./status:/run/athena/status:ro'));
     assert.equal(JSON.stringify(compose).includes('docker.sock'), false);
     const content = fs.readFileSync(path.join(root, 'state', 'data', 'content.json'), 'utf8');
+    assert.deepEqual(JSON.parse(content), require('../lib/initialSiteContent').initialSiteContent(),
+      'Signed installs use the same modern starter document as source installs');
     assert.equal(fs.existsSync(path.join(root, 'state', 'data', 'settings.json')), false,
       'A legacy settings file would incorrectly classify a fresh PG-backed installation as an import');
     assert.doesNotMatch(content, /Joris|snfx\.nl|192\.168|council|nexus/i);
@@ -1552,6 +1554,8 @@ async function main() {
     assert.throws(() => topology(externalDb));
     const root = path.join(temp, 'local-install');
     generateInstall({ root, source: true, port: 19900 });
+    assert.deepEqual(readJson(path.join(root, 'state', 'data', 'content.json')),
+      require('../lib/initialSiteContent').initialSiteContent());
     const compose = readJson(path.join(root, 'compose.yaml'));
     topology(compose);
     assert.equal(compose.services.app.build, path.join(__dirname, '..'));

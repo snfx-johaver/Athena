@@ -22,7 +22,7 @@
       "keeper_semantic_index"
     ]
   },
-  "name": "SNFX Keeper Native",
+  "name": "Athena Keeper Native",
   "description": "Private/home Keeper reads, native-policy writes and indexing with destructive retraction approval.",
   "version": "1.5.0",
   "configSchema": {

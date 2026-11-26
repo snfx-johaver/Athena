@@ -1,5 +1,5 @@
 /**
- * SNFX Design System — Theme Manager
+ * Athena Design System — Theme Manager
  *
  * 3-state system: "dark" | "light" | "auto"
  *   - "auto" follows OS via prefers-color-scheme
