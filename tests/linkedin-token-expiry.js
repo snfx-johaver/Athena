@@ -67,6 +67,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const siteTime = require('../public/utils/siteTime');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -731,6 +732,7 @@ console.log('\n  the badge, executed (public/js/admin.js)');
     function badge(summary, atRisk) {
       const el = { innerHTML: '', className: '' };
       const sandbox = {
+        window: { SNFXTime: siteTime },
         document: {
           createElement: () => {
             let text = '';
