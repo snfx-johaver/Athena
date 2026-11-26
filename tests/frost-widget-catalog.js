@@ -195,7 +195,7 @@ check('shared widget registration enables detachable and spanning chrome for eve
   assert.match(registration, /panel\.dataset\.widgetResizable = 'true'/);
   assert.match(registration, /\['detach', '\\u2197', 'Detach widget'\]/);
   assert.match(registration, /\['resize', '', 'Expand across the available rail width'\]/);
-  assert.match(registration, /if \(action === 'resize'\) button\.appendChild\(resizeIcon\(\)\)/);
+  assert.match(registration, /if \(action === 'resize'\) button\.appendChild\(resizeIcon\(widgetIcon\)\)/);
   assert.doesNotMatch(frost, /\['sonos', 'spotify'\]\.includes\(id\) && validFloatingWidget/);
   assert.doesNotMatch(frost, /\['routing-flow', 'request-flow', 'curator-galaxy'\]\.includes\(id\) && \[1, 2\]/);
   assert.match(widgetControlsCss, /:has\(> \.frost-cc-widget-controls > :nth-child\(5\)\)/);

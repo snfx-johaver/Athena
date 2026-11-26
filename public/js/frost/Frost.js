@@ -2580,7 +2580,7 @@ async function setupVoice() {
         button.disabled = !widgetPreferencesReady;
         button.className = 'frost-cc-widget-control';
         button.dataset.widgetAction = action;
-        if (action === 'resize') button.appendChild(resizeIcon());
+        if (action === 'resize') button.appendChild(resizeIcon(widgetIcon));
         else button.textContent = text;
         button.setAttribute('aria-label', label);
         button.title = label;
