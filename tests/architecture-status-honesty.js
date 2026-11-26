@@ -54,6 +54,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const siteTime = require('../public/utils/siteTime');
 
 const ROOT = path.join(__dirname, '..');
 const status = require('../lib/architectureStatus');
@@ -110,7 +111,7 @@ function rendererHarness(mutate = source => source, environment = {}) {
     created.push(el);
     return el;
   }
-  const window = {};
+  const window = { SNFXTime: siteTime };
   vm.runInNewContext(mutate(source).replace(/\}\)\(\);\s*$/, `
     window.test = {
       initialState, compactArchitecturePanel, compactMetrics, routingPoint, paintRouting, paintStack, routingEvidence, wire,
@@ -1135,7 +1136,7 @@ async function main() {
     assert.strictEqual((target.innerHTML.match(/data-arch-component=/g) || []).length, state.topology.system.nodes.length);
     assert.match(target.innerHTML, /PHYSICAL INFRASTRUCTURE/);
     assert.match(target.innerHTML, /WireGuard/);
-    assert.match(target.innerHTML, /2026-10-11/);
+    assert.ok(target.innerHTML.includes(siteTime.date('2026-10-11')));
     assert.match(target.innerHTML, /configured, not health-probed/);
     assert.match(target.innerHTML, /&lt;unsafe-link&gt;/);
     assert.doesNotMatch(target.innerHTML, /<unsafe-link>/);

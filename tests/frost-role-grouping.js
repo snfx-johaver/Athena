@@ -97,6 +97,7 @@ const F = new Function('document', 'window',
 )(fakeDocument(), {
   SNFXExecutiveBoards: require('../public/js/executive-boards'),
   SNFXBoardProducts: boardProducts,
+  SNFXTime: require('../public/utils/siteTime'),
 });
 
 const agents = [

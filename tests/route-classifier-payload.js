@@ -263,7 +263,7 @@ function build(upstreamImpl, overrides = {}) {
       currentProvider: 'openclaw', isMcpEnabled: true, directCapabilityDefaults: [],
       chatModel: 'selected-native-model', controller: { signal: undefined },
       chatHistory: [{ role: 'user', content: 'Leg kort uit wat zwaartekracht is.' }],
-      window: {}, Intl,
+      window: { SNFXTime: require('../public/utils/siteTime') }, Intl,
       fetch: (_url, options) => { body = JSON.parse(options.body); },
     });
     ok(body.conversationOnly === true && body.mcp === false && !body.capabilityProfiles.length

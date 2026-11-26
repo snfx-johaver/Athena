@@ -1291,15 +1291,15 @@
     linear-gradient(145deg, color-mix(in srgb, var(--accent) 5%, var(--card-bg)), var(--card-bg) 72%);
 }
 
-.frost-theme-selector {
+.frost-cc-panel.frost-theme-selector {
   display: grid;
   gap: 8px;
   background:
     radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--accent) 12%, transparent), transparent 58%),
     var(--card-bg);
 }
-.frost-theme-selector .frost-cc-title { margin-bottom: 0; }
-.frost-theme-dial {
+.frost-cc-panel.frost-theme-selector .frost-cc-title { margin-bottom: 0; }
+.frost-cc-panel .frost-theme-dial {
   position: relative;
   display: grid;
   place-items: center;
@@ -1313,13 +1313,13 @@
     repeating-conic-gradient(from 0deg, color-mix(in srgb, var(--border) 70%, transparent) 0deg 1deg, transparent 1deg 30deg);
   box-shadow: inset 0 0 28px color-mix(in srgb, var(--accent) 12%, transparent);
 }
-.frost-theme-orbit {
+.frost-cc-panel .frost-theme-orbit {
   position: absolute;
   inset: 50%;
   width: 0;
   height: 0;
 }
-.frost-theme-choice {
+.frost-cc-panel .frost-theme-choice {
   position: absolute;
   top: -19px;
   left: -19px;
@@ -1336,14 +1336,14 @@
   transform: rotate(var(--theme-angle)) translateY(-66px) rotate(var(--theme-counter-angle));
   transition: transform 450ms cubic-bezier(.2,.8,.2,1), color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
-.frost-theme-choice svg { width: 16px; height: 16px; }
-.frost-theme-choice.is-selected {
+.frost-cc-panel .frost-theme-choice svg { width: 16px; height: 16px; }
+.frost-cc-panel .frost-theme-choice.is-selected {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 20%, var(--card-bg));
   color: var(--accent);
   box-shadow: 0 0 16px color-mix(in srgb, var(--accent) 42%, transparent);
 }
-.frost-theme-active {
+.frost-cc-panel .frost-theme-active {
   z-index: 1;
   max-width: 78%;
   overflow: hidden;
@@ -1353,7 +1353,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.frost-theme-active-description {
+.frost-cc-panel .frost-theme-active-description {
   position: absolute;
   right: 12%;
   bottom: 21%;
@@ -1365,19 +1365,19 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.frost-theme-section-title {
+.frost-cc-panel .frost-theme-section-title {
   margin: 4px 0 0;
   color: var(--muted);
   font-size: 0.64rem;
   letter-spacing: 0.07em;
   text-transform: uppercase;
 }
-.frost-theme-options {
+.frost-cc-panel .frost-theme-options {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 5px;
 }
-.frost-theme-option {
+.frost-cc-panel .frost-theme-option {
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1393,18 +1393,18 @@
   font-size: 0.62rem;
   cursor: pointer;
 }
-.frost-theme-option svg { width: 14px; height: 14px; flex: 0 0 14px; }
-.frost-theme-option[aria-pressed="true"] {
+.frost-cc-panel .frost-theme-option svg { width: 14px; height: 14px; flex: 0 0 14px; }
+.frost-cc-panel .frost-theme-option[aria-pressed="true"] {
   border-color: color-mix(in srgb, var(--accent) 70%, var(--border));
   background: color-mix(in srgb, var(--accent) 12%, var(--card-bg));
   color: var(--accent);
 }
-.frost-theme-option:focus-visible,
-.frost-theme-choice:focus-visible {
+.frost-cc-panel .frost-theme-option:focus-visible,
+.frost-cc-panel .frost-theme-choice:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.frost-theme-status { min-height: 1em; margin: 0; color: var(--muted); font-size: 0.64rem; }
+.frost-cc-panel .frost-theme-status { min-height: 1em; margin: 0; color: var(--muted); font-size: 0.64rem; }
 
 .frost-cc-clock-layout .frost-cc-kv {
   flex: 1;
@@ -2274,29 +2274,11 @@
   min-width: 0;
 }
 
-h2.frost-cc-widget-heading { justify-content: flex-start; }
+.frost-cc-widget-heading:is(h2) { justify-content: flex-start; }
 
 .frost-cc-widget-heading,
 .frost-cc-visual-widget .frost-cc-widget-heading {
   margin-bottom: 7px;
-}
-
-html[data-visual-mode="eco"] .frost-cc-widget,
-html[data-visual-mode="eco"] .frost-native-widget,
-html[data-visual-mode="eco"] .frost-media-widget,
-html[data-visual-mode="balanced"] .frost-cc-widget,
-html[data-visual-mode="balanced"] .frost-native-widget,
-html[data-visual-mode="balanced"] .frost-media-widget {
-  backdrop-filter: none !important;
-  -webkit-backdrop-filter: none !important;
-}
-
-html[data-visual-mode="eco"] .frost-cc-widget *,
-html[data-visual-mode="eco"] .frost-native-widget *,
-html[data-visual-mode="eco"] .frost-media-widget * {
-  animation-duration: 0.001ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 0.001ms !important;
 }
 
 .frost-cc-widget-heading .frost-cc-title,

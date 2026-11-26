@@ -10,6 +10,7 @@ const definitions = require('../lib/kometaDefinitions');
 const packageJson = require('../package.json');
 const kometaConfig = require('../lib/kometaConfig');
 const plex = require('../lib/plex');
+const siteTime = require('../public/utils/siteTime');
 
 let pass = 0;
 function check(name, fn) {
@@ -252,9 +253,10 @@ async function main() {
       nodes[`int-${id}-url`] = { value: `https://${id}.test` };
       nodes[`int-${id}-key`] = { value: 'edited-fixture-key', placeholder: '(not set)' };
     }
-    const api = new Function('document', functions + '\nreturn {collectAdditionalCuratorFields,applyAdditionalCuratorFields};')({
+    const api = new Function('document', 'window', functions
+      + '\nreturn {collectAdditionalCuratorFields,applyAdditionalCuratorFields};')({
       getElementById: id => nodes[id],
-    });
+    }, { SNFXTime: siteTime });
     const first = {}; api.collectAdditionalCuratorFields(first);
     assert.strictEqual(first.mediaSubtitleLanguage, 'nl');
     assert.deepStrictEqual(first.mediaBatchPolicy, { dailyLimit: 20, maxRuntimeHours: 0, stallMinutes: 60,

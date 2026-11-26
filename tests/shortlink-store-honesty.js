@@ -100,12 +100,14 @@ check('CONTROL: all four real functions were extracted', function () {
   assert.ok(renderSrc.length > 400, `slRenderLinks extracted only ${renderSrc.length} bytes`);
 });
 
-// Build the real functions with the one collaborator they close over.
+// Build the real functions with their browser collaborators.
 const escapeHtml = (s) => String(s).replace(/[&<>"']/g, (c) => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[c]));
 
-const slFormatLastUsed = new Function('escapeHtml', `${lastUsedSrc}; return slFormatLastUsed;`)(escapeHtml);
+const slFormatLastUsed = new Function('escapeHtml', 'window', `${lastUsedSrc}; return slFormatLastUsed;`)(
+  escapeHtml, { SNFXTime: require('../public/utils/siteTime') },
+);
 const slFormatHits = new Function(`${hitsSrc}; return slFormatHits;`)();
 
 console.log('\n  --- last_used_at: never-followed is stated, never fabricated ---');

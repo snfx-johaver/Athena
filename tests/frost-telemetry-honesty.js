@@ -363,8 +363,9 @@ async function run() {
       && /classList\.remove\('is-widget-dragging'\)/.test(frostCode)
       && /\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail:empty,\s*\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail\.is-empty\s*\{[^}]*display:\s*flex/.test(css),
     'an empty rail is not exposed as a reversible drop target while dragging');
-    assert.ok(/\['toggle', '−', 'Minimize widget'\][\s\S]*\['resize', '\\u2194', 'Use two widget columns when space permits'\][\s\S]*\['remove', '×', 'Remove widget'\]/.test(frostCode)
-      && /button\.dataset\.widgetAction = action/.test(frostCode),
+    assert.ok(/\['toggle', '−', 'Minimize widget'\][\s\S]*\['resize', '', 'Expand across the available rail width'\][\s\S]*\['remove', '×', 'Remove widget'\]/.test(frostCode)
+      && /button\.dataset\.widgetAction = action/.test(frostCode)
+      && /if \(action === 'resize'\) button\.appendChild\(widgetIcon\('expand'\)\)/.test(frostCode),
     'the accessible minimize/resize/remove controls are missing');
     for (const action of ['up', 'down', 'left', 'right', 'move-up', 'move-down']) {
       assert.ok(!new RegExp(`dataset\\.widgetAction = '${action}'`).test(frostCode),

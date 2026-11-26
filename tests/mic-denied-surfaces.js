@@ -270,24 +270,23 @@ check('retraction does NOT match on the sentence wording',
 // wrong node removes the wrong text -- or nothing -- and every check above
 // still passes.
 //
-// Each index is asserted found BEFORE it is ordered. `indexOf` returns -1 on a
-// miss, and -1 is less than every real index, so a bare `a < b` ordering test
-// passes vacuously the moment `a` is absent. Mutation M2 (strip the attribute
-// from the markup) proved this: the ordering check went green against a
-// greeting that no longer had the attribute at all.
-const greetingLine = app.split('\n').find((l) => l.includes('data-frost-greeting')) || '';
-const iPromise = greetingLine.indexOf('data-frost-wake-promise');
-const iWake = greetingLine.indexOf('Hey Frost');
-const iTyped = greetingLine.indexOf('Ask me anything');
+// The configurable greeting and wake promise now span separate source lines.
+const greetingStart = app.indexOf('data-frost-greeting');
+const greetingEnd = app.indexOf('<div class="frost-panel-bottom">', greetingStart);
+const greetingMarkup = greetingStart !== -1 && greetingEnd > greetingStart
+  ? app.slice(greetingStart, greetingEnd) : '';
 
-check('CONTROL: all three greeting landmarks are present on one line',
-  iPromise !== -1 && iWake !== -1 && iTyped !== -1);
+check('CONTROL: the configurable greeting and wake promise are present',
+  greetingMarkup.includes('data-site-greeting') && greetingMarkup.includes('data-frost-wake-promise'));
 
 check('the attribute wraps the wake-word clause specifically',
-  iPromise !== -1 && iWake !== -1 && iPromise < iWake);
+  /<span data-frost-wake-promise>[^<]*<strong>"Hey Frost"<\/strong>[^<]*<\/span>/.test(greetingMarkup));
 
-check('the greeting still offers the typed path after retraction',
-  iTyped !== -1 && iPromise !== -1 && iTyped < iPromise);
+check('retraction preserves the separate configurable greeting',
+  /<span data-site-greeting>[\s\S]*?<\/span><span data-frost-wake-promise>/.test(greetingMarkup));
+
+check('the panel still offers a typed path after retraction',
+  /<textarea class="frost-input"[^>]*aria-label="Message to Frost"/.test(app));
 
 // ---------------------------------------------------------------------------
 // 4. No new state

@@ -29,6 +29,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const siteTime = require('../public/utils/siteTime');
 
 const ROOT = path.join(__dirname, '..');
 
@@ -262,6 +263,7 @@ if (RENDER_SRC && FORMAT_SRC && ESCAPE_SRC) {
   function badge(summary) {
     const el = { innerHTML: '', className: '' };
     const sandbox = {
+      window: { SNFXTime: siteTime },
       document: {
         createElement: () => {
           let text = '';
@@ -374,6 +376,7 @@ async function checkStatusRefresh() {
     .map(id => [id, { innerHTML: '', className: '', textContent: '' }]));
   const pending = [];
   const sandbox = {
+    window: { SNFXTime: siteTime },
     dbStatusRevision: 0,
     document: {
       getElementById: id => elements.get(id) || null,

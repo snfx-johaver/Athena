@@ -224,7 +224,8 @@ async function main() {
   const widgetContext = vm.createContext({
     document: { hidden: false, createElement: () => new WidgetNode(), createElementNS: () => new WidgetNode(),
       createTextNode: text => Object.assign(new WidgetNode(), { textContent: text }) },
-    window: { matchMedia: () => ({ matches: true }) }, navigator: { onLine: true },
+    window: { matchMedia: () => ({ matches: true }), SNFXTime: require('../public/utils/siteTime') },
+    navigator: { onLine: true },
     setTimeout, clearTimeout, setInterval: () => 1, clearInterval() {}, AbortController, Date, console,
   });
   const agentSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'agentWidgets.js'), 'utf8');

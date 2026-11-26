@@ -11,6 +11,7 @@ const { runOpenAiToolLoop, executeToolCalls, MCP_MAX_TOOL_ITERATIONS } =
   require(process.env.ROUTED_READ_LOOP_SRC || '../lib/mcpToolLoop');
 const { resolveMcpTrustBoundary } = require('../lib/mcpTrustBoundary');
 const { routedReadToolRequirement, createRoutedReadEvidence, readOnlyNamespacesForProfiles } = contract;
+const siteTime = require('../public/utils/siteTime');
 
 const server = fs.readFileSync(process.env.ROUTED_READ_SERVER_SRC || path.join(__dirname, '..', 'server.js'), 'utf8');
 const app = fs.readFileSync(process.env.ROUTED_READ_APP_SRC || path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
@@ -479,7 +480,8 @@ async function main() {
         _fetchWithRetry: async (_url, options) => { requestBody = JSON.parse(options.body); },
       };
       const fn = vm.runInNewContext('(async function () {' + voice.slice(start, end + endText.length) + '})', {
-        window: { SNFXFrostChatRouteSelection: { mode: 'direct', model: 'selected-native-model' },
+        window: { SNFXTime: siteTime,
+          SNFXFrostChatRouteSelection: { mode: 'direct', model: 'selected-native-model' },
           SNFXFrostSearchEnabled: true, SNFXShouldUseWebSearch: () => true,
           FrostSourcePolicy: require('../public/js/frost/sourcePolicy') },
         userText: 'Read current private integration health',
@@ -490,6 +492,7 @@ async function main() {
       await fn.call(controller);
       assert.strictEqual(requestBody.webSearch, search);
       assert.strictEqual(requestBody.requireCapabilityEvidence, marker);
+      assert.strictEqual(requestBody.timeZone, siteTime.preferences.siteTimeZone);
       assert.strictEqual(requestPath, search ? 'search' : 'direct-chat');
       if (routedTurn) {
         assert.strictEqual(requestBody.provider, routedTurn.route === 'conversation' ? 'openclaw' : routedTurn.provider);
