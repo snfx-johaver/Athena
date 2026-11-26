@@ -7,7 +7,7 @@ import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationInte
 import { widgetIcon } from './widgetIcons.js?v=3';
 import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=1';
 import { initializeVisualMode } from './visualMode.js?v=1';
-import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=5';
+import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=6';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=4';
 import { createVisualWidgets } from './visualWidgets.js?v=13';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=38';
