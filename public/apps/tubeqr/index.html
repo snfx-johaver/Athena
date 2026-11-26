@@ -7,7 +7,7 @@
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#e7ebf2" />
-  <title>TubeQR — SNFX</title>
+  <title>TubeQR — ATHENA OS</title>
   <link rel="icon" type="image/svg+xml" href="/images/favicon.svg?v=2" />
   <link rel="stylesheet" href="/ui/styles/tokens.css?v=6" />
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
@@ -17,11 +17,11 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet" />
 </head>
-<body>
+<body data-instance-title="TubeQR — {name}" data-instance-identity-only="true">
   <div class="tubeqr-app">
     <!-- Header with back link -->
     <header class="tubeqr-header">
-      <a href="/" class="tubeqr-back">&larr; SNFX</a>
+      <a href="/" class="tubeqr-back">&larr; <span data-instance-name>ATHENA OS</span></a>
       <h1 class="tubeqr-logo">
         <span class="tubeqr-logo-icon">&#9655;</span> TubeQR
       </h1>
@@ -185,6 +185,7 @@
   </div>
 
   <script src="/ui/theme.js?v=3"></script>
+  <script src="/js/instance-presentation.js?v=4"></script>
   <script>
     window.SNFXTheme && SNFXTheme.init({ storageKey: 'snfx-theme', attribute: 'data-theme', defaultTheme: 'auto' });
   </script>

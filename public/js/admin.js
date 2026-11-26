@@ -1,5 +1,5 @@
 // ============================================
-// SNFX Admin — My Space JavaScript
+// Athena Admin — My Space JavaScript
 // ============================================
 
 (function() {
@@ -5292,8 +5292,8 @@
       // password field two lines down has always used it.
       document.getElementById('db-pg-host').value = settings.postgres?.host || '';
       document.getElementById('db-pg-port').value = settings.postgres?.port || 5432;
-      document.getElementById('db-pg-database').value = settings.postgres?.database || 'snfx_social';
-      document.getElementById('db-pg-user').value = settings.postgres?.user || 'snfx';
+      document.getElementById('db-pg-database').value = settings.postgres?.database || '';
+      document.getElementById('db-pg-user').value = settings.postgres?.user || '';
       document.getElementById('db-pg-password').value = settings.postgres?.password || '';
 
       document.getElementById('db-redis-host').value = settings.redis?.host || '';
@@ -6663,7 +6663,7 @@
   });
 
   // ---- SHORT LINKS ----
-  // Admin-only management for snfx.nl/<slug>.
+  // Admin-only management for this instance's /<slug>.
   //
   // HONESTY RULE, and it is the reason several branches below look verbose:
   // this panel must never render an absent value as a zero or an empty success

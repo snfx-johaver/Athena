@@ -439,7 +439,7 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now
 
 export default definePluginEntry({
   id: 'snfx-keeper-native',
-  name: 'SNFX Keeper Native',
+  name: 'Athena Keeper Native',
   description: 'Private/home Keeper reads and native-policy knowledge writes, including background runs.',
   register(api) {
     const config = api.pluginConfig || {};

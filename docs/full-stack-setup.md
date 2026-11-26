@@ -231,6 +231,35 @@ First sign-in requires changing both username and password. Remove the initial
 bootstrap password from runtime configuration after setup; changing it does not
 reset an existing account.
 
+### Starter content and branding
+
+Fresh source and signed-release installs receive an editable hero, an About
+introduction and a Getting started section in the same content format used by
+the Site Content editor. The copy is explicitly sample content, not published
+posts or personal information. A blank Contact section starts hidden; supply
+your own contact details before showing it. Pages & Order can hide, reorder or
+delete the sample Getting started section. Existing content, including an
+intentionally empty section list, is never replaced on startup or update.
+
+Administration > Identity owns the instance name, assistant name, display name
+and greetings. Layout & Theme owns the initial Frost/dark design; music starts
+off. Site Content separately owns hero/About copy, SEO and the public site URL.
+Changing the product name does not rewrite that content or your configured
+domain. Optional services and modules still require explicit configuration;
+starter content does not create accounts, service endpoints or credentials.
+
+Athena is the product name. Some `SNFX` identifiers remain compatibility
+contracts: existing cookies, browser storage/events, plugin IDs and RPC methods,
+environment keys, database defaults for legacy launchers, receipt markers and
+persisted ontology identifiers. They are not branding settings or a requirement
+to use `snfx.nl`. Historical release documents and NAS deployment scripts keep
+their original identities. Do not globally replace these names in an existing
+installation: doing so can lose sessions/preferences or disconnect stored state
+and native integrations. Fresh managed installs already use instance-scoped
+Athena containers and the `athena` database/role.
+
+### Remote access
+
 In the private runtime environment, set `ALLOWED_ORIGINS` to every exact browser
 origin you actually use (scheme, host and port; no path or trailing slash).
 The installer initially permits `http://localhost:9900`; using

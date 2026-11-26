@@ -1584,6 +1584,7 @@ snfx-online/
     instanceMedia.js          Instance media
     instanceMusic.js          Durable instance music catalogue and built-in removal settings
     instancePresentation.js   Instance presentation
+    initialSiteContent.js     Generic new-install content for the site editor
     instancePresentationRouter.js Instance presentation routes
     instanceSettingsPersistence.js Instance settings persistence
     instanceSettingsRepository.js Instance settings repository

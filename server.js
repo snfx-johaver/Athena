@@ -990,6 +990,8 @@ function pingRedis({ host, port }, timeoutMs = 2500) {
 }
 
 // ---- INIT DATA ----
+const { initialSiteContent } = require('./lib/initialSiteContent');
+
 async function initData() {
   if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
   if (process.env.ATHENA_INSTANCE_MODE === 'clean' && !readJSON('content.json')) {
@@ -998,24 +1000,7 @@ async function initData() {
 
   // Initialize site content
   if (!readJSON('content.json')) {
-    writeJSON('content.json', {
-      heroTitle: 'ATHENA OS',
-      heroSubtitle: 'AI Tool-enabled Human-centric Network Architecture OS',
-      about: {
-        title: 'Welcome',
-        bio: '<p>Configure your own instance in Administration.</p>',
-      },
-      shop: {
-        title: 'Shop',
-        message: '',
-      },
-      contact: {
-        title: 'Contact',
-        email: '',
-        socials: [],
-      },
-      sections: [],
-    });
+    writeJSON('content.json', initialSiteContent());
   }
 
   // Content has been initialized; this legacy-only read preserves the old
@@ -1583,7 +1568,7 @@ app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
     validateModel: validateOpenclawModel,
     connect: () => connectGateway({
       env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
-      scopes: ['operator.read', 'operator.write'], clientDisplayName: 'SNFX native conversations',
+      scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native conversations',
     }),
   }),
   onError: ({ code, status }) => logger.warn('app', 'Native conversation request failed', { code, status }),
@@ -1594,14 +1579,14 @@ app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidget
 app.use('/api/frost/media', requireAuth, verifyCsrfUnsafe, createMediaWidgetsRouter({
   connect: () => connectGateway({
     env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
-    scopes: ['operator.read', 'operator.write'], clientDisplayName: 'SNFX native music widgets',
+    scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native music widgets',
   }),
   onError: details => logger.warn('app', 'Native music widget request failed', details),
 }));
 app.use('/api/frost/cameras', requireAuth, verifyCsrfUnsafe, createUnifiCameraRouter({
   connect: () => connectGateway({
     env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
-    scopes: ['operator.read', 'operator.write'], clientDisplayName: 'SNFX native UniFi camera viewer',
+    scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native UniFi camera viewer',
   }),
   onError: details => logger.warn('app', 'Native UniFi camera viewer failed', details),
 }));
@@ -1662,7 +1647,7 @@ for (const admin of [false, true]) {
     connect: () => connectGateway({
       env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
       scopes: admin ? ['operator.read', 'operator.write', 'operator.admin'] : ['operator.read', 'operator.write'],
-      clientDisplayName: admin ? 'SNFX native Microsoft To Do setup' : 'SNFX native Microsoft To Do widget',
+      clientDisplayName: admin ? 'Athena native Microsoft To Do setup' : 'Athena native Microsoft To Do widget',
     }),
     onError: details => logger.warn('app', 'Native Microsoft To Do request failed', details),
   }));
@@ -1672,7 +1657,7 @@ app.use('/api/frost/markdown-workspace', requireAuth, verifyCsrfUnsafe, createMa
     enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
     connect: () => connectGateway({
       env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
-      scopes: ['operator.read', 'operator.write', 'operator.admin'], clientDisplayName: 'SNFX Markdown workspace editor',
+      scopes: ['operator.read', 'operator.write', 'operator.admin'], clientDisplayName: 'Athena Markdown workspace editor',
     }),
   }),
   onError: ({ code }) => logger.warn('app', 'Markdown workspace request failed', { code }),
@@ -1683,7 +1668,7 @@ app.use('/api/frost/native-browser', frostInteractiveAuth, createNativeBrowserRo
     readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
     connect: () => connectGateway({
       env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
-      scopes: ['operator.read', 'operator.write'], clientDisplayName: 'SNFX native Browser UI',
+      scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native Browser UI',
     }),
     captureFrame: (ticket, options) => captureNativeBrowserFrame(getGatewayEnv().OPENCLAW_GATEWAY_URL, ticket, options),
   }),
@@ -3427,7 +3412,7 @@ function architectureConfiguration() {
   });
   return {
       checkedAt: Date.now(),
-      source: 'Effective SNFX getters (stored settings, environment and application defaults)',
+      source: 'Effective Athena getters (stored settings, environment and application defaults)',
       openclawExclusive: isOpenclawExclusive(int),
       providers: {
         local: provider('local', configuredModel('local', int)),
@@ -3536,7 +3521,7 @@ const ollamaExplorer = createOllamaExplorer({
     if (integrations.openclawEnabled === true) {
       const connection = await connectGateway({
         env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
-        scopes: ['operator.read'], clientDisplayName: 'SNFX Ollama explorer (read only)',
+        scopes: ['operator.read'], clientDisplayName: 'Athena Ollama explorer (read only)',
       });
       try {
         const target = nativeOllamaConnection(await connection.request('config.get', {}, 4000),
@@ -3693,7 +3678,7 @@ app.get('/api/admin/frost/stats', requireAuth, async (req, res) => {
 });
 
 // ---- SHORT LINKS API ----
-// Admin-only management for the snfx.nl/<slug> shortener. There is deliberately
+// Admin-only management for this instance's /<slug> shortener. There is deliberately
 // NO public listing route: a short link is often sent to a single person, and an
 // endpoint that enumerated every slug ever created would publish all of them.
 // The redirect itself is public; the inventory is not.
@@ -7348,7 +7333,7 @@ const modelWarmer = createModelWarmer({
       dataDir: DATA_DIR,
       clientVersion: pkg.version,
       scopes: ['operator.read'],
-      clientDisplayName: 'SNFX native model warmer',
+      clientDisplayName: 'Athena native model warmer',
     });
     try {
       return resolveOpenclawWarmupTarget(await connection.request('config.get', {}));
@@ -10973,7 +10958,7 @@ initData().then(async () => {
   }
 
   server.listen(PORT, () => {
-    console.log(`SNFX server running at http://localhost:${PORT}`);
+    console.log(`Athena server running at http://localhost:${PORT}`);
     platformUpdateService.start();
     server.once('close', () => platformUpdateService.stop());
 

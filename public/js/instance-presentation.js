@@ -37,7 +37,7 @@
     const name = String(identity.systemName || 'ATHENA OS');
     const subtitle = String(identity.subtitle || '');
     const iconUrl = effectiveIconUrl(identity);
-    document.querySelectorAll('.snfx-nav-brand-text').forEach(node => { node.textContent = name; });
+    document.querySelectorAll('.snfx-nav-brand-text, [data-instance-name]').forEach(node => { node.textContent = name; });
     setBrandImage(document.getElementById('navFox'), iconUrl);
     setBrandImage(document.querySelector('.admin-brand-mark'), iconUrl);
     const sidebarLogo = document.querySelector('.sidebar-logo');
@@ -58,13 +58,6 @@
           sidebarLogo.lastChild.textContent = ` ${name}`;
         }
       }
-      const loginLogo = document.querySelector('.login-logo');
-      if (loginLogo) {
-        const textNode = Array.from(loginLogo.childNodes).find(node =>
-          node.nodeType === Node.TEXT_NODE && node.textContent.trim(),
-        );
-        if (textNode) textNode.textContent = ` ${name}`;
-      }
     }
     const favicon = document.querySelector('link[rel~="icon"]') || document.createElement('link');
     favicon.rel = 'icon';
@@ -80,13 +73,18 @@
     if (adminBrand) adminBrand.setAttribute('aria-label', `Open ${name} account menu`);
     if (document.body.dataset.frostStandalone === 'true') {
       document.title = `${name}${subtitle ? ` — ${subtitle}` : ''}`;
-    } else if (document.title.includes('SNFX')) {
-      document.title = document.title.replace('SNFX', name);
+    } else if (document.body.dataset.instanceTitle) {
+      document.title = document.body.dataset.instanceTitle.replace('{name}', () => name);
     }
   }
 
   function applyPresentation(data, resolvedMode) {
     if (!data || !data.design || !data.theme) return;
+    if (document.body.dataset.instanceIdentityOnly === 'true') {
+      current = data;
+      applyIdentity(data.identity);
+      return;
+    }
     const design = data.design;
     const theme = data.theme;
     const mode = ['dark', 'light'].includes(resolvedMode) ? resolvedMode : window.SNFXTheme

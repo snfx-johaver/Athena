@@ -1,5 +1,5 @@
 /**
- * SNFX Design System — Animations / Effects (Canvas-based)
+ * Athena Design System — Animations / Effects (Canvas-based)
  *
  * Shared ambient effects: snow, bubbles, jellyfish.
  * Uses full-screen canvas overlay matching the main site's rendering.

@@ -136,7 +136,7 @@ export function createEnvoyDraftAdapter({
       await current();
       return {
         status: "completed", operation: "linkedin.draft", schemaVersion: 1,
-        summary: "ENVOY prepared a bounded draft; saving requires the atomic SNFX acknowledgement.",
+        summary: "ENVOY prepared a bounded draft; saving requires the atomic Athena acknowledgement.",
         final_preview: result.final_preview.trim(), title: result.title,
         draft_binding: {
           action_id: action.id, board_checksum: action.board_checksum,

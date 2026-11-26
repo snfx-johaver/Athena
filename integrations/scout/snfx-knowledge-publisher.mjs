@@ -29,7 +29,7 @@ try {
   const text = await response.text();
   const result = text ? JSON.parse(text) : {};
   if (!response.ok || result.success !== true || result.accepted?.length !== documents.length) {
-    throw new Error(`SNFX did not confirm the complete Scout knowledge projection: HTTP ${response.status} ${text.slice(0, 500)}`);
+    throw new Error(`Athena did not confirm the complete Scout knowledge projection: HTTP ${response.status} ${text.slice(0, 500)}`);
   }
   console.log(JSON.stringify({
     published: documents.length,

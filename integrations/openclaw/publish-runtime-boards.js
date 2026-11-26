@@ -204,10 +204,10 @@ function buildRuntimeBoards(source, measuredAt) {
       `Failed at ${failure.updated_at}. Verify the Gateway capability fix before retrying; the model did not receive its required tools.`,
       { priority: 'high' }));
   }
-  gridSections.push(section('agentFailures', 'Recent task admission failures', 'SNFX private task audit (last 24 hours)',
+  gridSections.push(section('agentFailures', 'Recent task admission failures', 'Athena private task audit (last 24 hours)',
     Array.isArray(source.agentFailures),
     `${source.agentFailures?.length || 0} matching failed task receipts returned. An empty result is scoped to this query, not all agent work.`,
-    'Recent private task failures could not be read. Check the existing SNFX audit connection; no absence-of-failure claim is made.'));
+    'Recent private task failures could not be read. Check the existing Athena audit connection; no absence-of-failure claim is made.'));
   boards.push(board('grid', 'openclaw-grid-runtime',
     gridItems.length ? `${gridItems.length} infrastructure checks need attention` : 'Tool hub and Gateway respond',
     gridItems, gridKpis, measuredAt, gridSections));
@@ -264,12 +264,12 @@ function buildRuntimeBoards(source, measuredAt) {
 
   const memoryItems = [item('memory-evidence-unavailable',
     'Private-memory hygiene cannot be verified',
-    'The SNFX database table check does not locate the authoritative OpenClaw SQLite/workspace or Scout knowledge stores. Verify the correct source before approving cleanup; do not recreate or erase memory.')];
+    'The Athena database table check does not locate the authoritative OpenClaw SQLite/workspace or Scout knowledge stores. Verify the correct source before approving cleanup; do not recreate or erase memory.')];
   const memorySections = [
-    section('memory', 'SNFX table inspection', 'SNFX PostgreSQL to_regclass(public.frost_memory)',
+    section('memory', 'Athena table inspection', 'Athena PostgreSQL to_regclass(public.frost_memory)',
       typeof source.memoryStorePresent === 'boolean',
-      `The SNFX frost_memory table is ${source.memoryStorePresent ? 'present' : 'absent'}. This structural check is not a private-memory health verdict.`,
-      'The SNFX table inspection did not return a result. Check the existing database connection.'),
+      `The Athena frost_memory table is ${source.memoryStorePresent ? 'present' : 'absent'}. This structural check is not a private-memory health verdict.`,
+      'The Athena table inspection did not return a result. Check the existing database connection.'),
     section('private-memory', 'Private knowledge and source-file browser', 'Authoritative Scout/OpenClaw knowledge stores',
       false, '', 'The authorized knowledge-store inventory and full source-file browser are not connected to this report. Use the existing approved knowledge interface; no filesystem access or cleanup authority is granted.'),
   ];

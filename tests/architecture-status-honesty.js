@@ -2162,7 +2162,7 @@ async function main() {
   check('the renderer has no frozen-figure fallback or historical comparison language', () => {
     const renderer = fs.readFileSync(
       path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
-    assert.ok(/figure\('SNFX version', runtime\.appVersion\)/.test(renderer),
+    assert.ok(/figure\('Athena version', runtime\.appVersion\)/.test(renderer),
       'the current application version is not rendered');
     assert.ok(/figure\('Node runtime', runtime\.nodeVersion\)/.test(renderer),
       'the current Node runtime is not rendered');
