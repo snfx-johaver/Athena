@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.66.1](https://github.com/snfx-johaver/Athena/compare/v5.66.0...v5.66.1) (2026-11-26)
+
+
+### Fixed
+
+* correct dashboard widget layout and controls ([02e5897](https://github.com/snfx-johaver/Athena/commit/02e5897ea86c4c94d493fc21db3d10f003974629))
+
 ## [5.66.0](https://github.com/snfx-johaver/Athena/compare/v5.65.2...v5.66.0) (2026-11-26)
 
 
