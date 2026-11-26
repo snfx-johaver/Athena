@@ -2434,7 +2434,7 @@ async function main() {
     assert.match(server, /app\.post\('\/api\/architecture\/ollama\/operation\/cancel', requireAuth, architectureRefreshLimiter, verifyCsrf,/);
     const explorer = fs.readFileSync(path.join(ROOT, 'lib/ollamaExplorer.js'), 'utf8');
     assert.doesNotMatch(explorer, /\/api\/(?:generate|chat|pull|copy|delete)\b/);
-    assert.match(server, /scopes: \['operator.read'\], clientDisplayName: 'SNFX Ollama explorer/);
+    assert.match(server, /scopes: \['operator.read'\], clientDisplayName: 'Athena Ollama explorer/);
   });
   check('Delete is enabled only for fresh unassigned nonresident models and confirms the exact tag', () => {
     const { api } = rendererHarness();
