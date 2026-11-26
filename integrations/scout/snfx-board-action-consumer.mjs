@@ -128,7 +128,7 @@ export function createScoutBoardActionConsumer({
       receipt,
       error: ["failed", "blocked"].includes(result.status) ? receipt.summary : "",
     }, timeoutMs);
-    if (!ack.response.ok) throw new Error(`SNFX action acknowledgement returned HTTP ${ack.response.status}`);
+    if (!ack.response.ok) throw new Error(`Athena action acknowledgement returned HTTP ${ack.response.status}`);
     return ack.body;
   }
 
@@ -141,7 +141,7 @@ export function createScoutBoardActionConsumer({
       lease_seconds: 300,
     }, timeoutMs);
     if (claim.response.status === 204) return null;
-    if (!claim.response.ok) throw new Error(`SNFX action claim returned HTTP ${claim.response.status}`);
+    if (!claim.response.ok) throw new Error(`Athena action claim returned HTTP ${claim.response.status}`);
     const action = claim.body?.action;
     if (!action || typeof action.id !== "string") throw new Error("Scout received a malformed action claim");
     if (action.agent_key === "hub") {

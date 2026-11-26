@@ -8,7 +8,7 @@ import { createSettingsStore, registerSettingsMethods } from './native-settings.
 
 export default definePluginEntry({
   id: 'snfx-unifi',
-  name: 'SNFX UniFi',
+  name: 'Athena UniFi',
   description: 'Direct Dream Wall Network and Protect integration with native invocation authority.',
   register(api) {
     const config = api.pluginConfig || {};

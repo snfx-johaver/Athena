@@ -64,7 +64,7 @@ const events = [
 ];
 const value = nativeRequestJourney(task, events);
 assert.deepEqual(Array.from(value.path, step => step.label),
-  ['SNFX request', 'Native dispatch', 'OpenClaw Gateway', 'Frost (main)', 'unifi_read', 'Turn completed']);
+  ['Athena request', 'Native dispatch', 'OpenClaw Gateway', 'Frost (main)', 'unifi_read', 'Turn completed']);
 assert.equal(value.path[0].at, 0, 'Measured zero is retained');
 assert.equal(value.children.length, 1);
 assert.equal(value.children[0].to, 'grid');

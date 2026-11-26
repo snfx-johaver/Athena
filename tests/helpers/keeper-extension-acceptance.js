@@ -136,6 +136,76 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.equal((await service.traverse(owner, { entity_id: a.id, predicate: 'related_to' })).paths.length, 0);
     assert.equal((await service.traverse(owner, { entity_id: a.id, depth: 2, limit: 1 })).truncated, true);
   });
+  await check('a restored derived graph OID is rebuilt transactionally without rewriting canonical records', async () => {
+    const graph = graphName(owner);
+    const oldSchema = 'fixture_restored_' + graph.slice(2, 30);
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      // Recreate the namespace while retaining graph/label IDs, as a logical restore does.
+      await client.query(`ALTER SCHEMA "${graph}" RENAME TO "${oldSchema}"`);
+      await client.query(`CREATE SCHEMA "${graph}"`);
+      const tables = (await client.query(
+        `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+         WHERE n.nspname=$1 AND c.relkind='r'`, [oldSchema])).rows;
+      for (const table of tables) {
+        assert.match(table.relname, /^[_A-Za-z0-9]+$/);
+        await client.query(`ALTER TABLE "${oldSchema}"."${table.relname}" SET SCHEMA "${graph}"`);
+      }
+      const sequences = (await client.query(
+        `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+         WHERE n.nspname=$1 AND c.relkind='S'`, [oldSchema])).rows;
+      for (const sequence of sequences) {
+        assert.match(sequence.relname, /^[_A-Za-z0-9]+$/);
+        await client.query(`ALTER SEQUENCE "${oldSchema}"."${sequence.relname}" SET SCHEMA "${graph}"`);
+      }
+      await client.query('UPDATE ag_catalog.ag_graph SET namespace=$1::regnamespace WHERE name=$1', [graph]);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+    const repaired = await service.traverse(owner, { entity_id: a.id, depth: 2 });
+    assert.deepEqual(repaired.paths[1].relationships.map(row => row.id), [ab.id, bc.id]);
+    const catalog = (await pool.query(
+      'SELECT graphid,namespace::oid AS namespace FROM ag_catalog.ag_graph WHERE name=$1', [graph])).rows[0];
+    assert.equal(String(catalog.graphid), String(catalog.namespace));
+    assert.equal((await repository.history(owner, ab.id)).length, 1);
+    await pool.query(`DROP SCHEMA "${oldSchema}"`);
+  });
+  await check('exact AGE observation proof is not hidden by neighborhood limits and can inspect a self-reference', async () => {
+    const scope = 'fixture-proof-' + randomUUID();
+    const node = await entity(scope, 'proof-node');
+    const peer = await entity(scope, 'proof-peer');
+    await repository.writeObservation(scope, observation(node.id, {
+      id: '00000000-0000-4000-8000-000000000001',
+      kind: 'relationship', target_id: peer.id, predicate: 'depends_on',
+    }));
+    const edge = await repository.writeObservation(scope, observation(node.id, {
+      id: 'ffffffff-ffff-4fff-8fff-ffffffffffff',
+      kind: 'relationship', target_id: peer.id, predicate: 'depends_on',
+    }));
+    const neighborhood = await service.traverse(scope, { entity_id: node.id, limit: 1, depth: 1 });
+    assert.notEqual(neighborhood.paths[0].relationships[0].id, edge.id);
+    const proof = await service.traverse(scope, { entity_id: node.id, observation_id: edge.id, limit: 1 });
+    assert.equal(proof.paths[0].relationships[0].id, edge.id);
+    assert.equal((await service.traverse(scope, {
+      entity_id: node.id, observation_id: randomUUID(),
+    })).paths.length, 0, 'A nonexistent edge must not return another owned edge');
+    await assert.rejects(service.traverse(scope, {
+      entity_id: node.id, observation_id: edge.id, depth: 2,
+    }), /requires depth 1/);
+    const self = await repository.writeObservation(scope, observation(node.id, {
+      kind: 'relationship', target_id: node.id, predicate: 'related_to',
+    }));
+    const loop = await service.traverse(scope, { entity_id: node.id, observation_id: self.id });
+    assert.deepEqual(loop.paths[0].entities.map(item => item.id), [node.id, node.id]);
+    assert(!(await service.traverse(scope, { entity_id: node.id })).paths
+      .some(path => path.relationships.some(item => item.id === self.id)),
+    'Normal traversals still exclude cyclic walks');
+  });
   await check('graph rejects malformed/unbounded input and cross-owner path starts', async () => {
     for (const input of [
       { entity_id: 'not-uuid' }, { entity_id: a.id, depth: 4 }, { entity_id: a.id, depth: '2' },

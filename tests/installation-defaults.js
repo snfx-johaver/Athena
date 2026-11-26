@@ -8,6 +8,8 @@ const { EventEmitter } = require('node:events');
 const { bindClientAbandonment } = require('../lib/clientAbandonment');
 const { searchSearxng } = require('../lib/searxngSearch');
 const { transcriptionLanguage, allowedTranscriptionLanguages } = require('../lib/transcriptionLanguage');
+const { initialSiteContent } = require('../lib/initialSiteContent');
+const { sanitizeContent } = require('../lib/contentSections');
 
 const root = path.join(__dirname, '..');
 const server = fs.readFileSync(path.join(root, 'server.js'), 'utf8');
@@ -43,8 +45,36 @@ function endpointContract(source) {
   }
 }
 
+async function databaseEditorContract() {
+  const nodes = new Map();
+  const byId = id => {
+    if (!nodes.has(id)) nodes.set(id, { value: '', checked: false });
+    return nodes.get(id);
+  };
+  let settings = { postgres: {} };
+  const context = vm.createContext({
+    document: { getElementById: byId }, console,
+    databaseSettingsLoaded: false, databaseSettingsBusy: false, databaseSettingsDirty: false,
+    moduleInstalled: () => false, checkDbStatus() {}, headers: () => ({}),
+    fetch: async () => ({ ok: true, json: async () => structuredClone(settings) }),
+  });
+  vm.runInContext(shippedFunction(fs.readFileSync(path.join(root, 'public', 'js', 'admin.js'), 'utf8'),
+    'loadDatabaseSettings', '  '), context);
+  await context.loadDatabaseSettings();
+  assert.equal(byId('db-pg-database').value, '', 'An absent override must not become a legacy database name');
+  assert.equal(byId('db-pg-user').value, '', 'An absent override must not become a legacy role');
+  assert.equal(context.databaseSettingsLoaded, true);
+  for (const database of ['athena', 'existing_custom_database']) {
+    settings = { postgres: { database, user: 'existing_custom_role' } };
+    await context.loadDatabaseSettings();
+    assert.equal(byId('db-pg-database').value, database);
+    assert.equal(byId('db-pg-user').value, 'existing_custom_role');
+  }
+}
+
 async function main() {
   endpointContract(server);
+  await databaseEditorContract();
   const mutant = server.replace(
     "process.env.STT_BASE_URL || ''",
     "process.env.STT_BASE_URL || 'http://personal.invalid'",
@@ -154,7 +184,7 @@ async function main() {
   const writes = [];
   const initContext = vm.createContext({
     fs: { existsSync: () => true }, DATA_DIR: 'fixture',
-    process: { env: {} },
+    process: { env: {} }, initialSiteContent,
     readJSON: () => content,
     writeJSON: (name, value) => { writes.push(name); content = value; },
     migrateInfraLinksIntoContent: () => {},
@@ -163,15 +193,41 @@ async function main() {
   vm.runInContext(shippedFunction(server, 'initData'), initContext);
   await initContext.initData();
   assert.deepEqual(writes, ['content.json']);
-  assert.equal(content.heroTitle, 'ATHENA OS');
-  assert.equal(content.contact.email, '');
-  assert.equal(content.contact.socials.length, 0);
-  assert.equal(content.sections.length, 0);
-  const existing = { heroTitle: 'Installed title', contact: { email: 'owner@fixture.invalid' } };
-  content = existing;
-  await initContext.initData();
-  assert.equal(content, existing, 'Existing content is never overwritten');
-  assert.equal(writes.length, 1);
+  assert.match(content.hero.mainTitle, /ATHENA OS/);
+  assert.deepEqual(sanitizeContent(content).errors, []);
+  assert.deepEqual(sanitizeContent(content).content, content, 'The real editor schema must retain every starter field');
+  assert.deepEqual(content.sections.filter(section => section.visible).map(section => section.template),
+    ['about', 'text'], 'Fresh installations must actually show editable starter sections');
+  assert.ok(content.sections.filter(section => section.visible).every(section =>
+    section.body.trim() && /sample|Customize/.test(section.body)));
+  const contact = content.sections.find(section => section.id === 'contact');
+  assert.equal(contact.visible, false, 'Contact stays hidden until configured');
+  assert.equal(contact.email, '');
+  assert.deepEqual(contact.socials, []);
+  assert.doesNotMatch(JSON.stringify(content), /snfx|https?:\/\/|@/i);
+  const edited = initialSiteContent();
+  edited.hero.mainTitle = '<p>SNFX</p>';
+  edited.sections[0].body = '<p>My own introduction</p>';
+  const saved = sanitizeContent(edited);
+  assert.deepEqual(saved.errors, []);
+  assert.deepEqual(saved.content, edited);
+  for (const existing of [
+    { heroTitle: 'Installed title', contact: { email: 'owner@fixture.invalid' } },
+    saved.content,
+    { hero: { mainTitle: 'Intentionally empty site' }, sections: [] },
+  ]) {
+    const before = JSON.stringify(existing);
+    content = existing;
+    await initContext.initData();
+    assert.equal(content, existing, 'Existing content is never overwritten');
+    assert.equal(JSON.stringify(content), before);
+    assert.equal(writes.length, 1);
+    initContext.process.env.ATHENA_INSTANCE_MODE = 'clean';
+    await initContext.initData();
+    assert.equal(content, existing, 'Clean-instance restarts must not reseed content either');
+    assert.equal(writes.length, 1);
+    delete initContext.process.env.ATHENA_INSTANCE_MODE;
+  }
   initContext.process.env.ATHENA_INSTANCE_MODE = 'clean';
   content = null;
   await assert.rejects(initContext.initData(), /missing or invalid/);

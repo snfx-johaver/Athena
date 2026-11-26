@@ -51,6 +51,28 @@ default, without duplicating layout/image/description metadata in model context.
 Request `detail: "full"` explicitly when that metadata is needed. The
 authenticated browser catalog and persona-scoped board targets are unchanged.
 This changes capability presentation, not domain intent routing or turn ownership.
+The direct `presentation_present_widget` schema includes canonical widget IDs
+and human-readable titles from the shared widget catalogue. A model can select
+a known view without guessing its ID or reading that view's data first. These
+choices describe targets, not availability: every request still checks the live
+enabled catalogue, and disabled or unknown targets remain errors. The standalone
+plugin package includes the same catalogue; no instance settings or source data
+are added to the schema.
+Presentation responses include a single-sentence acknowledgement of the
+requested view, not a claim of source freshness or browser rendering. Display-only
+turns can finish with that acknowledgement; opening a view does not require
+enumerating its underlying source IDs.
+Where the publisher's existing native hook permissions allow it, a bounded
+`before_prompt_build` guide distinguishes display-only requests from source
+queries and reminds the model to describe abbreviated schemas before calling.
+It uses the stock authorized hook's `appendContext` result only while the
+finalized tool authority allows presentation, never reads or classifies the conversation,
+and does not rewrite private Markdown or change model settings. Disabled
+conversation-access or prompt-injection permissions remain disabled.
+The optional catalogue `persona` field enumerates Council board selectors.
+Omit it for general widget lookup; it is not a user/account or calling-agent
+identity. Unsupported selectors fail schema validation rather than being
+silently treated as a default.
 
 Inspect native `/context detail` and actual run reports before changing context
 limits. Keep required preferences in injected bootstrap files and methods in
@@ -246,6 +268,22 @@ the native Frost agent through the existing tool policy. Preserve other plugin,
 agent and permission settings. Reload/restart the native gateway using the
 deployment's normal lifecycle; the website does not install plugins or edit
 native configuration automatically.
+The small revision-aware source tool exposes its complete schema directly under
+Tool Search, without changing its optional grant or gateway authority. Its
+contract distinguishes task edits from displaying a view: use the maintained
+configured Graph reader for ordinary reads when available, and the presentation
+control for showing an existing list widget. Task/checklist revision checks,
+uncertain-write handling and widget gateway operations remain unchanged.
+When selecting an already configured maintained Graph integration for native
+task operations, exclude the duplicate `microsoft_todo` AI tool using the
+existing OpenClaw `tools.deny` policy. Merge that exact name into the existing
+deny list; do not replace other policy entries or disable `snfx-todo`, which
+still supplies the widget gateway. First verify the selected account and
+required operations through the maintained integration. Its existing resource
+policy and native approvals remain authoritative; do not enable additional
+operations merely to match the compatibility tool. Widget edits continue to
+use the bridge's revision checks and readback. Keep this provider choice in
+private deployment configuration, not reusable defaults.
 
 In **Admin > Widgets > Microsoft To Do**, load native status, enter a Microsoft
 Entra application/client ID and tenant (`common`, `consumers`, `organizations`,
@@ -987,6 +1025,75 @@ It never invents a run ID or relabels a model run as a direct operator. Native
 v2 model calls reject revoked, cross-session, changed-input and consumed
 bindings; writes retain their native final-effect permission and approval
 checks. Authenticated direct-operator calls retain their existing contract.
+
+### Stock Knowledge vocabulary projection
+
+The opt-in `keeper_knowledge_project` capability accepts only authenticated native
+operator automation, not model-generated snapshots. The deterministic
+`scripts/keeper-native-knowledge-sync.js` collector uses the stock Gateway CLI and
+Knowledge's public `plugins.sessionAction` query contract. It reads the complete
+vocabulary, historical typed-page/relationship inventory, and current eligible
+inventory, then fences capture against the vault, snapshot, ontology fingerprint
+and runtime identity. OpenClaw continues to own learning and automation; neither
+its Markdown/SQLite storage nor its runtime implementation is patched.
+
+Projection publishes **private/home metadata** into the existing shared Keeper
+capability. This is an explicit disclosure decision: existing authorized Keeper
+consumers can see projected titles, types, fields and provenance. Source sharing
+is not silently changed, and public/Scout access is not added. Raw page bodies,
+conversation transcripts, claims, retained-file bytes and evidence quotations
+are not copied. Evidence locators, original source IDs, revisions, hashes,
+timestamps and vocabulary versions remain attached. Native redirect receipts
+preserve authored endpoints while resolving an explicit merge; agent-inferred
+relationships are not promoted into the graph.
+
+Vocabulary definitions have source-namespaced immutable meanings, including
+endpoint constraints; a broad native `company` type is not narrowed to Keeper's
+`organization`. A changed type meaning produces a new representation and retires
+the old projection, rather than rewriting an entity's identity. Corrections
+append revisions. Withdrawn, unavailable, merged or absent source representations
+retract only this vault's projection records; unrelated Keeper and inventory
+records remain untouched. Native eligibility and explicit validity/expiry windows
+are retained. AGE remains derived from canonical PostgreSQL records; pgvector
+indexing is a separate explicit operation, not an automatic inference step.
+
+The whole request is bounded to 64KB, 100 definitions and 200 metadata records;
+the existing overall AGE entity/relationship ceilings still apply. Oversized,
+changed, truncated, incompatible or unavailable snapshots fail explicitly.
+An immutable private pending payload is retained before dispatch, reused after
+uncertainty, and settled only after an exact receipt and explicit AGE-edge
+readback. Do not discard an expired pending payload to hide an ambiguous write.
+
+`package-keeper-native-refresh.js` includes the collector and its fixed source
+dependencies, never credentials. `buildKeeperKnowledgeCommandAutomation()`
+prepares a **disabled**, hourly stock command job; creation does not activate it.
+Publish the Athena API change through the supported signed release/update path,
+install the corresponding Keeper extension and source package privately, validate
+the real native command, then explicitly enable the job. The command's
+`KEEPER_KNOWLEDGE_PUBLISH_PRIVATE=yes` opt-in is configuration, not a replacement
+for native authentication or operator approval. Instance paths/accounts/secrets
+stay in private deployment configuration.
+
+On logical PostgreSQL restore, AGE can retain an old graph ID even though its
+graph namespace received a new OID. Keeper validates the owner-derived namespace
+and recreates only that disposable derived graph with stock `drop_graph`/
+`create_graph` APIs inside the existing owner-locked rebuild transaction.
+Canonical records and their history are not rewritten, and AGE system catalogs
+are never manually repaired by application code.
+
+The UniFi refresh indexes one confirmed observation per native call, so a
+serial batch of provider requests cannot exhaust a single HTTP deadline.
+Semantic indexing's bounded transport deadline accommodates the server's
+15-second per-embedding deadline plus its bounded database commit; other native
+requests keep their existing deadline. Failure summaries name the rejected
+allowlisted capability without logging source values or credentials.
+
+Knowledge relationship receipts are read back by exact observation ID, rather
+than relying on an edge appearing in a limited neighborhood. This one-hop proof
+can also confirm an explicit self-reference without enabling cyclic graph walks.
+Source and endpoint expiry are checked against AGE's actual snapshot time.
+Accepted snapshot receipts fence against older captures even when a newer
+projection did not change any record.
 
 Keeper board refreshes use `keeper_board_snapshot {}` followed by
 `keeper_board_publish {snapshot_id, interpretation?}`. Code, not the model,

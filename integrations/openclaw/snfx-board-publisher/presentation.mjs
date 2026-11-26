@@ -4,6 +4,7 @@ import { createPulseRefreshTool } from "./pulse-refresh.mjs";
 
 const require = createRequire(import.meta.url);
 const { validateWidgetPresentation, UPDATE_TYPE, CLEAR_TYPE } = require("../../../public/js/frost/widgetCoordinator");
+const { CATALOG } = require("../../../lib/widgetCatalog");
 const { normaliseExecutiveMetadata } = require("../../../lib/frostExecutiveMetadata");
 const { publicPreviewAction } = require("../../../lib/envoyDraftContract");
 const { AUTOMATIONS } = require("../frost-core/automations.cjs");
@@ -90,11 +91,11 @@ function requiredText(value, limit, name) {
 export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10000, fetchImpl = fetch }) {
   const pulseStore = new Map();
   async function request(path, body, assertCurrent, signal) {
-    if (!endpoint || token.length < 32) throw new Error("SNFX presentation access is not configured");
+    if (!endpoint || token.length < 32) throw new Error("Athena presentation access is not configured");
     const url = new URL(endpoint);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password
         || url.search || url.hash || !/\/api\/frost\/boards\/?$/.test(url.pathname)) {
-      throw new Error("SNFX presentation requires the canonical board ingest URL");
+      throw new Error("Athena presentation requires the canonical board ingest URL");
     }
     url.pathname = url.pathname.replace(/\/boards\/?$/, path);
     assertCurrent?.();
@@ -104,7 +105,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
       body: JSON.stringify(body),
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
-    if (!response.ok) throw new Error(`SNFX presentation request failed: HTTP ${response.status}`);
+    if (!response.ok) throw new Error(`Athena presentation request failed: HTTP ${response.status}`);
     return response.json();
   }
 
@@ -114,7 +115,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         || data.widgetPresentation?.type !== "widget.present" || data.widgetPresentation.version !== 1
         || !Array.isArray(data.boards?.personas)
         || data.catalog.some(widget => typeof widget?.id !== "string" || typeof widget.enabled !== "boolean")) {
-      throw new Error("SNFX did not return a supported presentation catalog");
+      throw new Error("Athena did not return a supported presentation catalog");
     }
     return data;
   }
@@ -123,9 +124,25 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
     const data = await request(`/presentation/${domain}`, {});
     if (data?.schema_version !== 1 || !Number.isFinite(Date.parse(data.checkedAt))
         || !Array.isArray(data.sections) || !Array.isArray(data.kpis)) {
-      throw new Error(`SNFX returned invalid ${domain} evidence`);
+      throw new Error(`Athena returned invalid ${domain} evidence`);
     }
     return data;
+  }
+  const hookPolicy = api.config?.plugins?.entries?.["snfx-board-publisher"]?.hooks;
+  if (hookPolicy?.allowConversationAccess === true && hookPolicy.allowPromptInjection !== false) {
+    api.on("before_prompt_build", (_event, context) => {
+      const authority = context?.toolAuthority;
+      if (!authority?.allows("presentation_present_widget")) return;
+      authority.assertActive();
+      return { appendContext: [
+        "Native presentation contract:",
+        "Call a directly available tool by its declared name and parameters, never through dispatch_action or another catalog dispatcher.",
+        "When asked only to show or open a supported existing widget/view, including a list view, use presentation_present_widget with its canonical target.",
+        "This is a presentation request, not an account inventory: the view loads its own data and saved selection.",
+        "Finish with the returned single-sentence acknowledgement; do not enumerate source lists/pages, investigate, offer more work or start a worker.",
+        "For source-data questions or edits instead, use the required source operation. Describe an abbreviated schema before calling; never guess required arguments or use an empty call to discover them.",
+      ].join(" ") };
+    }, { requiresToolAuthority: true });
   }
   for (const [name, domain, description] of [
     ["infrastructure_inspect", "infrastructure", "Read configured Athena service, container, network and NAS observations with original times and missing/stale coverage. Read-only; no shell, restarts or configuration changes."],
@@ -143,9 +160,10 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   api.registerTool({
     name: "presentation_catalog",
     catalogMode: "direct-only",
-    description: "List existing SNFX widget IDs, titles and enabled state without reading their source data. Compact by default; use detail full only when widget descriptions or layout metadata are needed. Optional persona returns only that persona's canonical board targets and evidence adapters. Does not change layouts.",
+    description: "List existing Athena widget IDs, titles and enabled state without reading their source data. Use empty arguments for general widget lookup. Compact by default; use detail full only when widget descriptions or layout metadata are needed. Optional persona selects Council board targets only, not the user or calling agent's identity. Does not change layouts.",
     parameters: objectSchema({
-      persona: text(64),
+      persona: { ...text(64), enum: [...products.keys()],
+        description: "Council board selector only. Omit for widget lookup; never pass a user/account name or the calling agent's identity." },
       detail: { type: "string", enum: ["compact", "full"] },
     }),
     async execute(_id, params) {
@@ -172,10 +190,14 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   api.registerTool({
     name: "presentation_present_widget",
     catalogMode: "direct-only",
-    description: "Request opening, expanding, focusing or highlighting an existing enabled SNFX widget in the active native turn. Resolve/select a specific requested target with its native control when needed; this operation only presents the widget. The widget loads its own source. For display-only requests, briefly acknowledge the returned request and finish; do not add source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
+    description: "Show an existing Athena widget/view using its saved selection by opening, expanding, focusing or highlighting it. Choose the widgetId from this schema; do not enumerate source-data IDs to open a view. The widget loads its own source and supplies its own selection controls. For a display-only request, use the returned acknowledgement as the single-sentence final reply, without follow-up offers, source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is current or healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
     parameters: {
       ...objectSchema({
-        widgetId: text(128),
+        widgetId: {
+          ...text(128),
+          description: "Canonical widget target and title. Availability is checked against the current enabled catalogue when requested; listing a target does not enable it.",
+          oneOf: CATALOG.map(({ id, title }) => ({ const: id, title })),
+        },
         behavior: { type: "array", minItems: 1, maxItems: 4, uniqueItems: true,
           items: { type: "string", enum: ["open", "expand", "focus", "highlight"] } },
       }),
@@ -192,15 +214,18 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         reason: "runtime-request", source: "openclaw", ttlMs: 10000,
       }, { knownWidgetIds: known, enabledWidgetIds: enabled, authorizedWidgetIds: enabled });
       if (!validated.ok) throw new Error(validated.error.message);
-      return result({ status: "requested", presentation: validated.action });
+      const title = requiredText(CATALOG.find(widget => widget.id === validated.action.widgetId)?.title,
+        128, "Canonical widget title");
+      return result({ status: "requested", presentation: validated.action,
+        acknowledgement: `Opening the ${title} view.` });
     },
   });
 
   for (const [name, type, description] of [
     ["presentation_update_widget", UPDATE_TYPE,
-      "Request a supported existing SNFX widget to refresh from its real source. No AI data, HTML or layout changes. Publish persona board changes with presentation_publish_board first. Returns requested, not proof the browser refreshed."],
+      "Request a supported existing Athena widget to refresh from its real source. No AI data, HTML or layout changes. Publish persona board changes with presentation_publish_board first. Returns requested, not proof the browser refreshed."],
     ["presentation_clear_widget", CLEAR_TYPE,
-      "Request dismissal of an existing enabled SNFX widget using its existing close control. Does not delete source data, boards, task history or audit records. Returns requested, not proof the browser closed it."],
+      "Request dismissal of an existing enabled Athena widget using its existing close control. Does not delete source data, boards, task history or audit records. Returns requested, not proof the browser closed it."],
   ]) {
     api.registerTool({
       contextVersion: 2,
@@ -339,7 +364,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         if (receipt?.accepted !== 1 || receipt.rejected !== 0 || receipt.results?.length !== 1
             || receipt.results[0].slug !== slug || receipt.results[0].agent_key !== params.persona
             || receipt.results[0].visibility !== "private") {
-          throw new Error("SNFX did not confirm the requested private board upsert; it may already be stored. Do not retry automatically; verify the exact slug.");
+          throw new Error("Athena did not confirm the requested private board upsert; it may already be stored. Do not retry automatically; verify the exact slug.");
         }
         return result({ status: "persisted", ...receipt.results[0] });
       },

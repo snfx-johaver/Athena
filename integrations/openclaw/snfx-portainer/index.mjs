@@ -5,7 +5,7 @@ import { createSettingsStore, registerSettingsMethods } from '../snfx-unifi/nati
 import { createPortainerClient } from './client.mjs';
 
 export default definePluginEntry({
-  id: 'snfx-portainer', name: 'SNFX Portainer inventory',
+  id: 'snfx-portainer', name: 'Athena Portainer inventory',
   description: 'Authenticated bounded container inventory; no Docker actions or application-health claims.',
   register(api) {
     const store = createSettingsStore({ provider: 'portainer',

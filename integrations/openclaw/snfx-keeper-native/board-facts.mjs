@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 
 const AREAS = [
   ['native', 'Frost / OpenClaw'],
-  ['browser', 'SNFX / browser / voice'],
+  ['browser', 'Athena / browser / voice'],
   ['keeper', 'Keeper / data'],
   ['models', 'Models / providers'],
   ['tools', 'Tools / MCP'],

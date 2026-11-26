@@ -275,7 +275,7 @@
     const lokiWin = s && s.loki ? windowLabel(s.loki.windowMs) : '';
 
     el.innerHTML = ''
-      + figure('SNFX version', runtime.appVersion)
+      + figure('Athena version', runtime.appVersion)
       + figure('Node runtime', runtime.nodeVersion)
       + figure('Tools exposed', live.toolsExposed)
       + figure('MCP upstreams ready', upLive,
@@ -661,7 +661,7 @@
     }
     if (provider) {
       add('Configured', provider.configured ? 'yes (not a health check)' : 'no');
-      add('Default model', provider.model || 'Gateway-owned; not read by SNFX');
+      add('Default model', provider.model || 'Gateway-owned; not read by Athena');
       add('Website MCP', provider.websiteMcp ? 'enabled; capability policy still applies' : 'off / unsupported');
       evidence = { state: provider.configured ? 'implemented' : 'disabled', source: 'configuration',
         reason: provider.configured ? 'configured; runtime health shown in backend layer' : 'provider not configured' };
@@ -691,7 +691,7 @@
       add('Processing', 'Half-duplex turns; cancellation interrupts playback and processing');
       add('Acoustics', 'Real-device echo rejection is unmeasured');
       add('Browser relay enabled', config?.voice?.browserTalkEnabled);
-      add('Session ownership', 'SNFX saved conversation and OpenClaw native session transcripts are separate stores');
+      add('Session ownership', 'Athena saved conversation and OpenClaw native session transcripts are separate stores');
     }
     if (['talk', 'xtts', 'whisper'].includes(node.id) && config?.voice) {
       add('Frost voice enabled', config.voice.enabled);
@@ -724,9 +724,9 @@
     }
     if (node.id === 'ollama') add('Available models', snapshot?.live?.models?.map(model => model.name).join(', '));
     if (['ollama', 'vllm'].includes(node.id)) {
-      add('SNFX configured local model', config?.providers?.local?.model);
-      add('SNFX default backend', config?.localBackend);
-      add('Native / worker model selection', 'Separately owned; not inferred from the SNFX default or local inventory');
+      add('Athena configured local model', config?.providers?.local?.model);
+      add('Athena default backend', config?.localBackend);
+      add('Native / worker model selection', 'Separately owned; not inferred from the Athena default or local inventory');
     }
     if (node.id === 'xtts') add('Speakers', snapshot?.live?.speakers?.join(', '));
     const gateway = model.readings.gateway;
@@ -782,7 +782,7 @@
       checkedAt = process.checkedAt;
       ttl = 90000;
       evidence = { state: process.data.db?.connected === true ? 'live'
-        : process.data.db?.connected === false ? 'down' : 'unknown', source: 'SNFX DAL',
+        : process.data.db?.connected === false ? 'down' : 'unknown', source: 'Athena DAL',
         reason: 'process connection flag; not a new database probe' };
     }
     const keeperCapabilities = model.readings.keeperCapabilities;

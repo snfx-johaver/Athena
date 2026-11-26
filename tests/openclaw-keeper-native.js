@@ -29,6 +29,7 @@ async function main() {
     'keeper_observations_search', 'keeper_observation_history', 'keeper_state_list',
     'keeper_graph_traverse', 'keeper_semantic_search',
     'keeper_board_snapshot', 'keeper_board_publish',
+    'keeper_knowledge_project',
     'keeper_inventory_reconcile',
     'keeper_entity_resolve', 'keeper_observation_write', 'keeper_state_write', 'keeper_semantic_index',
   ];
@@ -91,6 +92,17 @@ async function main() {
         ] };
       try {
         const operator = make(operatorContext);
+        const projection = { idempotency_key: 'projection-fixture',
+          vault_id: '123e4567-e89b-42d3-a456-426614174001', scope: 'private',
+          captured_at: input.observed_at, snapshot: 'a'.repeat(64),
+          ontology: { definitions: [{ description: 'x'.repeat(17000) }] }, records: [] };
+        await operator.keeper_knowledge_project.execute('rpc-project', projection);
+        assert.equal(requests.at(-1).url, endpoint + '/knowledge/projection');
+        await assert.rejects(make(context).keeper_knowledge_project.execute('model-project', projection),
+          /native final effect authority/);
+        await assert.rejects(operator.keeper_knowledge_project.execute('rpc-too-large', {
+          ...projection, ontology: { description: 'x'.repeat(64 * 1024) },
+        }), /exceeds 64KB/);
         await operator.keeper_capabilities.execute('rpc-operator-read', {});
         assert.equal(requests.at(-1).init.headers['x-openclaw-invocation-kind'], 'operator');
         await operator.keeper_inventory_reconcile.execute('rpc-operator-write', input);

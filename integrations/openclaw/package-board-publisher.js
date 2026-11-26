@@ -73,6 +73,10 @@ function packageBoardPublisher(destination) {
     'require("../../../lib/frostExecutiveMetadata")', 'require("./frost-executive-metadata.cjs")')));
   files.set('widget-coordinator.cjs', fs.readFileSync(
     path.join(__dirname, '..', '..', 'public', 'js', 'frost', 'widgetCoordinator.js')));
+  files.set('presentation.mjs', Buffer.from(replaceOnce(files.get('presentation.mjs').toString('utf8'),
+    'require("../../../lib/widgetCatalog")', 'require("./widget-catalog.cjs")')));
+  files.set('widget-catalog.cjs', fs.readFileSync(
+    path.join(__dirname, '..', '..', 'lib', 'widgetCatalog.js')));
   files.set('frost-executive-metadata.cjs', fs.readFileSync(
     path.join(__dirname, '..', '..', 'lib', 'frostExecutiveMetadata.js')));
   files.set('presentation.mjs', Buffer.from(replaceOnce(files.get('presentation.mjs').toString('utf8'),

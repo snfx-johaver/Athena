@@ -7,7 +7,7 @@
     "tools": ["unifi_network__read", "unifi_protect__read", "unifi_network__manage", "unifi_protect__configure", "unifi_camera_widget"],
     "gatewayMethodDispatch": ["authenticated-request"]
   },
-  "name": "SNFX UniFi",
+  "name": "Athena UniFi",
   "description": "Bounded Dream Wall Network and Protect reads and native human-approved controls.",
   "version": "1.4.0",
   "configSchema": {

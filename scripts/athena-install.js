@@ -6,6 +6,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { fetchRelease, trustFromEnv } = require('../lib/platformRelease');
 const { atomicJson } = require('../lib/updateSpool');
+const { initialSiteContent } = require('../lib/initialSiteContent');
 const { command } = require('./athena-host');
 const { selection, projectName, generateModuleCompose, labels, containerArgs, iconBytes, installIcon,
   browserRecipe, immutableImage, privatePath } = require('./athena-compose.cjs');
@@ -92,11 +93,7 @@ function generateInstall({ root, trust, release, port = 9900, source = false,
   fs.writeFileSync(path.join(root, 'state', 'secrets', 'runtime.env'), runtimeEnv, { flag: 'wx', mode: 0o600 });
   fs.writeFileSync(path.join(root, 'state', 'secrets', 'database.env'),
     `POSTGRES_DB=athena\nPOSTGRES_USER=athena\nPOSTGRES_PASSWORD=${password}\n`, { flag: 'wx', mode: 0o600 });
-  atomicJson(path.join(root, 'state', 'data', 'content.json'), {
-    heroTitle: 'ATHENA OS', heroSubtitle: 'AI Tool-enabled Human-centric Network Architecture OS',
-    about: { title: 'Welcome', bio: '<p>Configure your own instance in Administration.</p>' },
-    contact: { title: 'Contact', email: '', socials: [] }, sections: [],
-  });
+  atomicJson(path.join(root, 'state', 'data', 'content.json'), initialSiteContent());
   // The checked-in default is the single topology for source and managed release installations.
   const compose = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'docker-compose.yml'), 'utf8'));
   compose.name = project;

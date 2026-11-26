@@ -3,6 +3,34 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.66.0](https://github.com/snfx-johaver/Athena/compare/v5.65.2...v5.66.0) (2026-11-26)
+
+
+### Added
+
+* **keeper:** project stock Knowledge metadata and repair AGE synchronization ([#400](https://github.com/snfx-johaver/Athena/issues/400)) ([65bbd9c](https://github.com/snfx-johaver/Athena/commit/65bbd9cecaca3913021aa1d93dbdedd4f7540e00))
+
+## [5.65.2](https://github.com/snfx-johaver/Athena/compare/v5.65.1...v5.65.2) (2026-11-26)
+
+
+### Fixed
+
+* **frost:** clarify native display and task tool contracts ([#402](https://github.com/snfx-johaver/Athena/issues/402)) ([785cf4d](https://github.com/snfx-johaver/Athena/commit/785cf4d2f9c75c245a334ee3c3f193944c2fe7c0))
+
+## [5.65.1](https://github.com/snfx-johaver/Athena/compare/v5.65.0...v5.65.1) (2026-11-26)
+
+
+### Fixed
+
+* **branding:** align Athena labels and seed editable starter content ([#401](https://github.com/snfx-johaver/Athena/issues/401)) ([1c6e67e](https://github.com/snfx-johaver/Athena/commit/1c6e67e3916feeb190960573c9900f7a425168f4))
+
+## [5.65.0](https://github.com/snfx-johaver/Athena/compare/v5.64.7...v5.65.0) (2026-11-26)
+
+
+### Added
+
+* **dashboard:** add layouts and site-wide visual settings ([#396](https://github.com/snfx-johaver/Athena/issues/396)) ([24165c4](https://github.com/snfx-johaver/Athena/commit/24165c408e661e37f7a816b91f33e11d26fc46d9))
+
 ## [5.64.7](https://github.com/snfx-johaver/Athena/compare/v5.64.6...v5.64.7) (2026-11-25)
 
 

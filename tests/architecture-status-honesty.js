@@ -2162,7 +2162,7 @@ async function main() {
   check('the renderer has no frozen-figure fallback or historical comparison language', () => {
     const renderer = fs.readFileSync(
       path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
-    assert.ok(/figure\('SNFX version', runtime\.appVersion\)/.test(renderer),
+    assert.ok(/figure\('Athena version', runtime\.appVersion\)/.test(renderer),
       'the current application version is not rendered');
     assert.ok(/figure\('Node runtime', runtime\.nodeVersion\)/.test(renderer),
       'the current Node runtime is not rendered');
@@ -2434,7 +2434,7 @@ async function main() {
     assert.match(server, /app\.post\('\/api\/architecture\/ollama\/operation\/cancel', requireAuth, architectureRefreshLimiter, verifyCsrf,/);
     const explorer = fs.readFileSync(path.join(ROOT, 'lib/ollamaExplorer.js'), 'utf8');
     assert.doesNotMatch(explorer, /\/api\/(?:generate|chat|pull|copy|delete)\b/);
-    assert.match(server, /scopes: \['operator.read'\], clientDisplayName: 'SNFX Ollama explorer/);
+    assert.match(server, /scopes: \['operator.read'\], clientDisplayName: 'Athena Ollama explorer/);
   });
   check('Delete is enabled only for fresh unassigned nonresident models and confirms the exact tag', () => {
     const { api } = rendererHarness();

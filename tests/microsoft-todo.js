@@ -371,7 +371,16 @@ test('native plugin binds AI and gateway operations to current authority; secret
   plugin.register({ registerTool: descriptor => tools.push(descriptor),
     registerGatewayMethod: (name, callback) => methods.set(name, callback), logger: { warn() {} } });
   assert.equal(tools.length, 1);
-  assert.equal(tools[0].create({}).name, 'microsoft_todo');
+  const tool = tools[0].create({});
+  assert.equal(tool.name, 'microsoft_todo');
+  assert.equal(tool.catalogMode, 'direct-only', 'The small source schema must be visible before an agent chooses its operation');
+  const validate = new (require('ajv'))({ strict: false }).compile(tool.parameters);
+  assert.equal(validate({ operation: 'lists' }), true);
+  assert.equal(validate({ operation: 'snapshot', listId: 'list-one' }), true);
+  for (const params of [{ help: true }, { operation: 'list' }, { operation: 'snapshot', token: 'injected' }]) {
+    assert.equal(validate(params), false, 'Reject the observed guessed calls and injected secrets before source execution');
+  }
+  assert(Buffer.byteLength(JSON.stringify(tool.parameters)) < 2000, 'Do not expose a large task schema directly');
   await assert.rejects(tools[0].create({}).execute('x', { operation: 'lists' }), /Current native To Do invocation/);
   for (const [name, callback] of methods) {
     let response;
