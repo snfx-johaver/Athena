@@ -628,6 +628,7 @@ async function testLateDirectResponses(app) {
       CustomEvent: function() {},
       window: {
         _frostSetSpeaking() {}, _frostSetAudioLevel() {},
+        SNFXTime: { preferences: { siteTimeZone: 'UTC' } },
         FrostChatStream: { createChatStreamParser: callbacks => ({
           push: value => callbacks.onDelta(value), finish() {},
         }) },
