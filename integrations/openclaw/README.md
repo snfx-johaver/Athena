@@ -62,6 +62,12 @@ Presentation responses include a single-sentence acknowledgement of the
 requested view, not a claim of source freshness or browser rendering. Display-only
 turns can finish with that acknowledgement; opening a view does not require
 enumerating its underlying source IDs.
+Where the publisher's existing native hook permissions allow it, a bounded
+`before_prompt_build` guide distinguishes display-only requests from source
+queries and reminds the model to describe abbreviated schemas before calling.
+It requires native tool authority, never reads or classifies the conversation,
+and does not rewrite private Markdown or change model settings. Disabled
+conversation-access or prompt-injection permissions remain disabled.
 The optional catalogue `persona` field enumerates Council board selectors.
 Omit it for general widget lookup; it is not a user/account or calling-agent
 identity. Unsupported selectors fail schema validation rather than being

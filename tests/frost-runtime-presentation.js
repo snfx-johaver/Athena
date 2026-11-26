@@ -490,12 +490,12 @@ async function main() {
     sections: [{ id: 'configured-inventory', state: 'available' }], kpis: [] };
   const requests = [];
   const actor = { agentId: 'main', sessionKey: 'agent:main:fixture', assertInvocationCurrent() {} };
-  function tools(options = {}, context = actor) {
+  function tools(options = {}, context = actor, apiOptions = {}) {
     const registered = {};
     registerPresentationTools({ registerTool: registration => {
       const tool = registration.create ? registration.create(context) : registration;
       registered[tool.name] = tool;
-    } }, {
+    }, ...apiOptions }, {
       endpoint: 'https://snfx.invalid/api/frost/boards', token, timeoutMs: 1000,
       fetchImpl: async (url, options) => {
         requests.push({ url: String(url), ...options });
@@ -516,6 +516,28 @@ async function main() {
   const registered = tools();
   assert.equal(requests.length, 0,
     'Registering canonical presentation targets must not read widget source data or fetch a catalogue');
+  const hooks = [];
+  for (const policy of [
+    { allowConversationAccess: false },
+    { allowConversationAccess: true, allowPromptInjection: false },
+    { allowConversationAccess: true },
+  ]) {
+    tools({}, actor, {
+      config: { plugins: { entries: { 'snfx-board-publisher': { hooks: policy } } } },
+      on: (...registration) => hooks.push(registration),
+    });
+  }
+  assert.equal(hooks.length, 1, 'Generic prompt guidance must respect both existing hook permissions');
+  const [hookName, promptHook, hookOptions] = hooks[0];
+  assert.equal(hookName, 'before_prompt_build');
+  assert.deepEqual(hookOptions, { requiresToolAuthority: true });
+  const privateTripwire = new Proxy({}, { get() { throw Error('Private conversation must not be read'); } });
+  const guidance = promptHook(privateTripwire, privateTripwire);
+  assert.match(guidance.appendSystemContext, /presentation_present_widget/);
+  assert.match(guidance.appendSystemContext, /not an account inventory/);
+  assert.match(guidance.appendSystemContext, /single-sentence acknowledgement/);
+  assert(Buffer.byteLength(guidance.appendSystemContext) < 1500);
+  assert.equal(requests.length, 0, 'Prompt guidance must not inspect source data or fetch a catalogue');
   assert.equal(Object.keys(registered).length, 8);
   for (const name of ['infrastructure_inspect', 'repository_inspect']) {
     assert.deepEqual((await registered[name].execute('fixture', {})).details, evidenceFixture);
