@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.65.2](https://github.com/snfx-johaver/Athena/compare/v5.65.1...v5.65.2) (2026-11-26)
+
+
+### Fixed
+
+* **frost:** clarify native display and task tool contracts ([#402](https://github.com/snfx-johaver/Athena/issues/402)) ([785cf4d](https://github.com/snfx-johaver/Athena/commit/785cf4d2f9c75c245a334ee3c3f193944c2fe7c0))
+
 ## [5.65.1](https://github.com/snfx-johaver/Athena/compare/v5.65.0...v5.65.1) (2026-11-26)
 
 
