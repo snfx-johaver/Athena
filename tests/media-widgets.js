@@ -535,12 +535,12 @@ test('shared floating controller moves, touch-resizes, keyboard-resizes, clamps 
     observe(panel) { this.panel = panel; }
     unobserve(panel) { assert.equal(panel, this.panel); this.panel = null; }
   }
-  const iconSource = read('public/js/frost/widgetIcons.js').replace(/^export /gm, '');
-  const create = new Function('ResizeObserver', 'setTimeout', 'clearTimeout', 'widgetIcon',
+  const iconSource = read('public/js/frost/resizeIcon.js').replace(/^export /gm, '');
+  const create = new Function('ResizeObserver', 'setTimeout', 'clearTimeout', 'resizeIcon',
     read('public/js/frost/floatingWidgets.js').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '')
       + ';return createFloatingWidgets;')(
     Observer, fn => { pending.set(++timerId, fn); return timerId; }, id => pending.delete(id),
-    new Function(`${iconSource};return widgetIcon;`)());
+    new Function(`${iconSource};return resizeIcon;`)());
   const window = new FloatingElement('window');
   window.innerWidth = 1000; window.innerHeight = 800;
   const document = { body: new FloatingElement('body'), createElement: tag => new FloatingElement(tag),

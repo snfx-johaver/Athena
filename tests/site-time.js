@@ -135,7 +135,7 @@ async function main() {
     const frost = read('public/js/frost/Frost.js');
     assert.match(frost, /const parts = window\.SNFXTime\.parts\(now\)/);
     assert.match(frost, /Number\(parts\.hour\)/);
-    assert.match(frost, /const time = window\.SNFXTime\.time\(now\);[\s\S]*clockRows\.time\.set\(time\);[\s\S]*digitalClock\.textContent = time/);
+    assert.match(frost, /const time = window\.SNFXTime\.time\(now\);[\s\S]*digitalClock\.textContent = time/);
     assert.match(frost, /clockRows\.date\.set\(window\.SNFXTime\.date\(now/);
     for (const entry of ['public/index.html', 'public/frost/index.html', 'public/admin/index.html']) {
       const html = read(entry);
