@@ -1026,6 +1026,75 @@ v2 model calls reject revoked, cross-session, changed-input and consumed
 bindings; writes retain their native final-effect permission and approval
 checks. Authenticated direct-operator calls retain their existing contract.
 
+### Stock Knowledge vocabulary projection
+
+The opt-in `keeper_knowledge_project` capability accepts only authenticated native
+operator automation, not model-generated snapshots. The deterministic
+`scripts/keeper-native-knowledge-sync.js` collector uses the stock Gateway CLI and
+Knowledge's public `plugins.sessionAction` query contract. It reads the complete
+vocabulary, historical typed-page/relationship inventory, and current eligible
+inventory, then fences capture against the vault, snapshot, ontology fingerprint
+and runtime identity. OpenClaw continues to own learning and automation; neither
+its Markdown/SQLite storage nor its runtime implementation is patched.
+
+Projection publishes **private/home metadata** into the existing shared Keeper
+capability. This is an explicit disclosure decision: existing authorized Keeper
+consumers can see projected titles, types, fields and provenance. Source sharing
+is not silently changed, and public/Scout access is not added. Raw page bodies,
+conversation transcripts, claims, retained-file bytes and evidence quotations
+are not copied. Evidence locators, original source IDs, revisions, hashes,
+timestamps and vocabulary versions remain attached. Native redirect receipts
+preserve authored endpoints while resolving an explicit merge; agent-inferred
+relationships are not promoted into the graph.
+
+Vocabulary definitions have source-namespaced immutable meanings, including
+endpoint constraints; a broad native `company` type is not narrowed to Keeper's
+`organization`. A changed type meaning produces a new representation and retires
+the old projection, rather than rewriting an entity's identity. Corrections
+append revisions. Withdrawn, unavailable, merged or absent source representations
+retract only this vault's projection records; unrelated Keeper and inventory
+records remain untouched. Native eligibility and explicit validity/expiry windows
+are retained. AGE remains derived from canonical PostgreSQL records; pgvector
+indexing is a separate explicit operation, not an automatic inference step.
+
+The whole request is bounded to 64KB, 100 definitions and 200 metadata records;
+the existing overall AGE entity/relationship ceilings still apply. Oversized,
+changed, truncated, incompatible or unavailable snapshots fail explicitly.
+An immutable private pending payload is retained before dispatch, reused after
+uncertainty, and settled only after an exact receipt and explicit AGE-edge
+readback. Do not discard an expired pending payload to hide an ambiguous write.
+
+`package-keeper-native-refresh.js` includes the collector and its fixed source
+dependencies, never credentials. `buildKeeperKnowledgeCommandAutomation()`
+prepares a **disabled**, hourly stock command job; creation does not activate it.
+Publish the Athena API change through the supported signed release/update path,
+install the corresponding Keeper extension and source package privately, validate
+the real native command, then explicitly enable the job. The command's
+`KEEPER_KNOWLEDGE_PUBLISH_PRIVATE=yes` opt-in is configuration, not a replacement
+for native authentication or operator approval. Instance paths/accounts/secrets
+stay in private deployment configuration.
+
+On logical PostgreSQL restore, AGE can retain an old graph ID even though its
+graph namespace received a new OID. Keeper validates the owner-derived namespace
+and recreates only that disposable derived graph with stock `drop_graph`/
+`create_graph` APIs inside the existing owner-locked rebuild transaction.
+Canonical records and their history are not rewritten, and AGE system catalogs
+are never manually repaired by application code.
+
+The UniFi refresh indexes one confirmed observation per native call, so a
+serial batch of provider requests cannot exhaust a single HTTP deadline.
+Semantic indexing's bounded transport deadline accommodates the server's
+15-second per-embedding deadline plus its bounded database commit; other native
+requests keep their existing deadline. Failure summaries name the rejected
+allowlisted capability without logging source values or credentials.
+
+Knowledge relationship receipts are read back by exact observation ID, rather
+than relying on an edge appearing in a limited neighborhood. This one-hop proof
+can also confirm an explicit self-reference without enabling cyclic graph walks.
+Source and endpoint expiry are checked against AGE's actual snapshot time.
+Accepted snapshot receipts fence against older captures even when a newer
+projection did not change any record.
+
 Keeper board refreshes use `keeper_board_snapshot {}` followed by
 `keeper_board_publish {snapshot_id, interpretation?}`. Code, not the model,
 constructs the factual content and executive metadata for the exact

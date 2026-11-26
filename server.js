@@ -1096,6 +1096,7 @@ app.disable('x-powered-by');
 
 // --- SECURITY: Reduced body size limit — 5MB is sufficient for base64 uploads ---
 // A route parser cannot re-limit JSON after the general parser has consumed it.
+app.use('/api/frost/keeper-native/knowledge/projection', express.json({ limit: '64kb' }));
 app.use('/api/frost/keeper-native', express.json({ limit: '16kb' }));
 app.use(express.json({ limit: '5mb' }));
 app.use(updateMaintenance());

@@ -8,8 +8,10 @@ const FILES = [
   'lib/keeperInventory.js',
   'lib/keeperInventorySources.js',
   'lib/keeperKnowledge.js',
+  'lib/keeperKnowledgeProjection.js',
   'scripts/keeper-native-import.js',
   'scripts/keeper-native-unifi-refresh.js',
+  'scripts/keeper-native-knowledge-sync.js',
 ];
 
 function packageKeeperNativeRefresh(outputDirectory) {

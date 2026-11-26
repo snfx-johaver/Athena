@@ -12,6 +12,16 @@ const revision = { type: 'integer', minimum: 0, maximum: 2147483646 };
 const source = { type: 'object', additionalProperties: false,
   properties: { system: string(80), key: string(240) }, required: ['system', 'key'] };
 const WRITE_TOOLS = {
+  keeper_knowledge_project: {
+    method: 'POST', path: '/knowledge/projection', maxBytes: 64 * 1024, operatorOnly: true,
+    description: 'Operator automation only: publish one complete, coherent stock Knowledge vocabulary and typed metadata snapshot '
+      + 'to private/home Keeper. No raw conversations, inferred links, model-authored snapshots or owner overrides. '
+      + 'Exact retries require the same retained idempotency_key and payload.',
+    properties: { idempotency_key: string(160), vault_id: id, scope: { type: 'string', const: 'private' },
+      captured_at: timestamp, snapshot: string(64), ontology: { type: 'object' },
+      records: { type: 'array', maxItems: 200, items: { type: 'object' } } },
+    required: ['idempotency_key', 'vault_id', 'scope', 'captured_at', 'snapshot', 'ontology', 'records'],
+  },
   keeper_inventory_reconcile: {
     method: 'POST', path: '/inventory',
     description: 'Atomically reconcile 1-40 freshly observed Home Assistant or UniFi inventory records. '
@@ -57,7 +67,7 @@ const WRITE_TOOLS = {
     required: ['idempotency_key', 'entity_id', 'key', 'value', 'source', 'observed_at', 'expires_at', 'expected_revision'],
   },
   keeper_semantic_index: {
-    method: 'POST', path: '/semantic/index',
+    method: 'POST', path: '/semantic/index', requestTimeoutMs: 22000,
     description: 'Index 1–50 active Keeper observations using server-configured embeddings and pgvector. '
       + 'Existing indexing handles revision races and deduplicates revision/model content; no provider or owner override.',
     properties: { observation_ids: { type: 'array', minItems: 1, maxItems: 50, items: id } },
@@ -85,7 +95,9 @@ function effectInput(name, input) {
         || typeof value === 'number' && !Number.isFinite(value)) throw new Error('Keeper write input must be JSON');
     return value;
   });
-  if (Buffer.byteLength(encoded, 'utf8') > 16 * 1024) throw new Error('Keeper write input exceeds 16KB');
+  if (Buffer.byteLength(encoded, 'utf8') > (definition.maxBytes || 16 * 1024)) {
+    throw new Error(`Keeper write input exceeds ${definition.maxBytes ? '64KB' : '16KB'}`);
+  }
   const value = canonical(JSON.parse(encoded));
   function freeze(item) {
     if (item && typeof item === 'object') {
@@ -222,7 +234,7 @@ function validateBody(params) {
 }
 
 async function requestKeeper({ config, context, method, path, params = {}, signal, fetchImpl = fetch,
-  write = false, assertAllowed = action => action?.(), toolCallId }) {
+  write = false, assertAllowed = action => action?.(), toolCallId, timeoutMs = 12000 }) {
   const identity = invocationIdentity(context, toolCallId);
   if (signal?.aborted) throw signal.reason || new Error('Keeper request cancelled');
   const token = String(process.env[write ? 'SNFX_KNOWLEDGE_WRITE_TOKEN' : 'SNFX_KNOWLEDGE_READ_TOKEN'] || '').trim();
@@ -246,7 +258,7 @@ async function requestKeeper({ config, context, method, path, params = {}, signa
         } : { 'x-openclaw-run-id': identity.runId }),
       },
       ...(method === 'GET' ? {} : { body: JSON.stringify(validateBody(params)) }),
-      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(12000)]) : AbortSignal.timeout(12000),
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs),
     });
   });
   const response = await pending;
@@ -322,6 +334,7 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
     parameters: { type: 'object', additionalProperties: false,
       properties: definition.properties, required: definition.required },
     async prepareBeforeToolCallParams(input, { toolCallId, hookContext, signal } = {}) {
+      if (definition.operatorOnly && !isDirectOperator(context)) effectDenied();
       if (typeof hookContext?.getPermissionMode !== 'function') effectDenied();
       const current = bindNativeRun(context, toolCallId, hookContext);
       assertCurrent(toolCallId, current);
@@ -348,6 +361,7 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
       return params;
     },
     async execute(toolCallId, params, signal) {
+      if (definition.operatorOnly && !isDirectOperator(context)) effectDenied();
       let binding = finalized.get(params);
       finalized.delete(params);
       if (isDirectOperator(context)) {
@@ -369,7 +383,7 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
       await assertAllowed();
       const result = await requestKeeper({ config, method: definition.method, path: definition.path,
         params, signal: combinedSignal, fetchImpl, write: true, assertAllowed, toolCallId,
-        context: binding.context || context });
+        context: binding.context || context, timeoutMs: definition.requestTimeoutMs || 12000 });
       return { content: [{ type: 'text', text: JSON.stringify(result) }], structuredContent: result };
     },
   };
@@ -424,8 +438,8 @@ export function createKeeperTools({ config = {}, context, fetchImpl = fetch, now
     get('keeper_state_list', '/state', 'Read owner-scoped operational state and its freshness.',
       { type: 'object', additionalProperties: false, properties: { entity_id: id, limit },
       }, params => ({ entity_id: params.entity_id, limit: params.limit })),
-    post('keeper_graph_traverse', '/graph/traverse', 'Traverse the bounded typed Keeper graph.',
-      { entity_id: id, depth: { type: 'integer', minimum: 1, maximum: 3 },
+    post('keeper_graph_traverse', '/graph/traverse', 'Traverse the bounded typed Keeper graph; observation_id proves an exact one-hop relationship.',
+      { entity_id: id, observation_id: id, depth: { type: 'integer', minimum: 1, maximum: 3 },
         limit: { type: 'integer', minimum: 1, maximum: 50 },
         direction: { type: 'string', enum: ['incoming', 'outgoing'] },
         predicate: { type: 'string', maxLength: 120 } }, ['entity_id']),
