@@ -514,6 +514,8 @@ async function main() {
     return registered;
   }
   const registered = tools();
+  assert.equal(requests.length, 0,
+    'Registering canonical presentation targets must not read widget source data or fetch a catalogue');
   assert.equal(Object.keys(registered).length, 8);
   for (const name of ['infrastructure_inspect', 'repository_inspect']) {
     assert.deepEqual((await registered[name].execute('fixture', {})).details, evidenceFixture);
@@ -565,6 +567,27 @@ async function main() {
   }
   assert.equal(registered.presentation_publish_board.catalogMode, undefined,
     'The large board publication schema must remain eligible for native deferral');
+  const presentSchema = registered.presentation_present_widget.parameters;
+  const validatePresentation = new Ajv().compile(presentSchema);
+  const validateCatalogue = new Ajv().compile(registered.presentation_catalog.parameters);
+  assert.equal(validateCatalogue({}), true, 'General view discovery needs no caller/user selector');
+  assert.equal(validateCatalogue({ persona: 'keeper', detail: 'compact' }), true);
+  for (const persona of ['main', 'frost', 'fixture-user', 'invented']) {
+    assert.equal(validateCatalogue({ persona }), false,
+      'A caller or user identity is not a valid Council board selector');
+  }
+  for (const [widgetId, title] of [
+    ['microsoft-todo', 'Microsoft To Do'], ['unifi-cameras', 'UniFi cameras'],
+    ['section-metrics', 'Social'], ['clock', 'Clock'],
+  ]) {
+    assert.equal(validatePresentation({ widgetId, behavior: ['open'] }), true);
+    assert.equal(presentSchema.properties.widgetId.oneOf.find(target => target.const === widgetId)?.title, title,
+      'The native schema must identify the real view, including titles that cannot be inferred from its ID');
+  }
+  assert.equal(validatePresentation({ widgetId: 'invented', behavior: ['open'] }), false,
+    'Unknown targets must fail the native schema before a model dispatches a request');
+  assert(Buffer.byteLength(JSON.stringify(presentSchema.properties.widgetId)) < 4000,
+    'The direct target schema must remain bounded rather than copying full widget metadata');
   const keeperCatalog = (await invoke('presentation_catalog', { persona: 'keeper' })).details;
   assert.deepEqual(keeperCatalog.boards.personas, ['keeper']);
   assert.deepEqual(keeperCatalog.boards.targets.map(target => target.id), ['source-coverage', 'knowledge-browser']);
@@ -577,6 +600,8 @@ async function main() {
     assert.equal(shown.details.presentation.type, 'widget.present');
     assert.equal(shown.details.presentation.version, 1);
     assert.equal(shown.details.presentation.widgetId, widgetId);
+    assert.equal(shown.details.acknowledgement, `Opening the ${CATALOG.find(widget => widget.id === widgetId).title} view.`,
+      'The final acknowledgement must describe the requested view, not assert source freshness or offer more work');
   }
   await assert.rejects(invoke('presentation_present_widget', { widgetId: 'weather', behavior: ['open'] }), /disabled/);
   await assert.rejects(invoke('presentation_present_widget', { widgetId: 'invented', behavior: ['open'] }), /Unknown/);

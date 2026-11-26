@@ -224,6 +224,7 @@ async function main() {
       'envoy-draft-contract.cjs',
       'envoy-preview-result.cjs',
       'widget-coordinator.cjs',
+      'widget-catalog.cjs',
       'frost-executive-metadata.cjs',
     ]) {
       const missing = path.join(extension, dependency);
