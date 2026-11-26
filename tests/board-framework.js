@@ -286,8 +286,10 @@ async function main() {
       };
       const state = { activeBoard: 'fixture', activeView: 'history', activeTab: 'infrastructure' };
       const escape = text => String(text).replaceAll('<', '&lt;');
-      const renderer = new Function('frostState', 'escapeHtml',
-        extract('frostPublicationHistory') + '; return frostPublicationHistory;')(state, escape);
+      const renderer = new Function('frostState', 'escapeHtml', 'window',
+        extract('frostPublicationHistory') + '; return frostPublicationHistory;')(state, escape, {
+        SNFXTime: { dateTime: value => String(value) },
+      });
       const board = { slug: 'fixture', checksum: 'abc' };
       assert.match(renderer(board), /Loading publication history/);
       state.publicationHistory = { fixture: { error: 'HTTP <failure>' } };

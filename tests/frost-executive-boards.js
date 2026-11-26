@@ -360,7 +360,8 @@ check('legacy Actions links resolve to Executive while Markdown and History reta
     html => html,
     () => '',
     { employeeViews: {}, publicationHistory: { 'legacy-board': { items: [] } } },
-    { SNFXBoardProducts: require('../public/js/frost/boardProducts') },
+    { SNFXBoardProducts: require('../public/js/frost/boardProducts'),
+      SNFXTime: { dateTime: value => String(value) } },
   );
   const board = {
     slug: 'legacy-board',
@@ -396,7 +397,8 @@ check('Architecture Actions retains both source reports and histories with indep
     value => String(value), () => '', html => ({ current: html, history: '' }),
     board => executiveBoards.render({ board, executive: board.metadata.executive }),
     () => '', html => html, () => '', state,
-    { SNFXBoardProducts: require('../public/js/frost/boardProducts') },
+    { SNFXBoardProducts: require('../public/js/frost/boardProducts'),
+      SNFXTime: { dateTime: value => String(value) } },
   );
   const merged = executiveBoards.mergeGridBoards([first, second]);
   const html = render(merged, 'executive');
