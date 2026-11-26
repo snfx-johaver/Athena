@@ -77,7 +77,13 @@ async function main() {
   const panelSource = app.slice(app.indexOf("panel.className = 'frost-panel frost-widget-avatar';"));
   const assignment = panelSource.match(/panel\.innerHTML\s*=\s*([\s\S]*?);\s*\n/);
   assert(assignment, 'Actual Frost panel markup must be found');
-  const markup = vm.runInNewContext(assignment[1], { frostAvatarMarkup: '' }, { timeout: 1000 });
+  const markup = vm.runInNewContext(assignment[1], {
+    frostAvatarMarkup: '',
+    escapeHtml: value => String(value).replace(/[&<>"']/g, c => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[c]),
+    window: { FrostPersona: require('../public/js/frost/persona') },
+  }, { timeout: 1000 });
   function checkAvatarMute(html) {
     const avatar = html.match(/<div class="frost-panel-orb frost-avatar">([\s\S]*?)<\/div>/);
     assert(avatar && avatar[1].includes('frost-voice-mute'), 'Mute button belongs beside the top avatar');
