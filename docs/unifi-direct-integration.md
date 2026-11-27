@@ -64,18 +64,23 @@ and value. A changed console, site, certificate pin or credential-file binding
 invalidates the in-flight invocation.
 No client `approved` flag, approval cache, allow-always grant or automatic
 mutation retry exists. Missing identity, live authority, runtime config,
-permission getter, approval delivery, resolution or permission fails closed.
+approval delivery, resolution or required permission fails closed.
 Only private GRID executes; MAIN may carry inventory visibility for GRID
 children but cannot execute controls itself. Scout and work agents get no rights.
 
-Version-2 native factories require current invocation authority. The
-host-owned preparation context supplies its live `getPermissionMode` getter;
-read-only, workspace and unknown modes cannot change devices. Tool-owned
+Version-2 native factories require current invocation authority; the stock v2
+preparation context need not expose the legacy `getPermissionMode` getter.
+When a host supplies that getter, it must be callable and its current mode must
+be `guarded` or `full`. An asynchronous getter must retain native admission
+through `withCurrent`; an unretained Promise is rejected, not treated as a
+permission snapshot. Tool-owned
 prepare/finalize callbacks bind the exact canonical parameters and call ID,
 reject rewrites/replay, and expire the entire invocation after 120 seconds
 from preparation (conservatively earlier than a later approval timeout).
 Current authority, runtime write opt-in, permission, deadline and cancellation
 are checked again immediately before sending, including after TLS handshake.
+The transport awaits authority checks and initiates mutation bytes inside the
+admitted callback; a revoked or unconsumed callback must send no HTTP bytes.
 The WeakMaps retain only per-invocation preparation state, never approval
 decisions. OpenClaw alone waits for and admits the human decision.
 

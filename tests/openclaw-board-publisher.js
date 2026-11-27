@@ -7,6 +7,7 @@ const os = require('os');
 const { pathToFileURL } = require('url');
 const { spawnSync } = require('child_process');
 const { packageBoardPublisher } = require('../integrations/openclaw/package-board-publisher');
+const { CATALOG } = require('../lib/widgetCatalog');
 
 async function testBoundedKnowledgeTools(moduleUrl) {
   const { registerKnowledgeTools } = await import(moduleUrl);
@@ -174,11 +175,13 @@ async function main() {
       'export const definePluginEntry = entry => entry;\n');
     const entryUrl = pathToFileURL(path.join(extension, 'index.mjs')).href;
     const consumerUrl = pathToFileURL(path.join(extension, 'action-consumer.mjs')).href;
+    const presentationUrl = pathToFileURL(path.join(extension, 'presentation.mjs')).href;
     const importProbe = `
       const assert = require('node:assert/strict');
       (async () => {
         const entry = await import(${JSON.stringify(entryUrl)});
         const consumer = await import(${JSON.stringify(consumerUrl)});
+        const { registerPresentationTools } = await import(${JSON.stringify(presentationUrl)});
         assert.equal(entry.default.id, 'snfx-board-publisher');
         assert.equal(typeof consumer.createActionConsumer, 'function');
         assert.equal(consumer.testing.executionPermission({
@@ -205,6 +208,29 @@ async function main() {
           assert.equal(services.length, nativePrimary ? 2 : 3);
           assert.equal(methods.length, 1, 'explicit site drafting adapter is retained');
         }
+        const expected = ${JSON.stringify(CATALOG.map(({ id, title }) => ({ id, title })))};
+        const catalog = {
+          version: 1, catalog: expected.map(widget => ({ ...widget, enabled: true })),
+          widgetPresentation: { type: 'widget.present', version: 1 }, boards: { personas: [] },
+        };
+        const tools = new Map();
+        let reads = 0;
+        registerPresentationTools({ registerTool(tool) { tools.set(tool.name, tool); } }, {
+          endpoint: 'https://presentation.invalid/api/frost/boards', token: 'x'.repeat(32),
+          fetchImpl: async () => { reads++; return { ok: true, json: async () => catalog }; },
+        });
+        assert.equal(reads, 0, 'Packaged target registration must not read source data');
+        const present = tools.get('presentation_present_widget');
+        assert.deepEqual(present.parameters.properties.widgetId.oneOf,
+          expected.map(({ id, title }) => ({ const: id, title })),
+          'The standalone target schema must include the complete maintained app catalogue');
+        for (const widget of expected) {
+          const shown = await present.execute('fixture', { widgetId: widget.id, behavior: ['open'] });
+          assert.equal(shown.details.presentation.widgetId, widget.id);
+          assert.equal(shown.details.acknowledgement, 'Opening the ' + widget.title + ' view.');
+        }
+        catalog.catalog[0].enabled = false;
+        await assert.rejects(present.execute('fixture', { widgetId: expected[0].id, behavior: ['open'] }), /disabled/);
         require(${JSON.stringify(path.join(extension, 'safe-mcp-catalogue.cjs'))}).loadPolicy();
         console.log('STANDALONE_ENTRY_AND_CONSUMER_IMPORT=ok');
       })().catch(error => { console.error(error); process.exitCode = 1; });
@@ -217,6 +243,17 @@ async function main() {
     const complete = probe();
     assert.strictEqual(complete.status, 0, complete.stderr);
     assert.match(complete.stdout, /STANDALONE_ENTRY_AND_CONSUMER_IMPORT=ok/);
+    const catalogFile = path.join(extension, 'widget-catalog.cjs');
+    const savedCatalog = fs.readFileSync(catalogFile);
+    fs.writeFileSync(catalogFile, `module.exports = { CATALOG: ${JSON.stringify(CATALOG.slice(1))} };\n`);
+    try {
+      const stale = probe();
+      assert.strictEqual(stale.status, 1, stale.stderr);
+      assert.match(stale.stderr, /complete maintained app catalogue/);
+      assert.doesNotMatch(stale.stdout, /STANDALONE_ENTRY_AND_CONSUMER_IMPORT=ok/);
+    } finally {
+      fs.writeFileSync(catalogFile, savedCatalog);
+    }
     for (const dependency of [
       'safe-mcp-catalogue.cjs',
       'hearth-messaging-contract.cjs',
@@ -243,7 +280,7 @@ async function main() {
     const restored = probe();
     assert.strictEqual(restored.status, 0, restored.stderr);
     assert.match(restored.stdout, /STANDALONE_ENTRY_AND_CONSUMER_IMPORT=ok/);
-    console.log('OpenClaw standalone package: entry/consumer import, exact policy, missing-dependency controls, restoration passed (host SDK fixture only).');
+    console.log('OpenClaw standalone package: imports, current presentation targets, stale-catalogue/missing-dependency controls, restoration passed (host SDK fixture only).');
   } finally {
     fs.rmSync(packageRoot, { recursive: true, force: true });
   }
