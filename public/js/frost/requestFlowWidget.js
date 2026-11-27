@@ -161,12 +161,19 @@ export function mountFrostRequestFlowWidget(host, signal, { native = false } = {
   picker.setAttribute('aria-label', 'Request journey');
   const evidence = document.createElement('p');
   evidence.className = 'frost-request-flow-request';
+  const evidenceDisclosure = document.createElement('details');
+  evidenceDisclosure.className = 'frost-request-evidence';
+  const evidenceInfo = document.createElement('summary');
+  evidenceInfo.textContent = '\u24d8';
+  evidenceInfo.setAttribute('aria-label', 'Request evidence and limitations');
+  evidenceDisclosure.append(evidenceInfo, evidence);
   const handoffs = document.createElement('div');
   handoffs.className = 'frost-request-flow-handoffs';
   if (native) {
     root.dataset.native = 'true';
     root.insertBefore(picker, track);
-    root.append(handoffs, evidence);
+    head.append(evidenceDisclosure);
+    root.append(handoffs);
   }
 
   const drawTrack = detail => {
@@ -240,6 +247,7 @@ export function mountFrostRequestFlowWidget(host, signal, { native = false } = {
         handoffs.appendChild(row);
       }
       evidence.textContent = journey.notes.join(' ');
+      evidenceInfo.title = evidence.textContent;
     } catch (error) {
       if (revision !== generation || destroyed || signal?.aborted) return;
       lastNativeRender = '';

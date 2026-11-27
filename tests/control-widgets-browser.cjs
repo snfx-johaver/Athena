@@ -121,6 +121,88 @@ async function connect(url) {
   return { send, evaluate, wait, exceptions, close: () => socket.close() };
 }
 
+async function verifyRefinements(client, capture) {
+  await client.evaluate(`(async()=>{
+    const [{createThemeSelectorWidget},{createMediaWidget},{mountFrostRequestFlowWidget}]=await Promise.all([
+      import('/js/frost/themeSelectorWidget.js'),import('/js/frost/mediaWidgets.js'),import('/js/frost/requestFlowWidget.js')]);
+    const holder=document.createElement('div');holder.id='refinements-fixture';
+    holder.style.cssText='position:fixed;inset:20px auto auto 20px;z-index:99999;display:flex;gap:12px;align-items:start;zoom:1.25';
+    document.body.append(holder);
+    const themes=['fox','star','leaf','cpu'].map(id=>({id,name:id,icons:{site:id}}));
+    let selected='fox';
+    window.fixtureTheme=createThemeSelectorWidget({fetch:async(url,options)=>{
+      if(options?.method==='PUT')selected=JSON.parse(options.body).themeId;
+      return {ok:true,json:async()=>url.endsWith('/themes')?themes:{design:{themeId:selected}}};
+    }});
+    window.fixtureMusic=createMediaWidget('spotify',{fetch:async(url,options)=>{
+      const operation=url.split('/').at(-1);
+      return {ok:true,json:async()=>({provider:'spotify',operation,...(operation==='library'?{items:[],nextOffset:null}:
+        {devices:[],status:{title:'Synthetic song',artist:'Fixture',state:'Paused',playing:false,volume:null},checkedAt:new Date().toISOString()})})};
+    }});
+    const activity=document.createElement('section');activity.className='frost-cc-widget frost-cc-panel';
+    activity.innerHTML='<h2 class="frost-cc-title">Activity</h2><div class="flow-host"></div>';
+    for(const panel of [fixtureTheme.element,fixtureMusic.element,activity]){
+      panel.classList.add('frost-cc-widget');panel.style.cssText='width:320px;padding:14px;background:#12121c;container-type:inline-size';holder.append(panel);
+    }
+    window.fixtureFlow=mountFrostRequestFlowWidget(activity.querySelector('.flow-host'),new AbortController().signal,{native:true});
+    fixtureMusic.start();
+    const disclosure=activity.querySelector('.frost-request-evidence');
+    disclosure.querySelector('p').textContent='Actual model was not reported. No native tool calls were observed. Effects and delegated work are not confirmed.';
+    document.querySelector('[data-widget-id="clock"] .frost-cc-clock-face').click();
+    window.fixtureTickContexts=0;window.fixtureTicks=0;
+    window.fixtureOriginalAudio=window.AudioContext;
+    window.AudioContext=class extends fixtureOriginalAudio {
+      constructor(...args){super(...args);fixtureTickContexts++}
+      createOscillator(){fixtureTicks++;return super.createOscillator()}
+    };
+    localStorage.setItem('frost:audio-muted','true');
+  })()`);
+  await client.wait(`document.querySelectorAll('#refinements-fixture .frost-theme-choice').length===4`, 'theme fixture loaded');
+  const geometry = await client.evaluate(`(()=>{
+    const dial=document.querySelector('#refinements-fixture .frost-theme-dial'),r=dial.getBoundingClientRect();
+    const choices=[...dial.querySelectorAll('button')];
+    const info=document.querySelector('#refinements-fixture .frost-request-evidence');
+    return {x:r.x+r.width/2,y:r.y+r.height/2,
+      targets:choices.every(x=>x.getBoundingClientRect().width>=44 && x.getBoundingClientRect().height>=44),
+      icons:new Set(choices.map(x=>x.querySelector('path').getAttribute('d'))).size,
+      touch:getComputedStyle(dial).touchAction,
+      evidenceHidden:!info.open && info.querySelector('p').getBoundingClientRect().height===0,
+      evidenceDisplay:getComputedStyle(info.querySelector('p')).display,
+      gradient:getComputedStyle(document.querySelector('.frost-cc-clock-colon')).backgroundImage};
+  })()`);
+  assert(geometry.targets, JSON.stringify(geometry));
+  assert.equal(geometry.icons, 4);
+  assert.equal(geometry.touch, 'none');
+  assert(geometry.evidenceHidden, JSON.stringify(geometry));
+  assert.match(geometry.gradient, /linear-gradient/);
+  const spin = async () => {
+    const points = [ {x:geometry.x+65,y:geometry.y}, {x:geometry.x+40,y:geometry.y+50}, {x:geometry.x,y:geometry.y+65} ];
+    await client.send('Input.dispatchTouchEvent', {type:'touchStart',touchPoints:[points[0]]});
+    for(const point of points.slice(1))await client.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:[point]});
+    await client.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]});
+    await pause(250);
+  };
+  assert.equal(await client.evaluate('fixtureTicks'),0,'Load never plays sound');
+  await spin();
+  assert.equal(await client.evaluate('fixtureTicks'),0,'Trusted touch respects Frost mute');
+  await client.evaluate(`localStorage.setItem('frost:audio-muted','false')`);
+  await spin();
+  assert(await client.evaluate('fixtureTicks>0'),'Trusted touch crossing a detent produces a native oscillator tick');
+  const minimized = await client.evaluate(`(()=>{
+    const panel=fixtureMusic.element,body=panel.querySelector('.frost-media-library-body');
+    panel.querySelector('[aria-label="Minimize music library"]').click();
+    const hidden=body.getBoundingClientRect().height===0 && panel.querySelector('.frost-media-now').getBoundingClientRect().height>0;
+    panel.querySelector('[aria-label="Expand music library"]').click();
+    const restored=body.getBoundingClientRect().height>0;
+    document.querySelector('#refinements-fixture .frost-request-evidence summary').click();
+    return {hidden,restored,evidenceVisible:document.querySelector('#refinements-fixture .frost-request-evidence p').getBoundingClientRect().height>0};
+  })()`);
+  assert(minimized.hidden && minimized.restored && minimized.evidenceVisible);
+  await capture('theme-music-evidence-refinements');
+  await client.evaluate(`fixtureMusic.stop();fixtureFlow.destroy();document.getElementById('refinements-fixture').remove();window.AudioContext=fixtureOriginalAudio`);
+  return { ...geometry, ...minimized, trustedTouchTick: true, mutedTouchSilent: true };
+}
+
 async function main() {
   const browserPath = process.env.CONTROL_WIDGET_BROWSER || (process.platform === 'win32'
     ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : '/usr/bin/chromium');
@@ -137,7 +219,7 @@ async function main() {
     let debugPort;
     for (let i = 0; i < 100; i++) {
       try { debugPort = Number((await fs.readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]); if (debugPort) break; }
-      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      catch (error) { if (!['ENOENT', 'EBUSY'].includes(error.code)) throw error; }
       await pause(100);
     }
     assert(debugPort, 'Headless browser must expose its own isolated debugger');
@@ -194,6 +276,12 @@ async function main() {
       await client.evaluate(`[...document.querySelectorAll('.frost-control-widget')].forEach(x=>x.closest('[data-widget-id]').parentElement.scrollTop=0)`);
     };
     const badge = `let badge=document.getElementById('fixture-badge'); if(!badge){badge=document.createElement('span');badge.id='fixture-badge';badge.style.cssText='position:fixed;right:16px;bottom:12px;z-index:99999;background:#202a3c;color:white;font:12px sans-serif;padding:8px;border-radius:6px';badge.textContent='Synthetic fixture data · not live';document.body.append(badge)}`;
+    if (process.env.CONTROL_WIDGET_REFINEMENTS_ONLY === 'true') {
+      await client.send('Page.navigate', { url: base });
+      await client.wait('document.querySelectorAll(".frost-control-widget").length === 5', 'real widget fixture');
+      console.log(JSON.stringify({ passed: true, refinements: await verifyRefinements(client, capture) }, null, 2));
+      return;
+    }
     await client.send('Page.navigate', { url: base + '?baseline=1' });
     await client.wait('!!window.Frost && !!document.querySelector(".frost-cc-surface")', 'real Frost baseline');
     await client.evaluate(badge);
@@ -206,6 +294,7 @@ async function main() {
     const visuals = await verifyVisuals();
     await client.send('Page.navigate', { url: base });
     await client.wait('document.querySelectorAll(".frost-control-widget").length === 5 && [...document.querySelectorAll(".frost-control-widget")].every(x=>x.getAttribute("aria-busy")==="false")', 'five native cards');
+    const refinements = await verifyRefinements(client, capture);
     await client.evaluate(badge);
     assert.equal(await client.evaluate('document.querySelectorAll(".frost-control-widget").length'), 5);
     const typography = async theme => {
@@ -370,6 +459,33 @@ async function main() {
     await client.evaluate(`document.documentElement.dataset.theme='light'`);
     await pause(300); await capture('dashboard-after-light');
     await cardCaptures('dark'); await cardCaptures('light');
+    const layoutEvidence = [];
+    for (const width of [240, 320, 560, 800]) {
+      const layout = await client.evaluate(`(()=>{
+        const overlap=(a,b)=>a.left<b.right-1 && b.left<a.right-1 && a.top<b.bottom-1 && b.top<a.bottom-1;
+        return [...document.querySelectorAll('.frost-control-widget')].map(root=>{
+          const panel=root.closest('[data-widget-id]');panel.style.width='${width}px';
+          const graphic=root.querySelector('.frost-control-graphic').getBoundingClientRect();
+          const metrics=[...root.querySelectorAll('.frost-control-metrics > div')];
+          return {id:root.dataset.kind,width:panel.getBoundingClientRect().width,
+            metrics:metrics.length,sceneWidth:graphic.width,
+            overlap:metrics.some(x=>overlap(x.getBoundingClientRect(),graphic)),
+            noteOverlap:overlap(root.querySelector('.frost-control-visual-note').getBoundingClientRect(),graphic),
+            overflow:metrics.some(x=>x.scrollWidth>x.clientWidth+1),
+            icons:[...root.querySelectorAll('.frost-control-toolbar button')].every(x=>x.querySelector('svg') && x.getAttribute('aria-label'))};
+        });
+      })()`);
+      for (const item of layout) {
+        assert.equal(item.width, width);
+        assert(item.metrics > 0 && item.sceneWidth > 0, 'Measure actual rendered metric and scene cells');
+        assert.equal(item.overlap, false, item.id + ' metrics must occupy cells outside the scene at ' + width);
+        assert.equal(item.noteOverlap, false, 'Decorative disclaimer must not cover the illustration');
+        assert.equal(item.overflow, false, item.id + ' metric values must wrap at ' + width);
+        assert.equal(item.icons, true, 'Pause and refresh use labelled icon buttons');
+      }
+      layoutEvidence.push({ requestedWidth: width, cards: layout });
+    }
+    await client.evaluate(`[...document.querySelectorAll('.frost-control-widget')].forEach(x=>x.closest('[data-widget-id]').style.removeProperty('width'))`);
     async function verifyVisuals() {
       const visuals = await client.evaluate(`(async()=>{
       const {mountControlScene}=await import('/js/frost/controlWidgetScene.js?v=3');
@@ -422,7 +538,7 @@ async function main() {
         const adaptiveAnimated=states.at(-1).state==='animated' && states.at(-1).degraded
           && host.dataset.qualityFallback==='adaptive';
         scene.pause(true);
-        await new Promise(r=>setTimeout(r,180));
+        await new Promise(r=>setTimeout(r,1000));
         const frozen=host.querySelector('canvas').toDataURL(), drawCount=draws.length;
         await new Promise(r=>setTimeout(r,180));
         const paused=host.querySelector('canvas').toDataURL()===frozen && draws.length===drawCount;
@@ -479,6 +595,9 @@ async function main() {
         id + ' actually changes painted pixels');
     };
     for (const id of widgetIds) await mountedMotion(id);
+    await client.evaluate(`localStorage.setItem('snfx-visual-mode','cinematic');
+      window.dispatchEvent(new CustomEvent('snfx-visual-mode-change',{detail:'cinematic'}))`);
+    for (const id of widgetIds) await mountedMotion(id);
     await cardCaptures('dark');
     state = 'unavailable-vehicle';
     await client.evaluate(`document.querySelector('[data-widget-id="audi"] .frost-control-toolbar button[aria-label^="Refresh"]').click()`);
@@ -531,15 +650,24 @@ async function main() {
     await client.evaluate(`localStorage.setItem('snfx-visual-mode','cinematic');
       window.dispatchEvent(new CustomEvent('snfx-visual-mode-change',{detail:'cinematic'}))`);
     await pause(200); await capture('dashboard-reduced-motion-light');
+    for (const id of widgetIds) {
+      await client.evaluate(`document.querySelector('[data-widget-id="${id}"]').scrollIntoView({block:'center'})`);
+      await client.wait(`document.querySelector('[data-widget-id="${id}"] .frost-control-motion').textContent.includes('reduced motion')`, 'reduced motion suppression: ' + id);
+      await pause(250);
+      const frozen = await client.evaluate(`document.querySelector('[data-widget-id="${id}"] .frost-control-canvas').toDataURL()`);
+      await pause(250);
+      assert.equal(await client.evaluate(`document.querySelector('[data-widget-id="${id}"] .frost-control-canvas').toDataURL()`), frozen,
+        'Reduced motion freezes actual cinematic pixels: ' + id);
+    }
     state = 'offline';
-    await client.evaluate(`[...document.querySelectorAll('.frost-control-toolbar button')].filter(x=>x.textContent==='Refresh').forEach(x=>x.click())`);
+    await client.evaluate(`[...document.querySelectorAll('.frost-control-toolbar button')].filter(x=>x.getAttribute('aria-label')?.startsWith('Refresh')).forEach(x=>x.click())`);
     await client.wait(`[...document.querySelectorAll('.frost-control-widget')].every(x=>x.dataset.state==='unavailable')`, 'failed refresh visibly retains last-known state');
     await capture('dashboard-offline-light');
     state = 'current';
-    await client.evaluate(`[...document.querySelectorAll('.frost-control-toolbar button')].filter(x=>x.textContent==='Refresh').forEach(x=>x.click())`);
+    await client.evaluate(`[...document.querySelectorAll('.frost-control-toolbar button')].filter(x=>x.getAttribute('aria-label')?.startsWith('Refresh')).forEach(x=>x.click())`);
     await client.wait(`[...document.querySelectorAll('.frost-control-widget')].every(x=>x.dataset.state!=='unavailable' && x.getAttribute('aria-busy')==='false')`, 'refresh recovery');
     state = 'stale';
-    await client.evaluate(`[...document.querySelectorAll('.frost-control-toolbar button')].filter(x=>x.textContent==='Refresh').forEach(x=>x.click())`);
+    await client.evaluate(`[...document.querySelectorAll('.frost-control-toolbar button')].filter(x=>x.getAttribute('aria-label')?.startsWith('Refresh')).forEach(x=>x.click())`);
     await client.wait(`document.querySelector('[data-widget-id="audi"] .frost-control-widget').dataset.state==='stale'`, 'stale telemetry never current');
     await capture('dashboard-stale-light');
     state = 'current';
@@ -563,7 +691,7 @@ async function main() {
     const related = client.exceptions.filter(error => /controlWidget/.test(JSON.stringify(error)));
     assert.equal(related.length, 0, JSON.stringify(related));
     if (directory) await fs.writeFile(path.join(directory, 'dashboard-performance.json'), JSON.stringify(performance, null, 2));
-    console.log(JSON.stringify({ passed: true, captures: directory, visuals, performance, pageExceptions: client.exceptions.length }, null, 2));
+    console.log(JSON.stringify({ passed: true, captures: directory, visuals, refinements, layoutEvidence, reducedMotionStatic: true, performance, pageExceptions: client.exceptions.length }, null, 2));
   } finally {
     if (client) {
       try { await client.send('Browser.close'); } catch { browser.kill(); }

@@ -1,4 +1,4 @@
-import { widgetIcon } from './widgetIcons.js?v=3';
+import { widgetIcon } from './widgetIcons.js?v=4';
 import { resizeIcon } from './resizeIcon.js?v=2';
 
 export function validFloatingWidget(value) {

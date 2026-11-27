@@ -150,6 +150,29 @@ async function main() {
     assert.equal(converted.estimatedRangeKm, 160.9344);
     assert.equal(converted.chargingPowerKw, 7.4);
   });
+  await check('vehicle climate attributes preserve units and stale timestamps; unknown charge enums remain null', () => {
+    const states = structuredClone(fixtures.vehicleStates);
+    const charging = states.get(fixtures.vehicleMapping.charging);
+    for (const [state, expected] of [['notReadyForCharging', false], ['charging', null], ['unexpected', null], ['unknown', null]]) {
+      charging.state = state;
+      assert.equal(models.vehicleSnapshot(states, fixtures.vehicleMapping, now, 900).charging, expected);
+    }
+    const old = new Date(now - 3600000).toISOString();
+    states.set('climate.example_car', { state: 'heat', last_updated: old,
+      attributes: { temperature: 68, current_temperature: 59, temperature_unit: '\u00b0F' } });
+    const mapping = { ...fixtures.vehicleMapping, climateTarget: 'climate.example_car', cabinTemperature: 'climate.example_car' };
+    const snapshot = models.vehicleSnapshot(states, mapping, now, 900);
+    assert.equal(snapshot.climateTarget, 20);
+    assert.equal(snapshot.cabinTemperature, 15);
+    assert.equal(snapshot.lastUpdated, old);
+    assert.equal(snapshot.freshness.state, 'stale');
+    states.get('climate.example_car').attributes.current_temperature = null;
+    assert.equal(models.vehicleSnapshot(states, mapping, now, 900).cabinTemperature, null);
+    states.get('climate.example_car').attributes.current_temperature = true;
+    assert.equal(models.vehicleSnapshot(states, mapping, now, 900).cabinTemperature, null);
+    states.get('climate.example_car').attributes.temperature_unit = 'unsupported';
+    assert.equal(models.vehicleSnapshot(states, mapping, now, 900).climateTarget, null);
+  });
   await check('network projects actual health rates and latency without confusing speed tests, counters or invalid values', async () => {
     const { projectNetwork } = await import('../integrations/openclaw/snfx-unifi/client.mjs');
     const reads = ['health', 'devices', 'clients', 'networks'].map(fixtures.receipt);

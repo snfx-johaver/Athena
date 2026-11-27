@@ -35,6 +35,8 @@ export function createMediaWidget(provider, options = {}) {
     more: 'm6 9 6 6 6-6',
     music: 'M9 18V5l11-2v13M9 8l11-2M9 18a3 3 0 1 1-3-3h3M20 16a3 3 0 1 1-3-3h3',
     info: 'M12 11v6M12 7h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+    minimize: 'M5 12h14',
+    expand: 'M5 12h14M12 5v14',
     playlist: 'M3 5h14M3 10h14M3 15h7M16 15v6M13 18h6',
     album: 'M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0M15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
   };
@@ -140,6 +142,18 @@ export function createMediaWidget(provider, options = {}) {
   const libraryButtons = [];
   if (provider === 'spotify') {
     const libraryTabs = node('div', 'frost-media-library-tabs');
+    const libraryBody = node('div', 'frost-media-library-body');
+    let minimized = false;
+    const minimize = button('Minimize music library', 'minimize', () => {
+      minimized = !minimized;
+      libraryBody.hidden = minimized;
+      const label = minimized ? 'Expand music library' : 'Minimize music library';
+      minimize.title = label;
+      minimize.setAttribute('aria-label', label);
+      minimize.setAttribute('aria-expanded', String(!minimized));
+      minimize.replaceChildren(icon(minimized ? 'expand' : 'minimize'));
+    });
+    minimize.setAttribute('aria-expanded', 'true');
     for (const [value, label] of [['playlist', 'My playlists'], ['album', 'Saved albums']]) {
       const tab = button(label, value, () => void library(value, false), libraryTabs);
       tab.dataset.libraryType = value;
@@ -147,7 +161,9 @@ export function createMediaWidget(provider, options = {}) {
       libraryButtons.push(tab);
     }
     resultTitle = node('h3', 'frost-media-results-title', 'My playlists');
-    content.append(libraryTabs, resultTitle);
+    libraryTabs.appendChild(minimize);
+    content.append(libraryTabs, libraryBody);
+    libraryBody.appendChild(resultTitle);
     const form = node('form', 'frost-media-search');
     const queryLabel = node('label', 'frost-media-label', 'Search Spotify');
     query = node('input');
@@ -170,10 +186,10 @@ export function createMediaWidget(provider, options = {}) {
     form.prepend(queryLabel, typeLabel);
     results = node('div', 'frost-media-results');
     results.setAttribute('aria-label', 'My playlists');
-    more = button('More results', 'more', () => void (resultMode === 'library' ? library(browseType, true) : search(true)), content);
+    more = button('More results', 'more', () => void (resultMode === 'library' ? library(browseType, true) : search(true)), libraryBody);
     more.hidden = true;
-    content.insertBefore(form, more);
-    content.insertBefore(results, more);
+    libraryBody.insertBefore(form, more);
+    libraryBody.insertBefore(results, more);
     form.addEventListener('submit', event => { event.preventDefault(); void search(false); });
   }
   let active = false;

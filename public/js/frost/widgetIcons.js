@@ -1,4 +1,12 @@
 const paths = {
+  pause: 'M8 5v14M16 5v14',
+  play: 'm8 5 11 7-11 7Z',
+  lock: 'M5 10h14v11H5ZM8 10V7a4 4 0 0 1 8 0v3M12 14v3',
+  charge: 'M8 3v5M16 3v5M6 8h12v4a6 6 0 0 1-12 0ZM12 18v4',
+  power: 'm13 2-9 12h7l-1 8 10-13h-7Z',
+  info: 'M12 11v6M12 7h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+  fox: 'm3 3 4 3h10l4-3-2 13-7 6-7-6ZM7 11l2 2M17 11l-2 2M10 17h4l-2 2Z',
+  cpu: 'M6 6h12v12H6ZM9 9h6v6H9ZM9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4',
   todo: 'M9 5H5v16h14V5h-4M9 3h6v4H9ZM8 12l1 1 2-2M13 12h3M8 17l1 1 2-2M13 17h3',
   plus: 'M12 5v14M5 12h14',
   refresh: 'M20 5v6h-6M4 19v-6h6M6 7a7 7 0 0 1 12-1l2 5M18 17a7 7 0 0 1-12 1l-2-5',

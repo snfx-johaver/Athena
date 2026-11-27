@@ -702,12 +702,12 @@
   padding: 0;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 5px;
 }
 
 .frost-cc-act {
   border-left: 2px solid var(--accent);
-  padding-left: 10px;
+  padding-left: 6px;
 }
 
 /* The kinds are distinguishable, for the same reason the states are: a search
@@ -1315,7 +1315,7 @@
   position: relative;
   display: grid;
   place-items: center;
-  width: min(100%, 176px);
+  width: min(100%, 208px);
   aspect-ratio: 1;
   margin: 0 auto 2px;
   border: 1px solid color-mix(in srgb, var(--accent) 24%, var(--border));

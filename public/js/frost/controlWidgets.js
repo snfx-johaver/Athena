@@ -1,9 +1,10 @@
-import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=3';
+import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=4';
 import { getVisualMode } from './visualMode.js?v=1';
+import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=4';
 
 export const CONTROL_WIDGET_IDS = Object.freeze(['frost-awareness', 'autonomous-actions', 'ai-cost-usage', 'network', 'audi']);
 const titles = { 'frost-awareness': 'Frost Awareness', 'autonomous-actions': 'Autonomous Actions',
-  'ai-cost-usage': 'AI Cost & Usage', network: 'Network', audi: 'Audi' };
+  'ai-cost-usage': 'AI Cost & Usage', network: 'Network', audi: 'Car' };
 const node = (tag, className, text) => {
   const element = document.createElement(tag);
   if (className) element.className = className;
@@ -34,9 +35,15 @@ function button(label, action) {
   element.addEventListener('click', action);
   return element;
 }
-function metric(list, label, reading) {
+function metric(list, label, reading, icon) {
   const entry = node('div', 'frost-control-metric');
-  entry.append(node('dt', '', label), node('dd', '', reading));
+  const term = node('dt', '', label);
+  if (icon) {
+    term.replaceChildren(widgetIcon(icon));
+    term.title = label;
+    term.setAttribute('aria-label', label);
+  }
+  entry.append(term, node('dd', '', reading));
   list.append(entry);
 }
 function rows(container, entries) {
@@ -55,10 +62,13 @@ export async function mountControlWidget(host, signal, id) {
   motionStatus.setAttribute('role', 'status');
   const status = node('p', 'frost-control-message', 'Reading configured sources...');
   status.setAttribute('role', 'status');
-  const pause = button('Pause motion', () => {
+  const pause = widgetIconButton('Pause motion', 'pause', () => {
     paused = !paused; scene.pause(paused);
     pause.setAttribute('aria-pressed', String(paused));
-    pause.textContent = paused ? 'Resume motion' : 'Pause motion';
+    const label = paused ? 'Resume motion' : 'Pause motion';
+    pause.title = label;
+    pause.setAttribute('aria-label', label);
+    pause.replaceChildren(widgetIcon(paused ? 'play' : 'pause'));
   });
   pause.setAttribute('aria-pressed', 'false');
   const period = node('select', 'frost-control-period');
@@ -67,7 +77,7 @@ export async function mountControlWidget(host, signal, id) {
     const option = node('option', '', name.charAt(0).toUpperCase() + name.slice(1));
     option.value = name; period.append(option);
   }
-  const refresh = button('Refresh', () => read(id === 'frost-awareness'));
+  const refresh = widgetIconButton('Refresh ' + titles[id], 'refresh', () => read(id === 'frost-awareness'));
   refresh.setAttribute('aria-label', 'Refresh ' + titles[id]);
   toolbar.append(freshness, ...(id === 'ai-cost-usage' ? [period] : []), pause, refresh, motionStatus);
   const composition = node('div', 'frost-control-composition');
@@ -75,15 +85,15 @@ export async function mountControlWidget(host, signal, id) {
   const anchors = node('div', 'frost-control-anchors');
   const sceneHost = node('div', 'frost-control-scene');
   graphic.append(sceneHost, anchors);
-  graphic.append(node('span', 'frost-control-visual-note', id === 'network'
+  const visualNote = node('span', 'frost-control-visual-note', id === 'network'
     ? 'Ambient particles, not live traffic' : id === 'audi'
-      ? 'Illustrative vehicle, not live movement' : 'Ambient particles, not live activity'));
+      ? 'Illustrative vehicle, not live movement' : 'Ambient particles, not live activity');
   const content = node('div', 'frost-control-content');
   const primary = node('strong', 'frost-control-primary', 'Awaiting evidence');
   const briefing = node('div', 'frost-control-briefing');
   const metrics = node('dl', 'frost-control-metrics');
   content.append(primary, briefing, metrics);
-  composition.append(graphic, content);
+  composition.append(graphic, content, visualNote);
   const summary = node('p', 'frost-control-sr-summary');
   const detailsButton = button(id === 'frost-awareness' ? 'Why this?' : id === 'autonomous-actions' ? 'View history' : 'View details',
     () => { selectedLine = null; usagePath = []; openDetails(); });
@@ -184,10 +194,10 @@ export async function mountControlWidget(host, signal, id) {
       if (!stale) status.textContent = 'Controller snapshot \u00b7 ' + (data.partial ? 'partial inventory' : 'bounded read-only inventory');
     } else {
       primary.textContent = value(data.batterySoc, '%');
-      metric(metrics, 'Range', value(data.estimatedRangeKm, ' km'));
-      metric(metrics, 'Lock', data.lockState || 'Unknown');
-      metric(metrics, 'Charge', data.charging === true ? 'Charging' : data.charging === false ? data.pluggedIn === true ? 'Plugged in, idle' : 'Not charging' : 'Unknown');
-      metric(metrics, 'Power', value(data.chargingPowerKw, ' kW', 1));
+      metric(metrics, 'Range', value(data.estimatedRangeKm, ' km'), 'route');
+      metric(metrics, 'Lock', data.lockState || 'Unknown', 'lock');
+      metric(metrics, 'Charge', data.charging === true ? 'Charging' : data.charging === false ? data.pluggedIn === true ? 'Plugged in, idle' : 'Not charging' : 'Unknown', 'charge');
+      metric(metrics, 'Power', value(data.chargingPowerKw, ' kW', 1), 'power');
       const actions = node('div', 'frost-control-vehicle-actions');
       for (const label of ['Lock', 'Climate', 'Charging']) {
         const control = button(label, () => {});

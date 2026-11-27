@@ -635,6 +635,17 @@ test('real Spotify widget loads playlists by default and applies slider changes 
     assert.deepEqual(calls[1].body, { type: 'playlist', offset: 0 });
     assert.equal(calls.some(call => call.operation === 'search'), false);
     const panel = widget.element;
+    const libraryBody = panel.querySelectorAll('.frost-media-library-body')[0];
+    const minimize = panel.querySelectorAll('button').find(button => button.title === 'Minimize music library');
+    const beforeMinimize = calls.length;
+    minimize.fire('click');
+    assert.equal(libraryBody.hidden, true);
+    assert.equal(minimize.getAttribute('aria-expanded'), 'false');
+    assert.equal(!!panel.querySelectorAll('.frost-media-now')[0].hidden, false);
+    minimize.fire('click');
+    assert.equal(libraryBody.hidden, false);
+    assert.equal(minimize.getAttribute('aria-expanded'), 'true');
+    assert.equal(calls.length, beforeMinimize, 'Library minimization never changes playback or makes native calls');
     const cover = panel.querySelectorAll('img')[0];
     assert.equal(cover.getAttribute('src'), artwork);
     assert.equal(cover.hidden, false);
