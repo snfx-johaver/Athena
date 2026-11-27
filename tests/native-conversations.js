@@ -57,12 +57,22 @@ async function backend() {
     ];
     const calls = [];
     let staleThinkingReadback = false;
+    let canonicalDefaultReceipt = false;
+    let foreignResolvedReceipt = false;
     let staleModelReadback = false;
     let stops = 0;
+    let worktreeAvailable = true;
+    let checkoutRefreshing = false;
     const request = async (method, params) => {
       calls.push({ method, params });
       if (method === 'agents.list') return { defaultId: 'main',
         agents: [{ id: 'main', name: 'Frost', identity: { avatarUrl: 'PRIVATE_BLOB' } }, { id: 'forge', name: 'Forge' }] };
+      if (method === 'projects.list') return { projects: [{ id: 'workspace:fixture-main',
+        displayName: 'Fixture repository', source: 'workspace', repoRoot: '/PRIVATE_PROJECT_ROOT' }] };
+      if (method === 'projects.checkoutOptions') {
+        assert.deepEqual(params, { projectId: 'workspace:fixture-main', agentId: 'main' });
+        return { current: true, worktree: worktreeAvailable, refreshing: checkoutRefreshing };
+      }
       if (method === 'sessions.list') {
         let selected = rows.filter(r => !r.archived && (!params.agentId || r.agentId === params.agentId)
           && (!params.excludeSubagents || r.classification !== 'subagent')
@@ -73,13 +83,19 @@ async function backend() {
       }
       if (method === 'sessions.describe') {
         const session = rows.find(r => r.key === params.key) || null;
-        if (staleModelReadback && session) return { session: { ...session, model: 'previous-model' } };
-        return { session: staleThinkingReadback && session ? { ...session, thinkingLevel: 'off' } : session };
+        return { session: staleThinkingReadback && session ? { ...session, thinkingLevel: 'off' }
+          : staleModelReadback && session ? { ...session, model: 'foreign-model' } : session };
       }
       if (method === 'sessions.create') {
         assert(!Object.hasOwn(params, 'message') && !Object.hasOwn(params, 'task'), 'Creation cannot infer');
         let target = rows.find(r => r.key === params.key);
         if (!target) { target = row(params.agentId, params.key, { displayName: params.displayName }); rows.push(target); }
+        if (params.projectId) {
+          assert.equal(params.worktreeSource, undefined, 'A selected source cannot also create an empty worktree');
+          assert.equal(params.worktree, true);
+          target.projectId = params.projectId;
+          target.worktree = { id: 'selected-project-tree', repoRoot: '/PRIVATE_PROJECT_ROOT' };
+        }
         return { ok: true, key: target.key, sessionId: target.sessionId, runStarted: false };
       }
       if (method === 'sessions.patch') {
@@ -93,12 +109,19 @@ async function backend() {
           target.modelOverride = params.model ? params.model.slice(slash + 1) : undefined;
           target.modelProvider = target.providerOverride;
           target.model = target.modelOverride;
-          target.modelOverrideSource = params.model ? 'user' : undefined;
+          target.modelOverrideSource = params.model ? 'user' : null;
+          if (canonicalDefaultReceipt && params.model) {
+            delete target.providerOverride;
+            delete target.modelOverride;
+            target.modelOverrideSource = null;
+          }
         }
         if (Object.hasOwn(params, 'thinkingLevel')) {
           target.thinkingLevel = params.thinkingLevel || undefined;
         }
-        return { ok: true, key: target.key, entry: target };
+        return { ok: true, key: target.key, entry: target,
+          ...(canonicalDefaultReceipt ? { resolved: { modelProvider: target.modelProvider,
+            model: foreignResolvedReceipt ? 'foreign-model' : target.model } } : {}) };
       }
       if (method === 'chat.history') {
         const target = rows.find(r => r.key === params.sessionKey);
@@ -110,7 +133,8 @@ async function backend() {
     };
     const service = createNativeConversations({
       repository, connect: async () => ({ request, stop() { stops++; },
-        methods: ['agents.list', 'sessions.list', 'sessions.describe', 'sessions.create', 'sessions.patch', 'chat.history'] }),
+        methods: ['agents.list', 'sessions.list', 'sessions.describe', 'sessions.create', 'sessions.patch', 'chat.history',
+          'projects.list', 'projects.checkoutOptions'] }),
       validateModel: async () => ({ ok: true }),
     });
     const list = await service.list('alice');
@@ -125,7 +149,25 @@ async function backend() {
       'Protected main conversations must never be sent to native archive');
     assert(!JSON.stringify(list).includes('PRIVATE_BLOB'), 'Directory must not relay agent config/avatar blobs');
     assert(list.conversations.some(c => c.channel === 'signal'), 'Human channel conversations are included');
-    assert.equal((await service.list('alice', { includeBackground: true })).conversations.length, 5);
+    rows[0].worktree = { id: 'fixture-worktree', repoRoot: '/native/private/fixture-repository' };
+    rows[2].worktree = { id: 'second-worktree', repoRoot: '/native/private/fixture-repository' };
+    rows[3].parentSessionKey = rows[1].key;
+    rows[4].parentSessionKey = 'agent:main:parent-not-on-this-page';
+    const background = await service.list('alice', { includeBackground: true });
+    assert.equal(background.conversations.length, 5);
+    const rootProject = background.conversations.find(value => value.id === old.id);
+    const siblingProject = background.conversations.find(value => value.channel === 'signal');
+    assert.equal(rootProject.project.sourceName, 'fixture-repository');
+    assert.equal(rootProject.project.sourceId, siblingProject.project.sourceId, 'native source identity groups distinct worktrees');
+    assert.equal(background.conversations.find(value => value.classification === 'subagent').parentId,
+      background.conversations.find(value => value.agentId === 'forge' && value.isMain).id);
+    assert.equal(background.conversations.find(value => value.classification === 'cron').parentOutsidePage, true);
+    assert(!JSON.stringify(background).includes('/native/private'), 'navigation does not expose host workspace paths');
+    assert(!JSON.stringify(background).includes('agent:main:parent-not-on-this-page'), 'unlisted parents are not guessed or disclosed');
+    delete rows[0].worktree;
+    delete rows[2].worktree;
+    delete rows[3].parentSessionKey;
+    delete rows[4].parentSessionKey;
     const binding = await repository.getMetadata('alice', old.id);
     assert.equal(binding.native_session_key, oldKey);
     assert.equal(binding.native_session_id, rows[0].sessionId);
@@ -154,14 +196,42 @@ async function backend() {
     const forge = await service.create('alice', { agentId: 'forge', creationId: crypto.randomUUID(),
       key: 'agent:main:client-forgery', owner: 'bob' });
     assert.equal(forge.agentId, 'forge');
+    const directory = await service.projects('alice');
+    assert.deepEqual(directory.projects, [{ id: 'workspace:fixture-main', name: 'Fixture repository', source: 'workspace' }]);
+    assert(!JSON.stringify(directory).includes('PRIVATE_PROJECT_ROOT'));
+    const sourceInput = { agentId: 'main', experience: 'code', projectId: 'workspace:fixture-main', creationId: crypto.randomUUID() };
+    const creationsBeforeProject = calls.filter(call => call.method === 'sessions.create').length;
+    await assert.rejects(service.create('alice', { ...sourceInput, projectId: '/unlisted/browser/path' }),
+      error => error.status === 400);
+    worktreeAvailable = false;
+    await assert.rejects(service.create('alice', sourceInput), error => error.status === 409);
+    checkoutRefreshing = true;
+    await assert.rejects(service.create('alice', sourceInput), error => error.status === 503 && /refreshing/.test(error.message));
+    checkoutRefreshing = false;
+    assert.equal(calls.filter(call => call.method === 'sessions.create').length, creationsBeforeProject,
+      'Unknown paths and non-Git folders must not dispatch native creation');
+    worktreeAvailable = true;
+    const project = await service.create('alice', sourceInput);
+    assert.equal(project.project.sourceId, sourceInput.projectId);
+    assert.equal(project.project.sourceName, 'Fixture repository');
+    const projectList = await service.list('alice');
+    assert.equal(projectList.conversations.find(value => value.id === project.id).project.sourceName, 'Fixture repository');
     const createdBinding = await repository.getMetadata('alice', forge.id);
     assert(createdBinding.native_session_key.startsWith('agent:forge:snfx-web-'));
-    const modelOn = await service.patch('alice', forge.id, { model: 'vllm/local-fixture' });
-    assert.equal(modelOn.conversation.effectiveModel, 'vllm/local-fixture');
+    await service.patch('alice', forge.id, { model: 'vllm/local-fixture' });
+    canonicalDefaultReceipt = true;
+    const normalized = await service.patch('alice', forge.id, { model: 'vllm/local-fixture' });
+    assert.equal(normalized.conversation.model, '', 'Stock can normalize its current default to Auto');
+    assert.equal(normalized.conversation.effectiveModel, 'vllm/local-fixture');
+    foreignResolvedReceipt = true;
+    await assert.rejects(service.patch('alice', forge.id, { model: 'vllm/local-fixture' }),
+      error => error.status === 502 && /model change/.test(error.message));
+    foreignResolvedReceipt = false;
     staleModelReadback = true;
     await assert.rejects(service.patch('alice', forge.id, { model: 'vllm/local-fixture' }),
-      error => error.status === 502 && /readback/.test(error.message));
+      error => error.status === 502 && /model readback/.test(error.message));
     staleModelReadback = false;
+    canonicalDefaultReceipt = false;
     await service.patch('alice', forge.id, { model: '' });
     const thinkingOn = await service.patch('alice', forge.id, { thinkingLevel: 'low' });
     assert.equal(thinkingOn.conversation.thinkingLevel, 'low');

@@ -9324,10 +9324,38 @@
             throw error;
           });
       }
+      var nativeProjectSelect;
+      var nativeProjectsReady = false;
+      function loadNativeProjects() {
+        if (nativeProjectsReady) return Promise.resolve();
+        var projectScope = mcpAccountScope;
+        return fetch('/api/frost/native-projects', { credentials: 'same-origin', cache: 'no-store' })
+          .then(function(response) {
+            if (!response.ok) throw new Error('Native projects could not be loaded (HTTP ' + response.status + ').');
+            return response.json();
+          }).then(function(data) {
+            if (projectScope !== mcpAccountScope) throw new Error('Account changed while loading native projects.');
+            if (!Array.isArray(data.projects) || data.projects.some(function(project) {
+              return !project || typeof project.id !== 'string' || typeof project.name !== 'string';
+            })) throw new Error('Invalid native project directory.');
+            nativeProjectSelect.replaceChildren();
+            var empty = document.createElement('option');
+            empty.value = '';
+            empty.textContent = 'Empty Code project';
+            nativeProjectSelect.appendChild(empty);
+            data.projects.forEach(function(project) {
+              var option = document.createElement('option');
+              option.value = project.id;
+              option.textContent = project.name;
+              nativeProjectSelect.appendChild(option);
+            });
+            nativeProjectsReady = true;
+          });
+      }
       async function switchExperience(name) {
         if (!nativeConversationMode || experienceSwitching || chatInFlight || historyClearing
             || pendingConversationCreation) return;
-        if (name === experience && (name !== 'code' || codeModelsReady)) return;
+        if (name === experience && (name !== 'code' || codeModelsReady && nativeProjectsReady)) return;
         experienceSwitching = true;
         var switchScope = mcpAccountScope;
         Object.keys(experienceButtons).forEach(function(key) { experienceButtons[key].disabled = true; });
@@ -9348,6 +9376,7 @@
           nativeLoadedMessages = [];
           experience = name;
           panel.dataset.experience = name;
+          if (nativeProjectSelect) nativeProjectSelect.hidden = name !== 'code';
           Object.keys(experienceButtons).forEach(function(key) {
             experienceButtons[key].setAttribute('aria-pressed', String(key === name));
           });
@@ -9364,8 +9393,10 @@
           if (name === 'code') {
             if (!codeWorkspace) codeWorkspace = window.SNFXCodeWorkspace.mount(panel, {
               fetch: window.snfxCsrfFetch,
+              registerWidget: function(element) { return window.Frost.registerCodeWorkspace(element); },
             });
             await loadCodeModels();
+            await loadNativeProjects();
           }
           if (switchScope !== mcpAccountScope) return;
           renderInteractionMode();
@@ -9413,6 +9444,11 @@
         nativeAgentSelect.className = 'frost-history-filter';
         nativeAgentSelect.setAttribute('aria-label', 'Agent for a new conversation');
         newConversationBtn.before(nativeAgentSelect);
+        nativeProjectSelect = document.createElement('select');
+        nativeProjectSelect.className = 'frost-history-filter';
+        nativeProjectSelect.setAttribute('aria-label', 'Source for a new Code project');
+        nativeProjectSelect.hidden = experience !== 'code';
+        newConversationBtn.before(nativeProjectSelect);
         var nativeFilter = document.createElement('label');
         nativeFilter.className = 'frost-history-filter';
         var backgroundCheckbox = document.createElement('input');
@@ -9526,6 +9562,28 @@
           : nativeConversationMode ? 'No conversations in this view. Choose an agent to start one.'
             : 'No saved chats yet. Start a message to create one.');
         var groups = Object.create(null);
+        var projectGroups = Object.create(null);
+        var nativeRows = Object.create(null);
+        function conversationTarget(conversation) {
+          var fallback = groups[conversation.agentId] || historyList;
+          var project = conversation.project;
+          if (!project || typeof project.sourceId !== 'string' || typeof project.sourceName !== 'string') return fallback;
+          var key = conversation.agentId + ':' + project.sourceId;
+          if (!projectGroups[key]) {
+            var group = document.createElement('section');
+            group.className = 'frost-history-project';
+            group.dataset.projectSource = project.sourceId;
+            var heading = document.createElement('h3');
+            heading.textContent = project.sourceName;
+            var sessions = document.createElement('div');
+            sessions.setAttribute('role', 'group');
+            sessions.setAttribute('aria-label', project.sourceName + ' sessions');
+            group.append(heading, sessions);
+            fallback.appendChild(group);
+            projectGroups[key] = sessions;
+          }
+          return projectGroups[key];
+        }
         if (nativeConversationMode) {
           nativeAgents.forEach(function(agent, index) {
             var group = document.createElement('section');
@@ -9589,7 +9647,8 @@
           var meta = document.createElement('span');
           meta.textContent = nativeConversationMode
             ? [conversation.isMain ? 'Main conversation' : conversation.channel,
-              conversation.classification, conversation.active ? 'Active' : ''].filter(Boolean).join(' · ')
+              conversation.classification, conversation.active ? 'Active' : '',
+              conversation.parentOutsidePage ? 'Parent outside this page' : ''].filter(Boolean).join(' · ')
             : window.SNFXChatHistoryState.modeLabel(conversation);
           button.appendChild(title);
           button.appendChild(meta);
@@ -9609,10 +9668,11 @@
           if (nativeConversationMode) {
             var row = document.createElement('div');
             row.className = 'frost-history-native-row';
+            nativeRows[conversation.id] = row;
             row.appendChild(button);
             if (conversation.isMain) {
               button.title = 'OpenClaw protects this main conversation from archiving. Use New chat for an archivable conversation.';
-              (groups[conversation.agentId] || historyList).appendChild(row);
+              conversationTarget(conversation).appendChild(row);
               return;
             }
             var archive = document.createElement('button');
@@ -9660,9 +9720,32 @@
               });
             });
             row.appendChild(archive);
-            (groups[conversation.agentId] || historyList).appendChild(row);
+            conversationTarget(conversation).appendChild(row);
           } else historyList.appendChild(button);
         });
+        if (nativeConversationMode) {
+          var byId = Object.create(null);
+          conversations.forEach(function(conversation) { byId[conversation.id] = conversation; });
+          var childLists = Object.create(null);
+          conversations.forEach(function(conversation) {
+            var parent = byId[conversation.parentId];
+            if (!parent || parent.id === conversation.id) return;
+            var visited = new Set([conversation.id]);
+            for (var ancestor = parent; ancestor; ancestor = byId[ancestor.parentId]) {
+              if (visited.has(ancestor.id)) return;
+              visited.add(ancestor.id);
+            }
+            if (!childLists[parent.id]) {
+              var children = document.createElement('div');
+              children.className = 'frost-history-child-sessions';
+              children.setAttribute('role', 'group');
+              children.setAttribute('aria-label', parent.title + ' sub-sessions');
+              nativeRows[parent.id].appendChild(children);
+              childLists[parent.id] = children;
+            }
+            childLists[parent.id].appendChild(nativeRows[conversation.id]);
+          });
+        }
         if (nativeConversationMode && nativeNextOffset !== null) {
           var more = document.createElement('button');
           more.type = 'button';
@@ -9888,6 +9971,9 @@
         if (experience === 'code' && !codeModelsReady) {
           return Promise.reject(new Error('Code models are unavailable. Retry the Code selector before sending.'));
         }
+        if (experience === 'code' && !nativeProjectsReady) {
+          return Promise.reject(new Error('Native projects are unavailable. Retry the Code selector before sending.'));
+        }
         if (nativeConversationMode && nativeHistoryLoadError) {
           return Promise.reject(new Error('OpenClaw history is unavailable. Open Chats to retry before sending.'));
         }
@@ -9909,11 +9995,17 @@
             provider: currentProvider,
             model: interactionMode === 'agent' && currentProvider === 'openclaw' ? selectedOpenclawModel : '',
             ...(nativeConversationMode ? { agentId: currentNativeAgentId, creationId: createNativeTurnId(),
-              title: String(firstContent || '').trim().slice(0, 120) } : {}),
+              title: String(firstContent || '').trim().slice(0, 120),
+              ...(experience === 'code' && nativeProjectSelect?.value ? { projectId: nativeProjectSelect.value } : {}) } : {}),
           }),
         }).then(function(response) {
-          if (!response.ok) throw new Error('Conversation could not be saved');
-          return response.json();
+          return response.json().then(function(payload) {
+            if (!response.ok) {
+              if (experience === 'code') nativeProjectsReady = false;
+              throw new Error(payload.error || 'Conversation could not be saved');
+            }
+            return payload;
+          });
         }).then(function(payload) {
           var savedId = payload.conversation.id;
           if (conversationGeneration !== browserConversationGeneration) return savedId;
@@ -10251,6 +10343,11 @@
           selectedOpenclawModel = experienceStore.model('chat');
           codeModelSelection = experienceStore.model('code');
           codeModelsReady = false;
+          nativeProjectsReady = false;
+          if (nativeProjectSelect) {
+            nativeProjectSelect.replaceChildren();
+            nativeProjectSelect.hidden = experience !== 'code';
+          }
           codeModelEntries = [];
           codeAutoModel = '';
           if (codeWorkspace) codeWorkspace.clear();

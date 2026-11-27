@@ -792,6 +792,7 @@ function memoryRepository() {
     const nativeTimings = { connectMs: 8, admissionMs: 2, sessionPreparationMs: 11,
       subscriptionMs: 3, dispatchMs: 5, dispatchToFirstStatusMs: 1,
       timeToFirstToolMs: 4, agentWaitMs: 13, requestMessageBytes: 37, totalMs: 42,
+      inputTokens: 1234, cachedTokens: 0, outputTokens: 12, providerStartMs: 6,
       prompt: 'MUST_NOT_PERSIST' };
     const service = createAgentFabric({
       env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
@@ -819,6 +820,9 @@ function memoryRepository() {
     assert.equal(progress.metadata.milestoneElapsedMs, 24);
     assert.equal(progress.metadata.nativeTimings.requestMessageBytes, 37);
     assert.equal(projection.metadata.nativeTimings.totalMs, 42);
+    assert.equal(projection.metadata.nativeTimings.inputTokens, 1234);
+    assert.equal(projection.metadata.nativeTimings.cachedTokens, 0);
+    assert.equal(projection.metadata.nativeTimings.outputTokens, 12);
     assert.equal(Object.hasOwn(projection.metadata.nativeTimings, 'prompt'), false);
     assert.doesNotMatch(JSON.stringify(repository.events), /Private prompt|MUST_NOT_PERSIST/);
   });

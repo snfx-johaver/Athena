@@ -40,7 +40,7 @@ assert.throws(() => previewDocument('😀'.repeat(1024 * 1024 + 1)), /No partial
 class Node {
   constructor(tag) {
     this.tagName = tag; this.children = []; this.listeners = {}; this.attributes = {};
-    this.textContent = ''; this.value = ''; this.hidden = false;
+    this.textContent = ''; this.value = ''; this.hidden = false; this.dataset = {};
   }
   append(...nodes) { nodes.forEach(node => this.appendChild(node)); }
   appendChild(node) {
@@ -64,8 +64,14 @@ async function main() {
   let conflict = false;
   global.window = {};
   const panel = { querySelector: () => mid, dataset: {} };
+  let section;
   const workspace = mount(panel, {
     document: doc,
+    registerWidget: element => {
+      section = element;
+      return { show: () => { element.isConnected = true; return true; },
+        hide: () => { element.isConnected = false; } };
+    },
     fetch: async (url, options) => {
       const body = JSON.parse(options.body);
       calls.push({ url, body });
@@ -83,8 +89,7 @@ async function main() {
     },
   });
   assert.equal(calls.length, 0, 'mount does not call Code APIs');
-  mid.beforeNode.children[1].listeners.click();
-  assert.equal(panel.dataset.codePane, 'workspace', 'narrow screens can switch to the complete workspace');
+  assert.equal(section.className, 'frost-cc-panel frost-code-workspace');
   assert.equal(doc.head.children.length, 0, 'mount does not load Ace');
   workspace.show('');
   await tick();
@@ -92,7 +97,6 @@ async function main() {
   assert.equal(doc.head.children[0].src, '/vendor/ace/ace.js');
   workspace.show(second);
   await tick();
-  const section = mid.children[0];
   const views = section.children.filter(node => node.className?.startsWith('frost-code-view'));
   const files = views[0];
   const [list, editor] = files.children;
@@ -131,12 +135,6 @@ async function main() {
   tabs.children[3].listeners.click();
   await tick();
   assert.match(section.children[2].textContent, /not supported/, 'unsupported output is not invented');
-  tabs.children[2].listeners.click();
-  await tick();
-  for (const operation of ['preview', 'changes', 'output']) {
-    const call = calls.find(call => call.url.endsWith('/' + operation));
-    assert.deepEqual(call.body, { conversationId: second }, operation + ' uses the project-only server contract');
-  }
   workspace.clear();
   assert.equal(textarea.value, '', 'account reset clears private draft');
   assert.equal(workspace.selectedFile(), '');

@@ -113,7 +113,10 @@ async function connect(url) {
   };
   const wait = async (expression, label) => {
     for (let i = 0; i < 100; i++) { if (await evaluate(expression)) return; await pause(150); }
-    throw new Error('Browser condition failed: ' + label + '\n' + JSON.stringify(await evaluate('({html:document.body.innerText.slice(0,4000),widgets:[...document.querySelectorAll("[data-widget-id]")].map(x=>x.dataset.widgetId)})')));
+    throw new Error('Browser condition failed: ' + label + '\n' + JSON.stringify({
+      page: await evaluate('({url:location.href,readyState:document.readyState,html:document.body.innerText.slice(0,4000),widgets:[...document.querySelectorAll("[data-widget-id]")].map(x=>x.dataset.widgetId)})'),
+      exceptions: exceptions.slice(-5),
+    }));
   };
   return { send, evaluate, wait, exceptions, close: () => socket.close() };
 }
