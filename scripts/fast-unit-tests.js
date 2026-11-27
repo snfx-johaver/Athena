@@ -18,6 +18,8 @@ const suites = [
   'product-modules.js',
   'frost-simple-commands.js',
   'frost-native-entry.js',
+  'media-model-policy.js',
+  'media-capture.js',
   'openclaw-conversation.js',
   'plugin-effect-async-probe.mjs',
   'plugin-effect-async-consumers.mjs',

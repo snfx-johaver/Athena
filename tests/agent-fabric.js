@@ -506,6 +506,70 @@ function memoryRepository() {
     assert.equal(legacyCalls, 0, 'queued native tasks cannot fall back to the legacy planner');
   });
 
+  await check('native image turns validate fresh model requirements before admission or queueing', async () => {
+    const crypto = require('crypto');
+    const { normalizeModels, validateModelCatalogue } = require('../lib/openclawModels');
+    for (const experience of ['chat', 'agent', 'code']) {
+      for (const type of ['image', 'file']) {
+        const repository = memoryRepository();
+        const order = [];
+        let catalogue = normalizeModels({ models: [
+          { id: 'text', provider: 'fixture', name: 'Text', available: true, input: ['text'] },
+          { id: 'vision', provider: 'fixture', name: 'Vision', available: true, input: ['text', 'image'] },
+        ] });
+        const conversationId = crypto.randomUUID();
+        const input = { mode: 'native-agent', runtimeId: 'openclaw', experience, conversationId,
+          turnId: crypto.randomUUID(), objective: 'Describe this image', model: 'fixture/text',
+          ...(experience === 'code' ? { codeContext: { projectId: conversationId } } : {}),
+          attachments: [{ type, origin: 'file', fileName: 'capture.png', mimeType: 'image/png', content: 'YQ==' }] };
+        const service = createAgentFabric({
+          env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository,
+          readConversation: async () => ({ mode: 'agent' }),
+          validateModel: async (model, agentId, signal, requirements) => {
+            order.push('model');
+            assert.equal(agentId, 'main');
+            assert.equal(signal, undefined);
+            assert.deepEqual(requirements, { requiresImages: true, experience });
+            return validateModelCatalogue(catalogue, model, requirements);
+          },
+          adapters: new Map([['openclaw', {
+            capabilities: {}, admitNativeTurn: async () => { order.push('admit'); return { ok: true }; },
+          }]]),
+        });
+        service.setDispatcher({ enqueue: async () => { order.push('queue'); } });
+        const denied = await service.createTask(input, 'alice');
+        assert.equal(denied.reason, 'model_not_image_capable');
+        assert.equal(repository.tasks.size, 0);
+        assert.deepEqual(order, ['model']);
+        assert.equal((await service.createTask({ ...input, model: '' }, 'alice')).reason, 'model_required');
+        const accepted = await service.createTask({ ...input, model: 'fixture/vision' }, 'alice');
+        assert.equal(accepted.ok, true);
+        assert.deepEqual(order, ['model', 'model', 'admit', 'queue']);
+        assert.equal(accepted.task.repository_context.chatModel, 'fixture/vision');
+        assert.equal(accepted.task.repository_context.nativeAgent.attachments[0].content, 'YQ==');
+        assert.equal(accepted.task.repository_context.nativeAgent.envelope.experience, experience);
+        catalogue = catalogue.filter(model => model.id !== 'fixture/vision');
+        const unavailable = await service.createTask({ ...input, model: 'fixture/vision',
+          turnId: crypto.randomUUID() }, 'alice');
+        assert.equal(unavailable.reason, 'model_unavailable', 'new turns do not reuse stale admission');
+        assert.equal(repository.tasks.size, 1);
+        const replay = await service.createTask({ ...input, model: 'fixture/vision' }, 'alice');
+        assert.equal(replay.task.id, accepted.task.id, 'already admitted requests remain idempotent');
+      }
+    }
+    const service = createAgentFabric({
+      env: { SNFX_NATIVE_AGENT_MODE_ENABLED: 'true' }, repository: memoryRepository(),
+      readConversation: async () => ({ mode: 'agent' }),
+      adapters: new Map([['openclaw', { capabilities: {}, admitNativeTurn: async () => {
+        throw new Error('must not admit without model validation');
+      } }]]),
+    });
+    assert.equal((await service.createTask({ mode: 'native-agent', objective: 'Describe',
+      conversationId: crypto.randomUUID(), turnId: crypto.randomUUID(), model: 'fixture/vision',
+      attachments: [{ type: 'image', origin: 'file', fileName: 'capture.png', mimeType: 'image/png', content: 'YQ==' }],
+    }, 'alice')).reason, 'model_catalog_unavailable');
+  });
+
   await check('native unknown submission and exceptions cannot be retried through queue or manual status reset', async () => {
     const crypto = require('crypto');
     for (const throws of [false, true]) {

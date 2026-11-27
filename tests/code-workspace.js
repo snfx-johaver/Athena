@@ -141,10 +141,12 @@ test('Code only accepts owner-bound relative non-secret project paths and never 
   assert.equal(state.calls.length, 0);
 });
 test('editor vendor assets expose only closed stock asset kinds, not directories or host paths', () => {
-  for (const asset of ['ace.js', 'ext-modelist.js', 'theme-tomorrow_night.js', 'mode-javascript.js', 'mode-c_cpp.js']) {
+  for (const asset of ['ace.js', 'ext-modelist.js', 'theme-tomorrow.js', 'theme-tomorrow_night.js', 'mode-javascript.js', 'mode-c_cpp.js']) {
     assert.equal(editorAssetAllowed(asset), true, asset);
   }
-  for (const asset of ['../package.json', 'mode-../ace.js', 'C:\\ace.js', 'package.json', '.env', 'mode-x.js/other']) {
+  for (const asset of ['../package.json', 'mode-../ace.js', 'C:\\ace.js', 'package.json', '.env', 'mode-x.js/other',
+    'theme-monokai.js', '../theme-tomorrow.js', 'theme-tomorrow.js/other', 'theme-tomorrow.js?raw',
+    'theme-tomorrow.js.map']) {
     assert.equal(editorAssetAllowed(asset), false, asset);
   }
 });

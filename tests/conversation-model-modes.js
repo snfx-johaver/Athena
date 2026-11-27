@@ -142,10 +142,11 @@ async function main() {
 
   const restoredModels = [];
   const resumeContext = {
+    visionPreviousModel: null,
     experience: 'chat', rememberExperienceSession() {},
     nativeConversationMode: false, conversationApi: () => '/api/frost/conversations',
     nativeBrowserView: null,
-    nativeComposer: { reset() {} },
+    nativeComposer: { reset() {}, cancelDictation() {} },
     historyClearing: false, historyClearGeneration: 0, browserConversationGeneration: 0,
     currentConversationId: '', currentConversationTitle: '', systemPrompt: 'Fixture',
     historyStatus: {}, activeConversationStore: { write() {} },

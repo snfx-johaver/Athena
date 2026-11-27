@@ -144,7 +144,7 @@ const siteTime = require('./public/utils/siteTime');
 const { configure: configureFrostPersona, simpleCommandKind, simpleReply } = require('./public/js/frost/persona');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
-const { loadOpenclawModels, modelRoute: openclawModelRoute } = require('./lib/openclawModels');
+const { loadOpenclawModels, modelRoute: openclawModelRoute, validateModelCatalogue } = require('./lib/openclawModels');
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
 const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
@@ -7788,7 +7788,7 @@ async function resolveRequestChatModel(provider, requestedModel, integrations, s
   });
 }
 
-async function validateOpenclawModel(model, agentId = 'main', signal) {
+async function validateOpenclawModel(model, agentId = 'main', signal, requirements = {}) {
   try {
     openclawModelRoute(model);
   } catch {
@@ -7796,9 +7796,7 @@ async function validateOpenclawModel(model, agentId = 'main', signal) {
   }
   try {
     const models = await loadOpenclawModels({ env: getGatewayEnv(), agentId, signal });
-    return models.some(entry => entry.id === model)
-      ? { ok: true }
-      : { ok: false, status: 422, error: 'The selected OpenClaw model is unavailable', reason: 'model_unavailable' };
+    return validateModelCatalogue(models, model, requirements);
   } catch (error) {
     console.error('[OpenClaw] Model catalogue unavailable:', error.message);
     return { ok: false, status: 503, error: 'OpenClaw model catalogue is unavailable', reason: 'model_catalog_unavailable' };

@@ -889,6 +889,7 @@ async function check(label, fn) {
       let closed = 0;
       const context = {
         Promise, encodeURIComponent, nativeConversationMode: false,
+        visionPreviousModel: null,
         historyClearing: phase === 'clearing', historyClearGeneration: 0,
         browserConversationGeneration: 1, historyStatus: {},
         nativeBrowserView: { close() { closed++; } },
