@@ -9,7 +9,11 @@
     const button = panel.ownerDocument.createElement('button');
     button.type = 'button';
     button.className = 'frost-dictation-btn';
-    button.textContent = 'DICTATE';
+    button.innerHTML = '<svg class="frost-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M14 3H4v18h16v-9M8 7h3M8 11h3M14 14l7-7-3-3-7 7-1 4z"></path></svg>';
+    const label = panel.ownerDocument.createElement('span');
+    label.className = 'frost-control-label';
+    label.textContent = 'DICTATE';
+    button.append(label);
     button.setAttribute('aria-label', 'Dictate a message without sending');
     button.title = 'Dictate into your draft; review it before sending';
     let recorder = null;
@@ -21,7 +25,7 @@
     const hub = () => win.FrostAudioHub?.sharedAudioHub;
     function idle() {
       busy = false;
-      button.textContent = 'DICTATE';
+      label.textContent = 'DICTATE';
       button.setAttribute('aria-pressed', 'false');
       clearTimeout(timer);
       if (consumerId) hub()?.release(consumerId);
@@ -46,7 +50,7 @@
       const claimId = 'frost-dictation-' + version;
       const draft = input.value;
       busy = true;
-      button.textContent = 'WAIT';
+      label.textContent = 'WAIT';
       win.Frost?.voiceController?.stopResponse();
       win.Frost?.voiceController?._pauseTriggerSources();
       try {
@@ -73,7 +77,7 @@
           if (!bytes) { report('No audio was recorded.'); void win.Frost?.voiceController?.resumeListening(); return; }
           if (bytes > 3 * 1024 * 1024) { report('Dictation exceeded the audio limit. Record a shorter message.'); void win.Frost?.voiceController?.resumeListening(); return; }
           busy = true;
-          button.textContent = 'WAIT';
+          label.textContent = 'WAIT';
           report('Transcribing locally. Your draft will not be sent.');
           controller = new win.AbortController();
           const requestController = controller;
@@ -117,7 +121,7 @@
           }
         }, { once: true });
         recording.start(250);
-        button.textContent = 'STOP';
+        label.textContent = 'STOP';
         button.setAttribute('aria-pressed', 'true');
         report('Dictating locally. Click STOP when finished; no message is sent automatically.');
         timer = win.setTimeout(() => { if (recording.state === 'recording') recording.stop(); }, 30000);

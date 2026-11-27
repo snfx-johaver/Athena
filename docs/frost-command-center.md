@@ -80,6 +80,10 @@ before changing native context budgets.
 
 ### Screen, camera and voice input
 
+SCREEN, CAM, DICTATE and VOICE use distinct screen, camera, writing and
+microphone icons with small labels beneath them. The controls wrap on narrow
+screens without changing their capture, dictation or conversation behavior.
+
 SCREEN opens the browser's screen/window picker. Add up to four sources by
 opening the picker again; browsers require a separate user gesture for each
 selection. CAM opens a local live-preview widget. Closing that widget, changing
