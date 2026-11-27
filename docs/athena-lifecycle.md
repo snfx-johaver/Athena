@@ -621,7 +621,8 @@ automatically invented new baseline.
 It pins the container name, command/user, host settings, full mount inventory,
 network IDs and persistent network configuration. Equivalent ordering of
 environment keys/bind specifications is normalized; duplicate environment keys
-are rejected. The operator must independently review the real inventory, not
+are rejected. Empty and null Docker DNS lists/options/search domains are equivalent
+unconfigured metadata; nonempty DNS settings remain pinned. The operator must independently review the real inventory, not
 blindly accept a generated hash. Do not print `docker inspect` environment or
 private configuration into tickets/logs. The app's actual PG connection is also
 checked against the separately observed server/database identity.

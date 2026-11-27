@@ -2619,6 +2619,29 @@ async function setupVoice() {
       },
     };
 
+    const registerCodeWorkspace = element => {
+      const id = 'code-project';
+      if (widgetRegistry.has(id)) throw new Error('The Code project widget is already registered.');
+      element.dataset.widgetReady = 'false';
+      registerWidget(element, id, 'right');
+      return {
+        show: () => {
+          element.dataset.widgetReady = 'true';
+          if (!enabledWidgetIds.has(id)) return false;
+          savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
+          setWidgetMinimized(element, false);
+          placeWidget(element);
+          return true;
+        },
+        hide: () => {
+          element.dataset.widgetReady = 'false';
+          if (floatingWidgets.contains(element)) floatingWidgets.release(element);
+          element.remove();
+          refreshWidgetColumns();
+        },
+      };
+    };
+
     const contextNotice = document.createElement('span');
     contextNotice.className = 'frost-cc-context-notice';
     contextNotice.setAttribute('role', 'status');
@@ -4766,7 +4789,7 @@ async function setupVoice() {
       rows, siteRows, renderClock,
       renderWeather, renderWeatherError,
       pulseRows, renderMarks, pulseGlitch, attachPulse, agentMarks, queueMarks, recordPulseSample,
-      refreshWidgetCatalog, refreshWidgetData, refreshAgentTasks, closeCatalog,
+      refreshWidgetCatalog, refreshWidgetData, refreshAgentTasks, closeCatalog, registerCodeWorkspace,
       restoreMobileChatPosition,
       agentWidgets,
       visualWidgets,
@@ -6299,7 +6322,8 @@ async function setupVoice() {
   }
   if (!startMuted) armVoiceAtLoad();
 
-  window.Frost = { voiceController, config: VOICE_CONFIG, startVoice, armVoice, muteVoice };
+  window.Frost = { voiceController, config: VOICE_CONFIG, startVoice, armVoice, muteVoice,
+    registerCodeWorkspace: surfaceEls?.registerCodeWorkspace };
   console.log('[Frost] Voice integration ready');
 
   // The main page navigates to the command centre on wake. Consume that wake

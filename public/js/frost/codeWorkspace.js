@@ -54,40 +54,17 @@
   }
   function mount(panel, options) {
     var doc = options.document || document;
-    var paneSelector = doc.createElement('div');
-    paneSelector.className = 'frost-code-pane-selector';
-    paneSelector.setAttribute('aria-label', 'Code panes');
-    panel.dataset.codePane = 'conversation';
-    var paneButtons = {};
-    ['Conversation', 'Workspace'].forEach(function(label) {
-      var name = label.toLowerCase();
-      var button = doc.createElement('button');
-      button.type = 'button';
-      button.textContent = label;
-      button.setAttribute('aria-pressed', String(name === 'conversation'));
-      button.addEventListener('click', function() {
-        panel.dataset.codePane = name;
-        Object.keys(paneButtons).forEach(function(key) {
-          paneButtons[key].setAttribute('aria-pressed', String(key === name));
-        });
-        if (editor) editor.resize();
-      });
-      paneButtons[name] = button;
-      paneSelector.appendChild(button);
-    });
-    panel.querySelector('.frost-panel-mid').before(paneSelector);
+    if (typeof options.registerWidget !== 'function') throw new Error('The Frost widget surface is unavailable.');
     var workspace = doc.createElement('section');
-    workspace.className = 'frost-code-workspace';
+    workspace.className = 'frost-cc-panel frost-code-workspace';
     workspace.hidden = true;
     workspace.setAttribute('aria-label', 'Code project workspace');
-    var header = doc.createElement('div');
-    header.className = 'frost-code-heading';
-    var title = doc.createElement('strong');
-    title.textContent = 'Project';
+    var title = doc.createElement('h2');
+    title.className = 'frost-cc-title';
+    title.textContent = 'Code project';
     var refresh = doc.createElement('button');
     refresh.type = 'button';
     refresh.textContent = 'Refresh';
-    header.append(title, refresh);
     var tabs = doc.createElement('div');
     tabs.className = 'frost-code-tabs';
     tabs.setAttribute('role', 'tablist');
@@ -156,9 +133,13 @@
     preview.setAttribute('referrerpolicy', 'no-referrer');
     preview.hidden = true;
     views.preview.appendChild(preview);
-    workspace.append(header, tabs, status);
+    tabs.appendChild(refresh);
+    workspace.append(title, tabs, status);
     Object.keys(views).forEach(function(name) { workspace.appendChild(views[name]); });
-    panel.querySelector('.frost-panel-mid').appendChild(workspace);
+    var widget = options.registerWidget(workspace);
+    var resizeObserver = typeof ResizeObserver === 'function'
+      ? new ResizeObserver(function() { if (editor) editor.resize(); }) : null;
+    if (resizeObserver) resizeObserver.observe(workspace);
     var projectId = '';
     var selectedFile = '';
     var hash = '';
@@ -372,6 +353,10 @@
     return {
       show: function(id) {
         workspace.hidden = false;
+        if (!widget.show()) {
+          workspace.hidden = true;
+          throw new Error('Enable Code project in the site widget catalogue to open this workspace.');
+        }
         initializeEditor();
         if (id !== projectId) {
           stashDraft();
@@ -389,11 +374,12 @@
           preview.removeAttribute('srcdoc');
           preview.hidden = true;
         }
-        title.textContent = projectId ? 'Code project · ' + projectId : 'Code project';
+        workspace.dataset.projectId = projectId;
+        title.title = projectId ? 'Code project · ' + projectId : 'Code project';
         if (projectId) loadView(tab);
         else status.textContent = 'Describe your project in the composer. Follow-ups use the same native project.';
       },
-      hide: function() { stashDraft(); workspace.hidden = true; generation += 1; },
+      hide: function() { stashDraft(); workspace.hidden = true; widget.hide(); generation += 1; },
       clear: function() {
         generation += 1;
         drafts.clear();
@@ -403,6 +389,7 @@
         hash = '';
         setValue('');
         workspace.hidden = true;
+        widget.hide();
         fileList.replaceChildren();
         views.changes.replaceChildren();
         views.output.replaceChildren();
@@ -410,7 +397,7 @@
         preview.hidden = true;
       },
       refresh: function(id) {
-        if (id === projectId && !workspace.hidden) {
+        if (id === projectId && !workspace.hidden && workspace.isConnected) {
           loadView(tab);
           if (selectedFile && !dirty) readFile(selectedFile);
         }

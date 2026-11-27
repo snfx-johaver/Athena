@@ -14,7 +14,8 @@ const { cancellationDiagnostic } = require('../lib/nativeCancellationDiagnostic'
 const hello = () => ({ type: 'hello-ok', auth: { role: 'operator',
   scopes: ['operator.read', 'operator.write', 'operator.approvals'] }, features: { methods: [...METHODS] } });
 function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failure, close, signal, describe,
-  abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts } = {}) {
+  abortReceipt, failureError, progress = false, deltaEvents = [], acceptance, preference, artifacts,
+  terminalOutcome } = {}) {
   const calls = [];
   const native = { origin: 'openclaw-native-v1', transport: 'openclaw-chat-v1',
     sessionSeed: 'official-fixture', runId: 'reserved-run', sessionKey: sessionKeyFor('official-fixture') };
@@ -74,7 +75,7 @@ function fixture({ mutateHello, mutateChat, pending = [], replay, resolve, failu
         }
         return acceptance || { status: 'started', runId: native.runId };
       }
-      if (method === 'agent.wait') return { runId: native.runId, status: 'timeout' };
+      if (method === 'agent.wait') return terminalOutcome || { runId: native.runId, status: 'timeout' };
       throw new Error(`Unexpected native RPC ${method}`);
     }
   }
@@ -223,6 +224,62 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     assert.equal(f.calls.some(call => call.method === 'sessions.list'), false);
     const empty = fixture({ mutateChat: value => ({ ...value, message: { content: [] } }) });
     assert.equal((await empty.run()).ok, false, 'A final without reply text is not success');
+  });
+  await check('explicit native parameter rejection proves no submission; unrelated errors remain uncertain', async () => {
+    const rejected = fixture({ failure: 'chat.send', failureError: Object.assign(
+      new Error('invalid chat.send params: at /workContext/detail/experience: must not have more than 128 characters'),
+      { code: 'INVALID_REQUEST' }) });
+    const result = await rejected.run();
+    assert.equal(result.ok, false);
+    assert.equal(result.code, 'native_request_rejected');
+    assert.equal(result.nativeSubmission.state, 'not_submitted');
+    const uncertain = fixture({ failure: 'chat.send', failureError: Object.assign(
+      new Error('Native execution state could not be read'), { code: 'INVALID_REQUEST' }) });
+    assert.equal((await uncertain.run()).nativeSubmission.state, 'submission_unknown');
+  });
+  await check('missing final bodies recover only exact visible native receipts without replay or history', async () => {
+    const terminalOutcome = { runId: 'reserved-run', status: 'ok',
+      terminalReceipt: { runId: 'reserved-run', sessionId: 'physical-session' },
+      terminalReply: { disposition: 'visible', text: 'Retained native reply' } };
+    const missing = value => ({ ...value, message: undefined });
+    const events = [];
+    const f = fixture({ mutateChat: missing, terminalOutcome });
+    const result = await f.run(event => { events.push(event); });
+    assert.equal(result.ok, true);
+    assert.equal(result.text, terminalOutcome.terminalReply.text);
+    assert.equal(result.nativeOutcome.evidenceSource, 'native-terminal-receipt');
+    assert.equal(result.effectVerification, 'unavailable');
+    assert.equal(events.find(event => event.type === 'runtime.answer_delta').text, result.text);
+    assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
+    assert.equal(f.calls.filter(call => call.method === 'agent.wait').length, 1);
+    assert.equal(f.calls.some(call => ['chat.history', 'sessions.list', 'agent'].includes(call.method)), false);
+    for (const mutate of [
+      outcome => { outcome.terminalReceipt.runId = 'foreign-run'; },
+      outcome => { outcome.terminalReceipt.sessionId = 'foreign-session'; },
+      outcome => { outcome.terminalReply.disposition = 'suppressed'; },
+      outcome => { outcome.terminalReply.text = ''; },
+      outcome => { outcome.yielded = true; },
+    ]) {
+      const invalid = structuredClone(terminalOutcome);
+      mutate(invalid);
+      const rejected = fixture({ mutateChat: missing, terminalOutcome: invalid });
+      assert.equal((await rejected.run()).ok, false);
+      assert.equal(rejected.calls.filter(call => call.method === 'chat.send').length, 1);
+      assert.equal(rejected.calls.some(call => call.method === 'chat.history'), false);
+    }
+  });
+  await check('empty native deltas do not claim first text and prompt accounting includes cache writes', async () => {
+    const f = fixture({ deltaEvents: [{ state: 'delta', deltaText: '' }],
+      mutateChat: value => ({ ...value, usage: {
+        input: 3, cacheRead: 13432, cacheWrite: 1172, output: 14,
+        contextUsage: { promptTokens: 14607 },
+      } }) });
+    const result = await f.run();
+    assert.equal(result.ok, true);
+    assert.equal(result.nativeTimings.timeToFirstTextDeltaMs, undefined);
+    assert.equal(result.nativeTimings.inputTokens, 14607);
+    assert.equal(result.nativeTimings.cachedTokens, 13432);
+    assert.equal(result.nativeTimings.outputTokens, 14);
   });
   await check('native media-only and mixed replies survive final projection without reasoning or tool observations', async () => {
     const png = 'data:image/png;base64,aW1hZ2U=';

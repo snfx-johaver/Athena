@@ -19,7 +19,7 @@ as 4.24.0 did, and [Staying off](#staying-off) explains how that is enforced.
 The primary selector chooses an experience, not another agent or runtime.
 All three use the same native Frost identity and stock OpenClaw transport.
 Their conversation selections are separate and account-scoped. Chat and Agent
-share a model preference; Code keeps its own model preference.
+share the native model preference; Code keeps an independent selection.
 An unmapped Chat starts a dedicated conversation instead of adopting the
 historical main transcript; existing conversations remain available in Chats.
 
@@ -38,14 +38,27 @@ Agent retains native execution, meaningful progress, approvals and completion.
 Code uses a persistent native empty managed worktree associated with the same
 conversation. Its Files/editor, Preview, Changes and Output views present native
 workspace state; Athena never runs a shell or Git command. Ace is loaded only
-when the Code editor is needed. Desktop uses a split workspace; narrow screens
-use Conversation/Workspace tabs, preserving unsaved drafts.
+when the Code editor is needed. The project uses the standard Frost widget
+registry, controls and persisted layout: move, resize, minimize, detach,
+reattach, close and reopen it like other widgets. Switching experiences and
+reopening the widget preserve unsaved drafts; floating geometry fits narrow
+screens. The shared Chat/Agent/Code selector has one pill-shaped outline.
 Native workspace projections can expose the managed path on the session with
 source-root references on its worktree. Code context respects stock field
 limits: at most four detail strings, each at most 128 characters.
 File saves reuse the paired device's existing native editor grant, as the
 Markdown editor does. Read-only Code views do not request that scope; no
 permissions or capability grants are created.
+
+Chats groups existing native worktrees by their native source-root identity,
+displaying only its name, not a host path. Native parent links nest the loaded
+sub-sessions; enable "Include automation and worker sessions" to see workers.
+A parent outside the loaded page is marked explicitly, not inferred from titles.
+The Code drawer also offers registered native repositories/folders as sources
+for new projects, alongside an empty project. Selection passes only the native
+project ID; OpenClaw checks access and creates the isolated worktree. Non-Git
+folders are refused explicitly instead of silently falling back to an empty
+project. This is native project navigation, not a GitHub Projects board.
 
 Auto Code deterministically selects from the available native model inventory,
 using health, tool support, coding metadata, context capacity and stable IDs.

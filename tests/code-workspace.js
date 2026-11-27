@@ -6,7 +6,7 @@ const { createCodeWorkspace, relativePath, editorAssetAllowed, MAX_BYTES } = req
 const id = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
 const hash = content => crypto.createHash('sha256').update(content).digest('hex');
 function fixture() {
-  const state = { calls: [], stops: 0, root: '/native/worktrees/owned', sessionId: 'session-1',
+  const state = { calls: [], connections: [], stops: 0, root: '/native/worktrees/owned', sessionId: 'session-1',
     revision: 'r1', files: { 'index.html': '<h1>Game</h1>', 'src/game.js': 'console.log("game");' } };
   const metadata = { id, mode: 'agent', provider: 'openclaw', native_agent_id: 'main',
     native_session_key: 'agent:main:fixture-owned', native_session_id: state.sessionId };
@@ -61,11 +61,70 @@ function fixture() {
       } };
     },
   };
-  const workspace = createCodeWorkspace({ connect: async () => gateway,
+  const workspace = createCodeWorkspace({ connect: async options => { state.connections.push(options); return gateway; },
     readConversation: async owner => owner === 'owner' ? metadata : null });
   const execute = (operation, input = {}) => workspace.execute('owner', operation, { conversationId: id, ...input });
   return { state, metadata, gateway, workspace, execute };
 }
+test('Code uses the shared widget lifecycle and native view contracts after selecting a file', async t => {
+  class Element extends EventTarget {
+    constructor(tag) { super(); Object.assign(this, { tag, children: [], dataset: {}, attributes: {}, hidden: false }); }
+    setAttribute(key, value) { this.attributes[key] = value; }
+    removeAttribute(key) { delete this.attributes[key]; }
+    append(...children) { this.children.push(...children); }
+    appendChild(child) { this.append(child); }
+    replaceChildren(...children) { this.children = children; }
+    click() { this.dispatchEvent(new Event('click')); }
+  }
+  const doc = { createElement: tag => new Element(tag) };
+  const calls = [];
+  let registered, shown = 0, hidden = 0, text = '';
+  const previousWindow = global.window;
+  global.window = { ace: {
+    config: { set() {}, loadModule() {} },
+    edit: () => ({ getValue: () => text, setValue: value => { text = value; },
+      setOptions() {}, setTheme() {}, setReadOnly() {}, resize() {},
+      session: { on() {}, setMode() {} } }),
+  } };
+  t.after(() => { global.window = previousWindow; });
+  const { mount } = require('../public/js/frost/codeWorkspace');
+  assert.throws(() => mount({}, { document: doc }), /widget surface/);
+  const workspace = mount({}, {
+    document: doc,
+    registerWidget: element => {
+      registered = element;
+      return { show: () => { shown++; registered.isConnected = true; return true; },
+        hide: () => { hidden++; registered.isConnected = false; } };
+    },
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      const operation = url.split('/').at(-1);
+      calls.push({ operation, body });
+      return { ok: true, json: async () => operation === 'list'
+        ? { entries: [{ path: 'index.html', kind: 'file' }] }
+        : operation === 'read' ? { path: 'index.html', content: '<h1>Sample</h1>', hash: hash('<h1>Sample</h1>') }
+          : { content: operation === 'preview' ? '<h1>Preview</h1>' : 'Actual native record' } };
+    },
+  });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const find = (element, predicate) => predicate(element) ? element
+    : element.children.map(child => find(child, predicate)).find(Boolean);
+  workspace.show(id);
+  await settle();
+  assert.equal(shown, 1);
+  assert.equal(registered.className, 'frost-cc-panel frost-code-workspace');
+  find(registered, element => element.tag === 'button' && element.textContent === 'index.html').click();
+  await settle();
+  assert.equal(workspace.selectedFile(), 'index.html');
+  for (const name of ['Preview', 'Changes', 'Output']) {
+    find(registered, element => element.tag === 'button' && element.textContent === name).click();
+    await settle();
+    assert.deepEqual(calls.at(-1).body, { conversationId: id }, 'View requests cannot carry an unsupported file path');
+  }
+  workspace.hide();
+  workspace.clear();
+  assert.equal(hidden, 2);
+});
 test('Code only accepts owner-bound relative non-secret project paths and never browser authorities', async () => {
   for (const path of ['../file', '/file', 'C:\\file', 'a\\b', 'a/../b', '.git/config', 'node_modules/x',
     '.env', 'src/.env.local', 'secrets.json', 'private.key', 'file%2fsecret', 'a//b', 'file\0', 'file.']) {
@@ -91,14 +150,19 @@ test('editor vendor assets expose only closed stock asset kinds, not directories
 });
 test('native worktree lists relative files; reads/saves use exact session authority and optimistic revision', async () => {
   const { execute, state } = fixture();
+  state.worktree = { id: 'worktree-1', branch: 'frost-fixture',
+    repoRoot: '/native/empty-source/workspace', canonicalWorkspaceDir: '/native/empty-source/workspace' };
   state.files['.env'] = 'private fixture';
   const list = await execute('list');
   assert.deepEqual(list.entries.map(entry => entry.path), ['index.html', 'src']);
   assert.equal(list.projectPath, 'frost-' + id);
   assert(!JSON.stringify(list).includes(state.root), 'Host workspace path is not a browser authority or response field');
   const file = await execute('read', { path: 'src/game.js' });
+  assert(state.connections.every(connection => connection.writing === false),
+    'Read-only views must not request the native editor grant');
   assert.equal(file.hash, hash(file.content));
   const saved = await execute('save', { path: file.path, hash: file.hash, content: 'const game = "🎮";' });
+  assert.equal(state.connections.at(-1).writing, true, 'Only an owned save requests the existing native editor grant');
   assert.equal(saved.content, 'const game = "🎮";');
   assert.equal(saved.hash, hash(saved.content));
   assert.equal(state.stops, 3);

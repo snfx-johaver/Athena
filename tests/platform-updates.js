@@ -97,6 +97,7 @@ function existingFixture(name, options = {}) {
     NetworkSettings: { Networks: { external: { NetworkID: '5'.repeat(64), IPAMConfig: null } } } };
   const identity = { systemIdentifier: '12345678', oid: '16384', name: 'application_db', owner: 'app_owner' };
   if (options.environmentTransition) app.Config.Env.push('BROWSER_LLM_MODEL=fixture/old');
+  if (options.emptyDns) for (const key of ['Dns', 'DnsOptions', 'DnsSearch']) app.HostConfig[key] = [];
   const files = ['legacy.yml', 'environment'].map(file => {
     const full = path.join(root, file); fs.writeFileSync(full, 'reviewed ' + file);
     return { path: full, sha256: crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex') };
@@ -281,6 +282,31 @@ function existingFixture(name, options = {}) {
 }
 
 async function main() {
+  check('empty Docker DNS lists and null survive app recreation without admitting configured DNS drift', () => {
+    const fixture = existingFixture('empty-dns-recreation', { emptyDns: true });
+    const fields = ['Dns', 'DnsOptions', 'DnsSearch'];
+    fields.forEach(key => { fixture.app.HostConfig[key] = []; });
+    const baseline = applicationInvariant(fixture.app);
+    const seal = value => crypto.createHash('sha256').update(JSON.stringify(value)).digest('hex');
+    const hash = seal(baseline);
+    for (let mask = 0; mask < 8; mask++) {
+      fields.forEach((key, index) => { fixture.app.HostConfig[key] = mask & 2 ** index ? [] : null; });
+      const actual = applicationInvariant(fixture.app);
+      assert(applicationReviewMatches(actual, hash));
+      assert(applicationReviewMatches(baseline, seal(actual)), 'empty metadata equivalence is bidirectional');
+      assert.equal(fixture.driver().preflight().image, fixture.app.Image);
+    }
+    for (const key of fields) {
+      const changed = structuredClone(baseline);
+      changed.host[key] = ['changed.example.test'];
+      assert(!applicationReviewMatches(changed, hash), key);
+      assert(!applicationReviewMatches(baseline, seal(changed)), 'configured DNS cannot disappear');
+    }
+    const changed = structuredClone(baseline);
+    changed.host.Privileged = true;
+    assert(!applicationReviewMatches(changed, hash));
+    assert(fields.every(key => baseline.host[key].length === 0), 'matching does not mutate its input');
+  });
   await test('health uses only the configured private IP and unchanged port; default remains loopback', async () => {
     const calls = [];
     let verified = false;
