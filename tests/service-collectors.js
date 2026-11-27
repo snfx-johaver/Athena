@@ -11,6 +11,25 @@ const queue = { slots: [], status: 'Idle', noofslots: 0, kbpersec: '0', mbleft: 
 const slot = { nzo_id: 'SABnzbd_nzo_fixture', status: 'Failed', completed: 1, time_added: 1,
   stage_log: [{ name: 'Repair', actions: ['checked', 'failed'] }], fail_message: 'repair failed' };
 const service = { sabnzbdUrl: 'https://sab.example.invalid', sabnzbdApiKey: 'test-only-key' };
+const statusTool = { name: 'get_connection_status', inputSchema: { type: 'object', properties: {} },
+  annotations: { readOnlyHint: true, idempotentHint: true } };
+
+function mcpFixture({ tools = [statusTool], status = 'Connected: Yes', respond = () => undefined } = {}) {
+  const methods = [];
+  return { methods, fetchImpl: async (_url, options) => {
+    const input = options.method === 'DELETE' ? { method: 'DELETE' } : JSON.parse(options.body);
+    methods.push(input.method);
+    const custom = respond(input, options);
+    if (custom !== undefined) return custom;
+    if (input.method === 'DELETE') return new Response(null, { status: 204 });
+    if (input.method === 'notifications/initialized') return new Response(null, { status: 202 });
+    const result = input.method === 'initialize' ? { protocolVersion: '2024-11-05' }
+      : input.method === 'tools/list' ? { tools }
+        : { content: [{ type: 'text', text: status }] };
+    return json({ jsonrpc: '2.0', id: input.id, result },
+      { headers: { 'mcp-session-id': 'fixture-session' } });
+  } };
+}
 
 async function main() {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-service-collectors-'));
@@ -76,7 +95,7 @@ async function main() {
         if (input.method === 'notifications/initialized') return new Response(null, { status: 202 });
         if (input.method === 'tools/list') {
           return new Response(`event: message\ndata: ${JSON.stringify({ jsonrpc: '2.0', id: input.id,
-            result: { tools: [{ name: 'get_connection_status', inputSchema: {} }] } })}\n\n`);
+            result: { tools: [statusTool] } })}\n\n`);
         }
         return json({ jsonrpc: '2.0', id: input.id,
           result: { content: [{ type: 'text', text: 'Connected: Yes\nChats: 3' }] } });
@@ -111,7 +130,7 @@ async function main() {
       assert.equal(calls.some(url => url.includes('media-proxy')), false);
       assert(lines.some(value => /group=postgres routes=0 state=available/.test(value)));
       assert(lines.some(value => /group=whatsapp routes=unknown state=unknown/.test(value)));
-      assert(lines.some(value => /service=signal connected=unknown detail=probe_failed/.test(value)));
+      assert(lines.some(value => /service=signal connected=unknown detail=signal_accounts_invalid_evidence/.test(value)));
       assert.equal(lines.some(value => /group=whatsapp routes=0|service=whatsapp connected=no/.test(value)), false);
     });
     await test('MCP catalogue/cleanup failures cannot report successful tool evidence', async () => {
@@ -127,7 +146,7 @@ async function main() {
             if (method === 'notifications/initialized') return new Response(null, { status: 202 });
             return json({ jsonrpc: '2.0', id, result: malformed ? {} : { tools: [] } });
           },
-        }), malformed ? /catalogue/ : /cleanup/);
+        }), { code: malformed ? 'tools_list_invalid_catalogue' : 'cleanup_http_500' });
         assert.equal(methods.at(-1), 'DELETE');
       }
     });
@@ -155,7 +174,89 @@ async function main() {
     await test('MCP response identity must match the current probe', async () => {
       await assert.rejects(probeMcpGroup({ id: 'media', url: 'https://proxy.example.invalid/mcp' }, {
         fetchImpl: async () => json({ jsonrpc: '2.0', id: 'unrelated', result: {} }),
-      }), /invalid evidence/);
+      }), { code: 'initialize_invalid_evidence' });
+    });
+    await test('configured bearer authentication reaches every request and cleanup', async () => {
+      const fixture = mcpFixture({ respond: (_input, options) => {
+        assert.equal(options.headers.Authorization, 'Bearer fixture-token');
+        assert.equal(options.redirect, 'error');
+      } });
+      await probeMcpGroup({ id: 'postgres', url: 'https://proxy.example.invalid/mcp',
+        bearerToken: 'fixture-token' }, fixture);
+      assert.deepEqual(fixture.methods, ['initialize', 'notifications/initialized', 'tools/list', 'DELETE']);
+    });
+    await test('all four groups retain bounded DNS reasons without exposing provider errors', async () => {
+      for (const [error, expected] of [
+        [Object.assign(new TypeError('private-url private-token private-account'),
+          { cause: { code: 'ENOTFOUND' } }), 'dns_not_found'],
+        [Object.assign(new TypeError('private-url'), { cause: { code: 'ECONNREFUSED' } }), 'connection_refused'],
+        [new DOMException('private-token', 'TimeoutError'), 'timeout'],
+        [Object.assign(new Error('private-account'), { code: 'private-token' }), 'transport_failed'],
+      ]) {
+        const lines = [], errors = [];
+        await createConnectionCollector({ enabled: () => true,
+          readConfig: () => ({ groups: ['ollama', 'postgres', 'signal', 'whatsapp'].map(id => ({
+            id, url: 'https://proxy.example.invalid/mcp', multiplexed: true,
+          })) }), emit: value => lines.push(value), logError: value => errors.push(value),
+          fetchImpl: async () => { throw error; },
+        }).poll();
+        assert.equal(errors.length, 4);
+        assert(errors.every(value => value.code === `initialize_${expected}`));
+        assert.equal(lines.filter(value => value.includes(`detail=initialize_${expected}`)).length, 5);
+        assert(!/private-url|private-token|private-account/.test(JSON.stringify({ lines, errors })));
+      }
+    });
+    await test('HTTP, framing and RPC rejection identify the failing phase', async () => {
+      for (const [method, response, code] of [
+        ['initialize', () => new Response('private-token', { status: 401 }), 'initialize_http_401'],
+        ['notifications/initialized', () => new Response(null, { status: 403 }), 'initialized_http_403'],
+        ['tools/list', () => new Response('private-account'), 'tools_list_bad_body'],
+        ['tools/list', () => new Response('x'.repeat(1024 * 1024 + 1)), 'tools_list_too_large'],
+        ['tools/list', input => json({ jsonrpc: '2.0', id: input.id,
+          error: { code: -32601, message: 'private-token' } }), 'tools_list_rpc_error'],
+      ]) {
+        const fixture = mcpFixture({ respond: input => input.method === method ? response(input) : undefined });
+        await assert.rejects(probeMcpGroup({ id: 'postgres', url: 'https://proxy.example.invalid/mcp' },
+          fixture), { code });
+        if (method !== 'initialize') assert.equal(fixture.methods.at(-1), 'DELETE');
+      }
+      const fixture = mcpFixture({ respond: input => input.method === 'tools/list'
+        ? new Response(null, { status: 401 }) : input.method === 'DELETE'
+          ? new Response(null, { status: 500 }) : undefined });
+      await assert.rejects(probeMcpGroup({ id: 'postgres', url: 'https://proxy.example.invalid/mcp' },
+        fixture), { code: 'tools_list_http_401', cleanupCode: 'cleanup_http_500' });
+    });
+    await test('WhatsApp status requires one exact read-only empty-input catalogue tool', async () => {
+      for (const tools of [
+        [], [statusTool, statusTool], [{ ...statusTool, name: 'whatsapp__get_connection_status' }],
+        [{ ...statusTool, annotations: {} }],
+        [{ ...statusTool, inputSchema: { type: 'object', properties: { account: { type: 'string' } } } }],
+        [{ ...statusTool, inputSchema: { type: 'object', properties: {}, required: ['account'] } }],
+        [{ ...statusTool, inputSchema: { type: 'object', properties: {}, allOf: [{}] } }],
+      ]) {
+        const fixture = mcpFixture({ tools });
+        await assert.rejects(probeMcpGroup({ id: 'whatsapp', multiplexed: true,
+          url: 'https://proxy.example.invalid/mcp' }, fixture),
+        error => /connection_status_status_tool_(?:unavailable|schema)/.test(error.code));
+        assert(!fixture.methods.includes('tools/call'));
+        assert.equal(fixture.methods.at(-1), 'DELETE');
+      }
+      for (const [status, expected] of [
+        ['Connected: Yes', 'yes'], ['Connected: No', 'no'],
+        ['  \u2705 Connected: Yes\nChats: private-account', 'yes'],
+        ['  \u274c Connected: No', 'no'],
+        ['private-account', null], ['Connected: Yes\nConnected: No', null],
+        ['Connected: Yes private-account', null], ['Connected: Yes\n  \u274c Connected: No', null],
+      ]) {
+        const fixture = mcpFixture({ status });
+        const request = probeMcpGroup({ id: 'whatsapp', multiplexed: true,
+          url: 'https://proxy.example.invalid/mcp' }, fixture);
+        if (expected === null) {
+          await assert.rejects(request, { code: 'connection_status_status_marker_missing' });
+        } else {
+          assert.equal((await request).connection.connected, expected);
+        }
+      }
     });
     await test('persisted disable suppresses a failed in-flight Core probe without a stop hook', async () => {
       let available = true, began, fail;
