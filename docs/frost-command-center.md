@@ -80,6 +80,15 @@ before changing native context budgets.
 
 ### Screen, camera and voice input
 
+English Frost speech expands common technical initialisms, version components,
+numbered issues, numeric comparison/arithmetic symbols, percentages, unambiguous
+English-format currency amounts and memory units at the
+TTS request boundary only. Visible text, addresses, ordinary word acronyms and
+non-Frost voices are not rewritten. Long text-completion readouts use the same
+bounded phrase queue as streamed answers: synthesis of the next phrase overlaps
+playback, but XTTS requests remain single-flight. This does not change speaker
+references, inference quality settings or microphone silence thresholds.
+
 SCREEN, CAM, DICTATE and VOICE use distinct screen, camera, writing and
 microphone icons with small labels beneath them. The controls wrap on narrow
 screens without changing their capture, dictation or conversation behavior.

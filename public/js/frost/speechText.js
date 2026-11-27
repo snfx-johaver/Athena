@@ -183,11 +183,11 @@ function normalizeSpeechWhitespace(text) {
  * drift between callers. Scattering regexes across call sites is how the
  * greeting path ends up speaking a 🎉 that the chat path strips.
  */
-function sanitizeForSpeech(text) {
+function sanitizeForSpeech(text, { pronunciation = false } = {}) {
   if (typeof text !== 'string' || text === '') return '';
   // IDENTITY GUARD, and it is load-bearing.
   //
-  // If the text contains no emoji, it is returned BYTE-IDENTICAL -- not
+  // Without the pronunciation opt-in, text with no emoji is BYTE-IDENTICAL -- not
   // trimmed, not re-spaced, not touched. The whitespace pass below exists
   // solely to clean up after a removal, and letting it run over text that had
   // nothing removed is how a speech sanitiser starts quietly rewriting
@@ -195,11 +195,92 @@ function sanitizeForSpeech(text) {
   // the punctuation rule unconditionally and mangled "for :D and :-) details"
   // in a string with no emoji in it whatsoever.
   //
-  // Making the no-emoji path a literal `return text` means over-stripping is
-  // impossible there BY CONSTRUCTION rather than by the correctness of every
-  // regex underneath. The overwhelming majority of speech goes down this path.
-  if (!emojiPattern().test(text)) return text;
-  return normalizeSpeechWhitespace(stripEmoji(text));
+  // Pronunciation expansion is a separate, explicit English Frost opt-in.
+  // Neither operation is applied to the visible transcript.
+  const clean = emojiPattern().test(text) ? normalizeSpeechWhitespace(stripEmoji(text)) : text;
+  return pronunciation ? normalizePronunciation(clean) : clean;
+}
+
+// English XTTS lowercases initialisms and does not verbalize comparison
+// operators. Expand only speech input, protecting addresses and identifiers.
+function normalizePronunciation(text) {
+  const small = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven',
+    'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen',
+    'sixteen', 'seventeen', 'eighteen', 'nineteen'];
+  const tens = ['', '', 'twenty', 'thirty', 'forty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety'];
+  function cardinal(number) {
+    if (number < 20) return small[number];
+    if (number < 100) return tens[Math.floor(number / 10)] + (number % 10 ? '-' + small[number % 10] : '');
+    if (number < 1000) return small[Math.floor(number / 100)] + ' hundred'
+      + (number % 100 ? ' ' + cardinal(number % 100) : '');
+    const scale = number >= 1000000 ? 1000000 : 1000;
+    return cardinal(Math.floor(number / scale)) + (scale === 1000000 ? ' million' : ' thousand')
+      + (number % scale ? ' ' + cardinal(number % scale) : '');
+  }
+  const operators = {
+    '<=': 'less than or equal to', '>=': 'greater than or equal to',
+    '!=': 'not equal to', '\u2264': 'less than or equal to',
+    '\u2265': 'greater than or equal to', '\u2260': 'not equal to',
+    '<': 'less than', '>': 'greater than', '=': 'equals',
+    '\u2248': 'approximately', '\u00d7': 'times', '\u00f7': 'divided by',
+    '\u00b1': 'plus or minus',
+  };
+  const units = { GB: 'gigabytes', MB: 'megabytes', TB: 'terabytes', KB: 'kilobytes',
+    GHz: 'gigahertz', MHz: 'megahertz', kHz: 'kilohertz', km: 'kilometers', kg: 'kilograms' };
+  const digits = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
+  const initialisms = {
+    API: 'application programming interface', CPU: 'central processing unit',
+    GPU: 'graphics processing unit', STT: 'speech to text', TTS: 'text to speech',
+    HTTP: 'hypertext transfer protocol', HTTPS: 'secure hypertext transfer protocol',
+    SQL: 'structured query language', URL: 'web address', USB: 'universal serial bus',
+    DNS: 'domain name system', UI: 'user interface', UX: 'user experience',
+    HTML: 'hypertext markup language', CSS: 'cascading style sheets',
+    PDF: 'portable document format', SSH: 'secure shell', KPI: 'key performance indicator',
+  };
+  const currencies = {
+    '$': ['dollar', 'dollars', 'cent', 'cents'],
+    '\u20ac': ['euro', 'euros', 'cent', 'cents'],
+    '\u00a3': ['pound', 'pounds', 'penny', 'pence'],
+  };
+  const protectedToken = /(?:https?:\/\/|www\.)[^\s]+|[\p{L}\p{N}._%+-]+@[\p{L}\p{N}.-]+\.[A-Za-z]{2,}|(?:[A-Za-z]:\\|\/)[^\s]+|\b(?:[A-Za-z0-9_-]+\.)+[A-Za-z]{2,}\b/giu;
+  const normalize = (prose) => prose
+    .replace(/([$\u20ac\u00a3])(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{2}))?(?!\d|[.,]\d)/g,
+      (match, symbol, amount, fraction) => {
+        const whole = amount.replace(/,/g, '');
+        // Larger values and ambiguous formats remain for the provider's own
+        // normalization; never round a monetary value through floating point.
+        if (whole.length > 9) return match;
+        const names = currencies[symbol];
+        const cents = Number(fraction || 0);
+        return cardinal(Number(whole)) + ' ' + names[Number(whole) === 1 ? 0 : 1]
+          + (cents ? ' and ' + cardinal(cents) + ' ' + names[cents === 1 ? 2 : 3] : '');
+      })
+    .replace(/\b(?:API|CPU|GPU|STT|TTS|HTTP|HTTPS|SQL|URL|USB|DNS|UI|UX|HTML|CSS|PDF|SSH|KPI)\b/g,
+      (word) => initialisms[word])
+    .replace(/\b(?:e\.g\.|i\.e\.|etc\.)(?=\s|[,;:]|$)/gi,
+      (word, offset, source) => {
+        const expanded = ({ 'e.g.': 'for example', 'i.e.': 'that is', 'etc.': 'et cetera' })[word.toLowerCase()];
+        const tail = source.slice(offset + word.length);
+        const sentenceEnd = /^\s*$/.test(tail) || (word.toLowerCase() === 'etc.' && /^\s+[A-Z]/.test(tail));
+        return expanded + (sentenceEnd ? '.' : '');
+      })
+    .replace(/\b(version|release)\s+(\d+(?:\.\d+){2,})\b/gi,
+      (_, label, version) => label + ' ' + version.split('.')
+        .map(part => /^0\d/.test(part)
+          ? part.split('').map(digit => digits[Number(digit)]).join(' ') : part).join(' dot '))
+    .replace(/\b(issue|PR|pull request)\s*#(\d+)\b/gi, '$1 number $2')
+    .replace(/\bC#(?=\s|[,.;:]|$)/g, 'C sharp')
+    .replace(/(\d)\s*(<=|>=|!=|\u2264|\u2265|\u2260|<|>|=|\u2248|\u00d7|\u00f7|\u00b1)\s*(?=[+-]?\d)/g,
+      (_, number, operator) => number + ' ' + operators[operator] + ' ')
+    .replace(/(\d)[ \t]*%(?=\s|[.,;:!?)]|$)/g, '$1 percent')
+    .replace(/(\d)\s*(GB|MB|TB|KB|GHz|MHz|kHz|km|kg)\b/g, (_, number, unit) => number + ' ' + units[unit]);
+  let result = '';
+  let position = 0;
+  for (const match of text.matchAll(protectedToken)) {
+    result += normalize(text.slice(position, match.index)) + match[0];
+    position = match.index + match[0].length;
+  }
+  return result + normalize(text.slice(position));
 }
 
 /**
@@ -223,6 +304,7 @@ function hasSpeakableText(text) {
 
 const api = {
   sanitizeForSpeech,
+  normalizePronunciation,
   stripEmoji,
   normalizeSpeechWhitespace,
   hasSpeakableText,

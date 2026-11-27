@@ -3165,10 +3165,12 @@ export class VoiceController {
     // Tiny independent clips reset XTTS prosody at every short sentence.
     // Give each synthesis phrase context, retaining a bounded first response
     // and the provider-safe ceiling rather than buffering the whole answer.
+    const speechText = this._speechText();
     const chunker = chunkerApi.createSpeechChunker({
       firstMinChars: 16,
       minChars: 120,
       maxChars: 220,
+      measureText: (text) => speechText.sanitizeForSpeech(text).length,
     });
     // One answer must have one voice. The first successful synthesis pins the
     // provider for every remaining chunk, so an XTTS failure cannot turn the
@@ -3269,7 +3271,12 @@ export class VoiceController {
   // reasoning as the streaming-speech fallback above.
   _speechText() {
     const api = typeof window !== 'undefined' ? window.FrostSpeechText : null;
-    if (api && typeof api.sanitizeForSpeech === 'function') return api;
+    if (api && typeof api.sanitizeForSpeech === 'function') return {
+      ...api,
+      sanitizeForSpeech: (text) => api.sanitizeForSpeech(text, {
+        pronunciation: this.config.VOICE_ID === 'frost' || this.config.VOICE_ID === 'frost_clean',
+      }),
+    };
     return {
       sanitizeForSpeech: (t) => (typeof t === 'string' ? t : ''),
       hasSpeakableText: (t) => Boolean(t && String(t).trim()),
@@ -3294,11 +3301,11 @@ export class VoiceController {
     if (!text) return '';
     return text
       .replace(/```[\s\S]*?```/g, '')
-      .replace(/<[^>]+>/g, '')
+      .replace(/<\/?[A-Za-z][^>]*>/g, '')
       .replace(/\*\*(.+?)\*\*/g, '$1')
       .replace(/`([^`]+)`/g, '$1')
       .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-      .replace(/#{1,6}\s*/g, '')
+      .replace(/(^|\n)[ \t]{0,3}#{1,6}[ \t]+/g, '$1')
       .trim();
   }
 
@@ -3583,6 +3590,16 @@ export class VoiceController {
       console.log('[Frost] TTS skipped: nothing speakable after emoji removal');
       if (syncText) this.onResponse(syncText);
       if (voiceInput) this._afterSpeaking();
+      return;
+    }
+
+    // Read-aloud completions already have their transcript. Start the first
+    // phrase without waiting for the complete long recording to synthesize.
+    if (!voiceInput && !syncText && text.length > 220
+        && typeof window !== 'undefined' && window.FrostSpeechChunker && window.FrostSpeechPipeline) {
+      const handle = this._createStreamingSpeech({ voiceInput: false });
+      handle.feed(text);
+      await handle.finish();
       return;
     }
 

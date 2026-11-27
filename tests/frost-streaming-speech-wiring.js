@@ -29,7 +29,52 @@ function test(name, fn) {
   catch (err) { console.log('  \u2717 ' + name); console.log('      ' + err.message); process.exitCode = 1; }
 }
 
+const pending = [];
+function asyncTest(name, fn) { pending.push({ name, fn }); }
+
 console.log('frost-streaming-speech-wiring');
+
+test('long text readouts reuse the bounded pipeline without rewriting visible text', () => {
+  assert.match(src, /!voiceInput && !syncText && text\.length > 220/);
+  assert.match(src, /const handle = this\._createStreamingSpeech\(\{ voiceInput: false \}\)/);
+  assert.match(src, /handle\.feed\(text\);\s*await handle\.finish\(\);\s*return;/);
+  const frost = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'Frost.js'), 'utf8');
+  assert.match(frost, /const clean = voiceController\._cleanForSpeech\(e\.detail\.text\)/,
+    'text readouts must reuse the same numeric-comparison-safe markup cleaner');
+});
+
+asyncTest('a long readout starts a phrase early and finishes in order without microphone effects', async () => {
+  const vm = require('vm');
+  const bodyStart = raw.indexOf('export class VoiceController');
+  assert(bodyStart >= 0, 'the real controller class must be found');
+  const context = {
+    console: { log() {}, warn() {}, error() {} },
+    window: {
+      FrostSpeechText: require('../public/js/frost/speechText'),
+      FrostSpeechChunker: require('../public/js/frost/speechChunker'),
+      FrostSpeechPipeline: require('../public/js/frost/speechPipeline'),
+    },
+  };
+  vm.createContext(context);
+  const Controller = vm.runInContext(raw.slice(bodyStart).replace('export class', 'class')
+    + '\nVoiceController;', context);
+  const controller = Object.create(Controller.prototype);
+  controller.config = { VOICE_ID: 'frost' };
+  controller._setState = () => {};
+  controller._pauseTriggerSources = () => { throw new Error('text readout claimed microphone'); };
+  controller._armHttpBargeIn = () => { throw new Error('text readout armed barge-in'); };
+  const synthesized = [];
+  const played = [];
+  controller._synthesizeSpeech = async text => { synthesized.push(text); return { text }; };
+  controller._playSynthesized = async handle => { played.push(handle.text); };
+  const text = 'Your report is ready. ' + 'The API costs $1,234.56 and 3 < 5. '.repeat(16).trim();
+  await controller.speak(text, { voiceInput: false });
+  assert(synthesized.length > 1, 'must synthesize bounded phrases, not one complete answer');
+  assert(synthesized[0].length < 64, 'first phrase must start without the complete report');
+  assert.deepStrictEqual(played, synthesized);
+  assert.strictEqual(played.join(' ').replace(/\s+/g, ' '), text);
+  assert.strictEqual(controller._activeSpeech, null, 'completed pipeline must release its handle');
+});
 
 test('THE ANSWER IS NO LONGER BUFFERED BEFORE SPEAKING', () => {
   // The defect. The old code accumulated the entire response, cleaned it, then
@@ -49,7 +94,10 @@ test('voice phrases avoid short sentence resets while retaining bounded streamin
   const options = src.match(/const chunker = chunkerApi\.createSpeechChunker\(\{([^}]+)\}\)/);
   assert(options, 'voice must configure phrase grouping at the real call site');
   const vm = require('vm');
-  const settings = vm.runInNewContext('({' + options[1] + '})');
+  const speechText = require('../public/js/frost/speechText');
+  const settings = vm.runInNewContext('({' + options[1] + '})', {
+    speechText: { sanitizeForSpeech: text => speechText.sanitizeForSpeech(text, { pronunciation: true }) },
+  });
   const text = 'Of course. I can help with that. Let me check the details first. '
     + 'The weather is clear tonight. It should stay dry until tomorrow morning. '
     + 'You can leave the windows open for a while. Close them before you go to bed.';
@@ -239,4 +287,10 @@ test('the classic scripts are loaded before the module that uses them', () => {
 });
 
 if (process.exitCode) console.log('\nfrost-streaming-speech-wiring: FAILED');
-else console.log('\nfrost-streaming-speech-wiring: all checks passed');
+else Promise.resolve().then(async () => {
+  for (const { name, fn } of pending) {
+    try { await fn(); console.log('  \u2713 ' + name); }
+    catch (error) { console.error('  \u2717 ' + name, error); process.exitCode = 1; }
+  }
+  console.log('\nfrost-streaming-speech-wiring: ' + (process.exitCode ? 'FAILED' : 'all checks passed'));
+});
