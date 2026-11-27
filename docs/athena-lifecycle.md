@@ -176,7 +176,9 @@ byte-for-byte. The native bootstrap remains AGENTS/SOUL/IDENTITY/USER; FROST and
 the three method files remain lazy. There is no projection generator, per-turn
 loader, new approval step, persona router or second policy authority. The new
 native configuration uses the existing candidate helper's full tools profile,
-tools-mode discovery and autonomous workshop. Existing native files are never
+tools-mode discovery and an explicit Workshop learning mode of `off` for fresh
+installs. Existing candidate configurations retain their selected learning policy.
+Existing native files are never
 replaced: any nonempty install target is rejected, including a retry.
 
 Gateway credentials are generated privately, shared only with the app runtime
@@ -238,8 +240,8 @@ survive the app build context. These are source/install controls, not a real
 native image or provider qualification; Docker was unavailable on the Windows
 implementation host.
 
-The app dependency stage also skips `ytdlp-nodejs`'s redundant unverified
-latest-executable install hook. It explicitly rebuilds the two required native
+The unused `ytdlp-nodejs` package and its unverified latest-executable install
+hook are not installed. The app dependency stage explicitly rebuilds the two required native
 dependencies (`bcrypt`, `msgpackr-extract`) and runs the root prepare script.
 TubeQR's Docker wrapper and download path use the system yt-dlp version already
 pinned in the image. Existing non-Docker wrapper defaults are unchanged.
@@ -808,6 +810,15 @@ window: this workflow cannot freeze an unrelated integration connected directly
 to the database. Successful health checks alone do not prove every optional AI
 integration works. Optional AGE/pgvector extension installation is operator-owned;
 the schema runner never silently installs those subsystems.
+
+The shared social users, blog and embedding definitions live in explicitly
+delimited sections of `migrate/schema.sql`. Social startup reads only those
+sections through `migrate/socialSchema.js`, preserving its required UUID,
+optional pgvector, table/upgrade and index order without applying the full
+platform schema. Fresh installs and old blog tables use the same canonical
+columns and idempotent upgrades. Required DDL failures still reject startup;
+optional vector installation and legacy duplicate-publish index failures retain
+their explicit warnings. No data import or broader provisioning is added.
 
 Create a named baseline without changing the app version (brief downtime):
 

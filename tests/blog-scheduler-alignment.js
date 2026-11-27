@@ -35,6 +35,112 @@
 
 const fs = require('fs');
 const path = require('path');
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const { createRequire } = require('node:module');
+
+async function testCanonicalSocialSchema() {
+  const { PGlite } = require('@electric-sql/pglite');
+  const { uuid_ossp } = require('@electric-sql/pglite/contrib/uuid_ossp');
+  const { socialSchemaSection } = require('../migrate/socialSchema');
+  const schema = fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8');
+  const filename = path.join(__dirname, '..', 'social', 'db.js');
+  const source = fs.readFileSync(filename, 'utf8');
+  for (const broken of [
+    schema.replace('-- >>> SOCIAL BLOG BEGIN', '-- missing'),
+    schema + '\n-- >>> SOCIAL BLOG BEGIN',
+    schema + '\n-- <<< SOCIAL BLOG END',
+    '-- <<< SOCIAL BLOG END\n-- >>> SOCIAL BLOG BEGIN\nSELECT 1;',
+    '-- >>> SOCIAL BLOG BEGIN\n-- <<< SOCIAL BLOG END',
+  ]) assert.throws(() => socialSchemaSection('BLOG', broken), /canonical social schema section/);
+  assert.throws(() => socialSchemaSection('PLATFORM'), /Unknown social schema section/);
+
+  for (const scenario of ['boot-first', 'central-first', 'legacy', 'vector-denied']) {
+    const db = new PGlite({ extensions: { uuid_ossp } });
+    const queries = [], warnings = [];
+    try {
+      await db.waitReady;
+      if (scenario === 'central-first') await db.exec(schema);
+      if (scenario === 'legacy') {
+        await db.exec(`CREATE EXTENSION "uuid-ossp";
+          CREATE TABLE social_users (id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+            session_username VARCHAR(255) UNIQUE NOT NULL, display_name VARCHAR(255),
+            created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW());
+          CREATE TABLE blog_posts (id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
+            user_id UUID REFERENCES social_users(id) ON DELETE SET NULL,
+            title VARCHAR(500) NOT NULL, slug VARCHAR(500) UNIQUE, excerpt TEXT, content TEXT,
+            published BOOLEAN DEFAULT false, published_at TIMESTAMPTZ,
+            created_at TIMESTAMPTZ DEFAULT NOW(), updated_at TIMESTAMPTZ DEFAULT NOW());
+          INSERT INTO blog_posts(title,content) VALUES ('Retained','Existing content');`);
+      }
+      const context = {
+        module: { exports: {} }, process,
+        console: { log() {}, warn: (...args) => warnings.push(args.join(' ')), error: console.error },
+        require: name => name === 'pg' ? { Pool: class {
+          on() {}
+          async query(sql) {
+            queries.push(sql);
+            if (scenario === 'vector-denied' && sql.includes('CREATE EXTENSION IF NOT EXISTS "vector"')) {
+              throw new Error('planted extension permission denial');
+            }
+            await db.exec(sql);
+            return { rows: [] };
+          }
+        } } : createRequire(filename)(name),
+      };
+      vm.runInNewContext(source, context, { filename });
+      await context.module.exports.migrate();
+      await context.module.exports.migrate();
+      assert.equal(queries[0], 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"');
+      assert.equal(queries[1], 'CREATE EXTENSION IF NOT EXISTS "vector"');
+      assert.equal(queries[2], socialSchemaSection('USERS'));
+      assert(queries.indexOf(socialSchemaSection('BLOG')) > queries.findIndex(sql => sql.includes('CREATE TABLE IF NOT EXISTS publish_logs')));
+      assert(queries.indexOf(socialSchemaSection('BLOG UPGRADE')) > queries.indexOf(socialSchemaSection('BLOG')));
+      for (const table of ['social_accounts', 'social_posts', 'publish_logs']) {
+        assert.equal((await db.query('SELECT to_regclass($1)::text AS name', [table])).rows[0].name, table);
+      }
+      if (scenario !== 'central-first') {
+        assert.equal((await db.query("SELECT to_regclass('frost_boards') AS name")).rows[0].name, null,
+          'Social startup must not apply platform DDL');
+      }
+      assert.equal((await db.query("SELECT to_regclass('embeddings') AS name")).rows[0].name, null);
+      assert.equal(warnings.length, 2, 'Optional extension failure stays explicit on every boot');
+      if (scenario === 'legacy') {
+        assert.equal((await db.query("SELECT content FROM blog_posts WHERE title='Retained'")).rows[0].content, 'Existing content');
+      }
+      await db.query("INSERT INTO blog_posts(title,linkedin_url,author_id,metadata) VALUES ($1,$2,NULL,$3)",
+        ['New post', 'https://example.invalid/post', { retained: true }]);
+      await db.exec(schema);
+      await context.module.exports.migrate();
+      assert.deepEqual((await db.query("SELECT metadata FROM blog_posts WHERE title='New post'")).rows[0].metadata, { retained: true });
+      await assert.rejects(db.exec('CREATE TABLE planted_broken (id missing_social_type)'));
+    } finally {
+      await db.close();
+    }
+  }
+  // Record SQL dispatch only; the offline PostgreSQL engine does not bundle pgvector.
+  const dispatched = [];
+  let rejectSql = '';
+  const context = {
+    module: { exports: {} }, process, console: { log() {}, warn() {}, error: console.error },
+    require: name => name === 'pg' ? { Pool: class {
+      on() {}
+      async query(sql) {
+        dispatched.push(sql);
+        if (sql === rejectSql) throw new Error('planted required DDL failure');
+        return { rows: [] };
+      }
+    } } : createRequire(filename)(name),
+  };
+  vm.runInNewContext(source, context, { filename });
+  await context.module.exports.migrate();
+  assert(dispatched.includes(socialSchemaSection('EMBEDDINGS')));
+  assert(dispatched.indexOf(socialSchemaSection('EMBEDDINGS INDEXES')) > dispatched.indexOf(socialSchemaSection('EMBEDDINGS')));
+  rejectSql = socialSchemaSection('BLOG UPGRADE');
+  await assert.rejects(context.module.exports.migrate(), /planted required DDL failure/);
+  rejectSql = 'CREATE EXTENSION IF NOT EXISTS "uuid-ossp"';
+  await assert.rejects(context.module.exports.migrate(), /planted required DDL failure/);
+}
 
 const ROOT = path.join(__dirname, '..');
 
@@ -408,11 +514,11 @@ async function main() {
   // CREATE TABLE there that omits linkedin_url makes the write-back throw
   // 'column does not exist' -- caught and logged, so the feature would simply
   // never work and nobody would see why.
-  const DB_SRC = fs.readFileSync(path.join(ROOT, 'social/db.js'), 'utf8');
-  const CREATE_BLOG = (/CREATE TABLE IF NOT EXISTS blog_posts[^`]*/i.exec(DB_SRC) || [''])[0];
-  ok(CREATE_BLOG.length > 100, 'the blog_posts CREATE was located in social/db.js', 'the assertions below would be vacuous');
+  const { socialSchemaSection } = require('../migrate/socialSchema');
+  const CREATE_BLOG = socialSchemaSection('BLOG');
+  ok(CREATE_BLOG.length > 100, 'the canonical blog_posts CREATE was located', 'the assertions below would be vacuous');
   for (const col of ['linkedin_url', 'metadata', 'author_id']) {
-    ok(new RegExp(`\\b${col}\\b`).test(CREATE_BLOG) || new RegExp(`ADD COLUMN IF NOT EXISTS ${col}`).test(DB_SRC),
+    ok(new RegExp(`\\b${col}\\b`).test(CREATE_BLOG),
       `social/db.js provides blog_posts.${col}`,
       'the boot-time schema can win the race against migrate/schema.sql');
   }
@@ -420,6 +526,8 @@ async function main() {
   const SCHEMA_SQL = fs.readFileSync(path.join(ROOT, 'migrate/schema.sql'), 'utf8');
   ok(/linkedin_url/i.test(SCHEMA_SQL), 'migrate/schema.sql still provides linkedin_url too',
     'the two schema paths must agree, not take turns');
+  await testCanonicalSocialSchema();
+  ok(true, 'canonical startup preserves fresh orders, legacy content, optional-extension denial and platform boundaries; vector SQL dispatch and required-failure controls pass');
 
   console.log(`\npassed ${pass}   failed ${fail}\n`);
   process.exit(fail ? 1 : 0);

@@ -32,6 +32,23 @@ const candidate = buildNativeCandidate(source);
 assert.deepEqual(source, before, 'source must be untouched');
 for (const key of ['auth', 'models', 'channels', 'mcp']) assert.deepEqual(candidate[key], source[key]);
 assert.deepEqual(candidate.plugins.allow, source.plugins.allow);
+assert.equal(candidate.skills, undefined, 'candidate does not invent the retired stock 11.10 Workshop key');
+for (const mode of ['off', 'propose', 'auto']) {
+  const selected = structuredClone(source);
+  selected.skills = { load: { extraDirs: ['/private/methods'] } };
+  selected.plugins.entries['skill-workshop'] = {
+    enabled: true, config: { autonomous: { mode, channelNotices: false }, maxSkillBytes: 40000 },
+  };
+  const selectedBefore = structuredClone(selected);
+  const result = buildNativeCandidate(selected);
+  assert.deepEqual(selected, selectedBefore);
+  assert.deepEqual(result.skills, selected.skills);
+  assert.deepEqual(result.plugins.entries['skill-workshop'], selected.plugins.entries['skill-workshop']);
+  assert.deepEqual(result.plugins.allow, selected.plugins.allow, 'candidate does not authorize plugin access');
+  const legacy = structuredClone(source);
+  legacy.skills = { workshop: { autonomous: { mode, channelNotices: false } } };
+  assert.deepEqual(buildNativeCandidate(legacy).skills, legacy.skills, 'caller-selected legacy policy remains unchanged');
+}
 assert.deepEqual(candidate.agents.defaults.models, source.agents.defaults.models);
 assert.equal(Object.hasOwn(candidate.agents.entries.main, 'default'), false);
 assert.equal(Object.hasOwn(candidate.agents.entries.grid, 'default'), false);

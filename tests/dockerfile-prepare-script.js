@@ -204,7 +204,7 @@ check(
   'process.exit would truncate pending stdout during npm ci'
 );
 
-section('5. production hooks exclude only the redundant yt-dlp downloader');
+section('5. production hooks cover every installed native dependency');
 
 const installLine = lines[installIndex].replace(/^\s*RUN\s+/, '');
 const installCommands = installLine.split(/\s+&&\s+/).map(command => command.split(/\s+/));
@@ -217,9 +217,11 @@ const lock = JSON.parse(fs.readFileSync(path.join(ROOT, 'package-lock.json'), 'u
 const hooks = packages => Object.entries(packages)
   .filter(([, entry]) => entry.hasInstallScript && !entry.dev)
   .map(([name]) => name.replace(/^node_modules\//, '')).sort();
-const expectedHooks = ['bcrypt', 'msgpackr-extract', 'ytdlp-nodejs'];
+const expectedHooks = ['bcrypt', 'msgpackr-extract'];
 const reviewedHooks = packages => JSON.stringify(hooks(packages)) === JSON.stringify(expectedHooks);
 check('every production install hook is covered by the explicit Docker policy', reviewedHooks(lock.packages));
+check('unused Node downloader is absent from manifest and lock',
+  !pkg.dependencies['ytdlp-nodejs'] && !lock.packages['node_modules/ytdlp-nodejs']);
 check('new production hooks cannot be silently omitted', !reviewedHooks({
   ...lock.packages, 'node_modules/planted-native-addon': { hasInstallScript: true },
 }));
@@ -246,15 +248,15 @@ for (const [platform, env, localExists, expected] of [
 const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-install-hooks-'));
 try {
   const dependencies = {};
-  for (const name of expectedHooks) {
+  for (const name of [...expectedHooks, 'planted-downloader']) {
     const directory = path.join(fixture, 'deps', name);
     fs.mkdirSync(directory, { recursive: true });
-    const script = name === 'ytdlp-nodejs'
+    const script = name === 'planted-downloader'
       ? 'throw new Error("planted-unverified-download-hook")'
       : 'require("node:fs").writeFileSync("hook-ran", "yes")';
     fs.writeFileSync(path.join(directory, 'hook.js'), script);
     fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({
-      name, version: '1.0.0', scripts: { [name === 'ytdlp-nodejs' ? 'postinstall' : 'install']: 'node hook.js' },
+      name, version: '1.0.0', scripts: { [name === 'planted-downloader' ? 'postinstall' : 'install']: 'node hook.js' },
     }));
     dependencies[name] = `file:deps/${name}`;
   }
@@ -282,7 +284,7 @@ try {
     check(`${name} lifecycle really executed`, fs.existsSync(path.join(fixture, 'node_modules', name, 'hook-ran')));
   }
   check('root prepare really executed', fs.existsSync(path.join(fixture, 'prepare-ran')));
-  const rejected = npm(['rebuild', 'ytdlp-nodejs']);
+  const rejected = npm(['rebuild', 'planted-downloader']);
   check('planted downloader hook would fail if invoked',
     rejected.status !== 0 && rejected.stderr.includes('planted-unverified-download-hook'));
 } finally {
