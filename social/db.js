@@ -1,6 +1,7 @@
 'use strict';
 
 const { Pool } = require('pg');
+const { socialSchemaSection } = require('../migrate/socialSchema');
 
 let pool = null;
 
@@ -49,15 +50,7 @@ async function migrate() {
     console.warn('[Social DB] pgvector not available — embeddings table skipped');
   }
 
-  await db.query(`
-    CREATE TABLE IF NOT EXISTS social_users (
-      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-      session_username VARCHAR(255) UNIQUE NOT NULL,
-      display_name VARCHAR(255),
-      created_at TIMESTAMPTZ DEFAULT NOW(),
-      updated_at TIMESTAMPTZ DEFAULT NOW()
-    )
-  `);
+  await db.query(socialSchemaSection('USERS'));
 
   await db.query(`
     CREATE TABLE IF NOT EXISTS social_accounts (
@@ -108,70 +101,11 @@ async function migrate() {
     )
   `);
 
-  // The column list must stay identical to migrate/schema.sql's. Whichever runs
-  // first wins and the other no-ops, and they do NOT run in a fixed order: this
-  // migrate() runs on every server boot, while migrate/schema.sql is a separate
-  // `npm run migrate:run` step. On a fresh database the server can boot first,
-  // and this definition used to omit linkedin_url, author_id and metadata --
-  // so the table would be created without them and CREATE TABLE IF NOT EXISTS
-  // would never add them afterwards. Every write here that names metadata (the
-  // cover image and the read position) or linkedin_url would then fail with
-  // "column does not exist" on a new install while working fine on the old one.
-  await db.query(`
-    CREATE TABLE IF NOT EXISTS blog_posts (
-      id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-      user_id UUID REFERENCES social_users(id) ON DELETE SET NULL,
-      title VARCHAR(500) NOT NULL,
-      slug VARCHAR(500) UNIQUE,
-      excerpt TEXT,
-      content TEXT,
-      published BOOLEAN DEFAULT false,
-      published_at TIMESTAMPTZ,
-      linkedin_url VARCHAR(500) DEFAULT '',
-      author_id UUID,
-      metadata JSONB DEFAULT '{}',
-      created_at TIMESTAMPTZ DEFAULT NOW(),
-      updated_at TIMESTAMPTZ DEFAULT NOW()
-    )
-  `);
-
-  // ...and for a database that already has the table from the old definition,
-  // where the CREATE above is a no-op. Idempotent, and the mirror of the DO
-  // block in migrate/schema.sql.
-  await db.query(`ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS linkedin_url VARCHAR(500) DEFAULT ''`);
-  await db.query(`ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS author_id UUID`);
-  await db.query(`ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}'`);
+  await db.query(socialSchemaSection('BLOG'));
+  await db.query(socialSchemaSection('BLOG UPGRADE'));
 
   if (pgvectorAvailable) {
-    await db.query(`
-      CREATE TABLE IF NOT EXISTS embeddings (
-        id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-        source_type VARCHAR(50) NOT NULL,
-        source_id UUID NOT NULL,
-        chunk_index INTEGER DEFAULT 0,
-        content TEXT NOT NULL DEFAULT '',
-        content_preview TEXT,
-        embedding vector NOT NULL,
-        embedding_model VARCHAR(200),
-        embedding_dimensions INTEGER,
-        visibility VARCHAR(20) NOT NULL DEFAULT 'legacy',
-        owner_username VARCHAR(255),
-        title VARCHAR(500) NOT NULL DEFAULT '',
-        slug VARCHAR(500) NOT NULL DEFAULT '',
-        source_updated_at TIMESTAMPTZ,
-        metadata JSONB DEFAULT '{}',
-        created_at TIMESTAMPTZ DEFAULT NOW()
-      )
-    `);
-    await db.query(`ALTER TABLE embeddings ALTER COLUMN embedding TYPE vector USING embedding::vector`);
-    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS content TEXT NOT NULL DEFAULT ''`);
-    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS embedding_model VARCHAR(200)`);
-    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS embedding_dimensions INTEGER`);
-    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS visibility VARCHAR(20) NOT NULL DEFAULT 'legacy'`);
-    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS owner_username VARCHAR(255)`);
-    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS title VARCHAR(500) NOT NULL DEFAULT ''`);
-    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS slug VARCHAR(500) NOT NULL DEFAULT ''`);
-    await db.query(`ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS source_updated_at TIMESTAMPTZ`);
+    await db.query(socialSchemaSection('EMBEDDINGS'));
   }
 
   // Indexes
@@ -225,8 +159,7 @@ async function migrate() {
     );
   }
   if (pgvectorAvailable) {
-    await db.query(`CREATE INDEX IF NOT EXISTS idx_embeddings_source ON embeddings(source_type, source_id)`);
-    await db.query(`CREATE INDEX IF NOT EXISTS idx_embeddings_compatibility ON embeddings(source_type, embedding_model, embedding_dimensions, visibility)`);
+    await db.query(socialSchemaSection('EMBEDDINGS INDEXES'));
   }
   await db.query(`CREATE INDEX IF NOT EXISTS idx_blog_posts_slug ON blog_posts(slug)`);
 

@@ -75,11 +75,17 @@ unchanged.
 ## 2. Offline unit suites
 
 ```powershell
-npm test
+node tests/frost-markdown-dos.js
+node tests/trusted-ip.js
+node tests/ws-origin.js
+node tests/social-auth-boundary.js
 ```
 
-Runs both, no server or database required, so these are the cheapest checks to
-run and the ones CI gates on.
+These focused suites require no running server or database. `npm test` runs
+the broader RAG and unit regression chains, not just these security checks.
+PR CI uses `npm run ci:fast`, including disposable PostgreSQL validation;
+full regression and local-server integration checks are separate. Do not run
+write-capable integration or recovery tests against a production instance.
 
 **`tests/frost-markdown-dos.js`** guards the Markdown renderer against the
 payload classes that previously hung the event loop or backtracked

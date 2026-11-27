@@ -42,7 +42,8 @@ try {
   assert.equal(config.agents.defaults.elevatedDefault, undefined);
   assert.equal(config.tools.profile, 'full');
   assert.deepEqual(config.tools.toolSearch, { enabled: true, mode: 'tools' });
-  assert.equal(config.skills.workshop.autonomous.mode, 'auto');
+  assert.equal(config.skills.workshop.autonomous.mode, 'off', 'fresh stock 11.8 installs do not authorize background learning');
+  assert.equal(config.plugins.entries['skill-workshop'], undefined, 'stock 11.8 owns Workshop in skills, not a plugin');
   assert.deepEqual(config.plugins.allow, ['browser', 'snfx-board-publisher']);
   assert.deepEqual(config.plugins.entries.browser, { enabled: true });
   assert.deepEqual(config.plugins.load.paths, ['/app/athena-plugins/snfx-board-publisher']);

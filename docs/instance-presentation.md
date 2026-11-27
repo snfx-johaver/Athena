@@ -93,6 +93,24 @@ greener derivative, in both public settings and the Admin preview. No saved
 database values are rewritten; other custom textures and **None** survive
 unchanged. Both original and derived textures remain selectable.
 
+Three byte-identical built-in assets share one stored copy. Compatibility
+URLs and catalogue choices remain available:
+
+| Saved filename / URL | Canonical asset |
+| --- | --- |
+| `/images/fox-head-3d-2.png` | `/images/fox3.png` |
+| `/images/fox-head-3d-3.png` | `/images/fox.png` |
+| `/models/fox-white.glb` | `/models/fox.glb` |
+
+These aliases serve the original bytes without redirecting or changing saved
+filenames, theme presets, orientation, scale or texture behavior. No automatic
+settings migration is performed. An operator may separately canonicalize exact
+matching `system/design` model/spine/texture overrides and `system/settings`
+mainModel/spineModel/modelTexture values, including saved `themeProfiles`
+design overrides. Preserve every unrelated value; URL-valued content references
+use the full-path mapping above. Do not retire compatibility aliases until all
+saved selections and content consumers have been checked and migrated.
+
 In Admin, **Content > Pages & Order** owns page ordering and visibility.
 **Layout & Theme** opens the theme page directly, without a redundant Theme tab.
 **Content > Site Content** shows the social preview image beside its URL and

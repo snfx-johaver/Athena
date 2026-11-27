@@ -34,14 +34,25 @@ matching existing Agent/chat ownership. No `userId` backfill is required.
 Owner query parameters do not change scope. Responses are private/no-store.
 The repository is a trusted server API, never an arbitrary SQL/model tool.
 
-Before mounting, the staging coordinator must explicitly call
-`require('./migrate/keeperMigration').applyKeeperMigration(pool)` **with the
-disposable/staging pool**. It applies `migrate/003_keeper.sql` and
-`migrate/004_keeper_ontology.sql` in one transaction,
-on a leased connection, into the dedicated `keeper` schema. It is repeatable,
-and is deliberately not enrolled in `migrate/run.js`, `schema.sql`, application
-startup, or a production migration command. This runner has no implicit DB
-configuration. No existing table or record is modified.
+The supported schema-only platform lifecycle (`migrate/platform.js`) includes
+`migrate/003_keeper.sql` and `migrate/004_keeper_ontology.sql` in its transaction.
+They are not part of `schema.sql` or the legacy JSON-import CLI
+`migrate/run.js`. Applying the platform lifecycle is a write-capable deployment
+operation, not a read-only readiness check.
+
+For isolated functional tests, explicitly call
+`require('./migrate/keeperMigration').applyKeeperMigration(pool)` with a
+**disposable/staging pool**. This repeatable runner applies the same two files
+on a leased connection in one transaction and has no implicit DB configuration.
+Extension support is separate: `applyKeeperExtensionsMigration(pool)` requires
+operator-installed AGE in `ag_catalog` and pgvector in `public`; core schema
+installation does not provision those independent services.
+
+On production, use authenticated `GET /status` and `GET /capabilities` for
+read-only readiness checks. Migration runners, indexing, test fixtures and
+functional recovery exercises can write data and are not production health
+probes. Keep them on disposable state unless an operator explicitly approves
+the corresponding deployment or data operation.
 
 `GET /status` checks all ten core tables and schema version 2. Missing tables/version
 return 503 with `ready:false`; database failures also return 503. Other storage

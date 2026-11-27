@@ -804,8 +804,8 @@ preserve and verify mutable-state snapshots and a state-compatible rollback.
 Include unclassified writable-layer captures outside persisted mounts until
 their authority is established; neither image-only nor mount-only rollback
 proves complete state preservation.
-Do not reuse `deploy-native-maintenance.cjs` unchanged: its Workshop change,
-pre-fence startup and image-only rollback do not meet those requirements.
+The former maintenance utility is retired; its Workshop change, pre-fence
+startup and image-only rollback did not meet those requirements.
 Then require bounded native authority/Browser acceptance and preservation of
 Qwen residency/settings and voice behavior, without replaying real effects.
 No merge, production operation or deployment was performed here.
@@ -822,182 +822,42 @@ supports OpenClaw >=2026.10.5 and loads in the candidate without changing
 existing resource grants. Gateway health must report empty plugin errors
 and unavailable lists, not merely `ok: true`.
 
-The former Workshop `propose` value is invalid in this release. The user has
-authorized `auto`; generated candidates set only
-`skills.workshop.autonomous.mode`, preserving other skills and native settings.
-For an existing installation, the intended native `config.patch` payload is
-the following. Ordinary config RPCs cannot run inside a suspension; use the
-lease-owned maintenance protocol below, not an unfenced CLI replacement:
+#### Workshop background learning on stock OpenClaw
 
-```json
-{"skills":{"workshop":{"autonomous":{"mode":"auto"}}}}
-```
+The fresh installer remains pinned to stock 2026.11.8, where Workshop is a core
+`skills.workshop` setting, and explicitly defaults learning to `off`. Candidate
+generation preserves existing learning policy rather than forcing `auto` or
+inventing a retired core key on newer releases. It does not migrate private
+configuration between release schemas.
 
-Do not use a full-config replacement for this migration. Before applying, qualify
-an atomic idle/admission barrier that prevents new native work until mutation
-and readback finish; an idle inventory snapshot alone is insufficient. Verify
-the installed schema, an idle native session/run inventory, no pending native
-permissions, a complete cron inventory with no imminent run, a private
-credential-bearing config backup, an exercised readback/rollback path, and a
-current CAS base hash. Read the config
-back after the patch and verify only the Workshop mode changed; if validation
-fails, use a fresh base hash to restore the original mode only when the live
-config still matches the expected post-patch state. Preserve disabled dreaming,
-memory flush, private recall rules, memory slots, tool grants, credentials,
-approvals and schedules. Never promote the qualification config, which
-intentionally disables channels, MCP and scheduling. Production cutover
-additionally needs a quiesced complete state backup, supported plugin
-installation and authenticated checks with the real config; isolated health
-alone is not production or model-execution qualification.
+The old native-image replacement/Workshop maintenance utility and its
+maintenance-only image recipe are retired. They existed to change a setting
+through the custom `gateway.suspend.config` RPC on an older derived runtime.
+They are not a requirement for stock OpenClaw or ordinary configuration writes.
+Historical core-patch qualifiers are not supported deployment instructions.
 
-#### Lease-owned Workshop configuration maintenance
+On stock 2026.11.10, Workshop belongs to the bundled `skill-workshop` plugin.
+Its setting is `plugins.entries.skill-workshop.config.autonomous.mode`; the
+former `skills.workshop` core setting is retired. `auto` enables background
+learning and skill updates; `propose` saves drafts; `off` disables background
+learning. The plugin defaults to `auto`, but preserve an existing operator
+choice unless enabling it is explicitly requested.
 
-`integrations/openclaw/maintenance-config.cjs` adds the authenticated
-`gateway.suspend.config` RPC to the qualified OpenClaw `2026.10.6` runtime.
-The patch checks the native version and six exact source-owner SHA-256 hashes
-before preparing any writes. The normal `upgrade-runtime.Dockerfile` composes
-it for new images; `maintenance-runtime.Dockerfile` layers only this capability
-onto an explicitly supplied, previously qualified existing native image.
-Neither recipe activates an image or rewrites an installation's private config.
-Existing-process activation requires an idle, backed-up Gateway replacement
-and a brief service interruption; report that scope before production mutation.
+Use the installed stock release's supported `openclaw config get`, `config set`
+or hash-guarded `config.patch` owner rather than patching core, replacing the
+whole private configuration, or changing a live file directly. On 2026.11.10
+the local CLI routes writes through the running Gateway. Conditional
+`--expect-current-json` writes can reject an unexpected observed value.
+Validate the installed schema and read back the resulting value and actual
+runtime application status; persistence alone is not proof of activation.
+An uncertain write must be reconciled before retrying. Ordinary config writes
+are not the old suspension-lease protocol and must not be presented as one.
 
-The new RPC requires `operator.admin`, current native request/operator authority,
-and the same live connection that acquired the idle suspend lease. A private
-lease token authorizes only the maintenance root and its native publication
-continuation. Existing lifecycle-only renewal across reconnects is preserved,
-but revokes that suspension's config-maintenance ownership; acquire a new idle
-lease for config work. New ordinary work and ordinary `config.get`/`config.patch` remain
-refused while fenced. Concurrent maintenance, renewal, resume and lifecycle
-handoff are refused during an active transaction. Native schema/secret
-validation, under-lock base-hash CAS, write authority, runtime publication and
-restart checks remain in force. Restart-requiring changes and every path except
-`skills.workshop.autonomous.mode` are rejected before persistence.
-The composed native precommit hook also checks the fully prepared source, so
-automatic native migration cannot silently change unrelated policy fields.
-
-1. Qualify the exact candidate image without network or live state:
-   run `scripts/qualify-native-maintenance.cjs /app` inside a disposable
-   `--network none --read-only` container with writable private `/tmp` and
-   `NATIVE_MAINTENANCE_DISPOSABLE=1`. It uses synthetic state/authentication,
-   checks real native backup/verify/fresh-staging restore, and runs no inference.
-2. Obtain a private verified production config backup and separately qualify
-   full-state/image rollback for the Gateway replacement. Install only the
-   qualified image using the existing supported deployment procedure; preserve
-   the original image, mounts, environment, credentials and private state.
-3. On one authenticated connection, call `gateway.suspend.prepare` without drain
-   or terminal termination. Proceed only on `status: "ready"`; busy work is not
-   interrupted. Keep this connection open for reads, write and possible reverse.
-4. Call `gateway.suspend.config` with `operation: "read"`, the returned
-   `suspensionId`, and `path: "skills.workshop.autonomous.mode"`. Then use
-   `operation: "patch"` with that exact `baseHash`, `expectedValue: "off"` and
-   `value: "auto"`. The response must contain `verified: true`, the new hash and
-   mode. The handler calls the original native config handlers and checks scoped
-   readback plus unrelated-config equality. Only native-owned `lastTouchedVersion`
-   and model-policy/utility-model migration metadata are excluded from that
-   equality; policy fields themselves are not excluded.
-5. Before resuming, read the same scoped path again. For a reverse patch require
-   the exact known post-write hash and `expectedValue: "auto"`, `value: "off"`;
-   never fetch an arbitrary newer hash and overwrite concurrent work. Verify
-   the reverse readback before calling `gateway.suspend.resume`.
-6. The native lease still expires after 120 seconds on wall/monotonic clocks.
-   Disconnect, authority revocation, restart or expiry invalidates maintenance.
-   A timeout/error after publication is an uncertain outcome, not a safe retry:
-   reacquire an idle fence and reconcile the scoped hash/value before proceeding.
-   Never disable lease expiry, force resume around an active transaction, restore
-   a credential-bearing archive over live state, or substitute a local file write.
-
-Offline unit controls are enrolled through `test:guidance-sync` in `test:unit`.
-The installed-image qualifier distinguishes direct native-owner controls from
-authenticated Gateway controls; fixture tests alone do not establish deployment.
-Workshop activation does not require enabling private memory flush/dreaming,
-changing grants/schedules, retiring `nativePrimary`, or running a writing model.
-
-#### Existing Compose owner: native-only replacement
-
-`scripts/deploy-native-maintenance.cjs` is a host-root, explicitly invoked
-transaction, not an extension of the app updater's recreation command.
-Distribute it with `scripts/native-maintenance-operator.cjs` and the repository
-`integrations/openclaw/{guidance-sync,maintenance-config}.cjs` sources. It loads
-the explicitly reviewed installed `athena-host.js` owner and pins those source
-files, current owner/review files, Compose files and active app image. `plan`
-requires explicit immutable old-native, candidate-native and preserved-app
-image IDs. It writes only a private proposal. Review its returned plan hash
-before invoking `execute <planFile> <planSHA256>`; do not reuse a proposal after
-another app release, owner/source change or native restart.
-Use Docker inspect `.Image` for these image-ID comparisons; a registry
-RepoDigest or `.Config.Image` reference is not the Docker image ID.
-
-The transaction takes the existing `recovery/host.lock`, keeps a durable
-`recovery/native-maintenance.json` intent, verifies a private old-image archive
-before fencing, and uses one trusted-password-file connection inside the native
-container. Credentials never leave that boundary through its responses.
-Complete session pagination, native active-work/write-custody/plugin checks,
-the cron guard, and non-draining atomic suspension must all pass. Thirty-second
-same-connection renewals keep the native 120-second lease alive during full-state
-and config backup/verification/private staging restoration; renewal is stopped
-and awaited before Workshop publication.
-
-The transient backup CLI runs as container uid 0 with explicit native state and
-config paths and a fresh root-private temporary HOME/cache. The Gateway and
-maintenance connection retain their original runtime user. This preserves
-root-owned retained directories without changing permissions or bypassing the
-native private-capture marker exclusions. Both full/config archives must pass
-native verification, fresh staging restore, exact config recovery and recovered
-SQLite integrity checks before interruption. Recovery uses the verified native
-manifest's source/asset mappings, not basename searches that confuse retained
-historical config files with the active configuration or arbitrary `.db` files
-with native SQLite snapshots. A successful dry run is not a
-backup. Any export/restore failure aborts and resumes before image selection.
-The rehearsal includes unreadable-to-node root-private directories, a marked
-capture exclusion, and renewal across a 125-second synchronous host I/O block.
-
-Normalized Compose must differ only in the selected native service image.
-The existing private image override is CAS-updated without changing other
-fields. Stop targets only the exact native container with an infinite graceful
-timeout: a bounded operator timeout never substitutes a forced kill. A stopped
-candidate's command, environment, mounts, host/security settings and named
-network identities must match the original before it starts. The app and all
-other reviewed service IDs, images and start times remain pinned.
-
-Wait for the image's actual Docker health probe before starting any native
-config-reader/control process. The installed entrypoint runs native Doctor
-under offline state ownership during activation; an early config reader can
-claim state before Doctor and make activation fail. Do not bypass Doctor or its
-ownership checks. Unknown/failed health is a failed gate, not readiness.
-After activation, recheck source-config bytes, native module hashes, schedules
-and unrelated policy before the scoped Workshop CAS. Refresh native ID/start/PID
-references in the existing owner review and reseal its private cached
-connection's review metadata without changing credentials. Verify app/owner
-health while fenced, then resume and verify applied native configuration.
-
-Known pre-publication failures use conditional image-only rollback, reacquiring
-an idle fence before stopping any running replacement. A verified Workshop
-write must be reversed using its exact known post-write hash first. An uncertain
-stop/publication, lost fence, concurrent file edit, partial owner-file refresh
-or unqualified rollback retains the intent/owner lock for reviewed recovery.
-Do not delete that lock and rerun `execute`: inspect the private intent and
-backups, reconcile actual container/config/review hashes and finish or reverse
-the recorded transition. Never restore an archive over newer live histories.
-
-For an unpublished `candidate-created` intent only,
-`scripts/recover-native-maintenance.cjs <planFile> <planSHA256> <reviewedIntentSHA256>`
-can finish without another restart. It verifies the existing lock/intent,
-original source/owner pins, exact selected Compose image, private archive hashes,
-candidate modules/invariants and unchanged policy/schedules, then reacquires a
-fresh idle fence before Workshop CAS. Owner adoption and actual app health must
-pass before resume/readback and lock release. Previously published, uncertain,
-foreign or changed intents fail closed; this is not a general crash-replay tool.
-
-`scripts/qualify-native-maintenance-rollout.cjs <oldImageID> <candidateImageID>`
-is a separate opt-in (`NATIVE_MAINTENANCE_DISPOSABLE=1`) Linux-root rehearsal.
-It uses newly created synthetic state only, no network, denied tools, disabled
-plugins/cron and no inference. It exercises the real image entrypoint,
-image-only recreation/reverse/reapply, stopped/running private invariants,
-trusted-file authentication and native Workshop publication/readback/reverse.
-Recovery additionally exercises actual native publication and synthetic owner
-metadata adoption; its app-health stub does not qualify production HTTP health.
-It cannot establish that production is idle or authorize a live replacement.
+Enabling Workshop does not authorize changes to memory slots, dreaming,
+memory flush, credentials, tool grants, approvals, schedules or independent
+service images. Native container updates remain operator-owned Docker/Compose
+operations. Existing private recovery records, archives and histories must not
+be deleted as part of source retirement.
 
 The fetch guard clones a `Request` input before inspection. Constructing a
 new request directly from the SDK's original request transfers its body:

@@ -72,6 +72,7 @@ function prepareFrost(root, { model, password }) {
       entries: { main: { identity: { name: 'Frost' } } },
     },
     tools: { alsoAllow: ['browser', 'pulse_boards_refresh'] },
+    skills: { workshop: { autonomous: { mode: 'off' } } },
     plugins: {
       allow: ['browser', 'snfx-board-publisher'],
       load: { paths: ['/app/athena-plugins/snfx-board-publisher'] },
