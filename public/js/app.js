@@ -9603,6 +9603,72 @@
         historyBackdrop.hidden = !open;
       }
 
+      function forgetNativeConversationView(id, generation) {
+        ['chat', 'agent', 'code'].forEach(function(kind) {
+          if (experienceStore.session(kind) === id) experienceStore.setSession(kind, '');
+        });
+        if (currentConversationId !== id || browserConversationGeneration !== generation) return;
+        window.Frost?.voiceController?.stopNativeSpeech?.();
+        browserConversationGeneration += 1;
+        if (nativeBrowserView) nativeBrowserView.close();
+        nativeComposer.cancelDictation({ resume: true });
+        nativeComposer.reset();
+        currentConversationId = '';
+        if (window._frostNavigatorConversationChanged) window._frostNavigatorConversationChanged();
+        nativeConversationReadOnly = false;
+        currentNativeAgentId = nativeFrostAgentId;
+        currentConversationTitle = '';
+        selectedOpenclawModel = experience === 'code'
+          ? codeModelSelection || codeAutoModel : experienceStore.model(experience);
+        nativeLoadedMessages = [];
+        activeConversationStore.clear();
+        nativeConversationLabel.textContent = 'Frost';
+        if (experience === 'code' && codeWorkspace) codeWorkspace.show('');
+        chatHistory = [{ role: 'system', content: systemPrompt }];
+        renderEmptyConversation();
+      }
+
+      function deleteNativeConversation(conversation, button) {
+        if (historyClearing || conversation.active || conversation.isMain
+            || currentConversationId === conversation.id && chatInFlight) return Promise.resolve(false);
+        if (!window.confirm('Remove "' + conversation.title + '" from native saved-chat history? '
+            + 'This first archives this chat, then asks OpenClaw to delete its session. '
+            + 'Native transcript archives are retained; memory, Keeper and provider copies are not erased. '
+            + 'A Code worktree may be removed or preserved by OpenClaw. Other chats are unchanged.')) {
+          return Promise.resolve(false);
+        }
+        var generation = browserConversationGeneration;
+        button.disabled = true;
+        historyStatus.hidden = false;
+        historyStatus.textContent = 'Removing this native saved chat…';
+        return window.snfxCsrfFetch(conversationApi() + '/' + encodeURIComponent(conversation.id), {
+          method: 'DELETE', headers: historyHeaders(), credentials: 'same-origin',
+          body: JSON.stringify({ confirm: true }),
+        }).then(function(response) {
+          return response.json().then(function(body) {
+            if (!response.ok) throw new Error(body.error || 'Native saved-chat deletion was not confirmed. Refresh Chats.');
+            if (!body || body.ok !== true || body.id !== conversation.id || body.deleted !== true || body.state !== 'removed'
+                || !Number.isInteger(body.transcriptArchives) || body.transcriptArchives < 0) {
+              throw new Error('Native saved-chat deletion returned no confirmed removal. Refresh Chats.');
+            }
+            forgetNativeConversationView(conversation.id, generation);
+            return refreshConversationList().then(function() {
+              historyStatus.hidden = false;
+              historyStatus.textContent = 'Removed from native saved-chat history. Native transcript archives are retained; '
+                + 'memory, Keeper and provider copies are not erased. '
+                + (body.worktreePreserved ? 'OpenClaw preserved the Code worktree (' + body.worktreePreserved + ').'
+                  : 'Code worktree cleanup is not verified here.');
+              return true;
+            }, function(error) {
+              throw new Error('OpenClaw confirmed removal, but Chats could not refresh: ' + error.message);
+            });
+          });
+        }).catch(function(error) {
+          reportNativeHistoryError(error);
+          return false;
+        }).finally(function() { button.disabled = false; });
+      }
+
       function renderConversationList(conversations) {
         historyList.innerHTML = '';
         historyStatus.hidden = !!conversations.length && !historyGroupStorageError;
@@ -9720,7 +9786,7 @@
             nativeRows[conversation.id] = row;
             row.appendChild(button);
             if (conversation.isMain) {
-              button.title = 'OpenClaw protects this main conversation from archiving. Use New chat for an archivable conversation.';
+              button.title = 'OpenClaw protects this main conversation from archiving and deletion. Use New chat for a removable conversation.';
               conversationTarget(conversation).appendChild(row);
               return;
             }
@@ -9741,26 +9807,7 @@
                   if (!response.ok) throw new Error(body.error || 'Native archive failed.');
                   if (body.ok !== true) throw new Error('Native archive was not confirmed.');
                   return refreshConversationList().then(function() {
-                    if (currentConversationId !== conversation.id || browserConversationGeneration !== archiveGeneration) return;
-                    window.Frost?.voiceController?.stopNativeSpeech?.();
-                    browserConversationGeneration += 1;
-                    if (nativeBrowserView) nativeBrowserView.close();
-                    nativeComposer.cancelDictation({ resume: true });
-                    nativeComposer.reset();
-                    currentConversationId = '';
-                    experienceStore.setSession(experience, '');
-                    if (window._frostNavigatorConversationChanged) window._frostNavigatorConversationChanged();
-                    nativeConversationReadOnly = false;
-                    currentNativeAgentId = nativeFrostAgentId;
-                    currentConversationTitle = '';
-                    selectedOpenclawModel = experience === 'code'
-                      ? codeModelSelection || codeAutoModel : experienceStore.model(experience);
-                    nativeLoadedMessages = [];
-                    activeConversationStore.clear();
-                    nativeConversationLabel.textContent = 'Frost';
-                    if (experience === 'code' && codeWorkspace) codeWorkspace.show('');
-                    chatHistory = [{ role: 'system', content: systemPrompt }];
-                    renderEmptyConversation();
+                    forgetNativeConversationView(conversation.id, archiveGeneration);
                   });
                 });
               }).catch(function(error) {
@@ -9770,6 +9817,14 @@
               });
             });
             row.appendChild(archive);
+            var remove = document.createElement('button');
+            remove.type = 'button';
+            remove.className = 'frost-history-archive frost-history-delete';
+            remove.textContent = 'Delete';
+            remove.disabled = conversation.active === true;
+            remove.setAttribute('aria-label', 'Delete saved chat ' + conversation.title);
+            remove.addEventListener('click', function() { deleteNativeConversation(conversation, remove); });
+            row.appendChild(remove);
             conversationTarget(conversation).appendChild(row);
           } else historyList.appendChild(button);
         });

@@ -345,7 +345,7 @@ class Element {
   addEventListener(name, callback) { this.listeners[name] = callback; }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); }
   querySelectorAll(selector) {
-    return this.children.flatMap(child => (child.className === selector.slice(1) ? [child] : [])
+    return this.children.flatMap(child => ((child.className || '').split(' ').includes(selector.slice(1)) ? [child] : [])
       .concat(child.querySelectorAll ? child.querySelectorAll(selector) : []));
   }
 }
@@ -390,6 +390,7 @@ async function browserState() {
   const groupInit = app.slice(groupInitStart, groupInitEnd);
   vm.runInNewContext(groupInit, c);
   const names = ['conversationApi', 'renderConversationList', 'refreshConversationList', 'openConversation',
+    'forgetNativeConversationView', 'deleteNativeConversation',
     'renderOlderNativeHistory', 'reportNativeHistoryError', 'renderNativeThinking'];
   const startup = app.match(/^      var historyRestoreGeneration[^]*?^      \}\);/m);
   vm.runInNewContext(names.map(shipped).join('\n') + '\n' + startup[0], c);
@@ -443,8 +444,10 @@ async function browserState() {
   await c.persistDurableMessage('user', 'Native request');
   await c.persistDurableMessage('assistant', 'Native reply');
   assert.equal(requests.length, priorRequests, 'Native turns neither duplicate messages nor wait for directory reads');
-  assert.equal(c.historyList.querySelectorAll('.frost-history-archive').length, 1,
+  assert.equal(c.historyList.querySelectorAll('.frost-history-archive').length, 2,
     'The protected main chat has no misleading Archive button');
+  assert.equal(c.historyList.querySelectorAll('.frost-history-delete').length, 1,
+    'Only an ordinary chat offers deliberate deletion');
   assert.match(c.historyList.querySelectorAll('.frost-history-item')[0].children[1].textContent, /Main conversation/);
   const archive = c.historyList.querySelectorAll('.frost-history-archive')[0];
   c.historyHeaders = () => ({});
@@ -531,6 +534,166 @@ async function startupConfiguration() {
   console.log('ok delayed startup config: native first mount, logout fence, explicit failure and legacy control');
 }
 
+async function deletion() {
+  const id = crypto.randomUUID();
+  const row = { agentId: 'main', key: 'agent:main:synthetic-delete-fixture', sessionId: crypto.randomUUID(),
+    lifecycleRevision: 'fixture-revision', archived: false, hasActiveRun: false };
+  const calls = [];
+  const fixture = { current: { ...row }, denyArchive: false, denyDelete: false, replaceAfterArchive: false,
+    activeAfterArchive: false, badReceipt: false, staleReadback: false, preserved: false, failReadback: false };
+  let stops = 0;
+  const request = async (method, params) => {
+    calls.push({ method, params });
+    if (method === 'sessions.describe') {
+      if (fixture.failReadback && !fixture.current) throw new Error('Synthetic readback transport failure');
+      return { session: fixture.current };
+    }
+    if (method === 'sessions.patch') {
+      assert.equal(params.expectedSessionId, fixture.current.sessionId);
+      assert.equal(params.expectedLifecycleRevision, row.lifecycleRevision);
+      if (fixture.denyArchive) throw Object.assign(new Error('Synthetic archive denial'), { status: 403 });
+      fixture.current = { ...fixture.current, archived: true, archivedAt: 123 };
+      const entry = { ...fixture.current };
+      if (fixture.replaceAfterArchive) fixture.current.sessionId = crypto.randomUUID();
+      if (fixture.activeAfterArchive) fixture.current.hasActiveRun = true;
+      return { ok: true, key: row.key, entry };
+    }
+    if (method === 'sessions.delete') {
+      assert.deepEqual(Object.keys(params).sort(),
+        ['agentId', 'archivedOnly', 'deleteTranscript', 'expectedSessionId', 'key'],
+        'Stock archived-only write envelope must not silently require admin');
+      assert.equal(params.archivedOnly, true);
+      assert.equal(params.deleteTranscript, true, 'Stock archives transcript bytes; Athena never unlinks files');
+      assert.equal(params.expectedSessionId, row.sessionId);
+      assert.equal(fixture.current.archived, true);
+      if (fixture.denyDelete) throw Object.assign(new Error('Synthetic stock plugin ownership denial'), { status: 403 });
+      if (!fixture.staleReadback) fixture.current = null;
+      return { ok: true, key: row.key, deleted: !fixture.badReceipt, archived: ['/PRIVATE_ARCHIVE_PATH'],
+        ...(fixture.preserved ? { worktreePreserved: { id: 'fixture-tree', path: '/PRIVATE_WORKTREE_PATH',
+          branch: 'private-branch', reason: 'busy' } } : {}) };
+    }
+    throw new Error(`Forbidden synthetic deletion method: ${method}`);
+  };
+  const service = createNativeConversations({
+    repository: { async getMetadata(owner, handle) {
+      return owner === 'alice' && handle === id ? { native_agent_id: row.agentId,
+        native_session_key: row.key, native_session_id: row.sessionId } : null;
+    } },
+    connect: async () => ({ methods: ['sessions.describe', 'sessions.patch', 'sessions.delete'], request,
+      stop() { stops++; } }),
+  });
+  await assert.rejects(service.remove('alice', id, {}), e => e.status === 400);
+  await assert.rejects(service.remove('alice', id, { confirm: true, key: 'foreign' }), e => e.status === 400);
+  await assert.rejects(service.remove('bob', id, { confirm: true }), e => e.status === 404);
+  assert.equal(calls.length, 0, 'No confirmation or foreign local handle may touch native state');
+  for (const extra of [{ isMain: true }, { hasActiveRun: true }, { sessionId: 'replaced' }]) {
+    fixture.current = { ...row, ...extra };
+    await assert.rejects(service.remove('alice', id, { confirm: true }), e => e.status === 409);
+  }
+  assert(!calls.some(call => call.method !== 'sessions.describe'), 'Main, active and replaced sessions cannot mutate');
+  fixture.current = null;
+  await assert.rejects(service.remove('alice', id, { confirm: true }), e => e.status === 409);
+  for (const mode of ['denyArchive', 'replaceAfterArchive', 'activeAfterArchive', 'denyDelete',
+    'badReceipt', 'staleReadback', 'failReadback']) {
+    fixture.current = { ...row };
+    fixture[mode] = true;
+    const before = calls.length;
+    await assert.rejects(service.remove('alice', id, { confirm: true }), e => {
+      assert(e.deletion, `${mode} must carry explicit partial/uncertain accounting`);
+      assert.notEqual(e.deletion.state, 'removed');
+      assert.match(e.message, /not confirmed|verification failed/);
+      return true;
+    });
+    const mutations = calls.slice(before).filter(call => call.method === 'sessions.delete');
+    assert.equal(mutations.length, ['denyArchive', 'replaceAfterArchive', 'activeAfterArchive'].includes(mode) ? 0 : 1,
+      'Never dispatch after unsafe archive/readback or automatically retry uncertain deletion');
+    if (mode === 'denyDelete') assert.equal(fixture.current.archived, true, 'Deletion denial preserves the archive-only outcome');
+    fixture[mode] = false;
+  }
+  fixture.current = { ...row, archived: true, archivedAt: 123 };
+  fixture.preserved = true;
+  const before = calls.length;
+  const result = await service.remove('alice', id, { confirm: true });
+  assert.equal(result.state, 'removed');
+  assert.equal(result.transcriptArchives, 1);
+  assert.equal(result.worktreePreserved, 'busy');
+  assert(!JSON.stringify(result).includes('PRIVATE'), 'No native archive or worktree path is exposed');
+  assert(!calls.slice(before).some(call => call.method === 'sessions.patch'), 'Explicit archived retry does not rearchive');
+  fixture.current = { ...row };
+  fixture.preserved = false;
+  assert.equal((await service.remove('alice', id, { confirm: true })).deleted, true);
+  assert.equal(fixture.current, null, 'A confirmed deletion requires native absent-state readback');
+  assert(stops > 10, 'Deletion and its failures release the connection');
+  fixture.current = { ...row };
+  fixture.denyDelete = true;
+  const errors = [];
+  const router = createChatHistoryRouter({ nativeConversations: service, onError: error => errors.push(error) });
+  const handler = router.stack.find(layer => layer.route?.path === '/native-conversations/:id'
+    && layer.route.methods.delete).route.stack[0].handle;
+  const response = { headers: {}, set(key, value) { this.headers[key] = value; },
+    status(code) { this.code = code; return this; }, json(body) { this.body = body; return this; } };
+  await handler({ params: { id }, body: { confirm: true }, session: { username: 'alice' } }, response);
+  assert.equal(response.code, 403);
+  assert.equal(response.body.deletion.state, 'archived');
+  assert.match(response.body.error, /archived, but deletion was not confirmed/);
+  assert.match(response.headers['Cache-Control'], /no-store/);
+  assert.equal(errors.length, 1);
+  console.log('ok synthetic native deletion: guarded stock envelope, active/stale/ownership refusal, partial archive, absent readback and retained-copy accounting');
+}
+
+async function deletionUi() {
+  const id = crypto.randomUUID(), selected = crypto.randomUUID();
+  const calls = [], messages = [];
+  const c = {
+    Promise, Number, Error, encodeURIComponent, console: { warn() {} },
+    nativeConversationMode: true, historyClearing: false, chatInFlight: false,
+    currentConversationId: selected, browserConversationGeneration: 7, historyStatus: {},
+    historyHeaders: () => ({}), forgetNativeConversationView(handle, generation) { messages.push({ handle, generation }); },
+    refreshConversationList: async () => { calls.push('refresh'); },
+    window: { confirm(message) { c.confirmation = message; return c.confirmed; },
+      snfxCsrfFetch: async (url, options) => {
+        calls.push({ url, options });
+        return { ok: c.ok, json: async () => c.body };
+      } },
+    confirmed: false, ok: true, body: { ok: true, id, deleted: true, state: 'removed', transcriptArchives: 1 },
+  };
+  vm.runInNewContext(['conversationApi', 'deleteNativeConversation', 'reportNativeHistoryError'].map(shipped).join('\n'), c);
+  const conversation = { id, title: 'Synthetic saved chat' }, button = {};
+  assert.equal(await c.deleteNativeConversation(conversation, button), false);
+  assert.equal(calls.length, 0, 'Cancelling confirmation makes no requests');
+  assert.match(c.confirmation, /first archives this chat/);
+  assert.match(c.confirmation, /Native transcript archives are retained/);
+  assert.match(c.confirmation, /Other chats are unchanged/);
+  c.confirmed = true;
+  assert.equal(await c.deleteNativeConversation({ ...conversation, active: true }, button), false);
+  assert.equal(await c.deleteNativeConversation({ ...conversation, isMain: true }, button), false);
+  c.ok = false;
+  c.body = { error: 'This chat was archived, but deletion was not confirmed.', deletion: { state: 'archived' } };
+  assert.equal(await c.deleteNativeConversation(conversation, button), false);
+  assert.match(c.historyStatus.textContent, /archived, but deletion was not confirmed/);
+  assert.equal(messages.length, 0, 'Partial failure cannot clear another or the current chat');
+  assert.equal(calls.length, 1, 'No automatic retry or refresh hides the partial result');
+  c.ok = true;
+  c.body = { ok: true };
+  assert.equal(await c.deleteNativeConversation(conversation, button), false);
+  assert.equal(messages.length, 0, 'Success-shaped null cannot clear the UI');
+  c.body = { ok: true, id, deleted: true, state: 'removed', transcriptArchives: 1, worktreePreserved: 'busy' };
+  assert.equal(await c.deleteNativeConversation(conversation, button), true);
+  assert.equal(c.currentConversationId, selected);
+  assert.equal(messages[0].handle, id);
+  assert.equal(messages[0].generation, 7);
+  assert.equal(calls.at(-1), 'refresh');
+  assert.match(c.historyStatus.textContent, /archives are retained/);
+  assert.match(c.historyStatus.textContent, /preserved the Code worktree/);
+  assert.equal(button.disabled, false);
+  assert.deepEqual(JSON.parse(calls[0].options.body), { confirm: true });
+  assert.equal(calls[0].options.method, 'DELETE');
+  c.refreshConversationList = async () => { throw new Error('Synthetic directory failure'); };
+  assert.equal(await c.deleteNativeConversation(conversation, button), false);
+  assert.match(c.historyStatus.textContent, /confirmed removal, but Chats could not refresh/);
+  console.log('ok shipped deletion UI: scoped confirmation, retained-copy wording, partial failure, strict receipt and refresh failure');
+}
+
 async function thinkingWrites() {
   const requests = [], reports = [];
   const c = {
@@ -571,6 +734,6 @@ async function thinkingWrites() {
   console.log('ok native thinking writes: serialization, stale-failure fencing, confirmed saves and visible send-blocking failure');
 }
 
-async function main() { await startupConfiguration(); await backend(); await selectedAgentTransport(); await browserState(); await thinkingWrites(); }
+async function main() { await startupConfiguration(); await backend(); await selectedAgentTransport(); await browserState(); await deletion(); await deletionUi(); await thinkingWrites(); }
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
 module.exports = { main };

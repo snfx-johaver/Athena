@@ -169,6 +169,25 @@ the latest non-archived human conversation for the native default agent, not a
 browser-stored selection for another persona. Each agent offers New chat.
 Archive uses `sessions.patch(archived:true)`, never transcript deletion; active
 sessions cannot be archived here. Clear all chats is absent from the native UI.
+An individual **Delete** action requires scoped confirmation. It archives the
+exact session first, then uses stock `sessions.delete` with `archivedOnly:true`,
+`expectedSessionId` and `deleteTranscript:true` under the existing paired
+operator's write authority. Both phases refuse a changed physical session;
+main and observed active sessions are refused. OpenClaw still owns authorization,
+plugin ownership checks, lifecycle draining, transcript archiving and worktree
+cleanup. No new scopes, native datastore or transcript-file deletion are added.
+If deletion fails after archiving, Athena reports that partial outcome, not
+success, and never automatically retries. Missing/removed bindings must be
+refreshed; an already archived binding can be explicitly retried.
+
+Confirmed deletion means removal from native saved-chat history, not permanent
+erasure: native transcript archives are retained, and memory, Keeper, provider
+copies, Athena task/audit records and other chats are unchanged. Stock may
+preserve a Code worktree; its archived-only deletion reply can precede worktree
+cleanup, so Athena does not claim that cleanup completed. Retention remains
+indefinite by default: neither automatic purge nor native Clear all is added.
+The implementation is fixture-qualified against stock 2026.11.10's deletion
+schema/handler; production conversation deletion acceptance remains unexercised.
 
 The composer Thinking selector uses native per-session `thinkingLevel` and the
 selected model's supported options. Binary-thinking providers expose Default,
