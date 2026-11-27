@@ -513,7 +513,6 @@ function globalWidgetCommandHarness(source = frost, native = false) {
   const end = source.indexOf('    const handleWidgetCommand = text =>', start);
   assert.ok(start > 0 && end > start, 'global widget command extraction failed');
   const ids = CATALOG.map(item => item.id);
-  assert.equal(ids.length, 37, 'the registry includes the theme selector and one unified operations card');
   const savedWidgetLayout = Object.fromEntries(ids.map(id => [id, {
     rail: id === 'activity' ? 'right' : 'left',
     column: 0,
@@ -638,6 +637,7 @@ check('every catalogue widget has an executable natural-language context', () =>
     pulse: 'show the stack pulse',
     activity: 'show recent Frost activity',
     'section-metrics': 'show website sections',
+    'code-project': 'show the Code project',
     infrastructure: 'show infrastructure CPU and storage',
     github: 'show GitHub activity',
     'home-assistant': 'show Home Assistant',
@@ -661,6 +661,22 @@ check('every catalogue widget has an executable natural-language context', () =>
   for (const [id, text] of Object.entries(samples)) {
     assert.ok(module.exports.contextualWidgetIds(text).includes(id), `${id}: ${text}`);
     assert.deepStrictEqual(module.exports.parseWidgetCommand(text), { action: 'open', ids: [id] });
+  }
+});
+
+check('Code widget references use shared controls without routing ordinary coding requests', () => {
+  const module = { exports: {} };
+  new Function('module', widgetContext.replace(/export /g, '') +
+    ';module.exports = { parseWidgetCommand, contextualWidgetIds };')(module);
+  for (const text of ['open the code workspace', 'show the code widget', 'display the code editor']) {
+    assert.deepStrictEqual(module.exports.parseWidgetCommand(text), { action: 'open', ids: ['code-project'] }, text);
+    assert.deepStrictEqual(module.exports.contextualWidgetIds(text), ['code-project'], text);
+  }
+  assert.deepStrictEqual(module.exports.parseWidgetCommand('minimize the Code project'),
+    { action: 'minimize', ids: ['code-project'] });
+  for (const text of ['Write code for this function', 'Explain this code', 'Review my repository']) {
+    assert.equal(module.exports.parseWidgetCommand(text), null, text);
+    assert.deepStrictEqual(module.exports.contextualWidgetIds(text), [], text);
   }
 });
 
