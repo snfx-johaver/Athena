@@ -73,7 +73,9 @@
  *
  * WHY SOURCE READING, AND WHY COMMENTS ARE STRIPPED FIRST
  *
- * There is no DOM here and no MediaStream. Everything below reads source. That
+ * There is no DOM here and no MediaStream. Everything below reads source; icon
+ * restoration also executes its extracted helper against a bounded SVG-path
+ * fixture. That
  * makes this suite vulnerable to the trap found while writing
  * tests/mic-constraints.js: a comment can satisfy the check that enforces the
  * code. This file is dense with prose about `wakeWordDetector` and
@@ -494,8 +496,21 @@ check('the close handler runs in the capture phase',
 check('the mic button loses its active class on close',
   /micBtn\.classList\.remove\(\s*'active'\s*\)/.test(closeHandler));
 
-check('the mic icon returns to its idle glyph',
-  closeHandler.includes('micIcon.textContent'));
+const iconBody = methodBody(frost, 'function setMicIcon(');
+check('CONTROL: the microphone icon helper was found', iconBody.length > 100);
+const glyph = {
+  dataset: {},
+  value: 'fixture-microphone',
+  getAttribute() { return this.value; },
+  setAttribute(name, value) { this.value = value; },
+};
+const setIcon = new Function('icon', 'recording', iconBody);
+const icon = { querySelector: () => glyph };
+setIcon(icon, true);
+check('CONTROL: active voice changes the SVG glyph', glyph.value !== 'fixture-microphone');
+setIcon(icon, false);
+check('the mic icon returns to its idle glyph on close',
+  closeHandler.includes('setMicIcon(micIcon, false)') && glyph.value === 'fixture-microphone');
 
 check('the status line returns to the honest idle text',
   closeHandler.includes('IDLE_STATUS_TEXT'));
