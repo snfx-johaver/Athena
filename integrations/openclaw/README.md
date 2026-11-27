@@ -39,6 +39,21 @@ The `--with-frost` source recipe uses the pinned stock Gateway image; optional
 Athena plugins live in persistent external state.
 App updates do not select or rebuild the independently operated Gateway.
 
+For native source reconciliation, compare the discovery-selected package with
+generated output from the current default branch, not raw plugin files.
+`package-board-publisher.js` rewrites sibling imports and bundles shared
+contracts and the app widget catalogue; `scripts/frost-install.cjs` supplies
+the other maintained plugin files unchanged. Record exact byte counts and
+hashes, including manifests and package metadata, then read each actual delta.
+Old product labels, formatting differences and missing newer app catalogue
+entries are not evidence of useful live-only behavior. Retain merged authority
+fixes rather than importing older deployed callbacks to obtain byte equality.
+The standalone publisher test checks current targets, rejects a stale bundled
+catalogue and missing dependencies, and preserves live enabled-state checks.
+Source qualification is not native activation or proof of deployed SDK/approval
+enforcement. Keep private settings and stock runtime state out of source;
+package replacement and acceptance remain separately operator-authorized.
+
 Check the installed release's schema and bundled documentation before applying
 online examples. In particular, 2026.11.3 does not support the later Tool Search
 `include`/`exclude` selectors. Do not patch core to emulate them. Its documented
