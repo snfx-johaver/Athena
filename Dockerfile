@@ -8,8 +8,8 @@ FROM node:24.22.1-alpine AS deps
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
-# Skip ytdlp-nodejs's unverified "latest" binary download, not required native
-# module setup or our prepare lifecycle. The production hook inventory is
+# Run only reviewed native module setup and our prepare lifecycle.
+# The production hook inventory is
 # guarded by tests/dockerfile-prepare-script.js; review it when dependencies change.
 COPY scripts/ ./scripts/
 RUN npm ci --omit=dev --ignore-scripts && npm rebuild --omit=dev bcrypt msgpackr-extract && npm run prepare

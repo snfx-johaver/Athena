@@ -19,6 +19,64 @@ const {
 const { createInstancePresentationRouter } = require('../lib/instancePresentationRouter');
 const { switchDesign, rememberDesign, effectiveModels } = require('../lib/instanceThemeSettings');
 
+async function testBuiltInAssetAliases() {
+  const express = require('express');
+  const { createHash } = require('node:crypto');
+  const { ASSET_ALIASES, createBuiltInAssetAliases, includeAssetAliases } = require('../lib/builtInAssetAliases');
+  const publicDir = path.join(__dirname, '..', 'public');
+  const app = express();
+  app.use(createBuiltInAssetAliases(publicDir));
+  app.use(express.static(publicDir));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const contracts = [
+    ['/images/fox-head-3d-2.png', '/images/fox3.png', 3412190, '09bcf8ad6344b67b0897f3802bbd6a7c243d5e725743734fffdabc5cb8ef29ed'],
+    ['/images/fox-head-3d-3.png', '/images/fox.png', 3424858, '977953f1b786a64d6fcf8ba41e27c55723bdec08d0bef494b50449df4cf26469'],
+    ['/models/fox-white.glb', '/models/fox.glb', 8914300, 'e4278a16af493e049728cfb18f69cc6fa4881718930725e91f2f70db98129ed0'],
+  ];
+  try {
+    for (const [alias, canonical, bytes, digest] of contracts) {
+      assert.equal(ASSET_ALIASES[alias], canonical);
+      assert.equal(fs.existsSync(path.join(publicDir, alias.slice(1))), false, 'Redundant binary must be absent');
+      const expected = fs.readFileSync(path.join(publicDir, canonical.slice(1)));
+      assert.equal(expected.length, bytes);
+      assert.equal(createHash('sha256').update(expected).digest('hex'), digest, 'Original appearance bytes must be retained');
+      const response = await fetch(`${base}${alias}?v=compatibility`);
+      assert.equal(response.status, 200);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), expected);
+      const head = await fetch(base + alias, { method: 'HEAD' });
+      assert.equal(head.status, 200);
+      assert.equal(Number(head.headers.get('content-length')), bytes);
+      const encoded = await fetch(base + alias.replace('fox', '%66ox'));
+      assert.equal(encoded.status, 200, 'Existing URL-encoded asset references must survive');
+      assert.deepEqual(Buffer.from(await encoded.arrayBuffer()), expected);
+      assert.equal((await fetch(base + alias, { method: 'POST' })).status, 404);
+      const directory = alias.startsWith('/models/') ? 'models' : 'images';
+      const files = fs.readdirSync(path.join(publicDir, directory));
+      assert(includeAssetAliases(files, directory).includes(path.posix.basename(alias)),
+        'Saved selections must remain selectable in both Admin catalogues');
+      assert.equal(includeAssetAliases([], directory).length, 0, 'No success-shaped alias for an absent target');
+    }
+    for (const override of [
+      { modelOverride: 'fox-white.glb' },
+      { spineModelOverride: 'fox-white.glb' },
+      { modelTextureOverride: 'fox-head-3d-2.png' },
+      { modelTextureOverride: 'fox-head-3d-3.png' },
+    ]) {
+      const design = normalizeDesign(override);
+      const retained = switchDesign({}, design, override);
+      for (const [key, value] of Object.entries(override)) assert.equal(retained.design[key], value);
+      assert.deepEqual(effectiveModels({}, retained.design, publicDir),
+        effectiveModels({}, design, publicDir), 'No preset/filename-dependent behavior changes');
+    }
+    assert.equal((await fetch(base + '/images/fox-head-3d-4.png')).status, 404);
+    assert.equal((await fetch(base + '/images/fox-head-3d-2.png/extra')).status, 404);
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+  }
+}
+
 async function testThemeAdmin() {
   const { profiles } = require('../lib/instanceThemeSettings');
   const { listThemes } = require('../lib/instanceThemes');
@@ -1023,6 +1081,7 @@ async function testFrostAccentOverride() {
     'Background', 'Background Human', 'Background Massive', 'Background Shadows',
   ]);
   await testMusicHttp();
+  await testBuiltInAssetAliases();
   testMusicPlayerRefresh();
   await testFrostAccentOverride();
   await testThemeAdmin();

@@ -327,10 +327,18 @@ The generated configuration deliberately uses these native contracts:
 | `agents.defaults.model.primary` | Your explicit `FROST_MODEL`; credentials are configured separately through native onboarding |
 | `tools.profile` | `full`; native restrictions and approvals remain authoritative |
 | `tools.toolSearch` | `{ "enabled": true, "mode": "tools" }`; discover deferred tools, inspect schema, invoke exact returned IDs |
-| `skills.workshop.autonomous.mode` | `auto`; not a grant to external accounts or devices |
+| `skills.workshop.autonomous.mode` | `off` on fresh installs of the pinned stock 11.8 image; operator-selected learning policy |
 | Presentation transport | Bundled `browser` and `snfx-board-publisher` selected; publisher in native-primary mode at private `http://app:3000/api/frost/boards`, no legacy knowledge sync or automatic specialist publishing |
 | Optional tools | `browser` and source-generated `pulse_boards_refresh` selected; current-invocation permission checks remain required |
 | Other plugins | Not enabled by bundling; add selected load paths, enable entries, and grant selected optional tools through native policy |
+
+Workshop configuration is release-specific. The pinned stock 2026.11.8 reads
+`skills.workshop`; stock 2026.11.10 instead reads
+`plugins.entries.skill-workshop.config`. Do not copy the newer plugin key into
+the pinned installer. Candidate generation preserves supplied learning policy
+without enabling it, changing plugin access, or migrating retired keys.
+Use the installed release's supported configuration owner and validate its
+schema before an operator-requested change.
 
 From the installation directory, use the installed CLI, not an unrelated host
 version. These commands do not print the full credential-bearing config:

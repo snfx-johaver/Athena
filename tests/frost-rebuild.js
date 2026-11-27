@@ -48,16 +48,6 @@ const fixture = {
 };
 const token = 'fixture-new-token-'.repeat(3);
 let checks = 0;
-function workshopEnabledSkills(skills) {
-  return {
-    ...structuredClone(skills || {}),
-    workshop: {
-      ...structuredClone(skills?.workshop || {}),
-      autonomous: { ...structuredClone(skills?.workshop?.autonomous || {}), mode: 'auto' },
-    },
-  };
-}
-
 function check(label, fn) {
   fn();
   checks++;
@@ -118,7 +108,7 @@ check('private memory stays local, main-only and non-consolidating without chang
   }
 });
 
-check('native candidate enables authorized Workshop learning without changing other skill settings or grants', () => {
+check('native candidate preserves Workshop policy without changing other skill settings or grants', () => {
   const source = structuredClone(fixture);
   source.skills = {
     entries: { 'capability-composition': { enabled: false } },
@@ -128,8 +118,8 @@ check('native candidate enables authorized Workshop learning without changing ot
   const before = structuredClone(source);
   const candidate = buildNativeCandidate(source);
   assert.deepEqual(source, before);
-  assert.deepEqual(candidate.skills, workshopEnabledSkills(source.skills));
-  assert.equal(candidate.skills.workshop.autonomous.mode, 'auto');
+  assert.deepEqual(candidate.skills, source.skills);
+  assert.equal(candidate.skills.workshop.autonomous.mode, 'off');
   assert.deepEqual(candidate.tools.alsoAllow, source.tools.alsoAllow);
   for (const [provider, policy] of Object.entries(source.tools.byProvider)) {
     assert.deepEqual(candidate.tools.byProvider[provider], policy);
@@ -517,7 +507,7 @@ check('shared native guidance carries bounded worker and no-replay methods witho
   assert.deepEqual(target.config.agents.entries.grid.tools, fixture.agents.entries.grid.tools);
   assert.deepEqual(target.config.mcp, fixture.mcp);
   assert.deepEqual(target.config.channels, fixture.channels);
-  assert.deepEqual(target.config.skills, workshopEnabledSkills(fixture.skills));
+  assert.deepEqual(target.config.skills, fixture.skills);
 });
 check('all private board refreshes retain evidence scope and distinguish storage from verified effects', () => {
   for (const automation of AUTOMATIONS.filter(entry => entry.boards.length)) {
@@ -664,7 +654,7 @@ check('complete native target preserves connections but replaces active guidance
   assert.equal(preservedBoardMode.config.plugins.entries['snfx-board-publisher'].config.nativePrimary, false);
   assert.equal(target.config.tools.exec, undefined);
   assert.equal(target.config.agents.defaults.elevatedDefault, source.agents.defaults.elevatedDefault);
-  assert.deepEqual(target.config.skills, workshopEnabledSkills(source.skills));
+  assert.deepEqual(target.config.skills, source.skills);
   assert.deepEqual(target.config.agents.defaults.skills, source.agents.defaults.skills);
   assert(target.manifest.preservedPolicyPaths.includes('agents.defaults.skills'));
   assert(target.manifest.preservedPolicyPaths.includes('agents.entries.envoy.skills'));
@@ -728,9 +718,9 @@ check('complete native target preserves connections but replaces active guidance
       ollama: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
       vllm: { deny: ['image_generate', 'music_generate', 'video_generate', 'tts'] },
     } });
-    assert.deepEqual(target.config.skills, workshopEnabledSkills(source.skills));
+    assert.deepEqual(target.config.skills, source.skills);
     assert.equal(target.manifest.skillLearningPolicy,
-      'user-authorized-native-workshop-auto; preserve-other-skill-settings');
+      'preserve-source-workshop-policy-and-other-skill-settings');
     assert.deepEqual(target.config.plugins.allow, source.plugins.allow);
     assert.equal(target.config.plugins.entries['snfx-keeper-native'].enabled, false);
     assert.equal(target.config.plugins.entries['snfx-keeper-native'].config.retained, true);

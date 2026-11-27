@@ -1284,6 +1284,8 @@ app.get(['/', '/index.html'], (req, res) => {
 });
 
 app.use(createMusicAdmission(() => instancePresentationSettings?.music));
+const { createBuiltInAssetAliases, includeAssetAliases } = require('./lib/builtInAssetAliases');
+app.use(createBuiltInAssetAliases(path.join(__dirname, 'public')));
 app.use(express.static(path.join(__dirname, 'public'), {
   dotfiles: 'deny',
   maxAge: process.env.NODE_ENV === 'production' ? '7d' : '0',
@@ -5419,7 +5421,7 @@ app.get('/api/models', (req, res) => {
   const modelsDir = path.join(__dirname, 'public', 'models');
   try {
     const files = fs.readdirSync(modelsDir).filter(f => /\.(glb|gltf|obj|stl)$/i.test(f));
-    res.json([...files, ...listUploadedAssets(UPLOADS_DIR, 'model')]);
+    res.json([...includeAssetAliases(files, 'models'), ...listUploadedAssets(UPLOADS_DIR, 'model')]);
   } catch (error) {
     logger.error('app', 'Failed to load model catalogue', { message: error.message }, req.ip);
     res.status(500).json({ error: 'Failed to load model catalogue' });
@@ -5430,7 +5432,7 @@ app.get('/api/textures', (req, res) => {
   const textureDir = path.join(__dirname, 'public', 'images');
   try {
     const files = fs.readdirSync(textureDir).filter(f => /\.(png|jpg|jpeg|webp)$/i.test(f));
-    res.json([...files, ...listUploadedAssets(UPLOADS_DIR, 'texture')]);
+    res.json([...includeAssetAliases(files, 'images'), ...listUploadedAssets(UPLOADS_DIR, 'texture')]);
   } catch (error) {
     logger.error('app', 'Failed to load texture catalogue', { message: error.message }, req.ip);
     res.status(500).json({ error: 'Failed to load texture catalogue' });

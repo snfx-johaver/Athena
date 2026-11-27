@@ -86,7 +86,7 @@ function createTarget(source, { runtimeRoot, keeperEndpoint, guidance, useGeneri
         fileCopies: [],
       },
       memoryPolicy: 'preserve-native-configuration-without-enabling-or-importing-memory',
-      skillLearningPolicy: 'user-authorized-native-workshop-auto; preserve-other-skill-settings',
+      skillLearningPolicy: 'preserve-source-workshop-policy-and-other-skill-settings',
       legacyGuidanceLoaderPolicy: 'preserve-source-state; review-before-transition',
       reviewedPlugins,
       schedulingPolicy: 'preserve-source-configuration; inventory-before-schedule-changes',

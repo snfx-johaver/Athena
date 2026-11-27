@@ -6,32 +6,10 @@
 -- Required extensions
 CREATE EXTENSION IF NOT EXISTS "uuid-ossp";
 
--- ============================================================================
--- BASE TABLES the ALTERs below depend on.
---
--- This file used to open straight into the ALTER blocks, on the assumption
--- (line 4) that the social module had already created these tables. That holds
--- for an established database and fails silently on a new one: the ALTER blocks
--- raise `relation "blog_posts" does not exist`, psql without ON_ERROR_STOP exits
--- 0, and the migration reports success having applied nothing. The server then
--- boots and social/db.js creates blog_posts from ITS definition, which at the
--- time had no linkedin_url, author_id or metadata column -- so a fresh
--- deployment ended up with a blog_posts permanently missing the columns added
--- below. metadata is where the post position, the cover image and the reader's
--- inline image gallery live, so all three features were dead on a new install
--- while working fine on an existing one.
--- (social/db.js now carries those three columns too; see the next paragraph.)
---
--- These definitions are copied from social/db.js so the two cannot disagree.
--- Whichever runs first wins and the other no-ops, which is what IF NOT EXISTS
--- is for; on an established database both are no-ops and nothing changes.
---
--- The three columns the ALTER block below adds are now ALSO in social/db.js's
--- CREATE, with the same ALTERs after it, so both paths reach the same end
--- state whichever one gets there first. The base CREATE here is deliberately
--- left minimal: the ALTER block is what a database created by the OLD db.js
--- definition needs, and it must keep working on exactly that database.
--- ============================================================================
+-- Shared sections are also applied by social/db.js on boot, in its original
+-- dependency order. Explicit markers isolate only social DDL, not platform
+-- provisioning. Keep the upgrades for databases created by older releases.
+-- >>> SOCIAL USERS BEGIN
 CREATE TABLE IF NOT EXISTS social_users (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   session_username VARCHAR(255) UNIQUE NOT NULL,
@@ -39,7 +17,9 @@ CREATE TABLE IF NOT EXISTS social_users (
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+-- <<< SOCIAL USERS END
 
+-- >>> SOCIAL BLOG BEGIN
 CREATE TABLE IF NOT EXISTS blog_posts (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
   user_id UUID REFERENCES social_users(id) ON DELETE SET NULL,
@@ -49,9 +29,13 @@ CREATE TABLE IF NOT EXISTS blog_posts (
   content TEXT,
   published BOOLEAN DEFAULT false,
   published_at TIMESTAMPTZ,
+  linkedin_url VARCHAR(500) DEFAULT '',
+  author_id UUID,
+  metadata JSONB DEFAULT '{}',
   created_at TIMESTAMPTZ DEFAULT NOW(),
   updated_at TIMESTAMPTZ DEFAULT NOW()
 );
+-- <<< SOCIAL BLOG END
 
 -- express-session state must survive application container replacement. The
 -- table shape matches connect-pg-simple; existing deployments can add it
@@ -77,6 +61,7 @@ END $$;
 
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'vector') THEN
+-- >>> SOCIAL EMBEDDINGS BEGIN
     CREATE TABLE IF NOT EXISTS embeddings (
       id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
       source_type VARCHAR(50) NOT NULL,
@@ -104,26 +89,23 @@ DO $$ BEGIN
     ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS title VARCHAR(500) NOT NULL DEFAULT '';
     ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS slug VARCHAR(500) NOT NULL DEFAULT '';
     ALTER TABLE embeddings ADD COLUMN IF NOT EXISTS source_updated_at TIMESTAMPTZ;
+-- <<< SOCIAL EMBEDDINGS END
+-- >>> SOCIAL EMBEDDINGS INDEXES BEGIN
     CREATE INDEX IF NOT EXISTS idx_embeddings_source ON embeddings(source_type, source_id);
     CREATE INDEX IF NOT EXISTS idx_embeddings_compatibility
       ON embeddings(source_type, embedding_model, embedding_dimensions, visibility);
+-- <<< SOCIAL EMBEDDINGS INDEXES END
   END IF;
 END $$;
 
 -- ============================================================================
 -- ALTER blog_posts: Add columns needed by SNFX that social module didn't create
 -- ============================================================================
-DO $$ BEGIN
-  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='blog_posts' AND column_name='linkedin_url') THEN
-    ALTER TABLE blog_posts ADD COLUMN linkedin_url VARCHAR(500) DEFAULT '';
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='blog_posts' AND column_name='author_id') THEN
-    ALTER TABLE blog_posts ADD COLUMN author_id UUID;
-  END IF;
-  IF NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name='blog_posts' AND column_name='metadata') THEN
-    ALTER TABLE blog_posts ADD COLUMN metadata JSONB DEFAULT '{}';
-  END IF;
-END $$;
+-- >>> SOCIAL BLOG UPGRADE BEGIN
+ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS linkedin_url VARCHAR(500) DEFAULT '';
+ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS author_id UUID;
+ALTER TABLE blog_posts ADD COLUMN IF NOT EXISTS metadata JSONB DEFAULT '{}';
+-- <<< SOCIAL BLOG UPGRADE END
 
 -- ============================================================================
 -- ALTER social_users: Add password_hash for local auth migration
