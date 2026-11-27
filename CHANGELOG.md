@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.69.0](https://github.com/snfx-johaver/Athena/compare/v5.68.1...v5.69.0) (2026-11-27)
+
+
+### Added
+
+* **frost:** add distinct capture icons and small captions ([#409](https://github.com/snfx-johaver/Athena/issues/409)) ([b3a6efd](https://github.com/snfx-johaver/Athena/commit/b3a6efdf9682399056d82d58abffa4261777b91a))
+
 ## [5.68.1](https://github.com/snfx-johaver/Athena/compare/v5.68.0...v5.68.1) (2026-11-27)
 
 ## [5.68.0](https://github.com/snfx-johaver/Athena/compare/v5.67.0...v5.68.0) (2026-11-27)
