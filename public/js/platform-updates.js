@@ -49,7 +49,9 @@
       ? `Blocked: ${readiness.reasonCodes.join(', ')}` : null;
     text('updates-executor', readinessBlock || (data.executor.available ? 'Ready' : data.executor.reason));
     const op = data.executor.operation;
-    text('updates-operation', op ? `${op.state} / ${op.phase}${op.checkpoint ? ' / checkpoint ' + op.checkpoint : ''}${op.error ? ' / ' + op.error : ''}` : 'No recorded operation');
+    const installed = data.executor.installed;
+    text('updates-operation', (op ? `Last operation: ${op.state} / ${op.phase}${op.checkpoint ? ' / checkpoint ' + op.checkpoint : ''}${op.error ? ' / ' + op.error : ''}` : 'No recorded operation')
+      + (installed ? ` / Observed running image: ${installed.image} / Source revision: ${installed.sourceRevision || 'unknown'}` : ' / Running image/source not currently observed'));
     const preflightText = data.preflight ? data.preflight.ready ? 'Preflight passed; host will revalidate before stopping the app.' : data.preflight.errors.join('; ') : '';
     if (data.checkError || data.preflight) text('updates-message', data.checkError || preflightText);
     else if (readyIdentity === null || readyIdentity !== identityOf(data)

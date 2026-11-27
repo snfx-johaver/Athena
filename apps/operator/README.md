@@ -80,6 +80,13 @@ only that helper mounts them, at their same absolute paths. Parent mounts
 are needed to preserve displaced state during recovery, not just read archives.
 Helpers share the supervisor's PID namespace so existing PID-based recovery
 locks can be inspected from that operator, rather than confusing two PID 1s.
+The packaged `apps/operator/update-helper.js` launches the fixed executor tick,
+preserves its exit status and forwards shutdown signals. After tick exit and
+lock release it stays alive for a bounded 20-second log-drain window before
+Docker auto-removes it; this window is included in the normal idle interval,
+not added to it. Shutdown during that window completes immediately without
+signalling an exited tick. Labels alone are not helper identity: verify the
+immutable parent image, auto-removal, PID namespace, mounts and exact command.
 Manual recovery needs this same reviewed helper filesystem context. Interrupted
 update journals and locks still require explicit recovery. Operator replacement
 is separately installation-owned; module provisioning uses a fixed ephemeral

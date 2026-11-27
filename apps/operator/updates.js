@@ -6,6 +6,7 @@ const crypto = require('node:crypto');
 const { spawn, execFile, execFileSync } = require('node:child_process');
 const { loadConfig, createHostUpdater } = require('../../scripts/athena-host');
 const { validateReview } = require('../../scripts/athena-existing-driver');
+const { DRAIN_MS } = require('./update-helper');
 
 function updateJob(config, file, parent) {
   const review = validateReview(config);
@@ -35,7 +36,8 @@ function updateJob(config, file, parent) {
   if (icon) args.push('--label', `net.unraid.docker.icon=${icon}`);
   for (const directory of roots) args.push('--mount', `type=bind,source=${directory},target=${directory}`);
   args.push('--mount', 'type=bind,source=/var/run/docker.sock,target=/var/run/docker.sock',
-    '--entrypoint', 'node', parent.Image, '/opt/athena/scripts/athena-host.js', 'tick', file);
+    '--entrypoint', 'node', parent.Image, '/opt/athena/apps/operator/update-helper.js',
+    '/opt/athena/scripts/athena-host.js', 'tick', file);
   return { name, args };
 }
 
@@ -56,6 +58,7 @@ async function run(file, { intervalMs = 30000 } = {}) {
   for (const signal of ['SIGINT', 'SIGTERM']) process.once(signal, stop);
   try {
     while (!stopping) {
+      let nextDelayMs = intervalMs;
       try {
         if (updater) await updater.tick();
         else {
@@ -67,6 +70,7 @@ async function run(file, { intervalMs = 30000 } = {}) {
             const child = spawn('docker', job.args, { shell: false, stdio: ['ignore', 'inherit', 'inherit'] });
             child.once('error', reject);
             child.once('close', (code, signal) => {
+              nextDelayMs = Math.max(0, intervalMs - DRAIN_MS);
               if (code === 0) resolve();
               else reject(new Error(`Reviewed update helper exited ${code ?? signal}`));
             });
@@ -75,7 +79,7 @@ async function run(file, { intervalMs = 30000 } = {}) {
       }
       catch (error) { console.error('Operator update tick failed:', error.message); }
       finally { active = null; }
-      if (!stopping) await new Promise(resolve => { wake = resolve; timer = setTimeout(resolve, intervalMs); });
+      if (!stopping) await new Promise(resolve => { wake = resolve; timer = setTimeout(resolve, nextDelayMs); });
     }
   } finally {
     if (cancellation) await cancellation;
