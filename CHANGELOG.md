@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.68.0](https://github.com/snfx-johaver/Athena/compare/v5.67.0...v5.68.0) (2026-11-27)
+
+
+### Added
+
+* **frost:** add native screen, camera and voice input controls ([#407](https://github.com/snfx-johaver/Athena/issues/407)) ([7df5a70](https://github.com/snfx-johaver/Athena/commit/7df5a7089c8f4082668b764287ecd11a605d8a18))
+
 ## [5.67.0](https://github.com/snfx-johaver/Athena/compare/v5.66.2...v5.67.0) (2026-11-27)
 
 
