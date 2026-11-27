@@ -1076,7 +1076,7 @@ transcript/assistant text use the same history contract. Existing Agent Fabric
 tasks are not backfilled into invented dialogue; they remain discoverable in
 the Command Centre Agent Tasks widget.
 
-**Clear all chats** in the Chats drawer requires confirmation and deletes only
+In non-native mode, **Clear all chats** in the Chats drawer requires confirmation and deletes only
 the authenticated owner's conversations and messages through
 `DELETE /api/frost/conversations` with `{ "confirm": true }`. It leaves a fresh
 empty chat and clears the stored active thread. Pending history writes and
@@ -1084,6 +1084,12 @@ conversation creation finish before deletion; older browser, Agent, Direct and
 Talk responses cannot recreate the cleared history. Other users' chats, Agent
 tasks and audit records remain intact. Clearing history does not cancel
 external actions or stop an already submitted task.
+
+Native mode instead offers deliberate per-chat removal through stock OpenClaw
+archive/deletion ownership. Clear all remains unavailable; native transcript
+archives, memory and external copies are not erased. See
+[native saved-chat deletion limits](frost-rebuild.md) for partial outcomes and
+retention semantics.
 
 The Agent Tasks widget's **Clear finished task history** control is separate:
 it saves account-scoped terminal-task revision dismissals in this browser,
