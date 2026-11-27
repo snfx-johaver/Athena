@@ -57,6 +57,7 @@ async function backend() {
     ];
     const calls = [];
     let staleThinkingReadback = false;
+    let staleModelReadback = false;
     let stops = 0;
     const request = async (method, params) => {
       calls.push({ method, params });
@@ -72,6 +73,7 @@ async function backend() {
       }
       if (method === 'sessions.describe') {
         const session = rows.find(r => r.key === params.key) || null;
+        if (staleModelReadback && session) return { session: { ...session, model: 'previous-model' } };
         return { session: staleThinkingReadback && session ? { ...session, thinkingLevel: 'off' } : session };
       }
       if (method === 'sessions.create') {
@@ -89,6 +91,9 @@ async function backend() {
           const slash = (params.model || '').indexOf('/');
           target.providerOverride = params.model ? params.model.slice(0, slash) : undefined;
           target.modelOverride = params.model ? params.model.slice(slash + 1) : undefined;
+          target.modelProvider = target.providerOverride;
+          target.model = target.modelOverride;
+          target.modelOverrideSource = params.model ? 'user' : undefined;
         }
         if (Object.hasOwn(params, 'thinkingLevel')) {
           target.thinkingLevel = params.thinkingLevel || undefined;
@@ -151,7 +156,12 @@ async function backend() {
     assert.equal(forge.agentId, 'forge');
     const createdBinding = await repository.getMetadata('alice', forge.id);
     assert(createdBinding.native_session_key.startsWith('agent:forge:snfx-web-'));
-    await service.patch('alice', forge.id, { model: 'vllm/local-fixture' });
+    const modelOn = await service.patch('alice', forge.id, { model: 'vllm/local-fixture' });
+    assert.equal(modelOn.conversation.effectiveModel, 'vllm/local-fixture');
+    staleModelReadback = true;
+    await assert.rejects(service.patch('alice', forge.id, { model: 'vllm/local-fixture' }),
+      error => error.status === 502 && /readback/.test(error.message));
+    staleModelReadback = false;
     await service.patch('alice', forge.id, { model: '' });
     const thinkingOn = await service.patch('alice', forge.id, { thinkingLevel: 'low' });
     assert.equal(thinkingOn.conversation.thinkingLevel, 'low');
@@ -290,6 +300,9 @@ async function browserState() {
     historyClearGeneration: 0, historyClearing: false, browserConversationGeneration: 0, conversationListGeneration: 0,
     currentConversationId: '', currentConversationTitle: '', conversationCache: [], systemPrompt: 'never resent',
     selectedOpenclawModel: '', chatHistory: [], historyReady: Promise.resolve(), historyWriteChain: Promise.resolve(),
+    experience: 'chat', codeModelSelection: '', codeAutoModel: '',
+    experienceStore: require('../public/js/frost/codeWorkspace').createExperienceStore(storage, 'a'.repeat(64)),
+    rememberExperienceSession() {},
     pendingConversationCreation: null, pendingConversationCreates: new Set(), chatInFlight: false,
     activeConversationStore: { resolve() { throw new Error('Native startup must ignore browser-stored persona selection'); }, write() {} },
     frostWriteStoredMode() {}, frostWriteStoredProvider() {}, renderInteractionMode() {},
@@ -299,6 +312,7 @@ async function browserState() {
       reply(body) { resolve({ ok: true, json: async () => body }); } })); },
   };
   c.window.snfxCsrfFetch = c.fetch;
+  c.experienceStore.setSession('chat', ids[0]);
   const groupInitStart = app.indexOf('      var historyGroupStore =');
   const groupInitEnd = app.indexOf('      var nativeFrostAgentId =', groupInitStart);
   assert(groupInitStart > 0 && groupInitEnd > groupInitStart);
@@ -313,7 +327,7 @@ async function browserState() {
     agents: [{ id: 'main', name: 'Frost' }, { id: 'forge', name: 'Forge' }], frostAgentId: 'main',
     latestFrost: { id: ids[0], title: '<img src=x onerror=bad()>', agentId: 'main', isMain: true }, hasMore: false });
   await flush();
-  assert.equal(requests[1].url, '/api/frost/native-conversations/' + ids[0], 'Always open latest Frost, not newest persona');
+  assert.equal(requests[1].url, '/api/frost/native-conversations/' + ids[0], 'Restore the explicitly mapped Chat session');
   requests[1].reply({ conversation: { id: ids[0], native: true, mode: 'agent', provider: 'openclaw',
     agentId: 'main', title: 'Native Frost', messages: [{ id: 'answer', role: 'assistant', content: 'Actual native answer' }] } });
   await c.historyReady;
@@ -375,6 +389,24 @@ async function browserState() {
   assert.equal(c.currentConversationId, ids[0], 'Archiving another conversation cannot change current selection');
   assert(!c.historyList.querySelectorAll('.frost-history-item').some(item => item.dataset.conversationId === ids[1]),
     'A confirmed archive removes the ordinary chat from the rendered directory');
+  c.experienceStore = require('../public/js/frost/codeWorkspace').createExperienceStore(storage, 'fresh-account');
+  c.experienceStore.setSession('agent', ids[1]);
+  c.experienceStore.setSession('code', ids[1]);
+  c.currentConversationId = '';
+  c.browserConversationGeneration += 1;
+  let emptyChat = false;
+  c.renderEmptyConversation = () => { emptyChat = true; };
+  const freshRequests = requests.length;
+  vm.runInNewContext(startup[0], c);
+  requests.at(-1).reply({ conversations: [{ id: ids[1], title: 'Heavy Agent session', agentId: 'forge' }],
+    agents: [{ id: 'main', name: 'Frost' }, { id: 'forge', name: 'Forge' }], frostAgentId: 'main',
+    latestFrost: { id: ids[0], title: 'Heavy historical main', agentId: 'main', isMain: true }, hasMore: false });
+  await c.historyReady;
+  assert.equal(requests.length, freshRequests + 1, 'Fresh Chat never opens latest historical or other experience history');
+  assert.equal(c.currentConversationId, '', 'First send will create a dedicated Chat session');
+  assert.equal(emptyChat, true);
+  assert(c.historyList.querySelectorAll('.frost-history-item').some(item => item.dataset.conversationId === ids[0]),
+    'Older main sessions remain explicitly available in Chats');
   const warnings = [];
   c.console = { ...console, warn: (...args) => warnings.push(args) };
   storage.setItem = () => { throw new Error('Storage blocked'); };
@@ -382,7 +414,7 @@ async function browserState() {
   assert.equal(c.historyStatus.hidden, false);
   assert.match(c.historyStatus.textContent, /Could not remember/);
   assert.equal(warnings.length, 1, 'Storage failure is visible and logged, not reported as persisted');
-  console.log('ok shipped browser functions: native endpoints, latest Frost startup, agent grouping, inert titles and archive-only mutation');
+  console.log('ok shipped browser functions: dedicated Chat startup, mapped restore, explicit history, agent grouping and archive-only mutation');
 }
 
 async function startupConfiguration() {

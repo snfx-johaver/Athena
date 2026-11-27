@@ -712,10 +712,12 @@ Stopped rollback IDs/images remain exact, cleanup-protected material in either
 format; they are not interchangeable active-service selectors.
 
 Application fingerprints canonicalize Docker's unordered environment, bind
-and typed-mount arrays without discarding mount options. Review the running
-container after its networks are attached. Adopting changed fingerprint logic
-requires an independently checked review rebind, not acceptance of arbitrary
-configuration drift.
+and typed-mount arrays without discarding mount options. Review matching also
+accepts Docker's equivalent `null` and empty-array representations of `Dns`,
+`DnsOptions` and `DnsSearch`; nonempty values and all other fields remain bound.
+Review the running container after its networks are attached. Adopting changed
+fingerprint logic requires an independently checked review rebind, not acceptance
+of arbitrary configuration drift.
 
 The containerized existing-install updater also requires an explicit
 `existing.checkpointParents` array: exactly the unique parent directories of

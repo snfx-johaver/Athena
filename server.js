@@ -148,6 +148,7 @@ const { loadOpenclawModels, modelRoute: openclawModelRoute } = require('./lib/op
 const { connectGateway, createCopilotAuthManager, createCopilotAuthRouter } = require('./lib/openclawCopilotAuth');
 const { createNativeBrowser, createNativeBrowserRouter } = require('./lib/nativeBrowser');
 const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./lib/markdownWorkspace');
+const { createCodeWorkspace, createCodeWorkspaceRouter, editorAssetAllowed } = require('./lib/codeWorkspace');
 const { createMediaWidgetsRouter } = require('./lib/mediaWidgets');
 const { createMicrosoftTodoRouter } = require('./lib/microsoftTodo');
 const { createNavigator, createNavigatorRouter, createNavigatorAdminRouter } = require('./lib/navigator');
@@ -1381,6 +1382,20 @@ const requireChatMessageSaveAuth = sessionGuard.createSessionGuard(
   },
 );
 
+app.get('/vendor/ace/:file', requireAuth, (req, res) => {
+  res.set({ 'Cache-Control': 'no-store, private', 'X-Content-Type-Options': 'nosniff' });
+  if (!editorAssetAllowed(req.params.file)) return res.status(404).json({ error: 'code_editor_asset_not_found' });
+  res.type('application/javascript');
+  return res.sendFile(req.params.file, {
+    root: path.join(__dirname, 'node_modules', 'ace-builds', 'src-min-noconflict'),
+    dotfiles: 'deny',
+  }, error => {
+    if (!error) return;
+    logger.warn('app', 'Code editor asset unavailable', { code: 'code_editor_unavailable' });
+    if (!res.headersSent) res.status(503).json({ error: 'code_editor_unavailable' });
+  });
+});
+
 app.get('/frost', requireAuthOrRedirect, (req, res) => {
   sendNoIndexHtml(res, path.join(__dirname, 'public', 'frost', 'index.html'));
 });
@@ -1653,6 +1668,20 @@ for (const admin of [false, true]) {
     onError: details => logger.warn('app', 'Native Microsoft To Do request failed', details),
   }));
 }
+app.use('/api/frost/code', requireAuth, verifyCsrfUnsafe, createCodeWorkspaceRouter({
+  enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+  loadModels: signal => loadOpenclawModels({ env: getGatewayEnv(), agentId: 'main', signal }),
+  workspace: createCodeWorkspace({
+    enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+    readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
+    connect: ({ writing } = {}) => connectGateway({
+      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+      scopes: ['operator.read', 'operator.write', ...(writing ? ['operator.admin'] : [])],
+      clientDisplayName: 'Athena bounded Code project view',
+    }),
+  }),
+  onError: ({ code }) => logger.warn('app', 'Code workspace request failed', { code }),
+}));
 app.use('/api/frost/markdown-workspace', requireAuth, verifyCsrfUnsafe, createMarkdownWorkspaceRouter({
   workspace: createMarkdownWorkspace({
     enabled: () => process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',

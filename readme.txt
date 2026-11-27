@@ -1712,6 +1712,9 @@ snfx-online/
     agentRuntimeAdapters.js   OpenClaw/Copilot adapter contract and support truth
     agentFabric.js            Durable agent task lifecycle and normalized events
     nativeAgentMode.js        Disabled native Agent identity and admission boundary
+    frostExperience.js       Bounded Chat, Agent and native Code work-context envelopes
+    codeModelPolicy.js       Deterministic native Auto Code model selection
+    codeWorkspace.js         Revision-checked native project files and bounded previews
     markdownWorkspace.js      Native bounded Markdown browsing and revision-checked saves
     mediaWidgets.js           Authenticated native Sonos and Spotify widget bridge
     nativeBrowser.js          Owner-bound native Browser dashboard UI transport
@@ -1821,6 +1824,7 @@ snfx-online/
       chat-mode-bar.css       Frost-styled segmented mode bar and reduced-motion behavior
       code-rain.css           Transparent data-stream background and themed Code Rain toggle
       frost-widget-controls.css Shared widget/window button styling and accessible action icons
+      frost-experiences.css    Chat, Agent and Code selector and project workspace layout
       navigation.css          Shared public/Admin navigation layout and controls
     ui/
       codeRain.js             Shared GPU data streams, adaptive density and visibility lifecycle
@@ -1853,6 +1857,8 @@ snfx-online/
         AudioHub.js           Single shared microphone and AudioContext pool
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
+        experienceEnvelope.js Bounded untrusted visible-UI context selection
+        codeWorkspace.js      Native project editor, views and unsaved draft preservation
         markdownWorkspaceWidget.js Agent workspace browser and floating Markdown editor
         mediaWidgets.js       Unified Spotify/Sonos library and device playback
         floatingWidgets.js    Detachable music widgets with account-owned geometry
@@ -1993,6 +1999,11 @@ snfx-online/
     native-composer.js      Native file and text composer
     native-execution-details.js Exact-run activity, bounded redaction and lazy silent UI
     native-conversations.js   Native session mapping, history, archive and selected-agent controls
+    frost-experience-context.js Experience and bounded native work-context isolation
+    frost-experiences.cjs     Project drafts, native activity and request-envelope contracts
+    frost-experiences-browser.cjs Disposable real-browser project editor and preview acceptance
+    code-model-policy.js     Deterministic native model inventory ranking
+    code-workspace.js        Native project containment, revision saves and bounded preview controls
     native-reply-media.js     Native media delivery, persistence, downloads and rejecting controls
     openclaw-runtime-patches.js Generic native patch and transactional preflight controls
     openclaw-tool-replay.cjs Native terminal argument decoding and wrapper controls

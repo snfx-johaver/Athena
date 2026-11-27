@@ -529,6 +529,7 @@ async function setupVoice() {
     }
     const toolbarStart = panel?.querySelector('.frost-chat-toolbar-start');
     if (toolbarStart) {
+      toolbarStart.classList.add('frost-secondary-controls');
       toolbarStart.appendChild(catalogButton);
     } else {
       headerActions.appendChild(catalogButton);

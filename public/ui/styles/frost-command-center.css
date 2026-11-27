@@ -1327,8 +1327,8 @@
   touch-action: none;
   cursor: grab;
 }
-.frost-theme-dial.is-rotating { cursor: grabbing; }
-.frost-theme-dial.is-rotating .frost-theme-choice { transition: none; }
+.frost-cc-panel .frost-theme-dial.is-rotating { cursor: grabbing; }
+.frost-cc-panel .frost-theme-dial.is-rotating .frost-theme-choice { transition: none; }
 .frost-cc-panel .frost-theme-orbit {
   position: absolute;
   inset: 50%;

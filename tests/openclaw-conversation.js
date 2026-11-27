@@ -178,6 +178,35 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
         'A malformed description is not an absent session and cannot authorize metadata creation');
     }
   });
+  await check('confirmed selected models reuse the native session without repetitive preference mutations', async () => {
+    const key = sessionKeyFor('official-fixture');
+    const f = fixture({ describe: { session: { key, sessionId: 'physical-session',
+      modelOverrideSource: 'user', modelProvider: 'fixture', model: 'selected' } } });
+    Object.assign(f.task.repository_context.nativeAgent, { binding: 'native-session-v1',
+      agentId: 'main', sessionId: 'physical-session' });
+    f.task.repository_context.chatModel = 'fixture/selected';
+    const result = await f.run();
+    assert.equal(result.ok, true);
+    assert.equal(f.calls.some(call => call.method === 'sessions.patch'), false);
+    assert.equal(f.calls.filter(call => call.method === 'chat.send').length, 1);
+  });
+
+  await check('first text is delivered without waiting for durable native milestones', async () => {
+    const f = fixture({ deltaEvents: [{ state: 'delta', deltaText: 'Hello' }] });
+    let release;
+    const waiting = new Promise(resolve => { release = resolve; });
+    let first = true;
+    let delivered = false;
+    const running = f.run(event => {
+      if (event.type === 'runtime.answer_delta') { delivered = true; return; }
+      if (first) { first = false; return waiting; }
+    });
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(delivered, true, 'A pending milestone write must not hold back useful text');
+    release();
+    assert.equal((await running).ok, true);
+  });
+
   await check('owned final reply returns without retained-outcome RPCs or extra inference', async () => {
     const f = fixture({ failure: 'agent.wait' });
     const result = await f.run();
@@ -307,7 +336,11 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       turn: { generation: 7 },
       clientTurnGeneration: 7,
       task: { repository_context: { nativeAgent: { runId: 'owned-run' } } },
-      taskMessage: { appendChild(node) { appended.push(node); } },
+      taskMessage: {
+        appendChild(node) { if (node) appended.push(node); },
+        replaceChildren(...nodes) { appended.push(...nodes); },
+      },
+      nativeActivity: null, cancelControl: null,
       document: { createElement: () => ({ textContent: '', className: '' }) },
     });
     vm.runInContext(app.slice(start, end), context);

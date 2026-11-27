@@ -50,6 +50,17 @@ function applicationInvariant(info) {
     })).sort((a, b) => a.name.localeCompare(b.name)),
   };
 }
+function applicationReviewMatches(invariant, reviewedHash) {
+  if (seal(invariant) === reviewedHash) return true;
+  const emptyDns = ['Dns', 'DnsOptions', 'DnsSearch'].filter(key =>
+    invariant.host[key] === null || Array.isArray(invariant.host[key]) && invariant.host[key].length === 0);
+  for (let mask = 0; mask < 2 ** emptyDns.length; mask++) {
+    const host = { ...invariant.host };
+    emptyDns.forEach((key, index) => { host[key] = mask & 2 ** index ? [] : null; });
+    if (seal({ ...invariant, host }) === reviewedHash) return true;
+  }
+  return false;
+}
 function independentInvariant(info) {
   const invariant = applicationInvariant(info);
   invariant.config = { ...info.Config, Env: invariant.config.Env };
@@ -334,7 +345,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       // Preserve the full original invariant except the exact reviewed phase transition.
       entry[1] = transition.from;
     }
-    requireValue(seal(invariant) === r.applicationSha256, 'Existing app mount/network/environment/topology drift');
+    requireValue(applicationReviewMatches(invariant, r.applicationSha256), 'Existing app mount/network/environment/topology drift');
     const mounts = info.Mounts.map(m => ({ source: m.Source, target: m.Destination, type: m.Type, writable: m.RW }));
     requireValue(isDeepStrictEqual(mounts.sort((a, b) => a.target.localeCompare(b.target)),
       r.mounts.map(({ source, target, type, writable }) => ({ source, target, type, writable }))
@@ -673,4 +684,4 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     },
   };
 }
-module.exports = { applicationInvariant, independentInvariant, composeInvariant, validateReview, createExistingDriver };
+module.exports = { applicationInvariant, applicationReviewMatches, independentInvariant, composeInvariant, validateReview, createExistingDriver };

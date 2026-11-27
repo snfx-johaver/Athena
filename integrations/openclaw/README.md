@@ -88,6 +88,45 @@ References: [Tool Search](https://docs.openclaw.ai/tools/tool-search),
 [session pruning](https://docs.openclaw.ai/concepts/session-pruning).
 Those online pages are rolling documentation, not proof of pinned-version support.
 
+### Experience context and Code workspaces
+
+Chat/Agent/Code are Athena presentation envelopes over one native Frost. Code
+uses stock `sessions.create` with an empty managed worktree, native
+`sessions.files.*`, and the existing authorized file/exec/Git tools. Required
+project commands and installed build toolchains run in OpenClaw, not Athena.
+Git commits, pushes and pull requests are not automatic. No coding plugin,
+derived OpenClaw image or additional container is required for these built-ins.
+Git, Node and npm were present in the inspected stock 2026.11.8 image.
+
+`configure-frost-experiences.cjs` transforms a **resolved private configuration**
+without copying instance values into source. It preserves model selection,
+memory/Dreaming, grants, denials and approval policy. Its bounded defaults are:
+main-agent skills catalogue 7,000 characters, stock transcript compaction at
+96 KiB, four preserved turns/4,096 recent tokens and a 6,000-character summary.
+The stock compact formatter retained all 43 inspected skills at this catalogue
+budget (6,009 rendered characters); this is not a universal catalogue guarantee.
+Existing tighter bounds remain tighter.
+
+The helper enables existing native tools-mode discovery with a three-result
+default, stock main-agent Code Mode catalogue access with 32 KiB result bounds,
+and main-agent `tools.fs.workspaceOnly`. Native Code Mode is lazy tool
+presentation, not the Athena Code experience or a second coding agent: normal
+tools remain available through the native catalogue, without loading every
+schema into ordinary chat. It does not authorize tools
+or replace native execution approvals. Code worktrees and native configuration
+remain in the normal persistent OpenClaw state volume. Browser file operations
+are relative, owned, bounded, secret-filtered and verified after writes.
+
+Inspect the installed schema, review the private candidate and apply supported
+fields through stock `openclaw config set` with conditional revision/value
+guards. Validate with `--strict-json --dry-run` first; dry-run and conditional
+expectations cannot be combined. Do not overwrite a complete live configuration
+from a stale candidate, and do not bypass native offline SQLite maintenance.
+In 2026.11.8, `agents.defaults.contextTokens` is retired; do not use it as a
+prompt limit. Full capability availability, native history behavior and
+before/after latency must be measured after the settings are actually applied.
+App source changes alone do not prove a live performance improvement.
+
 ### Standard-first runtime upgrades
 
 Prefer stock native runtime behavior, bundled skills and configured

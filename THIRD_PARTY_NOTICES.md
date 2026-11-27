@@ -13,6 +13,15 @@ the installed dependency, including its embedded license notice.
 - License text: http://www.apache.org/licenses/LICENSE-2.0
 - The dependency's complete notices are preserved in `node_modules/hls.js/LICENSE`.
 
+## Ace Editor
+
+The Code experience lazy-loads unmodified Ace 1.45.2 browser assets from the
+pinned `ace-builds` dependency.
+
+- Source: https://github.com/ajaxorg/ace
+- License: BSD 3-Clause
+- The complete license is preserved in `node_modules/ace-builds/LICENSE`.
+
 ## LinkedIn Post Formatter
 
 SNFX includes a small browser/server adapter based on Unicode export logic from Mark Russinovich's LinkedIn Post Formatter.

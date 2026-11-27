@@ -209,7 +209,7 @@ async function main() {
   live.finishLive();
   await flush();
   assert.equal(live.open, true, 'The same open disclosure is retained for the final reply');
-  assert.equal(live.children[0].textContent, 'OpenClaw activity');
+  assert.equal(live.children[0].textContent, 'OpenClaw activity · completed');
   assert.equal(timers.size, 0, 'Terminal replies never keep a live refresh timer');
 
   const pending = [];

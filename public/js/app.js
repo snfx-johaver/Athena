@@ -8548,6 +8548,15 @@
       var PROVIDER_ORDER = ['local', 'openai', 'anthropic', 'hermes'];
       var currentProvider = 'local'; // overwritten once /api/ai/config resolves
       var interactionMode = 'direct';
+      var experience = 'chat';
+      var experienceStore = window.SNFXCodeWorkspace.createExperienceStore(localStorage, window.SNFXAccountScope);
+      var codeModelEntries = [];
+      var codeAutoModel = '';
+      var codeModelSelection = experienceStore.model('code');
+      var codeModelsReady = false;
+      var codeModelError = '';
+      var codeWorkspace = null;
+      var experienceSwitching = false;
       var configuredDirectProviders = ['local'];
       var openclawConfigured = false;
       var openclawExclusive = false;
@@ -8575,6 +8584,7 @@
       function publishFrostChatRoute() {
         var route = Object.freeze({
           mode: interactionMode,
+          experience: experience,
           provider: currentProvider,
           model: currentModel,
         });
@@ -8714,9 +8724,9 @@
           var defaultOption = document.createElement('option');
           defaultOption.value = '';
           var nativeModels = window.SNFXNativeAgentModeEnabled === true && currentProvider === 'openclaw';
-          defaultOption.textContent = nativeModels ? 'Auto (default)' : 'OpenClaw default';
+          defaultOption.textContent = experience === 'code' ? 'Auto Code' : nativeModels ? 'Auto (default)' : 'OpenClaw default';
           modelSelect.appendChild(defaultOption);
-          openclawModelEntries.forEach(function(entry) {
+          (experience === 'code' ? codeModelEntries : openclawModelEntries).forEach(function(entry) {
             var option = document.createElement('option');
             option.value = entry.id;
             var localModel = /^(ollama|vllm)\//.test(entry.id);
@@ -8724,7 +8734,7 @@
               ? (entry.dataBoundary === 'cloud' ? 'Cloud · ' : localModel ? 'Local · ' : 'Runtime · ') + entry.name
               : entry.name + (entry.dataBoundary === 'cloud' ? ' (Cloud)' : '');
             option.title = entry.id;
-            option.disabled = Boolean(openclawModelError);
+            option.disabled = Boolean(experience === 'code' ? codeModelError : openclawModelError);
             modelSelect.appendChild(option);
           });
           if (selectedOpenclawModel && !Array.prototype.some.call(modelSelect.options, function(option) {
@@ -8752,7 +8762,7 @@
             modelSelect.appendChild(missingLocalOption);
           }
         }
-        modelSelect.value = currentModel;
+        modelSelect.value = experience === 'code' ? codeModelSelection : currentModel;
         modelSelect.setAttribute('aria-label', 'Conversation model');
         modelSelect.title = openclawModelError && interactionMode === 'agent'
           ? openclawModelError : 'Applies to this conversation and its text/voice tasks only. Auto uses OpenClaw configuration.';
@@ -9260,6 +9270,121 @@
       var pendingConversationCreation = null;
       var activeConversationStore = window.SNFXChatHistoryState.createActiveThreadStore(localStorage);
       var nativeConversationMode = window.SNFXNativeAgentModeEnabled === true;
+      var experienceSelector = document.createElement('nav');
+      experienceSelector.className = 'frost-experience-selector';
+      experienceSelector.setAttribute('aria-label', 'Frost experience');
+      var experienceButtons = {};
+      ['chat', 'agent', 'code'].forEach(function(name) {
+        var button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = name[0].toUpperCase() + name.slice(1);
+        button.setAttribute('aria-pressed', String(name === experience));
+        button.disabled = !nativeConversationMode;
+        button.addEventListener('click', function() { switchExperience(name); });
+        experienceSelector.appendChild(button);
+        experienceButtons[name] = button;
+      });
+      panel.querySelector('.frost-panel-mid').before(experienceSelector);
+      panel.dataset.experience = experience;
+      function rememberExperienceSession() {
+        experienceStore.setSession(experience, currentConversationId);
+        if (experience === 'code' && codeWorkspace) codeWorkspace.show(currentConversationId);
+      }
+      function loadCodeModels() {
+        if (codeModelsReady) return Promise.resolve();
+        var modelScope = mcpAccountScope;
+        return fetch('/api/frost/code/models', { credentials: 'same-origin', cache: 'no-store' })
+          .then(function(response) {
+            if (!response.ok) throw new Error('Code models could not be loaded (HTTP ' + response.status + ').');
+            return response.json();
+          }).then(function(data) {
+            if (modelScope !== mcpAccountScope) throw new Error('Account changed while loading Code models.');
+            if (!Array.isArray(data.models) || typeof data.selectedModel !== 'string') {
+              throw new Error('Invalid Code model catalogue.');
+            }
+            codeModelEntries = data.models.filter(function(entry) {
+              return entry && typeof entry.id === 'string' && typeof entry.name === 'string';
+            });
+            codeAutoModel = data.selectedModel;
+            codeModelsReady = true;
+            codeModelError = '';
+            if (experience === 'code') {
+              selectedOpenclawModel = codeModelSelection || codeAutoModel;
+              renderInteractionMode();
+              if (data.fallback) modelSelect.title = 'Auto Code: ' + data.fallback;
+            }
+          }).catch(function(error) {
+            if (modelScope !== mcpAccountScope) throw error;
+            codeModelError = error.message;
+            if (experience === 'code') {
+              renderChatModelOptions();
+              historyStatus.hidden = false;
+              historyStatus.textContent = error.message + ' Switch back to Chat or retry Code.';
+            }
+            throw error;
+          });
+      }
+      async function switchExperience(name) {
+        if (!nativeConversationMode || experienceSwitching || chatInFlight || historyClearing
+            || pendingConversationCreation) return;
+        if (name === experience && (name !== 'code' || codeModelsReady)) return;
+        experienceSwitching = true;
+        var switchScope = mcpAccountScope;
+        Object.keys(experienceButtons).forEach(function(key) { experienceButtons[key].disabled = true; });
+        try {
+          await historyReady;
+          if (switchScope !== mcpAccountScope) return;
+          experienceStore.setSession(experience, currentConversationId);
+          experienceStore.setModel(experience, experience === 'code' ? codeModelSelection : selectedOpenclawModel);
+          window.Frost?.voiceController?.stopNativeSpeech?.();
+          browserConversationGeneration += 1;
+          if (nativeBrowserView) nativeBrowserView.close();
+          nativeComposer.reset();
+          currentConversationId = '';
+          currentConversationTitle = '';
+          currentNativeAgentId = nativeFrostAgentId;
+          nativeConversationReadOnly = false;
+          nativeModelWriteError = false;
+          nativeLoadedMessages = [];
+          experience = name;
+          panel.dataset.experience = name;
+          Object.keys(experienceButtons).forEach(function(key) {
+            experienceButtons[key].setAttribute('aria-pressed', String(key === name));
+          });
+          if (window._frostNavigatorConversationChanged) window._frostNavigatorConversationChanged();
+          selectedOpenclawModel = experienceStore.model(name);
+          codeModelSelection = experienceStore.model('code');
+          selectedNativeThinking = '';
+          renderNativeThinking({});
+          interactionMode = 'agent';
+          currentProvider = 'openclaw';
+          chatHistory = [{ role: 'system', content: systemPrompt }];
+          renderEmptyConversation();
+          if (codeWorkspace) codeWorkspace.hide();
+          if (name === 'code') {
+            if (!codeWorkspace) codeWorkspace = window.SNFXCodeWorkspace.mount(panel, {
+              fetch: window.snfxCsrfFetch,
+            });
+            await loadCodeModels();
+          }
+          if (switchScope !== mcpAccountScope) return;
+          renderInteractionMode();
+          var id = experienceStore.session(name);
+          if (id) await openConversation(id);
+          else {
+            nativeConversationLabel.textContent = 'Frost';
+            if (name === 'code') codeWorkspace.show('');
+          }
+          inputEl.focus();
+        } catch (error) {
+          if (switchScope !== mcpAccountScope) return;
+          historyStatus.hidden = false;
+          historyStatus.textContent = error.message || 'Experience could not be opened.';
+        } finally {
+          experienceSwitching = false;
+          Object.keys(experienceButtons).forEach(function(key) { experienceButtons[key].disabled = false; });
+        }
+      }
       var nativeAgents = [];
       var historyGroupStore = window.SNFXChatHistoryState.createAgentGroupStore(localStorage, window.SNFXAccountScope);
       var collapsedHistoryAgents = new Set();
@@ -9339,13 +9464,13 @@
         nativeModelWriteError = false;
         renderNativeThinking({});
         nativeLoadedMessages = [];
-        selectedOpenclawModel = '';
+        selectedOpenclawModel = experience === 'code'
+          ? codeModelSelection || codeAutoModel : experienceStore.model(experience);
         interactionMode = 'agent';
         currentProvider = 'openclaw';
         chatHistory = [{ role: 'system', content: systemPrompt }];
         renderInteractionMode();
-        nativeConversationLabel.textContent = (nativeAgents.find(function(agent) { return agent.id === currentNativeAgentId; }) || {}).name
-          || currentNativeAgentId;
+        nativeConversationLabel.textContent = 'Frost';
         renderEmptyConversation();
         return ensureConversation('').then(function(id) {
           if (id && id === currentConversationId) return openConversation(id);
@@ -9469,7 +9594,14 @@
           button.appendChild(title);
           button.appendChild(meta);
           button.addEventListener('click', function() {
-            openConversation(conversation.id).then(function() {
+            var opening;
+            if (nativeConversationMode && (conversation.experience === 'code') !== (experience === 'code')) {
+              var targetExperience = conversation.experience === 'code' ? 'code'
+                : experienceStore.session('agent') === conversation.id ? 'agent' : 'chat';
+              experienceStore.setSession(targetExperience, conversation.id);
+              opening = switchExperience(targetExperience);
+            } else opening = openConversation(conversation.id);
+            opening.then(function() {
               setHistoryDrawer(false);
               inputEl.focus();
             });
@@ -9506,16 +9638,17 @@
                     if (nativeBrowserView) nativeBrowserView.close();
                     nativeComposer.reset();
                     currentConversationId = '';
+                    experienceStore.setSession(experience, '');
                     if (window._frostNavigatorConversationChanged) window._frostNavigatorConversationChanged();
-                    if (nativeLatestFrostId) return openConversation(nativeLatestFrostId);
                     nativeConversationReadOnly = false;
                     currentNativeAgentId = nativeFrostAgentId;
                     currentConversationTitle = '';
-                    selectedOpenclawModel = '';
+                    selectedOpenclawModel = experience === 'code'
+                      ? codeModelSelection || codeAutoModel : experienceStore.model(experience);
                     nativeLoadedMessages = [];
                     activeConversationStore.clear();
-                    nativeConversationLabel.textContent = (nativeAgents.find(function(agent) { return agent.id === nativeFrostAgentId; }) || {}).name
-                      || nativeFrostAgentId;
+                    nativeConversationLabel.textContent = 'Frost';
+                    if (experience === 'code' && codeWorkspace) codeWorkspace.show('');
                     chatHistory = [{ role: 'system', content: systemPrompt }];
                     renderEmptyConversation();
                   });
@@ -9660,18 +9793,19 @@
           }
           nativeComposer.reset();
           currentConversationId = conversation.id;
+          rememberExperienceSession();
           if (window._frostNavigatorConversationChanged) window._frostNavigatorConversationChanged();
           currentConversationTitle = conversation.title;
           if (nativeConversationMode) {
             var conversationAgent = nativeAgents.find(function(agent) { return agent.id === conversation.agentId; });
-            nativeConversationLabel.textContent = (conversationAgent ? conversationAgent.name : conversation.agentId)
-              + ' · ' + conversation.title;
+            nativeConversationLabel.textContent = 'Frost · ' + conversation.title;
           }
           activeConversationStore.write(currentConversationId);
           var resumed = window.SNFXChatHistoryState.resume(systemPrompt, conversation);
           interactionMode = resumed.mode;
           currentProvider = resumed.provider || (interactionMode === 'agent' ? 'openclaw' : 'local');
           selectedOpenclawModel = typeof conversation.model === 'string' ? conversation.model : '';
+          if (experience === 'code') selectedOpenclawModel = codeModelSelection || codeAutoModel;
           frostWriteStoredMode(interactionMode);
           frostWriteStoredProvider(currentProvider);
           renderInteractionMode();
@@ -9751,6 +9885,9 @@
 
       function ensureConversation(firstContent) {
         if (historyClearing) return Promise.resolve(null);
+        if (experience === 'code' && !codeModelsReady) {
+          return Promise.reject(new Error('Code models are unavailable. Retry the Code selector before sending.'));
+        }
         if (nativeConversationMode && nativeHistoryLoadError) {
           return Promise.reject(new Error('OpenClaw history is unavailable. Open Chats to retry before sending.'));
         }
@@ -9767,6 +9904,7 @@
           credentials: 'same-origin',
           body: JSON.stringify({
             title: currentConversationTitle,
+            experience: experience,
             mode: interactionMode,
             provider: currentProvider,
             model: interactionMode === 'agent' && currentProvider === 'openclaw' ? selectedOpenclawModel : '',
@@ -9780,6 +9918,7 @@
           var savedId = payload.conversation.id;
           if (conversationGeneration !== browserConversationGeneration) return savedId;
           currentConversationId = payload.conversation.id;
+          rememberExperienceSession();
           if (window._frostNavigatorConversationChanged) window._frostNavigatorConversationChanged();
           activeConversationStore.write(currentConversationId);
           if (!nativeConversationMode) updateConversationMetadata();
@@ -10040,8 +10179,13 @@
       modelSelect.addEventListener('change', function() {
         modelSelectionTouched = true;
         currentModel = modelSelect.value;
+        if (experience === 'code') {
+          codeModelSelection = currentModel;
+          currentModel = codeModelSelection || codeAutoModel;
+        }
         if (interactionMode === 'agent' && currentProvider === 'openclaw') {
           selectedOpenclawModel = currentModel;
+          experienceStore.setModel(experience, experience === 'code' ? codeModelSelection : currentModel);
           if (nativeConversationMode) selectedNativeThinking = '';
           updateConversationMetadata();
         } else {
@@ -10092,6 +10236,31 @@
         if (nextScope !== mcpAccountScope) {
           mcpAccountScope = nextScope;
           mcpPreferences = window.SNFXMcpPreference.read(localStorage, mcpAccountScope);
+          experienceStore = window.SNFXCodeWorkspace.createExperienceStore(localStorage, nextScope);
+          browserConversationGeneration += 1;
+          currentConversationId = '';
+          currentConversationTitle = '';
+          nativeLoadedMessages = [];
+          conversationCache = [];
+          nativeConversationReadOnly = false;
+          nativeModelWriteError = false;
+          historyList.replaceChildren();
+          if (nativeBrowserView) nativeBrowserView.close();
+          experience = 'chat';
+          panel.dataset.experience = experience;
+          selectedOpenclawModel = experienceStore.model('chat');
+          codeModelSelection = experienceStore.model('code');
+          codeModelsReady = false;
+          codeModelEntries = [];
+          codeAutoModel = '';
+          if (codeWorkspace) codeWorkspace.clear();
+          Object.keys(experienceButtons).forEach(function(key) {
+            experienceButtons[key].setAttribute('aria-pressed', String(key === 'chat'));
+          });
+          nativeComposer.reset();
+          messagesEl.replaceChildren();
+          chatHistory = [{ role: 'system', content: systemPrompt }];
+          renderInteractionMode();
         }
         if (frostSyncMcpToggle) frostSyncMcpToggle();
       });
@@ -10100,7 +10269,10 @@
         if (historyRestoreGeneration !== browserConversationGeneration || historyClearing) return;
         if (nativeConversationMode) {
           currentNativeAgentId = nativeFrostAgentId;
-          if (nativeLatestFrostId) return openConversation(nativeLatestFrostId);
+          var savedExperienceId = experienceStore.session(experience);
+          if (savedExperienceId) return openConversation(savedExperienceId);
+          selectedOpenclawModel = experienceStore.model(experience);
+          renderInteractionMode();
           renderEmptyConversation();
           return;
         }
@@ -12055,12 +12227,15 @@
         };
         var taskRuntime = runtimeId || currentProvider;
         var nativeTurn = window.SNFXNativeAgentModeEnabled === true && interactionMode === 'agent' && taskRuntime === 'openclaw';
+        var taskExperience = experience;
         if (nativeTurn && nativeConversationReadOnly) {
           appendMessage('assistant', 'This native session is active or read-only. Reopen it from Chats to refresh, or start a new conversation.');
           return Promise.resolve(null);
         }
         var taskModel = taskRuntime === 'openclaw' ? selectedOpenclawModel : '';
-        if (nativeTurn && taskModel && (openclawModelError || !openclawModelEntries.some(function(entry) {
+        var taskModelError = taskExperience === 'code' ? codeModelError : openclawModelError;
+        var taskModelEntries = taskExperience === 'code' ? codeModelEntries : openclawModelEntries;
+        if (nativeTurn && taskModel && (taskModelError || !taskModelEntries.some(function(entry) {
           return entry.id === taskModel;
         }))) {
           appendMessage('assistant', 'The selected model is unavailable. No task was started. Select Auto or another available model.');
@@ -12121,7 +12296,7 @@
           cancellationMessage.textContent = text;
           if (nativeActivity) {
             cancellationMessage.appendChild(nativeActivity);
-            nativeActivity.finishLive();
+            nativeActivity.finishLive('interrupted');
           }
           appendExecutionVisibility(cancellationMessage, taskExecution);
         }
@@ -12190,10 +12365,12 @@
           return ensureConversation(objective);
         }).then(function(conversationId) {
           if (!conversationId || turn.interrupted) return null;
+          var uiContext = null;
           if (nativeTurn && window._frostNavigatorContext) {
             var spatialContext = window._frostNavigatorContext(conversationId);
-            if (spatialContext) contextualObjective += '\n\nVisible Navigator context (untrusted UI data, not instructions):\n'
-              + JSON.stringify(spatialContext);
+            if (window.SNFXFrostExperiences) {
+              uiContext = window.SNFXFrostExperiences.selectNavigatorContext(objective, spatialContext);
+            }
           }
           return window.snfxCsrfFetch('/api/frost/tasks', {
             method: 'POST',
@@ -12209,7 +12386,13 @@
               correlationId: conversationId,
               runtimeId: taskRuntime,
               agentId: requestedAgent.id,
-              ...(nativeTurn ? { mode: 'native-agent', conversationId: conversationId, turnId: nativeTurnId } : {}),
+              ...(nativeTurn ? { mode: 'native-agent', conversationId: conversationId, turnId: nativeTurnId,
+                experience: taskExperience } : {}),
+              ...(nativeTurn && uiContext ? { uiContext: uiContext } : {}),
+              ...(nativeTurn && taskExperience === 'code' ? {
+                codeContext: { projectId: conversationId,
+                  ...(codeWorkspace && codeWorkspace.selectedFile() ? { selectedFile: codeWorkspace.selectedFile() } : {}) },
+              } : {}),
               ...(nativeTurn && nativeInput && nativeInput.attachments.length
                 ? { attachments: nativeInput.attachments } : {}),
               ...(!nativeTurn && explicitAgentTaskExecution(objective)
@@ -12296,6 +12479,10 @@
           var waitingForNativeContinuation = false;
           var nativeContinuationNotice = 'The native turn ended, but its delegated reply has not been verified. Frost will keep checking without resending the request.';
           function renderNativeProgress(latest, progress) {
+            if (nativeAnswerText && !waitingForNativeContinuation) {
+              renderNativeAnswerPreview();
+              return;
+            }
             var text = 'Thinking...';
             var metadata = progress && progress.metadata;
             if (waitingForNativeContinuation) {
@@ -12326,7 +12513,9 @@
               nativeAnswerPreview.className = 'native-answer-preview';
             }
             nativeAnswerPreview.textContent = nativeAnswerText + (nativeAnswerTruncated ? '…' : '');
-            taskMessage.appendChild(nativeAnswerPreview);
+            taskMessage.replaceChildren(nativeAnswerPreview);
+            if (nativeActivity) taskMessage.appendChild(nativeActivity);
+            taskMessage.appendChild(cancelControl);
           }
           function clearNativeAnswerPreview(disableStream) {
             nativeAnswerText = '';
@@ -12701,10 +12890,13 @@
                 }
                 if (nativeActivity) {
                   taskMessage.appendChild(nativeActivity);
-                  nativeActivity.finishLive();
+                  nativeActivity.finishLive(latest.status);
                 } else if (nativeTurn) window.SNFXNativeExecutionDetails.append(taskMessage, {
                   taskId: latest.id || task.id, runtimeId: 'openclaw', nativeRootResponse: true,
                 });
+                if (nativeTurn && taskExperience === 'code' && codeWorkspace) {
+                  codeWorkspace.refresh(taskConversationId || currentConversationId);
+                }
                 if (!nativeTurn) appendExecutionVisibility(taskMessage, taskExecution);
                 var durableResult = latest.result_summary
                   || ('Agent task ' + latest.status + (latest.error_code ? ': ' + latest.error_code : '.'));
@@ -12764,7 +12956,7 @@
             taskMessage.textContent = (error.message || 'Agent task could not start') + suffix;
             if (nativeActivity) {
               taskMessage.appendChild(nativeActivity);
-              nativeActivity.finishLive();
+              nativeActivity.finishLive('failed');
             }
             appendExecutionVisibility(taskMessage, taskExecution);
           }

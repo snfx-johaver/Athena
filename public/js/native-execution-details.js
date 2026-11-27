@@ -110,6 +110,7 @@
             + (trace.steps.length ? trace.steps.length + ' recorded operations. ' : 'No tool operations recorded. ')
             + 'Tool results are not independent verification of physical effects or background task completion. Sensitive fields are redacted.';
         trace.steps.forEach(function(step) {
+          if (step.status === 'failed') details.open = true;
           var operation = doc.createElement('details');
           operation.nativeOperationId = step.id;
           operation.open = openOperations.has(step.id);
@@ -141,6 +142,9 @@
       var data = progress && progress.metadata;
       if (!data || metadata.nativeRunId && data.runtimeRunId
           && data.runtimeRunId !== metadata.nativeRunId) return;
+      if (['tool_failed', 'tool_unavailable', 'approval_required', 'blocked'].includes(data.code)) {
+        details.open = true;
+      }
       var label = data.code === 'native_milestone'
         && Object.prototype.hasOwnProperty.call(milestones, data.milestone) ? milestones[data.milestone] : '';
       if (Object.prototype.hasOwnProperty.call(liveLabels, data.code)
@@ -159,11 +163,12 @@
       if (updates.children.length > 80) updates.removeChild(updates.children[0]);
       summary.textContent = 'OpenClaw activity - ' + label;
     };
-    details.finishLive = function() {
+    details.finishLive = function(outcome) {
       if (!live) return;
       live = false;
       clearTimer();
-      summary.textContent = 'OpenClaw activity';
+      summary.textContent = 'OpenClaw activity · ' + (outcome || 'completed');
+      if (outcome && outcome !== 'completed') details.open = true;
       loaded = false;
       if (loading) finalRefresh = true;
       else if (details.open && message.isConnected !== false && details.isConnected !== false) load();
