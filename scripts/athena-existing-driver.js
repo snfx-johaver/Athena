@@ -550,13 +550,19 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
     validateRelease(release) {
       if (release.migrationRequired) appDeploymentReadiness({ requireNativeIdle: true });
     },
+    observeInstalled(info = validateApp()) {
+      requireValue(info.State.Running === true && /^sha256:[a-f0-9]{64}$/.test(info.Image), 'Existing app is not running');
+      const version = run('docker', ['exec', info.Id, 'node', '-p', "require('/app/package.json').version"]);
+      requireValue(SEMVER.test(version), 'Invalid installed existing app version');
+      const revision = info.Config.Labels?.['org.opencontainers.image.revision'];
+      return { image: info.Image, version, existingReviewSha256: reviewHash,
+        sourceRevision: /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision || '') ? revision : null };
+    },
     preflight() {
       validateConfig();
       appDeploymentReadiness();
       const info = validateApp();
-      requireValue(info.State.Running === true && /^sha256:[a-f0-9]{64}$/.test(info.Image), 'Existing app is not running');
-      const version = run('docker', ['exec', info.Id, 'node', '-p', "require('/app/package.json').version"]);
-      requireValue(SEMVER.test(version), 'Invalid installed existing app version');
+      const installed = this.observeInstalled(info);
       const connected = JSON.parse(run('docker', ['exec', info.Id, 'node', '-e', `
         const {Pool}=require('pg'),p=new Pool({host:process.env.PG_HOST,port:Number(process.env.PG_PORT),
           database:process.env.PG_DATABASE,user:process.env.PG_USER,password:process.env.PG_PASSWORD});
@@ -565,7 +571,7 @@ function createExistingDriver(config, run, digest, base, waitForHealth,
       `]));
       requireValue(isDeepStrictEqual(connected, databaseIdentity()), 'App is connected to a different database');
       independentServices();
-      return { image: info.Image, version, existingReviewSha256: reviewHash };
+      return installed;
     },
     async health(version) {
       await waitForHealth(config, version, () => {

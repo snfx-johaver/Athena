@@ -87,6 +87,27 @@ visible as history but does not prevent a fresh preflight for the next release.
 Expired sessions require sign-in rather than appearing as an administrator-role
 failure.
 
+Deployment provenance distinguishes **current observation** from **last
+operation**. A fresh ready executor heartbeat includes `installed` with the
+observed package `version`, Docker config `image` ID and OCI `sourceRevision`
+(null when unavailable). Stale, blocked or older executors do not establish a
+current image/source identity. This observation never rewrites a historical
+terminal operation receipt or attributes old recovery evidence to the current
+image.
+
+A new update/checkpoint operation starts a new journal record; progression and
+recovery within that operation retain its evidence. Signed updates record
+`releaseImage` (publisher identity), `archiveImage` (schema2 exported identity)
+and resolved `targetImage`. After health, the executor verifies the actual
+running version/image and records `installedVersion`, `installedImage` and the
+observed OCI `sourceRevision`. Rollback records the verified restored identity
+while retaining the attempted target. Publisher and exported Docker identities
+may legitimately differ; the existing `releaseImageId` resolution remains
+authoritative. Do not repair old receipts by stamping guessed current values.
+Advancing app code alone does not advance the separately maintained operator;
+build/qualify its packaged executor from the selected source and install it
+through the operator-owned deployment procedure.
+
 ## Supported boundary
 
 Native conversation reconciliation never replays a reserved turn. A recoverable

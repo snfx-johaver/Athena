@@ -173,13 +173,18 @@ function createDockerDriver(config, run = command) {
   function preflight() {
     validateConfig();
     compose('exec', '-T', 'db', 'pg_isready', '-U', 'athena', '-d', 'athena');
+    return observeInstalled();
+  }
+  function observeInstalled() {
     const cid = compose('ps', '-q', 'app');
     if (!/^[a-f0-9]{12,64}$/.test(cid)) throw new Error('Exactly one running app container is required');
     const id = run('docker', ['inspect', '--format', '{{.Image}}', cid]);
     if (!IMAGE_ID.test(id)) throw new Error('Cannot identify installed image');
     const version = compose('exec', '-T', 'app', 'node', '-p', "require('/app/package.json').version");
     if (!SEMVER.test(version)) throw new Error('Cannot identify installed version');
-    return { image: id, version };
+    const labels = JSON.parse(run('docker', ['inspect', '--format', '{{json .Config.Labels}}', cid]));
+    const revision = labels?.['org.opencontainers.image.revision'];
+    return { image: id, version, sourceRevision: /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(revision || '') ? revision : null };
   }
   function imageId(image) {
     const id = run('docker', ['image', 'inspect', '--format', '{{.Id}}', image]);
@@ -194,7 +199,7 @@ function createDockerDriver(config, run = command) {
       '-v', 'ON_ERROR_STOP=1', '-c', 'SELECT 1'));
   }
   const driver = {
-    preflight, validateConfig, select, health, imageId,
+    preflight, observeInstalled, validateConfig, select, health, imageId,
     validateCheckpoint(checkpoint) {
       if (checkpoint.existingReviewSha256 !== undefined) throw new Error('Checkpoint belongs to an existing deployment driver');
     },
@@ -318,12 +323,22 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
   const root = config.root, statusDir = path.join(root, 'status'), requestDir = path.join(root, 'requests');
   const journalFile = path.join(statusDir, 'operation.json');
   let journal = readJson(journalFile);
-  function record(patch) {
-    journal = { ...journal, ...patch, changedAt: new Date().toISOString() };
+  function record(patch, fresh = false) {
+    journal = { ...(fresh ? {} : journal), ...patch, changedAt: new Date().toISOString() };
     atomicJson(journalFile, journal, 0o644);
   }
-  function heartbeat(ready) {
-    atomicJson(path.join(statusDir, 'executor.json'), { ready, checkedAt: new Date().toISOString() }, 0o644);
+  function heartbeat(ready, installed = null) {
+    atomicJson(path.join(statusDir, 'executor.json'), { ready, installed: installed && {
+      version: installed.version, image: installed.image, sourceRevision: installed.sourceRevision || null,
+    }, checkedAt: new Date().toISOString() }, 0o644);
+  }
+  function verified(version, image) {
+    const running = driver.observeInstalled ? driver.observeInstalled() : driver.preflight();
+    if (running.version !== version || running.image !== image) {
+      throw new Error('Deployment image verification failed');
+    }
+    return { installedVersion: running.version, installedImage: running.image,
+      sourceRevision: running.sourceRevision || null };
   }
   function withLock(fn) {
     return withHostLock(root, fn);
@@ -370,8 +385,9 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
       driver.restore(dir, manifest);
       driver.start();
       await driver.health(manifest.version);
+      const identity = verified(manifest.version, manifest.image);
       driver.endOperation?.(journal.operationId);
-      record({ state: 'rolled_back', phase: 'verified', installedVersion: manifest.version });
+      record({ state: 'rolled_back', phase: 'verified', ...identity });
     } catch (e) {
       record({ state: 'rollback_failed', phase: 'operator_recovery_required', error: e.message });
       throw e;
@@ -389,14 +405,14 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         throw new Error('Interrupted operation; explicit checkpoint recovery required');
       }
       const installed = driver.preflight();
-      heartbeat(true);
+      heartbeat(true, installed);
       const request = readJson(path.join(requestDir, 'pending.json'));
       if (!request) return;
       heartbeat(false);
       const name = `update-${crypto.randomUUID()}`;
       record({ id: request.id, state: 'running', phase: 'prevalidation', checkpoint: null, error: null,
         originalVersion: installed.version, originalImage: installed.image, interruptedPhase: null,
-        operationId: crypto.randomUUID() });
+        operationId: crypto.randomUUID() }, true);
       let stopped = false, completeCheckpoint = false, bound = false, bindingAttempted = false;
       try {
         const release = await getRelease(config);
@@ -408,15 +424,17 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         const candidateVersion = driver.prepareRelease ? await driver.prepareRelease(release) : driver.pull(release.image);
         if (candidateVersion !== release.version) throw new Error('Image package version does not match signed release');
         const candidateImage = driver.releaseImageId ? driver.releaseImageId(release) : release.image;
-        let sameVersionImageId = null;
+        const candidateImageId = driver.imageId(candidateImage);
+        if (!IMAGE_ID.test(candidateImageId)) throw new Error('Cannot identify candidate image');
         if (versionOrder === 0) {
-          sameVersionImageId = driver.imageId(candidateImage);
-          if (sameVersionImageId === installed.image) throw new Error('Same-version release must use a different image');
+          if (candidateImageId === installed.image) throw new Error('Same-version release must use a different image');
         }
         bindingAttempted = true;
         driver.beginOperation?.(journal.operationId);
         bound = true;
-        record({ phase: 'backup', checkpoint: name, targetVersion: release.version });
+        record({ phase: 'backup', checkpoint: name, targetVersion: release.version,
+          releaseImage: release.image, archiveImage: release.schemaVersion === 2 ? release.archive.image : null,
+          targetImage: candidateImageId, sourceDeployment: false });
         stopped = true;
         driver.stop();
         checkpoint(name, installed); completeCheckpoint = true;
@@ -427,23 +445,19 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         driver.start();
         record({ phase: 'health' });
         await driver.health(release.version);
-        if (sameVersionImageId) {
-          const running = driver.preflight();
-          if (running.version !== release.version || running.image !== sameVersionImageId) {
-            throw new Error('Same-version deployment image verification failed');
-          }
-        }
+        const identity = verified(release.version, candidateImageId);
         driver.endOperation?.(journal.operationId);
         bound = false;
-        record({ state: 'succeeded', phase: 'verified', installedVersion: release.version });
+        record({ state: 'succeeded', phase: 'verified', ...identity });
       } catch (e) {
         record({ state: 'failed', error: e.message, reasonCode: e.code });
         if (completeCheckpoint) await restore(name);
         else if (stopped) {
           try {
             driver.start(); await driver.health(installed.version);
+            const identity = verified(installed.version, installed.image);
             driver.endOperation?.(journal.operationId); bound = false;
-            record({ phase: 'original_verified' });
+            record({ phase: 'original_verified', ...identity });
           }
           catch (recoveryError) {
             record({ state: 'recovery_required', phase: 'original_restart_failed', error: recoveryError.message });
@@ -471,7 +485,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
       }
       const installed = driver.preflight();
       record({ state: 'running', phase: 'backup', checkpoint: name, originalVersion: installed.version,
-        originalImage: installed.image, interruptedPhase: null, error: null, operationId: crypto.randomUUID() });
+        originalImage: installed.image, interruptedPhase: null, error: null, operationId: crypto.randomUUID() }, true);
       let bound = false;
       try {
         driver.beginOperation?.(journal.operationId);
@@ -479,8 +493,9 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
         driver.stop();
         checkpoint(name, installed);
         driver.start(); await driver.health(installed.version);
+        const identity = verified(installed.version, installed.image);
         driver.endOperation?.(journal.operationId);
-        record({ state: 'checkpoint_created', phase: 'verified', installedVersion: installed.version });
+        record({ state: 'checkpoint_created', phase: 'verified', ...identity });
         return name;
       } catch (e) {
         if (!bound) {
@@ -503,7 +518,7 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
       const { manifest } = validateCheckpoint(name);
       driver.validateCheckpoint?.(manifest);
       driver.beginOperation?.(operationId, Boolean(interrupted));
-      record({ operationId });
+      record({ operationId }, !interrupted);
       await restore(name);
       clearRequest();
     }),
@@ -516,8 +531,9 @@ function createHostUpdater(config, driver = createHostDriver(config), getRelease
       driver.validateConfig();
       driver.select(journal.originalImage);
       driver.start(); await driver.health(journal.originalVersion);
+      const identity = verified(journal.originalVersion, journal.originalImage);
       driver.endOperation?.(journal.operationId);
-      record({ state: 'failed', phase: 'original_verified' });
+      record({ state: 'failed', phase: 'original_verified', ...identity });
       clearRequest();
     }),
   };

@@ -52,11 +52,16 @@ function instance(name, failure, options = {}) {
     validateConfig() {},
     preflight() {
       events.push('preflight');
-      return { version: product.version, image: selected === activeRelease.image
-        ? options.runningImage || candidateImage : installedImage };
+      const candidate = selected === (activeRelease.archive?.image || activeRelease.image);
+      return { version: candidate ? activeRelease.version : product.version,
+        image: candidate ? options.runningImage || candidateImage : installedImage,
+        sourceRevision: candidate ? 'd'.repeat(40) : 'e'.repeat(40) };
     },
     pull() { events.push('pull'); return failure === 'wrong-version' ? '1.0.0' : activeRelease.version; },
-    imageId(image) { events.push('imageId'); assert.equal(image, activeRelease.image); return candidateImage; },
+    imageId(image) {
+      events.push('imageId'); assert.equal(image, activeRelease.archive?.image || activeRelease.image);
+      return candidateImage;
+    },
     stop() { events.push('stop'); },
     start() { events.push('start'); },
     backup(dir) {
@@ -431,6 +436,7 @@ async function main() {
   check('independent service changes before a transaction do not require configuration approval', () => {
     const f = existingFixture('stable-replacement', { stable: true }), driver = f.driver();
     assert.equal(driver.preflight().version, product.version);
+    assert.equal(driver.preflight().sourceRevision, null);
     for (const [index, info] of Object.values(f.services).entries()) {
       const old = info.Id;
       info.Id = String(index + 4).repeat(64);
@@ -684,7 +690,8 @@ async function main() {
     assert.throws(() => updateJob(f.config, file, parent), /checkpoint parent/);
     f.config.existing.checkpointParents = [f.root];
     const job = updateJob(f.config, file, parent);
-    assert.deepEqual(job.args.slice(-4), [parent.Image, '/opt/athena/scripts/athena-host.js', 'tick', file]);
+    assert.deepEqual(job.args.slice(-5), [parent.Image, '/opt/athena/apps/operator/update-helper.js',
+      '/opt/athena/scripts/athena-host.js', 'tick', file]);
     assert(job.args.includes(`type=bind,source=${f.root},target=${f.root}`));
     assert.equal(job.args.filter(arg => arg.startsWith('type=bind')).length, 2);
     assert(job.args.includes('host'));
@@ -1048,13 +1055,19 @@ async function main() {
       assert.equal(releaseImageId(verified, run), image);
     }
     assert.throws(() => releaseImageId(verified, () => `sha256:${'f'.repeat(64)}`), /signed release identities/);
-    const i = instance('archive-host-selection', null, { release: verified });
+    const i = instance('archive-host-selection', null, { release: verified, candidateImage: verified.archive.image });
     i.driver.prepareRelease = async () => verified.version;
     i.driver.releaseImageId = () => verified.archive.image;
     enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, verified);
     await i.updater.tick();
     assert.equal(i.selected(), verified.archive.image, 'The signed request must deploy the resolved immutable image');
-    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'succeeded');
+    const journal = readJson(path.join(i.root, 'status', 'operation.json'));
+    assert.equal(journal.state, 'succeeded');
+    assert.equal(journal.releaseImage, verified.image);
+    assert.equal(journal.archiveImage, verified.archive.image);
+    assert.equal(journal.targetImage, verified.archive.image);
+    assert.equal(journal.installedImage, verified.archive.image);
+    assert.equal(journal.sourceRevision, 'd'.repeat(40));
   });
   await test('hourly background discovery is single-flight, stoppable and never queues an installation', async () => {
     let time = Date.now(), loads = 0, scheduled, interval, cancellations = 0;
@@ -1205,6 +1218,7 @@ async function main() {
     const op = readJson(path.join(i.root, 'status', 'operation.json'));
     assert.equal(op.state, 'succeeded');
     assert.equal(op.installedVersion, release.version);
+    assert.equal(op.installedImage, `sha256:${'c'.repeat(64)}`);
     assert.ok(i.events.indexOf('snapshot') < i.events.indexOf('migrate'));
     assert.equal(i.updater.validateCheckpoint(op.checkpoint).manifest.version, product.version);
     assert.equal(fs.existsSync(path.join(i.root, 'requests', 'pending.lock')), false);
@@ -1217,6 +1231,86 @@ async function main() {
     await assert.rejects(i.updater.restore(op.checkpoint), /checksum/);
     assert.equal(i.events.filter(x => x === 'stop').length, previousStops);
     assert.throws(() => i.updater.validateCheckpoint('../old'));
+  });
+  await test('idle observation preserves historical receipts and a new request cannot inherit their provenance', async () => {
+    const i = instance('historical-provenance');
+    const file = path.join(i.root, 'status', 'operation.json');
+    const historical = { id: crypto.randomUUID(), state: 'succeeded', phase: 'verified',
+      sourceDeployment: true, sourceRevision: 'f'.repeat(40), targetImage: `sha256:${'f'.repeat(64)}`,
+      installedVersion: '5.35.2', sourcePatchSha256: 'a'.repeat(64), reasonCode: 'OLD_FAILURE',
+      recovery: { outcome: 'historically verified' }, verification: { assets: 'historical' } };
+    atomicJson(file, historical);
+    const bytes = fs.readFileSync(file);
+    const updater = createHostUpdater({ root: i.root }, i.driver, async () => release);
+    await updater.tick();
+    assert.deepEqual(fs.readFileSync(file), bytes, 'Observation must not restamp historical terminal evidence');
+    const env = { ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests'), ATHENA_UPDATE_STATUS_DIR: path.join(i.root, 'status') };
+    assert.deepEqual(executorStatus(env).installed, {
+      version: product.version, image: `sha256:${'b'.repeat(64)}`, sourceRevision: 'e'.repeat(40),
+    });
+    const request = enqueue(env, release);
+    i.driver.stop = () => {
+      const progressing = readJson(file);
+      assert.equal(progressing.id, request.id);
+      assert.equal(progressing.phase, 'backup');
+      assert.equal(progressing.originalImage, `sha256:${'b'.repeat(64)}`);
+      assert.equal(progressing.sourceRevision, undefined);
+      for (const key of ['sourcePatchSha256', 'reasonCode', 'recovery', 'verification', 'installedVersion']) {
+        assert.equal(progressing[key], undefined, `New request inherited ${key}`);
+      }
+    };
+    await updater.tick();
+    const current = readJson(file);
+    assert.equal(current.id, request.id);
+    assert.equal(current.sourceDeployment, false);
+    assert.equal(current.sourceRevision, 'd'.repeat(40));
+    const failing = instance('historical-rejected-provenance', 'wrong-version');
+    const rejectedFile = path.join(failing.root, 'status', 'operation.json');
+    atomicJson(rejectedFile, historical);
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(failing.root, 'requests') }, release);
+    await assert.rejects(createHostUpdater({ root: failing.root }, failing.driver, async () => release).tick(), /package version/);
+    const rejected = readJson(rejectedFile);
+    assert.equal(rejected.state, 'failed');
+    for (const key of ['sourceRevision', 'targetImage', 'sourceDeployment', 'installedVersion', 'recovery', 'verification']) {
+      assert.equal(rejected[key], undefined, `Rejected request inherited ${key}`);
+    }
+  });
+  await test('same-request rollback retains the attempted target but records the verified restored image', async () => {
+    const i = instance('rollback-provenance', 'health');
+    const request = enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+    await assert.rejects(i.updater.tick(), /health failed/);
+    const journal = readJson(path.join(i.root, 'status', 'operation.json'));
+    assert.equal(journal.id, request.id);
+    assert.equal(journal.targetImage, `sha256:${'c'.repeat(64)}`);
+    assert.equal(journal.installedImage, `sha256:${'b'.repeat(64)}`);
+    assert.equal(journal.sourceRevision, 'e'.repeat(40));
+    assert.equal(journal.state, 'rolled_back');
+  });
+  check('installed identity requires a fresh ready observation and never falls back to historical source fields', () => {
+    const i = instance('identity-observation'), status = path.join(i.root, 'status');
+    const env = { ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests'), ATHENA_UPDATE_STATUS_DIR: status };
+    const now = Date.now(), checkedAt = new Date(now).toISOString();
+    const installed = { version: product.version, image: `sha256:${'b'.repeat(64)}`, sourceRevision: null };
+    atomicJson(path.join(status, 'operation.json'), { state: 'succeeded', sourceRevision: 'f'.repeat(40) });
+    atomicJson(path.join(status, 'executor.json'), { ready: true, checkedAt, installed: { ...installed, privateExtra: 'not returned' } });
+    assert.deepEqual(executorStatus(env, now).installed, installed);
+    assert.equal(executorStatus(env, now + 90000).installed, null);
+    assert.equal(executorStatus(env, now - 1).installed, null);
+    atomicJson(path.join(status, 'executor.json'), { ready: false, checkedAt, installed });
+    assert.equal(executorStatus(env, now).installed, null);
+    atomicJson(path.join(status, 'executor.json'), { ready: true, checkedAt });
+    assert.equal(executorStatus(env, now).installed, null, 'An older executor cannot establish source identity');
+    for (const invalid of [false, 0, { ...installed, image: 'mutable:tag' },
+      { ...installed, sourceRevision: 'a'.repeat(41) }]) {
+      atomicJson(path.join(status, 'executor.json'), { ready: true, checkedAt, installed: invalid });
+      assert.throws(() => executorStatus(env, now), /Invalid installed deployment identity/);
+    }
+  });
+  await test('a newer release also rejects a different running image after health', async () => {
+    const i = instance('newer-image-mismatch', null, { runningImage: `sha256:${'f'.repeat(64)}` });
+    enqueue({ ATHENA_UPDATE_REQUEST_DIR: path.join(i.root, 'requests') }, release);
+    await assert.rejects(i.updater.tick(), /image verification failed/);
+    assert.equal(readJson(path.join(i.root, 'status', 'operation.json')).state, 'rolled_back');
   });
   await test('admission refusal without a baseline preserves its real error instead of inventing recovery', async () => {
     const f = existingFixture('operation-admission-refusal', { stable: true });
@@ -1430,6 +1524,22 @@ async function main() {
     await new Promise(resolve => setImmediate(resolve));
     assert.match(ui.elements['updates-message'].textContent, /Session expired/);
     assert.equal(ui.elements['updates-installed'].textContent, 'Unavailable');
+  });
+  await test('Updates UI distinguishes historical operation provenance from observed running source', async () => {
+    const ui = await renderUi(true);
+    ui.status.executor.operation = { state: 'succeeded', phase: 'verified', sourceRevision: 'f'.repeat(40) };
+    ui.status.executor.installed = { version: product.version, image: `sha256:${'b'.repeat(64)}`, sourceRevision: 'a'.repeat(40) };
+    ui.listeners.visibilitychange();
+    await new Promise(resolve => setImmediate(resolve));
+    const text = ui.elements['updates-operation'].textContent;
+    assert.match(text, /Last operation: succeeded/);
+    assert(text.includes(ui.status.executor.installed.image));
+    assert(text.includes('a'.repeat(40)));
+    assert(!text.includes('f'.repeat(40)));
+    ui.status.executor.installed = null;
+    ui.listeners.visibilitychange();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.match(ui.elements['updates-operation'].textContent, /not currently observed/);
   });
   await test('Updates UI displays the privacy-safe deployment refusal code', async () => {
     const ui = await renderUi(true);
@@ -1666,12 +1776,14 @@ async function main() {
     const run = (bin, args) => {
       calls.push([bin, args]);
       if (args.includes('ps')) return 'a'.repeat(64);
+      if (args.includes('{{json .Config.Labels}}')) return JSON.stringify({ 'org.opencontainers.image.revision': 'a'.repeat(40) });
       if (args.includes('inspect')) return `sha256:${'b'.repeat(64)}`;
       if (args.includes('-p')) return product.version;
       return '';
     };
     const driver = createDockerDriver(config, run);
     assert.equal(driver.preflight().version, product.version);
+    assert.equal(driver.preflight().sourceRevision, 'a'.repeat(40));
     assert.equal(driver.imageId('registry.example.test/athena/app@sha256:' + 'c'.repeat(64)),
       `sha256:${'b'.repeat(64)}`);
     assert.ok(calls.some(([bin, args]) => bin === 'docker' && args.includes('--format')

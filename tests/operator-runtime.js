@@ -9,6 +9,7 @@ const { PassThrough } = require('node:stream');
 const { createRequire } = require('node:module');
 const { configuration, lanes, supervise } = require('../apps/operator/runtime');
 const { hoststat, imageReport, run } = require('../apps/operator/telemetry');
+const { run: runUpdateHelper } = require('../apps/operator/update-helper');
 const { serve } = require('../apps/media-worker/runner');
 
 async function main() {
@@ -48,7 +49,8 @@ async function main() {
         'scripts/athena-host.js', 'scripts/athena-existing-driver.js', 'scripts/app-deployment-readiness.cjs',
         'scripts/openclaw-native-cli.cjs', 'scripts/openclaw-native-cli-runner.cjs',
         'integrations/openclaw/guidance-sync.cjs', 'integrations/openclaw/configure-model-efficiency.cjs',
-        'apps/operator/runtime.js', 'apps/operator/updates.js', 'apps/operator/telemetry.js', 'apps/operator/provisioning.js',
+        'apps/operator/runtime.js', 'apps/operator/updates.js', 'apps/operator/update-helper.js',
+        'apps/operator/telemetry.js', 'apps/operator/provisioning.js',
       ];
       for (const input of inputs) {
         const target = path.join(image, input);
@@ -69,6 +71,44 @@ async function main() {
       await fs.cp(path.dirname(require.resolve('yaml/package.json')), path.join(image, 'node_modules', 'yaml'), { recursive: true });
       assert.deepEqual(existing.composeInvariant(compose, ['native']), {
         services: { native: { image: '<independently-owned-image>', privileged: false } },
+      });
+      await check('update helper drains exited ticks, forwards cancellation and preserves failure exits without listener leaks', async () => {
+        for (const [code, signal, expected] of [[0, null, 0], [7, null, 7], [null, 'SIGTERM', 143]]) {
+          const signals = new EventEmitter(), child = new EventEmitter();
+          let settled = false;
+          child.kill = () => assert.fail('An exited tick must not be signalled');
+          const promise = runUpdateHelper(['executor.js', 'tick', 'private.json'], {
+            signals, dwellMs: 20, launch: (program, args, options) => {
+              assert.equal(program, process.execPath);
+              assert.deepEqual(args, ['executor.js', 'tick', 'private.json']);
+              assert.equal(options.shell, false);
+              return child;
+            },
+          }).then(result => { settled = true; return result; });
+          child.emit('close', code, signal);
+          await new Promise(resolve => setImmediate(resolve));
+          assert.equal(settled, false, 'Auto-removal must wait for log collection after tick exit');
+          assert.equal(await promise, expected);
+          assert.equal(signals.listenerCount('SIGINT') + signals.listenerCount('SIGTERM'), 0);
+        }
+        for (const signal of ['SIGINT', 'SIGTERM']) {
+          for (const draining of [false, true]) {
+            const signals = new EventEmitter(), child = new EventEmitter(), kills = [];
+            child.kill = received => { kills.push(received); child.emit('close', null, received); return true; };
+            const promise = runUpdateHelper(['executor.js'], { signals, dwellMs: 60000, launch: () => child });
+            if (draining) child.emit('close', 7, null);
+            signals.emit(signal);
+            assert.equal(await promise, draining ? 7 : signal === 'SIGINT' ? 130 : 143);
+            assert.deepEqual(kills, draining ? [] : [signal]);
+            assert.equal(signals.listenerCount('SIGINT') + signals.listenerCount('SIGTERM'), 0);
+          }
+        }
+        const signals = new EventEmitter(), child = new EventEmitter();
+        const promise = runUpdateHelper(['executor.js'], { signals, dwellMs: 0, launch: () => child });
+        child.emit('error', new Error('planted spawn failure'));
+        child.emit('close', 0);
+        assert.equal(await promise, 1, 'A later close must not hide a launch failure');
+        assert.equal(signals.listenerCount('SIGINT') + signals.listenerCount('SIGTERM'), 0);
       });
       assert.throws(() => existing.composeInvariant(compose + '  native: {image: duplicate}\n', ['native']),
         /Invalid reviewed Compose/);
