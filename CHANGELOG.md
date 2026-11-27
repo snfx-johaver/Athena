@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.67.0](https://github.com/snfx-johaver/Athena/compare/v5.66.2...v5.67.0) (2026-11-27)
+
+
+### Added
+
+* **frost:** add shared Code widgets and native project navigation ([#405](https://github.com/snfx-johaver/Athena/issues/405)) ([053737c](https://github.com/snfx-johaver/Athena/commit/053737c7d82266b3a123cbfab00d35d66ed6c587))
+
+
+### Fixed
+
+* **frost:** register Code widget context and shared commands ([#406](https://github.com/snfx-johaver/Athena/issues/406)) ([bab6c0a](https://github.com/snfx-johaver/Athena/commit/bab6c0ad23c231f0c295e7a7e8173369980145f8))
+
 ## [5.66.2](https://github.com/snfx-johaver/Athena/compare/v5.66.1...v5.66.2) (2026-11-27)
 
 
