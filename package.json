@@ -141,7 +141,7 @@
     "test:author-scrub-posts": "node tests/author-sees-public-scrub-posts.js",
     "test:curator": "node tests/curator-services.js && node tests/kometa-separators.js && node tests/kometa-manager.js",
     "test:rag": "node tests/site-rag.js",
-    "test:widget-persistence": "node tests/frost-widget-persistence.js && node --test tests/widget-interactions.js",
+    "test:widget-persistence": "node tests/frost-widget-persistence.js && node tests/widget-interactions.js",
     "test:agent-widgets": "node tests/frost-agent-widgets.js && npm run test:control-widgets",
     "test:control-widgets": "node tests/control-widgets.js",
     "test:control-widgets:browser": "node tests/control-widgets-browser.cjs",
