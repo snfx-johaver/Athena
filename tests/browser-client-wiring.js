@@ -588,6 +588,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   const agentCalls = [];
   const agentContext = {
     historyClearGeneration: 0, historyClearing: false,
+    browserConversationGeneration: 0, nativeComposer: { prepare: () => [] },
     window: { FrostPersona: persona },
     interactionMode: 'agent',
     currentProvider: 'openclaw',
@@ -613,7 +614,7 @@ check('voice bridge shares browser and durable agent task routing with typed cha
   assert.deepStrictEqual(agentCalls, []);
   agentContext.isExplicitHomeAssistantControlRequest = () => false;
   agentContext.window.SNFXNativeAgentModeEnabled = true;
-  assert.ok(agentContext.window._frostTryAgentTask('Give me the latest agent status') instanceof Promise);
+  assert.equal(typeof agentContext.window._frostTryAgentTask('Give me the latest agent status').then, 'function');
   assert.deepStrictEqual(agentCalls, ['Give me the latest agent status']);
   const frost = fs.readFileSync(path.join(root, 'public/js/frost/Frost.js'), 'utf8');
   assert.match(frost, /tryBrowserTask: \(text\) => window\._frostTryBrowserTask \? window\._frostTryBrowserTask\(text\) : null/);

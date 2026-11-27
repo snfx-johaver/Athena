@@ -13,7 +13,7 @@ import { initializeVisualMode } from './visualMode.js?v=1';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=6';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=6';
 import { createVisualWidgets } from './visualWidgets.js?v=15';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=39';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=40';
 import './widgetCoordinator.js?v=33';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=20';
@@ -2641,6 +2641,25 @@ async function setupVoice() {
         },
       };
     };
+    const registerCameraWidget = element => {
+      const id = 'camera-preview';
+      if (widgetRegistry.has(id)) throw new Error('The camera widget is already registered.');
+      element.dataset.widgetReady = 'false';
+      registerWidget(element, id, 'right');
+      return {
+        show: () => {
+          if (!widgetPreferencesReady || !catalogLoaded || catalogError) return false;
+          element.dataset.widgetReady = 'true';
+          enabledWidgetIds.add(id);
+          savedWidgetLayout[id] = { ...(savedWidgetLayout[id] || {}), removed: false };
+          setWidgetMinimized(element, false);
+          placeWidget(element);
+          persistWidgetLayout();
+          queueWidgetPreferences();
+          return true;
+        },
+      };
+    };
 
     const contextNotice = document.createElement('span');
     contextNotice.className = 'frost-cc-context-notice';
@@ -4789,7 +4808,7 @@ async function setupVoice() {
       rows, siteRows, renderClock,
       renderWeather, renderWeatherError,
       pulseRows, renderMarks, pulseGlitch, attachPulse, agentMarks, queueMarks, recordPulseSample,
-      refreshWidgetCatalog, refreshWidgetData, refreshAgentTasks, closeCatalog, registerCodeWorkspace,
+      refreshWidgetCatalog, refreshWidgetData, refreshAgentTasks, closeCatalog, registerCodeWorkspace, registerCameraWidget,
       restoreMobileChatPosition,
       agentWidgets,
       visualWidgets,
@@ -5527,6 +5546,11 @@ async function setupVoice() {
       if (!statusEl) return;
       const mic = panel.querySelector('.frost-mic-btn');
       const micIcon = panel.querySelector('.frost-mic-icon');
+      if (mic) {
+        mic.setAttribute('aria-pressed', String(state.conversationActive === true));
+        mic.setAttribute('aria-label', state.conversationActive ? 'Stop voice chat' : 'Start a new voice chat');
+        mic.title = state.conversationActive ? 'Stop voice chat' : 'Start a new voice chat';
+      }
       const stateFromFlags = resolveStateFromFlags();
       const visualState = stateFromFlags ? stateFromFlags(state) : null;
       window._frostNavigatorVoiceState?.(visualState || 'idle');
@@ -5822,7 +5846,8 @@ async function setupVoice() {
 
   // When panel mic is clicked, start continuous conversation mode
   if (micBtn) {
-    micBtn.addEventListener('click', (e) => {
+    let voiceChatStarting = false;
+    micBtn.addEventListener('click', async (e) => {
       e.stopImmediatePropagation(); // Prevent app.js mic handler from firing
       if (voiceController.muted) {
         setStatus('Microphone is off. Enable it before recording.');
@@ -5841,15 +5866,26 @@ async function setupVoice() {
         if (micIcon) micIcon.textContent = '🎙️';
         micBtn.classList.remove('active');
       } else {
+        if (voiceChatStarting) return;
+        voiceChatStarting = true;
+        try {
+          if (!voiceController.ttsAudioContext || voiceController.ttsAudioContext.state === 'closed') {
+            voiceController.ttsAudioContext = new (window.AudioContext || window.webkitAudioContext)();
+          }
+          if (voiceController.ttsAudioContext.state === 'suspended') {
+            await voiceController.ttsAudioContext.resume();
+          }
+          if (window._frostStartVoiceConversation) await window._frostStartVoiceConversation();
+          if (voiceController.muted) throw new Error('Microphone was turned off. Voice chat was not started.');
+        } catch (error) {
+          appendMessageToChat(panel, 'assistant', error.message);
+          void voiceController.resumeListening();
+          return;
+        } finally {
+          voiceChatStarting = false;
+        }
         // Start continuous conversation
         voiceController.beginConversation();
-        // Pre-create AudioContext during user gesture to avoid autoplay blocks
-        if (!voiceController.ttsAudioContext || voiceController.ttsAudioContext.state === 'closed') {
-          voiceController.ttsAudioContext = new (window.AudioContext || window.webkitAudioContext)();
-        }
-        if (voiceController.ttsAudioContext.state === 'suspended') {
-          voiceController.ttsAudioContext.resume();
-        }
         setStatus('🎙️ Listening...');
         micBtn.classList.add('active');
         const micIcon = micBtn.querySelector('.frost-mic-icon');
@@ -6323,7 +6359,8 @@ async function setupVoice() {
   if (!startMuted) armVoiceAtLoad();
 
   window.Frost = { voiceController, config: VOICE_CONFIG, startVoice, armVoice, muteVoice,
-    registerCodeWorkspace: surfaceEls?.registerCodeWorkspace };
+    registerCodeWorkspace: surfaceEls?.registerCodeWorkspace,
+    registerCameraWidget: surfaceEls?.registerCameraWidget };
   console.log('[Frost] Voice integration ready');
 
   // The main page navigates to the command centre on wake. Consume that wake

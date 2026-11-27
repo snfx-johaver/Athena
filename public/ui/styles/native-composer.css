@@ -32,6 +32,56 @@ body .frost-panel[data-native-composer] .frost-input {
   gap: 6px;
   min-width: 0;
 }
+.frost-media-controls {
+  display: contents;
+}
+.frost-media-controls button,
+.frost-dictation-btn {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--surface-control);
+  color: var(--text);
+  font: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+.frost-media-controls [aria-pressed="true"],
+.frost-dictation-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, var(--surface-control));
+}
+.frost-screen-picker {
+  max-width: min(680px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  margin: auto;
+  padding: 20px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--text);
+}
+.frost-screen-picker::backdrop { background: #0009; }
+.frost-screen-picker p,
+.frost-camera-preview p { margin: 8px 0; font-size: 12px; overflow-wrap: anywhere; }
+.frost-screen-picker button,
+.frost-camera-preview > button {
+  margin: 4px;
+  padding: 8px 12px;
+  min-height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-control);
+  color: var(--text);
+  cursor: pointer;
+}
+.frost-screen-previews { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.frost-screen-previews video { width: 100%; max-height: 180px; object-fit: contain; }
+.frost-camera-preview { min-width: 0; overflow: auto; padding: 12px; }
+.frost-camera-video { display: block; width: 100%; max-height: 60dvh; object-fit: contain; background: #000; }
 
 body .frost-panel[data-native-composer] .frost-model-row,
 body .frost-panel[data-native-composer] .frost-mic-row {
@@ -96,6 +146,11 @@ body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-stop-resp
 body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-send-btn {
   font-size: 24px;
 }
+body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-mic-btn {
+  width: 64px;
+  min-width: 64px;
+}
+.frost-voice-label { font-size: 9px; }
 
 .frost-panel[data-native-composer] .frost-composer-toolbar [hidden],
 .frost-attachments[hidden] {
@@ -165,6 +220,14 @@ body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-send-btn 
     margin: 0;
   }
   .frost-panel[data-native-composer] .frost-attach-btn {
-    margin-right: auto;
+    margin-right: 0;
   }
+  body .frost-panel[data-native-composer] .frost-thinking-select {
+    flex-basis: 100%;
+    max-width: none;
+    order: -1;
+  }
+  .frost-composer-toolbar { gap: 4px; }
+  .frost-media-controls button,
+  .frost-dictation-btn { padding: 6px; font-size: 10px; }
 }

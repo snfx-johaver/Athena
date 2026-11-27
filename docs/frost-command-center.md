@@ -78,6 +78,38 @@ Run `npm run test:frost-experiences` for focused offline checks and
 See the [native experience configuration](../integrations/openclaw/README.md#experience-context-and-code-workspaces)
 before changing native context budgets.
 
+### Screen, camera and voice input
+
+SCREEN opens the browser's screen/window picker. Add up to four sources by
+opening the picker again; browsers require a separate user gesture for each
+selection. CAM opens a local live-preview widget. Closing that widget, changing
+conversations/experiences, signing out or leaving the page stops capture.
+No continuous video is uploaded: each question attaches fresh JPEG snapshots,
+bounded to 1600 pixels on the longest edge and 512 KiB per frame, within the
+existing 3 MiB attachment limit. Hand tracking is not implemented.
+
+An authenticated site opening requests camera permission, with microphone
+permission in the same browser request when still undecided. Geolocation
+requires a separate browser permission. Screen sharing always requires an
+explicit picker action; denied permissions are reported without blocking text.
+
+Chat, Agent and Code pass images through stock OpenClaw image attachments.
+An available native model must explicitly advertise both text and image input;
+names such as "vision" are not capability evidence. Selection keeps an eligible
+current model, otherwise prefers the same provider/data boundary. Agent and
+Code also exclude models explicitly refusing tools. If none qualifies, Frost
+reports the missing native model capability rather than submitting images to
+a text-only model. The stock catalogue is requested with `includeDetails: true`;
+its compact projection omits image-input metadata. Automatic vision selection
+is conversation-local, not a replacement for saved text or Code defaults.
+
+DICTATE uses the existing local transcription service and adds text to the
+draft without sending it. Recording stops after 30 seconds; transcription has
+a 45-second deadline. VOICE creates and opens a new native conversation before
+starting continuous voice chat, using the existing speech/transcription path.
+ATHENA supplies UI and transport only: no second agent, vision executor,
+runtime patch, replacement container or new service is introduced.
+
 ## The three display modes
 
 ```mermaid

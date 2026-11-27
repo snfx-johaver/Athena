@@ -355,6 +355,7 @@ function nativeDispatchControls(app) {
       const calls = [];
       const context = {
         historyClearGeneration: 0, historyClearing: false, isStreaming: false,
+        browserConversationGeneration: 0, nativeComposer: { prepare: () => [] },
         interactionMode: 'agent', currentProvider: 'openclaw', activeBrowserTask: null,
         chatHistory: [], inputEl: { value: text, style: {} }, CustomEvent: class { constructor(type, init) { this.type = type; this.detail = init && init.detail; } }, window: {
           dispatchEvent() {},
@@ -380,6 +381,7 @@ function nativeDispatchControls(app) {
       assert.equal(calls[0][0], text);
       assert.equal(calls[0][1], surface);
       assert.equal(calls[0][2], 'openclaw');
+      if (surface === 'voice') assert.equal(calls[0][4].draftText, undefined, 'voice admission must not consume a typed draft');
     }
   }
 }

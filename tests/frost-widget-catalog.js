@@ -638,6 +638,7 @@ check('every catalogue widget has an executable natural-language context', () =>
     activity: 'show recent Frost activity',
     'section-metrics': 'show website sections',
     'code-project': 'show the Code project',
+    'camera-preview': 'show camera vision',
     infrastructure: 'show infrastructure CPU and storage',
     github: 'show GitHub activity',
     'home-assistant': 'show Home Assistant',

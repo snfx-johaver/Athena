@@ -25,6 +25,7 @@ function fixture(source = app, startup = false) {
   const c = {
     Promise, Error, String, Set, encodeURIComponent, console,
     nativeConversationMode: false,
+    visionPreviousModel: null,
     experience: 'chat', experienceStore: { setSession() {} },
     conversationApi: () => '/api/frost/conversations',
     historyClearing: false, historyClearGeneration: 0, browserConversationGeneration: 0,
@@ -36,7 +37,7 @@ function fixture(source = app, startup = false) {
     historyStatus: {}, historyList: { innerHTML: '', querySelectorAll: () => [] },
     messagesEl: { innerHTML: '', querySelector: () => null, appendChild: node => effects.push(node) },
     newConversationBtn: { addEventListener(_event, callback) { c.newChat = callback; } },
-    nativeComposer: { reset() { effects.push({ resetComposer: true }); } },
+    nativeComposer: { reset() { effects.push({ resetComposer: true }); }, cancelDictation() {} },
     nativeBrowserView: null,
     updateConversationMetadata() { effects.push({ metadata: c.currentConversationId }); },
     inputEl: { focus() {} }, historyHeaders: () => ({}),

@@ -150,7 +150,7 @@
     "test:frost-presentation": "node tests/frost-admin-runtime.js && node tests/installation-defaults.js && node tests/frost-runtime-presentation.js && node tests/frost-presentation-boards.js && node tests/pulse-source-boards.js && node tests/frost-hologram.js && node tests/frost-visual-audio.js && node tests/frost-request-journey.js && node tests/code-rain.js && node tests/athena-instance-defaults.js",
     "test:media": "node tests/media-widgets.js && npm run test:native-widgets",
     "test:native-widgets": "node tests/microsoft-todo.js && node tests/unifi-camera-widget.js && node tests/camera-live-streams.js",
-    "test:frost-experiences": "node tests/frost-experience-context.js && node tests/frost-experiences.cjs && node tests/code-model-policy.js && node tests/code-workspace.js",
+    "test:frost-experiences": "node tests/frost-experience-context.js && node tests/frost-experiences.cjs && node tests/code-model-policy.js && node tests/code-workspace.js && node tests/media-model-policy.js && node tests/media-capture.js",
     "test:frost-experiences:browser": "node tests/frost-experiences-browser.cjs"
   },
   "keywords": [],

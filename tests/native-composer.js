@@ -129,7 +129,7 @@ async function main() {
   }
   const contracts = [
     ['frost-input', 'Message to Frost'],
-    ['frost-mic-btn', 'Voice input'],
+    ['frost-mic-btn', 'Start a new voice chat'],
     ['frost-send-btn', 'Send message'],
   ];
   function checkControl(html, className, label) {
@@ -180,7 +180,7 @@ async function main() {
   const composer = mount(panel, win, { onThinkingChange: value => { thinkingChange = value; } });
   composer.setNative(true);
   assert.equal(input.getAttribute('aria-label'), 'Message to Frost');
-  assert.equal(record.getAttribute('aria-label'), 'Voice input');
+  assert.equal(record.getAttribute('aria-label'), 'Start a new voice chat');
   assert.equal(send.getAttribute('aria-label'), 'Send message');
   const toolbar = panel.querySelector('.frost-composer-toolbar');
   assert.equal(toolbar.parentNode, box);
@@ -258,7 +258,7 @@ async function main() {
   assert.equal(send.textContent, 'Send');
   assert.equal(input.placeholder, 'Ask Frost');
   assert.equal(input.getAttribute('aria-label'), 'Message to Frost');
-  assert.equal(record.getAttribute('aria-label'), 'Voice input');
+  assert.equal(record.getAttribute('aria-label'), 'Start a new voice chat');
   assert.equal(send.getAttribute('aria-label'), 'Send message');
 
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');

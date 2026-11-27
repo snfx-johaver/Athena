@@ -8952,8 +8952,9 @@
               '</button>' +
             '</div>' +
             '<div class="frost-mic-row">' +
-              '<button class="frost-mic-btn" type="button" title="Voice input" aria-label="Voice input">' +
+              '<button class="frost-mic-btn" type="button" title="Start a new voice chat" aria-label="Start a new voice chat">' +
                 '<span class="frost-mic-icon">🎙️</span>' +
+                '<span class="frost-voice-label">VOICE</span>' +
                 '<div class="frost-mic-particles"></div>' +
               '</button>' +
               '<button class="frost-stop-response" type="button" title="Stop response" aria-label="Stop response" hidden>Stop</button>' +
@@ -9065,7 +9066,7 @@
         voiceMuteBtn.title = muted ? 'Microphone off - click to enable' : 'Mute microphone';
         var captureBtn = panel.querySelector('.frost-mic-btn');
         captureBtn.disabled = muted;
-        captureBtn.title = muted ? 'Enable microphone first' : 'Voice input';
+        captureBtn.title = muted ? 'Enable microphone first' : 'Start a new voice chat';
       }
       voiceMuteBtn.addEventListener('click', function() { muteBtn.click(); });
       syncVoiceMuteControl();
@@ -9117,6 +9118,7 @@
           muteBtn.title = 'Frost microphone is off — click to enable';
           frostWriteMuted(true);
           if (typeof frost.muteVoice === 'function') {
+            nativeComposer?.cancelDictation();
             frost.muteVoice();
           } else {
             vc.muted = true;
@@ -9231,8 +9233,15 @@
       var modeSelect = panel.querySelector('.frost-mode-select');
       var capabilitySelect = panel.querySelector('.frost-capability-select');
       var selectedNativeThinking = '';
+      var visionPreviousModel = null;
       var nativeThinkingState = {};
       var nativeComposer = window.SNFXNativeComposer.mount(panel, window, {
+        ensureVisionModel: ensureVisionModel,
+        registerCameraWidget: function(element) {
+          if (!window.Frost?.registerCameraWidget) throw new Error('Frost widgets are still loading. Retry CAM.');
+          return window.Frost.registerCameraWidget(element);
+        },
+        requestCameraAtLoad: true,
         onThinkingChange: function(value) {
           selectedNativeThinking = value;
           nativeComposer.setThinking(Object.assign({}, nativeThinkingState, { value: value, disabled: true }));
@@ -9240,6 +9249,35 @@
         },
       });
       nativeComposer.setNative(window.SNFXNativeAgentModeEnabled === true);
+      async function ensureVisionModel() {
+        if (window.SNFXNativeAgentModeEnabled !== true) throw new Error('Vision requires native Frost.');
+        if (chatInFlight) throw new Error('Wait for the current turn before changing vision input.');
+        var scope = mcpAccountScope;
+        var modelExperience = experience;
+        if (experience === 'code') await loadCodeModels();
+        if (!openclawModelEntries.length || openclawModelError) await loadOpenclawModelOptions();
+        if (openclawModelError) throw new Error(openclawModelError);
+        if (scope !== mcpAccountScope || modelExperience !== experience) throw new Error('Conversation changed while choosing a vision model.');
+        var models = experience === 'code' ? codeModelEntries : openclawModelEntries;
+        var selection = window.SNFXMediaModelPolicy.selectMediaModel(models, {
+          manualModel: selectedOpenclawModel, experience: experience,
+        });
+        if (!selection.selectedModel) throw new Error(selection.fallback || 'No configured native image model is available.');
+        if (selectedOpenclawModel !== selection.selectedModel) {
+          if (visionPreviousModel === null) visionPreviousModel = experience === 'code' ? codeModelSelection : selectedOpenclawModel;
+          selectedOpenclawModel = selection.selectedModel;
+          currentModel = selectedOpenclawModel;
+          if (experience === 'code') codeModelSelection = selectedOpenclawModel;
+          renderChatModelOptions();
+          modelSelect.value = selectedOpenclawModel;
+          publishFrostChatRoute();
+          await updateConversationMetadata();
+          if (nativeModelWriteError) throw new Error('Vision model settings could not be saved. No image was submitted.');
+        }
+        var selected = models.find(function(entry) { return entry.id === selection.selectedModel; });
+        nativeComposer.report('Vision model: ' + selected.name + ' (' + (selected.dataBoundary === 'cloud' ? 'cloud' : 'native runtime') + '). Images are sent only with your questions.');
+        return selection.selectedModel;
+      }
       var historyToggle = panel.querySelector('.frost-history-toggle');
       var historyDrawer = panel.querySelector('.frost-history-drawer');
       var historyBackdrop = panel.querySelector('.frost-history-backdrop');
@@ -9363,10 +9401,13 @@
           await historyReady;
           if (switchScope !== mcpAccountScope) return;
           experienceStore.setSession(experience, currentConversationId);
-          experienceStore.setModel(experience, experience === 'code' ? codeModelSelection : selectedOpenclawModel);
+          experienceStore.setModel(experience, visionPreviousModel === null
+            ? (experience === 'code' ? codeModelSelection : selectedOpenclawModel) : visionPreviousModel);
+          visionPreviousModel = null;
           window.Frost?.voiceController?.stopNativeSpeech?.();
           browserConversationGeneration += 1;
           if (nativeBrowserView) nativeBrowserView.close();
+          nativeComposer.cancelDictation({ resume: true });
           nativeComposer.reset();
           currentConversationId = '';
           currentConversationTitle = '';
@@ -9487,10 +9528,13 @@
       }
 
       function startNativeConversation(agentId) {
-        if (historyClearing || chatInFlight) return Promise.resolve();
+        if (historyClearing || chatInFlight) return Promise.resolve(false);
+        if (visionPreviousModel !== null && experience === 'code') codeModelSelection = visionPreviousModel;
+        visionPreviousModel = null;
         window.Frost?.voiceController?.stopNativeSpeech?.();
         browserConversationGeneration += 1;
         if (nativeBrowserView) nativeBrowserView.close();
+        nativeComposer.cancelDictation({ resume: true });
         nativeComposer.reset();
         currentConversationId = '';
         if (window._frostNavigatorConversationChanged) window._frostNavigatorConversationChanged();
@@ -9509,13 +9553,18 @@
         nativeConversationLabel.textContent = 'Frost';
         renderEmptyConversation();
         return ensureConversation('').then(function(id) {
-          if (id && id === currentConversationId) return openConversation(id);
+          if (!id || id !== currentConversationId) throw new Error('Native conversation creation was interrupted.');
+          return openConversation(id).then(function(opened) {
+            if (!opened) throw new Error('Native conversation could not be opened.');
+          });
         }).then(function() {
           setHistoryDrawer(false);
           inputEl.focus();
+          return true;
         }).catch(function(error) {
           historyStatus.hidden = false;
           historyStatus.textContent = error.message || 'Native conversation could not be created.';
+          return false;
         });
       }
 
@@ -9696,6 +9745,7 @@
                     window.Frost?.voiceController?.stopNativeSpeech?.();
                     browserConversationGeneration += 1;
                     if (nativeBrowserView) nativeBrowserView.close();
+                    nativeComposer.cancelDictation({ resume: true });
                     nativeComposer.reset();
                     currentConversationId = '';
                     experienceStore.setSession(experience, '');
@@ -9845,6 +9895,8 @@
       function openConversation(id) {
         if (!id) return Promise.resolve();
         if (historyClearing) return Promise.resolve();
+        if (visionPreviousModel !== null && experience === 'code') codeModelSelection = visionPreviousModel;
+        visionPreviousModel = null;
         window.Frost?.voiceController?.stopNativeSpeech?.();
         if (nativeConversationMode) nativeConversationReadOnly = true;
         var clearGeneration = historyClearGeneration;
@@ -9917,6 +9969,7 @@
           });
           historyStatus.hidden = true;
           scrollConversationToLatestAfterLayout();
+          return true;
         }).catch(function(error) {
           if (clearGeneration !== historyClearGeneration || historyClearing
               || conversationGeneration !== browserConversationGeneration) return;
@@ -10269,6 +10322,7 @@
       }).catch(function() {});
 
       modelSelect.addEventListener('change', function() {
+        visionPreviousModel = null;
         modelSelectionTouched = true;
         currentModel = modelSelect.value;
         if (experience === 'code') {
@@ -10327,6 +10381,7 @@
         var nextScope = detail.authenticated ? (detail.accountScope || '') : '';
         if (nextScope !== mcpAccountScope) {
           mcpAccountScope = nextScope;
+          visionPreviousModel = null;
           mcpPreferences = window.SNFXMcpPreference.read(localStorage, mcpAccountScope);
           experienceStore = window.SNFXCodeWorkspace.createExperienceStore(localStorage, nextScope);
           browserConversationGeneration += 1;
@@ -10360,6 +10415,7 @@
           renderInteractionMode();
         }
         if (frostSyncMcpToggle) frostSyncMcpToggle();
+        if (nextScope) nativeComposer.requestCameraPermissions();
       });
       var historyRestoreGeneration = browserConversationGeneration;
       historyReady = refreshConversationList().then(function(conversations) {
@@ -11777,6 +11833,28 @@
       };
 
       window._frostResolveTurnRoute = resolveFutureTurnRoute;
+      window._frostStartVoiceConversation = async function() {
+        if (window.SNFXNativeAgentModeEnabled !== true) return;
+        if (chatInFlight || historyClearing || pendingConversationCreation || experienceSwitching) {
+          throw new Error('Finish the current turn before starting a new voice chat.');
+        }
+        nativeComposer.cancelDictation();
+        var generation = browserConversationGeneration;
+        var scope = mcpAccountScope;
+        await historyReady;
+        if (experience === 'code') {
+          await loadCodeModels();
+          await loadNativeProjects();
+        }
+        if (generation !== browserConversationGeneration || scope !== mcpAccountScope
+            || historyClearing || chatInFlight || pendingConversationCreation || experienceSwitching) {
+          throw new Error('Conversation changed while starting voice chat. Try again.');
+        }
+        if (!await startNativeConversation(currentNativeAgentId || nativeFrostAgentId)
+            || scope !== mcpAccountScope || nativeConversationReadOnly) {
+          throw new Error('A writable native conversation is required before recording.');
+        }
+      };
 
       window._frostTryAgentTask = function(text, options) {
         var signal = options && options.signal;
@@ -11784,15 +11862,23 @@
         var clearGeneration = historyClearGeneration;
         if (historyClearing) return Promise.resolve(null);
         if (window.SNFXNativeAgentModeEnabled === true) {
-          var navigation = tryNativeBrowserNavigation(text, signal);
-          if (navigation) return navigation;
-          var nativeLast = chatHistory[chatHistory.length - 1];
-          if (!nativeLast || nativeLast.role !== 'user' || nativeLast.content !== text) {
-            chatHistory.push({ role: 'user', content: text, channel: 'agent' });
-          } else {
-            nativeLast.channel = 'agent';
-          }
-          return doAgentTask(text, 'voice', 'openclaw', signal);
+          return (async function() {
+            var generation = browserConversationGeneration;
+            var attachments = nativeComposer.prepare();
+            if (attachments.some(function(file) { return file.type === 'image'; })) await ensureVisionModel();
+            if (generation !== browserConversationGeneration || signal?.aborted) {
+              throw new Error('Conversation changed before the voice question was submitted.');
+            }
+            var navigation = !attachments.length && tryNativeBrowserNavigation(text, signal);
+            if (navigation) return navigation;
+            var nativeLast = chatHistory[chatHistory.length - 1];
+            if (!nativeLast || nativeLast.role !== 'user' || nativeLast.content !== text) {
+              chatHistory.push({ role: 'user', content: text, channel: 'agent' });
+            } else {
+              nativeLast.channel = 'agent';
+            }
+            return doAgentTask(text, 'voice', 'openclaw', signal, { attachments: attachments });
+          })();
         }
         if (isExplicitAgentDelegation(text)) {
           var lastDelegated = chatHistory[chatHistory.length - 1];
@@ -11959,14 +12045,29 @@
       function sendMessage() {
         var clearGeneration = historyClearGeneration;
         var text = inputEl.value.trim();
-        if (isStreaming || historyClearing) return;
+        if (isStreaming || historyClearing || sendMessage.mediaPreparing) return;
         if (window.SNFXNativeAgentModeEnabled === true) {
+          return (async function() {
           var attachments;
           try {
             attachments = typeof nativeComposer !== 'undefined' && nativeComposer ? nativeComposer.prepare() : [];
+            if (attachments.some(function(file) { return file.type === 'image'; })) {
+              var preparationGeneration = browserConversationGeneration;
+              sendMessage.mediaPreparing = true;
+              sendBtn.disabled = true;
+              await ensureVisionModel();
+              if (preparationGeneration !== browserConversationGeneration) {
+                throw new Error('Conversation changed before the image question was submitted.');
+              }
+            }
           } catch (error) {
             nativeComposer.report(error.message);
             return;
+          } finally {
+            if (sendMessage.mediaPreparing) {
+              sendMessage.mediaPreparing = false;
+              sendBtn.disabled = false;
+            }
           }
           if (!text && !attachments.length) return;
           var navigation = !attachments.length && tryNativeBrowserNavigation(text);
@@ -12000,6 +12101,7 @@
           persistDurableMessage('user', displayed, { mode: 'agent', provider: 'openclaw' });
           doAgentTask(objective, 'text', 'openclaw', null, { attachments: attachments, draftText: inputEl.value });
           return;
+          })();
         }
         if (!text) return;
         var publicSources = window.FrostSourcePolicy.sourceRequestPolicy(text);

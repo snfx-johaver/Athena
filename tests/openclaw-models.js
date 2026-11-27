@@ -4,7 +4,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
-const { loadOpenclawModels, modelRoute, normalizeModels } = require('../lib/openclawModels');
+const { loadOpenclawModels, modelRoute, normalizeModels, validateModelCatalogue } = require('../lib/openclawModels');
+const { selectMediaModel } = require('../public/js/frost/mediaModelPolicy');
 
 const row = {
   id: 'gpt-5-mini', provider: 'github-copilot', name: 'GPT-5 mini',
@@ -25,6 +26,15 @@ const row = {
   assert.deepEqual(models.map(model => model.id), ['github-copilot/gpt-5-mini', 'vllm/local-fixture']);
   assert.equal(models[0].dataBoundary, 'cloud');
   assert.equal(models[1].dataBoundary, 'runtime');
+  assert.deepEqual(models[0].input, ['text']);
+  assert.equal(Object.hasOwn(models[1], 'input'), false);
+  const visionInput = ['text', 'image', 'image'];
+  const [vision] = normalizeModels({ models: [{ ...row, input: visionInput }] });
+  assert.deepEqual(vision.input, ['text', 'image']);
+  visionInput.pop();
+  visionInput.pop();
+  assert.deepEqual(vision.input, ['text', 'image'], 'catalogue metadata is not an alias');
+  assert.throws(() => normalizeModels({ models: [{ ...row, input: ['text', {}] }] }), /Invalid/);
   assert.throws(() => normalizeModels({ data: [] }), /Invalid/);
   assert.throws(() => normalizeModels({ models: [row, row] }), /Duplicate/);
   assert.throws(() => normalizeModels({ models: [{ ...row, name: null }] }), /Invalid/);
@@ -41,7 +51,7 @@ const row = {
     }
     async request(method, params) {
       assert.equal(method, 'models.list');
-      assert.deepEqual(params, { agentId: 'main', view: 'all' });
+      assert.deepEqual(params, { agentId: 'main', view: 'all', includeDetails: true });
       return { models: [row] };
     }
     stop() { this.stopped = true; }
@@ -54,6 +64,41 @@ const row = {
   assert.equal((await loadOpenclawModels(options))[0].id, 'github-copilot/gpt-5-mini');
   assert.deepEqual(scenarios[0].options.scopes, ['operator.read']);
   assert.equal(scenarios[0].stopped, true);
+  const stockRows = [
+    { ...row, provider: 'fixture', id: 'multimodal', input: ['text', 'image'] },
+    { ...row, provider: 'fixture', id: 'text', input: ['text'] },
+    { ...row, provider: 'fixture', id: 'unmarked', input: undefined },
+    { ...row, provider: 'fixture', id: 'offline', input: ['text', 'image'], available: false },
+  ];
+  const stockProjection = params => ({ models: stockRows.map(({ input, ...model }) => ({
+    ...model, ...(params.includeDetails && input?.length ? { input } : {}),
+  })) });
+  const compact = normalizeModels(stockProjection({}));
+  assert.equal(selectMediaModel(compact).selectedModel, null,
+    'stock compact rows cannot establish vision support');
+  class DetailedClient extends GatewayClient {
+    async request(method, params) {
+      assert.equal(method, 'models.list');
+      assert.equal(params.agentId, 'main');
+      return stockProjection(params);
+    }
+  }
+  const detailed = await loadOpenclawModels({
+    ...options, clientPackages: { ...options.clientPackages, GatewayClient: DetailedClient },
+  });
+  assert.deepEqual(detailed.find(model => model.id === 'fixture/multimodal').input, ['text', 'image']);
+  assert.equal(selectMediaModel(detailed, { manualModel: 'fixture/text' }).selectedModel, 'fixture/multimodal');
+  for (const experience of ['chat', 'agent', 'code']) {
+    const requirements = { requiresImages: true, experience };
+    assert.equal(validateModelCatalogue(detailed, 'fixture/multimodal', requirements).ok, true);
+    for (const id of ['fixture/text', 'fixture/unmarked']) {
+      assert.equal(validateModelCatalogue(detailed, id, requirements).reason, 'model_not_image_capable');
+      assert.equal(validateModelCatalogue(detailed, id).ok, true, 'text admission unchanged');
+    }
+    assert.equal(validateModelCatalogue(detailed, 'fixture/offline', requirements).reason, 'model_unavailable');
+  }
+  assert.deepEqual(scenarios.at(-1).options.scopes, ['operator.read']);
+  assert.equal(scenarios.at(-1).stopped, true);
   class FailedClient extends GatewayClient {
     async request() { throw new Error('catalogue is offline'); }
   }

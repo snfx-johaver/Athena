@@ -1858,6 +1858,10 @@ snfx-online/
         FrostModes.js         Ambient / conversation / command-center derivation
         Frost.js              Frost UI controller
         experienceEnvelope.js Bounded untrusted visible-UI context selection
+        nativeComposer.js     Native draft, attachment and media-input controls
+        mediaCapture.js       Bounded screen/camera snapshots and capture lifecycle
+        dictation.js          Draft-only local transcription and cancellation
+        mediaModelPolicy.js   Explicit native image-capability selection
         codeWorkspace.js      Native project editor, views and unsaved draft preservation
         markdownWorkspaceWidget.js Agent workspace browser and floating Markdown editor
         mediaWidgets.js       Unified Spotify/Sonos library and device playback
@@ -1996,7 +2000,9 @@ snfx-online/
     keeper-ontology.js      Keeper ontology controls
     keeper-real-gateway-acceptance.js Isolated real Gateway Keeper integration
     keeper-structured-knowledge.js Structured Keeper knowledge
-    native-composer.js      Native file and text composer
+    native-composer.js      Native draft, attachment and media-input composer
+    media-capture.js        Capture bounds, dictation and stale-callback controls
+    media-model-policy.js   Native image metadata, eligible selection and rejecting controls
     native-execution-details.js Exact-run activity, bounded redaction and lazy silent UI
     native-conversations.js   Native session mapping, history, archive and selected-agent controls
     frost-experience-context.js Experience and bounded native work-context isolation

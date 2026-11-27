@@ -187,7 +187,13 @@
         ace.config.set('basePath', '/vendor/ace');
         editor = ace.edit(editorHost);
         editor.setOptions({ fontSize: '13px', showPrintMargin: false, useWorker: false });
-        editor.setTheme('ace/theme/tomorrow_night');
+        const syncEditorTheme = () => editor.setTheme(
+          doc.documentElement?.dataset.theme === 'light' ? 'ace/theme/tomorrow' : 'ace/theme/tomorrow_night');
+        syncEditorTheme();
+        if (typeof MutationObserver === 'function') {
+          const themeObserver = new MutationObserver(syncEditorTheme);
+          themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+        }
         editor.session.on('change', changed);
         setValue(textarea.value);
         editor.setReadOnly(!selectedFile);

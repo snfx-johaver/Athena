@@ -4,7 +4,8 @@
   else root.SNFXNativeComposer = api;
 }(typeof globalThis !== 'undefined' ? globalThis : this, function() {
   'use strict';
-  function mount(panel, win = window, { onThinkingChange } = {}) {
+  function mount(panel, win = window, { onThinkingChange, ensureVisionModel,
+    registerCameraWidget, requestCameraAtLoad = false } = {}) {
     const doc = panel.ownerDocument;
     const box = panel.querySelector('.frost-input-box');
     const input = panel.querySelector('.frost-input');
@@ -56,6 +57,10 @@
     let busy = false;
     let thinkingDisabled = true;
     function report(message) { status.textContent = message; }
+    const media = win.SNFXMediaCapture?.mount(panel, {
+      win, report, ensureVisionModel, registerWidget: registerCameraWidget,
+    });
+    const dictation = win.SNFXDictation?.mount(panel, { win, report });
     function render() {
       chips.replaceChildren();
       for (const file of files) {
@@ -137,9 +142,13 @@
           panel.querySelector('.frost-model-select').setAttribute('aria-label', 'Conversation model');
           box.append(chips, status, picker, toolbar);
           toolbar.append(modelRow, thinking, micRow, send, stop);
+          if (media) toolbar.insertBefore(media.element, micRow);
+          if (dictation) toolbar.insertBefore(dictation.element, micRow);
           send.textContent = '\u2191';
           send.setAttribute('aria-label', 'Send message');
           send.hidden = busy;
+          if ((typeof requestCameraAtLoad === 'function' ? requestCameraAtLoad() : requestCameraAtLoad)
+              && media) void media.requestPermissions();
         } else {
           for (const { node, parent, next } of [...positions].reverse()) {
             parent.insertBefore(node, next);
@@ -160,6 +169,8 @@
         busy = value;
         send.hidden = enabled && busy;
         thinking.disabled = busy || thinkingDisabled;
+        if (media) for (const button of media.element.querySelectorAll('button')) button.disabled = busy;
+        if (dictation) dictation.element.disabled = busy;
       },
       setThinking({ value = '', levels = [], defaultLevel = '', disabled = false } = {}) {
         thinking.replaceChildren();
@@ -184,16 +195,22 @@
         thinking.disabled = busy || thinkingDisabled;
       },
       prepare() {
+        if (dictation?.busy()) throw new Error('Finish dictation before sending your draft.');
         if (pending) throw new Error('Attachments are still being read. Wait before sending.');
-        policy.normalize(files);
-        return [...files];
+        const result = [...files, ...(media ? media.snapshots() : [])];
+        policy.normalize(result);
+        return result;
       },
       commit(sent) {
         files = files.filter(file => !sent.includes(file));
         report('');
         render();
       },
-      reset() { generation++; pending = 0; files = []; report(''); render(); },
+      reset() { generation++; pending = 0; files = []; media?.stopAll(); dictation?.cancel(); report(''); render(); },
+      hasCapture: () => media?.active() === true,
+      stopCapture: () => media?.stopAll(),
+      cancelDictation: options => dictation?.cancel(options),
+      requestCameraPermissions: () => { if (enabled && media) void media.requestPermissions(); },
       report,
     };
   }
