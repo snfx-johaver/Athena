@@ -8953,7 +8953,7 @@
             '</div>' +
             '<div class="frost-mic-row">' +
               '<button class="frost-mic-btn" type="button" title="Start a new voice chat" aria-label="Start a new voice chat">' +
-                '<span class="frost-mic-icon">🎙️</span>' +
+                '<span class="frost-mic-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"></path></svg></span>' +
                 '<span class="frost-voice-label">VOICE</span>' +
                 '<div class="frost-mic-particles"></div>' +
               '</button>' +
@@ -10526,6 +10526,12 @@
         var mic = panel.querySelector('.frost-mic-btn');
         if (!mic) return;
         var micIcon = mic.querySelector('.frost-mic-icon');
+        var microphoneMarkup = micIcon.innerHTML;
+        function setMicIcon(recording) {
+          micIcon.innerHTML = recording
+            ? '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" focusable="false"><path d="M6 6h12v12H6z"></path></svg>'
+            : microphoneMarkup;
+        }
         var SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
         var recognizing = false;
         var recognition = null;
@@ -10541,13 +10547,13 @@
             recognition.onstart = function() {
               recognizing = true;
               mic.classList.add('active');
-              micIcon.textContent = '⏹️';
+              setMicIcon(true);
               if (window._frostSetListening) window._frostSetListening(true);
             };
             recognition.onend = function() {
               recognizing = false;
               mic.classList.remove('active');
-              micIcon.textContent = '🎙️';
+              setMicIcon(false);
               if (window._frostSetListening) window._frostSetListening(false);
               if (window._frostSetAudioLevel) window._frostSetAudioLevel(0);
               // If recognition ended without a final result, submit whatever text is in the input
@@ -10574,14 +10580,14 @@
               if (e.error === 'not-allowed' || e.error === 'service-not-available' || e.error === 'network') {
                 recognizing = false;
                 mic.classList.remove('active');
-                micIcon.textContent = '🎙️';
+                setMicIcon(false);
                 if (window._frostSetListening) window._frostSetListening(false);
                 startWhisperRecording();
                 return;
               }
               recognizing = false;
               mic.classList.remove('active');
-              micIcon.textContent = '🎙️';
+              setMicIcon(false);
               if (window._frostSetListening) window._frostSetListening(false);
             };
             recognition.start();
@@ -10614,7 +10620,7 @@
           navigator.mediaDevices.getUserMedia({ audio: audioConstraints }).then(function(stream) {
             recognizing = true;
             mic.classList.add('active');
-            micIcon.textContent = '⏹️';
+            setMicIcon(true);
             if (window._frostSetListening) window._frostSetListening(true);
             var recorder = new MediaRecorder(stream);
             var chunks = [];
@@ -10622,7 +10628,7 @@
             recorder.onstop = function() {
               stream.getTracks().forEach(function(t) { t.stop(); });
               mic.classList.remove('active');
-              micIcon.textContent = '🎙️';
+              setMicIcon(false);
               recognizing = false;
               if (window._frostSetListening) window._frostSetListening(false);
               if (chunks.length === 0) return;
@@ -10684,7 +10690,7 @@
           if (mic._recorder && mic._recorder.state === 'recording') mic._recorder.stop();
           recognizing = false;
           mic.classList.remove('active');
-          micIcon.textContent = '🎙️';
+          setMicIcon(false);
           if (window._frostSetListening) window._frostSetListening(false);
         }
 

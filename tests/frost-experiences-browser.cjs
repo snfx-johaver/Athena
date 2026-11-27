@@ -31,7 +31,7 @@ async function fixture(req, res) {
   if (url.pathname === '/api/ai/config') return json({ enabled: true, cloudProvider: 'openclaw',
     chatProvider: 'openclaw', nativeAgentModeEnabled: true, configuredProviders: ['openclaw'], openclawExclusive: true });
   if (url.pathname === '/api/frost/widgets') {
-    const enabled = ['clock', 'agent-tasks', 'code-project'];
+    const enabled = ['clock', 'agent-tasks', 'code-project', 'theme-selector'];
     return json({ catalog: publicCatalog(enabled), enabled, settings: {}, presentation: {}, lifecycleProjection: {} });
   }
   if (url.pathname === '/api/ai/models') return json({ data: [model, visionModel] });
@@ -131,6 +131,7 @@ async function main() {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const browser = spawn(browserPath, ['--headless=new', '--remote-debugging-port=0', '--no-first-run',
     '--no-default-browser-check', '--disable-background-networking', '--disable-extensions',
+    '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
     '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--user-data-dir=' + profile, 'about:blank'],
   { stdio: 'ignore' });
   let client;
@@ -138,7 +139,7 @@ async function main() {
     let port;
     for (let i = 0; i < 100; i++) {
       try { port = Number((await fs.readFile(path.join(profile, 'DevToolsActivePort'), 'utf8')).split('\n')[0]); }
-      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      catch (error) { if (error.code !== 'ENOENT' && error.code !== 'EBUSY') throw error; }
       if (port) break;
       await pause(100);
     }
@@ -155,6 +156,7 @@ async function main() {
       + 'window.addEventListener("message",e=>{if(e.data?.fixturePreview)window.fixturePreview=e.data});}' });
     await client.send('Page.addScriptToEvaluateOnNewDocument', { source: `if(window===window.top){
       window.fixtureCaptureCalls=[];window.fixtureStreams=[];
+      const nativeCapture=navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
       const source=async constraints=>{
         fixtureCaptureCalls.push(constraints);
         const canvas=document.createElement('canvas');canvas.width=640;canvas.height=360;
@@ -167,6 +169,7 @@ async function main() {
           if(stream.getTracks().every(track=>track.readyState==='ended')){clearInterval(timer);return}
           context.fillStyle=frame++%2?'#258':'#369';
           context.fillRect(0,100,20,20);
+          stream.getVideoTracks()[0].requestFrame();
         },100);
         if(constraints.audio){
           const audio=new AudioContext(),destination=audio.createMediaStreamDestination();
@@ -175,7 +178,12 @@ async function main() {
         }
         return stream;
       };
-      navigator.mediaDevices.getUserMedia=source;
+      navigator.mediaDevices.getUserMedia=async constraints=>{
+        fixtureCaptureCalls.push(constraints);
+        const stream=await nativeCapture(constraints);
+        fixtureStreams.push(stream);
+        return stream;
+      };
       navigator.mediaDevices.getDisplayMedia=source;
       const query=navigator.permissions.query.bind(navigator.permissions);
       navigator.permissions.query=descriptor=>['camera','microphone'].includes(descriptor.name)
@@ -195,9 +203,24 @@ async function main() {
     })()`);
     assert(pill.radius >= pill.height / 2 && pill.border > 0, 'one shared pill outline surrounds the controls');
     assert(pill.width < 400 && pill.children.length === 3, 'the outline fits the three buttons, not the panel width');
+    const captureControls = await client.evaluate(`(()=>{
+      const controls=[...document.querySelectorAll('.frost-media-controls button,.frost-dictation-btn,.frost-mic-btn')];
+      return controls.map(button=>{
+        const icon=button.querySelector('svg'),label=button.querySelector('.frost-control-label,.frost-voice-label');
+        const i=icon?.getBoundingClientRect(),l=label?.getBoundingClientRect();
+        return {path:icon?.querySelector('path')?.getAttribute('d'),label:label?.textContent,
+          below:!!i&&!!l&&l.top>=i.bottom-.5,fontSize:label?parseFloat(getComputedStyle(label).fontSize):0};
+      });
+    })()`);
+    assert.equal(captureControls.length, 4);
+    assert.equal(new Set(captureControls.map(control => control.path)).size, 4,
+      'Screen, camera, dictation and voice have distinct icons');
+    assert.deepEqual(captureControls.map(control => control.label), ['SCREEN', 'CAM', 'DICTATE', 'VOICE']);
+    assert(captureControls.every(control => control.path && control.below && control.fontSize <= 10),
+      'Every capture control has a small label below its icon');
     assert.equal(requests.some(request => request.path.startsWith('/api/frost/code/')), false, 'Chat does not initialize Code APIs');
     assert.equal(requests.some(request => request.path === '/api/frost/native-conversations/' + heavyId), false, 'fresh Chat does not adopt historical main');
-    await client.wait('fixtureCaptureCalls.length>0 && fixtureStreams[0].getTracks().every(track=>track.readyState==="ended")',
+    await client.wait('fixtureCaptureCalls.length>0 && fixtureStreams.length>0 && fixtureStreams[0].getTracks().every(track=>track.readyState==="ended")',
       'startup combines camera/microphone permission and immediately releases the probe');
     assert.deepEqual(await client.evaluate('fixtureCaptureCalls[0]'), { video: true, audio: true });
     await client.evaluate('document.querySelector(".frost-media-controls button:first-child").click()');
@@ -206,6 +229,12 @@ async function main() {
     await client.wait('document.querySelector(".frost-media-controls button").textContent==="SCREEN 1"', 'first screen');
     await client.evaluate('document.querySelector(\'button[aria-label="Choose another screen or window"]\').click()');
     await client.wait('document.querySelector(".frost-media-controls button").textContent==="SCREEN 2"', 'second screen');
+    await client.wait(`(()=>{
+      const videos=[...document.querySelectorAll('.frost-screen-previews video')];
+      return videos.length===2&&videos.every(video=>video.videoWidth>0&&video.readyState>=2);
+    })()`, 'both screen previews contain actual frames before the picker closes');
+    assert.equal(await client.evaluate('document.querySelectorAll(".frost-media-controls button:first-child svg").length'), 1,
+      'Updating the shared-screen count preserves the screen icon');
     await client.evaluate('document.querySelector(\'button[aria-label="Close screen picker"]\').click()');
     await client.evaluate(`(()=>{
       const register=window.Frost.registerCameraWidget;let ready=false;
@@ -237,8 +266,18 @@ async function main() {
     await client.wait('document.querySelector(".frost-media-controls button:last-child").getAttribute("aria-pressed")==="true"',
       'camera can reopen through the standard widget registry');
     await client.evaluate('window.fixtureOldCamera=fixtureStreams.at(-1);document.querySelector(".frost-media-controls button:last-child").click();document.querySelector(".frost-media-controls button:last-child").click()');
-    await client.wait('document.querySelector(".frost-media-controls button:last-child").getAttribute("aria-pressed")==="true"',
-      'a new camera stream replaces the stopped stream');
+    try {
+      await client.wait('document.querySelector(".frost-media-controls button:last-child").getAttribute("aria-pressed")==="true"',
+        'a new camera stream replaces the stopped stream');
+    } catch (error) {
+      error.message += '\nCamera state: ' + JSON.stringify(await client.evaluate(`(()=>{
+        const video=document.querySelector('.frost-camera-video');
+        return {readyState:video?.readyState,width:video?.videoWidth,paused:video?.paused,
+          source:video?.srcObject?.id,streams:fixtureStreams.map(stream=>({id:stream.id,tracks:stream.getTracks().map(track=>({state:track.readyState,muted:track.muted}))})),
+          status:document.querySelector('.frost-composer-status').textContent};
+      })()`));
+      throw error;
+    }
     assert.equal(await client.evaluate(`(()=>{
       fixtureOldCamera.getVideoTracks()[0].dispatchEvent(new Event('ended'));
       return fixtureStreams.at(-1).getVideoTracks()[0].readyState==='live'
@@ -286,6 +325,11 @@ async function main() {
     assert.equal(await client.evaluate('fixtureVoiceStarts+fixtureVoiceRecordings'), 0, 'no recording before native conversation creation');
     await client.evaluate('document.querySelector(".frost-mic-btn").click();fixtureReleaseVoiceCreate()');
     await client.wait('fixtureVoiceStarts===1&&fixtureVoiceRecordings===1', 'one new native voice chat after creation and open');
+    assert.equal(await client.evaluate('document.querySelector(".frost-mic-icon svg path")?.getAttribute("d")'),
+      'M6 6h12v12H6z', 'native voice startup retains the SVG and shows its stop glyph');
+    await client.evaluate('document.querySelector(".frost-mic-btn").click()');
+    assert.equal(await client.evaluate('document.querySelector(".frost-mic-icon svg path")?.getAttribute("d")'),
+      captureControls[3].path, 'stopping native voice restores the microphone SVG');
     await client.evaluate(`(()=>{
       const voice=window.Frost.voiceController,resume=voice.resumeListening,restore=fixtureRestoreVoice;
       voice.conversationActive=false;window.fixtureListeningResumes=0;
@@ -396,25 +440,40 @@ async function main() {
     assert.equal(await client.evaluate('ace.edit(document.querySelector(".frost-code-editor")).getValue()'), 'Retained widget draft');
     assert.equal((await layout()).floating, true, 'reopening restores the saved floating placement');
     for (const theme of ['light', 'dark']) {
-      await client.evaluate(`window.snfxTheme.set('${theme}')`);
+      await client.evaluate(`[...document.querySelectorAll('.frost-theme-option')].find(button=>button.textContent.trim()==='${theme === 'light' ? 'Light' : 'Dark'}').click()`);
       await client.wait(`window.snfxTheme.resolve()==='${theme}' && ace.edit(document.querySelector('.frost-code-editor')).getTheme()==='ace/theme/${theme === 'light' ? 'tomorrow' : 'tomorrow_night'}'`, 'native editor follows actual site color mode');
-      await pause(400);
+      await client.wait(`(()=>{
+        const controls=[...document.querySelectorAll('.frost-experience-selector button,.frost-control-label,.frost-voice-label')];
+        for(const control of controls) for(let node=control;node;node=node.parentElement) {
+          const style=getComputedStyle(node); void style.color; void style.backgroundColor;
+        }
+        return controls.every(control=>getComputedStyle(control).color==='${theme === 'light' ? 'rgb(23, 32, 51)' : 'rgb(232, 230, 227)'}')
+          && getComputedStyle(document.querySelector('.frost-media-controls button')).backgroundColor==='${theme === 'light' ? 'rgb(247, 249, 252)' : 'rgb(26, 26, 40)'}'
+          && controls.every(control=>{
+            for(let node=control;node;node=node.parentElement)
+              if(node.getAnimations().some(animation=>animation instanceof CSSTransition&&animation.playState==='running')) return false;
+            return true;
+          });
+      })()`,
+        'the actual control palette finishes its theme transition');
       const contrasts = await client.evaluate(`(()=>{
         const canvas=document.createElement('canvas');canvas.width=canvas.height=1;
         const ctx=canvas.getContext('2d');
         const luminance=rgb=>rgb.slice(0,3).map(v=>{v/=255;return v<=.04045?v/12.92:Math.pow((v+.055)/1.055,2.4)})
           .reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
-        return [...document.querySelectorAll('.frost-experience-selector button')].map(button=>{
+        return [...document.querySelectorAll('.frost-experience-selector button,.frost-control-label,.frost-voice-label')].map(button=>{
           const ancestors=[];for(let node=button;node;node=node.parentElement) ancestors.unshift(node);
           ctx.fillStyle='white';ctx.fillRect(0,0,1,1);
           for(const node of ancestors){ctx.fillStyle=getComputedStyle(node).backgroundColor;ctx.fillRect(0,0,1,1)}
           const background=luminance([...ctx.getImageData(0,0,1,1).data]);
           ctx.fillStyle=getComputedStyle(button).color;ctx.fillRect(0,0,1,1);
           const foreground=luminance([...ctx.getImageData(0,0,1,1).data]);
-          return {label:button.textContent,ratio:(Math.max(foreground,background)+.05)/(Math.min(foreground,background)+.05)};
+          return {label:button.textContent,color:getComputedStyle(button).color,
+            theme:document.documentElement.getAttribute('data-theme'),
+            ratio:(Math.max(foreground,background)+.05)/(Math.min(foreground,background)+.05)};
         });
       })()`);
-      assert(contrasts.every(entry => entry.ratio >= 4.5), theme + ' experience text contrast: ' + JSON.stringify(contrasts));
+      assert(contrasts.every(entry => entry.ratio >= 4.5), theme + ' experience/control-label text contrast: ' + JSON.stringify(contrasts));
     }
     await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await client.wait(`(()=>{

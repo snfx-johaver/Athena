@@ -28,6 +28,17 @@ import { mountFrostHologram } from './hologram.js?v=16';
 
 initializeVisualMode();
 
+function setMicIcon(icon, recording) {
+  if (!icon) return;
+  const path = icon.querySelector('svg path');
+  if (path) {
+    if (!path.dataset.microphonePath) path.dataset.microphonePath = path.getAttribute('d');
+    path.setAttribute('d', recording ? 'M6 6h12v12H6z' : path.dataset.microphonePath);
+  } else {
+    icon.textContent = recording ? '⏹️' : '🎙️';
+  }
+}
+
 // ---- FROST VOICE INTEGRATION ----
 // Connects the modular VoiceController (wake word, STT, TTS) to the existing
 // Frost chat panel built by app.js.
@@ -5588,7 +5599,7 @@ async function setupVoice() {
       } else if (visualState === 'listening') {
         setStatus(state.preListenerState === 'capturing' ? '🎙️ Capturing speech...' : '🎙️ Listening...');
         if (mic) mic.classList.add('active');
-        if (micIcon) micIcon.textContent = '⏹️';
+        setMicIcon(micIcon, true);
         if (window._frostSetListening) window._frostSetListening(true);
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
         resetAssistantDelta(); // New turn — next response gets fresh message
@@ -5598,13 +5609,13 @@ async function setupVoice() {
       } else if (visualState === 'degraded') {
         setStatus('Microphone unavailable');
         if (mic) mic.classList.remove('active');
-        if (micIcon) micIcon.textContent = '🎙️';
+        setMicIcon(micIcon, false);
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
         if (window._frostSetListening) window._frostSetListening(false);
       } else {
         setStatus(providerName === 'Ollama' ? IDLE_STATUS_TEXT : idleStatusText());
         if (mic) mic.classList.remove('active');
-        if (micIcon) micIcon.textContent = '🎙️';
+        setMicIcon(micIcon, false);
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
         if (window._frostSetListening) window._frostSetListening(false);
         if (window._frostSetAudioLevel) window._frostSetAudioLevel(0);
@@ -5765,7 +5776,7 @@ async function setupVoice() {
       const mic = panel.querySelector('.frost-mic-btn');
       const micIcon = panel.querySelector('.frost-mic-icon');
       if (mic) mic.classList.remove('active');
-      if (micIcon) micIcon.textContent = '🎙️';
+      setMicIcon(micIcon, false);
     },
 
     onAudioLevel: (level) => {
@@ -5863,7 +5874,7 @@ async function setupVoice() {
         // the command-center left rail carries the actual reachability.
         setStatus(providerName === 'Ollama' ? IDLE_STATUS_TEXT : idleStatusText());
         const micIcon = micBtn.querySelector('.frost-mic-icon');
-        if (micIcon) micIcon.textContent = '🎙️';
+        setMicIcon(micIcon, false);
         micBtn.classList.remove('active');
       } else {
         if (voiceChatStarting) return;
@@ -5889,7 +5900,7 @@ async function setupVoice() {
         setStatus('🎙️ Listening...');
         micBtn.classList.add('active');
         const micIcon = micBtn.querySelector('.frost-mic-icon');
-        if (micIcon) micIcon.textContent = '⏹️';
+        setMicIcon(micIcon, true);
         if (VOICE_CONFIG.OPENCLAW_BROWSER_TALK) {
           voiceController.startRealtimeSession();
         } else {
@@ -5972,7 +5983,7 @@ async function setupVoice() {
       if (micBtn) {
         micBtn.classList.remove('active');
         const micIcon = micBtn.querySelector('.frost-mic-icon');
-        if (micIcon) micIcon.textContent = '🎙️';
+        setMicIcon(micIcon, false);
       }
       setStatus(providerName === 'Ollama' ? IDLE_STATUS_TEXT : idleStatusText());
       // Leaving the command centre is an explicit dismissal. Without this the

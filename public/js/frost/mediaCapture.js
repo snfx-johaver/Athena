@@ -40,8 +40,8 @@
     let permissionPending = false;
     const controls = doc.createElement('div');
     controls.className = 'frost-media-controls';
-    const screenButton = button('SCREEN', 'Share screens with Frost');
-    const cameraButton = button('CAM', 'Start camera vision');
+    const screenButton = button('SCREEN', 'Share screens with Frost', 'M3 4h18v12H3zM8 20h8M12 16v4');
+    const cameraButton = button('CAM', 'Start camera vision', 'M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0');
     controls.append(screenButton, cameraButton);
     const dialog = doc.createElement('dialog');
     dialog.className = 'frost-screen-picker';
@@ -57,10 +57,16 @@
     const close = button('Done', 'Close screen picker');
     dialog.append(heading, explanation, rows, add, stop, close);
     doc.body.append(dialog);
-    function button(text, label) {
+    function button(text, label, iconPath) {
       const element = doc.createElement('button');
       element.type = 'button';
-      element.textContent = text;
+      if (iconPath) {
+        element.innerHTML = '<svg class="frost-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="' + iconPath + '"></path></svg>';
+        const caption = doc.createElement('span');
+        caption.className = 'frost-control-label';
+        caption.textContent = text;
+        element.append(caption);
+      } else element.textContent = text;
       element.setAttribute('aria-label', label);
       element.title = label;
       return element;
@@ -76,7 +82,7 @@
       return video;
     }
     function render() {
-      screenButton.textContent = screens.length ? 'SCREEN ' + screens.length : 'SCREEN';
+      screenButton.querySelector('.frost-control-label').textContent = screens.length ? 'SCREEN ' + screens.length : 'SCREEN';
       screenButton.setAttribute('aria-pressed', String(screens.length > 0));
       cameraButton.setAttribute('aria-pressed', String(Boolean(camera)));
       cameraButton.title = camera ? 'Stop camera vision' : 'Start camera vision';

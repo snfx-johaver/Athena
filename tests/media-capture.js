@@ -15,7 +15,8 @@ async function main() {
   assert.throws(() => frame({ videoWidth: 2, videoHeight: 2, readyState: 2 }, 'screen.jpg', doc), /frame limit/);
 
   class Element extends EventTarget {
-    constructor() { super(); this.attributes = {}; this.value = ''; }
+    constructor() { super(); this.attributes = {}; this.value = ''; this.children = []; }
+    append(node) { this.children.push(node); }
     setAttribute(key, value) { this.attributes[key] = value; }
     focus() {}
     remove() {}
@@ -62,14 +63,17 @@ async function main() {
   dictation.element.dispatchEvent(new Event('click'));
   await flush();
   assert.equal(recordings[0].state, 'recording');
+  assert.equal(dictation.element.children[0].textContent, 'STOP');
   dictation.element.dispatchEvent(new Event('click'));
   await flush();
   assert.equal(calls, 1);
+  assert.equal(dictation.element.children[0].textContent, 'WAIT');
   assert.equal(input.value, 'Existing draft', 'No draft changes before transcription completes');
   finishRequest();
   await flush();
   assert.equal(input.value, 'Existing draft Dictated words');
   assert.equal(claims.size, 0);
+  assert.equal(dictation.element.children[0].textContent, 'DICTATE');
 
   dictation.element.dispatchEvent(new Event('click'));
   await flush();
