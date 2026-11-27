@@ -426,6 +426,32 @@ revision/build recipe, image digest, configuration paths and consumers privately
 If source/version is unknown, leave it explicitly unqualified; do not invent a
 generic recipe from another installation or commit its local files.
 
+### Connection monitoring
+
+Admin-selected MCP monitoring endpoints must be reachable **from the Athena
+app**, not just from the native Gateway or an independent MCP hub. Use the
+selected stock service's Streamable HTTP endpoint; an SSE subscription URL is
+not a JSON-RPC POST endpoint. Private URLs, DNS/ingress configuration and
+URL-bound MCP bearer credentials remain with Admin/the service operator.
+Monitoring does not join networks, publish ports, rewrite endpoints or grant
+chat-tool access.
+
+`MCPOSTAT` and `LINKSTAT` failures report bounded phase/reason codes such as
+`initialize_dns_not_found`, `tools_list_http_401`, `tools_list_bad_body` and
+`cleanup_http_500`, without URLs, tokens, accounts or upstream exception text.
+The primary probe reason is retained when session cleanup also fails; the
+private logger records the separate `cleanupCode`. Unknown evidence never
+becomes a zero route count or a disconnected account.
+
+WhatsApp monitoring requires the confirmed multiplexing proxy and exactly one
+catalogued `get_connection_status` tool with a read-only annotation and an empty
+object input schema. Only that status read is called. Plain and stock
+check/cross-decorated `Connected: Yes/No` lines are accepted; missing or
+contradictory markers fail closed. Account details and message/chat statistics
+are not emitted. Signal's separate configured `/v1/accounts` read reports only
+whether an account is registered; MCP catalogue availability is independent
+of account registration, history access and send/delivery readiness.
+
 ### Board automations and AI Browser acceptance
 
 The canonical product catalogue is `public/js/frost/boardProducts.js`.

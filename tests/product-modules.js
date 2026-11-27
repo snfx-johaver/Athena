@@ -198,6 +198,14 @@ function collectorSettingsCases() {
   assert.equal(result.signal.bearerToken, 'private');
   assert.equal(Object.hasOwn(integrations.connectionMonitoring, 'bearerToken'), false);
   assert.throws(() => connectionCollectorConfig(integrations, {}), /private SIGNAL_API_URL/);
+  integrations.mcpBearerTokens = JSON.stringify({ whatsapp: {
+    url: integrations.mcpServers[0].url, token: 'fixture-token',
+  } });
+  assert.equal(connectionCollectorConfig(integrations, { SIGNAL_API_URL: 'https://signal.example.test' })
+    .groups[0].bearerToken, 'fixture-token', 'monitoring uses the URL-bound authoritative MCP credential');
+  integrations.mcpServers[0].url = 'https://replacement.example.test/mcp';
+  assert.equal(Object.hasOwn(connectionCollectorConfig(integrations, { SIGNAL_API_URL: 'https://signal.example.test' })
+    .groups[0], 'bearerToken'), false, 'a replacement endpoint must not receive the previous endpoint credential');
 }
 
 async function installedSchemaCases() {
