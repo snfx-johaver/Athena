@@ -20,6 +20,7 @@ async function main() {
     setAttribute(name, value) { this[name] = value; },
   };
   const pickerContext = {
+    experience: 'chat', codeModelEntries: [], codeModelError: '', codeModelSelection: '',
     modelSelect: modelPicker, interactionMode: 'agent', currentProvider: 'openclaw', currentModel: '',
     selectedOpenclawModel: '', openclawModelError: '',
     openclawModelEntries: [
@@ -78,6 +79,7 @@ async function main() {
   let published = 0;
   modelPicker.addEventListener = (_name, handler) => { onChange = handler; };
   const changeContext = {
+    experience: 'chat', experienceStore: { setModel() {} }, codeAutoModel: 'auto/code', codeModelSelection: '',
     nativeConversationMode: true, selectedNativeThinking: 'low',
     modelSelect: modelPicker, interactionMode: 'agent', currentProvider: 'openclaw',
     updateConversationMetadata: () => { saved++; }, publishFrostChatRoute: () => { published++; },
@@ -92,6 +94,19 @@ async function main() {
   }
   assert.equal(saved, 3);
   assert.equal(published, 3);
+  pickerContext.experience = 'code';
+  pickerContext.codeModelEntries = [{ id: 'auto/code', name: 'Code default', dataBoundary: 'cloud' }];
+  pickerContext.currentModel = pickerContext.selectedOpenclawModel = 'auto/code';
+  vm.runInNewContext('renderChatModelOptions()', pickerContext);
+  assert.equal(modelPicker.options[0].textContent, 'Auto Code');
+  assert.equal(modelPicker.value, '', 'automatic Code choice stays visually distinct from a manual override');
+  changeContext.experience = 'code';
+  modelPicker.value = '';
+  onChange();
+  assert.equal(changeContext.selectedOpenclawModel, 'auto/code', 'Auto Code uses the backend-resolved model');
+  modelPicker.value = 'manual/code';
+  onChange();
+  assert.equal(changeContext.selectedOpenclawModel, 'manual/code', 'manual Code choice is retained');
 
   const writes = [];
   const saveContext = {
@@ -127,6 +142,7 @@ async function main() {
 
   const restoredModels = [];
   const resumeContext = {
+    experience: 'chat', rememberExperienceSession() {},
     nativeConversationMode: false, conversationApi: () => '/api/frost/conversations',
     nativeBrowserView: null,
     nativeComposer: { reset() {} },
@@ -171,6 +187,7 @@ async function main() {
   const dispatch = app.slice(dispatchStart, dispatchEnd) + 'return taskModel;\n}';
   const refused = [];
   const dispatchContext = {
+    experience: 'chat', codeModelEntries: [], codeModelError: '',
     nativeConversationReadOnly: false,
     historyClearGeneration: 0, browserConversationGeneration: 0, currentConversationId: 'conversation-a',
     currentProvider: 'openclaw', interactionMode: 'agent', selectedOpenclawModel: '',
@@ -199,6 +216,11 @@ async function main() {
   assert.equal(await dispatchContext.doAgentTask('fixture', 'text'), null);
   dispatchContext.selectedOpenclawModel = '';
   assert.equal(await dispatchContext.doAgentTask('fixture', 'text'), '', 'Auto does not need the client catalogue');
+  dispatchContext.experience = 'code';
+  dispatchContext.codeModelEntries = [{ id: 'manual/code' }];
+  dispatchContext.selectedOpenclawModel = 'manual/code';
+  assert.equal(await dispatchContext.doAgentTask('fixture', 'text'), 'manual/code',
+    'Code validates its own catalogue independently of Chat catalogue failures');
 
   const web = express();
   web.use(express.json());

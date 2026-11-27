@@ -22,7 +22,7 @@ const { platformSchema } = require('../lib/platformSchema');
 const sessionGuard = require('../lib/sessionGuard');
 const { migrate } = require('../migrate/platform');
 const { settingsProbe, failingMigration, waitRegistry, instrumentDriver } = require('../scripts/validate-athena-lifecycle');
-const { applicationInvariant, independentInvariant, composeInvariant, validateReview, createExistingDriver } = require('../scripts/athena-existing-driver');
+const { applicationInvariant, applicationReviewMatches, independentInvariant, composeInvariant, validateReview, createExistingDriver } = require('../scripts/athena-existing-driver');
 const { applicationStateQuery } = require('../scripts/app-deployment-readiness.cjs');
 const { mainCached, refreshCachedConnection } = require('../scripts/openclaw-native-cli.cjs');
 
@@ -361,6 +361,25 @@ async function main() {
     f.app.HostConfig.Mounts[0].ReadOnly = false;
     f.app.Config.Env.push('PG_DATABASE=other');
     assert.throws(() => applicationInvariant(f.app), /Duplicate/);
+  });
+  check('existing review accepts only equivalent empty DNS serialization and rejects real configuration drift', () => {
+    const f = existingFixture('existing-empty-dns');
+    const keys = ['Dns', 'DnsOptions', 'DnsSearch'];
+    keys.forEach(key => { f.app.HostConfig[key] = null; });
+    const reviewed = applicationInvariant(f.app);
+    const hash = crypto.createHash('sha256').update(JSON.stringify(reviewed)).digest('hex');
+    for (let mask = 0; mask < 8; mask++) {
+      keys.forEach((key, index) => { f.app.HostConfig[key] = mask & 2 ** index ? [] : null; });
+      assert.equal(applicationReviewMatches(applicationInvariant(f.app), hash), true);
+    }
+    for (const key of keys) {
+      const changed = structuredClone(reviewed);
+      changed.host[key] = ['changed.example.test'];
+      assert.equal(applicationReviewMatches(changed, hash), false, 'Nonempty ' + key + ' remains review-bound');
+    }
+    const changed = structuredClone(reviewed);
+    changed.config.Env.push(['UNREVIEWED_SETTING', 'changed']);
+    assert.equal(applicationReviewMatches(changed, hash), false, 'DNS normalization cannot hide environment drift');
   });
   check('service inventory requires exact names, without a permanent independent configuration policy', () => {
     const f = existingFixture('stable-schema', { stable: true });

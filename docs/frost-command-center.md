@@ -14,7 +14,58 @@ as 4.24.0 did, and [Staying off](#staying-off) explains how that is enforced.
 > everything under `frost-cc-` specifically so the two cannot restyle each
 > other by accident.
 
-## The three modes
+## Chat, Agent and Code experiences
+
+The primary selector chooses an experience, not another agent or runtime.
+All three use the same native Frost identity and stock OpenClaw transport.
+Their conversation selections are separate and account-scoped. Chat and Agent
+share a model preference; Code keeps its own model preference.
+An unmapped Chat starts a dedicated conversation instead of adopting the
+historical main transcript; existing conversations remain available in Chats.
+
+Chat sends the user's text without Navigator, project or Code context. Explicit
+references to visible UI can attach a small, bounded, untrusted `workContext`
+envelope, separately from the user's objective. Native memory remains native;
+Athena does not implement a second recall system. Routine activity stays
+collapsed, and the first useful text replaces the waiting placeholder without
+waiting for durable milestone persistence.
+If a stock Chat final omits its body, Athena can recover the exact visible
+native terminal receipt. It never substitutes another run's history or treats
+a yielded root as a completed reply. Prompt usage includes native context
+tokens, not just the provider's uncached billing partition.
+
+Agent retains native execution, meaningful progress, approvals and completion.
+Code uses a persistent native empty managed worktree associated with the same
+conversation. Its Files/editor, Preview, Changes and Output views present native
+workspace state; Athena never runs a shell or Git command. Ace is loaded only
+when the Code editor is needed. Desktop uses a split workspace; narrow screens
+use Conversation/Workspace tabs, preserving unsaved drafts.
+Native workspace projections can expose the managed path on the session with
+source-root references on its worktree. Code context respects stock field
+limits: at most four detail strings, each at most 128 characters.
+File saves reuse the paired device's existing native editor grant, as the
+Markdown editor does. Read-only Code views do not request that scope; no
+permissions or capability grants are created.
+
+Auto Code deterministically selects from the available native model inventory,
+using health, tool support, coding metadata, context capacity and stable IDs.
+There is no extra model call, provider switch or persona router. Manual model
+selection remains available and does not change Chat/Agent preferences.
+Stock may normalize selecting its current default to Auto; the native effective
+model receipt and readback still verify which model will run.
+
+The current preview supports bounded static HTML with local text assets in an
+opaque, network-denying sandbox. Dynamic servers, binary assets and unrestricted
+preview URLs are not exposed. Output displays saved native project output, not
+an invented live terminal stream. Unsupported native capabilities are shown
+explicitly rather than falling back to host execution.
+
+Run `npm run test:frost-experiences` for focused offline checks and
+`npm run test:frost-experiences:browser` for the real-browser fixture.
+See the [native experience configuration](../integrations/openclaw/README.md#experience-context-and-code-workspaces)
+before changing native context budgets.
+
+## The three display modes
 
 ```mermaid
 stateDiagram-v2

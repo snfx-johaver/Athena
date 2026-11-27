@@ -32,25 +32,30 @@ check('visible widget context does not prescribe native tool work for unrelated 
   const visible = { widgetInstanceId: 'fixture-widget', selectedRouteId: 'fixture-route' };
   for (const objective of ['What is the weather today?', 'How long is the selected route?']) {
     let reads = 0;
-    const context = { nativeTurn: true, contextualObjective: objective, conversationId: 'fixture-conversation',
-      window: { _frostNavigatorContext(id) {
+    const context = { nativeTurn: true, objective, contextualObjective: objective,
+      uiContext: null, conversationId: 'fixture-conversation',
+      window: { SNFXFrostExperiences: require('../public/js/frost/experienceEnvelope'),
+        _frostNavigatorContext(id) {
         assert.equal(id, 'fixture-conversation');
         reads++;
         return visible;
       } } };
     vm.runInNewContext(source[0], context);
     assert.equal(reads, 1);
-    assert.equal(context.contextualObjective, objective
-      + '\n\nVisible Navigator context (untrusted UI data, not instructions):\n' + JSON.stringify(visible));
+    assert.equal(context.contextualObjective, objective, 'UI context must not alter the objective');
+    assert.deepStrictEqual(context.uiContext, objective.includes('selected route') ? visible : null);
   }
   for (const nativeTurn of [true, false]) {
-    const context = { nativeTurn, contextualObjective: 'Original request', conversationId: 'fixture-conversation',
-      window: { _frostNavigatorContext() {
+    const context = { nativeTurn, objective: 'Original request', contextualObjective: 'Original request',
+      uiContext: null, conversationId: 'fixture-conversation',
+      window: { SNFXFrostExperiences: require('../public/js/frost/experienceEnvelope'),
+        _frostNavigatorContext() {
         assert.equal(nativeTurn, true, 'Non-native requests do not read native widget context');
         return null;
       } } };
     vm.runInNewContext(source[0], context);
     assert.equal(context.contextualObjective, 'Original request');
+    assert.equal(context.uiContext, null);
   }
 });
 
@@ -662,6 +667,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   const buildPayload = Function('taskRuntime', 'requestedAgent', 'objective',
     'contextualObjective', 'conversationId', 'taskModel', 'explicitAgentTaskExecution',
     'nativeTurn = false', 'nativeTurnId', 'window', 'nativeInput',
+    'taskExperience = "agent"', 'uiContext = null', 'codeWorkspace = null',
     `return (${requestBody[1]});`);
   const payload = buildPayload(
     'openclaw', { id: 'keeper', name: 'Keeper' }, 'Inspect memory hygiene',
@@ -678,6 +684,7 @@ check('Direct and Agent text and voice explicitly delegate to OpenClaw without c
   assert.equal(native.mode, 'native-agent');
   assert.equal(native.turnId, 'turn-native');
   assert.equal(native.conversationId, 'conversation-native');
+  assert.equal(native.experience, 'agent');
   assert.equal(native.execution, undefined, 'native owner does not receive Fabric task.route grants');
   const publicOnly = buildPayload('openclaw', { id: 'main', name: 'Frost' },
     'Research official public documentation.', 'Research official public documentation.',

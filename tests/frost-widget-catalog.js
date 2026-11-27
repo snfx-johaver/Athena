@@ -75,7 +75,7 @@ check('widget content reflows by card width, not just screen width', () => {
   assert.match(widgetControlsCss, /frost-request-flow-track\s*\{[^}]*repeat\(auto-fit, minmax\(min\(120px, 100%\), 1fr\)\)/);
   assert.match(widgetControlsCss, /:has\(> \.frost-cc-widget-controls > :nth-child\(3\)\)/);
   for (const entry of ['public/index.html', 'public/frost/index.html']) {
-    assert.match(read(entry), /frost-widget-controls\.css\?v=12/);
+    assert.match(read(entry), /frost-widget-controls\.css\?v=13/);
   }
 });
 
@@ -194,7 +194,7 @@ check('shared widget registration enables detachable and spanning chrome for eve
   assert.match(registration, /panel\.dataset\.widgetDetachable = 'true'/);
   assert.match(registration, /panel\.dataset\.widgetResizable = 'true'/);
   assert.match(registration, /\['detach', '\\u2197', 'Detach widget'\]/);
-  assert.match(registration, /\['resize', '', 'Expand across the available rail width'\]/);
+  assert.match(registration, /\['resize', '', 'Resize docked widget\. Drag or use arrow keys\.'\]/);
   assert.match(registration, /if \(action === 'resize'\) button\.appendChild\(resizeIcon\(widgetIcon\)\)/);
   assert.doesNotMatch(frost, /\['sonos', 'spotify'\]\.includes\(id\) && validFloatingWidget/);
   assert.doesNotMatch(frost, /\['routing-flow', 'request-flow', 'curator-galaxy'\]\.includes\(id\) && \[1, 2\]/);
@@ -433,9 +433,9 @@ check('system routing, request flow and Curator are independent visual widgets',
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-request-flow-node/);
   assert.match(visualWidgets, /dataset\.widgetResizable = 'true'/);
   assert.match(frost, /button\.dataset\.widgetAction === 'resize'/);
-  assert.match(frost, /span: persisted\.span === 'full' \? 'full' : persisted\.span === 2 \? 2 : 1/);
-  assert.match(widgetLayout, /entry\.span !== undefined && !\[1, 2, 'full'\]\.includes\(entry\.span\)/);
-  assert.match(widgetLayoutStore, /entry\.span === undefined \|\| \[1, 2, 'full'\]\.includes\(entry\.span\)/);
+  assert.match(frost, /span: persisted\.span === 'full' \? 'full' : persisted\.span \|\| 1/);
+  assert.match(widgetLayout, /entry\.span !== undefined && !\[1, 2, 3, 4, 5, 6, 'full'\]\.includes\(entry\.span\)/);
+  assert.match(widgetLayoutStore, /entry\.span === undefined \|\| \[1, 2, 3, 4, 5, 6, 'full'\]\.includes\(entry\.span\)/);
   assert.match(architecture, /window\.mountFrostRoutingWidget = async function/);
   assert.match(architecture, /container\.className = 'arch-root frost-cc-routing-view'/);
   assert.doesNotMatch(architecture, /frost:request-path/);
@@ -1152,6 +1152,7 @@ function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }, source =
      const floatingWidgets = { contains() { return false; }, attach() {}, release() {} };
      const visualWidgets = { sync() {} };
      const widgetGrid = { layout() {} };
+     const getComputedStyle = () => ({ paddingLeft: '0px', paddingRight: '0px', borderLeftWidth: '0px', columnGap: '12px' });
      ${source.slice(layoutStart, layoutEnd)}
      ${frost.slice(frost.indexOf('    function removeWidget('), frost.indexOf('    function registerWidget('))}
      ${frost.slice(actionStart, actionEnd)}
@@ -1502,6 +1503,19 @@ check('pointer dragging moves a widget to an exact before-position without nativ
   assert.equal(h.surface.classList.contains('is-widget-dragging'), false);
   assert.equal(clock.classList.contains('is-dragging'), false);
   assert.equal(prevented, 2, 'pointerdown and pointermove must both suppress browser text selection');
+});
+
+check('dragging wide docked widgets clamps placement to leave room for their full span', () => {
+  for (const [span, expectedColumn] of [[3, 3], ['full', 0]]) {
+    const h = layoutHarness({ clock: { rail: 'left', column: 0, order: 0, span } }, { left: 6, right: 1 });
+    h.resize(4800);
+    h.railLeft.classList.add('is-spanning');
+    h.railLeft.bounds = { left: 0, width: 1200 };
+    h.railLeft.clientWidth = 1200;
+    h.drag(h.widgetRegistry.get('clock'));
+    const drop = h.widgetDropTarget({ target: h.railLeft, clientX: 1199, clientY: 0 });
+    assert.equal(drop.column, h.column(h.railLeft, expectedColumn));
+  }
 });
 
 check('catalogue has inert two-column layout previews and one Add action', () => {

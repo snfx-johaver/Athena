@@ -1,5 +1,5 @@
 import { widgetIcon } from './widgetIcons.js?v=3';
-import { resizeIcon } from './resizeIcon.js?v=1';
+import { resizeIcon } from './resizeIcon.js?v=2';
 
 export function validFloatingWidget(value) {
   return value && typeof value === 'object' && !Array.isArray(value)

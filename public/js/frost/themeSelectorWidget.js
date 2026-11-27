@@ -24,8 +24,10 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
   panel.appendChild(title);
 
   const dial = node('div', 'frost-theme-dial');
-  dial.setAttribute('role', 'group');
+  dial.tabIndex = 0;
+  dial.setAttribute('role', 'slider');
   dial.setAttribute('aria-label', 'Visual theme');
+  dial.setAttribute('aria-valuemin', '0');
   const orbit = node('div', 'frost-theme-orbit');
   const activeTheme = node('strong', 'frost-theme-active');
   const activeDescription = node('span', 'frost-theme-active-description', 'Choose a visual theme');
@@ -83,6 +85,73 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
 
   let themes = [];
   let selectedTheme = '';
+  let applying = false;
+  let drag = null;
+  let suppressClick = false;
+  const angleAt = event => {
+    const bounds = dial.getBoundingClientRect();
+    return Math.atan2(event.clientY - bounds.top - bounds.height / 2,
+      event.clientX - bounds.left - bounds.width / 2) * 180 / Math.PI;
+  };
+  function turn(rotation) {
+    const step = 360 / themes.length;
+    [...orbit.children].forEach((button, index) => {
+      const angle = index * step + rotation;
+      button.style.setProperty('--theme-angle', `${angle}deg`);
+      button.style.setProperty('--theme-counter-angle', `${-angle}deg`);
+    });
+  }
+  dial.addEventListener('pointerdown', event => {
+    if (event.button !== 0 || applying || themes.length < 2 || drag) return;
+    suppressClick = false;
+    drag = { id: event.pointerId, lastAngle: angleAt(event), delta: 0,
+      rotation: -themes.findIndex(theme => theme.id === selectedTheme) * 360 / themes.length };
+  });
+  dial.addEventListener('pointermove', event => {
+    if (!drag || drag.id !== event.pointerId) return;
+    const angle = angleAt(event);
+    drag.delta += ((angle - drag.lastAngle + 540) % 360) - 180;
+    drag.lastAngle = angle;
+    if (Math.abs(drag.delta) > 3) {
+      if (!dial.hasPointerCapture(event.pointerId)) dial.setPointerCapture(event.pointerId);
+      suppressClick = true;
+      dial.classList.add('is-rotating');
+      turn(drag.rotation + drag.delta);
+    }
+    event.preventDefault();
+  });
+  function finishRotation(event) {
+    if (!drag || drag.id !== event.pointerId) return;
+    const current = drag;
+    drag = null;
+    if (dial.hasPointerCapture(event.pointerId)) dial.releasePointerCapture(event.pointerId);
+    dial.classList.remove('is-rotating');
+    if (event.type === 'pointerup' && suppressClick) {
+      const index = ((Math.round(-(current.rotation + current.delta) * themes.length / 360) % themes.length) + themes.length) % themes.length;
+      void selectTheme(themes[index].id);
+    }
+    if (suppressClick) renderDial();
+  }
+  for (const name of ['pointerup', 'pointercancel', 'lostpointercapture']) dial.addEventListener(name, finishRotation);
+  window.addEventListener('pointerup', finishRotation);
+  window.addEventListener('blur', () => {
+    if (drag) finishRotation({ pointerId: drag.id, type: 'pointercancel' });
+  });
+  dial.addEventListener('click', event => {
+    if (suppressClick) {
+      suppressClick = false;
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }, true);
+  dial.addEventListener('keydown', event => {
+    if (applying || themes.length < 2 || !['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
+    const selected = themes.findIndex(theme => theme.id === selectedTheme);
+    const index = event.key === 'Home' ? 0 : event.key === 'End' ? themes.length - 1
+      : (selected + (['ArrowRight', 'ArrowDown'].includes(event.key) ? 1 : -1) + themes.length) % themes.length;
+    event.preventDefault();
+    void selectTheme(themes[index].id);
+  });
   function updateColorButtons() {
     const selected = window.snfxTheme?.get?.() || localStorage.getItem('snfx-theme') || 'dark';
     for (const [mode, button] of colorButtons) {
@@ -119,6 +188,9 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
       orbit.appendChild(button);
     });
     const selected = themes.find(theme => theme.id === selectedTheme);
+    dial.setAttribute('aria-valuemax', String(Math.max(0, themes.length - 1)));
+    dial.setAttribute('aria-valuenow', String(selectedIndex));
+    dial.setAttribute('aria-valuetext', selected?.name || 'Themes unavailable');
     activeTheme.textContent = selected?.name || 'Themes unavailable';
     activeDescription.textContent = selected?.description || 'Unable to load installed themes';
   }
@@ -165,7 +237,9 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
 
   async function selectTheme(themeId) {
     const target = themes.find(theme => theme.id === themeId);
-    if (!target || themeId === selectedTheme) return;
+    if (!target || themeId === selectedTheme || applying) return;
+    applying = true;
+    dial.setAttribute('aria-busy', 'true');
     const previous = selectedTheme;
     selectedTheme = themeId;
     renderDial();
@@ -192,6 +266,9 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
       selectedTheme = previous;
       renderDial();
       status.textContent = `Theme could not be changed: ${error.message}`;
+    } finally {
+      applying = false;
+      dial.setAttribute('aria-busy', 'false');
     }
   }
 

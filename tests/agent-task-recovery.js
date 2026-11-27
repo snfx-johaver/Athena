@@ -390,6 +390,7 @@ async function main() {
         requestPath: { id: 'request-1' },
         agentLabel: 'GRID',
         nativeTurn,
+        taskExperience: 'agent',
         window: { SNFXNativeReplyMedia: require('../public/js/frost/nativeReplyMedia') },
         surface: 'voice',
         nativeActivity: nativeTurn ? activity : null,
@@ -455,7 +456,9 @@ async function main() {
         browserConversationGeneration: 0,
         currentConversationId: switchAt === 'blank-history' ? '' : 'original-thread',
         currentProvider: 'openclaw',
-        selectedOpenclawModel: '',
+        selectedOpenclawModel: '', experience: 'agent',
+        openclawModelError: '', openclawModelEntries: [],
+        codeModelError: '', codeModelEntries: [],
         openclawConfigured: true,
         chatInFlight: false, isStreaming: false,
         sendBtn: {},
@@ -567,6 +570,8 @@ async function main() {
       const activeWrites = [];
       const context = {
         nativeConversationMode: false,
+        experience: 'agent',
+        rememberExperienceSession() {},
         conversationApi: () => '/api/frost/conversations',
         historyClearGeneration: 0,
         historyClearing: false,

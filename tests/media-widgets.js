@@ -436,9 +436,8 @@ test('HTTP music controls require authentication and reject body/route spoofing 
 });
 test('actual detach header control preserves placement and reversible reattachment for every widget', () => {
   const frost = read('public/js/frost/Frost.js');
-  const start = frost.indexOf('    function handleWidgetControl(event)');
-  const end = frost.indexOf('    let draggedWidget = null;', start);
-  assert(start > 0 && end > start);
+  const handlerSource = frost.match(/^    function handleWidgetControl\(event\) \{[^]*?^    \}/m);
+  assert(handlerSource, 'The shipped widget control handler must be extractable');
   for (const { id } of require('../lib/widgetCatalog').CATALOG) {
   const panel = { dataset: { widgetId: id, widgetColumn: '1' }, getAttribute: () => id,
     classList: { contains: () => false } };
@@ -454,7 +453,7 @@ test('actual detach header control preserves placement and reversible reattachme
     let widgetPreferencesReady=true,savedWidgetLayout=deps.saved;
     const surface={addEventListener(){}},contextNotice={},catalogButton={focus(){}};
     const refreshWidgetColumns=()=>{},setWidgetMinimized=()=>{},removeWidget=()=>{};
-    ${frost.slice(start, end)}
+    ${handlerSource[0]}
     return handleWidgetControl;
   `)({ panel, button, saved, floatingWidgets: { host: { addEventListener() {} },
     contains: () => detached, attach() { detached = true; }, release() { detached = false; }, geometry: () => geometry },

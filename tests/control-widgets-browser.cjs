@@ -571,4 +571,5 @@ async function main() {
     await fs.rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }
 }
-main().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = { serve, connect };
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

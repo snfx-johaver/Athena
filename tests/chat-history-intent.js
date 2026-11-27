@@ -25,6 +25,7 @@ function fixture(source = app, startup = false) {
   const c = {
     Promise, Error, String, Set, encodeURIComponent, console,
     nativeConversationMode: false,
+    experience: 'chat', experienceStore: { setSession() {} },
     conversationApi: () => '/api/frost/conversations',
     historyClearing: false, historyClearGeneration: 0, browserConversationGeneration: 0,
     conversationListGeneration: 0, pendingConversationCreation: null,
@@ -57,7 +58,7 @@ function fixture(source = app, startup = false) {
   c.fetch = fetch;
   c.window = { SNFXChatHistoryState: state, snfxCsrfFetch: fetch };
   c.activeConversationStore.write('old');
-  const functions = ['refreshConversationList', 'openConversation', 'ensureConversation', 'persistDurableMessage']
+  const functions = ['rememberExperienceSession', 'refreshConversationList', 'openConversation', 'ensureConversation', 'persistDurableMessage']
     .map(name => extract(source, new RegExp('^      function ' + name + '\\([^]*?^      \\}', 'm')));
   functions.push(extract(source, /^      newConversationBtn\.addEventListener\('click', function\(\) \{[^]*?^      \}\);/m));
   if (startup) functions.push(extract(source, /^      var historyRestoreGeneration[^]*?^      \}\);/m));

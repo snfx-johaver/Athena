@@ -102,7 +102,7 @@ export async function mountControlWidget(host, signal, id) {
       })[state];
     },
   }),
-    destroyed = false, paused = false, loading = null, generation = 0, timer = null, visible = true, lastRead = 0;
+    destroyed = false, paused = false, loading = null, generation = 0, timer = null, visible = true, lastRead = 0, lastAttempt = 0;
   let dialog = null, detailBody = null, selectedLine = null, usagePath = [];
   let hasPeriodPreference = ['today', 'week', 'month'].includes(stored('frost-control-period', ''));
   const requestControllers = new Set();
@@ -326,13 +326,15 @@ export async function mountControlWidget(host, signal, id) {
   }
   function scheduleRead() {
     clearTimeout(timer);
-    if (destroyed || !visible || document.hidden) return;
+    if (destroyed || !visible || document.hidden || loading) return;
     const delay = id === 'frost-awareness'
-      ? Math.max(5000, Date.parse(data.expiresAt || '') - Date.now()) : 60000;
+      ? Math.max(5000, Date.parse(data.expiresAt || '') - Date.now())
+      : Math.max(0, lastAttempt + 60000 - Date.now());
     if (Number.isFinite(delay)) timer = setTimeout(() => read(), delay);
   }
   async function read(regenerate = false) {
     if (destroyed || signal?.aborted || loading) return;
+    lastAttempt = Date.now();
     const current = ++generation;
     const controller = new AbortController();
     requestControllers.add(controller); loading = controller;

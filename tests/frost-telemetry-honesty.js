@@ -363,7 +363,7 @@ async function run() {
       && /classList\.remove\('is-widget-dragging'\)/.test(frostCode)
       && /\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail:empty,\s*\.frost-cc-surface\.is-widget-dragging \.frost-cc-rail\.is-empty\s*\{[^}]*display:\s*flex/.test(css),
     'an empty rail is not exposed as a reversible drop target while dragging');
-    assert.ok(/\['toggle', '−', 'Minimize widget'\][\s\S]*\['resize', '', 'Expand across the available rail width'\][\s\S]*\['remove', '×', 'Remove widget'\]/.test(frostCode)
+    assert.ok(/\['toggle', '−', 'Minimize widget'\][\s\S]*\['resize', '', 'Resize docked widget\. Drag or use arrow keys\.'\][\s\S]*\['remove', '×', 'Remove widget'\]/.test(frostCode)
       && /button\.dataset\.widgetAction = action/.test(frostCode)
       && /if \(action === 'resize'\) button\.appendChild\(resizeIcon\(widgetIcon\)\)/.test(frostCode),
     'the accessible minimize/resize/remove controls are missing');

@@ -1,0 +1,66 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { selectNavigatorContext } = require('../public/js/frost/experienceEnvelope');
+const { experienceEnvelope, nativeWorkContext } = require('../lib/frostExperience');
+const { configureFrostExperiences } = require('../integrations/openclaw/configure-frost-experiences.cjs');
+const id = '01234567-89ab-4cde-8fab-0123456789ab';
+
+const ui = { journey: { destination: 'Home', empty: [], optional: null }, token: 'NEVER_SEND',
+  coordinates: [1, 2], selected: false };
+assert.equal(selectNavigatorContext('How are you doing today?', ui), null);
+assert.equal(selectNavigatorContext('Explain network routing', ui), null);
+assert.deepEqual(selectNavigatorContext('Show this widget', ui),
+  { journey: { destination: 'Home' }, selected: false });
+assert.deepEqual(selectNavigatorContext('Wat staat op dit scherm?', ui),
+  { journey: { destination: 'Home' }, selected: false });
+const chat = experienceEnvelope({ objective: 'Hello', conversationId: id, uiContext: ui }, { agentId: 'main' });
+assert.deepEqual(chat, { experience: 'chat' });
+assert.deepEqual(nativeWorkContext(chat, {}), { page: 'frost-chat' });
+assert.throws(() => experienceEnvelope({ objective: 'Hello', codeContext: { projectId: id } }, { agentId: 'main' }));
+console.log('ok ordinary Chat has no Navigator or Code context; explicit UI context stays bounded and untrusted');
+
+const code = experienceEnvelope({ experience: 'code', objective: 'Build a game', conversationId: id,
+  codeContext: { projectId: id, selectedFile: 'src/game.js' } }, { agentId: 'main' });
+const work = nativeWorkContext(code, { worktree: { id: 'native-project',
+  path: '/native/isolated-project', branch: 'native-project' }, workspaceDir: '/native/isolated-project' });
+assert.equal(work.workspace, '/native/isolated-project');
+assert.equal(work.file, 'src/game.js');
+assert.equal(work.detail.project, id);
+for (const path of ['../secret', '/etc/passwd', '.env', 'src/../../x', 'node_modules/pkg/index.js']) {
+  assert.throws(() => experienceEnvelope({ experience: 'code', conversationId: id,
+    codeContext: { projectId: id, selectedFile: path } }, { agentId: 'main' }));
+}
+assert.throws(() => nativeWorkContext(code, { workspaceDir: '/native/main' }));
+assert.throws(() => nativeWorkContext(code, { workspaceDir: '/native/main',
+  worktree: { id: 'native-project', path: '/native/isolated-project', branch: 'native-project' } }));
+assert.throws(() => experienceEnvelope({ experience: 'code', conversationId: id,
+  codeContext: { projectId: id } }, { agentId: 'forge' }));
+console.log('ok Code context is bound to Frost and its selected native isolated project');
+
+const source = { agents: { defaults: { model: { primary: 'local/model' }, compaction: { memoryFlush: { enabled: false } } },
+  entries: { main: { name: 'Frost', tools: { deny: ['private-write'] }, memory: { search: { enabled: true } } } } },
+tools: { profile: 'full', deny: ['external-send'], toolSearch: { enabled: true, mode: 'tools' } },
+plugins: { slots: { memory: 'knowledge' }, entries: { 'active-memory': { enabled: true }, dreaming: { enabled: true } } } };
+const before = structuredClone(source);
+const configured = configureFrostExperiences(source);
+assert.deepEqual(source, before);
+assert.deepEqual(configured.plugins, source.plugins);
+assert.deepEqual(configured.agents.defaults.model, source.agents.defaults.model);
+assert.deepEqual(configured.agents.defaults.compaction.memoryFlush, source.agents.defaults.compaction.memoryFlush);
+assert.deepEqual(configured.agents.entries.main.tools.deny, source.agents.entries.main.tools.deny);
+assert.equal(configured.agents.entries.main.tools.fs.workspaceOnly, true);
+assert.deepEqual(configured.tools.deny, source.tools.deny);
+assert.deepEqual(configureFrostExperiences(configured), configured);
+const tighter = structuredClone(source);
+tighter.agents.entries.main.tools.codeMode = {
+  executor: 'quickjs', maxOutputBytes: 8192, searchDefaultLimit: 1, maxPendingToolCalls: 2,
+};
+tighter.agents.defaults.compaction.maxActiveTranscriptBytes = 65536;
+const bounded = configureFrostExperiences(tighter);
+assert.deepEqual(bounded.agents.entries.main.tools.codeMode,
+  { ...tighter.agents.entries.main.tools.codeMode, enabled: true });
+assert.equal(bounded.agents.defaults.compaction.maxActiveTranscriptBytes, 65536);
+assert.deepEqual(bounded.tools.deny, tighter.tools.deny);
+assert.throws(() => configureFrostExperiences({ ...source, tools: { toolSearch: false } }));
+console.log('ok stock context budgets are idempotent and preserve models, memory, Dreaming, tools and grants');

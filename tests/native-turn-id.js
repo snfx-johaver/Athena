@@ -57,6 +57,8 @@ async function dispatch(secureCrypto, surface, native = true, source = app, reje
     historyClearGeneration: 0, browserConversationGeneration: 0, clientTurnGeneration: 0,
     currentConversationId: crypto.randomUUID(), currentProvider: 'openclaw', interactionMode: 'agent',
     selectedOpenclawModel: '', openclawConfigured: true, chatInFlight: false, isStreaming: false,
+    experience: 'agent', openclawModelError: '', openclawModelEntries: [],
+    codeModelError: '', codeModelEntries: [],
     nativeConversationReadOnly: false, nativeModelWriteError: false, currentNativeAgentId: 'main', nativeAgents: [],
     activeClientTurn: null, sendBtn: { disabled: false }, stopResponseBtn: { hidden: true },
     historyWriteChain: Promise.resolve(), chatHistory: [], lifecycleProjector: null,
