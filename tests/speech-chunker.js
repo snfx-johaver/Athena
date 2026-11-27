@@ -29,6 +29,24 @@ function streamChars(chunker, text) {
 
 console.log('speech-chunker');
 
+test('the ceiling measures expanded speech, not just raw source characters', () => {
+  const { sanitizeForSpeech } = require('../public/js/frost/speechText');
+  const measureText = text => sanitizeForSpeech(text, { pronunciation: true }).length;
+  const text = ('The API and HTTPS services cost $1,234.56, with a 15% discount. '
+    + 'The CPU and GPU are healthy, and 3 < 5 while 8 >= 4. ').repeat(5).trim();
+  const options = { firstMinChars: 16, minChars: 120, maxChars: 220 };
+  const baseline = streamChars(createSpeechChunker(options), text);
+  assert(baseline.some(chunk => measureText(chunk) > 220), 'control must expose unbounded expansion');
+  for (const deltaSize of [1, 7, text.length]) {
+    const chunker = createSpeechChunker({ ...options, measureText });
+    const chunks = [];
+    for (let i = 0; i < text.length; i += deltaSize) chunks.push(...chunker.push(text.slice(i, i + deltaSize)));
+    chunks.push(...chunker.flush());
+    assert.strictEqual(chunks.join(' ').replace(/\s+/g, ' '), text);
+    assert(chunks.every(chunk => measureText(chunk) <= 220), 'actual TTS inputs must fit the ceiling');
+  }
+});
+
 test('a single short sentence comes out whole', () => {
   const c = createSpeechChunker();
   assert.deepStrictEqual(streamChars(c, 'Good morning.'), ['Good morning.']);

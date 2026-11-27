@@ -20,7 +20,7 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=2
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=7';
-import { VoiceController } from './VoiceController.js?v=109';
+import { VoiceController } from './VoiceController.js?v=110';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=16';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
@@ -5998,14 +5998,7 @@ async function setupVoice() {
   document.addEventListener('frost-response', (e) => {
     if (e.detail && e.detail.text) {
       voiceTriggered = false;
-      const clean = e.detail.text
-        .replace(/```[\s\S]*?```/g, '')
-        .replace(/<[^>]+>/g, '')
-        .replace(/\*\*(.+?)\*\*/g, '$1')
-        .replace(/`([^`]+)`/g, '$1')
-        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
-        .replace(/#{1,6}\s*/g, '')
-        .trim();
+      const clean = voiceController._cleanForSpeech(e.detail.text);
       if (clean) {
         voiceController.speak(clean, { voiceInput: false });
       }

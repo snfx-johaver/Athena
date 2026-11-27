@@ -144,7 +144,12 @@ function isSentenceEnd(text, index, streaming) {
 // Find the last usable break point at or before `limit`.
 function findSoftBreak(text, limit) {
   for (const boundary of SOFT_BOUNDARIES) {
-    const at = text.lastIndexOf(boundary, limit);
+    let at = text.lastIndexOf(boundary, limit);
+    while (at >= 0 && (((boundary === ',' || boundary === ':')
+        && /\d/.test(text[at - 1] || '') && /\d/.test(text[at + 1] || ''))
+        || (boundary === ':' && text.slice(at + 1, at + 3) === '//'))) {
+      at = at > 0 ? text.lastIndexOf(boundary, at - 1) : -1;
+    }
     // Require some substance before the break; breaking after two characters
     // produces a chunk not worth speaking.
     if (at > DEFAULT_FIRST_MIN_CHARS) return at + 1;
@@ -157,12 +162,24 @@ function createSpeechChunker(options) {
   const minChars = Number.isFinite(opts.minChars) ? opts.minChars : DEFAULT_MIN_CHARS;
   const firstMinChars = Number.isFinite(opts.firstMinChars) ? opts.firstMinChars : DEFAULT_FIRST_MIN_CHARS;
   const maxChars = Number.isFinite(opts.maxChars) ? opts.maxChars : DEFAULT_MAX_CHARS;
+  const measureText = typeof opts.measureText === 'function' ? opts.measureText : text => text.length;
 
   let buffer = '';
   let emitted = 0;
 
   function threshold() {
     return emitted === 0 ? firstMinChars : minChars;
+  }
+
+  // Pronunciation expansion can turn a short raw phrase into a long TTS
+  // request. Measure the actual speech representation before choosing a cut.
+  function limitFor(text) {
+    let limit = Math.min(maxChars, text.length);
+    while (limit > 0 && measureText(text.slice(0, limit)) > maxChars) {
+      const soft = findSoftBreak(text, limit - 2);
+      limit = soft > 0 ? soft : limit - 1;
+    }
+    return limit;
   }
 
   function take(upTo) {
@@ -184,6 +201,7 @@ function createSpeechChunker(options) {
       while (guard < 1000) {
         guard += 1;
         let cut = -1;
+        const limit = limitFor(buffer);
 
         for (let i = 0; i < buffer.length; i += 1) {
           if (isSentenceEnd(buffer, i, true)) {
@@ -192,16 +210,16 @@ function createSpeechChunker(options) {
             // the provider ceiling: one 297-character production sentence
             // selected its final period before the max-length fallback ran.
             if (i + 1 >= threshold()) {
-              if (i + 1 <= maxChars) cut = i + 1;
+              if (i + 1 <= limit && measureText(buffer.slice(0, i + 1)) <= maxChars) cut = i + 1;
               break;
             }
           }
         }
 
-        if (cut === -1 && buffer.length > maxChars) {
+        if (cut === -1 && measureText(buffer) > maxChars) {
           // No sentence end and the buffer is getting long. Break at the best
           // clause boundary rather than continuing to accumulate.
-          cut = findSoftBreak(buffer, maxChars);
+          cut = findSoftBreak(buffer, limit - 1);
         }
 
         if (cut === -1) break;
@@ -220,9 +238,10 @@ function createSpeechChunker(options) {
     // boundaries before returning the final remainder.
     flush() {
       const out = [];
-      while (buffer.trim().length > maxChars) {
-        const soft = findSoftBreak(buffer, maxChars);
-        const chunk = take(soft > 0 ? soft : maxChars);
+      while (measureText(buffer.trim()) > maxChars) {
+        const limit = limitFor(buffer);
+        const soft = findSoftBreak(buffer, limit - 1);
+        const chunk = take(soft > 0 ? soft : limit);
         if (!chunk) break;
         out.push(chunk);
       }

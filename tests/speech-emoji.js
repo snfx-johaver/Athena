@@ -260,6 +260,31 @@ function stripComments(src) {
 }
 const vcCode = stripComments(vcSrc);
 
+test('Frost pronunciation preserves operators, versions and technical initialisms', () => {
+  assert.strictEqual(sanitizeForSpeech(
+    'STT and HTTPS: version 5.69.0, issue #42. 3 < 5; 8 >= 4; 2 \u00d7 6 = 12. 24 GB.',
+    { pronunciation: true }),
+  'speech to text and secure hypertext transfer protocol: version 5 dot 69 dot 0, issue number 42. '
+    + '3 less than 5; 8 greater than or equal to 4; 2 times 6 equals 12. 24 gigabytes.');
+  assert.strictEqual(sanitizeForSpeech('e.g. API, i.e. CPU, etc. C# code.', { pronunciation: true }),
+    'for example application programming interface, that is central processing unit, et cetera. C sharp code.');
+  assert.strictEqual(sanitizeForSpeech('Use e.g., details etc. before continuing. That ends etc.', { pronunciation: true }),
+    'Use for example, details et cetera before continuing. That ends et cetera.');
+  assert.strictEqual(sanitizeForSpeech('USB and HTML; release 1.02.0.', { pronunciation: true }),
+    'universal serial bus and hypertext markup language; release 1 dot zero two dot 0.');
+  assert.strictEqual(sanitizeForSpeech('$1,234.56, \u20ac12.50; \u00a31.01. Save 40%.', { pronunciation: true }),
+    'one thousand two hundred thirty-four dollars and fifty-six cents, twelve euros and fifty cents; one pound and one penny. Save 40 percent.');
+  assert.strictEqual(sanitizeForSpeech('\u20ac12,50 and $12.345 remain ambiguous.', { pronunciation: true }),
+    '\u20ac12,50 and $12.345 remain ambiguous.');
+});
+
+test('pronunciation retains addresses, embedded identifiers and word acronyms', () => {
+  const text = 'https://API.example.com/CPU?q=3%20GB CPU@example.com '
+    + 'C:\\CPU\\API.txt API.example.com CPU_USAGE STT2 NASA RAM. 12.50, 08:30 and 21\u00b0C.';
+  assert.strictEqual(sanitizeForSpeech(text, { pronunciation: true }), text);
+  assert.strictEqual(sanitizeForSpeech('3 < 5; HTTPS; version 5.69.0.'), '3 < 5; HTTPS; version 5.69.0.');
+});
+
 test('control: comment stripping works and keeps code', () => {
   assert.ok(!/sanitizeForSpeech/.test(stripComments('// sanitizeForSpeech here\nvar x=1;')));
   assert.ok(/sanitizeForSpeech/.test(stripComments('// note\nvar y = sanitizeForSpeech(t);')));
@@ -296,6 +321,23 @@ test('control: methodBody returns real method bodies', () => {
       'the extractor is misaligned');
     assert.ok(/TTS_ENDPOINT/.test(body), `${sig} body does not contain ` +
       'TTS_ENDPOINT, so this is not the method that talks to the TTS service');
+  }
+});
+
+test('markup cleaning preserves numeric comparisons, numbered issues and C sharp', () => {
+  const clean = new Function('text', methodBody(vcCode, '_cleanForSpeech(text)'));
+  assert.strictEqual(clean('<strong>Report</strong>\n# Summary\nC# and issue #42: 3 < 5 and 8 > 4.'),
+    'Report\nSummary\nC# and issue #42: 3 < 5 and 8 > 4.');
+});
+
+test('only English Frost voices opt in at the real request-boundary helper', () => {
+  const body = methodBody(vcCode, '\n  _speechText()');
+  assert.match(body, /window\.FrostSpeechText/, 'extract the method, not an earlier call with the same name');
+  const helper = new Function('window', body);
+  const api = require('../public/js/frost/speechText');
+  for (const [voice, expected] of [['frost', 'speech to text'], ['frost_clean', 'speech to text'], ['nova', 'STT']]) {
+    const speech = helper.call({ config: { VOICE_ID: voice } }, { FrostSpeechText: api });
+    assert.strictEqual(speech.sanitizeForSpeech('STT'), expected);
   }
 });
 
