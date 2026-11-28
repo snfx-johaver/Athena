@@ -11,6 +11,7 @@ const { configuration, lanes, supervise } = require('../apps/operator/runtime');
 const { hoststat, imageReport, run } = require('../apps/operator/telemetry');
 const { run: runUpdateHelper } = require('../apps/operator/update-helper');
 const { serve } = require('../apps/media-worker/runner');
+const { waitForWorkerStartup } = require('../lib/mediaProcessing');
 
 async function main() {
   let checks = 0;
@@ -209,8 +210,9 @@ async function main() {
           'x-media-owner': 'c'.repeat(64), 'x-media-confirm': 'true', 'Content-Type': 'application/json' },
         ...(body ? { body: JSON.stringify(body) } : {}),
       });
+      await waitForWorkerStartup({ mediaWorkerUrl: origin, mediaWorkerToken: token }, 'c'.repeat(64), { timeoutMs: 1000 });
       assert.equal((await request('/jobs')).status, 200);
-      assert.equal((await request('/jobs', { confirm: true })).status, 409);
+      assert.equal((await request('/jobs', { confirm: true })).status, 409, 'readiness must not enable the worker');
       assert.equal((await request('/jobs/' + 'd'.repeat(32) + '/accept', {})).status, 409);
       assert.equal((await request('/lifecycle', { enabled: true, command: 'anything' })).status, 400);
       assert.deepEqual(await (await request('/lifecycle', { enabled: true })).json(), { enabled: true });

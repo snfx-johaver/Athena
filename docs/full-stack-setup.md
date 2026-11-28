@@ -214,6 +214,14 @@ in PostgreSQL; `deployment/manifest.json` is a derived sanitized inventory.
 Failed/interrupted receipts remain explicit; uncertain work is not replayed.
 Uninstall withdraws active services but preserves dependency directories and data.
 
+On app startup only, an enabled Media module waits up to 30 seconds for the
+configured worker's authenticated, bounded read-only job inventory before
+sending its single lifecycle enable request. Only read transport failures are
+retried; invalid evidence, authentication failures and unconfirmed lifecycle
+writes still fail closed and disable the module. This confirms worker transport,
+not provider connections or processing acceptance; it does not resume jobs.
+The existing worker API is used, without requiring an operator image upgrade.
+
 Every generated service/provisioner uses the verified bundled
 `public/images/athena-fox.png`. The installer copies and reads it back at
 `branding/athena-fox.png` before creating containers. On Unraid, select a durable
