@@ -1,4 +1,4 @@
-# ATHENA OS installation and updates
+# Athena installation, updates and recovery
 
 For a new deployment's service choices, full-stack prerequisites, OpenClaw
 configuration and native workspace layout, start with the
@@ -73,8 +73,7 @@ does not change that inventory.
 ATHENA OS means **AI Tool-enabled Human-centric Network Architecture OS**.
 It is the platform, not the configured instance name. `package.json.version`
 is the single authoritative semantic product version.
-The existing release/tag/lockfile rules remain unchanged. The specification's
-1.0.0 was an example, not permission to reset release history. `/api/version`
+Release tags and the lockfile must match that version. `/api/version`
 retains `version` and adds product metadata; installed/latest/update availability
 are private administrator-only status, not public configuration.
 
@@ -91,9 +90,9 @@ Deployment provenance distinguishes **current observation** from **last
 operation**. A fresh ready executor heartbeat includes `installed` with the
 observed package `version`, Docker config `image` ID and OCI `sourceRevision`
 (null when unavailable). Stale, blocked or older executors do not establish a
-current image/source identity. This observation never rewrites a historical
-terminal operation receipt or attributes old recovery evidence to the current
-image.
+current image/source identity. This observation never rewrites a completed
+terminal operation receipt or attributes another operation's recovery evidence
+to the current image.
 
 A new update/checkpoint operation starts a new journal record; progression and
 recovery within that operation retain its evidence. Signed updates record
@@ -103,7 +102,7 @@ running version/image and records `installedVersion`, `installedImage` and the
 observed OCI `sourceRevision`. Rollback records the verified restored identity
 while retaining the attempted target. Publisher and exported Docker identities
 may legitimately differ; the existing `releaseImageId` resolution remains
-authoritative. Do not repair old receipts by stamping guessed current values.
+authoritative. Do not rewrite receipts with guessed current values.
 Advancing app code alone does not advance the separately maintained operator;
 build/qualify its packaged executor from the selected source and install it
 through the operator-owned deployment procedure.
@@ -121,7 +120,7 @@ remain in private task history, with **native and effect outcome UNKNOWN**.
 This is not native completion, effect verification or permission to retry.
 Missing, partial, busy or changing observations cannot settle an orphan.
 
-The new lifecycle supports **Linux, Node >=24.20, Docker Compose v2, one app
+The lifecycle supports **Linux, Node >=24.20, Docker Compose v2, one app
 container and a dedicated PostgreSQL database**. Fresh instances use the managed
 driver. An existing deployment requires the explicit reviewed driver below;
 having a compatible database is not itself permission to adopt it.
@@ -130,13 +129,11 @@ Docker is exclusively host-owned. The app receives only a writable request
 directory and a **read-only host status** directory, never a Docker socket,
 host binary, arbitrary command, arbitrary image selector or release URL input.
 
-The checked-in default `docker-compose.yml` is the portable ATHENA app +
-PostgreSQL + Redis stack. The previous NAS-specific stack is preserved in
-`docker-compose.legacy.yml`; the NAS deploy/rollback scripts explicitly select
-that file and the existing `snfx-online` Compose project. Never invoke the new
-default against an existing NAS installation. Live `.env`, package name,
-database names, runtime names and `SNFX` aliases are not renamed. Existing
-deployments keep their behavior and are **not automatically adopted**. Their
+The checked-in default `docker-compose.yml` is the portable Athena app +
+PostgreSQL + Redis stack. Existing installations must keep their explicitly
+reviewed Compose files, project, database and runtime identities; do not apply
+the fresh topology to their state or rename persisted compatibility identifiers.
+Existing deployments keep their behavior and are **not automatically adopted**. Their
 Updates panel can report releases, but execution is explicitly unavailable
 without a provisioned compatible host executor. Do not mount their existing
 database/data into the new installer or point a fresh install at production.
@@ -148,7 +145,7 @@ database/data into the new installer or point a fresh install at production.
 | Version/release validation | `state/secrets/runtime.env`, `state/secrets/database.env` |
 | Host tooling in a separately maintained trusted checkout | Named private `recovery/` checkpoints, request/status directories |
 
-The app's legacy `/app/data` and `/app/public/uploads` paths are retained as
+The app's `/app/data` and `/app/public/uploads` paths are persistent
 mount targets. Larger custom resources have independent persistent mounts;
 this does not introduce a new theme/plugin discovery capability.
 Ordinary configuration is JSON/database state; generated credentials are
@@ -163,24 +160,26 @@ source installer accepts `--with-frost`. Its private install root must be
 outside the source checkout:
 
 ```sh
-FROST_MODEL=provider/model node scripts/athena-install.js \
-  --local /srv/new-athena 9900 --generate-only --with-frost
+sudo env FROST_MODEL='provider/model' node scripts/athena-install.js \
+  --local /srv/athena 9900 --start --with-frost
 ```
 
 Replace `provider/model` with an explicit model supported by your native
 installation. Missing/invalid `FROST_MODEL` fails before creating state.
-`--generate-only` starts nothing. `--start` instead builds the app, pulls the stock Gateway, checks
+`--start` builds the app, pulls the stock Gateway, checks
 native configuration, and waits for database, Redis, Gateway and app health.
 The host prerequisites remain Linux, Node >=24.20, Docker Compose v2 and the
 permissions required for Docker and bind-mount ownership. Image construction
 requires access to the pinned upstream images and application package downloads.
 This option is source-only; signed app updates do not upgrade the Gateway.
+Use `--generate-only` instead only to review artifacts without building or
+starting services. Generated roots are nonempty and cannot be resumed by
+rerunning the installer; use `--start` for a normal fresh installation.
 
 The installer selects the unchanged official OpenClaw 2026.11.8 Browser image,
 digest-pinned in `scripts/frost-install.cjs`, and preserves its entrypoint.
-It does not use `integrations/openclaw/upgrade-runtime.Dockerfile` or any native
-patcher. Repository plugins and a non-mutating Browser qualifier are copied
-from an explicit allowlist into `native/bundle` and mounted read-only at
+It never rebuilds or patches native core. Repository plugins and a Browser
+qualifier are copied from an explicit allowlist into `native/bundle` and mounted read-only at
 `/app/athena-plugins` and `/app/athena-tools`. Board Publisher uses its existing
 standalone packager; sibling plugin dependencies retain their layout.
 `native/bundle-manifest.json` records the stock image and every plugin/tool
@@ -194,9 +193,9 @@ relaxation. The Browser qualifier fails when its required executable is absent.
 
 Only a fresh `native/state/workspace` receives the eight generic guidance files,
 byte-for-byte. The native bootstrap remains AGENTS/SOUL/IDENTITY/USER; FROST and
-the three method files remain lazy. There is no projection generator, per-turn
-loader, new approval step, persona router or second policy authority. The new
-native configuration uses the existing candidate helper's full tools profile,
+the three method files remain on-demand. There is no additional policy
+authority: OpenClaw owns native execution and Athena owns transport/presentation.
+Native configuration uses the candidate helper's full tools profile,
 tools-mode discovery and an explicit Workshop learning mode of `off` for fresh
 installs. Existing candidate configurations retain their selected learning policy.
 Existing native files are never
@@ -237,38 +236,11 @@ Gateway health/config validation is **not** proof of model authentication,
 tool access, Chromium sandbox readiness or successful reasoning. Missing
 provider/optional service prerequisites must be resolved at their native owner.
 
-To build previously generated artifacts without launching them:
-
-```sh
-cd /srv/new-athena
-docker compose -f compose.yaml -f active-image.json build
-```
-
-Use the installer's `--start` on a fresh target for its ownership, database
-migration and health sequence; `build` alone does not perform those steps.
-Do not rerun the installer on generated state or infer readiness from a build.
-The existing Keeper PostgreSQL17/AGE/vector recipe remains under
-`integrations/keeper-postgres/Dockerfile`; it is not silently substituted for
-the app's PostgreSQL16 database. Keeper-native, model servers, speech services
-and home/LAN integrations are optional separately configured capabilities, not
-permission to bundle or start every service in an existing household.
-
-Offline coverage: `node tests/frost-install.js` exercises fresh/default and CLI
-generation, exact policy/plugin/build hashes, independent credentials,
-existing-private-state preservation, required-source/model failures and a
-planted private-file exclusion. `npm run test:docker` checks policy files
-survive the app build context. These are source/install controls, not a real
-native image or provider qualification; Docker was unavailable on the Windows
-implementation host.
-
-The unused `ytdlp-nodejs` package and its unverified latest-executable install
-hook are not installed. The app dependency stage explicitly rebuilds the two required native
-dependencies (`bcrypt`, `msgpackr-extract`) and runs the root prepare script.
-TubeQR's Docker wrapper and download path use the system yt-dlp version already
-pinned in the image. Existing non-Docker wrapper defaults are unchanged.
-`tests/dockerfile-prepare-script.js` checks the complete production hook
-inventory and executes the actual install/rebuild/prepare command sequence
-against offline synthetic packages, including a rejecting downloader control.
+Follow the [full-stack setup guide](full-stack-setup.md#4-critical-openclaw-configuration)
+for provider authentication, exact device pairing, native configuration and the
+case-sensitive eight-file workspace. Keeper, model servers, speech and home
+integrations are separately selected capabilities. They are not automatically
+provisioned or qualified by a native installation.
 
 ## Release trust, not an invented release feed
 
@@ -306,7 +278,7 @@ Athena updates the app only: PostgreSQL, Redis and OpenClaw remain separately
 maintained Docker/Compose services. Athena does not select or install their
 upgrades. Keep PostgreSQL extension/major-version compatibility and native
 image build requirements with those service owners. An existing installation's
-legacy ID-based safety review must be deliberately migrated or refreshed after
+version 1 ID-based safety review must be deliberately migrated or refreshed after
 an independent replacement. Version 2 resolves current service names and
 captures identities/configuration
 for each operation, not as permanent independent-integration approval rules.
@@ -330,10 +302,10 @@ reviewed installation operation, not an app-controlled Docker capability.
 
 Before moving an existing installation, qualify the archive-capable executor,
 preserve recovery images/data, migrate both app and host trust configuration,
-and verify the actual signed GitHub assets before retiring the old publisher.
+and verify the actual signed GitHub assets before changing release sources.
 Fresh signed installs accept the same GitHub API URL/repository arguments.
 
-Existing schema-version 1 external signed feeds/registries remain supported:
+Schema-version 1 external signed feeds/registries are also supported:
 
 Configure all of:
 
@@ -444,7 +416,7 @@ Do not use `down --volumes` or remove persistent directories as an update step.
 
 Whisper, XTTS, OpenClaw, model servers and other AI services remain independently
 deployed and maintained. They are **not** required Compose services, model
-downloads, NAS mounts or GPU dependencies of the core application. Configure
+downloads, special host mounts or GPU dependencies of the core application. Configure
 their reachable URLs and credentials in Administration after sign-in; loopback
 inside the app container is not the host. Use your operator-controlled service
 DNS/address, with appropriate authentication and network access. An unconfigured
@@ -471,28 +443,31 @@ generated secrets, generic content and empty persistent directories.
 `--start` verifies the image version, sets fresh bind-mount ownership to the
 image's non-root UID/GID, starts the database/cache, runs a fail-closed
 transactional schema-only migration, starts the app and verifies health,
-version and database access. No legacy `settings.json` is generated: its presence
+version and database access. No `settings.json` import file is generated: its presence
 would select the existing-instance import path. Fresh settings, identity, design
 and music are initialized in PostgreSQL by the app.
 
 Read the generated initial password locally in
 `/srv/athena/state/secrets/runtime.env`; **do not paste it into logs/chat**.
-Sign in as `admin`, change the password, then remove the initial password value
+Open **http://localhost:9900** on the deployment host. Sign in as `admin`,
+change **both username and password**, then remove the initial password value
 from runtime configuration. Configure identity, AI and integrations yourself.
 The installer supplies no personal endpoints, relationships, Council/Board rows,
 blog posts, example publisher, or external credentials.
-`ATHENA_INSTANCE_MODE=clean` deliberately suppresses legacy seed behavior at
+`ATHENA_INSTANCE_MODE=clean` deliberately suppresses compatibility seed behavior at
 every boot. Missing/invalid clean content is fatal rather than silently
 restoring someone else's example content. Do not apply this mode to an existing
-deployment. The original schema and legacy mode are preserved.
+deployment; its existing initialization/data contracts must remain intact.
 
 PostgreSQL `instance_settings` is authoritative for settings/presentation and
-encrypted integrations. A legacy `data/settings.json`, if present on an existing
+encrypted integrations. A `data/settings.json` import file, if present on an existing
 instance, is an import source only when `system/settings` is absent; it is not an
 ongoing persistence target. Database checkpoints include these rows as well as
 Boards and content. Generated runtime secrets remain separate private files.
 
 The app binds host **127.0.0.1:9900**, database/cache are not published.
+The initially allowed browser origin is **http://localhost:9900**, not
+`http://127.0.0.1:9900`; that distinct origin must be added explicitly if used.
 Bootstrap is local HTTP with `SESSION_COOKIE_SECURE=false`; before exposing
 through a TLS reverse proxy, set `SESSION_COOKIE_SECURE=true` and
 `ALLOWED_ORIGINS` to the exact HTTPS browser origin. Configure proxy trust and
@@ -522,9 +497,9 @@ Keep the tools, `host.json`, `active-image.json`, `recovery/`, and private nativ
 connection cache in a separate private operator root. Prepare `requests/` for the
 app UID and `status/` as host-owned `0755`; status files/public key are `0644`.
 Mount requests writable, status and release trust read-only. Adding those mounts
-and trust environment to an old deployment requires a controlled **old-image-only
+and trust environment to an existing deployment requires a controlled **installed-image-only
 app recreate**, not a quiet code update. Review the actual resulting inventory
-before enabling the executor. Keep the explicitly selected legacy Compose path
+before enabling the executor. Keep the explicitly selected Compose paths
 and its original project; never substitute the new root Compose topology.
 
 The ordinary host configuration fields (`root`, `project`, `port`, `repository`,
@@ -540,7 +515,7 @@ IPv6 is bracketed when constructing the HTTP origin. The operator must select
 the actual local published bind address; a private IP is not automatic proof
 that it belongs to this host. Configuration is host-owned, never request input.
 
-The following is the retained **legacy review** (`schemaVersion` omitted or `1`).
+The following is the supported **version 1 review** (`schemaVersion` omitted or `1`).
 It remains strict; installing new tools does not reinterpret vanished IDs.
 
 | `existing` field | Required private operator review |
@@ -576,7 +551,7 @@ operator-owned and is **not** selected, downgraded or upgraded by Athena.
 
 No permanent independent-service configuration hash, Env/label policy or
 critical/external classification is added. Independently owned service changes
-before an operation do not require historical-image equivalence or another
+before an operation do not require equivalence to a previous image or another
 approval. Their actual identity/configuration is captured immediately before
 the operation and compared afterward to verify Athena left them untouched.
 Exact names also work for services not owned by Compose. The existing app mount/
@@ -593,13 +568,13 @@ to a reviewed independent service in the selected Compose project; app image
 exceptions, missing images, duplicate YAML keys and ambiguous aliases fail.
 This does not exempt environment files, arbitrary image variables, commands,
 mounts, ports or security options. Formatting/comments are not configuration
-identity in this explicit semantic mode. Unmarked files keep their old hashes.
+identity in this explicit semantic mode. Unmarked files keep their byte hashes.
 
 Install the matching host tools/operator image through the existing installation
 process; an app-image update or host file copy cannot change an immutable operator.
-Replace the operator from outside its old supervisor PID context, then use the
-normal updater helper in the new operator context. No migration anchor service,
-approval plan or new automatic operator-upgrade mechanism is introduced.
+Replace the operator from outside its running supervisor PID context, then use
+the normal updater helper in the replacement operator context. Operator
+replacement is not an automatic app upgrade.
 An older immutable operator may still require version 1 container IDs even
 after its mounted review has migrated to version 2 service names. Qualify the
 matching host/driver pair against that review and a rejecting dedicated-database
@@ -613,7 +588,7 @@ unchanged. Update only the existing runtime `reviewHash` to SHA-256 of
 `JSON.stringify(existing)`, preserving its current app ID/database OID. The running
 app's normal preflight refreshes the native credential cache. Use the existing
 `backup` CLI to create a named checkpoint under that configuration before an app
-update. Old checkpoints keep their original review and must not be rewritten.
+update. Existing checkpoints keep their recorded review and must not be rewritten.
 No vanished container ID is treated as a way to guess a replacement.
 
 After full capability/data prevalidation and before the first app mutation,
@@ -627,7 +602,7 @@ recovery rather than accepting a new snapshot. Native observations are checked
 before/after RPC and app-state reads. Only verified completion clears the
 baseline. A later explicit restore of a compatible named checkpoint starts a
 new operation against the current verified services; it never rewinds those
-services to the checkpoint's historical container IDs.
+services to the checkpoint's recorded container IDs.
 
 Managed installs also snapshot all selected non-app Compose services and the
 dedicated database identity in private `recovery/managed-operation.json`, bound
@@ -637,7 +612,7 @@ inspect its exact service baseline without requiring temporarily displaced app
 environment files. Only the driver's verified dedicated-DB restore records its
 new OID; cluster/system identity and independent services must remain unchanged.
 An interrupted operation begun by older tooling without this baseline requires
-the matching old recovery workflow or explicit operator inspection, not an
+the recovery workflow matching that tooling or explicit operator inspection, not an
 automatically invented new baseline.
 
 `applicationInvariant` hashes environment **values** without publishing them.
@@ -707,17 +682,11 @@ missing checkpoint directory during directory restoration have explicit
 host-owned transition records. All failed rollback validation/stop/restore
 phases remain `rollback_failed`, keeping unsafe HTTP writes blocked.
 
-Disposable qualification uses actual Docker, application, external PostgreSQL,
-authenticated Admin requests, signed synthetic manifests and a synthetic
-two-page native CLI owner. It proves image update/version readback, named full
-rollback, destructive migration failure/automatic rollback, unchanged independent
-container IDs/start times, unrelated DB preservation, encrypted settings/upload
-preservation and excluded operator-resource preservation. This is **not** proof
-of a particular production native runtime, scene assets, or an actually
-published release. Production adoption still requires the operator's real
-inventory/native-idle check, tested checkpoint and reviewed release.
+Before enabling updates on an existing deployment, require its actual reviewed
+inventory, native readiness, a tested compatible checkpoint and a verified signed
+release. Source tests and disposable fixtures do not qualify a production runtime.
 
-For legacy reviews, after an independently completed native cutover, a separately authorized,
+For version 1 reviews, after an independently completed native cutover, a separately authorized,
 exact identity reconciliation can replace only the old native entry in the
 running inventory and `nativeGate`. Record the original stopped container in
 `retainedContainers`; it is rollback material, not an unhealthy active service.
@@ -832,28 +801,21 @@ to the database. Successful health checks alone do not prove every optional AI
 integration works. Optional AGE/pgvector extension installation is operator-owned;
 the schema runner never silently installs those subsystems.
 
-The shared social users, blog and embedding definitions live in explicitly
-delimited sections of `migrate/schema.sql`. Social startup reads only those
-sections through `migrate/socialSchema.js`, preserving its required UUID,
-optional pgvector, table/upgrade and index order without applying the full
-platform schema. Fresh installs and old blog tables use the same canonical
-columns and idempotent upgrades. Required DDL failures still reject startup;
-optional vector installation and legacy duplicate-publish index failures retain
-their explicit warnings. No data import or broader provisioning is added.
-
-Create a named baseline without changing the app version (brief downtime):
+**These commands have effects.** Create a named baseline without changing the
+app version (brief app downtime):
 
 ```sh
 sudo node /opt/athena-tools/scripts/athena-host.js backup /srv/athena/host.json before-upgrade
 ```
 
-Restore **that exact named checkpoint**, with checksum validation before stop:
+Restore **that exact named checkpoint**, with checksum validation before stop.
+This replaces application database/files with the checkpoint's contents:
 
 ```sh
 sudo node /opt/athena-tools/scripts/athena-host.js restore /srv/athena/host.json before-upgrade
 ```
 
-There is **no default historical target and no arbitrary-version downgrade**.
+There is **no default restore target and no arbitrary-version downgrade**.
 Rollback here is a **full point-in-time instance restore**, not a code-only
 rollback against a potentially incompatible newer schema. It restores the
 recorded image, matching database dump and complete persistent state, then
@@ -884,19 +846,37 @@ complete recovery. If interrupted **before migration**, and the checkpoint is
 incomplete, `recover-original` may restart the journal's recorded original image
 without changing database/state. It refuses this shortcut for migration/restart/
 health phases. Otherwise use `restore` with a complete verified checkpoint.
-Always inspect host errors; never infer rollback from the old page still loading.
+Always inspect host errors; never infer rollback from a page still loading.
+A checkpoint from another format/runbook is not interchangeable with the managed
+manifest. Verify the image, schema, state and initialization compatibility
+before choosing any recovery target.
 
-The old `deploy-snfx-5.0.sh` is NAS-specific and has historical backup-warning
-paths; it is not this generic executor. `rollback-snfx-5.0.sh` defaults to the
-**pre-5.0 4.24.3 image**, not the currently deployed 5.x image. Neither script is
-used here, and their historical behavior is not represented as current recovery.
-Historical images can also replay personal Council/Board seeds on startup.
-Do not substitute one into a clean managed installation: compatibility must be
-verified for both the image and the checkpoint's schema/state.
-The parent's pre-ATHENA production checkpoint is a separate operator-owned
-format/runbook, not automatically interchangeable with this managed manifest.
+### Safe retention
 
-## Evidence and limitations
+Retain the newest **verified, usable restore point for each component/service**.
+Newest by date is not enough: Athena's app image, database dump, persistent
+files/configuration, encryption keys and device identity must be a compatible
+set. Preserve the actual encryption key source: `SESSION_SECRET` takes
+precedence over `ENCRYPTION_KEY`; replacing it can make stored credentials
+unreadable. A readable dump/checksum proves artifact integrity, not successful recovery;
+qualify restoration in an isolated target with the matching image and confirm
+database access, encrypted settings and representative files.
+
+Native state and independent services are outside an app checkpoint's recovery
+ownership. Their operators must keep their own compatible configuration/state,
+required image references and recovery procedure, including PostgreSQL
+major-version and extension compatibility. A completed independent service
+upgrade does not authorize pruning its last usable recovery material.
+
+Before deleting an older copy, verify the retained set exists, its checksums and
+keys are available, its required image can be loaded or retrieved, and it remains
+usable with the current recovery tooling. Respect `cleanupProtected` records and
+active/interrupted operations. If verification is incomplete, retain the copy.
+There is no automatic checkpoint pruning, blanket Docker prune, native chat purge
+or new retention scheduler here. Chat/diagnostic retention is a separate explicit
+policy described in the [setup guide](full-stack-setup.md#speech-and-local-models).
+
+## Isolated lifecycle qualification
 
 `npm run test:updates` is enrolled in `test:unit`: signature/source/digest/version
 negative controls, response body/deadline errors, auth/role/CSRF, durable spool,
@@ -911,24 +891,11 @@ uses locally signed fixture manifests (not public releases), and exercises
 clean schema/no personal content, real backup/update/full restore, failed
 migration recovery and DB/config/upload/secret persistence. It requires the
 PG-backed settings/identity implementation in the tested source/image, not just
-the lifecycle scripts. The runner seeds distinctive actual settings/identity
-rows and a credential canary encrypted by the app's real crypto module.
-Only a SHA-256 of ordered row JSON leaves the app container; exact value
-equality and successful canary decryption are checked after update, full restore
-and failing migration recovery. A post-checkpoint row mutation must change that
-digest before restore. The failing migration must commit a settings mutation
-and exit 41, not merely fail to connect. A conflicting legacy JSON file is left
-unchanged across restarts to verify that PG remains authoritative. It never reads a
-live `.env` or targets an existing deployment. It requires available Docker,
-Linux root, substantial image-build time/space and image-pull connectivity.
-No network-dependent container test is silently skipped as successful.
-The runner prints fixed lifecycle stage labels before Docker/build/install and
-recovery operations, and repeats the failed stage without subprocess arguments
-or output. Its local registry must answer the actual `/v2/` readiness request
-with the Docker registry protocol header within 30 seconds before builds/pushes.
+the lifecycle scripts. It requires Linux root, Docker, sufficient build/storage
+space and image-pull connectivity. It never reads a live `.env`.
 
-The Windows implementation environment has no Docker executable; consequently
-real Docker acceptance is **not verified there**. Run the explicit isolated
-acceptance command on an appropriate non-production Linux host before enabling
-the worker. No production deployment/access or GitHub release publication is
-performed by this workstream.
+Run the explicit isolated acceptance command on an appropriate non-production
+Linux host before enabling the worker. It creates disposable resources and
+performs updates/restores; it is not a passive status check and must never target
+an existing installation. Offline test success does not establish Docker,
+native/provider, Browser or production acceptance.

@@ -3,8 +3,8 @@
 **Start here for a new deployment, including AI-assisted setup.** Athena is the
 application; OpenClaw is the native AI runtime. A working application container
 alone does not provide models, voice, search, memory or access to your services.
-This guide maps those dependencies and lets you choose them without inheriting
-the original installation's accounts, infrastructure or personal guidance.
+This guide maps those dependencies so you can choose only what you need, with
+your own accounts, infrastructure and private guidance.
 
 The commands below target the supported **Linux deployment host**, run from a
 trusted source checkout unless a different directory is stated. They are not
@@ -22,7 +22,7 @@ An AI helping with deployment must establish:
   Connect existing authorized services rather than duplicating them.
 - Which model/provider, host resources, storage roots and public HTTPS origin
   will this instance use? Ask for missing choices; never infer private values
-  from historical reports, fixtures, legacy Compose or another installation.
+  from fixtures, alternate deployment templates or another installation.
 
 Choose **Core + selected modules**, optionally adding **Native AI** and selected
 platform capabilities. TubeQR, Social, Media and Architecture run their backends
@@ -70,9 +70,9 @@ The core and a cloud-backed Gateway require no GPU.
 
 Use an empty installation directory **outside the checkout**, for example
 `/srv/athena`. Keep private runtime files, model caches, account credentials and
-backups outside source/build contexts. Do not use `docker-compose.legacy.yml`
-as a new-install template: it is an existing NAS topology with additional host
-mount requirements, not the portable full stack.
+backups outside source/build contexts. Use the installer-generated topology for
+a fresh installation; an existing deployment's topology is not a portable
+new-install template.
 
 ## 3. Install core and, optionally, the native Gateway
 
@@ -100,13 +100,11 @@ The native option is source-only; signed app updates do not upgrade the
 Gateway. An existing independently managed Gateway should stay with its owner;
 install core only and connect that Gateway in Admin instead.
 
-For an existing installation, ordinary independent DB/cache/native/worker
-restarts or replacements should not become permanent app-update blockers.
-The lifecycle guide's [stable service review and migration](athena-lifecycle.md#stable-service-review-and-migration)
-defines explicit service names, with actual identities/configuration captured
-only for each update/recovery operation. Existing app/database/native safeguards
-remain unchanged. Install the matching operator/host tools, configure the names,
-and qualify a new checkpoint; independent services remain operator-owned.
+**Already installed?** Use the lifecycle guide's
+[stable service review and migration](athena-lifecycle.md#stable-service-review-and-migration).
+Independent DB/cache/native/worker replacements remain operator-owned. The
+reviewed app updater captures their current identities for each operation;
+it does not upgrade or restore those services.
 
 Use `--generate-only` instead of `--start` only for artifact review. It builds
 and starts nothing, and is **not resumable by rerunning the installer**: a
@@ -134,6 +132,7 @@ The generated layout is:
     secrets/
       runtime.env                private app/bootstrap/Gateway environment
       database.env               private PostgreSQL bootstrap environment
+      native.env                 publisher token only, with --with-frost
   requests/                      app-to-host update requests
   status/                        host-owned, read-only to the app
   recovery/                      private app checkpoints
@@ -228,14 +227,15 @@ Every generated service/provisioner uses the verified bundled
 local destination such as
 `--icon-path /boot/config/plugins/dockerMan/images/athena-fox.png`.
 The `net.unraid.docker.icon` label uses that local `file://` PNG; no authenticated
-repository download, SVG replacement or private historical host path is needed.
+repository download or private host path is needed.
 Other Docker UIs need not support Unraid labels.
 
 ### First sign-in and remote access
 
-Open the loopback app at port 9900. Read the generated admin credential **locally**
+Open **http://localhost:9900** on the deployment host (use your selected port).
+Read the generated admin credential **locally**
 from `state/secrets/runtime.env`; do not paste it into AI chat, logs or an issue.
-First sign-in requires changing both username and password. Remove the initial
+First sign-in requires changing **both username and password**. Remove the initial
 bootstrap password from runtime configuration after setup; changing it does not
 reset an existing account.
 
@@ -258,10 +258,9 @@ starter content does not create accounts, service endpoints or credentials.
 
 Athena is the product name. Some `SNFX` identifiers remain compatibility
 contracts: existing cookies, browser storage/events, plugin IDs and RPC methods,
-environment keys, database defaults for legacy launchers, receipt markers and
+environment keys, database defaults for existing launchers, receipt markers and
 persisted ontology identifiers. They are not branding settings or a requirement
-to use `snfx.nl`. Historical release documents and NAS deployment scripts keep
-their original identities. Do not globally replace these names in an existing
+to use any particular domain. Do not globally replace these names in an existing
 installation: doing so can lose sessions/preferences or disconnect stored state
 and native integrations. Fresh managed installs already use instance-scoped
 Athena containers and the `athena` database/role.
@@ -278,19 +277,6 @@ trusted proxy; the server trusts one proxy hop. Do not expose DB, Redis, Gateway
 model or worker ports publicly. A containerized proxy needs an explicitly
 configured private network route; its loopback is not the Docker host's.
 
-Page-loading reads (settings, content, posts, presentation and sign-in session
-bootstrap) have their own 1,000-request/IP/15-minute budget. General API traffic
-uses a separate budget of the same size; sign-in retains its existing
-10-attempt/IP/15-minute limit. A general API `Too many requests` response must
-not prevent loading the site or reaching sign-in.
-
-Live camera playlists and video segments use a separate bounded pool of 6,000
-requests/IP/minute, sized for the existing 24-stream server ceiling and
-one-second segments. Playback cannot consume the general API budget or block
-Curator. Stream creation, shutdown and camera controls still use the general
-API budget; authentication, session ownership and native privacy authorization
-remain required for video delivery.
-
 Admin's Music panel manages website background audio separately from native
 Spotify/Sonos/Cast integrations. Upload audio to add a track, or remove any
 catalogue entry, including a built-in track. Built-in removals are stored in
@@ -299,11 +285,12 @@ stored audio file. Use Add beside a removed built-in track to restore it if
 its audio is still bundled. Removing the selected default switches playback to Off.
 Uploads remain in the durable instance uploads mount, not the app image.
 
-After editing runtime environment files, recreate the app (a restart alone does
-not reload Compose `env_file` values). From the installation directory:
+**Configuration change, not a passive check:** after editing runtime environment
+files, recreate only the app (a restart alone does not reload Compose `env_file`
+values). From the installation directory:
 
 ```sh
-sudo docker compose -f compose.yaml -f active-image.json up -d --wait app
+sudo docker compose -f compose.yaml -f active-image.json up -d --no-deps --wait app
 ```
 
 ## 4. Critical OpenClaw configuration
@@ -314,8 +301,8 @@ OpenClaw 2026.11.8's official `-browser` variant; the installer does not build,
 patch or upgrade its core.
 Repository plugins are mounted read-only at `/app/athena-plugins`, beneath the
 runtime's existing dependency tree. Private state remains a separate writable
-mount. `integrations/openclaw/upgrade-runtime.Dockerfile` is a legacy custom
-recipe, not the fresh-install path.
+mount. Keep the runtime image unchanged; plugin configuration is not permission
+to build a custom native runtime.
 
 The official Browser variant supplies upstream's browser runtime; verify native
 discovery and the host sandbox before enabling it. GitHub CLI is not supplied
@@ -330,26 +317,24 @@ The generated configuration deliberately uses these native contracts:
 | --- | --- |
 | `gateway.mode`, `bind`, `port` | `local`, `lan`, `18789`; reachable on the private Compose application network, no published host port |
 | `gateway.auth` | Password mode with a generated private password, shared only with app runtime configuration |
-| `agents.ownership` / `agents.entries.main` | `explicit` / native primary agent; use `agents.entries`, not legacy `agents.list` |
+| `agents.ownership` / `agents.entries.main` | `explicit` / native primary agent; use `agents.entries`, not `agents.list` |
 | `agents.defaults.workspace` | `/home/node/.openclaw/workspace` |
 | `agents.defaults.model.primary` | Your explicit `FROST_MODEL`; credentials are configured separately through native onboarding |
 | `tools.profile` | `full`; native restrictions and approvals remain authoritative |
 | `tools.toolSearch` | `{ "enabled": true, "mode": "tools" }`; discover deferred tools, inspect schema, invoke exact returned IDs |
 | `skills.workshop.autonomous.mode` | `off` on fresh installs of the pinned stock 11.8 image; operator-selected learning policy |
-| Presentation transport | Bundled `browser` and `snfx-board-publisher` selected; publisher in native-primary mode at private `http://app:3000/api/frost/boards`, no legacy knowledge sync or automatic specialist publishing |
+| Presentation transport | Bundled `browser` and `snfx-board-publisher` selected; publisher in native-primary mode at private `http://app:3000/api/frost/boards`; no automatic specialist publishing |
 | Optional tools | `browser` and source-generated `pulse_boards_refresh` selected; current-invocation permission checks remain required |
 | Other plugins | Not enabled by bundling; add selected load paths, enable entries, and grant selected optional tools through native policy |
 
-Workshop configuration is release-specific. The pinned stock 2026.11.8 reads
-`skills.workshop`; stock 2026.11.10 instead reads
-`plugins.entries.skill-workshop.config`. Do not copy the newer plugin key into
-the pinned installer. Candidate generation preserves supplied learning policy
-without enabling it, changing plugin access, or migrating retired keys.
-Use the installed release's supported configuration owner and validate its
-schema before an operator-requested change.
+For this pinned stock image, Workshop uses `skills.workshop` and starts **off**.
+Keep any change operator-selected and validate it with the installed runtime.
+If you independently select a different stock release, use that release's
+supported schema; an app update does not migrate native learning policy.
 
 From the installation directory, use the installed CLI, not an unrelated host
-version. These commands do not print the full credential-bearing config:
+version. These are read-only configuration/model/health checks, not provider
+login or acceptance; they do not print the full credential-bearing config:
 
 ```sh
 sudo docker compose -f compose.yaml -f active-image.json exec gateway \
@@ -444,94 +429,45 @@ URL-bound MCP bearer credentials remain with Admin/the service operator.
 Monitoring does not join networks, publish ports, rewrite endpoints or grant
 chat-tool access.
 
-`MCPOSTAT` and `LINKSTAT` failures report bounded phase/reason codes such as
-`initialize_dns_not_found`, `tools_list_http_401`, `tools_list_bad_body` and
-`cleanup_http_500`, without URLs, tokens, accounts or upstream exception text.
-The primary probe reason is retained when session cleanup also fails; the
-private logger records the separate `cleanupCode`. Unknown evidence never
-becomes a zero route count or a disconnected account.
-
-Direct WhatsApp monitoring requires the confirmed multiplexing proxy and exactly one
-catalogued `get_connection_status` tool with a read-only annotation and an empty
-object input schema. Only that status read is called. Plain and stock
-check/cross-decorated `Connected: Yes/No` lines are accepted; missing or
-contradictory markers fail closed. Account details and message/chat statistics
-are not emitted. Signal's separate configured `/v1/accounts` read reports only
-whether an account is registered; MCP catalogue availability is independent
-of account registration, history access and send/delivery readiness.
-
-**Existing authenticated hub (explicit opt-in):** in Admin's Platform connection
+**Authenticated hub (explicit opt-in):** in Admin's Platform connection
 monitoring, select `hub`, select its existing enabled MCP server ID, and enter
 exact upstream **names** from that hub's `/healthz` response. Cluster labels are
-not upstream identities and can be shared. The source must be the origin's
+not upstream identities. The source must be the origin's
 `/mcp` endpoint, without query/fragment or URL credentials. Its bearer credential
 must already be saved through MCP settings, bound to that exact endpoint URL.
 Monitoring neither creates credentials nor changes provider tool-delivery flags.
 Absent source selection retains `direct` behavior; there is no automatic fallback.
 
-The private Admin integrations update has this generic contract (substitute the
-operator-selected server ID and upstream names, preserving unrelated settings):
+Qualify all selected upstream names before changing the collection's source mode;
+direct and hub modes do not mix within one collection. Preserve unrelated
+settings, including `groupIds`, `enabled`, `intervalMs`, `host`, `signalEnabled`
+and `whatsappMultiplexed`. Changing group selection or enabling a monitor is a
+separate operator choice, not a save-time default.
 
-```json
-{
-  "connectionMonitoring": {
-    "sourceKind": "hub",
-    "sourceServerId": "selected-hub"
-  }
-}
-```
+WhatsApp reads only one verified read-only, non-destructive, empty-input status
+tool: `get_connection_status` in confirmed direct multiplexed mode, or
+`whatsapp__get_connection_status` in hub mode. Missing/contradictory connection
+markers fail explicitly; no message/history reads occur. Signal registration
+uses its separately configured `/v1/accounts` read when `signalEnabled` is true.
+Preserve that selection when changing monitoring sources; when disabled,
+registration remains unknown even if the hub is ready.
 
-The partial mapping preserves the existing `groupIds`, including other selected
-groups such as Media. Change that list only on an explicit operator selection,
-using exact hub upstream names. Qualify all selected names on
-the chosen hub before changing the global source mode. This mode does not mix
-direct and hub sources within one collection. Preserve existing `enabled`,
-`intervalMs`, `host`, `signalEnabled` and `whatsappMultiplexed`; none is a required
-mapping change. If monitoring was disabled, enable it only on the operator's
-explicit selection, not as a save-time default.
+Hub health must identify each requested upstream exactly once, with valid
+`ready`, `connecting` or `failed` evidence and an integer tool count from 0 to
+1000. Failed/connecting observations have unknown route counts, not fabricated
+zeros. Requests are bounded to 10 seconds/1 MiB, reject redirects and support
+cancellation; cleanup has a separate 3-second deadline. Health requires an HTTP
+`Date` at most 30 seconds old and no future date or positive/invalid `Age`.
+These freshness checks do not prove cryptographic replay resistance or upstream
+application liveness. `observed_at` is the local observation time;
+`connected_at` is the source's valid `lastConnectedAt`, which may be much earlier.
 
-Partial saves preserve the mapping and unrelated controls. `whatsappMultiplexed` confirms only direct
-mode; hub mode authorizes exactly `whatsapp__get_connection_status` after checking
-one read-only, non-destructive, empty-input catalogue schema. It never calls a
-bare status name, account-list tool, message/history tool or arbitrary tool.
-When `signalEnabled` is already true, hub mode retains its independent existing
-`/v1/accounts` registered-account read and private Signal API configuration.
-Setting it false would deliberately disable that read, not merely select the
-hub, so do not reset it as part of the mapping migration. When false, Signal
-registration remains unknown even if its hub upstream is ready. Enable a new
-independent registration read only after separately qualifying its configuration.
-
-Hub reads use `/healthz` at the **explicitly selected** source origin, never a
-rewritten group endpoint or aggregate MCP tool count. Each requested name must
-appear exactly once, with a supported `ready`, `connecting` or `failed` state,
-an integer tool count from 0 through 1000, and valid connection-establishment
-evidence. Ready maps to `available` with that upstream's count; failed maps to
-`unavailable`, connecting to `unknown`, both with unknown routes. Absent,
-duplicate, unsupported or contradictory evidence rejects with bounded
-`hub_health_*` reasons. Raw upstream URLs, errors and cluster metadata are not
-emitted or persisted.
-
-Every request/body is bounded by 10 seconds and 1 MiB, with cancellation and
-redirect rejection; MCP session cleanup has a separate 3-second deadline.
-Health requests bypass caches and require a valid HTTP `Date` no more than
-30 seconds old, not in the future, and no positive/invalid `Age`. A cached or
-replayed **dated** stale response rejects; unchanged responses within the same
-HTTP Date second remain valid. Stock health provides no challenge echo,
-signed observation or independently changing poll sequence: these controls do
-not certify cryptographic replay resistance or upstream application liveness.
-`observed_at` is the local completion of the authenticated HTTP observation;
-`connected_at` is the source's `lastConnectedAt`, not the latest telemetry.
-A healthy long-lived connection is not rejected just because it was established
-long ago. Future/invalid establishment timestamps reject; ready requires one.
-
-After the normal app-owner deployment and private Admin save, read settings back
-without exposing credentials and verify ordinary app-emitted per-group
-`MCPOSTAT` and separate WhatsApp `LINKSTAT` observations. Qualify absent/duplicate
-identity, stale evidence, invalid counts, schema rejection, failed authentication
-and cancellation through inert fixtures, not live configuration changes.
-Source tests or a temporary read-only candidate probe are not deployed collector
-acceptance. Hub readiness/WhatsApp linkage do not establish Signal registration,
-personal-history authority, send permissions or delivery.
+Read saved settings back privately and verify the app's ordinary per-group
+`MCPOSTAT` and WhatsApp `LINKSTAT` observations. Failures use bounded reason
+codes, not private URLs/tokens/account data; unknown evidence stays unknown.
+Use inert fixtures for failure/cancellation controls, not live configuration
+changes. A temporary probe or healthy catalogue is not deployed acceptance,
+Signal registration, personal-history authority, send permission or delivery.
 
 ### Board automations and AI Browser acceptance
 
@@ -590,8 +526,9 @@ Preparation is not acceptance and does not enable a schedule. Review each
 returned native ID, run one explicitly chosen bounded acceptance through the
 native CLI/UI, check exact source-backed publication receipts and both executive
 and Markdown rendering, then enable only the accepted IDs with the installed
-`cron enable <id>` command. Do not copy production schedules, native databases,
-grants, old boards or a full historical Frost workspace.
+`cron enable <id>` command. That changes scheduling and authorizes future runs.
+Do not copy another installation's schedules, native databases, grants, boards
+or private workspace.
 
 For Browser, check the actual installed native executable and render under
 the container's intended sandbox settings:
@@ -605,8 +542,8 @@ render witness and a missing-executable rejecting control. It does not change
 seccomp, capabilities, device grants or `browser.noSandbox`. Docker's default
 sandbox can fail on some hosts; treat that as a blocked prerequisite and use
 the separately reviewed [sandbox provisioning guidance](frost-rebuild.md),
-never an automatic `--no-sandbox` fallback. Historical custom-image build
-results are not acceptance evidence for the selected stock image.
+never an automatic `--no-sandbox` fallback. Qualify the actual selected stock
+image, not a different build.
 
 Qualify each selected plugin against the installed upstream SDK and its native
 current-invocation/permission callbacks. Merely declaring plugins or
@@ -637,7 +574,7 @@ The installer copies these eight files byte-for-byte into the private workspace:
 | `frost-toolsuse.md` | Tool schemas, Browser and execution/presentation methods |
 | `frost-memory-strategy.md` | Selective recall, Keeper, grounding and learning |
 
-The requested `frost.md` is **`FROST.md`** in this repository. Do not create a
+The filename is **`FROST.md`**, not `frost.md`. Do not create a
 lowercase duplicate. Native bootstrap reads `AGENTS.md`, `SOUL.md`,
 `IDENTITY.md` and `USER.md`; `FROST.md` and the three method files are on-demand
 detail. A link does not load a file. Confirm installed loader/hooks and worker
@@ -646,14 +583,13 @@ filters before moving required guidance out of bootstrap.
 Athena owns authentication, transport, UX and presentation. OpenClaw owns
 reasoning, sessions, tools, skills, memory, delegation and execution. Markdown
 does not grant permissions. Keep each rule in its canonical owner rather than
-adding routers, legacy persona boundaries or copies in every file.
+adding routers, persona boundaries or copies in every file.
 
 Personalize only the private workspace through supported native file APIs,
 preserving revisions and readback. Do not edit committed generic templates to
 encode a deployment. Existing private identity/personality/preferences must not
-be overwritten. `native-guidance/scripts/frost-guidance.py` is retired and
-inert; the historical `frost-core/` staged-rebuild generator is not the live
-workspace owner. File edits do not replace guidance already injected into an
+be overwritten. The private native workspace is the live guidance owner.
+File edits do not replace guidance already injected into an
 active turn; verify a fresh session's loaded guidance.
 
 ## 6. Complete the selected optional services
@@ -682,8 +618,7 @@ voice input.
 Configure transcription, TTS, voice and optional writing/embedding models in
 Admin's AI/voice/integration settings. XTTS uses the configured `coquiTtsUrl`
 (or private `COQUI_TTS_URL` fallback); the health probe is `/speakers`, **not**
-`/health`. Supply your own licensed voice resources; the original custom voice
-is not provisioned by this repository. Kokoro fallback needs its own
+`/health`. Supply your own licensed voice resources. Kokoro fallback needs its own
 `KOKORO_TTS_URL` and an actually installed `TTS_FALLBACK_VOICE`.
 `FROST_ENABLED` controls custom XTTS routing, not whether the native Gateway is
 enabled. Inspect the reported TTS provider/fallback rather than treating any
@@ -696,7 +631,7 @@ is persisted in the instance database as `voiceTextRetentionDays`. Expired text
 is removed at application startup, when the setting is saved, and during the
 six-hour cleanup; Admin log reads also hide expired excerpts between cleanups.
 Acoustic measurements retain their existing separate row cap. New console and
-fallback-file logs omit transcript text. This policy does not erase historical
+fallback-file logs omit transcript text. This policy does not erase existing
 Docker/Loki copies or govern native conversation and memory retention.
 
 Saved conversations are separate from those diagnostic excerpts. Athena's
@@ -715,7 +650,7 @@ Deploy SearXNG with JSON in `search.formats` and `server.method: "GET"`.
 Follow [the official-plugin configuration guide](openclaw-searxng-plugin.md):
 provide `SEARXNG_BASE_URL` to the **Gateway** and install/configure the official
 `searxng` plugin. The repository helper changes native configuration and may
-migrate a legacy route; review its steps before using it on an existing Gateway.
+change an existing search route; review its steps before using it on a Gateway.
 Athena's optional direct search also needs its own configured endpoint.
 Neither SearXNG nor the Gateway implies an MCP hub: deploy/configure MCP servers
 only for integrations you actually select.
@@ -731,32 +666,21 @@ client settings do not secure an anonymous server or change native OpenClaw tool
 Use HTTPS outside a trusted private network; authenticated requests do not follow
 HTTP redirects.
 
-For existing custom hub/media services, the reusable adapter and source patch in
-`integrations/mcp-service-auth/` use the stock MCP SDK bearer middleware. Copy the
-adapter to each service's `src/serviceBearer.ts`, apply the reviewed patch with
-`git apply --recount` to
-matching source, and run that service's build/tests before recreating it. Set
-`MCP_AUTH_FILE` to a read-only private JSON secret containing `token` (at least 32
-characters). Omit `expiresAt` for a credential with no automatic expiry. An
-explicit `expiresAt` must be future Unix seconds and enables SDK expiry checks.
-Revoke or rotate credentials when needed by replacing the private server file,
-recreating the service, and updating each legitimate client's saved token.
-Do not commit this file or put it in a build context. Protect health probes with
-the same credential. Hub upstreams may use `bearerTokenFile` for a matching
-private credential file, including authenticated SSE and HTTP requests.
-Remove published MCP ports only after configuring persistent private Docker
-connections and updating all active callers. Networking is not authentication;
-the adapter protects all routes and does not replace native tool permissions.
+Use each selected stock MCP service's supported private authentication and
+deployment configuration; do not patch its image to complete onboarding.
+For an independently maintained custom service, its owner can consult the
+[MCP authentication source](../integrations/mcp-service-auth/);
+that adapter is not a complete service or an instruction to modify OpenClaw.
+Keep secrets out of source/build contexts and protect health probes too.
+Configure persistent private routing and all active callers before withdrawing
+published ports. Networking is not authentication. Unauthenticated proxies must
+remain on a trusted, unpublished backend network.
+
 Keep OpenClaw's direct MCP server IDs, enabled states and tool filters unchanged.
-Use stock native configuration for private endpoints and required bearer headers;
-do not redirect native tools through Athena's hub. Persist network memberships in
-the actual deployment manager as well as any reusable Compose definition.
-Unmodified proxies without authentication must remain on a trusted, unpublished
-backend network; Athena only needs access to the authenticated hub frontend.
-Existing watchdogs must use private authenticated probes, not the removed host
-ports. The reusable `probe.mjs` runs inside the hardened hub with its existing SDK,
-checks full upstream readiness and a real nonempty tool catalogue, and emits only
-counts and catalogue hashes. Test the probe directly, without triggering alerts.
+Use stock native configuration for private endpoints and bearer headers;
+do not redirect native tools through Athena's monitoring hub. Persist network
+memberships in the actual deployment manager. Qualify authenticated status and
+a real nonempty catalogue without triggering watchdog alerts or real actions.
 
 Home Assistant needs your authorized native/MCP integration and explicit Admin
 widget entity mapping. UniFi/Portainer need their own endpoints, certificate
@@ -830,9 +754,8 @@ token and the existing network-isolation contract, plus app
 dedicated 64-hex `token` and optional `apiKey` for an **existing** model endpoint.
 The installer reuses the repository's isolated Browser recipe and private env
 file, not another planner service. Do not remove a live cutover-enabled worker
-until its native replacement's actual UI path is accepted. The legacy Compose
-is not a fresh-install template and its retired collector/controller starts
-must not be resurrected after migration.
+until its native replacement's actual UI path is accepted. Do not start
+unselected collectors, controllers or other services from alternate templates.
 
 Monitoring backends, home automation, media managers, reverse proxies and
 release publishing are operator infrastructure, not hidden core dependencies.
@@ -846,7 +769,7 @@ From the installation directory, inspect selected service health:
 
 ```sh
 sudo docker compose -f compose.yaml -f active-image.json ps
-curl --fail --silent --show-error http://127.0.0.1:9900/api/health
+curl --fail --silent --show-error http://localhost:9900/api/health
 ```
 
 Check command exit codes and the response body (`status: "ok"`), not only HTTP
@@ -867,10 +790,22 @@ Before calling a selected capability ready, verify its actual outcome:
 | Keeper / RAG | Actual schema/extension capability checks and bounded fixture read/index/retrieval, not plugin presence or keyword fallback |
 | Optional services | Authorized read-only status from the selected account/source, with omitted sources visibly unavailable; no fabricated zero/healthy values |
 
+The commands above inspect status; they do not run models, create backups or
+prove persistence. Any acceptance run or container recreation is a separate,
+operator-approved action affecting only the selected capability.
+
 Recheck persistence after recreating only the intended containers. Back up
 PostgreSQL and app files/secrets together, retain encryption keys and device
 pairing, and separately back up native state, selected worker state and any
 non-reproducible model/voice resources. Qualify restoration in an isolated target.
+Keep the newest **verified, usable restore point for each component/service**,
+not simply the newest file. Athena's recorded image, database, files and keys
+must remain a compatible set. Independent database/extension, native and other
+service owners must retain their own compatible state, configuration and image
+references. Verify required artifacts, checksums, key availability and actual
+restore usability before deleting older copies. Do not delete the last usable
+restore point or its required image; no blanket prune or automatic chat purge
+is part of onboarding. See [safe retention](athena-lifecycle.md#safe-retention).
 Never use `down --volumes`, delete state, or restore over live services as a
 normal update or acceptance test.
 
@@ -879,14 +814,14 @@ Keep all reusable examples generic. Store ordinary instance settings in Admin
 in private local configuration with restricted permissions. Do not reuse tokens
 between services, publish OAuth caches, include private workspace files in build
 contexts, or paste credentials into AI prompts. `.env.example` is a variable
-reference, **not** a ready-to-load full-stack config; it also describes legacy
-deployment paths. Do not bulk-copy it over generated runtime configuration.
+reference, **not** a ready-to-load full-stack config. Do not bulk-copy it over
+generated runtime configuration.
 
 Before sharing changes, inspect the actual diff and run `npm run scan:secrets`
 after dependencies are available. The scan is an offline credential check, not
 a guarantee that prose contains no personal information; manually review names,
 addresses, account identifiers, LAN topology and screenshots too. This guide
-does not certify or erase private information in historical Git commits.
+does not certify or erase private information in Git commits.
 Hand off a **redacted** service inventory showing selected, omitted and blocked
 capabilities, image/version identifiers, configuration ownership, backup
 locations without credentials, and the actual acceptance outcomes. Never

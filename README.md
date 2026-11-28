@@ -38,7 +38,7 @@ sudo node scripts/athena-install.js --local /srv/athena 9900 --start
 
 The installer builds Athena and starts it with PostgreSQL and Redis, private
 database/cache networking, persistent storage and generated credentials.
-Open **http://127.0.0.1:9900** on the host when it finishes; use an HTTPS reverse
+Open **http://localhost:9900** on the host when it finishes; use an HTTPS reverse
 proxy for remote access. The
 [installation guide](docs/athena-lifecycle.md) also covers signed releases
 and updates; no public release feed is required for a local build.
@@ -70,18 +70,20 @@ never copies another instance's schedules or starts a model run.
 
 After installation:
 
-1. Sign in with the generated admin credentials and change your password.
-2. Set your instance's identity and appearance in **Admin**.
-3. Connect your own OpenClaw, speech services and other integrations.
+1. Read the generated admin credentials locally from `state/secrets/runtime.env`.
+   Sign in and change **both username and password**, then remove the bootstrap
+   password from private runtime configuration. Never paste it into chat or logs.
+2. Set your instance's identity and appearance in **Admin**, and replace the
+   sample website content in **Site Content**.
+3. Configure and verify only your selected integrations before enabling them.
 
 **Existing installation?** Keep your data and configuration. The installer
 refuses nonempty destinations; it is not an upgrade shortcut.
 
 The root `docker-compose.yml` is the generic app + database + cache template.
 Use the installer rather than a bare `compose up`: it creates the secrets,
-prepares storage and initializes the schema. The older NAS topology lives in
-`docker-compose.legacy.yml` for existing deployments. Your future self would
-appreciate fewer surprise containers.
+prepares storage and initializes the schema. Existing installations must keep
+their reviewed topology and use the lifecycle guide, not this fresh bootstrap.
 
 ## Your instance, your settings
 
@@ -95,8 +97,11 @@ services retain their own lifecycle owners. Custom MCP services/bridges need
 their own recorded source revision and build recipe; an Athena restore does not
 recreate them. See [source/version ownership](docs/full-stack-setup.md#source-and-version-ownership).
 
-Keep backups of both PostgreSQL and persistent files, including encryption keys.
-A database backup without its key is a very committed way to forget a password.
+Keep the newest **verified, usable restore point for each component**. Athena's
+app image, database, persistent files and encryption keys must form a compatible
+set; native and independent services need their own recovery plans. Verify that
+set and its required image references before deleting older copies. App updates
+do not prune backups or native chat history.
 
 ## Working on Athena
 
