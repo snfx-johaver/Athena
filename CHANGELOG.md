@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.69.1](https://github.com/snfx-johaver/Athena/compare/v5.69.0...v5.69.1) (2026-11-28)
+
+
+### Fixed
+
+* **frost:** refine widget motion, compact controls and Car presentation ([b40f787](https://github.com/snfx-johaver/Athena/commit/b40f7876fc69c460e6fc4a872b40405f5a07d1c3))
+* **frost:** support deliberate native saved-chat deletion ([#413](https://github.com/snfx-johaver/Athena/issues/413)) ([bcdf066](https://github.com/snfx-johaver/Athena/commit/bcdf066da55834e50e77e80b3fc4b124faa90d94))
+* **monitoring:** preserve redacted failures and stock WhatsApp status ([d12e2cd](https://github.com/snfx-johaver/Athena/commit/d12e2cd4cb722096a3b481144669a11d99e42bff))
+* **monitoring:** select authenticated hub group evidence ([#417](https://github.com/snfx-johaver/Athena/issues/417)) ([4a91808](https://github.com/snfx-johaver/Athena/commit/4a91808d532294b7ed53252bd3065d9d9821e97e))
+* **updates:** preserve truthful deployment provenance ([#412](https://github.com/snfx-johaver/Athena/issues/412)) ([018acdf](https://github.com/snfx-johaver/Athena/commit/018acdf722973f6baeab9607eaace384479dec9d))
+* **voice:** bound readout latency and normalize spoken technical text ([0c2bad9](https://github.com/snfx-johaver/Athena/commit/0c2bad985bc571031d64f86c7bc1bd088ddf6bdf))
+
+
+### Changed
+
+* integrate qualified cleanup and refresh outstanding review ([#414](https://github.com/snfx-johaver/Athena/issues/414)) ([81535eb](https://github.com/snfx-johaver/Athena/commit/81535ebf165278cc29c1c790bfdfcf775f7442ae))
+
 ## [5.69.0](https://github.com/snfx-johaver/Athena/compare/v5.68.1...v5.69.0) (2026-11-27)
 
 
