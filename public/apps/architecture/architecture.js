@@ -918,11 +918,11 @@
     const model = Object.assign(initialState(), { topology, status, dialogTitleId: 'frost-routing-component-title' });
     Object.assign(model.routing, {
       scope: 'routing',
-      mode: 'flat',
+      mode: '3d',
       angle: 0,
       tilt: 24,
       zoom: 1,
-      fit: true,
+      fit: false,
       embedded: true,
     });
     const graph = currentGraph(model);

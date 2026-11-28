@@ -98,8 +98,42 @@
     let camera = homeCamera(), history = [], raf = 0, destroyed = false, motion = true, panMode = false;
     let points = new Map(), pointers = new Map(), gesture = null, wheelAt = 0;
     let suppressClick = false, resizeObserver, resizeFrame = 0;
+    let orbitFrame = 0, orbitAt = null, interactionAt = -Infinity, visible = true;
     const abort = new AbortController();
     const listen = (target, event, fn, extra = {}) => target.addEventListener(event, fn, { signal: abort.signal, ...extra });
+    function syncOrbit() {
+      if (destroyed || !visible || document.hidden || !motion || media.matches) {
+        cancelAnimationFrame(orbitFrame);
+        orbitFrame = 0;
+        orbitAt = null;
+      } else if (!orbitFrame) {
+        orbitFrame = requestAnimationFrame(orbit);
+      }
+    }
+    function orbit(now) {
+      orbitFrame = 0;
+      if (destroyed || !host.isConnected) return;
+      if (orbitAt === null) orbitAt = now;
+      const elapsed = now - orbitAt;
+      if (elapsed >= 33) {
+        orbitAt = now;
+        if (visible && !document.hidden && motion && !media.matches
+            && !pointers.size && !raf && now - interactionAt >= 800) {
+          camera.yaw = (camera.yaw + Math.min(elapsed, 100) * .00004) % (Math.PI * 2);
+          draw();
+        }
+      }
+      syncOrbit();
+    }
+    for (const event of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'wheel', 'keydown']) {
+      listen(surface, event, () => { interactionAt = performance.now(); }, { capture: true, passive: true });
+    }
+    listen(document, 'visibilitychange', syncOrbit);
+    const visibilityObserver = new IntersectionObserver(entries => {
+      visible = entries.some(entry => entry.isIntersecting);
+      syncOrbit();
+    });
+    visibilityObserver.observe(host);
     function homeCamera() { return { x: 0, y: 0, z: 0, yaw: -.12, pitch: .18, distance: 2200 }; }
     function dimensions() {
       return { width: svg.clientWidth || stage.clientWidth || 1000,
@@ -379,7 +413,7 @@
       }
       if (action === 'motion') {
         motion = !motion; button.textContent = motion ? 'Pause motion' : 'Resume motion';
-        button.setAttribute('aria-pressed', String(!motion)); draw();
+        button.setAttribute('aria-pressed', String(!motion)); draw(); syncOrbit();
       }
       if (action === 'orbit' || action === 'pan') {
         panMode = action === 'pan';
@@ -437,7 +471,10 @@
       }
     }
     listen(svg, 'pointerup', release); listen(svg, 'pointercancel', release);
-    listen(svg, 'lostpointercapture', e => { pointers.delete(e.pointerId); startGesture(); });
+    listen(svg, 'lostpointercapture', e => {
+      if (e.target !== svg) return;
+      pointers.delete(e.pointerId); startGesture();
+    });
     listen(svg, 'pointerleave', () => { if (!pointers.size && hovered) { hovered = null; draw(); } });
     listen(svg, 'contextmenu', e => e.preventDefault());
     listen(svg, 'wheel', e => {
@@ -461,7 +498,7 @@
       else camera.pitch = clamp(camera.pitch + direction * .1, -1.35, 1.35);
       draw();
     });
-    listen(media, 'change', draw);
+    listen(media, 'change', () => { draw(); syncOrbit(); });
     resizeObserver = new ResizeObserver(() => {
       if (resizeFrame) return;
       resizeFrame = requestAnimationFrame(() => {
@@ -472,6 +509,7 @@
     });
     resizeObserver.observe(svg);
     update(options);
+    syncOrbit();
     return {
       update,
       focusComponent(id) {
@@ -481,6 +519,7 @@
       },
       destroy() {
         destroyed = true; stopFlight(); abort.abort(); resizeObserver.disconnect();
+        visibilityObserver.disconnect(); syncOrbit();
         cancelAnimationFrame(resizeFrame); pointers.clear(); host.innerHTML = '';
       },
     };

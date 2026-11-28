@@ -69,7 +69,7 @@ test('docked dimensions round-trip through server and client validators without 
   }
 });
 
-test('theme dial rotates while dragging, commits only the final theme and rolls back cancelled rotation', async () => {
+test('theme dial supports touch dragging and tapping, commits only the final theme and rolls back cancelled rotation', async () => {
   const dom = fixtureDom();
   const create = dom.document.createElement;
   dom.document.createElement = tag => {
@@ -95,7 +95,7 @@ test('theme dial rotates while dragging, commits only the final theme and rolls 
   dial.setPointerCapture = id => captures.add(id);
   dial.hasPointerCapture = id => captures.has(id);
   dial.releasePointerCapture = id => captures.delete(id);
-  const event = (type, extra) => dial.fire(type, { type, pointerId: 1, button: 0, ...extra });
+  const event = (type, extra) => dial.fire(type, { type, pointerType: 'touch', pointerId: 1, button: 0, ...extra });
   const choice = dial.querySelector('.frost-theme-choice');
   event('pointerdown', { clientX: 100, clientY: 0 });
   assert.equal(captures.size, 0, 'An ordinary choice click must not be retargeted to the dial');
@@ -104,6 +104,9 @@ test('theme dial rotates while dragging, commits only the final theme and rolls 
   event('pointerdown', { clientX: 100, clientY: 0 });
   event('pointermove', { clientX: 0, clientY: 100 });
   assert.equal(dial.classList.contains('is-rotating'), true);
+  event('lostpointercapture', { target: choice });
+  assert.equal(dial.classList.contains('is-rotating'), true, 'Transferring implicit touch capture from a choice must not cancel the dial drag');
+  assert.equal(captures.size, 1);
   assert.equal(writes, 0);
   event('pointerup', { clientX: 0, clientY: 100 });
   await settle();
@@ -121,6 +124,13 @@ test('theme dial rotates while dragging, commits only the final theme and rolls 
   await settle();
   assert.equal(selected, 'fourth');
   assert.equal(writes, 2);
+  const firstChoice = dial.querySelector('[aria-label="Use first theme"]');
+  event('pointerdown', { clientX: 100, clientY: 0, target: firstChoice });
+  event('pointerup', { clientX: 100, clientY: 0, target: firstChoice });
+  firstChoice.fire('click');
+  await settle();
+  assert.equal(selected, 'first', 'A touch tap still selects its button after a cancelled rotation');
+  assert.equal(writes, 3);
 });
 
 test('usage polling retains its refresh deadline through repeated visible geometry notifications', async () => {
