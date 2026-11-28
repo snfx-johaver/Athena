@@ -1569,6 +1569,7 @@ snfx-online/
 
   lib/                        Shared modules (COPYed into the image)
     boardFramework.js         Board framework
+    builtInAssetAliases.js    Exact built-in asset compatibility routes and catalogue choices
     cameraLiveStreams.js      Certificate-pinned native camera stream transport
     chatProviderPolicy.js     Chat provider policy
     socialInsights.js         Read-only GA4/LinkedIn reporting, validation and owner-scoped cache
@@ -1791,6 +1792,7 @@ snfx-online/
 
   migrate/
     schema.sql                Idempotent PostgreSQL DDL
+    socialSchema.js           Canonical social DDL section reader for boot migrations
     008_account_security.sql  MFA, passkeys, single-use challenges and scoped token storage
     run.js                    Migration CLI (dry-run, verify, phased)
     platform.js               Transactional schema-only lifecycle migration; no legacy content import
