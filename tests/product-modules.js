@@ -193,6 +193,7 @@ function collectorSettingsCases() {
     mcpServers: [{ id: 'whatsapp', url: 'https://proxy.example.test/mcp', enabled: false }],
   }, { connectionMonitoring: { enabled: true, groupIds: ['whatsapp'], whatsappMultiplexed: true, signalEnabled: true } });
   const result = connectionCollectorConfig(integrations, { SIGNAL_API_URL: 'https://signal.example.test', SIGNAL_API_TOKEN: 'private' });
+  assert.equal(integrations.connectionMonitoring.sourceKind, 'direct', 'existing selections never auto-select a hub');
   assert.deepEqual(result.groups, [{ id: 'whatsapp', url: 'https://proxy.example.test/mcp', multiplexed: true }]);
   assert.equal(integrations.mcpServers[0].enabled, false, 'independent monitoring never grants chat tool delivery');
   assert.equal(result.signal.bearerToken, 'private');
@@ -206,6 +207,46 @@ function collectorSettingsCases() {
   integrations.mcpServers[0].url = 'https://replacement.example.test/mcp';
   assert.equal(Object.hasOwn(connectionCollectorConfig(integrations, { SIGNAL_API_URL: 'https://signal.example.test' })
     .groups[0], 'bearerToken'), false, 'a replacement endpoint must not receive the previous endpoint credential');
+  const hub = applyCollectorSettings({
+    mcpServers: [{ id: 'selected-hub', url: 'https://hub.example.test/mcp', enabled: true }],
+    mcpBearerTokens: JSON.stringify({ 'selected-hub': { url: 'https://hub.example.test/mcp', token: 'fixture-token' } }),
+  }, { connectionMonitoring: { enabled: true, sourceKind: 'hub', sourceServerId: 'selected-hub',
+    groupIds: ['ollama', 'postgres', 'signal', 'whatsapp'] } });
+  assert.deepEqual(connectionCollectorConfig(hub, {}).groups, ['ollama', 'postgres', 'signal', 'whatsapp'].map(id => ({
+    id, sourceKind: 'hub', url: 'https://hub.example.test/mcp', bearerToken: 'fixture-token',
+  })));
+  assert.equal(applyCollectorSettings(hub, { connectionMonitoring: { intervalMs: 60000 } })
+    .connectionMonitoring.sourceServerId, 'selected-hub', 'partial saves preserve the explicit mapping');
+  const retained = applyCollectorSettings({
+    ...hub, connectionMonitoring: { enabled: true, groupIds: ['ollama', 'postgres', 'signal', 'whatsapp'],
+      intervalMs: 45000, host: 'selected-label', signalEnabled: true, whatsappMultiplexed: true },
+  }, { connectionMonitoring: { sourceKind: 'hub', sourceServerId: 'selected-hub' } });
+  const retainedConfig = connectionCollectorConfig(retained, {
+    SIGNAL_API_URL: 'https://signal.example.test', SIGNAL_API_TOKEN: 'fixture-signal-token',
+  });
+  assert.equal(retainedConfig.intervalMs, 45000);
+  assert.equal(retainedConfig.host, 'selected-label');
+  assert.deepEqual(retainedConfig.signal, { url: 'https://signal.example.test', bearerToken: 'fixture-signal-token' });
+  assert.equal(retained.connectionMonitoring.whatsappMultiplexed, true);
+  for (const change of [
+    value => { value.mcpServers[0].enabled = false; },
+    value => { value.mcpServers.push({ ...value.mcpServers[0] }); },
+    value => { value.mcpServers[0].url = 'https://replacement.example.test/mcp'; },
+    value => { delete value.mcpBearerTokens; },
+    value => { value.connectionMonitoring.sourceServerId = 'missing'; },
+    value => { value.mcpServers[0].url = 'https://hub.example.test/servers/whatsapp/mcp';
+      value.mcpBearerTokens = JSON.stringify({ 'selected-hub': { url: value.mcpServers[0].url, token: 'fixture-token' } }); },
+  ]) {
+    const value = structuredClone(hub);
+    change(value);
+    assert.throws(() => connectionCollectorConfig(value, {}), { code: 'COLLECTOR_INVALID_INPUT' });
+  }
+  for (const value of [
+    { sourceKind: 'automatic' }, { sourceKind: 'hub', groupIds: ['ollama'] },
+    { sourceKind: 'hub', sourceServerId: 'selected-hub', groupIds: [] },
+    { sourceKind: 'hub', sourceServerId: 'selected-hub', groupIds: ['ollama', 'ollama'] },
+  ]) assert.throws(() => applyCollectorSettings({}, { connectionMonitoring: value }),
+    { code: 'COLLECTOR_INVALID_INPUT' });
 }
 
 async function installedSchemaCases() {

@@ -443,7 +443,7 @@ The primary probe reason is retained when session cleanup also fails; the
 private logger records the separate `cleanupCode`. Unknown evidence never
 becomes a zero route count or a disconnected account.
 
-WhatsApp monitoring requires the confirmed multiplexing proxy and exactly one
+Direct WhatsApp monitoring requires the confirmed multiplexing proxy and exactly one
 catalogued `get_connection_status` tool with a read-only annotation and an empty
 object input schema. Only that status read is called. Plain and stock
 check/cross-decorated `Connected: Yes/No` lines are accepted; missing or
@@ -451,6 +451,79 @@ contradictory markers fail closed. Account details and message/chat statistics
 are not emitted. Signal's separate configured `/v1/accounts` read reports only
 whether an account is registered; MCP catalogue availability is independent
 of account registration, history access and send/delivery readiness.
+
+**Existing authenticated hub (explicit opt-in):** in Admin's Platform connection
+monitoring, select `hub`, select its existing enabled MCP server ID, and enter
+exact upstream **names** from that hub's `/healthz` response. Cluster labels are
+not upstream identities and can be shared. The source must be the origin's
+`/mcp` endpoint, without query/fragment or URL credentials. Its bearer credential
+must already be saved through MCP settings, bound to that exact endpoint URL.
+Monitoring neither creates credentials nor changes provider tool-delivery flags.
+Absent source selection retains `direct` behavior; there is no automatic fallback.
+
+The private Admin integrations update has this generic contract (substitute the
+operator-selected server ID and upstream names, preserving unrelated settings):
+
+```json
+{
+  "connectionMonitoring": {
+    "sourceKind": "hub",
+    "sourceServerId": "selected-hub",
+    "groupIds": ["ollama", "postgres", "signal", "whatsapp"]
+  }
+}
+```
+
+Omit `groupIds` too if the existing selection already contains the intended exact
+upstream names. Preserve other selected groups; qualify all selected names on
+the chosen hub before changing the global source mode. This mode does not mix
+direct and hub sources within one collection. Preserve existing `enabled`,
+`intervalMs`, `host`, `signalEnabled` and `whatsappMultiplexed`; none is a required
+mapping change. If monitoring was disabled, enable it only on the operator's
+explicit selection, not as a save-time default.
+
+Partial saves preserve the mapping and unrelated controls. `whatsappMultiplexed` confirms only direct
+mode; hub mode authorizes exactly `whatsapp__get_connection_status` after checking
+one read-only, non-destructive, empty-input catalogue schema. It never calls a
+bare status name, account-list tool, message/history tool or arbitrary tool.
+When `signalEnabled` is already true, hub mode retains its independent existing
+`/v1/accounts` registered-account read and private Signal API configuration.
+Setting it false would deliberately disable that read, not merely select the
+hub, so do not reset it as part of the mapping migration. When false, Signal
+registration remains unknown even if its hub upstream is ready. Enable a new
+independent registration read only after separately qualifying its configuration.
+
+Hub reads use `/healthz` at the **explicitly selected** source origin, never a
+rewritten group endpoint or aggregate MCP tool count. Each requested name must
+appear exactly once, with a supported `ready`, `connecting` or `failed` state,
+an integer tool count from 0 through 1000, and valid connection-establishment
+evidence. Ready maps to `available` with that upstream's count; failed maps to
+`unavailable`, connecting to `unknown`, both with unknown routes. Absent,
+duplicate, unsupported or contradictory evidence rejects with bounded
+`hub_health_*` reasons. Raw upstream URLs, errors and cluster metadata are not
+emitted or persisted.
+
+Every request/body is bounded by 10 seconds and 1 MiB, with cancellation and
+redirect rejection; MCP session cleanup has a separate 3-second deadline.
+Health requests bypass caches and require a valid HTTP `Date` no more than
+30 seconds old, not in the future, and no positive/invalid `Age`. A cached or
+replayed **dated** stale response rejects; unchanged responses within the same
+HTTP Date second remain valid. Stock health provides no challenge echo,
+signed observation or independently changing poll sequence: these controls do
+not certify cryptographic replay resistance or upstream application liveness.
+`observed_at` is the local completion of the authenticated HTTP observation;
+`connected_at` is the source's `lastConnectedAt`, not the latest telemetry.
+A healthy long-lived connection is not rejected just because it was established
+long ago. Future/invalid establishment timestamps reject; ready requires one.
+
+After the normal app-owner deployment and private Admin save, read settings back
+without exposing credentials and verify ordinary app-emitted per-group
+`MCPOSTAT` and separate WhatsApp `LINKSTAT` observations. Qualify absent/duplicate
+identity, stale evidence, invalid counts, schema rejection, failed authentication
+and cancellation through inert fixtures, not live configuration changes.
+Source tests or a temporary read-only candidate probe are not deployed collector
+acceptance. Hub readiness/WhatsApp linkage do not establish Signal registration,
+personal-history authority, send permissions or delivery.
 
 ### Board automations and AI Browser acceptance
 

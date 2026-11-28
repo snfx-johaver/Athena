@@ -31,6 +31,17 @@ function mcpFixture({ tools = [statusTool], status = 'Connected: Yes', respond =
   } };
 }
 
+const hubGroup = id => ({ id, sourceKind: 'hub', url: 'https://hub.example.invalid/mcp', bearerToken: 'fixture-token' });
+const hubHealth = () => ({ status: 'ok', upstreams: [
+  { name: 'ollama', cluster: 'models', state: 'ready', tools: 3, lastConnectedAt: '2020-01-01T00:00:00.000Z' },
+  { name: 'postgres', cluster: 'data', state: 'ready', tools: 9, lastConnectedAt: '2020-01-01T00:00:00.000Z' },
+  { name: 'signal', cluster: 'communications', state: 'ready', tools: 8, lastConnectedAt: '2020-01-01T00:00:00.000Z' },
+  { name: 'whatsapp', cluster: 'communications', state: 'ready', tools: 34, lastConnectedAt: '2020-01-01T00:00:00.000Z' },
+] });
+const healthResponse = (health = hubHealth(), headers = {}) =>
+  json(health, { headers: { Date: new Date().toUTCString(), ...headers } });
+const hubStatusTool = { ...statusTool, name: 'whatsapp__get_connection_status' };
+
 async function main() {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-service-collectors-'));
   let passed = 0;
@@ -256,6 +267,175 @@ async function main() {
         } else {
           assert.equal((await request).connection.connected, expected);
         }
+      }
+    });
+    await test('explicit authenticated hub observes per-upstream counts, not aggregate tools or establishment age', async () => {
+      const lines = [], errors = [], requests = [];
+      const mcp = mcpFixture({ tools: [hubStatusTool, { ...statusTool, name: 'signal__list_accounts' }],
+        status: '\u2705 Connected: Yes\nChats: private-account',
+        respond: (input, options) => {
+          assert.equal(options.headers.Authorization, 'Bearer fixture-token');
+          if (input.method === 'tools/call') {
+            assert.equal(input.params.name, 'whatsapp__get_connection_status');
+            assert.deepEqual(input.params.arguments, {});
+          }
+        } });
+      await createConnectionCollector({ enabled: () => true,
+        readConfig: () => ({ groups: ['ollama', 'postgres', 'signal', 'whatsapp'].map(hubGroup) }),
+        emit: value => lines.push(value), logError: value => errors.push(value),
+        fetchImpl: async (url, options) => {
+          requests.push(url);
+          assert.equal(options.redirect, 'error');
+          if (!url.endsWith('/healthz')) return mcp.fetchImpl(url, options);
+          assert.equal(options.cache, 'no-store');
+          assert.equal(options.headers.Authorization, 'Bearer fixture-token');
+          const health = hubHealth();
+          health.toolsExposed = 66;
+          health.upstreams.forEach(upstream => { upstream.url = 'private-url'; upstream.lastError = 'private-token'; });
+          return healthResponse(health);
+        },
+      }).poll();
+      assert.deepEqual(errors, []);
+      for (const [id, count] of [['ollama', 3], ['postgres', 9], ['signal', 8], ['whatsapp', 34]]) {
+        const row = lines.find(value => value.includes(`group=${id} `));
+        assert.match(row, new RegExp(`routes=${count} state=available detail=hub_ready observed_at=`));
+        assert.match(row, /connected_at=2020-01-01T00:00:00.000Z/);
+      }
+      assert.equal(requests.filter(url => url.endsWith('/healthz')).length, 4);
+      assert.deepEqual(mcp.methods, ['initialize', 'notifications/initialized', 'tools/list', 'tools/call', 'DELETE']);
+      assert(lines.some(row => row.includes('service=whatsapp connected=yes detail=linked')));
+      assert(lines.some(row => row.includes('service=signal connected=unknown detail=account_not_observed')));
+      assert(!/private-url|private-token|private-account|routes=66/.test(JSON.stringify({ lines, errors })));
+    });
+    await test('hub identity/count/state/connection evidence rejects missing, duplicate and malformed groups', async () => {
+      for (const [mutate, code] of [
+        [health => { health.upstreams = []; }, 'group_identity'],
+        [health => { health.upstreams.push(health.upstreams[0]); }, 'group_identity'],
+        [health => { health.upstreams[0].name = 'other'; }, 'group_identity'],
+        [health => { health.upstreams[0].state = 'healthy'; }, 'upstream_state'],
+        ...[null, '3', -1, 1.5, 1001].map(value =>
+          [health => { health.upstreams[0].tools = value; }, 'invalid_evidence']),
+        ...[undefined, '', 'not-a-date', '2030-01-01T00:00:00.000Z', 123].map(value =>
+          [health => { health.upstreams[0].lastConnectedAt = value; }, 'invalid_evidence']),
+        [health => { health.status = 'healthy'; }, 'invalid_evidence'],
+        [health => { health.status = 'down'; }, 'invalid_evidence'],
+      ]) {
+        const health = hubHealth();
+        mutate(health);
+        await assert.rejects(probeMcpGroup(hubGroup('ollama'), {
+          fetchImpl: async () => healthResponse(health),
+        }), { code: `hub_health_${code}` });
+      }
+      for (const state of ['failed', 'connecting']) {
+        const health = hubHealth();
+        health.status = 'degraded';
+        const upstream = health.upstreams.at(-1);
+        upstream.state = state;
+        delete upstream.lastConnectedAt;
+        let calls = 0;
+        const result = await probeMcpGroup(hubGroup('whatsapp'), {
+          fetchImpl: async url => { calls++; assert(url.endsWith('/healthz')); return healthResponse(health); },
+        });
+        assert.equal(calls, 1);
+        assert.equal(result.routes, 'unknown');
+        assert.equal(result.state, state === 'failed' ? 'unavailable' : 'unknown');
+        assert.equal(result.connection, undefined);
+      }
+    });
+    await test('hub observation rejects stale/replayed HTTP dates, future evidence, cached age and invalid bodies', async () => {
+      for (const headers of [
+        { Date: '' }, { Date: 'bad' }, { Date: new Date(Date.now() - 60000).toUTCString() },
+        { Date: new Date(Date.now() + 60000).toUTCString() }, { Age: '1' }, { Age: 'bad' },
+      ]) {
+        await assert.rejects(probeMcpGroup(hubGroup('ollama'), {
+          fetchImpl: async () => healthResponse(hubHealth(), headers),
+        }), { code: 'hub_health_stale_evidence' });
+      }
+      // Equal Date seconds on separate fresh responses are valid; no invented changing revision control.
+      const headers = { Date: new Date().toUTCString() };
+      for (let count = 0; count < 2; count++) {
+        assert.equal((await probeMcpGroup(hubGroup('ollama'), {
+          fetchImpl: async () => healthResponse(hubHealth(), headers),
+        })).routes, 3);
+      }
+      for (const [response, code] of [
+        [() => new Response('private-token', { status: 401 }), 'http_401'],
+        [() => new Response('private-url', { status: 302, headers: { Location: 'https://other.example.invalid' } }), 'http_302'],
+        [() => new Response('private-account'), 'bad_body'],
+        [() => new Response('x'.repeat(1024 * 1024 + 1)), 'too_large'],
+      ]) {
+        await assert.rejects(probeMcpGroup(hubGroup('ollama'), { fetchImpl: async () => response() }),
+          { code: `hub_health_${code}` });
+      }
+    });
+    await test('hub namespaced WhatsApp gate cannot widen to bare, mutable, nonempty or ambiguous status tools', async () => {
+      for (const tools of [
+        [statusTool], [hubStatusTool, hubStatusTool],
+        [{ ...hubStatusTool, annotations: { readOnlyHint: true, destructiveHint: true } }],
+        [{ ...hubStatusTool, annotations: {} }],
+        [{ ...hubStatusTool, inputSchema: { type: 'object', properties: {}, minProperties: 1 } }],
+        [{ ...hubStatusTool, inputSchema: { type: 'object', properties: {}, required: ['account'] } }],
+      ]) {
+        const mcp = mcpFixture({ tools });
+        await assert.rejects(probeMcpGroup(hubGroup('whatsapp'), {
+          fetchImpl: async (url, options) => url.endsWith('/healthz') ? healthResponse() : mcp.fetchImpl(url, options),
+        }), error => /^connection_status_status_tool_(unavailable|schema)$/.test(error.code));
+        assert(!mcp.methods.includes('tools/call'));
+        assert.equal(mcp.methods.at(-1), 'DELETE');
+      }
+      const mcp = mcpFixture({ tools: [hubStatusTool], status: 'Connected: Yes\n\u274c Connected: No' });
+      await assert.rejects(probeMcpGroup(hubGroup('whatsapp'), {
+        fetchImpl: async (url, options) => url.endsWith('/healthz') ? healthResponse() : mcp.fetchImpl(url, options),
+      }), { code: 'connection_status_status_marker_missing' });
+    });
+    await test('hub request and stalled-body cancellation are bounded and emit no post-disable evidence', async () => {
+      for (const stalledBody of [false, true]) {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(new DOMException('fixture', 'TimeoutError')), 20);
+        try {
+          await assert.rejects(probeMcpGroup(hubGroup('ollama'), { signal: controller.signal,
+            fetchImpl: async () => stalledBody
+              ? new Response(new ReadableStream({ pull() { return new Promise(() => {}); } }))
+              : new Promise(() => {}),
+          }), { code: 'hub_health_timeout' });
+        } finally { clearTimeout(timeout); }
+      }
+      let began;
+      const started = new Promise(resolve => { began = resolve; });
+      const lines = [], errors = [];
+      const collector = createConnectionCollector({ enabled: () => true,
+        readConfig: () => ({ groups: [hubGroup('ollama')] }), emit: value => lines.push(value),
+        logError: value => errors.push(value), fetchImpl: () => { began(); return new Promise(() => {}); },
+      });
+      collector.start();
+      await started;
+      await collector.stop();
+      assert.deepEqual(lines, []);
+      assert.deepEqual(errors, []);
+    });
+    await test('hub selection retains the separately enabled Signal registration read without conflating readiness', async () => {
+      for (const valid of [true, false]) {
+        const lines = [], errors = [], requests = [];
+        await createConnectionCollector({ enabled: () => true,
+          readConfig: () => ({ groups: [hubGroup('signal')],
+            signal: { url: 'https://signal.example.invalid', bearerToken: 'fixture-signal-token' } }),
+          emit: value => lines.push(value), logError: value => errors.push(value),
+          fetchImpl: async (url, options) => {
+            requests.push(url);
+            if (url.endsWith('/healthz')) return healthResponse();
+            assert.equal(url, 'https://signal.example.invalid/v1/accounts');
+            assert.equal(options.headers.Authorization, 'Bearer fixture-signal-token');
+            return json(valid ? ['+15555550100'] : { error: 'private-account' });
+          },
+        }).poll();
+        assert.equal(requests.length, 2);
+        assert(lines.some(row => row.includes('group=signal routes=8 state=available')));
+        const link = lines.filter(row => row.includes(' LINKSTAT '));
+        assert.equal(link.length, 1);
+        assert.match(link[0], valid ? /connected=yes detail=registered/
+          : /connected=unknown detail=signal_accounts_invalid_evidence/);
+        assert.equal(errors.length, valid ? 0 : 1);
+        assert(!/15555550100|private-account|fixture-signal-token/.test(JSON.stringify({ lines, errors })));
       }
     });
     await test('persisted disable suppresses a failed in-flight Core probe without a stop hook', async () => {

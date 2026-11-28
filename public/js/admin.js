@@ -4221,6 +4221,8 @@
       applyAdditionalCuratorFields(data);
       document.getElementById('int-sabnzbd-monitoring').checked = data.sabnzbdMonitoringEnabled === true;
       const monitoring = data.connectionMonitoring || {};
+      document.getElementById('int-connections-source').value = monitoring.sourceKind || 'direct';
+      document.getElementById('int-connections-source-server').value = monitoring.sourceServerId || '';
       document.getElementById('int-connections-enabled').checked = monitoring.enabled === true;
       document.getElementById('int-connections-groups').value = (monitoring.groupIds || []).join(', ');
       document.getElementById('int-connections-interval').value = monitoring.intervalMs ?? 300000;
@@ -4890,6 +4892,8 @@
       sonarrApiKey: document.getElementById('int-sonarr-key').value.trim(),
       sabnzbdMonitoringEnabled: document.getElementById('int-sabnzbd-monitoring').checked,
       connectionMonitoring: {
+        sourceKind: document.getElementById('int-connections-source').value,
+        sourceServerId: document.getElementById('int-connections-source-server').value.trim(),
         enabled: document.getElementById('int-connections-enabled').checked,
         groupIds: document.getElementById('int-connections-groups').value.split(',').map(id => id.trim()).filter(Boolean),
         intervalMs: Number(document.getElementById('int-connections-interval').value),
