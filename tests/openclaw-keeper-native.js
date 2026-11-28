@@ -206,6 +206,14 @@ async function main() {
           entity_id: '123e4567-e89b-42d3-a456-426614174001', key: 'note', value: 'fixture',
           source: { system: 'fixture', key: 'v2' }, observed_at: '2026-10-23T00:00:00Z',
           expires_at: '2026-10-24T00:00:00Z', expected_revision: 0 };
+        const stockHook = { agentId: factoryContext.agentId, sessionKey: factoryContext.sessionKey,
+          sessionId: factoryContext.sessionId, runId: context.runId };
+        const stockRead = await prepare(read, params, { hookContext: stockHook });
+        await read.execute('v2-call', read.finalizeBeforeToolCallParams(stockRead, stockRead));
+        const stockRequests = requests.length;
+        await assert.rejects(prepare(write, input, { hookContext: stockHook }), /native final effect authority/,
+          'Stock current-invocation identity is not proof of the initial run write-policy ceiling');
+        assert.equal(requests.length, stockRequests, 'Missing supported policy authority must not dispatch writes');
         process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = 'w'.repeat(40);
         await write.execute('v2-call', await finalize(write, input));
         assert.equal(requests.at(-1).init.headers['x-openclaw-run-id'], hookContext.runId);

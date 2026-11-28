@@ -94,7 +94,10 @@ async function main() {
   await assert.rejects(tool.execute('direct', {}), /native invocation binding/);
   assert.throws(() => invoke(tool, { body_md: 'invented health' }), /no model-authored/);
   assert.throws(() => invoke(tool, {}, { ...hook, sessionId: runId }), /physical session/);
-  assert.throws(() => invoke(tool, {}, { ...hook, getPermissionMode: undefined }), /physical session/);
+  const stockHook = { agentId: actor.agentId, sessionKey: actor.sessionKey, sessionId: actor.sessionId, runId };
+  assert.throws(() => invoke(tool, {}, stockHook), /physical session/,
+    'Stock identity-only context must not become a fabricated final-effect permission');
+  assert.equal(reads, 0); assert.equal(writes, 0);
   mode = 'readonly';
   assert.throws(() => invoke(tool), /final-effect authority/);
   mode = 'guarded';

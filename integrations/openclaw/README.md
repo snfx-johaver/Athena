@@ -1091,6 +1091,17 @@ inventory, then fences capture against the vault, snapshot, ontology fingerprint
 and runtime identity. OpenClaw continues to own learning and automation; neither
 its Markdown/SQLite storage nor its runtime implementation is patched.
 
+Operator/command callers use `records_detail` and `record_detail`, not the
+agent-only `records`/`record` operations. Inventory capture follows the returned
+`nextOffset` (not the requested limit), checks stable totals and query/scan
+freshness metadata, and compares unique eligible IDs and revisions/hashes against
+the complete historical inventory. `record_detail` uses `view: "summary"` and
+`metadataView: "full"`: the empty content window is intentional, while all
+allowlisted metadata and evidence locators remain complete. Any omission marker,
+changed identity/hash, incomplete metadata or inconsistent pagination aborts
+capture before creating or dispatching a new pending snapshot. The collector
+does not silently switch to compact metadata or copy paged raw page bodies.
+
 Projection publishes **private/home metadata** into the existing shared Keeper
 capability. This is an explicit disclosure decision: existing authorized Keeper
 consumers can see projected titles, types, fields and provenance. Source sharing
@@ -1127,6 +1138,16 @@ the real native command, then explicitly enable the job. The command's
 `KEEPER_KNOWLEDGE_PUBLISH_PRIVATE=yes` opt-in is configuration, not a replacement
 for native authentication or operator approval. Instance paths/accounts/secrets
 stay in private deployment configuration.
+
+An existing private source executor is not upgraded by an Athena app-image update.
+Regenerate the source package and replace the maintained collector in that
+executor's `scripts/keeper-native-knowledge-sync.js` (for example within its
+configured source package), retaining its private configuration and
+state directory. The packaged dependencies and manifest must match the selected
+repository revision. Keep the hourly job disabled until the deployment owner
+validates the stock detail reads, exact projection receipt and required AGE
+readback. Never delete a pending file or enable the schedule as part of a source
+replacement; reconcile any retained exact payload first.
 
 On logical PostgreSQL restore, AGE can retain an old graph ID even though its
 graph namespace received a new OID. Keeper validates the owner-derived namespace
@@ -1460,6 +1481,29 @@ and lease checks still apply; a supplied non-function is rejected.
 Cancellation, deadline, configuration changes and one-use execution remain
 checked immediately before the transport sends. Source tests are not
 installed-runtime approval or effect-revocation qualification.
+
+**Keeper/PULSE compatibility blocker (stock OpenClaw 2026.11.10):** ordinary
+board jobs reach the custom tools, but the stock per-call hook context lacks
+their required `getPermissionMode`. The native v2 `assertInvocationCurrent`
+checks active run/request, receipt and plugin lifecycle authority; it does not
+by itself prove that the admitted run was not initially read-only.
+The supported `openclaw/plugin-sdk/session-store-runtime`
+`withSessionEntriesAsync` API retains synchronous reads under native admission,
+but exposes the stored physical-session policy, not the run's effective initial
+permission ceiling. Stock tool construction can apply a separate read-only
+workspace floor. Reading a stored `full` mode therefore cannot replace the
+missing run policy authority.
+
+Native `before_tool_call` approval is not a proven substitute: when a non-user
+trigger is supplied, the wrapper rejects its unavailable initiating surface;
+otherwise approval still needs an actual supported route. `onResolution`
+reports a decision rather than an effective permission ceiling. Keep the
+Keeper/PULSE final-effect guards intact until a supported native contract can
+prove both the admitted run policy and current effect-time authority with
+denied/read-only controls. Do not fabricate a getter/run ID, patch stock core,
+widen grants, add blanket approvals or enlarge the already-working Hearth job's
+timeout to hide this compatibility failure. These source findings are not
+runtime publication acceptance.
 
 **A generated candidate is not a qualified production reset.** In an isolated
 runtime matching production, validate configuration and prove optional-plugin
