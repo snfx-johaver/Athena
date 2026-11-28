@@ -3287,7 +3287,7 @@ const productModules = createProductModuleLifecycle({
     social: { install: () => social.install(), start: () => social.init(moduleServer, moduleSessionParser), stop: () => social.stop() },
     media: {
       beforeTransition: () => setKometaModuleMarker(false),
-      start: async () => { await setMediaModuleActivity(true); await syncServiceCollectors(); },
+      start: async ({ startup = false } = {}) => { await setMediaModuleActivity(true, { startup }); await syncServiceCollectors(); },
       stop: async () => {
         await sabCollector.stop();
         await connectionCollector.stop();
@@ -3366,13 +3366,15 @@ function setKometaModuleMarker(enabled) {
   }
 }
 
-async function setMediaModuleActivity(enabled) {
+async function setMediaModuleActivity(enabled, { startup = false } = {}) {
   if (!enabled) setKometaModuleMarker(false);
   const integrations = mediaProcessingIntegrations();
   if (integrations.mediaWorkerUrl) {
+    const owner = crypto.createHash('sha256').update('athena-module-lifecycle').digest('hex');
+    if (enabled && startup) await mediaProcessing.waitForWorkerStartup(integrations, owner);
     const receipt = await mediaProcessing.request(integrations, '/lifecycle', {
       method: 'POST', body: { enabled },
-      owner: crypto.createHash('sha256').update('athena-module-lifecycle').digest('hex'),
+      owner,
       signal: AbortSignal.timeout(10000),
     });
     if (receipt.enabled !== enabled) throw new Error('Media lifecycle state was not confirmed');

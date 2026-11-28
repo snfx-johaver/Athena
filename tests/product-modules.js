@@ -329,6 +329,152 @@ async function mediaHookCases() {
   assert.deepEqual(events, ['sab:stopped', 'connections:stopped', 'marker:disable', 'worker:false', 'connections:core-start']);
 }
 
+async function mediaStartupCases() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const activity = source.match(/^async function setMediaModuleActivity\([^]*?^}/m)?.[0];
+  const hooks = source.match(/^    media: \{[^]*?^      reconcile:[^]*?^    },/m)?.[0];
+  assert.ok(activity && hooks);
+  const filename = path.join(__dirname, '..', 'lib', 'mediaProcessing.js');
+  const integrations = { mediaWorkerUrl: 'https://worker.example.test', mediaWorkerToken: 'b'.repeat(64) };
+  const inventory = { jobs: [{ id: 'a'.repeat(32), operation: 'sync', status: 'review', originalPreserved: true }],
+    capabilities: { profile: 'cpu', operations: ['sync'], cpuTranscription: false } };
+  const connectionError = () => Object.assign(new TypeError('private URL and token must not appear in diagnostics'),
+    { cause: Object.assign(new Error('private connection diagnostics'), { code: 'ECONNREFUSED' }) });
+  async function scenario(read, write = async enabled => ({ enabled }), timeoutMs = 1000) {
+    const events = [];
+    let reads = 0;
+    const transport = {
+      require: createRequire(filename), module: { exports: {} }, Buffer, AbortSignal, setTimeout,
+      fetch: async (url, options) => {
+        assert.equal(options.redirect, 'error');
+        assert.equal(options.headers.Authorization, 'Bearer ' + integrations.mediaWorkerToken);
+        assert.match(options.headers['X-Media-Owner'], /^[a-f0-9]{64}$/);
+        if (url.endsWith('/jobs')) {
+          assert.equal(options.method, 'GET');
+          assert.equal(options.body, undefined);
+          events.push('read');
+          return read(++reads, options.signal);
+        }
+        assert.equal(url, integrations.mediaWorkerUrl + '/lifecycle');
+        assert.equal(options.method, 'POST');
+        assert.equal(options.headers['X-Media-Confirm'], 'true');
+        const body = JSON.parse(options.body);
+        assert.deepEqual(Object.keys(body), ['enabled']);
+        events.push('post:' + body.enabled);
+        return new Response(JSON.stringify(await write(body.enabled)));
+      },
+    };
+    vm.runInNewContext(fs.readFileSync(filename, 'utf8'), transport, { filename });
+    const processing = transport.module.exports;
+    const context = {
+      crypto: require('node:crypto'), AbortSignal,
+      mediaProcessingIntegrations: () => integrations,
+      mediaProcessing: { ...processing, waitForWorkerStartup: (config, owner) =>
+        processing.waitForWorkerStartup(config, owner, { timeoutMs, intervalMs: 1 }) },
+      setKometaModuleMarker: enabled => events.push('marker:' + enabled),
+      syncServiceCollectors: async () => events.push('collectors'),
+      sabCollector: { async stop() {} }, connectionCollector: { async stop() {}, start() {} },
+      connectionMonitoringEnabled: () => false,
+    };
+    vm.createContext(context);
+    vm.runInContext(activity + `\nconst hooks={${hooks}};`, context);
+    const saved = repository(normalizeSelection({ version: 1, modules: {
+      media: { installed: true, enabled: true }, social: { installed: true, enabled: true },
+    } }));
+    const lifecycle = createProductModuleLifecycle({
+      repository: saved, hooks: { ...vm.runInContext('hooks', context),
+        social: { start: () => events.push('social') } },
+    });
+    await lifecycle.initialize();
+    return { events, processing, lifecycle, saved, context };
+  }
+  const ready = () => new Response(JSON.stringify(inventory));
+  let workerReady = false;
+  const delayed = await scenario(async attempt => {
+    if (attempt <= 2) throw connectionError();
+    workerReady = true;
+    return ready();
+  }, async enabled => {
+    if (enabled && !workerReady) throw connectionError();
+    return { enabled };
+  });
+  await delayed.lifecycle.startEnabled();
+  assert.deepEqual(delayed.events, ['social', 'read', 'read', 'read', 'post:true', 'marker:true', 'collectors']);
+  assert.equal(delayed.saved.read().modules.media.enabled, true, 'delayed worker readiness must not disable saved Media');
+  assert.equal(delayed.saved.read().modules.social.enabled, true, 'other selected modules retain normal startup');
+  delayed.events.length = 0;
+  await delayed.lifecycle.reconcile('media');
+  assert.deepEqual(delayed.events, ['post:true', 'marker:true'], 'reconciliation is not a startup readiness retry');
+  delayed.events.length = 0;
+  await delayed.context.setMediaModuleActivity(true);
+  assert.deepEqual(delayed.events, ['post:true', 'marker:true'], 'non-startup activation remains single-shot');
+
+  const deadline = await scenario(async (_attempt, signal) => new Promise((_resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error('Fixture transport was not aborted')), 1200);
+    signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+  }), undefined, 40);
+  const started = Date.now();
+  await assert.rejects(deadline.lifecycle.startEnabled(), /startup readiness deadline exceeded/);
+  assert.ok(Date.now() - started < 1000, 'a hung read must be aborted within the finite startup budget');
+  assert.equal(deadline.saved.read().modules.media.enabled, false);
+  assert.equal(deadline.saved.read().modules.social.enabled, true);
+  assert.equal(deadline.events.includes('post:true'), false, 'no enable write before readiness');
+  assert.equal(deadline.events.filter(event => event === 'post:false').length, 1, 'existing failure cleanup remains intact');
+
+  for (const response of [
+    () => new Response('{"error":"denied"}', { status: 401 }),
+    () => new Response('<html>not worker evidence</html>'),
+    () => new Response('{}'),
+  ]) {
+    const invalid = await scenario(response);
+    await assert.rejects(invalid.lifecycle.startEnabled(), /denied|invalid evidence|Invalid media job inventory/);
+    assert.equal(invalid.events.filter(event => event === 'read').length, 1, 'auth/schema failures are not readiness retries');
+    assert.equal(invalid.events.includes('post:true'), false);
+    assert.equal(invalid.saved.read().modules.media.enabled, false);
+  }
+  for (const write of [
+    async enabled => { if (enabled) throw connectionError(); return { enabled }; },
+    async enabled => ({ enabled: enabled ? false : enabled }),
+    async enabled => enabled ? undefined : { enabled },
+  ]) {
+    const uncertain = await scenario(ready, write);
+    await assert.rejects(uncertain.lifecycle.startEnabled(), /not confirmed|invalid evidence|no evidence/);
+    assert.equal(uncertain.events.filter(event => event === 'post:true').length, 1,
+      'uncertain or mismatched lifecycle writes must never be replayed');
+    assert.equal(uncertain.events.includes('marker:true'), false);
+    assert.equal(uncertain.saved.read().modules.media.enabled, false);
+  }
+  let canceled = 0;
+  const interrupted = await scenario(attempt => attempt === 1 ? {
+    ok: true, body: { getReader: () => ({
+      read: async () => { throw connectionError(); },
+      cancel: async () => { canceled++; },
+    }) },
+  } : ready());
+  await interrupted.lifecycle.startEnabled();
+  assert.equal(canceled, 1, 'interrupted read evidence is cleaned up before retrying');
+  assert.equal(interrupted.events.filter(event => event === 'read').length, 2);
+  assert.equal(interrupted.events.filter(event => event === 'post:true').length, 1);
+  const cleanup = await scenario(() => ({
+    ok: true, body: { getReader: () => ({
+      read: async () => ({ done: true }),
+      cancel: async () => { throw connectionError(); },
+    }) },
+  }));
+  await assert.rejects(cleanup.lifecycle.startEnabled(), /cleanup: ECONNREFUSED/);
+  assert.equal(cleanup.events.filter(event => event === 'read').length, 1, 'unconfirmed cleanup is never swallowed by retrying');
+  assert.equal(cleanup.events.includes('post:true'), false);
+  const diagnostic = await scenario(async () => { throw connectionError(); }, undefined, 40);
+  let error;
+  try {
+    await diagnostic.processing.waitForWorkerStartup(integrations, 'c'.repeat(64), { timeoutMs: 40, intervalMs: 1 });
+  } catch (caught) { error = caught; }
+  assert.ok(error, 'the permanent refusal control must fail');
+  assert.match(error.message, /request: ECONNREFUSED/);
+  assert.equal(error.message.includes('private'), false, 'bounded diagnostics must not expose raw transport messages');
+  assert.equal(error.cause.cause.cause.code, 'ECONNREFUSED', 'retain underlying cause without publishing it');
+}
+
 function admissionCases(lifecycle) {
   const policy = (path, method = 'GET', body) => routeRequirement({ path, method, body });
   assert.deepEqual(policy('/tubeqr/api/qr/generate', 'POST'), { id: 'tubeqr' });
@@ -562,6 +708,7 @@ async function socialAdmissionCases() {
   collectorSettingsCases();
   await installedSchemaCases();
   await mediaHookCases();
+  await mediaStartupCases();
   await moduleUiCases();
   await tubeqrCases();
   await deploymentCases();
