@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.69.4](https://github.com/snfx-johaver/Athena/compare/v5.69.3...v5.69.4) (2026-11-28)
+
+
+### Fixed
+
+* **media:** await worker readiness before startup activation ([eff13d5](https://github.com/snfx-johaver/Athena/commit/eff13d53cc880e67bb33d688c7c77f095d8c46f7))
+
 ## [5.69.3](https://github.com/snfx-johaver/Athena/compare/v5.69.2...v5.69.3) (2026-11-28)
 
 
