@@ -620,26 +620,40 @@ async function checkVisibilityFailures() {
   const routes = {};
   let savedContent;
   let serverWarnings = 0;
+  let moduleSelection;
+  const productModules = require('../lib/productModuleLifecycle').createProductModuleLifecycle({
+    repository: {
+      setIfAbsent: async (_scope, _key, value) => (moduleSelection ??= value),
+      set: async (_scope, _key, value) => (moduleSelection = value),
+    },
+  });
+  await productModules.initialize({ fresh: true });
   const serverContext = {
     app: { get: (route, handler) => { routes[route] = handler; } },
     readJSON: () => savedContent, migrateInfraLinksIntoContent() {},
     sessionGuard: require('../lib/sessionGuard'),
-    publicContentView: value => value, getSectionTitleFallbacks: () => ({}),
-    moduleContentView: value => value,
-    productModules: { snapshot: () => ({ modules: {} }) },
+    productModules, getSectionTitleFallbacks: () => ({}),
     contentSections: { sectionVersions: () => ({}) },
     sanitizeSiteMetadata: value => value, require: () => ({ CANONICAL_ORIGIN: 'https://example.test' }),
     escapeMetadata: value => value, console: { error() { serverWarnings++; } },
   };
-  for (const route of ['/api/content', '/sitemap.xml']) {
-    const handler = serverSource.match(new RegExp(`app\\.get\\('${route.replace('.', '\\.')}',[^]*?^\\}\\);`, 'm'))?.[0];
-    assert(handler, 'Find actual server handler ' + route);
-    vm.runInNewContext(handler, serverContext);
+  function loadServerRoutes(source) {
+    for (const name of ['publicContentView', 'moduleContentView']) {
+      const helper = source.match(new RegExp(`^function ${name}\\([^]*?^\\}`, 'm'))?.[0];
+      assert(helper, 'Find actual server projection ' + name);
+      vm.runInNewContext(helper, serverContext);
+    }
+    for (const route of ['/api/content', '/sitemap.xml']) {
+      const handler = source.match(new RegExp(`app\\.get\\('${route.replace('.', '\\.')}',[^]*?^\\}\\);`, 'm'))?.[0];
+      assert(handler, 'Find actual server handler ' + route);
+      vm.runInNewContext(handler, serverContext);
+    }
   }
-  function callRoute(route) {
+  loadServerRoutes(serverSource);
+  function callRoute(route, { query = {}, authenticated = false } = {}) {
     const response = { statusCode: 200, status(code) { this.statusCode = code; return this; },
       type() { return this; }, set() {}, json(body) { this.body = body; }, send(body) { this.body = body; } };
-    routes[route]({ session: { authenticated: false }, query: {} }, response);
+    routes[route]({ session: { authenticated, createdAt: Date.now() }, query }, response);
     return response;
   }
   for (savedContent of [null, {}, { sections: null }]) {
@@ -656,6 +670,44 @@ async function checkVisibilityFailures() {
   savedContent = { sections: [{ id: 'shop', visible: false }, { id: 'blog', visible: true }] };
   assert(!callRoute('/sitemap.xml').body.includes('#shop'));
   assert(callRoute('/sitemap.xml').body.includes('#blog'), 'Valid public sections still appear in sitemap');
+  savedContent = { sections: [
+    { id: 'blog', visible: true, links: [{ url: 'https://private.invalid' }] },
+    { id: 'social', visible: true },
+    { id: 'custom-social', template: 'social', visible: true },
+    { id: 'kometa', visible: true },
+    { id: 'private', visible: true, authOnly: true },
+  ] };
+  function checkAnonymousProjection() {
+    for (const query of [{}, { editor: '1' }]) {
+      const view = callRoute('/api/content', { query }).body;
+      assert.deepEqual(Array.from(view.sections, section => section.id), ['blog'],
+        'Anonymous editor input cannot expose disabled modules or private sections');
+      assert(!view.sections[0].links, 'Actual public projection removes private links');
+      assert.equal(view.productModules.social.enabled, false);
+    }
+  }
+  checkAnonymousProjection();
+  const editorView = callRoute('/api/content', { query: { editor: '1' }, authenticated: true }).body;
+  assert.equal(editorView.sections.length, 5, 'Authenticated editor retains saved compositions without enabling them');
+  assert.deepEqual(Array.from(callRoute('/api/content', { authenticated: true }).body.sections,
+    section => section.id), ['blog', 'private'], 'Authenticated normal reads still exclude disabled modules');
+  for (const [before, after] of [
+    ["const editor = req.query.editor === '1' && authed;", "const editor = req.query.editor === '1';"],
+    ['const view = editor ? content : moduleContentView(content);', 'const view = content;'],
+    ['authed ? view : publicContentView(view)', 'view'],
+    ['productModules.templateEnabled(section.template) && ', ''],
+    [' && productModules.templateEnabled(section.id)', ''],
+  ]) {
+    assert.equal(serverSource.split(before).length, 2, 'The projection mutation anchor must be unique');
+    const planted = serverSource.replace(before, after);
+    loadServerRoutes(planted);
+    assert.throws(checkAnonymousProjection, assert.AssertionError, before);
+  }
+  loadServerRoutes(serverSource);
+  await productModules.transition('social', 'install');
+  await productModules.transition('social', 'enable');
+  assert.deepEqual(Array.from(callRoute('/api/content').body.sections, section => section.id),
+    ['blog', 'social', 'custom-social'], 'Actual module enablement restores only its public compositions');
   pass++;
   console.log('  \u2713 saved visibility fails closed on network, HTTP, malformed and missing content; explicit visibility and empty lists recover correctly');
 }

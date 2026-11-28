@@ -884,29 +884,71 @@ async function check(label, fn) {
       assert.strictEqual(writes.length, switchPhase === 'none' ? 1 : 0);
     }
     const open = app.match(/^      function openConversation\(id\) \{[^]*?^      \}/m)[0];
-    for (const phase of ['missing-id', 'clearing', 'switch']) {
-      const reads = [];
-      let closed = 0;
-      const context = {
-        Promise, encodeURIComponent, nativeConversationMode: false,
-        visionPreviousModel: null,
-        historyClearing: phase === 'clearing', historyClearGeneration: 0,
-        browserConversationGeneration: 1, historyStatus: {},
-        nativeBrowserView: { close() { closed++; } },
-        window: { Frost: { voiceController: { stopNativeSpeech() {} } } },
-        conversationApi: () => '/api/frost/conversations',
-        fetch: url => {
-          reads.push({ url, generation: context.browserConversationGeneration, closed });
-          return new Promise(() => {});
-        },
-      };
-      vm.runInNewContext(`${open}\nthis.open = openConversation;`, context);
-      context.open(phase === 'missing-id' ? '' : 'thread-2');
-      assert.strictEqual(reads.length, phase === 'switch' ? 1 : 0);
-      assert.strictEqual(context.browserConversationGeneration, phase === 'switch' ? 2 : 1,
-        'Switching invalidates older browser writes before starting the history read');
-      if (reads.length) assert.deepStrictEqual(reads[0],
-        { url: '/api/frost/conversations/thread-2', generation: 2, closed: 1 });
+    function checkSwitch(source) {
+      for (const phase of ['missing-id', 'clearing', 'switch']) {
+        for (const native of [false, true]) {
+          const reads = [];
+          const events = [];
+          let closed = 0;
+          const context = {
+            Promise, encodeURIComponent, nativeConversationMode: native,
+            nativeConversationReadOnly: false, visionPreviousModel: null,
+            historyClearing: phase === 'clearing', historyClearGeneration: 0,
+            browserConversationGeneration: 1, historyStatus: {},
+            nativeBrowserView: { close() {
+              events.push('close');
+              assert.strictEqual(context.nativeConversationReadOnly, native);
+              assert.strictEqual(context.browserConversationGeneration, 1);
+              closed++;
+            } },
+            window: { Frost: { voiceController: { stopNativeSpeech() {
+              events.push('speech');
+              assert.strictEqual(context.nativeConversationReadOnly, false);
+              assert.strictEqual(context.browserConversationGeneration, 1);
+            } } } },
+            conversationApi: () => '/api/frost/conversations',
+            fetch: url => {
+              events.push('fetch');
+              reads.push({ url, generation: context.browserConversationGeneration, closed });
+              return new Promise(() => {});
+            },
+          };
+          vm.runInNewContext(`${source}\nthis.open = openConversation;`, context);
+          context.open(phase === 'missing-id' ? '' : 'thread-2');
+          assert.strictEqual(reads.length, phase === 'switch' ? 1 : 0);
+          assert.deepStrictEqual(events, phase === 'switch' ? ['speech', 'close', 'fetch'] : [],
+            'Guarded switches cancel speech and close browsing before reading history');
+          assert.strictEqual(context.browserConversationGeneration, phase === 'switch' ? 2 : 1,
+            'Switching invalidates older browser writes before starting the history read');
+          if (reads.length) assert.deepStrictEqual(reads[0],
+            { url: '/api/frost/conversations/thread-2', generation: 2, closed: 1 });
+        }
+      }
+    }
+    checkSwitch(open);
+    for (const protection of [
+      'if (!id) return Promise.resolve();',
+      'if (historyClearing) return Promise.resolve();',
+      'window.Frost?.voiceController?.stopNativeSpeech?.();',
+      'if (nativeConversationMode) nativeConversationReadOnly = true;',
+      'if (nativeBrowserView) nativeBrowserView.close();',
+      'browserConversationGeneration += 1;',
+    ]) {
+      assert.strictEqual(open.split(protection).length, 2, 'The switch mutation anchor must be unique');
+      const planted = open.replace(protection, '');
+      assert.throws(() => checkSwitch(planted), assert.AssertionError, protection);
+    }
+    for (const [first, second] of [
+      ['stopNativeSpeech', 'nativeConversationReadOnly = true'],
+      ['nativeBrowserView.close()', 'browserConversationGeneration += 1'],
+    ]) {
+      const lines = open.split('\n');
+      const firstLine = lines.findIndex(line => line.includes(first));
+      const secondLine = lines.findIndex(line => line.includes(second));
+      assert(firstLine > -1 && secondLine > firstLine, 'Locate the ordered switch protections');
+      [lines[firstLine], lines[secondLine]] = [lines[secondLine], lines[firstLine]];
+      assert.throws(() => checkSwitch(lines.join('\n')), assert.AssertionError,
+        'Reordering ' + first + ' and ' + second + ' must fail');
     }
     assert.match(app, /newConversationBtn\.addEventListener\('click', function\(\) \{\s*(?:if \(nativeConversationMode\) \{[^}]*\}\s*)?if \(historyClearing\) return;\s*nativeComposer\.reset\(\);\s*browserConversationGeneration \+= 1;/);
   });
