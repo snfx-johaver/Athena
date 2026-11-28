@@ -410,6 +410,7 @@ async function mediaStartupCases() {
   assert.deepEqual(delayed.events, ['post:true', 'marker:true'], 'non-startup activation remains single-shot');
 
   const deadline = await scenario(async (_attempt, signal) => new Promise((_resolve, reject) => {
+    if (signal.aborted) { reject(signal.reason); return; }
     const timer = setTimeout(() => reject(new Error('Fixture transport was not aborted')), 1200);
     signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
   }), undefined, 40);
@@ -455,6 +456,36 @@ async function mediaStartupCases() {
   assert.equal(canceled, 1, 'interrupted read evidence is cleaned up before retrying');
   assert.equal(interrupted.events.filter(event => event === 'read').length, 2);
   assert.equal(interrupted.events.filter(event => event === 'post:true').length, 1);
+  for (const status of [401, 403]) {
+    let deniedCleanup = 0;
+    const denied = await scenario(() => ({
+      ok: false, status, body: { getReader: () => ({
+        read: async () => { throw connectionError(); },
+        cancel: async () => { deniedCleanup++; },
+      }) },
+    }));
+    await assert.rejects(denied.lifecycle.startEnabled(), /body: ECONNREFUSED/);
+    assert.equal(denied.events.filter(event => event === 'read').length, 1,
+      `HTTP ${status} must not become retryable when its body is interrupted`);
+    assert.equal(deniedCleanup, 1, 'rejected HTTP evidence still settles body cleanup');
+    assert.equal(denied.events.includes('post:true'), false);
+    assert.equal(denied.saved.read().modules.media.enabled, false);
+    const hung = await scenario((_attempt, signal) => ({
+      ok: false, status, body: { getReader: () => ({
+        read: () => new Promise((_resolve, reject) => {
+          if (signal.aborted) { reject(signal.reason); return; }
+          const timer = setTimeout(() => reject(new Error('Fixture body was not aborted')), 1200);
+          signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
+        }),
+        cancel: async () => { deniedCleanup++; },
+      }) },
+    }), undefined, 40);
+    await assert.rejects(hung.lifecycle.startEnabled(), error =>
+      /body: TimeoutError/.test(error.message) && !/startup readiness deadline exceeded/.test(error.message));
+    assert.equal(hung.events.filter(event => event === 'read').length, 1, 'hung rejected HTTP body never re-enters readiness');
+    assert.equal(deniedCleanup, 2);
+    assert.equal(hung.events.includes('post:true'), false);
+  }
   const cleanup = await scenario(() => ({
     ok: true, body: { getReader: () => ({
       read: async () => ({ done: true }),
