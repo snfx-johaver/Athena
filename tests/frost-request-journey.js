@@ -160,7 +160,12 @@ const find = (element, className) => element.className === className ? element
   : element.children.map(child => find(child, className)).find(Boolean);
 const track = find(host, 'frost-request-flow-track');
 const picker = find(host, 'frost-request-flow-picker');
-const requestText = find(host, 'frost-request-flow-request');
+const requestText = host.children[0].children.find(node => node.className === 'frost-request-flow-request');
+const evidenceDisclosure = find(host, 'frost-request-evidence');
+const evidenceText = find(evidenceDisclosure, 'frost-request-flow-request');
+const evidenceInfo = evidenceDisclosure.children.find(node => node.tagName === 'summary');
+assert.ok(requestText && evidenceText && evidenceInfo, 'Summary and evidence disclosure must both be rendered');
+assert.notEqual(requestText, evidenceText, 'Select the direct request summary, not its nested evidence paragraph');
 replies.set('/api/frost/tasks/task-a', { task });
 replies.set('/api/frost/tasks/task-a/events', { events });
 const flush = () => new Promise(resolve => setImmediate(resolve));
@@ -168,6 +173,10 @@ async function main() {
   view.updateTasks([task]);
   await flush();
   assert.equal(track.children.filter(node => node.attributes.role === 'listitem').length, 6);
+  assert.equal(requestText.textContent, task.title);
+  assert.match(evidenceText.textContent, /Observed model: vllm\/local-fixture/);
+  assert.match(evidenceText.textContent, /turn completion is not effect verification/);
+  assert.equal(evidenceInfo.title, evidenceText.textContent, 'The tooltip retains the complete evidence notes');
   assert.match(host.textContent, /main \u2192 grid: terminal \(ok\)/);
   assert.equal(track.children.find(node => node.attributes.role === 'listitem').children[1].children[1].textContent, '+0 ms');
   const second = { ...task, id: 'task-b', title: 'A second request' };
@@ -185,7 +194,8 @@ async function main() {
   view.updateTasks([second, task]);
   await flush();
   assert.match(host.textContent, /Evidence unavailable/);
-  assert.match(host.textContent, /HTTP 503/);
+  assert.match(evidenceText.textContent, /HTTP 503/);
+  assert.equal(requestText.textContent, task.title, 'An evidence refresh failure preserves the selected summary');
   assert.equal(track.children.filter(node => node.attributes.role === 'listitem').length, 6,
     'Failure retains measured evidence with an explicit stale warning');
 
@@ -205,7 +215,9 @@ async function main() {
   view.updateTasks([modern]);
   await flush();
   assert.match(host.textContent, /Reply received/);
-  assert.match(host.textContent, /delegated work are not confirmed complete/);
+  assert.equal(requestText.textContent, modern.title);
+  assert.match(evidenceText.textContent, /delegated work are not confirmed complete/);
+  assert.equal(evidenceInfo.title, evidenceText.textContent, 'The tooltip updates for modern reply limitations');
   assert.doesNotMatch(host.textContent, /Turn completed|main \u2192 grid|0 turn-correlated/);
   assert.doesNotMatch(source, /innerHTML/);
   assert.ok(requests.length >= 8, 'Controls actually fetched task snapshots and durable events');
