@@ -1215,7 +1215,17 @@
               <small class="form-hint">Core monitoring is independent of optional modules. The Media group is excluded while Media is disabled. Failures remain UNKNOWN.</small>
             </div>
             <div class="form-group">
-              <label for="int-connections-groups">Configured MCP server IDs (comma-separated)</label>
+              <label for="int-connections-source">Monitoring source</label>
+              <select id="int-connections-source" class="input">
+                <option value="direct">Configured direct MCP endpoints (existing behavior)</option>
+                <option value="hub">Existing authenticated hub /healthz upstreams</option>
+              </select>
+              <label for="int-connections-source-server">Hub source MCP server ID</label>
+              <input type="text" id="int-connections-source-server" class="input" maxlength="64" />
+              <small class="form-hint">Hub mode requires one enabled /mcp server and its saved URL-bound bearer credential. No endpoint, network or service is changed.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-connections-groups">Direct MCP server IDs or exact hub upstream names (comma-separated)</label>
               <input type="text" id="int-connections-groups" class="input" placeholder="IDs from the MCP server list" />
               <small class="form-hint">Explicit monitoring selection does not enable these servers for chat tools.</small>
             </div>
@@ -1228,8 +1238,9 @@
               <input type="text" id="int-connections-host" class="input" maxlength="120" />
             </div>
             <div class="form-group">
-              <label><input type="checkbox" id="int-connections-whatsapp-mux" /> The selected WhatsApp endpoint is its multiplexing proxy</label>
+              <label><input type="checkbox" id="int-connections-whatsapp-mux" /> In direct mode, the selected WhatsApp endpoint is its multiplexing proxy</label>
               <label><input type="checkbox" id="int-connections-signal" /> Observe Signal through private SIGNAL_API_URL / SIGNAL_API_TOKEN configuration</label>
+              <small class="form-hint">Hub readiness is not account registration or delivery. WhatsApp uses only the exact read-only namespaced connection-status tool; Signal account status remains unknown without its separate read.</small>
             </div>
           </div>
 
@@ -2443,7 +2454,7 @@
   <script src="/utils/siteTime.js?v=1"></script>
   <script src="/js/frost/persona.js?v=6"></script>
   <script src="/js/account-security.js?v=2"></script>
-  <script src="/js/admin.js?v=139"></script>
+  <script src="/js/admin.js?v=140"></script>
   <script src="/js/platform-updates.js?v=6"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
