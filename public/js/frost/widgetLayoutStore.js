@@ -1,4 +1,4 @@
-import { validFloatingWidget } from './floatingWidgets.js?v=6';
+import { validFloatingWidget } from './floatingWidgets.js?v=7';
 const endpoint = '/api/frost/widgets/layout';
 const cachePrefix = 'frost-widget-account-v1:';
 const clone = value => JSON.parse(JSON.stringify(value));

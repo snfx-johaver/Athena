@@ -34,9 +34,9 @@
 .frost-todo-lists { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: .8rem; }
 .frost-todo-lists select { flex: 1; width: 100%; text-overflow: ellipsis; }
 .frost-todo-scroll { max-height: 480px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
-.frost-todo-row { display: flex; align-items: start; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+.frost-todo-row { display: flex; align-items: start; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--border); }
 .frost-todo-row-actions { display: flex; gap: 4px; flex-shrink: 0; }
-.frost-todo-row .frost-todo-task-copy { background: none; border: 0; border-radius: 0; padding: 5px 0; flex: 1; min-width: 0; text-align: left; }
+.frost-todo-row .frost-todo-task-copy { background: none; border: 0; border-radius: 0; padding: 2px 0; flex: 1; min-width: 0; text-align: left; }
 .frost-todo-task-title {
   display: block;
   min-width: 0;

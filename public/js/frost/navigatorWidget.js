@@ -1,4 +1,4 @@
-import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=3';
+import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=4';
 import { getVisualMode } from './visualMode.js?v=1';
 
 export function draftNavigatorRequest(input, text) {

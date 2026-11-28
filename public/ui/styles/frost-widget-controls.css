@@ -186,9 +186,12 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
   padding: 5px 4px;
 }
 .frost-cc-widget.frost-theme-selector button.frost-theme-choice {
-  width: 32px;
-  height: 32px;
-  min-height: 32px;
+  width: 44px;
+  height: 44px;
+  min-height: 44px;
+  top: -22px;
+  left: -22px;
+  transform: rotate(var(--theme-angle)) translateY(-80px) rotate(var(--theme-counter-angle));
   padding: 0;
   border-radius: 50%;
   touch-action: none;
@@ -294,10 +297,27 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
 .frost-cc-active .frost-request-flow[data-native="true"] .frost-request-flow-track {
   grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
   align-items: stretch;
+  gap: 4px;
 }
 .frost-cc-active .frost-request-flow[data-native="true"] .frost-request-flow-node {
-  padding: 7px;
+  padding: 4px;
 }
+.frost-cc-clock-colon {
+  background: linear-gradient(160deg, var(--accent), var(--accent2, var(--accent)), var(--text));
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.frost-request-evidence { position: relative; margin-left: auto; flex-shrink: 0; }
+.frost-request-evidence summary { cursor: pointer; list-style: none; font-size: 18px; color: var(--text-muted); }
+.frost-request-evidence summary::-webkit-details-marker { display: none; }
+.frost-cc-active .frost-request-flow[data-native="true"] .frost-request-evidence:not([open]) > p { display: none; }
+.frost-request-evidence > p {
+  position: absolute; right: 0; top: 100%; z-index: 5;
+  width: min(300px, 65vw); padding: 10px; border: 1px solid var(--border);
+  border-radius: 8px; background: var(--card-bg); box-shadow: 0 6px 18px rgb(0 0 0 / .2);
+}
+.frost-media-library-body { display: grid; gap: 8px; min-width: 0; }
+.frost-media-library-body[hidden] { display: none; }
 .frost-cc-widget .frost-media-result { flex-wrap: nowrap; }
 .frost-cc-widget .frost-media-result > div { flex: 1 1 0; }
 .frost-cc-widget .frost-media-result button { flex-shrink: 0; }

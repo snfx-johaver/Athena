@@ -162,3 +162,48 @@ test('usage polling retains its refresh deadline through repeated visible geomet
   widget.destroy();
   assert.equal(dom.timers.size, 0);
 });
+
+test('theme icons follow site theme icons; gesture ticks respect mute and do not play on load or programmatic input', async () => {
+    const dom = fixtureDom();
+    let muted = false, created = 0, tones = 0, closed = 0;
+    const parameter = { setValueAtTime() {}, exponentialRampToValueAtTime() {} };
+    dom.globals.window.AudioContext = class {
+      constructor() { created++; this.currentTime = 0; this.destination = {}; }
+      async resume() {}
+      async close() { closed++; }
+      createGain() { return { gain: parameter, connect() {} }; }
+      createOscillator() {
+        return { frequency: parameter, connect() {}, start() { tones++; }, stop() { this.onended(); } };
+      }
+    };
+    dom.globals.window.dispatchEvent = () => {};
+    dom.globals.window.snfxCsrfToken = () => 'fixture';
+    Object.assign(dom.globals, { localStorage: { getItem: key => key === 'frost:audio-muted' && muted ? 'true' : null },
+      CustomEvent: class {}, Date: class extends Date { static now() { return 1000 + tones * 100; } } });
+    const create = dom.document.createElement;
+    dom.document.createElement = tag => { const element = create(tag); element.style = { setProperty() {} }; return element; };
+    const themes = ['fox', 'star', 'leaf', 'cpu'].map(icon => ({ id: icon, name: icon, icons: { site: icon } }));
+    let selected = 'fox';
+    const { createThemeSelectorWidget } = dom.load('themeSelectorWidget.js', ['createThemeSelectorWidget']);
+    const widget = createThemeSelectorWidget({ document: dom.document, fetch: async (url, options) => {
+      if (options?.method === 'PUT') selected = JSON.parse(options.body).themeId;
+      return { ok: true, json: async () => url.endsWith('/themes') ? themes : { design: { themeId: selected } } };
+    } });
+    await settle();
+    assert.equal(created, 0);
+    const paths = widget.element.querySelectorAll('.frost-theme-choice').map(choice => choice.querySelector('path').getAttribute('d'));
+    assert.equal(new Set(paths).size, 4, 'Installed themes do not all get the same sparkle');
+    const dial = widget.element.querySelector('.frost-theme-dial');
+    dial.fire('keydown', { key: 'ArrowRight' });
+    await settle();
+    assert.equal(created, 0, 'Programmatic events cannot start sound');
+    muted = true;
+    dial.fire('keydown', { key: 'ArrowRight', isTrusted: true });
+    await settle();
+    assert.equal(created, 0);
+    muted = false;
+    dial.fire('keydown', { key: 'ArrowRight', isTrusted: true });
+    await settle();
+    assert.equal(tones, 1);
+    assert.equal(closed, 1, 'Tick audio releases its context');
+  });

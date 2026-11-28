@@ -74,9 +74,14 @@ check('widget content reflows by card width, not just screen width', () => {
   assert.match(widgetControlsCss, /\.frost-media-result > div\s*\{\s*flex:\s*1 1 0/);
   assert.match(widgetControlsCss, /frost-request-flow-track\s*\{[^}]*repeat\(auto-fit, minmax\(min\(120px, 100%\), 1fr\)\)/);
   assert.match(widgetControlsCss, /:has\(> \.frost-cc-widget-controls > :nth-child\(3\)\)/);
-  for (const entry of ['public/index.html', 'public/frost/index.html']) {
-    assert.match(read(entry), /frost-widget-controls\.css\?v=13/);
-  }
+  const versions = ['public/index.html', 'public/frost/index.html'].map(entry => {
+    const reference = read(entry).match(/frost-widget-controls\.css\?v=(\d+)/);
+    assert(reference, entry + ': shared widget styles must be cache-versioned');
+    const version = Number(reference[1]);
+    assert(version >= 14, entry + ': widget refinements must not reuse the old v13 cache key');
+    return version;
+  });
+  assert.equal(versions[0], versions[1], 'Both Frost entry pages load the same shared widget styles');
 });
 
 check('visual quality applies to docked and floating widgets without unscoped theme styles', () => {
@@ -719,6 +724,9 @@ check('catalogue widget syntax resolves locally without broadening task requests
     ['Could you display the Grid agent widget and leave it open?', 'agent-grid'],
     ['Show the Browser widget and keep it open.', 'browser-tasks'],
     ['OPEN BROWSER WIDGET!', 'browser-tasks'],
+    ['Open the Audi widget.', 'audi'],
+    ['Show the vehicle widget.', 'audi'],
+    ['Show the car status widget.', 'audi'],
   ]) {
     assert.deepStrictEqual(
       module.exports.parseWidgetCommand(text),
@@ -744,6 +752,14 @@ check('catalogue widget syntax resolves locally without broadening task requests
       ids: ['agent-grid'],
     }, text);
   }
+  for (const [text, action] of [
+    ['Minimize the Car widget.', 'minimize'],
+    ['Close the Car widget.', 'close'],
+    ['Restore the Car widget.', 'expand'],
+  ]) {
+    assert.deepStrictEqual(module.exports.parseWidgetCommand(text), { action, ids: ['audi'] }, text);
+    assert.equal(module.exports.isExplicitWidgetCommand(text, 'audi'), true, text);
+  }
   for (const text of [
     'Ask the Grid agent to inspect the NAS.',
     'Run the Grid agent.',
@@ -759,6 +775,13 @@ check('catalogue widget syntax resolves locally without broadening task requests
     'Open the Grid agent widget. Then report current service health.',
     'Ask the Grid agent to show the NAS status.',
     'Ask HEARTH to show the home assistant lights.',
+    'Open my car.',
+    'Show me cars for sale.',
+    'Build a Car widget for this dashboard.',
+    'Explain how the Car widget works.',
+    'Do not show the Car widget.',
+    'The example says "Show the Car widget".',
+    'Show the Car widget and report battery health.',
   ]) {
     assert.equal(module.exports.parseWidgetCommand(text), null, text);
     assert.equal(module.exports.isExplicitWidgetCommand(text), false, text);

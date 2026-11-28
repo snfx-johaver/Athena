@@ -1,10 +1,18 @@
 # Frost control widgets
 
 Enable **Frost Awareness**, **Autonomous Actions**, **AI Cost & Usage**, **Network**
-and **Audi** in Admin > Frost > Widgets. They are opt-in, preserving existing
+and **Car** in Admin > Frost > Widgets. Car retains its stable `audi` widget ID.
+They are opt-in, preserving existing
 catalogue choices and account layouts. The normal registry owns collapse,
 expand, close/remove, detach/dock, drag, keyboard movement, resize and reset.
 Both `/` and `/frost` load the same modules and light/dark theme-aware styles.
+Metrics occupy separate grid cells beside the scene at narrow and wide sizes.
+Pause/resume and refresh are labelled icon buttons. Cinematic adds visibly
+moving ambient particles and rotating scene accents; these are decoration, not
+measured traffic or vehicle movement. Eco and reduced-motion stay static.
+The theme dial uses each theme's site icon and 44px touch targets. Gesture-only
+ticks respect the existing Frost audio mute setting. Spotify's library has its
+own minimization control, independent of playback and whole-card minimization.
 
 Admin uses a compact availability table. Open a widget's **Setup** disclosure
 to edit its settings. Inline **?** help retains provider links, prerequisites
@@ -42,7 +50,7 @@ non-USD budgets are not compared without conversion evidence.
 | Autonomous Actions | Existing owner-scoped `frost_board_actions` receipt store | Existing operator-requested tasks do not prove autonomy. Only receipts explicitly supplying autonomous provenance and effects/review/failure evidence qualify. Other native autonomous work is not currently ingested. |
 | AI Cost & Usage | Stock native `sessions.usage` totals, tool-call/message/error aggregates and response latency through the existing paired operator gateway | Provider billing, per-request receipts, local/cloud classification, compute/energy and avoided-cost comparisons are unavailable. Native `totalCost` is an estimate, not billing; entries missing cost evidence remain incomplete. |
 | Network | Existing native `unifi_network__read` operations health, devices, clients, networks, including available health latency and WAN byte rates | Jitter, loss, DNS, exact segment membership and history are not supplied by these reads. Groups represent observed wired/wireless/guest clients, not invented VLAN membership. |
-| Audi | Explicit mapped Home Assistant states through the existing read-only MCP adapter | Vehicle commands, acknowledgements, precise charging-energy attribution and a licensed vehicle model are unavailable. Controls remain disabled; no command or successful acknowledgement is simulated. |
+| Car | Explicit mapped Home Assistant states through the existing read-only MCP adapter | Vehicle commands, acknowledgements, precise charging-energy attribution and a licensed vehicle model are unavailable. Controls remain disabled; no command or successful acknowledgement is simulated. |
 
 Offline/denied reads fail visibly. Empty activity is limited receipt coverage,
 not proof of no activity. Missing measurements stay null, never zero or healthy.
@@ -60,8 +68,8 @@ binary_sensor, lock and climate; arbitrary services/scripts are rejected.
 | `batterySoc` | Numeric state with `%`, range 0–100 |
 | `estimatedRangeKm` | Nonnegative numeric state with `km`, `m` or `mi`, converted to km |
 | `chargingPowerKw` | Nonnegative numeric state with `kW` or `W`, converted to kW |
-| `cabinTemperature`, `climateTarget` | Numeric state with `°C` or `°F`, converted to °C |
-| `pluggedIn`, `charging`, `doors`, `windows`, `chargePort` | Explicit `on`/`off`; for warnings, on means open |
+| `cabinTemperature`, `climateTarget` | Numeric sensor state with `°C` or `°F`, or climate `current_temperature` / `temperature` attributes with `temperature_unit`, converted to °C |
+| `pluggedIn`, `charging`, `doors`, `windows`, `chargePort` | Explicit `on`/`off`; for warnings, on means open. Charging `notReadyForCharging` is explicitly false; unverified enums remain unknown. |
 | `lockState` | `locked`/`unlocked` |
 | `climateState` | `off`/`heat`/`cool`/`auto`/`heat_cool` |
 | `estimatedFullAt` | ISO timestamp state |

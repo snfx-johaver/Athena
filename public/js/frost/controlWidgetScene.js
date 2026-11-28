@@ -178,6 +178,7 @@ function createEngine() {
       return group;
     };
     entry.animated = [];
+    entry.rotors = [];
     if (entry.kind === 'audi') {
       const car = new THREE.Group();
       scene.add(car);
@@ -254,12 +255,14 @@ function createEngine() {
       ring(entry.kind === 'ai-cost-usage' ? .85 : entry.kind === 'network' ? .25 : .42, colors.blue);
       const outer = ring(entry.kind === 'ai-cost-usage' ? 1.2 : .58,
         colors[entry.data.budgetState] || colors.blue, [0, 0, -.1], .25);
+      entry.rotors.push({ mesh: outer, tilt: .2, speed: .35 });
       if (entry.kind === 'ai-cost-usage') {
         outer.rotation.set(.55, -.3, .15);
         const torus = ring(.83, colors.cloud, [0, 0, 0], .95);
         torus.rotation.set(.9, .25, -.2);
         const inner = ring(.64, colors.blue, [0, 0, 0], .5);
         inner.rotation.set(-.6, .6, .2);
+        entry.rotors.push({ mesh: torus, tilt: .9, speed: .6 }, { mesh: inner, tilt: -.6, speed: -.45 });
         if (entry.data.budget && typeof entry.data.totals?.cost === 'number') {
           const angle = Math.min(1, entry.data.totals.cost / entry.data.budget) * TAU;
           add(new THREE.TorusGeometry(1.2, .018, 12, 128, Math.max(.001, angle)), colors[entry.data.budgetState] || colors.healthy);
@@ -335,15 +338,20 @@ function createEngine() {
           const point = entry.chargeCurve.getPoint(1 - phase);
           positions.setXYZ(i, point.x, point.y, point.z);
         } else {
-          const angle = i * 2.39996 + motion * .22;
-          const radius = .5 + ((i * .618034) % 1) * 1.28;
+          const speed = entry.quality === 'cinematic' ? .85 : .4;
+          const angle = i * 2.39996 + motion * speed;
+          const radius = .5 + ((i * .618034) % 1) * 1.28 + Math.sin(motion + i) * .08;
           const vehicle = entry.kind === 'audi';
-          positions.setXYZ(i, Math.cos(angle) * radius, vehicle ? -.8 : Math.sin(angle) * radius * .58,
+          positions.setXYZ(i, Math.cos(angle) * radius, vehicle ? -.8 + Math.sin(motion * speed + i) * .17 : Math.sin(angle) * radius * .58,
             vehicle ? Math.sin(angle) * radius * .5 : -.45 + Math.sin(i * 1.7) * .3);
         }
       }
       positions.needsUpdate = true;
-      if (entry.car && moving) entry.car.rotation.y = -.6 + entry.parallax * .12;
+      if (entry.car && moving) entry.car.rotation.y = -.6 + Math.sin(motion * .65) * .16 + entry.parallax * .12;
+      for (const rotor of entry.rotors) {
+        rotor.mesh.rotation.x = rotor.tilt + Math.sin(motion * rotor.speed) * .22;
+        rotor.mesh.rotation.y = Math.cos(motion * rotor.speed) * .28;
+      }
       for (const node of entry.animated) {
         node.mesh.position.x = node.position[0] + (entry.kind === 'autonomous-actions' ? Math.sin(motion * .06) * .018 : 0);
       }

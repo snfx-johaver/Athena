@@ -1284,24 +1284,37 @@ vm.runInNewContext(wakePanel[0] + '\nopenWakePanel();', {
 assert.equal(greetingOptions.allowBargeIn, false, 'wake entry must disable greeting self-capture');
 const responseHandler = frostSource.match(/document\.addEventListener\('frost-response', \(e\) => \{[\s\S]*?\n  \}\);/);
 assert(responseHandler, 'actual typed response handler must be exercised');
+const controllerSource = fs.readFileSync(path.join(sourceDir, 'VoiceController.js'), 'utf8');
+const cleanMethod = controllerSource.match(/^  _cleanForSpeech\(text\) \{[\s\S]*?^  \}/m);
+assert(cleanMethod, 'actual shared speech cleaner must be exercised');
+const cleanForSpeech = vm.runInNewContext(`({${cleanMethod[0]}})._cleanForSpeech`);
 let typedResponse;
 const spokenOptions = [];
 vm.runInNewContext(responseHandler[0], {
   document: { addEventListener(_name, callback) { typedResponse = callback; } },
-  voiceController: { conversationActive: false, speak(text, options) { spokenOptions.push({ text, options }); } },
+  voiceController: {
+    conversationActive: false, _cleanForSpeech: cleanForSpeech,
+    speak(text, options) { spokenOptions.push({ text, options }); },
+  },
   voiceTriggered: false,
 });
 typedResponse({ detail: { text: '**Typed answer**' } });
+assert.equal(spokenOptions[0].text, 'Typed answer', 'typed completion must use the shared markup cleaner');
 assert.strictEqual(spokenOptions[0].options.voiceInput, false,
   'actual typed completion must choose playback without microphone ownership');
 typedResponse = null;
 vm.runInNewContext(responseHandler[0], {
   document: { addEventListener(_name, callback) { typedResponse = callback; } },
-  voiceController: { conversationActive: true, speak(text, options) { spokenOptions.push({ text, options }); } },
+  voiceController: {
+    conversationActive: true, _cleanForSpeech: cleanForSpeech,
+    speak(text, options) { spokenOptions.push({ text, options }); },
+  },
   voiceTriggered: false,
 });
-typedResponse({ detail: { text: 'Typed while voice is armed.' } });
+typedResponse({ detail: { text: '**Typed** while voice is armed. C# issue #42: 3 < 5 and 8 > 4.' } });
 assert.equal(spokenOptions.length, 2, 'typed completion must speak even with an active voice conversation');
+assert.equal(spokenOptions[1].text, 'Typed while voice is armed. C# issue #42: 3 < 5 and 8 > 4.',
+  'typed completion must retain comparisons and identifiers while removing markup');
 
 function appHarness(source, cancellationFails = false, nativePlayback = false) {
   const agentStart = source.indexOf('      function doAgentTask(');

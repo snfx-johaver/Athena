@@ -33,11 +33,14 @@ async function main() {
 
   const source = fs.readFileSync(path.join(__dirname, '../public/js/frost/VoiceController.js'), 'utf8');
   const nativeStart = source.indexOf('  createNativeSpeech(');
-  const nativeEnd = source.indexOf('\n  // THE speech-text', nativeStart);
+  const nativeEnd = source.indexOf('\n  // Strip markup', nativeStart);
   assert(nativeStart > 0 && nativeEnd > nativeStart, 'execute the shipped native speech and chunking methods');
+  assert(source.slice(nativeStart, nativeEnd).includes('\n  _speechText() {'),
+    'execute the shipped pronunciation-aware speech helper');
   const browserWindow = {
     FrostSpeechChunker: { createSpeechChunker },
     FrostSpeechPipeline: { createSpeechPipeline },
+    FrostSpeechText: require('../public/js/frost/speechText'),
   };
   const Controller = vm.runInNewContext(`(class { ${source.slice(nativeStart, nativeEnd)} })`, {
     window: browserWindow,
@@ -51,6 +54,7 @@ async function main() {
     let resumed = 0;
     const controller = new Controller();
     Object.assign(controller, {
+      config: { VOICE_ID: 'frost' },
       _setState() {}, _cleanForSpeech: text => text,
       _pauseTriggerSources() { armed++; }, _armHttpBargeIn() {},
       _cancelHttpBargeInMonitor() {}, _stopAudioPlayback() {},
@@ -77,6 +81,17 @@ async function main() {
     assert.deepStrictEqual(f.synthesized, ['The answer is forty-two.', 'More detail only when needed.'],
       'cumulative updates and final reconciliation must speak each word exactly once');
     assert.strictEqual(f.resumed, voiceInput ? 1 : 0, 'only a voice-input turn resumes recording');
+    assert.deepStrictEqual(f.errors, []);
+  }
+  {
+    const f = nativeFixture();
+    const text = 'STT API HTTPS. '.repeat(40);
+    const speech = f.controller.createNativeSpeech();
+    speech.update(text);
+    await speech.finish(text);
+    assert(f.synthesized.length > 1, 'expanded technical text must use multiple bounded clips');
+    assert(f.synthesized.every(chunk => f.controller._speechText().sanitizeForSpeech(chunk).length <= 220),
+      'native readouts must measure the actual expanded Frost pronunciation');
     assert.deepStrictEqual(f.errors, []);
   }
   {
