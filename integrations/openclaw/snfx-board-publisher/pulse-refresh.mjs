@@ -15,7 +15,7 @@ export function createPulseRefreshTool({ context, store, readFacts, publisher, n
   const prepared = new WeakMap(), finalized = new WeakMap();
   return {
     name: 'pulse_boards_refresh',
-    description: 'Read one explicitly configured environment source and publish BOTH canonical private PULSE boards from code-generated source facts. No model-authored readings, clinical claims, history inference or external actions. Missing health/history/goals remain explicit. Requires current native final-effect authority; uncertain writes are never retried.',
+    description: 'Read one explicitly configured environment source and publish BOTH canonical private PULSE boards from code-generated source facts. No model-authored readings, clinical claims, history inference or external actions. Missing health/history/goals remain explicit. Requires admitted current native tool authority; uncertain writes are never retried.',
     parameters: empty,
     prepareBeforeToolCallParams(value, { toolCallId, hookContext, signal } = {}) {
       input(value);
@@ -25,18 +25,13 @@ export function createPulseRefreshTool({ context, store, readFacts, publisher, n
           || hookContext?.agentId !== context.agentId || hookContext.sessionId !== context.sessionId
           || hookContext.sessionKey !== context.sessionKey || !UUID.test(hookContext.runId || '')
           || context.runId !== undefined && context.runId !== hookContext.runId
-          || typeof context.assertInvocationCurrent !== 'function'
-          || typeof hookContext.getPermissionMode !== 'function') {
+          || typeof context.assertInvocationCurrent !== 'function') {
         throw new Error('PULSE publication requires a matching native run and physical session');
       }
       const acting = { ...context, runId: hookContext.runId };
       const assertCurrent = () => {
         signal?.throwIfAborted();
         acting.assertInvocationCurrent();
-        const mode = hookContext.getPermissionMode();
-        if (mode !== undefined && !['guarded', 'workspace', 'full'].includes(mode)) {
-          throw new Error('PULSE publication requires native final-effect authority');
-        }
       };
       assertCurrent();
       const params = Object.freeze({});
