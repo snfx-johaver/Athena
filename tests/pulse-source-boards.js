@@ -68,9 +68,9 @@ async function main() {
     sessionId: '11111111-2222-4333-8444-555555555555', assertInvocationCurrent() {},
   };
   const runId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
-  let mode = 'guarded', revoked = false;
+  let revoked = false;
   const context = { ...actor, assertInvocationCurrent() { if (revoked) throw new Error('Invocation revoked'); } };
-  const hook = { ...actor, runId, getPermissionMode: () => mode };
+  const hook = { agentId: actor.agentId, sessionKey: actor.sessionKey, sessionId: actor.sessionId, runId };
   let sequence = 0;
   function invoke(tool, params = {}, hookContext = hook, signal) {
     const id = `pulse-${++sequence}`;
@@ -93,11 +93,23 @@ async function main() {
   });
   await assert.rejects(tool.execute('direct', {}), /native invocation binding/);
   assert.throws(() => invoke(tool, { body_md: 'invented health' }), /no model-authored/);
-  assert.throws(() => invoke(tool, {}, { ...hook, sessionId: runId }), /physical session/);
-  assert.throws(() => invoke(tool, {}, { ...hook, getPermissionMode: undefined }), /physical session/);
-  mode = 'readonly';
-  assert.throws(() => invoke(tool), /final-effect authority/);
-  mode = 'guarded';
+  for (const change of [{ agentId: 'pulse' }, { sessionKey: 'agent:main:other' },
+    { sessionId: runId }, { runId: undefined }, { runId: 'not-a-run' }]) {
+    assert.throws(() => invoke(tool, {}, { ...hook, ...change }), /physical session/);
+  }
+  const unadmitted = createPulseRefreshTool({ context: { ...context, assertInvocationCurrent: undefined },
+    store: new Map(), readFacts: async () => { reads++; return facts; },
+    publisher: () => { writes++; throw new Error('Unadmitted invocation reached publisher'); } });
+  assert.throws(() => invoke(unadmitted), /physical session/);
+  revoked = true;
+  assert.throws(() => invoke(tool), /Invocation revoked/);
+  revoked = false;
+  const bound = tool.prepareBeforeToolCallParams({}, { toolCallId: 'revoked-call', hookContext: hook });
+  const finalized = tool.finalizeBeforeToolCallParams(bound, bound);
+  revoked = true;
+  await assert.rejects(tool.execute('revoked-call', finalized), /Invocation revoked/);
+  revoked = false;
+  assert.equal(reads, 0); assert.equal(writes, 0);
   const completed = await invoke(tool);
   assert.equal(completed.details.status, 'partial');
   assert.equal(completed.details.publication, 'persisted');
@@ -137,7 +149,7 @@ async function main() {
   await assert.rejects(invoke(cancelledRead, {}, hook, cancelled.signal), { name: 'AbortError' });
 
   const app = express(); app.use(express.json());
-  let sourceReads = 0, sourceError = false, changeModeInCatalog = false;
+  let sourceReads = 0, sourceError = false, revokeInCatalog = false;
   app.use('/api/frost/presentation', createFrostPresentationRouter({
     requireToken: (req, res, next) => req.headers.authorization === `Bearer ${'fixture'.repeat(6)}`
       ? next() : res.sendStatus(401),
@@ -170,7 +182,7 @@ async function main() {
       tools[actual.name] = actual;
     } }, { endpoint, token, fetchImpl: async (url, init) => {
       if (url.pathname.endsWith('/catalog')) {
-        if (changeModeInCatalog) mode = 'readonly';
+        if (revokeInCatalog) revoked = true;
         return { ok: true, json: async () => presentationCatalog([]) };
       }
       return fetch(url, init);
@@ -188,11 +200,11 @@ async function main() {
       assert.equal(board.metadata.pulse_source_facts.sha256, refreshed.details.facts_sha256);
     }
     assert.equal(persisted[0].metadata.executive.kpis[0].measured_at, measured);
-    changeModeInCatalog = true;
+    revokeInCatalog = true;
     await assert.rejects(invoke(tools.pulse_boards_refresh, {}, { ...hook,
-      runId: 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff' }), /final-effect authority/);
-    assert.equal(persisted.length, 2, 'Permission revoked during catalogue read must prevent the next POST');
-    mode = 'guarded'; changeModeInCatalog = false;
+      runId: 'bbbbbbbb-cccc-4ddd-8eee-ffffffffffff' }), /Invocation revoked/);
+    assert.equal(persisted.length, 2, 'Native tool authority revoked during catalogue read must prevent the next POST');
+    revoked = false; revokeInCatalog = false;
     sourceError = true;
     assert.equal((await fetch(origin + '/api/frost/presentation/pulse', { method: 'POST',
       headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: '{}' })).status, 503);

@@ -1068,7 +1068,7 @@ read-token-protected `/api/frost/keeper-native` router using native
 active native invocation. The current plugin exposes ontology/entity/observation/
 state reads, AGE traversal and pgvector search, plus inventory reconciliation,
 entity resolution, observation corrections/retractions, expiring state writes
-and semantic indexing. Writes use the separate write credential and native
+and semantic indexing. Non-board writes use the separate write credential and native
 invocation/permission checks; observation retraction requires native destructive
 approval. Ordinary knowledge writes do not add a blanket approval prompt.
 
@@ -1077,7 +1077,7 @@ real run identity from native per-call preparation/finalization, verifies the
 factory's agent/session binding, and retains it through each read or write.
 It never invents a run ID or relabels a model run as a direct operator. Native
 v2 model calls reject revoked, cross-session, changed-input and consumed
-bindings; writes retain their native final-effect permission and approval
+bindings; non-board writes retain their native final-effect permission and approval
 checks. Authenticated direct-operator calls retain their existing contract.
 
 ### Stock Knowledge vocabulary projection
@@ -1090,6 +1090,17 @@ vocabulary, historical typed-page/relationship inventory, and current eligible
 inventory, then fences capture against the vault, snapshot, ontology fingerprint
 and runtime identity. OpenClaw continues to own learning and automation; neither
 its Markdown/SQLite storage nor its runtime implementation is patched.
+
+Operator/command callers use `records_detail` and `record_detail`, not the
+agent-only `records`/`record` operations. Inventory capture follows the returned
+`nextOffset` (not the requested limit), checks stable totals and query/scan
+freshness metadata, and compares unique eligible IDs and revisions/hashes against
+the complete historical inventory. `record_detail` uses `view: "summary"` and
+`metadataView: "full"`: the empty content window is intentional, while all
+allowlisted metadata and evidence locators remain complete. Any omission marker,
+changed identity/hash, incomplete metadata or inconsistent pagination aborts
+capture before creating or dispatching a new pending snapshot. The collector
+does not silently switch to compact metadata or copy paged raw page bodies.
 
 Projection publishes **private/home metadata** into the existing shared Keeper
 capability. This is an explicit disclosure decision: existing authorized Keeper
@@ -1127,6 +1138,16 @@ the real native command, then explicitly enable the job. The command's
 `KEEPER_KNOWLEDGE_PUBLISH_PRIVATE=yes` opt-in is configuration, not a replacement
 for native authentication or operator approval. Instance paths/accounts/secrets
 stay in private deployment configuration.
+
+An existing private source executor is not upgraded by an Athena app-image update.
+Regenerate the source package and replace the maintained collector in that
+executor's `scripts/keeper-native-knowledge-sync.js` (for example within its
+configured source package), retaining its private configuration and
+state directory. The packaged dependencies and manifest must match the selected
+repository revision. Keep the hourly job disabled until the deployment owner
+validates the stock detail reads, exact projection receipt and required AGE
+readback. Never delete a pending file or enable the schedule as part of a source
+replacement; reconcile any retained exact payload first.
 
 On logical PostgreSQL restore, AGE can retain an old graph ID even though its
 graph namespace received a new OID. Keeper validates the owner-derived namespace
@@ -1170,8 +1191,8 @@ Snapshots are agent/session-bound, hash-checked and shared across factory
 contexts within the plugin generation. Concurrent collection is coalesced.
 Confirmed receipts are reused, while an uncertain write blocks automatic retry
 and identifies the unconfirmed canonical targets. Both exact persisted receipts
-are required for publication completion. Cancellation and current native
-final-effect permissions apply to each outgoing request. This adds no alternate
+are required for publication completion. Cancellation and admitted current native
+tool authority apply to each outgoing request. This adds no alternate
 ingest path, approval bypass, action binding or estate mutation.
 
 The bounded cache holds at most 32 snapshots for 24 hours; this freshness limit
@@ -1460,6 +1481,33 @@ and lease checks still apply; a supplied non-function is rejected.
 Cancellation, deadline, configuration changes and one-use execution remain
 checked immediately before the transport sends. Source tests are not
 installed-runtime approval or effect-revocation qualification.
+
+**Board-only native-grant candidate (stock OpenClaw 2026.11.10):**
+`keeper_board_publish` and `pulse_boards_refresh` use the supported native v2
+`assertInvocationCurrent` tool-authorization contract, as the canonical
+presentation publisher does for Hearth. Stock factories omit `runId`; the
+trusted per-call prepare/finalize hooks bind it to the exact factory agent,
+session key and physical session. Native admission, tool selection/grants,
+configuration/plugin lifecycle and current invocation remain authoritative,
+with cancellation/revocation checked before each board transport.
+
+This is an **intentional policy difference**: these two board effects rely on
+native tool grants and do not impose an additional read-only-turn restriction.
+They do not infer an effective permission mode from current identity or stored
+session metadata. Stock hook contexts lack `getPermissionMode`; adding an
+invented getter, assuming stored `full` means admitted `full`, or treating an
+approval resolution as permission-mode proof is not supported. No grant change,
+blanket approval or stock patch is part of this candidate.
+
+All non-board Keeper writes retain their existing permission-mode and
+destructive-action safeguards unchanged. Board publication still requires
+immutable source-generated snapshot/facts hashes, unchanged single-use input
+bindings, exact canonical private targets, freshness and confirmed receipts;
+uncertain outcomes block automatic replay. PULSE accepts no model-authored facts.
+Source regression success is not installed-runtime acceptance or permission to
+activate: the deployment owner must review this policy difference and qualify
+the ordinary stock-native board runs before plugin replacement or schedule
+activation. Hearth's already-working job and timeout are unchanged.
 
 **A generated candidate is not a qualified production reset.** In an isolated
 runtime matching production, validate configuration and prove optional-plugin

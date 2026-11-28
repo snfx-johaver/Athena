@@ -472,7 +472,7 @@ export default definePluginEntry({
         contextVersion: 2,
         create: context => name.startsWith('keeper_board_')
           ? createKeeperBoardTools({ config, context, store: boardStore, requestKeeper,
-            bindReadTool, bindNativeRun, withKeeperPermissionMode,
+            bindReadTool, bindNativeRun,
             logger: api.logger }).find(item => item.name === name)
           : createKeeperTools({ config, context }).find(item => item.name === name),
       }, { optional: true, names: [name] });

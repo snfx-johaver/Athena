@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const vm = require('node:vm');
 const { PGlite } = require('@electric-sql/pglite');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { normalizeKnowledgeProjection } = require('../lib/keeperKnowledgeProjection');
@@ -32,17 +33,62 @@ function stockQuery(input = fixture(), change = false) {
       snapshot: change && reads++ ? 'd'.repeat(64) : input.snapshot, vault: vault,
       ontologyFingerprint: input.ontology.fingerprint, instanceId: 'fixture', backendRevision: 'fixture' };
     if (operation === 'ontology') return { ...input.ontology, total: definitions.length, offset: 0, nextOffset: null };
-    if (operation === 'records') {
+    if (operation === 'records_detail') {
       const selected = input.records.filter(item => item.kind === args.kind
         && (args.lifecycle === 'all' || item.eligible));
-      return { records: selected, total: selected.length, offset: 0, nextOffset: null };
+      const end = Math.min(selected.length, args.offset + args.limit);
+      return { records: selected.slice(args.offset, end), total: selected.length, offset: args.offset,
+        nextOffset: end < selected.length ? end : null,
+        freshness: { queriedAt: input.captured_at, scannedAt: input.captured_at } };
     }
-    if (operation === 'record') return { record: input.records.find(item => item.id === args.id) };
+    if (operation === 'record_detail') {
+      assert.deepEqual(args, { id: args.id, view: 'summary', metadataView: 'full' });
+      return { view: 'summary', record: input.records.find(item => item.id === args.id),
+        content: { offset: 0, totalChars: 0, nextOffset: null }, issues: [] };
+    }
     throw new Error('Unexpected fixture query');
   };
 }
 
+function invokerControls() {
+  const source = fs.readFileSync(path.join(__dirname, '..', 'scripts', 'keeper-native-knowledge-sync.js'), 'utf8');
+  const calls = [];
+  let response = { ok: true, result: { marker: 'complete' } };
+  const exported = { exports: {} };
+  vm.runInNewContext(source, {
+    module: exported, process: { env: {}, ppid: 1, execPath: 'node' },
+    require(name) {
+      if (name === 'node:fs') return { readFileSync(file) {
+        return file.endsWith('openclaw.json') ? '{"gateway":{"auth":{"mode":"password"}}}' : 'fixture-password';
+      } };
+      if (name === 'node:child_process') return { spawnSync(_cli, args) {
+        calls.push(JSON.parse(args.at(-1)));
+        return { status: 0, stdout: JSON.stringify(response) };
+      } };
+      if (name === './keeper-native-unifi-refresh') return { findGatewayPasswordFile: () => 'fixture-password-file' };
+      return require(name.startsWith('../') ? path.join(__dirname, '..', 'scripts', name) : name);
+    },
+  });
+  const native = exported.exports.createKnowledgeInvoker();
+  for (const operation of ['status', 'ontology', 'records_detail', 'record_detail']) {
+    assert.equal(native.query(operation, {}).marker, 'complete');
+    assert.equal(calls.at(-1).actionId, 'agent_query');
+    assert.equal(calls.at(-1).payload.operation, operation);
+    assert.equal(calls.at(-1).payload.agent, 'main');
+  }
+  const before = calls.length;
+  for (const operation of ['records', 'record', 'connections', 'stores_change']) {
+    assert.throws(() => native.query(operation, {}), /not allowlisted/);
+  }
+  assert.equal(calls.length, before, 'Agent-only reads and mutations must not reach the operator RPC');
+  response = { ok: false, error: 'Unknown query operation' };
+  assert.throws(() => native.query('records_detail', {}), /did not confirm success/);
+  response = { ok: true };
+  assert.throws(() => native.query('records_detail', {}), /invalid result/);
+}
+
 async function main() {
+  invokerControls();
   const db = new PGlite();
   await db.waitReady;
   const query = (sql, params) => params === undefined ? db.exec(sql).then(results => results.at(-1)) : db.query(sql, params);
@@ -118,6 +164,58 @@ async function main() {
     }), /within the last hour/);
     const snapshot = await captureKnowledgeSnapshot(stockQuery());
     assert.equal(snapshot.records.length, 3);
+    const metadataFixture = fixture();
+    metadataFixture.records[0].metadata = { aliases: ['complete alias'], fields: { status: 'planned' },
+      recorded_at: metadataFixture.captured_at, evidence: [{ path: 'fixture.md', sha256: 'e'.repeat(64),
+        quote: 'Do not project raw source text' }] };
+    const completeMetadata = await captureKnowledgeSnapshot(stockQuery(metadataFixture));
+    assert.deepEqual(completeMetadata.records[0].metadata.fields, { status: 'planned' });
+    assert.deepEqual(completeMetadata.records[0].metadata.aliases, ['complete alias']);
+    assert.equal(completeMetadata.records[0].metadata.recorded_at, metadataFixture.captured_at);
+    assert.deepEqual(completeMetadata.records[0].metadata.evidence,
+      [{ path: 'fixture.md', sha256: 'e'.repeat(64) }]);
+    const pagedFixture = fixture({ records: Array.from({ length: 101 }, (_, i) => record(`page-${i}`, 'company')) });
+    const pagedQuery = stockQuery(pagedFixture);
+    const offsets = [];
+    const paged = await captureKnowledgeSnapshot(async (operation, args) => {
+      if (operation === 'records_detail' && args.kind === 'page') offsets.push(args.offset);
+      return pagedQuery(operation, args);
+    });
+    assert.equal(paged.records.length, 101);
+    assert.deepEqual(offsets, [0, 100, 0, 100], 'Follow nextOffset for both historical and eligible inventories');
+    for (const change of [
+      result => ({ ...result, omitted: ['metadata.evidence'] }),
+      result => ({ ...result, record: { ...result.record, hash: 'f'.repeat(64) } }),
+      result => ({ ...result, content: { offset: 0, totalChars: 10, nextOffset: 5 } }),
+      result => ({ ...result, record: { ...result.record, metadata: undefined } }),
+    ]) {
+      const query = stockQuery();
+      await assert.rejects(captureKnowledgeSnapshot(async (operation, args) => {
+        const result = await query(operation, args);
+        return operation === 'record_detail' ? change(result) : result;
+      }), /incomplete or changed/);
+    }
+    for (const change of [
+      result => ({ ...result, freshness: undefined }),
+      result => ({ ...result, nextOffset: 2 }),
+      result => ({ ...result, total: result.total + 1 }),
+    ]) {
+      await assert.rejects(captureKnowledgeSnapshot(async (operation, args) => {
+        const result = await pagedQuery(operation, args);
+        return operation === 'records_detail' && args.offset === 100 ? change(result) : result;
+      }), /freshness is incomplete|Incomplete or oversized/);
+    }
+    for (const change of [
+      result => ({ ...result, records: [result.records[0], result.records[0]] }),
+      result => ({ ...result, records: result.records.map(record => ({ ...record, revision: 2 })) }),
+    ]) {
+      const query = stockQuery();
+      await assert.rejects(captureKnowledgeSnapshot(async (operation, args) => {
+        const result = await query(operation, args);
+        return operation === 'records_detail' && args.kind === 'page' && args.lifecycle === 'active'
+          ? change(result) : result;
+      }), /disagree with historical inventory/);
+    }
     const merged = fixture();
     merged.records[0].lifecycle = 'merged';
     merged.records[0].eligible = false;
@@ -126,7 +224,7 @@ async function main() {
     const mergedQuery = stockQuery(merged);
     const redirected = await captureKnowledgeSnapshot(async (operation, args) => {
       const result = await mergedQuery(operation, args);
-      if (operation === 'record' && args.id === 'support-a') result.redirects = [{ from: 'company-a', to: 'company-b' }];
+      if (operation === 'record_detail' && args.id === 'support-a') result.redirects = [{ from: 'company-a', to: 'company-b' }];
       return result;
     });
     const redirectedRelationship = redirected.records.find(item => item.id === 'support-a');
@@ -140,8 +238,9 @@ async function main() {
       return operation === 'status' ? { ...result, instanceId: undefined } : result;
     }), /runtime identity is incomplete/);
     const malformed = stockQuery();
-    await assert.rejects(captureKnowledgeSnapshot(async (operation, args) => operation === 'records'
-      ? { records: [], total: 1, offset: 0, nextOffset: null } : malformed(operation, args)), /count mismatch/);
+    await assert.rejects(captureKnowledgeSnapshot(async (operation, args) => operation === 'records_detail'
+      ? { records: [], total: 1, offset: 0, nextOffset: null,
+        freshness: { queriedAt: input.captured_at, scannedAt: input.captured_at } } : malformed(operation, args)), /count mismatch/);
     const pending = path.join(directory, 'knowledge.pending.json');
     let submitted;
     await assert.rejects(runKnowledgeSync({ query: stockQuery(), stateDirectory: directory,

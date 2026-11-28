@@ -22,7 +22,7 @@ async function captureKnowledgeSnapshot(query, now = Date.now) {
   async function pages(operation, input, field, max) {
     const rows = [];
     const seen = new Set();
-    let offset = 0;
+    let offset = 0, total;
     do {
       if (seen.has(offset)) throw new Error('Stock Knowledge pagination did not advance');
       seen.add(offset);
@@ -33,9 +33,22 @@ async function captureKnowledgeSnapshot(query, now = Date.now) {
       }
       if (!Array.isArray(result[field]) || result.truncated
           || !Number.isInteger(result.total) || result.total < 0 || result.total > max
+          || total !== undefined && result.total !== total
           || result.offset !== offset || !(result.nextOffset === null
-            || Number.isInteger(result.nextOffset) && result.nextOffset > offset)) {
+            || Number.isInteger(result.nextOffset) && result.nextOffset > offset
+              && result.nextOffset === offset + result[field].length)) {
         throw new Error('Incomplete or oversized stock Knowledge catalog');
+      }
+      total = result.total;
+      if (operation === 'records_detail'
+          && (typeof result.freshness?.queriedAt !== 'string' || typeof result.freshness?.scannedAt !== 'string'
+            || !Number.isFinite(Date.parse(result.freshness.queriedAt))
+            || !Number.isFinite(Date.parse(result.freshness?.scannedAt))
+            || Date.parse(result.freshness.scannedAt) > Date.parse(result.freshness.queriedAt))) {
+        throw new Error('Stock Knowledge inventory freshness is incomplete');
+      }
+      if (operation === 'records_detail' && result.records.some(record => record?.kind !== input.kind)) {
+        throw new Error('Stock Knowledge inventory kind does not match its requested scope');
       }
       rows.push(...result[field]);
       if (rows.length > max) throw new Error('Stock Knowledge catalog exceeds projection bounds');
@@ -47,23 +60,34 @@ async function captureKnowledgeSnapshot(query, now = Date.now) {
   const definitions = (await pages('ontology', { view: 'definitions' }, 'definitions', 100))
     .map(({ recordCount: _count, records: _records, recordsTruncated: _truncated, ...definition }) => definition);
   const summaries = [
-    ...await pages('records', { kind: 'page', lifecycle: 'all' }, 'records', 200),
-    ...await pages('records', { kind: 'relationship', lifecycle: 'all' }, 'records', 200),
+    ...await pages('records_detail', { kind: 'page', lifecycle: 'all' }, 'records', 200),
+    ...await pages('records_detail', { kind: 'relationship', lifecycle: 'all' }, 'records', 200),
   ];
   if (summaries.length > 200) throw new Error('Knowledge record projection bound exceeded');
-  const eligible = new Set([
-    ...await pages('records', { kind: 'page', lifecycle: 'active' }, 'records', 200),
-    ...await pages('records', { kind: 'relationship', lifecycle: 'active' }, 'records', 200),
-  ].map(record => record.id));
-  if ([...eligible].some(id => !summaries.some(record => record.id === id))) {
+  const eligibleRecords = [
+    ...await pages('records_detail', { kind: 'page', lifecycle: 'active' }, 'records', 200),
+    ...await pages('records_detail', { kind: 'relationship', lifecycle: 'active' }, 'records', 200),
+  ];
+  const eligible = new Set(eligibleRecords.map(record => record.id));
+  const inventory = new Map(summaries.map(record => [record.id, record]));
+  const summaryKeys = ['revision', 'hash', 'kind', 'type', 'path', 'lifecycle', 'valid'];
+  if (inventory.size !== summaries.length || eligible.size !== eligibleRecords.length
+      || eligibleRecords.some(record => !inventory.has(record.id) || record.lifecycle !== 'active' || !record.valid
+        || summaryKeys.some(key => record[key] !== inventory.get(record.id)[key]))) {
     throw new Error('Knowledge eligible records disagree with historical inventory');
   }
   const records = [];
   for (const summary of summaries) {
-    const result = await query('record', { id: summary.id, view: 'summary', metadataView: 'full' });
+    const result = await query('record_detail', { id: summary.id, view: 'summary', metadataView: 'full' });
     const record = result.record;
     if (!record || record.id !== summary.id || record.revision !== summary.revision
-        || result.omitted?.length || !record.metadata) throw new Error('Knowledge record read is incomplete or changed');
+        || record.hash !== summary.hash
+        || ['kind', 'type', 'path', 'lifecycle', 'valid'].some(key => record[key] !== summary[key])
+        || result.view !== 'summary' || result.content?.offset !== 0 || result.content.totalChars !== 0
+        || result.content.nextOffset !== null || result.omitted?.length
+        || !record.metadata || typeof record.metadata !== 'object' || Array.isArray(record.metadata)) {
+      throw new Error('Knowledge record read is incomplete or changed');
+    }
     const metadata = Object.fromEntries(METADATA.filter(key => Object.hasOwn(record.metadata, key))
       .map(key => [key, record.metadata[key]]));
     for (const endpoint of ['from', 'to']) {
@@ -112,11 +136,14 @@ function createKnowledgeInvoker({ agent = 'main', startPid = process.ppid,
   }
   return {
     query(operation, input) {
-      if (!['status', 'ontology', 'records', 'record'].includes(operation)) throw new Error('Knowledge query is not allowlisted');
+      if (!['status', 'ontology', 'records_detail', 'record_detail'].includes(operation)) throw new Error('Knowledge query is not allowlisted');
       const response = call('plugins.sessionAction', {
         pluginId: 'knowledge', actionId: 'agent_query', payload: { agent, operation, input },
       });
       if (response.ok !== true) throw new Error(`Stock Knowledge ${operation} did not confirm success`);
+      if (!response.result || typeof response.result !== 'object' || Array.isArray(response.result)) {
+        throw new Error(`Stock Knowledge ${operation} returned an invalid result`);
+      }
       return response.result;
     },
     invoke(name, args) {

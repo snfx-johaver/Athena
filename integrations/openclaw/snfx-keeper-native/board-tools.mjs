@@ -54,7 +54,7 @@ export function createKeeperBoardStore() {
 }
 
 export function createKeeperBoardTools({
-  config, context, requestKeeper, bindReadTool, bindNativeRun, withKeeperPermissionMode, store,
+  config, context, requestKeeper, bindReadTool, bindNativeRun, store,
   read = readGuidance, fetchImpl = fetch, now = Date.now, logger = console,
 }) {
   const { snapshots, collecting } = store;
@@ -187,7 +187,7 @@ export function createKeeperBoardTools({
       const acting = bindNativeRun(context, toolCallId, hookContext);
       const params = Object.freeze(input(value, true));
       const assertOwner = () => current(signal, acting);
-      const assertAllowed = action => withKeeperPermissionMode(hookContext, assertOwner, action);
+      const assertAllowed = action => { assertOwner(); action?.(); };
       await assertAllowed();
       prepared.set(params, { acting, toolCallId, signal, assertOwner, assertAllowed, inputHash: hash(params) });
       return params;
