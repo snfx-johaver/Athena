@@ -135,7 +135,24 @@ async function main() {
     const frost = read('public/js/frost/Frost.js');
     assert.match(frost, /const parts = window\.SNFXTime\.parts\(now\)/);
     assert.match(frost, /Number\(parts\.hour\)/);
-    assert.match(frost, /const time = window\.SNFXTime\.time\(now\);[\s\S]*digitalClock\.textContent = time/);
+    const renderStart = frost.indexOf('    function renderClock() {');
+    const digitalStart = frost.indexOf('      const time = window.SNFXTime.time(now);', renderStart);
+    const digitalEnd = frost.indexOf('\n      const phase =', digitalStart);
+    assert.ok(renderStart > 0 && digitalStart > renderStart && digitalEnd > digitalStart,
+      'Execute the actual digital Clock rendering block');
+    const { document } = require('./helpers/native-widget-dom.cjs').fixtureDom();
+    for (const [format, expected] of [['24', '00:15:31'], ['12', '12:15:31 AM']]) {
+      time.configure({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: format });
+      const digitalClock = document.createElement('span');
+      const clockFace = document.createElement('button');
+      vm.runInNewContext(frost.slice(digitalStart, digitalEnd), {
+        window: { SNFXTime: time }, now: instant, document, digitalClock, clockFace, clockMode: 'digital',
+      });
+      assert.equal(digitalClock.textContent, expected, 'Styled segments preserve the exact site-zone clock output');
+      assert.equal(clockFace.getAttribute('aria-label'), `${expected}. Switch to analogue clock`);
+      assert.deepEqual(digitalClock.children.filter(segment => segment.className === 'frost-cc-clock-colon')
+        .map(segment => segment.textContent), [':', ':'], 'Only the two separators receive gradient styling');
+    }
     assert.match(frost, /clockRows\.date\.set\(window\.SNFXTime\.date\(now/);
     for (const entry of ['public/index.html', 'public/frost/index.html', 'public/admin/index.html']) {
       const html = read(entry);

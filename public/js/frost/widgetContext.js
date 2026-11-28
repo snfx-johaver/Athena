@@ -45,7 +45,7 @@ const WIDGET_COMMAND_TARGETS = [
   ['autonomous-actions', 'Autonomous Actions', ['autonomy history']],
   ['ai-cost-usage', 'AI Cost & Usage', ['ai cost', 'ai costs', 'ai usage', 'ai spend']],
   ['network', 'Network', ['network health', 'network topology']],
-  ['audi', 'Audi', ['vehicle', 'car status']],
+  ['audi', 'Car', ['Audi', 'vehicle', 'car status']],
   ['navigator', 'Navigator', ['journey map', 'map', 'travel map']],
   ['microsoft-todo', 'Microsoft To Do', ['todo', 'to do', 'to-do', 'todo list', 'task list', 'tasks', 'takenlijst']],
   ['unifi-cameras', 'UniFi cameras', ['cameras', 'camera', 'home cameras', 'protect cameras', 'camerabeelden']],
