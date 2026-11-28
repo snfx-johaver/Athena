@@ -351,6 +351,35 @@ async function main() {
   assert.deepStrictEqual(resolveServers(mcpCleared.read().integrations), []);
   assert.strictEqual(mcpCleared.read().integrations.mcpBearerTokens, '{}');
 
+  const speech = require('../lib/elevenlabsSpeech');
+  const voiceRepository = createInstanceSettingsRepository(new MemoryPool());
+  const voicePersistence = createInstanceSettingsPersistence({ repository: voiceRepository, crypto });
+  await voicePersistence.initialize({ legacyPresent: false });
+  const voiceSettings = { integrations: { ttsProvider: 'coqui', sttProvider: 'local',
+    ...speech.settingsPatch({ elevenlabsApiKey: 'offline-voice-secret', elevenlabsVoiceId: 'offline-voice' }) } };
+  await voicePersistence.write(voiceSettings);
+  assert.ok(!JSON.stringify(await voiceRepository.get('system', 'settings')).includes('offline-voice-secret'));
+  const voiceSecrets = await voiceRepository.get('secrets', 'integrations');
+  assert.ok(voiceSecrets.elevenlabsApiKey.startsWith('enc:'));
+  assert.ok(!JSON.stringify(voiceSecrets).includes('offline-voice-secret'));
+  const voiceRestart = createInstanceSettingsPersistence({ repository: voiceRepository, crypto });
+  await voiceRestart.initialize({ legacyPresent: false });
+  assert.strictEqual(voiceRestart.read().integrations.elevenlabsApiKey, 'offline-voice-secret');
+  const blankSave = voiceRestart.read();
+  Object.assign(blankSave.integrations, speech.settingsPatch({ elevenlabsApiKey: '' }));
+  await voiceRestart.write(blankSave);
+  assert.strictEqual(voiceRestart.read().integrations.elevenlabsApiKey, 'offline-voice-secret');
+  const removeKey = voiceRestart.read();
+  Object.assign(removeKey.integrations, speech.settingsPatch({ elevenlabsApiKeyCleared: true }));
+  await voiceRestart.write(removeKey);
+  assert.strictEqual((await voiceRepository.get('secrets', 'integrations')).elevenlabsApiKey, undefined);
+  const removedRestart = createInstanceSettingsPersistence({ repository: voiceRepository, crypto });
+  await removedRestart.initialize({ legacyPresent: false });
+  assert.strictEqual(speech.configuration(removedRestart.read().integrations,
+    { ELEVENLABS_API_KEY: 'offline-env-secret' }).apiKey, '');
+  assert.strictEqual(removedRestart.read().integrations.ttsProvider, 'coqui');
+  assert.strictEqual(removedRestart.read().integrations.sttProvider, 'local');
+
   console.log('instance settings persistence: PASS');
 }
 

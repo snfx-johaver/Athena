@@ -162,7 +162,7 @@
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'btn module-icon-button' + (['install', 'enable'].includes(action) ? ' btn-primary' : '')
-          + (action === 'uninstall' ? ' module-action-remove' : '');
+          + (action === 'uninstall' ? ' module-action-remove btn-danger' : '');
         const retry = action === 'enable' && module.enabled;
         const label = retry ? `Retry ${module.name} activation` : `${action[0].toUpperCase() + action.slice(1)} ${module.name}`;
         moduleControlIcon(button, retry ? 'retry' : action, label);
@@ -188,7 +188,7 @@
       }
       if (module.installed) {
         const configure = document.createElement('a');
-        configure.className = 'btn module-icon-button' + (module.enabled ? ' btn-primary' : '');
+        configure.className = 'btn module-icon-button';
         configure.href = module.id === 'tubeqr' ? '#layout'
           : module.id === 'architecture' ? '#integrations/tools' : '#integrations/' + module.configuration;
         moduleControlIcon(configure, 'configure', `Configure ${module.name}`);
@@ -4090,9 +4090,9 @@
   function applyFrostIntegrationMode(nativeMode) {
     frostNativeMode = typeof nativeMode === 'boolean' ? nativeMode : null;
     document.getElementById('save-integrations-btn').disabled = frostNativeMode === null || !integrationsLoaded;
-    document.getElementById('int-frost-legacy-status').textContent = frostNativeMode === null
-      ? 'Runtime selection unavailable; integration saving is disabled. Retired editors remain removed and stored values are unchanged.'
-      : 'Retired chat, Hermes, work-agent, realtime-model and tool-policy editors are removed. Stored values remain unchanged. Configure native models, tools and skills in OpenClaw.';
+    document.getElementById('int-runtime-save-status').textContent = frostNativeMode === null
+      ? 'Runtime selection unavailable; integration saving is disabled. Check the connection or reload.'
+      : 'Connection changes take effect after Save Integrations. Models, tools and skills are managed in OpenClaw.';
   }
 
   async function refreshFrostRuntime() {
@@ -4111,16 +4111,16 @@
       return data;
     };
     try {
-      const [config, gateway, registry] = await Promise.allSettled([
-        read('/api/ai/config'), read('/api/frost/gateway/status'), read('/api/frost/runtimes'),
+      const [config, gateway] = await Promise.allSettled([
+        read('/api/ai/config'), read('/api/frost/gateway/status'),
       ]);
       applyFrostIntegrationMode(config.status === 'fulfilled' ? config.value.nativeAgentModeEnabled : null);
       const lines = [];
       if (config.status === 'fulfilled' && typeof config.value.nativeAgentModeEnabled === 'boolean') {
         lines.push(config.value.nativeAgentModeEnabled
-          ? 'Native admission selected for Agent + OpenClaw: primary main agent via Gateway; readiness is checked on admission.'
-          : 'Native admission is disabled: Agent + OpenClaw uses the existing task path, not the rebuilt primary-agent path.');
-        lines.push(`Saved interaction default: ${config.value.cloudProvider || 'unknown'}. Existing conversations keep their own selected mode/provider.`);
+          ? 'Native admission selected for Agent + OpenClaw.'
+          : 'Native admission is disabled.');
+        lines.push(`Saved interaction default: ${config.value.cloudProvider || 'unknown'}. Existing conversations keep their selection.`);
       } else {
         lines.push('Native path unavailable/unknown: ' + (config.reason?.message || 'server did not report nativeAgentModeEnabled') + '.');
       }
@@ -4131,12 +4131,7 @@
       } else {
         lines.push('Gateway unavailable/unknown: ' + (measured?.reason || gateway.reason?.message || 'no reachability evidence') + '.');
       }
-      const work = registry.status === 'fulfilled' && Array.isArray(registry.value.runtimes)
-        ? registry.value.runtimes.find(runtime => runtime.id === 'copilot') : null;
-      lines.push(work
-        ? `Separate Copilot work-agent: ${work.availability || 'unknown'}; task admission ${work.canStartTasks === true ? 'advertised' : 'unavailable'}. Not the native GitHub Copilot model provider.`
-        : 'Separate Copilot work-agent status unavailable: ' + (registry.reason?.message || 'runtime was not reported') + '.');
-      status.textContent = lines.join(' ') + ' Checked ' + window.SNFXTime.dateTime(new Date()) + '.';
+      status.textContent = lines.join('\n\n') + '\n\nChecked ' + window.SNFXTime.dateTime(new Date()) + '.';
     } catch (error) {
       applyFrostIntegrationMode(null);
       status.textContent = 'Runtime evidence unavailable: ' + error.message;
@@ -4144,6 +4139,40 @@
       button.disabled = false;
     }
   }
+
+  function collectElevenlabsSettings() {
+    const data = {
+      elevenlabsVoiceId: document.getElementById('int-elevenlabs-voice').value.trim(),
+      elevenlabsTtsModel: document.getElementById('int-elevenlabs-tts-model').value.trim(),
+      elevenlabsSttModel: document.getElementById('int-elevenlabs-stt-model').value,
+    };
+    const key = document.getElementById('int-elevenlabs-key').value.trim();
+    if (key) data.elevenlabsApiKey = key;
+    if (document.getElementById('int-elevenlabs-clear-key').checked) data.elevenlabsApiKeyCleared = true;
+    return data;
+  }
+
+  document.getElementById('int-elevenlabs-check').addEventListener('click', async () => {
+    const button = document.getElementById('int-elevenlabs-check');
+    const status = document.getElementById('int-elevenlabs-status');
+    button.disabled = true;
+    status.textContent = 'Checking key and voice access; no speech is generated...';
+    try {
+      if (!csrfToken) await fetchCsrf();
+      const response = await fetch('/api/admin/integrations/test-elevenlabs', {
+        method: 'POST', headers: headers(), credentials: 'same-origin',
+        signal: AbortSignal.timeout(35000), body: JSON.stringify(collectElevenlabsSettings()),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'HTTP ' + response.status);
+      if (data.voiceAvailable !== true || data.synthesisVerified !== false || data.transcriptionVerified !== false) {
+        throw new Error('Invalid voice-access response');
+      }
+      status.textContent = 'Key and selected voice are accessible. Synthesis and transcription have not been tested. Changes are not saved.';
+    } catch (error) {
+      status.textContent = 'ElevenLabs access check failed: ' + error.message;
+    } finally { button.disabled = false; }
+  });
 
   document.getElementById('int-frost-runtime-refresh').addEventListener('click', () => void refreshFrostRuntime());
   applyFrostIntegrationMode(null);
@@ -4168,6 +4197,12 @@
       // Configured local pipeline
       document.getElementById('int-tts-provider').value = data.ttsProvider || '';
       document.getElementById('int-stt-provider').value = data.sttProvider || '';
+      document.getElementById('int-elevenlabs-key').value = '';
+      document.getElementById('int-elevenlabs-key').placeholder = data.elevenlabsApiKey || '(not set)';
+      document.getElementById('int-elevenlabs-clear-key').checked = false;
+      document.getElementById('int-elevenlabs-voice').value = data.elevenlabsVoiceId || '';
+      document.getElementById('int-elevenlabs-tts-model').value = data.elevenlabsTtsModel || '';
+      document.getElementById('int-elevenlabs-stt-model').value = data.elevenlabsSttModel || 'scribe_v2';
       document.getElementById('int-stt-allowed-languages').value = (data.sttAllowedLanguages || []).join(', ');
       // Empty when unset, so the field shows the placeholder (1500) rather
       // than a number the operator never chose. `|| ''` is safe here because
@@ -4856,6 +4891,7 @@
     saveBtn.disabled = true;
     saveBtn.textContent = 'Saving...';
     const data = {
+      ...collectElevenlabsSettings(),
       ttsProvider: document.getElementById('int-tts-provider').value,
       sttProvider: document.getElementById('int-stt-provider').value,
       sttAllowedLanguages: document.getElementById('int-stt-allowed-languages').value
@@ -4936,6 +4972,9 @@
         saveBtn.classList.add('btn-saved');
         // Refresh without full reload to maintain connection
         const refreshed = await (await fetch('/api/admin/integrations', { headers: headers() })).json();
+        document.getElementById('int-elevenlabs-key').value = '';
+        document.getElementById('int-elevenlabs-key').placeholder = refreshed.elevenlabsApiKey || '(not set)';
+        document.getElementById('int-elevenlabs-clear-key').checked = false;
         applyAdditionalCuratorFields(refreshed);
         updateSearchIntegrationStatus(refreshed);
         updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'standby', refreshed.gaId ? 'Tracking ID configured' : 'Not configured');

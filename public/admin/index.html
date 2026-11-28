@@ -638,7 +638,7 @@
             <input type="hidden" id="pe-image" />
             <div class="pe-image-preview hidden" id="pe-image-preview">
               <img id="pe-image-preview-img" alt="Post picture preview" />
-              <button type="button" class="btn btn-secondary btn-sm" id="pe-image-remove">Remove picture</button>
+              <button type="button" class="btn btn-danger btn-sm" id="pe-image-remove">Remove picture</button>
             </div>
           </div>
           <div class="form-group">
@@ -789,19 +789,31 @@
 
         <div class="settings-sections integrations-grouped">
           <div class="content-block" id="int-native-architecture" data-integration-section="assistant">
-            <h3>Frost native Gateway integration</h3>
-            <p class="block-desc">Frost is the identity, guidance and skills on native OpenClaw main, not another agent layer, router, planner or orchestrator. Council personas are contextual lenses; workers are exceptional. OpenClaw owns sessions, reasoning, tools, delegation and approvals. Athena owns authentication, persistence, UI transport and presentation, including the existing widgets and boards.</p>
-            <p id="int-frost-runtime-status" role="status" aria-live="polite">Runtime evidence has not been checked.</p>
-            <button type="button" class="btn" id="int-frost-runtime-refresh">Refresh runtime evidence</button>
-            <p class="form-hint">Configure the Gateway endpoint and password below, then save. Native admission is selected only for Agent + OpenClaw with server setting <code>SNFX_NATIVE_AGENT_MODE_ENABLED=true</code>. This is not a browser toggle or a readiness guarantee. Direct chat remains independent; an unavailable native path must report its reason, never silently fall back.</p>
-            <p class="form-hint">GitHub Copilot inside OpenClaw is a native model provider using the subscription account below. The separate Copilot work-agent endpoint is not that provider and is outside this rebuild. Provider sign-in does not prove a model can answer. Voice synthesis and transcription remain independently configured.</p>
-            <p class="form-hint">Runtime presentation uses <code>snfx-board-publisher</code> tools for the existing catalog, typed <code>widget.present</code>, source refresh (<code>widget.update</code> where supported), dismissal (<code>widget.clear</code>) and private board publication. A native request is not proof that the browser applied it. Dismissal never deletes source data or history. No arbitrary HTML, replacement dashboard or widget-layout reset.</p>
-            <p id="int-frost-legacy-status" class="form-hint" role="status">Retired chat, work-agent and tool-policy editors have been removed. Existing stored values are retained; configure native models, tools and skills in OpenClaw.</p>
+            <h3>Frost native Gateway</h3>
+            <p class="block-desc">Connect Frost to your stock OpenClaw runtime. Manage models, tools and skills in OpenClaw; manage connection settings and speech here.</p>
+            <dl class="integration-summary">
+              <div><dt>OpenClaw</dt><dd>Reasoning, sessions, tools and approvals</dd></div>
+              <div><dt>Athena</dt><dd>Sign-in, settings, voice and presentation</dd></div>
+            </dl>
+            <h4>Connection status</h4>
+            <p id="int-frost-runtime-status" class="integration-evidence" role="status" aria-live="polite">Connection status has not been checked.</p>
+            <div class="integration-actions">
+              <button type="button" class="btn" id="int-frost-runtime-refresh">Check connection</button>
+              <a class="btn btn-secondary" href="#int-openclaw-connection">Edit connection</a>
+            </div>
+            <p id="int-runtime-save-status" class="form-hint" role="status">Checking whether integration settings can be saved.</p>
+            <details class="integration-details">
+              <summary>Runtime configuration</summary>
+              <p class="form-hint">Native Agent + OpenClaw requires <code>SNFX_NATIVE_AGENT_MODE_ENABLED=true</code> on the server. Enabling the connection below does not change that setting. Connection checks do not prove model or tool readiness; unavailable native requests fail explicitly rather than switch providers.</p>
+              <p class="form-hint">GitHub Copilot is an OpenClaw model-provider account, separate from a Copilot work-agent connection. Widgets and boards use the existing native presentation tools; dismissing them does not delete source data.</p>
+            </details>
+          </div>
+          <div class="content-block" data-integration-section="assistant">
             <h4>Ollama model explorer</h4>
-            <p class="block-desc">Architecture &gt; Explore views &gt; Ollama models reuses your existing service. When native OpenClaw is enabled, its Ollama provider is authoritative; otherwise the saved local service connection is used. A failed native lookup never falls back to another server.</p>
+            <p class="block-desc">Architecture &gt; Explore views &gt; Ollama models uses your existing service. With OpenClaw enabled, its Ollama provider settings take precedence. A failed native lookup does not switch servers.</p>
             <p id="int-ollama-connection" role="status" aria-live="polite">Effective connection has not been checked.</p>
             <button type="button" class="btn" id="int-ollama-read">Read effective connection</button>
-            <p class="form-hint">No additional address or credential is needed. Edit native provider settings in OpenClaw, not here. Credentials stay server-side; this summary contains only the effective origin, source and observation time. No daemon, model store, GPU sidecar or maintenance grants are installed. Load/unload, pull, copy, delete and GPU changes remain blocked without coordinated maintenance authority; native assignments and residency are not evidence of idle consumers.</p>
+            <p class="form-hint">This check reads the effective connection; it does not change models or GPU state. Edit native provider settings in OpenClaw. Credentials stay server-side; model maintenance requires separate authorization.</p>
           </div>
 
           <!-- Voice (TTS/STT) Provider — independent of the chat/LLM provider above -->
@@ -814,9 +826,10 @@
                 <option value="">🎙️ Self-hosted (Coqui/Kokoro) — default</option>
                 <option value="coqui">🎙️ Self-hosted (Coqui/Kokoro), always</option>
                 <option value="openai">🟢 OpenAI TTS, always</option>
-                <option value="auto">🔁 Auto (mirror chat provider — legacy behavior)</option>
+                <option value="elevenlabs">ElevenLabs — account voice</option>
+                <option value="auto">🔁 Follow chat provider</option>
               </select>
-              <small class="form-hint">Default keeps your self-hosted voice regardless of the chat provider. "Auto" reproduces the old behavior where OpenAI chat also forced OpenAI's voice.</small>
+              <small class="form-hint">Default keeps your self-hosted voice. Follow chat provider uses OpenAI speech with OpenAI chat, otherwise self-hosted speech. Adding credentials does not change your selection.</small>
             </div>
             <div class="form-group">
               <label for="int-stt-provider">Speech-to-text</label>
@@ -824,7 +837,8 @@
                 <option value="">🎙️ Self-hosted (Faster-Whisper) — default</option>
                 <option value="local">🎙️ Self-hosted (Faster-Whisper), always</option>
                 <option value="openai">🟢 OpenAI Whisper, always</option>
-                <option value="auto">🔁 Auto (mirror chat provider — legacy behavior)</option>
+                <option value="elevenlabs">ElevenLabs Scribe — recorded speech</option>
+                <option value="auto">🔁 Follow chat provider</option>
               </select>
               <small class="form-hint">Default keeps self-hosted transcription regardless of the chat provider.</small>
             </div>
@@ -863,7 +877,7 @@
                 <option value="wake-word-model">Wake word model (frost.onnx)</option>
                 <option value="off">Off — nothing opens the panel by itself</option>
               </select>
-              <small class="form-hint"><strong>Speech, then confirm</strong> is the default. The microphone watches for speech energy, records the utterance, transcribes it through Faster-Whisper, and only opens the panel if the transcript contains Frost's name. Costs about a second after you stop talking, and one transcription per utterance it hears.<br><br><strong>Wake word model</strong> is the older path and is retained for comparison, not recommended. Measured offline against its own ONNX graphs, it scored room tone at <strong>0.878</strong> and hiss at <strong>0.855</strong> while digital silence scored 0.098 — so in a real room it fires on the room. In 20 minutes of live use it fired 8 times, 6 of them with nobody speaking, and rejected the loudest real speech it recorded (RMS 0.335, score 0.607). The cause is in the training data: the negatives were Gaussian noise only, so the model never learned that a room is not a wake word.<br><br><strong>Off</strong> leaves the orb as the only way in.</small>
+              <small class="form-hint"><strong>Speech, then confirm</strong> records detected speech and opens the panel only when the selected transcription provider hears Frost's name. Cloud providers receive each recorded utterance and may charge for it. <strong>Wake word model</strong> runs locally but can trigger on background noise; speech-then-confirm is recommended. <strong>Off</strong> leaves manual opening only.</small>
             </div>
             <div class="form-group">
               <label for="int-prelistener-silence">Pre-listener endpoint (ms)</label>
@@ -943,7 +957,7 @@
                   <option value="">(default: tts-1)</option>
                 </select>
               </div>
-              <p class="form-hint">Browser speech detection uses audio levels and the Turn-Taking settings above, not a selectable VAD model. Any transcription-service VAD is configured on that service. Previously saved VAD model values are retained but are not used by the browser.</p>
+              <p class="form-hint">Browser speech detection uses audio levels and Turn-Taking. Configure transcription-service voice detection on that service.</p>
               <div class="form-group">
                 <label for="int-localai-tts-url">TTS Fallback URL <small>(Kokoro / configured AI provider — leave empty to use Coqui)</small></label>
                 <input type="text" id="int-localai-tts-url" class="input" placeholder="http://server-host:5001" />
@@ -953,7 +967,7 @@
                 <input type="text" id="int-localai-tts-voice" class="input" placeholder="frost" />
               </div>
               <div class="form-group">
-                <label for="int-localai-speech-speed">Speech Speed</label>
+                <label for="int-localai-speech-speed">Speech speed (self-hosted / OpenAI)</label>
                 <input type="number" id="int-localai-speech-speed" class="input" placeholder="1.0" min="0.5" max="2.0" step="0.05" />
               </div>
               <div class="form-group">
@@ -962,6 +976,40 @@
                 <small class="form-hint">Only applies to the wake word model trigger. Leave blank for the default of 0.85; this does not tune speech-then-confirm or conversation turn-taking.</small>
               </div>
             </div>
+          </div>
+
+          <div class="content-block" id="int-section-elevenlabs" data-integration-section="voice">
+            <h3>ElevenLabs voice &amp; transcription</h3>
+            <p class="block-desc">Use an existing voice from your ElevenLabs account, including a custom voice you have permission to use. Saving these settings does not change the selected speech providers.</p>
+            <div class="form-group">
+              <label for="int-elevenlabs-key">API key</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="int-elevenlabs-key" class="input" autocomplete="off" placeholder="(not set)" />
+                <button type="button" class="btn-reveal" data-target="int-elevenlabs-key" title="Show/hide API key">👁️</button>
+              </div>
+              <small class="form-hint">Encrypted in instance settings. Leave blank to keep the saved key. Grant voice read, speech generation and transcription permissions as needed.</small>
+              <label><input type="checkbox" id="int-elevenlabs-clear-key" /> Remove the saved API key when saving integrations (also disables environment-key fallback)</label>
+            </div>
+            <div class="form-group">
+              <label for="int-elevenlabs-voice">Account voice ID</label>
+              <input type="text" id="int-elevenlabs-voice" class="input" autocomplete="off" placeholder="Copy the voice ID from your ElevenLabs voice library" />
+            </div>
+            <div class="form-group">
+              <label for="int-elevenlabs-tts-model">Speech model ID</label>
+              <input type="text" id="int-elevenlabs-tts-model" class="input" placeholder="eleven_multilingual_v2" />
+            </div>
+            <div class="form-group">
+              <label for="int-elevenlabs-stt-model">Transcription model</label>
+              <select id="int-elevenlabs-stt-model" class="input">
+                <option value="scribe_v2">Scribe v2</option>
+                <option value="scribe_v1">Scribe v1</option>
+              </select>
+            </div>
+            <div class="integration-actions">
+              <button type="button" class="btn" id="int-elevenlabs-check">Check key &amp; voice access</button>
+            </div>
+            <p id="int-elevenlabs-status" role="status" aria-live="polite">Access has not been checked.</p>
+            <p class="form-hint">The check reads voice access only; it does not generate speech, transcribe audio or save changes. After saving, select ElevenLabs explicitly for TTS and/or STT. Text and recorded audio are sent to ElevenLabs under your account's billing and retention policy. Scribe uses completed recordings, not the local live-transcription connection. ElevenLabs playback uses normal speed; its model and account determine available languages.</p>
           </div>
 
           <!-- Independent OpenAI speech credentials -->
@@ -990,11 +1038,11 @@
           </div>
 
           <!-- Native agent runtime -->
-          <div class="content-block" data-integration-section="assistant">
-            <h3>🧊 Native OpenClaw Gateway and provider account</h3>
-            <p class="block-desc">OpenClaw owns native reasoning and tools. Its enable checkbox permits the integration; it does not select native admission or prove reachability. Leave secret fields blank to keep their saved values.</p>
+          <div class="content-block" id="int-openclaw-connection" data-integration-section="assistant">
+            <h3>Gateway connection &amp; provider account</h3>
+            <p class="block-desc">Enter your OpenClaw connection, enable it, then Save Integrations. Leave the password blank to keep its saved value. Use Check connection above to verify the saved connection.</p>
             <div class="form-group">
-              <label><input type="checkbox" id="int-openclaw-enabled" /> Enable OpenClaw runtime</label>
+              <label><input type="checkbox" id="int-openclaw-enabled" /> Enable Gateway connection</label>
             </div>
             <div class="form-group">
               <label for="int-openclaw-url">OpenClaw WebSocket endpoint</label>
@@ -1008,7 +1056,7 @@
               </div>
             </div>
             <div class="form-group">
-              <label for="int-openclaw-timeout">OpenClaw timeout (ms)</label>
+              <label for="int-openclaw-timeout">Connection timeout (ms)</label>
               <input type="number" id="int-openclaw-timeout" class="input" min="1" max="30000" step="1" />
             </div>
             <div class="form-group">
@@ -1019,10 +1067,10 @@
               <select id="int-openclaw-copilot-login-choice" class="input" disabled></select>
               <label for="int-openclaw-copilot-profile">Saved account to disconnect</label>
               <select id="int-openclaw-copilot-profile" class="input" disabled></select>
-              <div>
+              <div class="integration-actions">
                 <button type="button" class="btn" id="int-openclaw-copilot-refresh">Refresh account status</button>
                 <button type="button" class="btn" id="int-openclaw-copilot-connect" disabled>Connect / change GitHub account</button>
-                <button type="button" class="btn" id="int-openclaw-copilot-disconnect" disabled>Disconnect saved account</button>
+                <button type="button" class="btn btn-danger" id="int-openclaw-copilot-disconnect" disabled>Disconnect saved account</button>
               </div>
               <div id="int-openclaw-copilot-wizard" hidden>
                 <p id="int-openclaw-copilot-step" style="white-space: pre-wrap" role="status" aria-live="polite"></p>
@@ -1401,7 +1449,7 @@
               <textarea id="int-arch-overlays" class="input" rows="6" spellcheck="false"></textarea>
               <small class="form-hint">manualNodes: unique manual-* id, label and detail. manualEdges: from, to, kind and label. Curated overlays survive discovery refresh; they are never treated as measured health.</small>
             </div>
-            <button type="button" class="btn btn-secondary" id="int-arch-save-overlays">Save manual overlays</button>
+            <button type="button" class="btn btn-primary" id="int-arch-save-overlays">Save manual overlays</button>
           </div>
 
           <!-- Google Analytics -->
@@ -1436,8 +1484,8 @@
               <p id="int-ga-report-key-state" class="form-hint">Report credentials have not been checked.</p>
             </div>
             <div class="form-group form-group--row">
-              <button type="button" class="btn btn-accent" id="int-ga-report-save" disabled>Save access</button>
-              <button type="button" class="btn btn-secondary" id="int-ga-report-clear" disabled>Remove key</button>
+              <button type="button" class="btn btn-primary" id="int-ga-report-save" disabled>Save access</button>
+              <button type="button" class="btn btn-danger" id="int-ga-report-clear" disabled>Remove key</button>
               <button type="button" class="btn btn-secondary" id="int-ga-report-reload">Refresh settings</button>
             </div>
             <p id="int-ga-report-status" class="status-msg" role="status" aria-live="polite"></p>
@@ -1583,7 +1631,7 @@
               <details class="report-field-help"><summary aria-label="Help: Shared LinkedIn connection">?</summary><div>Save to share your current connection with signed-in site users. Admin, Insights and posting use that exact account, including existing scheduled posts. Posts stay owned by their creators. Reconnecting replaces the shared connection; disabling sharing restores per-login connections.</div></details>
             </div>
             <div class="form-group form-group--row">
-              <button type="button" class="btn btn-secondary" id="db-li-report-save" disabled>Save connection</button>
+              <button type="button" class="btn btn-primary" id="db-li-report-save" disabled>Save connection</button>
               <button type="button" class="btn btn-accent" id="db-li-link-btn" disabled>🔗 Connect LinkedIn</button>
               <button type="button" class="btn btn-secondary" id="db-li-report-reload">Reload settings</button>
             </div>
@@ -1764,7 +1812,7 @@
                 </div>
                 <div class="btn-group">
                   <button type="button" class="btn btn-secondary" data-todo-action="get">Load status</button>
-                  <button type="button" class="btn btn-secondary" data-todo-action="update">Save Microsoft setup</button>
+                  <button type="button" class="btn btn-primary" data-todo-action="update">Save Microsoft setup</button>
                   <button type="button" class="btn btn-secondary" data-todo-action="connect">Connect Microsoft account</button>
                   <button type="button" class="btn btn-secondary" data-todo-action="disconnect">Disconnect account</button>
                 </div>
@@ -1835,7 +1883,7 @@
                 <tr><th scope="row">Published</th><td id="updates-release-date"></td></tr>
                 <tr><th scope="row">Migration</th><td id="updates-release-migration"></td></tr>
                 <tr><th scope="row">Minimum version</th><td id="updates-release-minimum"></td></tr>
-                <tr id="updates-release-warnings-row" hidden><th scope="row">Warnings</th><td><ul id="updates-release-warnings" class="updates-warnings"></ul></td></tr>
+                <tr id="updates-release-warnings-row" hidden><th scope="row">Compatibility notes</th><td><ul id="updates-release-warnings" class="updates-warnings"></ul><p id="updates-compatibility-help" class="form-hint"></p></td></tr>
                 <tr id="updates-release-notes-row" hidden><th scope="row">Notes</th><td id="updates-release-notes" class="updates-notes"></td></tr>
               </tbody>
             </table>

@@ -642,6 +642,24 @@ enabled. Inspect the reported TTS provider/fallback rather than treating any
 audio as proof that the selected engine ran. Writing and embeddings are
 separate capabilities, not automatically supplied by a chat model.
 
+**ElevenLabs (optional cloud speech):** in Admin → Integrations → Voice & Listening,
+enter an API key, your account's voice ID and the speech/transcription model.
+An existing custom voice is supported; voice creation or cloning is managed in
+ElevenLabs, not by Athena. The key is encrypted in instance settings; leaving it
+blank preserves it, and explicit removal also disables any private
+`ELEVENLABS_API_KEY` fallback. Saving credentials keeps your current TTS/STT
+providers selected. Choose ElevenLabs explicitly for either capability when
+ready. Self-hosted speech remains the default.
+
+**Check key & voice access** reads access only: it neither saves settings nor
+proves synthesis/transcription works. Qualify the account with a known spoken
+sample and verify the selected account voice before relying on it. Text and
+recorded audio go to ElevenLabs under the account's permissions, quota, billing
+and retention policy. Scribe transcribes completed recordings; local live
+transcription is disabled while a cloud STT provider is selected, without
+erasing the saved local-streaming preference. Cloud failures are reported,
+never silently routed to a different provider. Containers stay unchanged.
+
 Admin's **System Logs → Voice text retention** controls diagnostic transcript
 excerpts: 90 days by default, configurable from 1 to 3,650 whole days. The setting
 is persisted in the instance database as `voiceTextRetentionDays`. Expired text

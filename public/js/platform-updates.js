@@ -47,7 +47,11 @@
     const readiness = data.executor.readiness;
     const readinessBlock = readiness?.decision === 'blocked' && readiness.reasonCodes?.length
       ? `Blocked: ${readiness.reasonCodes.join(', ')}` : null;
-    text('updates-executor', readinessBlock || (data.executor.available ? 'Ready' : data.executor.reason));
+    const validated = data.preflight?.ready === true
+      || (readyIdentity !== null && readyIdentity === identityOf(data));
+    text('updates-executor', readinessBlock || (!data.executor.available ? data.executor.reason
+      : data.preflight?.ready === false ? 'Pre-update validation failed'
+        : validated ? 'Pre-update validation passed' : 'Connected; run pre-update validation'));
     const op = data.executor.operation;
     const installed = data.executor.installed;
     text('updates-operation', (op ? `Last operation: ${op.state} / ${op.phase}${op.checkpoint ? ' / checkpoint ' + op.checkpoint : ''}${op.error ? ' / ' + op.error : ''}` : 'No recorded operation')
@@ -69,6 +73,9 @@
       if (list) list.replaceChildren(...warnings.map(w => { const li = document.createElement('li'); li.textContent = w; return li; }));
       const warnRow = document.getElementById('updates-release-warnings-row');
       if (warnRow) warnRow.hidden = warnings.length === 0;
+      text('updates-compatibility-help', warnings.length
+        ? 'Release compatibility notes are not a live failure report. Host executor status and Pre-update validation show whether this installation can apply the update. Athena updates only its app; independent service images remain operator-managed.'
+        : '');
       text('updates-release-notes', r.notes || '');
       const notesRow = document.getElementById('updates-release-notes-row');
       if (notesRow) notesRow.hidden = !r.notes;

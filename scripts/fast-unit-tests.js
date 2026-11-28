@@ -11,6 +11,7 @@ const suites = [
   'link-url-safety.js',
   'speech-chunker.js',
   'speech-emoji.js',
+  'elevenlabs-speech.js',
   'kometa-sort.js',
   'media-workbench.js',
   'media-processing.js',

@@ -1473,7 +1473,7 @@ async function main() {
       'updates-availability', 'updates-executor', 'updates-operation', 'updates-release', 'updates-release-version',
       'updates-release-date', 'updates-release-migration', 'updates-release-minimum', 'updates-release-warnings',
       'updates-release-warnings-row', 'updates-release-notes', 'updates-release-notes-row', 'updates-check',
-      'updates-preflight', 'updates-apply', 'navLogoBtn', 'admin-brand-menu-button'].map(id => [id, element()]));
+      'updates-preflight', 'updates-apply', 'updates-compatibility-help', 'navLogoBtn', 'admin-brand-menu-button'].map(id => [id, element()]));
     const document = {
       hidden: false, getElementById: id => elements[id], createElement: element,
       addEventListener: (type, listener) => { listeners[type] = listener; },
@@ -1589,6 +1589,9 @@ async function main() {
     assert.equal(e['updates-release-minimum'].textContent, release.minimumVersion);
     assert.deepEqual(e['updates-release-warnings'].children.map(li => li.textContent), ['Back up first', '<img src=x onerror=1>']);
     assert.equal(e['updates-release-warnings-row'].hidden, false);
+    assert.match(e['updates-compatibility-help'].textContent, /not a live failure report/);
+    assert.match(e['updates-executor'].textContent, /Connected; run pre-update validation/);
+    assert.equal(e['updates-apply'].disabled, true, 'Compatibility notes do not bypass live preflight');
     assert.equal(e['updates-release-notes'].textContent, 'Line one\nLine two');
     assert.ok(ui.inserted.every(b => b.className === 'snfx-update-badge'));
     const bare = await uiHarness({ warnings: [], notes: '' });
