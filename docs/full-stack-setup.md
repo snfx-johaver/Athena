@@ -468,14 +468,14 @@ operator-selected server ID and upstream names, preserving unrelated settings):
 {
   "connectionMonitoring": {
     "sourceKind": "hub",
-    "sourceServerId": "selected-hub",
-    "groupIds": ["ollama", "postgres", "signal", "whatsapp"]
+    "sourceServerId": "selected-hub"
   }
 }
 ```
 
-Omit `groupIds` too if the existing selection already contains the intended exact
-upstream names. Preserve other selected groups; qualify all selected names on
+The partial mapping preserves the existing `groupIds`, including other selected
+groups such as Media. Change that list only on an explicit operator selection,
+using exact hub upstream names. Qualify all selected names on
 the chosen hub before changing the global source mode. This mode does not mix
 direct and hub sources within one collection. Preserve existing `enabled`,
 `intervalMs`, `host`, `signalEnabled` and `whatsappMultiplexed`; none is a required

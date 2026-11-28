@@ -438,6 +438,33 @@ async function main() {
         assert(!/15555550100|private-account|fixture-signal-token/.test(JSON.stringify({ lines, errors })));
       }
     });
+    await test('hub default request and body deadlines fire within the configured ten-second budget', async () => {
+      let watchdog;
+      try {
+        const deadlineFailure = new Promise((_resolve, reject) => {
+          watchdog = setTimeout(() => reject(new Error('Hub internal ten-second deadline did not fire')), 12000);
+        });
+        const began = performance.now();
+        await Promise.race([Promise.all([false, true].map(stalledBody =>
+          assert.rejects(probeMcpGroup(hubGroup('ollama'), {
+            fetchImpl: async () => stalledBody
+              ? new Response(new ReadableStream({ pull() { return new Promise(() => {}); } }))
+              : new Promise(() => {}),
+          }), { code: 'hub_health_timeout' }))), deadlineFailure]);
+        assert(performance.now() - began >= 9500, 'the default budget must not be an immediate failure');
+      } finally { clearTimeout(watchdog); }
+    });
+    await test('hub mode preserves selected Media but never probes it while its module is disabled', async () => {
+      const lines = [], requests = [];
+      await createConnectionCollector({ enabled: () => true, mediaEnabled: () => false,
+        readConfig: () => ({ groups: [hubGroup('media'), hubGroup('ollama')] }),
+        emit: row => lines.push(row), logError: () => { throw new Error('Unexpected rejection'); },
+        fetchImpl: async url => { requests.push(url); return healthResponse(); },
+      }).poll();
+      assert.equal(requests.length, 1);
+      assert.equal(lines.length, 1);
+      assert(lines[0].includes('group=ollama routes=3'));
+    });
     await test('persisted disable suppresses a failed in-flight Core probe without a stop hook', async () => {
       let available = true, began, fail;
       const started = new Promise(resolve => { began = resolve; });
