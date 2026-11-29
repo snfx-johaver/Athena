@@ -285,6 +285,23 @@ stored audio file. Use Add beside a removed built-in track to restore it if
 its audio is still bundled. Removing the selected default switches playback to Off.
 Uploads remain in the durable instance uploads mount, not the app image.
 
+Admin separates personal MFA/passkeys/recovery from **system access tokens**.
+Any currently authorized deployment administrator, including Microsoft
+administrators, can list, create and revoke system tokens. Local administrators
+confirm their password and enabled second factor; Microsoft administrators
+must authenticate with Microsoft within five minutes (use **Sign in again with
+Microsoft** in the token panel). An absent or stale signed `auth_time` cannot
+authorize token changes.
+
+System tokens are stored as hashes in PostgreSQL, revealed only on creation,
+limited to selected board/knowledge HTTP and MCP scopes, and expire after
+1-365 days. They never grant Admin or browser sign-in. Creator/revoker identity
+is audit attribution, not ownership; other authorized administrators can manage
+the same tokens. Personal credential changes or account removal do not revoke
+system tokens: revoke them explicitly in Admin when retiring an integration.
+Existing personal tokens retain their original credential-bound semantics;
+they are not automatically converted to system tokens.
+
 **Configuration change, not a passive check:** after editing runtime environment
 files, recreate only the app (a restart alone does not reload Compose `env_file`
 values). From the installation directory:

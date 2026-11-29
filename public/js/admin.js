@@ -552,8 +552,8 @@
       return { verifier, challenge };
     }
 
-    msBtn.addEventListener('click', async () => {
-      const errorEl = document.getElementById('login-error');
+    async function signInMicrosoft(reauthenticate = false) {
+      const errorEl = document.getElementById(reauthenticate ? 'security-status' : 'login-error');
       errorEl.textContent = '';
       try {
         await publicSettingsReady;
@@ -577,6 +577,8 @@
           state: state,
           code_challenge: challenge,
           code_challenge_method: 'S256',
+          ...(reauthenticate ? { prompt: 'login', max_age: '0',
+            claims: JSON.stringify({ id_token: { auth_time: { essential: true } } }) } : {}),
         });
 
         const popup = window.open(
@@ -584,6 +586,7 @@
           'msLogin',
           'width=500,height=700,left=200,top=100'
         );
+        if (!popup) throw new Error('Allow popups to sign in with Microsoft.');
 
         const handleResult = async (result) => {
           localStorage.removeItem('ms_auth_result');
@@ -654,7 +657,9 @@
         console.error('[MS Auth]', err);
         errorEl.textContent = err.message || 'Microsoft login failed';
       }
-    });
+    }
+    msBtn.addEventListener('click', () => signInMicrosoft());
+    window.SNFXMicrosoftSignIn = () => signInMicrosoft(true);
   }
 
   // ---- LOGOUT ----

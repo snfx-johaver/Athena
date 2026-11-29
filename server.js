@@ -1441,6 +1441,7 @@ const accountSecurity = createAccountSecurity({
 app.use('/api/admin/security', createAccountSecurityRouter({
   security: accountSecurity, users: dal.users, requireAuth, verifyCsrf, limiter: authLimiter,
   audit: (...args) => dal.audit.log(...args), logger,
+  microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
 }));
 app.use('/api/auth/passkey', createPasskeyLoginRouter({
   security: accountSecurity, verifyCsrf, limiter: authLimiter,
@@ -5638,6 +5639,9 @@ app.post('/api/auth/microsoft', authLimiter, verifyCsrf, async (req, res) => {
       req.session.username = email;
       req.session.userId = userId;
       req.session.microsoftIdentity = { issuer: payload.iss, subject: payload.sub };
+      if (Number.isSafeInteger(payload.auth_time) && payload.auth_time > 0 && payload.auth_time * 1000 <= Date.now()) {
+        req.session.microsoftAuthenticatedAt = payload.auth_time * 1000;
+      }
       req.session.csrfToken = oldCsrf;
       req.session.createdAt = Date.now();
       req.session.save((saveErr) => {

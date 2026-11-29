@@ -19,6 +19,8 @@ const { createAccountSecurityRouter, createPasskeyLoginRouter } = require('../li
 const { createAccessTokenRouter } = require('../lib/accessTokenRouter');
 const { createAccountSessionGate, credentialError } = require('../lib/adminAccounts');
 const sessionGuard = require('../lib/sessionGuard');
+const { getMicrosoftAuthConfig, isMicrosoftEmailAllowed } = require('../lib/microsoftAuth');
+const { microsoftWidgetOwner } = require('../lib/widgetLayout');
 
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
@@ -108,27 +110,44 @@ async function main() {
     const audit = (...args) => audits.push(args);
     const logger = { security() {}, error(_area, message, details) { console.error(message, details); } };
     const limiter = (_req, _res, next) => next();
+    const microsoftSettings = { integrations: { msClientId: 'synthetic-client', msAllowedEmail: 'fixture-ms@example.test' } };
+    const microsoftClaims = token => ({
+      iss: 'https://login.microsoftonline.com/consumers/v2.0', sub: 'synthetic-microsoft-subject',
+      email: 'fixture-ms@example.test',
+      ...(token === 'fresh' ? { auth_time: Math.floor(Date.now() / 1000) }
+        : token === 'stale' ? { auth_time: Math.floor(Date.now() / 1000) - 301 }
+          : token === 'future' ? { auth_time: Math.floor(Date.now() / 1000) + 60 } : {}),
+    });
     const context = vm.createContext({ app, Buffer, Date, Promise, console, crypto, sessionGuard, credentialError,
       dal: { ...dal, audit: { log: audit } }, accountSecurity: security, logger, authLimiter: limiter,
       widgetAccountScope: () => 'fixture-scope',
       frostMarkdown: require('../lib/frostMarkdown'), frostSynopsis: require('../lib/frostSynopsis'),
       frostActions: require('../lib/frostActions'), frostExecutiveMetadata: require('../lib/frostExecutiveMetadata'),
       frostHubTeam: require('../lib/frostHubTeam'), catalogActionItems: require('../lib/frostBoardActionCatalog').catalogActionItems,
+      readJSON: () => microsoftSettings, getMicrosoftAuthConfig, isMicrosoftEmailAllowed, microsoftWidgetOwner,
+      verifyMsIdToken: async token => microsoftClaims(token),
     });
     for (const name of ['verifyCsrf', 'frostSlug', 'normaliseFrostBoard']) {
       const fn = source.match(new RegExp(`^function ${name}\\([^]*?^\\}`, 'm'));
       assert(fn, name);
       vm.runInContext(fn[0], context);
     }
-    for (const [method, route] of [['post', '/api/login'], ['get', '/api/auth/check'], ['put', '/api/admin/credentials']]) {
+    for (const [method, route] of [['post', '/api/login'], ['get', '/api/auth/check'], ['put', '/api/admin/credentials'],
+      ['post', '/api/auth/microsoft']]) {
       const start = source.indexOf(`app.${method}('${route}',`);
       const end = source.indexOf('\n});', start);
       assert(start > 0 && end > start);
       vm.runInContext(source.slice(start, end + 4), context);
     }
     const common = { security, users: dal.users, requireAuth: sessionGuard.requireAuth,
-      verifyCsrf: context.verifyCsrf, limiter, audit, logger };
+      verifyCsrf: context.verifyCsrf, limiter, audit, logger,
+      microsoftConfig: () => getMicrosoftAuthConfig(microsoftSettings) };
     app.use('/api/admin/security', createAccountSecurityRouter(common));
+    // Retained personal-token behavior is exercised without exposing creation in production.
+    app.post('/fixture/personal-tokens', sessionGuard.requireAuth, context.verifyCsrf, async (req, res) => {
+      try { res.json(await security.createToken(req)); }
+      catch (error) { res.status(error.status || 500).json({ error: error.message }); }
+    });
     app.use('/api/auth/passkey', createPasskeyLoginRouter(common));
     const indexCalls = [];
     let indexFailure = false;
@@ -168,7 +187,7 @@ async function main() {
     assert.equal((await browser()(prefix)).status, 401);
     assert.equal((await primary(prefix + '/tokens', 'POST', {}, false)).status, 403);
     const proof = { currentPassword: password };
-    const newToken = (client = primary, scopes = ['boards:read', 'knowledge:read']) => client(prefix + '/tokens', 'POST',
+    const newToken = (client = primary, scopes = ['boards:read', 'knowledge:read']) => client('/fixture/personal-tokens', 'POST',
       { ...proof, label: 'Offline Copilot fixture', scopes, days: 30 });
     const initialToken = (await newToken()).data.token;
     assert(initialToken);
@@ -182,6 +201,37 @@ async function main() {
     assert.equal((await bearer(initialToken, '/boards', 'GET', null,
       { 'x-forwarded-for': '192.0.2.1', 'x-forwarded-proto': 'http' })).status, 400, 'A loopback proxy cannot bypass HTTPS');
     assert.equal((await bearer('bad', '/boards')).status, 401);
+    const systemInput = { ...proof, label: 'System fixture', scopes: ['boards:read'], days: 30 };
+    const systemToken = (await primary(prefix + '/tokens', 'POST', systemInput)).data;
+    assert(systemToken.token);
+    assert.equal((await bearer(systemToken.token, '/boards')).status, 200);
+    assert.equal((await fetch(origin + prefix + '/tokens', {
+      headers: { authorization: 'Bearer ' + systemToken.token },
+    })).status, 401, 'System bearer tokens cannot manage Admin tokens');
+    assert.equal((await primary(prefix + '/tokens/' + systemToken.id, 'DELETE', proof, false)).status, 403);
+    assert.equal((await bearer(systemToken.token, '/knowledge/search', 'POST', { query: 'fixture' })).status, 403);
+    assert.equal((await primary(prefix + '/tokens', 'POST', { ...systemInput, currentPassword: 'wrong' })).status, 401);
+    const ms = browser();
+    await ms('/api/csrf');
+    for (const idToken of ['missing', 'stale', 'future']) {
+      assert.equal((await ms('/api/auth/microsoft', 'POST', { idToken })).status, 200);
+      assert.equal((await ms(prefix)).data.localAccount, false);
+      assert((await ms(prefix + '/tokens')).data.tokens.some(token => token.id === systemToken.id));
+      assert.equal((await ms(prefix + '/tokens', 'POST', { ...systemInput, auth_time: Date.now() })).status, 401,
+        'Missing, stale and future provider authentication cannot authorize system token creation');
+      assert.equal((await ms(prefix + '/tokens/' + systemToken.id, 'DELETE', {})).status, 401);
+    }
+    assert.equal((await ms('/api/auth/microsoft', 'POST', { idToken: 'fresh' })).status, 200);
+    const microsoftToken = (await ms(prefix + '/tokens', 'POST', {
+      label: 'Microsoft-created system fixture', scopes: ['boards:read'], days: 30,
+    })).data;
+    assert(microsoftToken.token, 'A recently authenticated Microsoft administrator can create system tokens');
+    assert.equal((await ms(prefix + '/totp/setup', 'POST', proof)).status, 403, 'Microsoft identity still cannot manage local MFA');
+    microsoftSettings.integrations.msAllowedEmail = 'removed@example.test';
+    assert.equal((await ms(prefix + '/tokens')).status, 403, 'Current administrator authority is rechecked');
+    assert.equal((await ms(prefix + '/tokens', 'POST', systemInput)).status, 403);
+    assert.equal((await ms(prefix + '/tokens/' + systemToken.id, 'DELETE', {})).status, 403);
+    microsoftSettings.integrations.msAllowedEmail = 'fixture-ms@example.test';
     assert.equal((await bearer(initialToken, '/boards', 'GET', null, { origin: 'https://attacker.invalid' })).status, 403);
     assert.equal((await primary(prefix + '/tokens', 'POST', { ...proof, label: 'bad', days: 366, scopes: ['boards:read'] })).status, 400);
     assert.equal((await newToken(primary, ['admin'])).status, 400);
@@ -199,6 +249,7 @@ async function main() {
     assert(!stored.recovery_hash.includes(recovery), 'Recovery key is hashed');
     assert.equal((await stale(prefix)).status, 401, 'Enabling MFA invalidates other sessions');
     assert.equal((await bearer(initialToken, '/boards')).status, 401, 'Enabling MFA invalidates existing tokens');
+    assert.equal((await bearer(systemToken.token, '/boards')).status, 200, 'Personal MFA changes do not invalidate system tokens');
     assert.equal((await signIn()).result.status, 401, 'MFA-enabled passwords cannot bypass the second factor');
     assert.equal((await signIn(browser(), { code: 'invalid' })).result.status, 401);
     const code = otp.generate({ timestamp: Date.now() + 30000 });
@@ -319,8 +370,11 @@ async function main() {
     assert(!JSON.stringify(overview).includes(replacement.data.recoveryKey));
     assert(overview.tokens.some(t => t.last_used_at));
     const other = (await signIn(browser(), {}, 'fixture-other')).client;
-    assert.equal((await other(prefix + '/tokens/' + readonly.id, 'DELETE', {})).status, 404, 'Other accounts cannot revoke a token');
-    assert.equal((await passkeyClient(prefix + '/tokens/' + readonly.id, 'DELETE', {})).status, 200);
+    assert.equal((await other(prefix + '/personal-tokens/' + readonly.id, 'DELETE', {})).status, 404, 'Other accounts cannot revoke a personal token');
+    assert.equal((await passkeyClient(prefix + '/personal-tokens/' + readonly.id, 'DELETE', {})).status, 200);
+    assert.equal((await other(prefix + '/tokens/' + microsoftToken.id, 'DELETE', proof)).status, 200,
+      'Another administrator can revoke a Microsoft-created system token');
+    assert.equal((await bearer(microsoftToken.token, '/boards')).status, 401);
     assert.equal((await bearer(readonly.token, '/boards')).status, 401);
     await assert.rejects(mcpClient.listTools(), /401|Unauthorized|invalid/i);
     await mcpClient.close(); mcpClient = null;
@@ -333,6 +387,32 @@ async function main() {
     });
     assert.equal(rotation.status, 200, JSON.stringify(rotation.data));
     assert.equal((await bearer(rotationToken, '/boards')).status, 401, 'Password rotation revokes tokens');
+    assert.equal((await bearer(systemToken.token, '/boards')).status, 200, 'Password rotation leaves system tokens active');
+    const systemOverview = (await other(prefix + '/tokens')).data;
+    assert(systemOverview.tokens.some(token => token.id === systemToken.id));
+    assert(!JSON.stringify(systemOverview).includes(systemToken.token), 'System token listings never reveal token secrets');
+    await db.query("UPDATE admin_users SET role='viewer' WHERE username='fixture-other'");
+    assert.equal((await other(prefix + '/tokens')).status, 403);
+    assert.equal((await other(prefix + '/tokens', 'POST', systemInput)).status, 403);
+    assert.equal((await other(prefix + '/tokens/' + systemToken.id, 'DELETE', proof)).status, 403);
+    await db.query("UPDATE admin_users SET role='admin' WHERE username='fixture-other'");
+    assert.equal((await ms(prefix + '/tokens/' + systemToken.id, 'DELETE', {})).status, 200,
+      'Microsoft administrators can revoke another administrator token');
+    assert.equal((await bearer(systemToken.token, '/boards')).status, 401);
+    const expiringSystem = (await other(prefix + '/tokens', 'POST', systemInput)).data;
+    await db.query("UPDATE system_access_tokens SET expires_at=NOW()-INTERVAL '1 second' WHERE id=$1", [expiringSystem.id]);
+    assert.equal((await bearer(expiringSystem.token, '/boards')).status, 401, 'Expired system tokens are rejected');
+    await dal.users.createUser('fixture-retiring', password);
+    const retiring = (await signIn(browser(), {}, 'fixture-retiring')).client;
+    const retainedSystem = (await retiring(prefix + '/tokens', 'POST', systemInput)).data;
+    await db.query("DELETE FROM admin_users WHERE username='fixture-retiring'");
+    assert.equal((await bearer(retainedSystem.token, '/boards')).status, 200, 'Creator account removal does not revoke system tokens');
+    assert.equal((await other(prefix + '/tokens/' + retainedSystem.id, 'DELETE', proof)).status, 200);
+    await db.query(`INSERT INTO system_access_tokens(created_by,label,token_hash,prefix,scopes,expires_at)
+      SELECT 'ceiling-fixture','ceiling-fixture',md5(n::text),'fixture','["boards:read"]',NOW()+INTERVAL '1 day'
+      FROM generate_series(1,49) n`);
+    const concurrent = await Promise.all([other(prefix + '/tokens', 'POST', systemInput), ms(prefix + '/tokens', 'POST', systemInput)]);
+    assert.deepEqual(concurrent.map(result => result.status).sort(), [200, 400], 'Concurrent creation cannot exceed 50 active system tokens');
     await passkeyClient('/api/csrf');
     assert.equal((await passkeyClient('/api/auth/passkey/verify', 'POST', pending)).status, 401, 'Password rotation invalidates passkey challenges');
     assert.equal((await primary(prefix)).status, 401);
@@ -354,6 +434,7 @@ async function main() {
     assert(audits.some(entry => entry[1] === 'token.knowledge.publish'));
     assert(!JSON.stringify(audits).includes(password));
     assert(!JSON.stringify(audits).includes(readonly.token));
+    assert(!JSON.stringify(audits).includes(systemToken.token));
     await clientContracts(device);
     console.log('Account security: encrypted TOTP, replay rejection, single-use recovery, signed WebAuthn, scoped HTTP/MCP persistence, expiry, revocation and credential invalidation passed');
   } finally {
@@ -398,6 +479,7 @@ async function clientContracts(device) {
   }
   const calls = [];
   let mfaEnabled = false;
+  let localAccount = true;
   const uiWindow = { snfxAuthSession: window.snfxAuthSession,
     confirm: () => true, addEventListener() {}, location: { origin: expectedOrigin } };
   uiWindow.snfxAuthSession.csrf = async () => 'fixture-csrf';
@@ -409,9 +491,10 @@ async function clientContracts(device) {
       let data;
       if (url.endsWith('/totp')) { mfaEnabled = false; data = { success: true }; }
       else if (url.endsWith('/totp/enable')) { mfaEnabled = true; data = { recoveryKey: 'fixture-recovery-reveal' }; }
-      else if (url.endsWith('/tokens')) data = { token: 'fixture-token-reveal' };
+      else if (url.endsWith('/tokens')) data = init.method === 'POST'
+        ? { token: 'fixture-token-reveal' } : { localAccount, tokens: [] };
       else if (url.endsWith('/totp/setup')) data = { secret: 'fixture-manual-setup' };
-      else data = { localAccount: true, mfaEnabled, recoveryAvailable: true, passkeysAvailable: true, mfaAvailable: true,
+      else data = { localAccount, message: 'Microsoft manages personal MFA.', mfaEnabled, recoveryAvailable: true, passkeysAvailable: true, mfaAvailable: true,
         passkeys: [{ id: 'fixture', label: '<img src=x onerror=alert(1)>' }], tokens: [] };
       return { ok: true, json: async () => data };
     },
@@ -431,19 +514,58 @@ async function clientContracts(device) {
   assert.equal(node('security-totp-secret').value, '');
   await node('security-totp-disable').click();
   assert.equal(node('security-totp-disable').disabled, true);
-  node('security-password').value = password;
-  node('security-factor').value = '123456';
+  node('security-token-password').value = password;
+  node('security-token-factor').value = '123456';
   node('security-token-name').value = 'Copilot';
   node('security-token-days').value = '30';
   await node('security-token-create').click();
-  const creation = calls.find(call => call.url.endsWith('/tokens'));
+  const creation = calls.find(call => call.url.endsWith('/tokens') && call.method === 'POST');
   assert.deepEqual(JSON.parse(creation.body), { currentPassword: password, code: '123456',
     label: 'Copilot', days: 30, scopes: ['boards:read'] });
   assert.equal(node('security-token-value').value, 'fixture-token-reveal');
-  assert.equal(node('security-password').value, '');
+  assert.equal(node('security-token-password').value, '');
   node('security-hide-secrets').click();
   assert.equal(node('security-token-value').value, '');
   assert.equal(node('security-token-output').hidden, true);
+  localAccount = false;
+  await uiWindow.SNFXAccountSecurity.load();
+  assert.equal(node('security-controls').hidden, true, 'Microsoft personal MFA controls remain hidden');
+  assert.equal(node('security-token-controls').hidden, false, 'Microsoft administrators can see system token controls');
+  assert.equal(node('security-token-local-proof').hidden, true);
+  assert.equal(node('security-token-microsoft-proof').hidden, false);
+  await node('security-token-create').click();
+  const microsoftCreation = calls.filter(call => call.url.endsWith('/tokens') && call.method === 'POST').at(-1);
+  assert.deepEqual(JSON.parse(microsoftCreation.body), { label: 'Copilot', days: 30, scopes: ['boards:read'] },
+    'Microsoft token creation does not send hidden local passwords or factors');
+
+  let reauthenticated = false;
+  uiWindow.SNFXMicrosoftSignIn = async () => { reauthenticated = true; };
+  await node('security-token-reauthenticate').click();
+  assert.equal(reauthenticated, true);
+  assert.equal(node('security-token-value').value, '', 'Reauthentication clears revealed token secrets');
+
+  const admin = read('public/js/admin.js');
+  const start = admin.indexOf('    async function signInMicrosoft(');
+  const end = admin.indexOf("    msBtn.addEventListener('click',", start);
+  assert(start > 0 && end > start);
+  let popupUrl;
+  const oauthContext = vm.createContext({
+    document: { getElementById: node }, publicSettingsReady: Promise.resolve(), msClientId: 'synthetic-client',
+    MS_AUTH_URL: 'https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize',
+    MS_REDIRECT_URI: expectedOrigin + '/auth-redirect.html',
+    generatePKCE: async () => ({ verifier: 'synthetic-verifier', challenge: 'synthetic-challenge' }),
+    generateRandomString: () => 'synthetic-state', sessionStorage: { setItem() {} },
+    URLSearchParams, JSON, console, setInterval: () => 1,
+    window: { snfxAuthSession: { prepareSignIn: async () => {} }, addEventListener() {},
+      open: url => { popupUrl = new URL(url); return { closed: false }; } },
+  });
+  vm.runInContext(admin.slice(start, end), oauthContext);
+  await vm.runInContext('signInMicrosoft(true)', oauthContext);
+  assert.equal(popupUrl.searchParams.get('prompt'), 'login', 'System-token step-up requires interactive provider login');
+  assert.equal(popupUrl.searchParams.get('max_age'), '0');
+  assert.deepEqual(JSON.parse(popupUrl.searchParams.get('claims')), { id_token: { auth_time: { essential: true } } });
+  await vm.runInContext('signInMicrosoft()', oauthContext);
+  assert.equal(popupUrl.searchParams.has('prompt'), false, 'Ordinary Microsoft sign-in behavior is unchanged');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });
