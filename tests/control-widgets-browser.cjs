@@ -15,7 +15,7 @@ const root = path.join(__dirname, '..');
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
 let state = 'current', revision = 1, savedLayout = null;
 const scope = 'a'.repeat(64);
-const baseIds = ['clock', 'site', 'agent-tasks'];
+const baseIds = ['clock', 'weather', 'site', 'agent-tasks'];
 const widgetIds = ['frost-awareness', 'autonomous-actions', 'ai-cost-usage', 'network', 'audi'];
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.woff2': 'font/woff2' };
 
@@ -65,6 +65,19 @@ async function serve(req, res) {
       return json({ id: match[1], data: fixtureData(match[1]), settings: fixtures.settings });
     }
     if (url.pathname === '/api/frost/widgets/data') return json({ checkedAt: new Date(fixtures.now).toISOString(), sections: [], infrastructure: {}, github: {}, homeAssistant: {} });
+    if (url.pathname === '/api/frost/weather') return json({
+      enabled: true, location: 'Fixture city', timezone: 'UTC',
+      current: { temperatureC: 3, apparentC: 1, condition: 'Rain', icon: '\u{1F327}', humidityPercent: 100, windKmh: 12 },
+      days: Array.from({ length: 5 }, (_, index) => ({
+        date: new Date(fixtures.now + index * 86400000).toISOString().slice(0, 10),
+        maxC: index === 1 ? -12 : 3 + index, minC: index === 1 ? -14 : 1,
+        precipitationPercent: 100, condition: 'Rain', icon: '\u{1F327}',
+      })),
+      hours: Array.from({ length: 5 }, (_, index) => ({
+        time: new Date(fixtures.now + index * 3600000).toISOString().slice(0, 16),
+        temperatureC: 3, precipitationPercent: 100, condition: 'Rain', icon: '\u{1F327}',
+      })),
+    });
     if (url.pathname === '/api/frost/boards') return json({ boards: [], agents: [] });
     if (url.pathname === '/api/frost/tasks') return json({ tasks: [], accountScope: scope });
     if (url.pathname === '/api/frost/actions') return json({ actions: [] });
@@ -201,6 +214,101 @@ async function verifyRefinements(client, capture) {
   await capture('theme-music-evidence-refinements');
   await client.evaluate(`fixtureMusic.stop();fixtureFlow.destroy();document.getElementById('refinements-fixture').remove();window.AudioContext=fixtureOriginalAudio`);
   return { ...geometry, ...minimized, trustedTouchTick: true, mutedTouchSilent: true };
+}
+
+async function verifyClockWeather(client) {
+  await client.wait(`document.querySelectorAll('.frost-control-widget').length===5 &&
+    [...document.querySelectorAll('.frost-control-widget')].every(x=>x.getAttribute('aria-busy')==='false')`,
+  'fixture startup has completed');
+  await client.wait(`!!document.querySelector('.frost-cc-clock-seconds') &&
+    document.querySelectorAll('.frost-cc-weather-day').length===5`, 'real clock and five-day weather');
+  await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  const saved = await client.evaluate(`({
+    mode:localStorage.getItem('snfx-visual-mode'), time:SNFXTime.preferences,
+    weatherStyle:document.querySelector('[data-widget-id="weather"]').style.cssText
+  })`);
+  try {
+    await client.evaluate(`(async()=>{const {setVisualMode}=await import('/js/frost/visualMode.js');setVisualMode('balanced')})()`);
+    await client.wait(`document.querySelector('.frost-cc-clock-colon').getAnimations()[0]?.currentTime>=100`, 'clock pulse is advancing');
+    const clock = await client.evaluate(`(()=>{
+      const digits=document.querySelector('.frost-cc-clock-digital'),font=x=>parseFloat(getComputedStyle(x).fontSize);
+      window.fixtureClockNodes=[...digits.querySelectorAll('.frost-cc-clock-colon')];
+      window.fixtureClockAnimations=fixtureClockNodes.map(x=>x.getAnimations()[0]);
+      window.fixtureClockStart=fixtureClockAnimations[0].currentTime;
+      return {secondsRatio:font(digits.querySelector('.frost-cc-clock-seconds'))/font(digits.children[0]),
+        minuteRatio:font(digits.children[2])/font(digits.children[0]),
+        duration:getComputedStyle(fixtureClockNodes[0]).animationDuration,
+        gradient:getComputedStyle(fixtureClockNodes[0]).backgroundImage,
+        opacity:parseFloat(getComputedStyle(fixtureClockNodes[0]).opacity)};
+    })()`);
+    assert(Math.abs(clock.secondsRatio - .6) < .001, JSON.stringify(clock));
+    assert.equal(clock.minuteRatio, 1, 'Hours and minutes keep their existing size');
+    assert.equal(clock.duration, '4s');
+    assert.match(clock.gradient, /linear-gradient/);
+    await pause(1400);
+    const pulse = await client.evaluate(`(()=>{
+      const current=[...document.querySelectorAll('.frost-cc-clock-colon')];
+      return {retained:current.every((x,i)=>x===fixtureClockNodes[i] && x.getAnimations()[0]===fixtureClockAnimations[i]),
+        elapsed:fixtureClockAnimations[0].currentTime-fixtureClockStart,
+        opacity:parseFloat(getComputedStyle(current[0]).opacity)};
+    })()`);
+    assert(pulse.retained && pulse.elapsed >= 1000,
+      `A slow pulse must not restart on the one-second clock tick: ${JSON.stringify(pulse)}`);
+    assert(Math.abs(pulse.opacity - clock.opacity) > .05, 'The active pulse visibly changes opacity');
+    await client.evaluate(`SNFXTime.configure({siteTimeZone:'UTC',siteTimeFormat:'12'});
+      window.dispatchEvent(new Event('snfx:time-settings'))`);
+    const format = await client.evaluate(`(()=>{
+      const digits=document.querySelector('.frost-cc-clock-digital'),expected=SNFXTime.time(new Date());
+      return {matches:digits.textContent===expected && digits.parentElement.getAttribute('aria-label').startsWith(expected+'.'),
+        period:digits.children[5].textContent,
+        periodRatio:parseFloat(getComputedStyle(digits.children[5]).fontSize)/parseFloat(getComputedStyle(digits).fontSize)};
+    })()`);
+    assert(format.matches && /[AP]M$/.test(format.period), JSON.stringify(format));
+    assert.equal(format.periodRatio, 1, 'AM/PM remains full size');
+    await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    assert.equal(await client.evaluate(`getComputedStyle(document.querySelector('.frost-cc-clock-colon')).animationName`), 'none');
+    await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    await client.evaluate(`(async()=>{const {setVisualMode}=await import('/js/frost/visualMode.js');setVisualMode('eco')})()`);
+    const eco = await client.evaluate(`(()=>{
+      const colon=document.querySelector('.frost-cc-clock-colon');
+      return {mode:document.documentElement.dataset.visualMode,name:getComputedStyle(colon).animationName,
+        animations:colon.getAnimations().map(x=>({type:x.constructor.name,name:x.animationName,property:x.transitionProperty}))};
+    })()`);
+    assert.equal(eco.name, 'none', `Eco disables the clock pulse: ${JSON.stringify(eco)}`);
+    const weather = [];
+    for (const mode of ['daily', 'hourly']) {
+      await client.evaluate(`document.querySelectorAll('.frost-cc-weather-view button')[${mode === 'daily' ? 0 : 1}].click()`);
+      for (const width of [280, 320, 344, 640]) {
+        const layout = await client.evaluate(`(()=>{
+          const panel=document.querySelector('[data-widget-id="weather"]');
+          panel.style.cssText='position:fixed;left:24px;top:24px;z-index:99998;width:${width}px;max-width:none';
+          const forecast=panel.querySelector('.frost-cc-weather-forecast');
+          const measure=()=>{const boxes=[...forecast.children].map(x=>x.getBoundingClientRect());
+            return {oneRow:boxes.length===5 && boxes.every(x=>Math.abs(x.top-boxes[0].top)<1),
+              fits:[...forecast.querySelectorAll('.frost-cc-weather-day')].every(x=>x.scrollWidth<=x.clientWidth+1),
+              overflow:[...forecast.children].filter(x=>x.scrollWidth>x.clientWidth+1)
+                .map(x=>({width:x.clientWidth,scroll:x.scrollWidth,text:x.textContent})),
+              rain:[...forecast.querySelectorAll('.frost-cc-weather-day-rain')].every(x=>x.textContent.includes('100%'))}};
+          const result=measure();
+          forecast.style.gridTemplateColumns='repeat(auto-fit,minmax(min(64px,100%),1fr))';
+          const control=measure();
+          forecast.style.removeProperty('grid-template-columns');
+          return {...result,controlWrapped:!control.oneRow};
+        })()`);
+        assert(layout.oneRow && layout.fits && layout.rain, `${mode} ${width}px: ${JSON.stringify(layout)}`);
+        if (width === 344) assert(layout.controlWrapped, 'Original minimum widths must fail the screenshot-sized one-row control');
+        weather.push({ mode, width, ...layout });
+      }
+    }
+    return { clock, pulse, reducedMotionStatic: true, weather };
+  } finally {
+    await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+    await client.evaluate(`(async()=>{SNFXTime.configure(${JSON.stringify(saved.time)});window.dispatchEvent(new Event('snfx:time-settings'));
+      const {setVisualMode}=await import('/js/frost/visualMode.js');setVisualMode(${JSON.stringify(saved.mode)});
+      document.querySelector('[data-widget-id="weather"]').style.cssText=${JSON.stringify(saved.weatherStyle)};
+      document.querySelector('.frost-cc-weather-view button').click();
+      delete window.fixtureClockNodes;delete window.fixtureClockAnimations;delete window.fixtureClockStart})()`);
+  }
 }
 
 async function verifySceneSizing(client) {
@@ -354,6 +462,11 @@ async function main() {
       await client.evaluate(`[...document.querySelectorAll('.frost-control-widget')].forEach(x=>x.closest('[data-widget-id]').parentElement.scrollTop=0)`);
     };
     const badge = `let badge=document.getElementById('fixture-badge'); if(!badge){badge=document.createElement('span');badge.id='fixture-badge';badge.style.cssText='position:fixed;right:16px;bottom:12px;z-index:99999;background:#202a3c;color:white;font:12px sans-serif;padding:8px;border-radius:6px';badge.textContent='Synthetic fixture data · not live';document.body.append(badge)}`;
+    if (process.env.CONTROL_WIDGET_CLOCK_WEATHER_ONLY === 'true') {
+      await client.send('Page.navigate', { url: base });
+      console.log(JSON.stringify({ passed: true, clockWeather: await verifyClockWeather(client) }, null, 2));
+      return;
+    }
     if (process.env.CONTROL_WIDGET_SCENE_SIZE_ONLY === 'true') {
       await client.send('Page.navigate', { url: base });
       await client.wait('document.querySelectorAll(".frost-control-widget").length === 5', 'real widget fixture');
@@ -379,6 +492,7 @@ async function main() {
     await client.send('Page.navigate', { url: base });
     await client.wait('document.querySelectorAll(".frost-control-widget").length === 5 && [...document.querySelectorAll(".frost-control-widget")].every(x=>x.getAttribute("aria-busy")==="false")', 'five native cards');
     const sceneSizing = await verifySceneSizing(client);
+    const clockWeather = await verifyClockWeather(client);
     const refinements = await verifyRefinements(client, capture);
     await client.evaluate(badge);
     assert.equal(await client.evaluate('document.querySelectorAll(".frost-control-widget").length'), 5);
@@ -776,7 +890,7 @@ async function main() {
     const related = client.exceptions.filter(error => /controlWidget/.test(JSON.stringify(error)));
     assert.equal(related.length, 0, JSON.stringify(related));
     if (directory) await fs.writeFile(path.join(directory, 'dashboard-performance.json'), JSON.stringify(performance, null, 2));
-    console.log(JSON.stringify({ passed: true, captures: directory, visuals, refinements, sceneSizing, layoutEvidence, reducedMotionStatic: true, performance, pageExceptions: client.exceptions.length }, null, 2));
+    console.log(JSON.stringify({ passed: true, captures: directory, visuals, refinements, sceneSizing, clockWeather, layoutEvidence, reducedMotionStatic: true, performance, pageExceptions: client.exceptions.length }, null, 2));
   } finally {
     if (client) {
       try { await client.send('Browser.close'); } catch { browser.kill(); }

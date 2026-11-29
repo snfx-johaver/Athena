@@ -281,7 +281,13 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
 }
 .frost-cc-widget .frost-cc-kv dd { overflow-wrap: anywhere; }
 .frost-cc-widget .frost-cc-weather-forecast {
-  grid-template-columns: repeat(auto-fit, minmax(min(64px, 100%), 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
+}
+.frost-cc-widget .frost-cc-weather-day { padding: 6px 0; }
+.frost-cc-widget :is(.frost-cc-weather-day-name, .frost-cc-weather-day-temps) {
+  white-space: normal;
+  text-align: center;
 }
 .frost-cc-widget :is(.frost-cc-weather-metrics, .frost-cc-system-heading, .frost-media-library-tabs) {
   flex-wrap: wrap;
@@ -306,6 +312,16 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
   background: linear-gradient(160deg, var(--accent), var(--accent2, var(--accent)), var(--text));
   background-clip: text;
   -webkit-text-fill-color: transparent;
+  animation: frost-cc-clock-colon-pulse 4s ease-in-out infinite;
+}
+.frost-cc-clock-digital .frost-cc-clock-seconds { font-size: .6em; }
+@keyframes frost-cc-clock-colon-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .45; }
+}
+html[data-visual-mode="eco"] .frost-cc-clock-colon { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  .frost-cc-clock-colon { animation: none; }
 }
 .frost-request-evidence { position: relative; margin-left: auto; flex-shrink: 0; }
 .frost-request-evidence summary { cursor: pointer; list-style: none; font-size: 18px; color: var(--text-muted); }

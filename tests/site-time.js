@@ -145,13 +145,23 @@ async function main() {
       time.configure({ siteTimeZone: 'Europe/Amsterdam', siteTimeFormat: format });
       const digitalClock = document.createElement('span');
       const clockFace = document.createElement('button');
-      vm.runInNewContext(frost.slice(digitalStart, digitalEnd), {
+      const context = {
         window: { SNFXTime: time }, now: instant, document, digitalClock, clockFace, clockMode: 'digital',
-      });
+      };
+      vm.runInNewContext(`{${frost.slice(digitalStart, digitalEnd)}}`, context);
       assert.equal(digitalClock.textContent, expected, 'Styled segments preserve the exact site-zone clock output');
       assert.equal(clockFace.getAttribute('aria-label'), `${expected}. Switch to analogue clock`);
       assert.deepEqual(digitalClock.children.filter(segment => segment.className === 'frost-cc-clock-colon')
         .map(segment => segment.textContent), [':', ':'], 'Only the two separators receive gradient styling');
+      assert.equal(digitalClock.querySelector('.frost-cc-clock-seconds').textContent, '31',
+        'Only the seconds, not AM/PM, receive smaller styling');
+      const separators = digitalClock.children.filter(segment => segment.className === 'frost-cc-clock-colon');
+      context.now = new Date(instant.getTime() + 1000);
+      vm.runInNewContext(`{${frost.slice(digitalStart, digitalEnd)}}`, context);
+      assert.equal(digitalClock.textContent, expected.replace('31', '32'));
+      assert.equal(digitalClock.querySelector('.frost-cc-clock-seconds').textContent, '32');
+      separators.forEach((segment, index) => assert.strictEqual(
+        digitalClock.children[index * 2 + 1], segment, 'Clock ticks preserve the animated separator nodes'));
     }
     assert.match(frost, /clockRows\.date\.set\(window\.SNFXTime\.date\(now/);
     for (const entry of ['public/index.html', 'public/frost/index.html', 'public/admin/index.html']) {

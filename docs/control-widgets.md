@@ -9,6 +9,9 @@ Both `/` and `/frost` load the same modules and light/dark theme-aware styles.
 Metrics occupy separate grid cells beside the scene at narrow and wide sizes.
 Awareness, AI Cost & Usage and Network visuals are 25% larger; text and controls
 keep their shared sizes.
+Clock seconds are 40% smaller; gradient separators pulse gently every four
+seconds. Eco and reduced-motion disable the pulse. Weather keeps all five days
+on one row with compact gaps and padding.
 Pause/resume and refresh are labelled icon buttons. Cinematic adds visibly
 moving ambient particles and rotating scene accents; these are decoration, not
 measured traffic or vehicle movement. Eco and reduced-motion stay static.

@@ -722,12 +722,18 @@ async function setupVoice() {
       minuteHand.style.transform = `rotate(${minutes * 6}deg)`;
       secondHand.style.transform = `rotate(${seconds * 6}deg)`;
       const time = window.SNFXTime.time(now);
-      digitalClock.replaceChildren(...time.split(/(:)/).map(part => {
-        const segment = document.createElement('span');
-        segment.textContent = part;
-        if (part === ':') segment.className = 'frost-cc-clock-colon';
-        return segment;
-      }));
+      // Keep the separators mounted so their pulse survives each clock tick.
+      time.split(/(:)/).flatMap((part, index) => index === 4
+        ? [part.slice(0, 2), part.slice(2)] : [part]).forEach((part, index) => {
+        let segment = digitalClock.children[index];
+        if (!segment) {
+          segment = document.createElement('span');
+          if (part === ':') segment.className = 'frost-cc-clock-colon';
+          else if (index === 4) segment.className = 'frost-cc-clock-seconds';
+          digitalClock.appendChild(segment);
+        }
+        if (segment.textContent !== part) segment.textContent = part;
+      });
       clockFace.setAttribute('aria-label', `${time}. Switch to ${clockMode === 'digital' ? 'analogue' : 'digital'} clock`);
       const phase = solarLocation && solarPhase(now, solarLocation.latitude, solarLocation.longitude);
       const phaseText = phase ? `${phase === 'Night' ? '☾' : '☀'}  ${phase}` : 'Solar phase unavailable';
