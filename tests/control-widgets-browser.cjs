@@ -203,6 +203,84 @@ async function verifyRefinements(client, capture) {
   return { ...geometry, ...minimized, trustedTouchTick: true, mutedTouchSilent: true };
 }
 
+async function verifySceneSizing(client) {
+  const enlargedIds = ['frost-awareness', 'ai-cost-usage', 'network'];
+  const results = [];
+  for (const width of [320, 640]) {
+    await client.send('Emulation.setDeviceMetricsOverride', {
+      width: width === 320 ? 390 : 1920, height: 1200, deviceScaleFactor: 1, mobile: width === 320,
+    });
+    for (const id of widgetIds) {
+      const result = await client.evaluate(`(async()=>{
+        const [{mountControlWidget},{sceneNodes}]=await Promise.all([
+          import('/js/frost/controlWidgets.js'),import('/js/frost/controlWidgetScene.js?v=4')]);
+        const data=${JSON.stringify(fixtures.snapshots())}[${JSON.stringify(id)}];
+        const panel=document.createElement('section');
+        panel.className='frost-cc-widget frost-cc-panel';
+        panel.style.cssText='position:fixed;left:0;top:0;z-index:99999;padding:16px;container:frost-widget / inline-size;width:${width}px';
+        const host=document.createElement('div');panel.append(host);
+        document.querySelector('.frost-cc-surface').append(panel);
+        const widget=await mountControlWidget(host,new AbortController().signal,${JSON.stringify(id)});
+        const graphic=panel.querySelector('.frost-control-graphic');
+        const scene=panel.querySelector('.frost-control-scene');
+        const anchors=panel.querySelector('.frost-control-anchors');
+        const waitForPaint=async()=>{
+          for(let i=0;i<100;i++){
+            const canvas=scene.querySelector('canvas');
+            if(scene.classList.contains('has-control-webgl')&&canvas?.width===Math.ceil(scene.clientWidth)
+              &&canvas.height===Math.ceil(scene.clientHeight)) return canvas;
+            await new Promise(resolve=>setTimeout(resolve,30));
+          }
+          throw Error('Resized scene did not paint');
+        };
+        const measure=async()=>{
+          const canvas=await waitForPaint(),s=scene.getBoundingClientRect(),g=graphic.getBoundingClientRect();
+          const button=panel.querySelector('[aria-pressed]').getBoundingClientRect();
+          const svg=scene.querySelector('svg'),matrix=svg.getScreenCTM();
+          const nodes=sceneNodes(${JSON.stringify(id)},data);
+          const aligned=[...anchors.children].every((anchor,index)=>{
+            const r=anchor.getBoundingClientRect(),node=nodes[index];
+            const point=new DOMPoint(node.x*400,node.y*240).matrixTransform(matrix);
+            return Math.abs(r.x+r.width/2-point.x)<.5&&Math.abs(r.y+r.height/2-point.y)<.5
+              &&point.x>=g.left&&point.x<=g.right&&point.y>=g.top&&point.y<=g.bottom;
+          });
+          const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+          return {width:s.width,height:s.height,graphicWidth:g.width,aligned,
+            metricSize:getComputedStyle(panel.querySelector('.frost-control-metric dd')).fontSize,
+            buttonWidth:button.width,buttonHeight:button.height,
+            painted:pixels.some((value,index)=>index%4===3&&value>30)};
+        };
+        try{
+          graphic.style.aspectRatio='5 / 3';scene.style.inset=anchors.style.inset='0';
+          const baseline=await measure();
+          graphic.style.removeProperty('aspect-ratio');scene.style.removeProperty('inset');anchors.style.removeProperty('inset');
+          return {baseline,enlarged:await measure()};
+        }finally{widget.destroy();panel.remove();}
+      })()`);
+      const check = ({ baseline, enlarged }) => {
+        const factor = enlargedIds.includes(id) ? 1.25 : 1;
+        for (const dimension of ['width', 'height']) {
+          assert(Math.abs(enlarged[dimension] / baseline[dimension] - factor) < .005,
+            `${id} ${width}px: scene ${dimension} must scale by ${factor}`);
+        }
+        for (const key of ['graphicWidth', 'metricSize', 'buttonWidth', 'buttonHeight']) {
+          assert.equal(enlarged[key], baseline[key], `${id}: ${key} must stay unchanged`);
+        }
+        assert(baseline.aligned && enlarged.aligned, `${id}: source nodes and hit targets stay aligned and visible`);
+        assert(baseline.painted && enlarged.painted, `${id}: measure rendered visuals, not empty canvases`);
+      };
+      check(result);
+      if (enlargedIds.includes(id)) {
+        assert.throws(() => check({ baseline: result.baseline, enlarged: result.baseline }),
+          /must scale/, 'CONTROL: unchanged visuals must fail the size requirement');
+      }
+      results.push({ id, width, widthRatio: result.enlarged.width / result.baseline.width,
+        heightRatio: result.enlarged.height / result.baseline.height });
+    }
+  }
+  return results;
+}
+
 async function main() {
   const browserPath = process.env.CONTROL_WIDGET_BROWSER || (process.platform === 'win32'
     ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : '/usr/bin/chromium');
@@ -276,6 +354,12 @@ async function main() {
       await client.evaluate(`[...document.querySelectorAll('.frost-control-widget')].forEach(x=>x.closest('[data-widget-id]').parentElement.scrollTop=0)`);
     };
     const badge = `let badge=document.getElementById('fixture-badge'); if(!badge){badge=document.createElement('span');badge.id='fixture-badge';badge.style.cssText='position:fixed;right:16px;bottom:12px;z-index:99999;background:#202a3c;color:white;font:12px sans-serif;padding:8px;border-radius:6px';badge.textContent='Synthetic fixture data · not live';document.body.append(badge)}`;
+    if (process.env.CONTROL_WIDGET_SCENE_SIZE_ONLY === 'true') {
+      await client.send('Page.navigate', { url: base });
+      await client.wait('document.querySelectorAll(".frost-control-widget").length === 5', 'real widget fixture');
+      console.log(JSON.stringify({ passed: true, sceneSizing: await verifySceneSizing(client) }, null, 2));
+      return;
+    }
     if (process.env.CONTROL_WIDGET_REFINEMENTS_ONLY === 'true') {
       await client.send('Page.navigate', { url: base });
       await client.wait('document.querySelectorAll(".frost-control-widget").length === 5', 'real widget fixture');
@@ -294,6 +378,7 @@ async function main() {
     const visuals = await verifyVisuals();
     await client.send('Page.navigate', { url: base });
     await client.wait('document.querySelectorAll(".frost-control-widget").length === 5 && [...document.querySelectorAll(".frost-control-widget")].every(x=>x.getAttribute("aria-busy")==="false")', 'five native cards');
+    const sceneSizing = await verifySceneSizing(client);
     const refinements = await verifyRefinements(client, capture);
     await client.evaluate(badge);
     assert.equal(await client.evaluate('document.querySelectorAll(".frost-control-widget").length'), 5);
@@ -691,7 +776,7 @@ async function main() {
     const related = client.exceptions.filter(error => /controlWidget/.test(JSON.stringify(error)));
     assert.equal(related.length, 0, JSON.stringify(related));
     if (directory) await fs.writeFile(path.join(directory, 'dashboard-performance.json'), JSON.stringify(performance, null, 2));
-    console.log(JSON.stringify({ passed: true, captures: directory, visuals, refinements, layoutEvidence, reducedMotionStatic: true, performance, pageExceptions: client.exceptions.length }, null, 2));
+    console.log(JSON.stringify({ passed: true, captures: directory, visuals, refinements, sceneSizing, layoutEvidence, reducedMotionStatic: true, performance, pageExceptions: client.exceptions.length }, null, 2));
   } finally {
     if (client) {
       try { await client.send('Browser.close'); } catch { browser.kill(); }

@@ -33,6 +33,13 @@
 .frost-control-metrics > .frost-control-metric:nth-child(5) { grid-column: 3; grid-row: 4; }
 .frost-control-graphic { grid-column: 2; grid-row: 2 / 5; position: relative; min-width: 0; width: 100%; aspect-ratio: 5 / 3; overflow: hidden; }
 .frost-control-scene, .frost-control-anchors { position: absolute; inset: 0; }
+/* Keep enlarged scenes and hit targets aligned without stretching the visual. */
+.frost-control-widget:is([data-kind="frost-awareness"], [data-kind="ai-cost-usage"], [data-kind="network"]) .frost-control-graphic {
+  aspect-ratio: 4 / 3;
+}
+.frost-control-widget:is([data-kind="frost-awareness"], [data-kind="ai-cost-usage"], [data-kind="network"]) :is(.frost-control-scene, .frost-control-anchors) {
+  inset: 0 -12.5%;
+}
 .frost-control-canvas, .frost-control-fallback { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .has-control-webgl .frost-control-fallback { visibility: hidden; }
 .frost-control-visual-note { grid-column: 1 / -1; grid-row: 6; text-align: center; font-size: 9px; color: var(--text-muted); pointer-events: none; }
