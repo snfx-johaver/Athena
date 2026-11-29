@@ -3,6 +3,19 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.69.5](https://github.com/snfx-johaver/Athena/compare/v5.69.4...v5.69.5) (2026-11-29)
+
+
+### Fixed
+
+* **auth:** make integration access tokens system-wide ([18596f9](https://github.com/snfx-johaver/Athena/commit/18596f98ea313c19f94d82d325318846049f2195))
+
+
+### Documentation
+
+* **frost:** retain only outstanding review work [skip release] ([44ecae3](https://github.com/snfx-johaver/Athena/commit/44ecae389e9ec6e46d7b14f43d780d6cd6cafc0a))
+* make new-user installation guidance current-only [skip release] ([d9e2fbc](https://github.com/snfx-johaver/Athena/commit/d9e2fbcb3fa5cdf798b4fff008defc9de7777995))
+
 ## [5.69.4](https://github.com/snfx-johaver/Athena/compare/v5.69.3...v5.69.4) (2026-11-28)
 
 
