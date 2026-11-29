@@ -108,6 +108,63 @@ async function main() {
     assert.equal(models.nativeUsage(allAggregates, 'month', settings, now).providers[0].cost, 20, 'Full native aggregates are not replaced by capped detail sums');
     assert.deepEqual(models.periodWindow('week', now), { start: '2026-11-09T00:00:00.000Z', end: '2026-11-14T12:00:00.000Z' });
   });
+  await check('native fresh-cache authority confirms unchanged usage without changing computation time or costs', () => {
+    const source = structuredClone(fixtures.usage);
+    source.updatedAt = now - 3600000;
+    source.cacheStatus = { status: 'fresh', cachedFiles: 15, pendingFiles: 0, staleFiles: 0, refreshedAt: now - 3600000 };
+    source.totals.totalCost = 0;
+    source.totals.missingCostEntries = 0;
+    source.aggregates.byProvider = [{ provider: 'ollama', totals: { totalCost: 0, missingCostEntries: 0 } }];
+    const report = models.nativeUsage(source, 'month', settings, now);
+    assert.equal(report.dataFreshness.state, 'current');
+    assert.equal(report.dataFreshness.observedAt, new Date(now).toISOString());
+    assert.equal(report.confirmedAt, report.checkedAt);
+    assert.equal(report.reportComputedAt, new Date(source.updatedAt).toISOString());
+    assert.equal(report.totals.cost, 0);
+    assert.equal(report.providers[0].cost, 0);
+    assert.equal(report.forecast.cost, 0);
+    assert(report.rateAssumptions.some(note => note.includes('not provider billing')));
+    assert(report.rateAssumptions.some(note => note.includes('electricity cost') && note.includes('unavailable')));
+    assert.equal(source.updatedAt, now - 3600000, 'The source report is not rewritten');
+    const missingCost = structuredClone(source);
+    missingCost.totals.missingCostEntries = 1;
+    assert.equal(models.nativeUsage(missingCost, 'month', settings, now).totals.cost, null);
+    assert.equal(models.nativeUsage(missingCost, 'month', settings, now).forecast, null);
+    delete missingCost.totals.totalCost;
+    assert.equal(models.nativeUsage(missingCost, 'month', settings, now).knownCostSubtotal, null);
+    const invalid = structuredClone(source);
+    invalid.updatedAt = now + 60001;
+    assert.throws(() => models.nativeUsage(invalid, 'month', settings, now), /timestamp/);
+  });
+  await check('native incomplete, stale, unavailable and unconfirmed usage cannot inherit fresh-cache authority', () => {
+    for (const change of [
+      { cacheStatus: { status: 'stale' } }, { cacheStatus: { status: 'refreshing' } },
+      { cacheStatus: { status: 'partial' } }, { cacheStatus: { status: 'unavailable' } },
+      { cacheStatus: { status: 'fresh', pendingFiles: 1 } },
+      { cacheStatus: { status: 'fresh', staleFiles: 1 } },
+      { cacheStatus: { status: 'fresh' }, partial: true },
+      { cacheStatus: { status: 'fresh' }, sessions: [{ key: 'fixture', usage: null }] },
+      { cacheStatus: { status: 'fresh' }, totals: { totalCost: 0, usageReport: { state: 'unavailable' } } },
+    ]) {
+      const source = { ...structuredClone(fixtures.usage), ...change };
+      const report = models.nativeUsage(source, 'month', settings, now);
+      assert.equal(report.partial, true);
+      assert.notEqual(report.dataFreshness.state, 'current');
+      assert.equal(report.confirmedAt, null);
+      assert.equal(report.forecast, null);
+      assert.equal(report.budgetState, 'neutral');
+      if (change.cacheStatus.status === 'stale') assert.equal(report.dataFreshness.state, 'stale');
+      if (change.cacheStatus.status === 'unavailable') assert.equal(report.dataFreshness.state, 'unavailable');
+    }
+    for (const cacheStatus of [undefined, {}, { status: 'unknown' }]) {
+      const source = { ...structuredClone(fixtures.usage), cacheStatus, updatedAt: now - 900000 };
+      const report = models.nativeUsage(source, 'month', settings, now);
+      assert.equal(report.dataFreshness.state, 'stale');
+      assert.equal(report.confirmedAt, null);
+      assert.equal(report.forecast, null);
+      assert.equal(report.checkedAt, new Date(now).toISOString(), 'A successful read alone does not confirm freshness');
+    }
+  });
   await check('network validates provenance, groups clients, preserves offline/unknown states and omits private attributes', () => {
     const reads = ['health', 'devices', 'clients', 'networks'].map(fixtures.receipt);
     const value = models.networkSnapshot(reads, now, 900);
@@ -150,10 +207,52 @@ async function main() {
     assert.equal(converted.estimatedRangeKm, 160.9344);
     assert.equal(converted.chargingPowerKw, 7.4);
   });
+  await check('vehicle re-reported unchanged fields use source report time without discarding state-update time', () => {
+    const states = structuredClone(fixtures.vehicleStates);
+    const old = new Date(now - 8 * 3600000).toISOString();
+    const reported = new Date(now - 60000).toISOString();
+    for (const entity of states.values()) {
+      entity.last_updated = old;
+      entity.last_reported = reported;
+    }
+    const snapshot = models.vehicleSnapshot(states, fixtures.vehicleMapping, now, 900);
+    assert.equal(snapshot.freshness.state, 'current');
+    assert.equal(snapshot.freshness.observedAt, reported);
+    assert.equal(snapshot.lastStateUpdated, old);
+    assert.equal(snapshot.batterySoc, 78);
+    assert.equal(snapshot.lockState, 'locked');
+    assert.equal(snapshot.missingFields.includes('cabinTemperature'), true);
+    assert(!JSON.stringify(snapshot).includes('FIXTURE_PRIVATE_ATTRIBUTE'));
+    assert(snapshot.limitations.some(note => note.includes('nor a widget read proves a new on-vehicle')));
+    const oldest = states.get(fixtures.vehicleMapping.lockState);
+    oldest.last_reported = new Date(now - 900000).toISOString();
+    assert.equal(models.vehicleSnapshot(states, fixtures.vehicleMapping, now, 900).freshness.state, 'stale');
+    oldest.last_reported = old;
+    assert.equal(models.vehicleSnapshot(states, fixtures.vehicleMapping, now, 900).freshness.observedAt, old);
+    oldest.state = 'unavailable';
+    assert.equal(models.vehicleSnapshot(states, fixtures.vehicleMapping, now, 900).freshness.state, 'current');
+    assert.equal(models.vehicleSnapshot(states, fixtures.vehicleMapping, now, 900).lockState, null);
+  });
+  await check('invalid or missing vehicle reports fall back conservatively and never stamp reads as telemetry', () => {
+    const old = new Date(now - 3600000).toISOString();
+    for (const last_reported of [undefined, null, true, now, {}, '', 'invalid', '2026-11-14', '2026-11-14T12:00:00',
+      new Date(now + 1).toISOString(), new Date(now + 3600000).toISOString()]) {
+      const states = new Map([['sensor.fixture_soc', { state: '78', last_updated: old, last_reported,
+        attributes: { unit_of_measurement: '%' } }]]);
+      const mapping = { batterySoc: 'sensor.fixture_soc' };
+      const snapshot = models.vehicleSnapshot(states, mapping, now, 900);
+      assert.equal(snapshot.freshness.state, 'stale');
+      assert.equal(snapshot.freshness.observedAt, old);
+      states.get(mapping.batterySoc).last_updated = 'invalid';
+      const unavailable = models.vehicleSnapshot(states, mapping, now, 900);
+      assert.equal(unavailable.freshness.state, 'unavailable');
+      assert.equal(unavailable.batterySoc, null);
+    }
+  });
   await check('vehicle climate attributes preserve units and stale timestamps; unknown charge enums remain null', () => {
     const states = structuredClone(fixtures.vehicleStates);
     const charging = states.get(fixtures.vehicleMapping.charging);
-    for (const [state, expected] of [['notReadyForCharging', false], ['charging', null], ['unexpected', null], ['unknown', null]]) {
+    for (const [state, expected] of [['notReadyForCharging', false], ['readyForCharging', null], ['charging', null], ['unexpected', null], ['unknown', null]]) {
       charging.state = state;
       assert.equal(models.vehicleSnapshot(states, fixtures.vehicleMapping, now, 900).charging, expected);
     }

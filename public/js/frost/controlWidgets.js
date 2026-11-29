@@ -16,7 +16,7 @@ const value = (number, suffix = '', digits = 0) => typeof number === 'number' &&
 const date = timestamp => Number.isFinite(Date.parse(timestamp)) ? window.SNFXTime.dateTime(timestamp) : 'Time unavailable';
 export function freshnessLabel(data, now = Date.now()) {
   const at = data?.observedAt || data?.generatedAt || data?.checkedAt;
-  if (!at || !Number.isFinite(Date.parse(at))) return 'No confirmed reading';
+  if (data?.state === 'unavailable' || !at || !Number.isFinite(Date.parse(at))) return 'No confirmed reading';
   const age = Math.max(0, Math.floor((now - Date.parse(at)) / 60000));
   return (data.state === 'stale' ? 'Stale \u00b7 ' : 'Confirmed \u00b7 ') + (age ? `${age} min ago` : 'under 1 min ago');
 }
@@ -223,7 +223,9 @@ export async function mountControlWidget(host, signal, id) {
     detailBody.append(section);
   }
   function renderUsage() {
-    rows(detailBody, [['Input tokens', value(data.totals?.inputTokens)], ['Output tokens', value(data.totals?.outputTokens)],
+    rows(detailBody, [['Report computed', date(data.reportComputedAt)], ['Report checked', date(data.checkedAt)],
+      ['Native freshness confirmation', date(data.confirmedAt)],
+      ['Input tokens', value(data.totals?.inputTokens)], ['Output tokens', value(data.totals?.outputTokens)],
       ['Cached tokens', value(data.totals?.cachedTokens)], ['Tool calls', value(data.toolCalls)],
       ['Assistant messages', value(data.assistantMessages)], ['Errors', value(data.errors)],
       ['Mean response latency', value(data.latency?.avgMs, ' ms')], ['P95 response latency', value(data.latency?.p95Ms, ' ms')]]);
@@ -311,6 +313,8 @@ export async function mountControlWidget(host, signal, id) {
       for (const note of data.limitations || []) detailText('Scope', note);
     } else {
       rows(detailBody, [['Vehicle', data.displayName], ['SOC', value(data.batterySoc, '%')], ['Range', value(data.estimatedRangeKm, ' km')],
+        ['Oldest Home Assistant report / fallback update', date(data.freshness?.observedAt)],
+        ['Oldest Home Assistant state update', date(data.lastStateUpdated)],
         ['Plugged in', data.pluggedIn === null ? 'Unknown' : data.pluggedIn ? 'Yes' : 'No'],
         ['Lock state', data.lockState || 'Unknown'], ['Climate', data.climateState || 'Unknown'],
         ['Cabin', value(data.cabinTemperature, ' \u00b0C', 1)], ['Target', value(data.climateTarget, ' \u00b0C', 1)],

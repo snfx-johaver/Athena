@@ -133,6 +133,15 @@ test('theme dial supports touch dragging and tapping, commits only the final the
   assert.equal(writes, 3);
 });
 
+test('freshness labels use evidence confirmation and do not confirm unavailable reports', () => {
+  const dom = fixtureDom();
+  const { freshnessLabel } = dom.load('controlWidgets.js', ['freshnessLabel']);
+  const now = Date.parse('2026-11-14T12:00:00Z');
+  assert.equal(freshnessLabel({ state: 'current', observedAt: new Date(now).toISOString() }, now), 'Confirmed \u00b7 under 1 min ago');
+  assert.equal(freshnessLabel({ state: 'stale', observedAt: new Date(now - 3600000).toISOString() }, now), 'Stale \u00b7 60 min ago');
+  assert.equal(freshnessLabel({ state: 'unavailable', observedAt: new Date(now).toISOString() }, now), 'No confirmed reading');
+});
+
 test('usage polling retains its refresh deadline through repeated visible geometry notifications', async () => {
   const dom = fixtureDom();
   let now = 100000, reads = 0, intersection;

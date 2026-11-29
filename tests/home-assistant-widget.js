@@ -209,7 +209,7 @@ async function main() {
       assert.equal(name, 'ha_get_state');
       assert.equal(opts.bearerToken, 'fixture-token');
       assert.equal(opts.timeoutMs, 4000);
-      assert.deepEqual(args.fields, ['entity_id', 'state', 'attributes', 'last_changed', 'last_updated']);
+      assert.deepEqual(args.fields, ['entity_id', 'state', 'attributes', 'last_changed', 'last_updated', 'last_reported']);
       requested.push(args.entity_id);
       return { ok: true, text: JSON.stringify({ data: { states: Object.fromEntries(states) } }) };
     },
@@ -228,6 +228,7 @@ async function main() {
       assert(args.variables.entity_ids.length <= 10);
       assert.match(args.template, /states\[id\]/);
       assert.match(args.template, /last_updated\.isoformat\(\)/);
+      assert.match(args.template, /"last_reported": \(entity\.last_reported if entity\.last_reported is defined and entity\.last_reported is not none else entity\.last_updated\)\.isoformat\(\)/);
       assert.doesNotMatch(args.template, /latitude|longitude|call_service|states\s*\|/);
       firstPartyIds.push(...args.variables.entity_ids);
       return { ok: true, text: JSON.stringify({ result: JSON.stringify(args.variables.entity_ids.map(id => states.get(id))) }) };
@@ -261,6 +262,12 @@ async function main() {
   };
   assert.equal((await loadHomeAssistantSnapshot(legacy)).connected, true);
   assert.deepEqual(new Set(legacyIds), new Set(configuredEntityIds(validated)));
+  states.get('sensor.temperature').last_reported = '2026-10-24T16:00:00Z';
+  for (const connector of [config, firstParty, legacy]) {
+    const readings = await loadHomeAssistantStates(connector, ['sensor.temperature']);
+    assert.equal(readings.get('sensor.temperature').last_reported, '2026-10-24T16:00:00Z');
+    assert.equal(readings.get('sensor.temperature').last_updated, '2026-10-24T15:59:00Z');
+  }
   requested.length = 0;
   const [first, second] = await Promise.all([
     loadHomeAssistantSnapshot(config),
