@@ -629,6 +629,7 @@ check('every catalogue widget has an executable natural-language context', () =>
     network: 'show network health',
     audi: 'show Audi',
     'microsoft-todo': 'show the Microsoft To Do widget',
+    calendar: 'show my calendar',
     navigator: 'show the Navigator widget',
     'unifi-cameras': 'show cameras',
     'markdown-workspace': 'show the OpenClaw Markdown widget',

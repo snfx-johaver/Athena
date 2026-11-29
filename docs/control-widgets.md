@@ -44,6 +44,65 @@ non-USD budgets are not compared without conversion evidence.
 
 ## Sources and limits
 
+### Calendar
+
+Enable **Calendar** in Admin > Frost > Widgets, then open its **Settings**.
+Select **Outlook**, **Google Calendar**, or both. Choose the existing OpenClaw
+agent for each connection, press **Load calendars**, select calendars, and
+apply. Google can use its existing default account or an existing account alias.
+No OAuth credentials are stored in widget settings.
+
+The card uses the MIT-licensed [Calendar Card Pro v6.1.1](https://github.com/alexpfau/calendar-card-pro/releases/tag/v6.1.1)
+renderer, with Frost colors, icons and shared widget controls:
+
+- **Agenda**, **Columns**, **Time grid**, and **Month**, including compact layouts.
+- Date paging, calendar filtering, search and event details.
+- Multi-day banners, shared-event deduplication, countdowns and progress.
+- Per-calendar labels/colors, filters, text replacement, privacy masking and typography.
+- Per-view overrides and supported overlay settings through **All options** JSON.
+
+Visual settings preserve unchanged advanced options, including repeated calendar
+entries. Account layouts retain these settings across devices; event data stays
+in the iframe's memory rather than persistent browser storage.
+Calendar uses the standard Frost header, drag grip and minimize, detach,
+resize and remove controls. Use Detach and resize for a larger calendar;
+there is no second card header or separate fullscreen button.
+
+Outlook reads use the existing `outlook_calendar_read` plugin with UTC ranges
+and complete pagination. **Default calendar** uses the plugin's default `me`
+resource. All-day dates are reconstructed in the event's original timezone
+using Unicode CLDR Windows-zone mappings, including DST boundaries.
+
+Google reads reuse stock **gog** through native `tools.invoke` → `exec`, running
+only `gog --readonly --no-input --json` calendar-list/event-list commands.
+Account, range, calendar and page tokens are quoted, not inserted as shell
+syntax. Existing OpenClaw tool/exec policy still applies; Athena does not enable
+exec, override its execution host or security settings, approve commands, or
+change Google authentication. The configured execution environment must already
+provide gog and Calendar authorization. An approval-required, denied, running,
+failed, timed-out or truncated read is not shown as an empty calendar.
+
+Say **“Show my calendar”**, **“Show calendar in month view”**,
+**“Refresh calendar”**, or **“Show next week in calendar”**.
+Event creation, editing, deletion, recurrence, invitations and rescheduling
+use the normal Frost voice/chat flow and native provider approvals. **Add**,
+**Edit** and **Delete** prepare a Frost draft; they do not execute a write.
+Select an event before **Edit** or **Delete**. The provider must re-read its
+exact identity before changes; UI selection is a reference, not authority.
+The native presentation tool accepts calendar-only layout, refresh and paging
+commands. Its normal task/run binding and enabled-widget checks remain in
+force. The existing board-publisher plugin must be reloaded after updating
+Athena to expose the extended display schema.
+
+Home Assistant service actions, direct renderer writes, drag-to-write,
+external maps/geocoding, remote avatar images and embedded weather are not
+available. Use Frost's existing weather widget separately. The iframe blocks
+external network access and event links. Advanced options cannot confer
+Home Assistant or native mutation permissions. Provider reads support up to
+1,000 items per requested calendar range and at most 93 days; the displayed
+range is bounded to 62 days or eight month weeks. Reduce the range if it exceeds
+these limits. Browser-local time formatting follows the reference renderer.
+
 | Widget | Production adapter | Missing capability |
 | --- | --- | --- |
 | Awareness | Configured Home Assistant alert, security and energy entities, mapped vehicle readings, native UniFi WAN evidence | Calendar, communication, work, Keeper and independent security sources are not collected. Home security and energy require their existing explicit Home Assistant mappings. The briefing is deterministic evidence prioritization, not a model-generated personal-context synthesis. |

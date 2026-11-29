@@ -67,7 +67,10 @@ async function main() {
   const original = read('public/js/frost/widgetLayoutStore.js');
   const imports = original.match(/'\.\/floatingWidgets\.js\?v=\d+'/g);
   assert.equal(imports?.length, 1, 'floating module substitution must match exactly once');
-  const source = original.replace(imports[0], JSON.stringify(floatingUrl));
+  const calendarUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/calendarConfig.js')).toString('base64');
+  assert.equal(original.match(/'\.\/calendarConfig\.js\?v=\d+'/g)?.length, 1);
+  const source = original.replace(imports[0], JSON.stringify(floatingUrl))
+    .replace(/'\.\/calendarConfig\.js\?v=\d+'/, JSON.stringify(calendarUrl));
   const { createWidgetLayoutStore, validWidgetLayout, pulseWidgetLayout } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   const serverSource = read('server.js');
   const csrfStart = serverSource.indexOf('function verifyCsrfUnsafe(');
@@ -666,6 +669,7 @@ async function main() {
       const ui = new Function('createWidgetLayoutStore', 'deps', `
         const { document, window, localStorage, panel, heading, controls, node, agentWidgets, visualWidgets, mediaWidgets } = deps;
         const nativeDataWidgets = mediaWidgets;
+        const calendarWidget = { configure() {} };
         const activityWidgetLayout = deps.activityWidgetLayout;
         const pulseWidgetLayout = deps.pulseWidgetLayout;
         const nativeActivityEnabled = false, nativeRequestView = null;

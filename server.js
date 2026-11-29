@@ -152,6 +152,7 @@ const { createMarkdownWorkspace, createMarkdownWorkspaceRouter } = require('./li
 const { createCodeWorkspace, createCodeWorkspaceRouter, editorAssetAllowed } = require('./lib/codeWorkspace');
 const { createMediaWidgetsRouter } = require('./lib/mediaWidgets');
 const { createMicrosoftTodoRouter } = require('./lib/microsoftTodo');
+const { createCalendarRouter } = require('./lib/frostCalendar');
 const { createNavigator, createNavigatorRouter, createNavigatorAdminRouter } = require('./lib/navigator');
 const { weatherContext: navigatorWeatherContext } = require('./integrations/openclaw/snfx-navigator/journey.cjs');
 const { createUnifiCameraRouter } = require('./lib/unifiCameraWidget');
@@ -1606,6 +1607,14 @@ app.use('/api/frost/media', requireAuth, verifyCsrfUnsafe, createMediaWidgetsRou
     scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native music widgets',
   }),
   onError: details => logger.warn('app', 'Native music widget request failed', details),
+}));
+app.use('/api/frost/calendar', requireAuth, verifyCsrfUnsafe, createCalendarRouter({
+  enabled: () => frostEnabledWidgetIds().includes('calendar'),
+  connect: () => connectGateway({
+    env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+    scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena calendar',
+  }),
+  onError: details => logger.warn('app', 'Native calendar read failed', details),
 }));
 app.use('/api/frost/cameras', requireAuth, verifyCsrfUnsafe, createUnifiCameraRouter({
   connect: () => connectGateway({

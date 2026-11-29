@@ -4,6 +4,18 @@
 .frost-msg-media audio { width: 100%; }
 .frost-msg-media :is(a, figcaption, p) { overflow-wrap: anywhere; }
 .frost-native-widget { --native-accent: var(--accent, #8ccaff); }
+.frost-calendar-content { display: flex; flex-direction: column; gap: 10px; min-width: 0; min-height: 0; flex: 1; }
+.frost-calendar-host { min-height: 240px; flex: 1; display: flex; }
+.frost-calendar-frame { display: block; width: 100%; min-height: 420px; border: 0; background: transparent; flex: 1; }
+.frost-calendar-widget:is(.is-docked-sized, .frost-media-float) .frost-calendar-frame { min-height: 180px; height: 100%; }
+.frost-calendar-settings { display: flex; flex-direction: column; gap: 12px; max-height: 500px; overflow: auto; }
+.frost-calendar-settings summary { cursor: pointer; font-size: .8rem; padding: 8px 0; }
+.frost-calendar-config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+.frost-calendar-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; }
+.frost-calendar-choice label { flex: 1 1 140px; }
+.frost-calendar-choice input:not([type="checkbox"]) { width: 100px; }
+.frost-calendar-choice input[type="color"] { width: 40px; padding: 2px; }
+.frost-calendar-settings textarea { min-height: 160px; resize: vertical; font-family: var(--font-mono); }
 .frost-native-widget [hidden] { display: none !important; }
 .frost-native-widget :is(button, input, textarea, select) {
   font: inherit; color: var(--text); background: var(--surface-control, var(--card-bg));
