@@ -3,6 +3,19 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.72.0](https://github.com/snfx-johaver/Athena/compare/v5.71.0...v5.72.0) (2026-11-29)
+
+
+### Added
+
+* **frost:** refine widget visuals, clock and weather layout ([#430](https://github.com/snfx-johaver/Athena/issues/430)) ([55cf706](https://github.com/snfx-johaver/Athena/commit/55cf706f30e93e16698c5cfe5b32f5cb5dc5e118))
+
+
+### Fixed
+
+* **frost:** honor source-confirmed widget freshness ([#431](https://github.com/snfx-johaver/Athena/issues/431)) [skip release] ([0b6e9c5](https://github.com/snfx-johaver/Athena/commit/0b6e9c594b7d0084513bcb31e047614622b8e45c))
+* **media:** gate review on verified finalization ([#432](https://github.com/snfx-johaver/Athena/issues/432)) ([d23b711](https://github.com/snfx-johaver/Athena/commit/d23b7112691397acc0bdc88f06f45910daa93cde))
+
 ## [5.71.0](https://github.com/snfx-johaver/Athena/compare/v5.70.0...v5.71.0) (2026-11-29)
 
 
