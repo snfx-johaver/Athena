@@ -223,6 +223,12 @@ measured savings.
   actual copied/hashed bytes, advancing encoded timestamps, verified frames and
   growing private output files count; repeating a percentage, phase or diagnostic
   heartbeat does not. Restart interrupts, rather than resumes, running jobs.
+- Controller resource observations and execution timers end at processor exit;
+  observations already in flight cannot cancel subsequent output validation.
+  Review becomes available only after successful exit, verified output checksum
+  and byte count, and confirmed processor/scratch cleanup. Stop and final cleanup
+  share removal of that job's processor. Cleanup or persistence failures retain
+  a failed receipt and block new work; they never promote retained output.
 - `cpu` never receives a GPU. HDR operations always use CPU, even if the
   configured SDR profile is NVENC. Mesa Lavapipe supplies software Vulkan;
   its fixed ICD and two-thread limit do not expose a physical GPU.

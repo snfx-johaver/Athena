@@ -551,6 +551,216 @@ async function main() {
         assert.equal(launchCount, before);
       } finally { global.setInterval = previous; }
     });
+    const finalizationFixture = async run => {
+      const originalInterval = global.setInterval, originalTimeout = global.setTimeout;
+      const originalLstat = fs.lstat;
+      let monitor, deadline, child, started, gpuPending, releaseGpu, cleanupPending, releaseCleanup;
+      let validationPending, releaseValidation, validationHeld = false;
+      const cleanupWaiters = [];
+      let gpuMode = 'healthy', cleanupMode = 'healthy', gpuReads = 0, removals = 0, concurrentRemovals = 0, maximumRemovals = 0;
+      const launched = new Promise(resolve => { started = resolve; });
+      const bounded = async (promise, label) => {
+        let timer;
+        try {
+          return await Promise.race([promise, new Promise((_, reject) => {
+            timer = originalTimeout(() => reject(Error('Fixture timed out: ' + label)), 5000);
+          })]);
+        } finally { clearTimeout(timer); }
+      };
+      global.setInterval = callback => { monitor = callback; return originalInterval(() => {}, 3600000); };
+      global.setTimeout = (callback, duration, ...args) => {
+        if (duration >= 3600000) deadline = callback;
+        return originalTimeout(callback, duration, ...args);
+      };
+      const fixture = createWorker({ ...config, profile: 'nvenc-1080-sdr',
+        state: path.join(root, 'finalization-' + workers.length) }, {
+        memoryAvailable,
+        command: async (file, args) => {
+          if (file === 'nvidia-smi') {
+            gpuReads++;
+            if (gpuMode === 'pending') {
+              return new Promise((resolve, reject) => {
+                releaseGpu = failure => failure ? reject(Error('Planted GPU observation failure')) : resolve({ stdout: '100, 0\n' });
+                gpuPending?.();
+              });
+            }
+            if (gpuMode === 'failure') throw Error('Planted GPU observation failure');
+            return { stdout: (gpuMode === 'low' ? '100' : '2000') + ', 0\n' };
+          }
+          assert.equal(file, 'docker');
+          if (args[0] === 'rm') {
+            assert.equal(args.at(-1), 'athena-media-' + job.id);
+            removals++; concurrentRemovals++; maximumRemovals = Math.max(maximumRemovals, concurrentRemovals);
+            try {
+              if (cleanupMode === 'pending') await new Promise(resolve => {
+                cleanupWaiters.push(resolve);
+                releaseCleanup = () => { for (const waiter of cleanupWaiters.splice(0)) waiter(); };
+                cleanupPending?.();
+              });
+              if (cleanupMode === 'failure') throw Error('Planted cleanup failure');
+              if (cleanupMode === 'absent') throw Object.assign(Error('Already removed'), { stderr: 'No such container' });
+              if (child) { const closing = child; child = null; closing.emit('close', 143); }
+            } finally { concurrentRemovals--; }
+          }
+          return { stdout: '' };
+        },
+        launch: () => {
+          child = new EventEmitter(); child.stdout = new PassThrough(); child.stderr = new PassThrough();
+          started(); return child;
+        },
+      });
+      let job;
+      fs.lstat = async (file, ...args) => {
+        if (validationHeld && job && file === path.join(scratch, job.id, 'output.mkv')) {
+          await new Promise(resolve => { releaseValidation = resolve; validationPending(); });
+        }
+        return originalLstat(file, ...args);
+      };
+      try {
+        await fixture.init();
+        job = await fixture.start(input, owner, undefined, undefined, undefined,
+          { ...DEFAULT_POLICY, maxRuntimeHours: 1 });
+        await bounded(launched, 'processor launch');
+        const originalHash = await hash(source);
+        const directory = path.join(scratch, job.id), output = path.join(directory, 'output.mkv');
+        await fs.writeFile(output, 'inert verified output');
+        const result = { output: 'output.mkv', sourceSha256: await hash(source), outputSha256: await hash(output),
+          sourceBytes: (await fs.stat(source)).size, outputBytes: (await fs.stat(output)).size, metrics: {} };
+        await fs.writeFile(path.join(directory, 'result.json'), JSON.stringify(result));
+        const finish = (exit = 0) => {
+          assert(child, 'Processor must still be active at the injected exit');
+          const closing = child; child = null;
+          closing.stdout.end('{"phase":"review","percent":100}\n'); closing.stderr.end(); closing.emit('close', exit);
+        };
+        await bounded(run({ fixture, job, result, finish, monitor: () => monitor(), deadline: () => deadline(),
+          settle: async () => {
+            for (let count = 0; count < 200; count++) {
+              const terminal = await fixture.read(job.id);
+              if (['review', 'failed', 'canceled'].includes(terminal.status)) return terminal;
+              await new Promise(resolve => setTimeout(resolve, 5));
+            }
+            throw Error('Fixture did not persist a terminal receipt');
+          },
+          holdValidation: () => { validationHeld = true; return new Promise(resolve => { validationPending = resolve; }); },
+          releaseValidation: () => { validationHeld = false; releaseValidation(); },
+          changeResult: change => fs.writeFile(path.join(directory, 'result.json'), JSON.stringify({ ...result, ...change })),
+          observeGpu: mode => {
+            gpuMode = mode;
+            const pending = new Promise(resolve => { gpuPending = resolve; });
+            monitor(); return pending;
+          },
+          releaseGpu: failure => releaseGpu(failure),
+          holdCleanup: () => { cleanupMode = 'pending'; return new Promise(resolve => { cleanupPending = resolve; }); },
+          releaseCleanup: () => releaseCleanup(), cleanupMode: mode => { cleanupMode = mode; },
+          counts: () => ({ gpuReads, removals, maximumRemovals }) }), 'finalization control');
+        assert.equal(await hash(source), originalHash, 'Every terminal path must preserve the original');
+      } finally {
+        validationHeld = false; releaseValidation?.(); releaseGpu?.(true); releaseCleanup?.();
+        fs.lstat = originalLstat;
+        global.setInterval = originalInterval; global.setTimeout = originalTimeout;
+      }
+    };
+    await check('GPU observations completing after processor exit cannot cancel verified output or race its cleanup', async () => {
+      for (const failure of [false, true]) await finalizationFixture(async control => {
+        await control.observeGpu('pending');
+        control.finish();
+        control.cleanupMode('absent');
+        control.releaseGpu(failure);
+        const held = await control.settle();
+        assert.equal(held.status, 'review', held.message);
+        assert.equal(held.result.outputSha256, control.result.outputSha256);
+        assert.equal(control.counts().maximumRemovals, 1);
+        assert.equal(control.counts().removals, 1);
+        await assert.rejects(fs.stat(path.join(scratch, control.job.id, 'source')), { code: 'ENOENT' });
+      });
+    });
+    await check('completed work stays non-review until cleanup; queued monitor/deadline callbacks cannot stop it', async () => {
+      await finalizationFixture(async control => {
+        const validating = control.holdValidation();
+        const cleaning = control.holdCleanup();
+        control.finish();
+        await validating;
+        const initialReads = control.counts().gpuReads;
+        control.monitor(); control.deadline();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(control.counts().gpuReads, initialReads, 'Validation must not start a new resource observation');
+        assert.equal(control.counts().removals, 0, 'Queued processing guards cannot abort output validation');
+        control.releaseValidation();
+        await cleaning;
+        const before = await control.fixture.read(control.job.id);
+        assert.notEqual(before.status, 'review'); assert.equal(before.result, undefined);
+        const reads = control.counts().gpuReads;
+        control.monitor(); control.deadline();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(control.counts().gpuReads, reads, 'No observation may start after processor exit');
+        assert.equal(control.counts().removals, 1, 'No late stop may race cleanup');
+        control.releaseCleanup();
+        assert.equal((await wait(control.job.id, 'review', control.fixture)).result.outputSha256, control.result.outputSha256);
+      });
+    });
+    await check('active GPU limits and observation failures still cancel only their processor and never promote output', async () => {
+      for (const mode of ['low', 'failure']) await finalizationFixture(async control => {
+        void control.observeGpu(mode);
+        const canceled = await wait(control.job.id, 'canceled', control.fixture);
+        assert.equal(canceled.result, undefined);
+        assert.match(canceled.message, mode === 'low' ? /GPU reserve/ : /capacity could not be observed/);
+        assert.equal(control.counts().maximumRemovals, 1);
+      });
+    });
+    await check('failed processors and physically mismatched output evidence never reach review; absent cleanup targets are confirmed', async () => {
+      for (const mode of ['exit', 'bytes', 'hash']) await finalizationFixture(async control => {
+        if (mode === 'bytes') await control.changeResult({ outputBytes: control.result.outputBytes + 1 });
+        if (mode === 'hash') await control.changeResult({ outputSha256: '0'.repeat(64) });
+        control.finish(mode === 'exit' ? 1 : 0);
+        const terminal = await control.settle();
+        assert.equal(terminal.status, 'failed', 'Invalid producer/output evidence must not be promoted');
+        assert.equal(terminal.result, undefined);
+      });
+      await finalizationFixture(async control => {
+        control.cleanupMode('absent'); control.finish();
+        assert.equal((await wait(control.job.id, 'review', control.fixture)).result.outputSha256, control.result.outputSha256);
+        assert.equal(control.counts().removals, 1);
+      });
+    });
+    await check('cleanup failure withholds verified output and admission', async () => {
+      await finalizationFixture(async control => {
+        control.cleanupMode('failure'); control.finish();
+        const failed = await control.settle();
+        assert.equal(failed.status, 'failed');
+        assert.match(failed.message, /cleanup or persistence not confirmed/);
+        assert.equal(failed.result, undefined);
+        await assert.rejects(control.fixture.preview(control.job.id, owner), /No retained review/);
+        await assert.rejects(control.fixture.start({ ...input, operation: 'remux' }, owner), /already active/);
+      });
+    });
+    await check('cancellation during cleanup shares removal and cannot promote output', async () => {
+      await finalizationFixture(async control => {
+        const cleaning = control.holdCleanup(); control.finish(); await cleaning;
+        const canceled = control.fixture.cancel(control.job.id, owner);
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(control.counts().removals, 1);
+        control.releaseCleanup();
+        assert.equal((await canceled).status, 'canceled');
+        assert.equal((await control.fixture.read(control.job.id)).result, undefined);
+        assert.equal(control.counts().maximumRemovals, 1);
+      });
+    });
+    await check('processor exit during an in-flight user stop waits for removal without starting competing cleanup', async () => {
+      await finalizationFixture(async control => {
+        const cleaning = control.holdCleanup();
+        const canceled = control.fixture.cancel(control.job.id, owner);
+        await cleaning;
+        control.finish();
+        await new Promise(resolve => setTimeout(resolve, 50));
+        assert.equal((await control.fixture.read(control.job.id)).finishedAt, undefined,
+          'Removal still pending must not produce a finished receipt');
+        control.releaseCleanup();
+        assert.equal((await canceled).status, 'canceled');
+        assert.equal(control.counts().removals, 1);
+        assert.equal(control.counts().maximumRemovals, 1);
+        assert.equal((await control.fixture.read(control.job.id)).result, undefined);
+      });
+    });
     await check('stop addresses only the current job container and produces a persistent canceled receipt', async () => {
       keepRunning = true;
       const before = launchCount;
