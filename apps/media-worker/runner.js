@@ -401,19 +401,32 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     args.push(config.image, job.operation, job.language, job.profile);
     return args;
   }
+  async function removeContainer(current, timeout = 20000) {
+    if (current.containerRemoved) return;
+    if (current.removing) return current.removing;
+    current.removing = command('docker', ['rm', '-f', '-v', containerName(current.id)], { timeout, maxBuffer: 4096 })
+      .catch(error => { if (!String(error.stderr).includes('No such container')) throw error; })
+      .then(() => { current.containerRemoved = true; current.containerCreated = false; });
+    try { await current.removing; }
+    finally { current.removing = null; }
+  }
   async function stopContainer(current, reason) {
+    if (current.stopping) return current.stopping;
     current.canceled = true;
     current.reason = reason;
     current.abort.abort();
-    if (current.containerCreated) {
-      await command('docker', ['rm', '-f', '-v', containerName(current.id)], { timeout: 15000, maxBuffer: 4096 });
-    }
+    current.stopping = current.containerCreated ? removeContainer(current, 15000) : Promise.resolve();
+    return current.stopping;
   }
   async function processJob(current) {
     const job = current.job;
     let monitor, deadline, diagnostic = 0, pending = '', cleanupFailed = false;
     let checking = null, saving = Promise.resolve();
-    let log;
+    let log, verifiedResult, observing = true;
+    const finishObserving = () => {
+      observing = false;
+      clearInterval(monitor); clearTimeout(deadline);
+    };
     let lastAdvance = clock();
     const progress = new Map();
     const advance = (phase, processed = 0) => {
@@ -421,7 +434,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         progress.set(phase, processed); lastAdvance = clock();
       }
     };
-    const stop = reason => current.canceled ? Promise.resolve() : stopContainer(current, reason).catch(error => {
+    const stop = reason => !observing || current.canceled ? Promise.resolve() : stopContainer(current, reason).catch(error => {
       current.reason = 'Worker stop could not be confirmed';
       console.error('Media stop failed:', error.message);
     });
@@ -434,7 +447,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         void stop('Operation reached its configured ' + job.limits.maxRuntimeHours + '-hour deadline');
       }, job.limits.maxRuntimeHours * 3600000);
       monitor = setInterval(() => {
-        if (checking || current.canceled) return;
+        if (!observing || checking || current.canceled) return;
         checking = (async () => {
           try {
             for (const name of ['audio.wav', 'initial.srt', 'prepared.srt', 'output.mkv', 'output.mp4',
@@ -444,6 +457,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
                 if (error.code === 'ENOENT') return null;
                 throw error;
               });
+              if (!observing || current.canceled) return;
               if (info) {
                 if (!info.isFile()) throw reject('Invalid scratch progress artifact', 409);
                 advance('file:' + name, info.size);
@@ -453,13 +467,22 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
               await stop('No measurable processing progress for ' + job.limits.stallMinutes + ' minutes; only this media job was stopped');
               return;
             }
-            if (await memoryAvailable() < 2 * 1024 ** 3) await stop('Host memory reserve fell below 2 GiB; only this media job was stopped');
+            const availableMemory = await memoryAvailable();
+            if (!observing || current.canceled) return;
+            if (availableMemory < 2 * 1024 ** 3) {
+              await stop('Host memory reserve fell below 2 GiB; only this media job was stopped');
+              return;
+            }
             const capacity = await fs.statfs(config.scratch);
+            if (!observing || current.canceled) return;
             if (Number(capacity.bavail) * Number(capacity.bsize) < 1024 ** 3) {
               await stop('Private scratch reserve fell below 1 GiB; only this media job was stopped');
+              return;
             }
-            if (current.containerCreated && job.profile === 'nvenc-1080-sdr' && (await gpu()).freeMiB < 768) {
-              await stop('GPU reserve fell below 768 MiB; only this media job was stopped');
+            if (current.containerCreated && job.profile === 'nvenc-1080-sdr') {
+              const capacity = await gpu();
+              if (!observing || current.canceled) return;
+              if (capacity.freeMiB < 768) await stop('GPU reserve fell below 768 MiB; only this media job was stopped');
             }
           } catch { await stop('Resource capacity could not be observed; only this media job was stopped'); }
         })().finally(() => { checking = null; });
@@ -507,8 +530,8 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         }
       });
       const exit = await new Promise((resolve, rejectPromise) => {
-        child.once('error', rejectPromise);
-        child.once('close', resolve);
+        child.once('error', error => { finishObserving(); rejectPromise(error); });
+        child.once('close', code => { finishObserving(); resolve(code); });
       });
       if (checking) await checking;
       await saving;
@@ -524,30 +547,32 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
           throw reject('Worker returned invalid output evidence');
         }
         const output = path.join(job.directory, result.output);
-        await regular(output);
+        if ((await regular(output)).size !== result.outputBytes) throw reject('Output byte count changed');
         if (await hash(output, bytes => advance('validating-output-hash', bytes), current.abort.signal) !== result.outputSha256) {
           throw reject('Output checksum changed');
         }
         current.abort.signal.throwIfAborted();
-        job.result = result; job.status = 'review'; job.percent = 100;
-        job.message = 'Output ready for review, not applied. Preview and explicitly accept or decline.';
+        verifiedResult = result;
       }
     } catch (error) {
       job.status = current.canceled ? 'canceled' : 'failed';
       job.message = current.canceled ? current.reason : 'Processing or output validation failed. Original preserved.';
       if (!current.canceled) console.error('Media processing failed:', error.message);
     } finally {
-      clearInterval(monitor); clearTimeout(deadline);
+      finishObserving();
       if (checking) await checking;
+      if (current.stopping) await current.stopping.catch(error => {
+        cleanupFailed = true; console.error('Media stop failed:', error.message);
+      });
       await saving.catch(error => { cleanupFailed = true; console.error('Progress persistence failed:', error.message); });
-      if (log) await log.close();
+      if (log) await log.close().catch(error => {
+        cleanupFailed = true; console.error('Media diagnostic close failed:', error.message);
+      });
       try {
-        await command('docker', ['rm', '-f', '-v', containerName(job.id)], { timeout: 20000, maxBuffer: 4096 });
+        await removeContainer(current);
       } catch (error) {
-        if (!String(error.stderr).includes('No such container')) {
-          cleanupFailed = true;
-          console.error('Media container cleanup failed:', error.message);
-        }
+        cleanupFailed = true;
+        console.error('Media container cleanup failed:', error.message);
       }
       if (!cleanupFailed) for (const name of ['source', 'subtitle.srt', 'audio.wav', 'initial.srt', 'prepared.srt',
         'track-plan.json', 'dv7.hevc', 'dv81.hevc', 'timestamps.txt', 'encoded.hevc', 'dolby.hevc',
@@ -563,7 +588,13 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       if (cleanupFailed) {
         job.status = 'failed';
         job.message = 'Worker cleanup or persistence not confirmed. Inspect this job before starting another.';
+      } else if (current.canceled) {
+        job.status = 'canceled'; job.message = current.reason;
+      } else if (verifiedResult) {
+        job.result = verifiedResult; job.status = 'review'; job.percent = 100;
+        job.message = 'Output ready for review, not applied. Preview and explicitly accept or decline.';
       }
+      if (job.status !== 'review') delete job.result;
       job.finishedAt = now();
       await save(job);
       if (!cleanupFailed && active === current) active = null;
@@ -574,8 +605,9 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     if (!active || active.id !== id || !active.job || !['running', 'starting'].includes(active.job.status)) {
       throw reject('This job is not currently running', 409);
     }
-    await stopContainer(active, 'Stopped by user; original preserved');
-    await active.promise;
+    const current = active;
+    await stopContainer(current, 'Stopped by user; original preserved');
+    await current.promise;
     return project(await read(id));
   }
   async function review(id, action, expectedSha256, owner) {
