@@ -158,10 +158,11 @@ test('integrations use seven complete categories without a redundant Connections
   const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Frost Widgets Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
   const blocks = Array.from(integrationPanel[1].matchAll(/<(?:div|section) class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 22, 'original service/database cards and the Core monitoring card remain present');
+  assert.strictEqual(blocks.length, 24, 'service/database, native Gateway and optional ElevenLabs cards remain present');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
   assert.doesNotMatch(html, /id="panel-database"|data-admin-tabs="connections"/);
-  for (const [id, group] of [['int-tts-provider', 'voice'], ['int-writing-url', 'assistant'],
+  for (const [id, group] of [['int-tts-provider', 'voice'], ['int-elevenlabs-key', 'voice'],
+    ['int-elevenlabs-check', 'voice'], ['int-writing-url', 'assistant'],
     ['db-emb-enabled', 'assistant'], ['db-li-client-id', 'social'], ['db-ig-client-id', 'social'],
     ['int-ga-id', 'analytics'], ['db-pg-host', 'database'], ['db-redis-host', 'database'],
     ['int-connections-enabled', 'tools'], ['int-sabnzbd-monitoring', 'media']]) {

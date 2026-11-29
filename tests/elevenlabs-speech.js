@@ -62,6 +62,21 @@ async function invoke(handler, body, onRequest) {
 }
 
 async function main() {
+  const limiter = /const aiLimiter = rateLimit\(\{[\s\S]*?\n\}\);/.exec(server);
+  const registration = /app\.post\('\/api\/admin\/integrations\/test-elevenlabs',[\s\S]*?\n\}\);/.exec(server);
+  assert.ok(limiter && registration, 'Shipped limiter and ElevenLabs registration must exist');
+  const bootstrap = [limiter, registration].sort((a, b) => a.index - b.index).map(match => match[0]).join('\n');
+  let registered = false;
+  vm.runInNewContext(bootstrap, {
+    rateLimit: () => function limiterMiddleware() {},
+    requireAuth() {}, verifyCsrf() {},
+    app: { post(url, ...handlers) {
+      assert.equal(url, '/api/admin/integrations/test-elevenlabs');
+      assert.ok(handlers.every(handler => typeof handler === 'function'));
+      registered = true;
+    } },
+  });
+  assert.ok(registered, 'ElevenLabs route registers during server startup without a temporal-dead-zone error');
   const current = { cloudProvider: 'openclaw', ttsProvider: 'coqui', sttProvider: 'local' };
   const configured = { ...current, ...speech.settingsPatch({
     elevenlabsApiKey: 'offline-key', elevenlabsVoiceId: 'offline-voice',
