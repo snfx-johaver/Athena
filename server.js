@@ -97,6 +97,7 @@ const {
   createWritingTransformer,
 } = require('./lib/writingAssistant');
 const { assessTranscription } = require('./lib/speechEvidence');
+const elevenlabsSpeech = require('./lib/elevenlabsSpeech');
 const { transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage } = require('./lib/transcriptionLanguage');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('./lib/turnAcoustics');
 const { previewText } = require('./lib/logPreview');
@@ -763,6 +764,10 @@ function defaultIntegrations(settings = {}) {
     // correct migration default.
     sttStreaming: false,
     openaiApiKey: '',
+    elevenlabsApiKey: '',
+    elevenlabsVoiceId: '',
+    elevenlabsTtsModel: 'eleven_multilingual_v2',
+    elevenlabsSttModel: 'scribe_v2',
     anthropicApiKey: '',
     openaiModel: 'gpt-4o',
     anthropicModel: 'claude-sonnet-4-20250514',
@@ -6564,6 +6569,8 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   const redisConfig = getSavedRedisConfig();
   // Mask API keys — only show last 4 chars
   const masked = { ...integrations };
+  const elevenlabsConfig = elevenlabsSpeech.configuration(integrations);
+  masked.elevenlabsApiKey = elevenlabsConfig.apiKey ? '••••' : '';
   masked.msClientId = microsoftAuth.clientId;
   masked.msAllowedEmail = microsoftAuth.allowedEmail;
   if (masked.writingApiKey) masked.writingApiKey = '••••';
@@ -6582,7 +6589,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
       ? '••••••••' + masked.anthropicApiKey.slice(-4)
       : '••••';
   }
-  Object.assign(masked, curatorServices.maskSecrets(integrations));
+  Object.assign(masked, curatorServices.maskSecrets(masked));
   Object.assign(masked, maskGatewaySecrets(integrations));
   Object.assign(masked, maskCopilotSecrets(integrations));
   const architectureState = await architecture.loadConfiguration();
@@ -6623,6 +6630,8 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   const body = req.body;
 
   const updated = { ...current };
+  try { Object.assign(updated, elevenlabsSpeech.settingsPatch(body)); }
+  catch (error) { return res.status(error.status || 400).json({ error: error.message }); }
 
   if ('writingUrl' in body) {
     const value = String(body.writingUrl || '').trim();
@@ -6956,6 +6965,23 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   dal.audit.log(req.session.username, 'integrations_updated', null, req.ip);
   console.log(`[ADMIN] Integrations updated by ${req.session.username}`);
   res.json({ success: true });
+});
+
+app.post('/api/admin/integrations/test-elevenlabs', aiLimiter, requireAuth, verifyCsrf, async (req, res) => {
+  const controller = new AbortController();
+  const unbind = bindClientAbandonment(req, res, controller);
+  try {
+    const current = readJSON('settings.json').integrations || {};
+    const config = elevenlabsSpeech.configuration({ ...current, ...elevenlabsSpeech.settingsPatch(req.body) });
+    const result = await elevenlabsSpeech.checkVoice(config, { signal: controller.signal });
+    if (!controller.signal.aborted) res.json(result);
+  } catch (error) {
+    logger.info('voice', 'elevenlabs-check', { outcome: 'error', reason: error.code || 'exception' });
+    if (!controller.signal.aborted) res.status(error.status || 502).json({
+      error: error instanceof elevenlabsSpeech.ElevenLabsError ? error.message : 'ElevenLabs check failed',
+      reason: error.code || 'exception',
+    });
+  } finally { unbind(); }
 });
 
 // Test local model service connection
@@ -7615,7 +7641,7 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     ttsModel: int.localaiTtsModel || 'tts-1',
     vadModel: int.localaiVadModel || 'silero-vad-ggml',
     ttsVoice: int.localaiTtsVoice || 'frost',
-    speechSpeed: parseFloat(int.localaiSpeechSpeed) || 1.0,
+    speechSpeed: getTtsRoute() === 'elevenlabs' ? 1.0 : parseFloat(int.localaiSpeechSpeed) || 1.0,
     // 0.85, not 0.5. The old default was reached whenever the settings field
     // was left empty (`parseFloat('') || 0.5`), and it silently overwrote the
     // client's own 0.85 default via loadVoiceConfig() -- so the shipped
@@ -7670,10 +7696,11 @@ app.get('/api/ai/config', requireAuth, (req, res) => {
     // ~200ms p50 to concurrent XTTS synthesis, because Ollama, XTTS and
     // faster-whisper share the one device. Worth it for the latency it buys,
     // but not something to switch on underneath an operator who did not ask.
-    sttStreaming: int.sttStreaming === true,
+    sttStreaming: int.sttStreaming === true && getSttRoute() === 'local',
     openclawBrowserTalk: (
       int.openclawEnabled === true
       && process.env.OPENCLAW_BROWSER_TALK_ENABLED === 'true'
+      && getSttRoute() !== 'elevenlabs' && getTtsRoute() !== 'elevenlabs'
     ),
     openclawRealtimeEndpoint: '/api/ai/openclaw/realtime',
     providerName: resolveAiProviderName(int),
@@ -9679,6 +9706,15 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
 
     // Convert base64 audio to buffer
     const audioBuffer = Buffer.from(audio, 'base64');
+    let data;
+    if (sttRoute === 'elevenlabs') {
+      const settings = readJSON('settings.json');
+      readingTranscription = true;
+      data = await elevenlabsSpeech.transcribe(elevenlabsSpeech.configuration(settings.integrations),
+        audioBuffer, lang, { signal: transcriptionSignal });
+      transcriptionSignal.throwIfAborted();
+      readingTranscription = false;
+    } else {
 
     // Build multipart form data manually
     const boundary = '----snfx' + Date.now();
@@ -9748,12 +9784,13 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
       return res.status(502).json({ error: 'Transcription service returned an error', reason: 'upstream_error', requestId });
     }
     readingTranscription = true;
-    const data = await aiRes.json();
+    data = await aiRes.json();
     transcriptionSignal.throwIfAborted();
     if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.text !== 'string') {
       throw new Error('Invalid transcription response');
     }
     readingTranscription = false;
+    }
 
     // The silence gate lives HERE, on the server, and not in either client.
     //
@@ -9768,7 +9805,7 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     // The server is the only place the acoustic evidence exists, and it is the
     // single point both clients pass through, so it is the only place the gate
     // can be complete. A third consumer added later inherits it for free.
-    const verdict = assessTranscription(data);
+    const verdict = sttRoute === 'elevenlabs' ? data.verdict : assessTranscription(data);
     if (verdict.keep && !supportedTranscriptionLanguage(data, allowedLanguages)) {
       verdict.text = '';
       verdict.keep = false;
@@ -9895,15 +9932,18 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
       speech: verdict.evidence || null,
       filtered: verdict.keep ? null : verdict.reason,
     });
-  } catch {
+  } catch (cause) {
     const abandoned = transcriptionAbort.signal.aborted;
     const reason = abandoned ? 'client_gone' : transcriptionSignal.aborted ? 'timeout'
-      : readingTranscription ? 'invalid_response' : 'exception';
-    const status = abandoned ? 499 : reason === 'timeout' ? 504 : 502;
+      : cause instanceof elevenlabsSpeech.ElevenLabsError ? cause.code
+        : readingTranscription ? 'invalid_response' : 'exception';
+    const status = abandoned ? 499 : reason === 'timeout' ? 504
+      : cause instanceof elevenlabsSpeech.ElevenLabsError ? cause.status : 502;
     logger.info('voice', 'whisper-request', { requestId, outcome: 'error', status, reason });
     if (abandoned) return;
     console.error('[AI] Whisper proxy error:', reason);
-    const error = reason === 'timeout' ? 'Transcription service timed out'
+    const error = cause instanceof elevenlabsSpeech.ElevenLabsError ? cause.message
+      : reason === 'timeout' ? 'Transcription service timed out'
       : reason === 'invalid_response' ? 'Transcription service returned an invalid response'
         : 'Cannot reach STT service';
     res.status(status).json({ error, reason, requestId });
@@ -9932,11 +9972,11 @@ app.post('/api/ai/wake-word-report', aiLimiter, requireAuth, (req, res) => {
   res.json({ ok: true });
 });
 
-// Text-to-speech — proxy to Coqui XTTS (frost voice), OpenAI TTS, or Kokoro fallback
+// Text-to-speech — self-hosted voices, OpenAI or ElevenLabs
 app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
   const { model, input, voice, speed } = req.body;
   const providerPin = String(req.body.providerPin || '').trim().toLowerCase();
-  if (providerPin && !['xtts', 'kokoro', 'openai', 'localai'].includes(providerPin)) {
+  if (providerPin && !['xtts', 'kokoro', 'openai', 'localai', 'elevenlabs'].includes(providerPin)) {
     return res.status(400).json({ error: 'Invalid TTS provider pin' });
   }
   // `text` alongside `inputLen`, because a length cannot tell an overlap from a
@@ -9960,6 +10000,28 @@ app.post('/api/ai/tts', aiLimiter, requireAuth, async (req, res) => {
     const ttsRoute = getTtsRoute();
     const settings = readJSON('settings.json');
     const int = settings.integrations || {};
+
+    if (ttsRoute === 'elevenlabs') {
+      if (providerPin && providerPin !== 'elevenlabs') {
+        return res.status(409).json({ error: 'TTS provider changed during this response' });
+      }
+      const controller = new AbortController();
+      const unbind = bindClientAbandonment(req, res, controller);
+      try {
+        const audio = await elevenlabsSpeech.synthesize(elevenlabsSpeech.configuration(int), input, speed,
+          { signal: controller.signal });
+        if (controller.signal.aborted) return;
+        res.setHeader('X-TTS-Provider', 'elevenlabs');
+        res.setHeader('Content-Type', 'audio/mpeg');
+        res.setHeader('Cache-Control', 'no-store');
+        return res.send(audio);
+      } catch (error) {
+        logger.info('voice', 'tts-request', { provider: 'elevenlabs', outcome: 'error', reason: error.code || 'exception' });
+        if (controller.signal.aborted) return;
+        if (!(error instanceof elevenlabsSpeech.ElevenLabsError)) throw error;
+        return res.status(error.status).json({ error: error.message, reason: error.code });
+      } finally { unbind(); }
+    }
 
     // OpenAI TTS — use their native API
     if (ttsRoute === 'openai') {
@@ -10797,6 +10859,11 @@ initData().then(async () => {
   // additive, never load-bearing.
   function openTranscribeStreamProxy(req, socket, head, url, clientIp) {
     wss.handleUpgrade(req, socket, head, (clientWs) => {
+      if (getSttRoute() !== 'local') {
+        clientWs.close(1008, 'Selected speech provider uses batch transcription');
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+        return;
+      }
       if (!getSttBase()) {
         clientWs.close(1013, 'Transcription service is not configured');
         wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
@@ -10908,6 +10975,11 @@ initData().then(async () => {
     wss.handleUpgrade(req, socket, head, (clientWs) => {
       const settings = readJSON('settings.json');
       const integrations = settings.integrations || {};
+      if (integrations.ttsProvider === 'elevenlabs' || integrations.sttProvider === 'elevenlabs') {
+        clientWs.close(1008, 'ElevenLabs speech uses recorded transcription and text-to-speech');
+        wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));
+        return;
+      }
       if (integrations.openclawEnabled !== true || process.env.OPENCLAW_BROWSER_TALK_ENABLED !== 'true') {
         clientWs.close(1013, 'OpenClaw browser Talk is disabled');
         wsConnectionCounts.set(clientIp, Math.max(0, (wsConnectionCounts.get(clientIp) || 1) - 1));

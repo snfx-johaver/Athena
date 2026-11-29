@@ -158,6 +158,7 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
   });
   function finishRotation(event) {
     if (!drag || drag.id !== event.pointerId) return;
+    if (event.type === 'lostpointercapture' && event.target !== dial) return;
     const current = drag;
     drag = null;
     if (dial.hasPointerCapture(event.pointerId)) dial.releasePointerCapture(event.pointerId);

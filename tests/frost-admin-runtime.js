@@ -9,7 +9,7 @@ async function main() {
   const root = path.join(__dirname, '..');
   const source = fs.readFileSync(path.join(root, 'public', 'js', 'admin.js'), 'utf8');
   const start = source.indexOf('  async function refreshFrostRuntime() {');
-  const end = source.indexOf("\n  document.getElementById('int-frost-runtime-refresh')", start);
+  const end = source.indexOf('\n  function collectElevenlabsSettings()', start);
   assert.ok(start > 0 && end > start, 'Execute a nonempty shipped Admin function');
   const body = source.slice(start, end);
   const html = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
@@ -36,15 +36,14 @@ async function main() {
     },
   });
   vm.runInContext(body, context);
-  async function run(config, gateway, registry) {
+  async function run(config, gateway) {
     responses = {
       '/api/ai/config': config,
       '/api/frost/gateway/status': gateway,
-      '/api/frost/runtimes': registry,
     };
     calls = [];
     await vm.runInContext('refreshFrostRuntime()', context);
-    assert.equal(calls.length, 3);
+    assert.equal(calls.length, 2);
     assert.equal(button.disabled, false);
     assert.ok(calls.every(call => call.options.cache === 'no-store' && call.options.credentials === 'same-origin'));
     return status.textContent;
@@ -52,28 +51,25 @@ async function main() {
   let message = await run(
     { body: { nativeAgentModeEnabled: true, cloudProvider: 'openclaw' } },
     { body: { openclaw: { reachable: true, healthy: true } } },
-    { body: { runtimes: [{ id: 'copilot', availability: 'standby', canStartTasks: false }] } },
   );
   assert.match(message, /Native admission selected/);
   assert.match(message, /Gateway reachable; health: healthy/);
-  assert.match(message, /task admission unavailable/);
+  assert.match(message, /Saved interaction default: openclaw/);
   assert.match(message, /does not prove tool scope or model readiness/);
   message = await run(
     { body: { nativeAgentModeEnabled: false } },
     { body: { openclaw: { reachable: false, reason: 'not_configured' } } },
-    { body: { runtimes: [] } },
   );
   assert.match(message, /Native admission is disabled/);
   assert.match(message, /not_configured/);
   assert.doesNotMatch(message, /Gateway reachable/);
-  message = await run({ body: {} }, new Error('offline'), { ok: false, status: 403 });
+  message = await run({ body: {} }, new Error('offline'));
   assert.match(message, /did not report nativeAgentModeEnabled/);
   assert.match(message, /Gateway unavailable\/unknown: offline/);
-  assert.match(message, /work-agent status unavailable: HTTP 403/);
-  message = await run({ ok: false, status: 401 }, { body: {} }, { body: {} });
+  message = await run({ ok: false, status: 401 }, { body: {} });
   assert.match(message, /Native path unavailable\/unknown: HTTP 401/);
   assert.doesNotMatch(message, /Native admission selected|Native admission is disabled/);
-  message = await run({ body: '<html>login</html>' }, { body: null }, { body: [] });
+  message = await run({ body: '<html>login</html>' }, { body: null });
   assert.match(message, /Invalid runtime response/);
   const helpersStart = source.indexOf('  const FROST_LEGACY_KEYS = [');
   assert.ok(helpersStart > 0 && start > helpersStart);
@@ -135,7 +131,7 @@ async function main() {
   assert.equal(getElement('save-integrations-btn').disabled, false);
   form.applyFrostIntegrationMode(null);
   assert.equal(getElement('save-integrations-btn').disabled, true);
-  assert.match(getElement('int-frost-legacy-status').textContent, /saving is disabled/);
+  assert.match(getElement('int-runtime-save-status').textContent, /saving is disabled/);
   assert.ok(source.includes('JSON.stringify(filterFrostIntegrationPayload(data, frostNativeMode))'));
   const loadStart = source.indexOf('  async function loadIntegrations() {');
   const loadEnd = source.indexOf('\n  // The badge deliberately', loadStart);
@@ -191,6 +187,10 @@ async function main() {
   let save;
   getElement('save-integrations-btn').addEventListener = (_event, handler) => { save = handler; };
   const saves = [];
+  const voiceHelperStart = source.indexOf('  function collectElevenlabsSettings()');
+  const voiceHelperEnd = source.indexOf("\n  document.getElementById('int-elevenlabs-check')", voiceHelperStart);
+  assert.ok(voiceHelperStart > 0 && voiceHelperEnd > voiceHelperStart);
+  vm.runInContext(source.slice(voiceHelperStart, voiceHelperEnd), loadContext);
   Object.assign(loadContext, {
     filterFrostIntegrationPayload: form.filterFrostIntegrationPayload,
     collectMcpServers: () => [{ id: 'grid-probe' }],
@@ -211,7 +211,7 @@ async function main() {
     assert.equal(saved.localaiUrl, retained.localaiUrl);
     assert.deepEqual(saved.mcpServers, [{ id: 'grid-probe' }]);
     for (const key of retiredKeys) assert.equal(Object.hasOwn(saved, key), false);
-    for (const key of ['openclawPassword', 'localaiKey', 'openaiApiKey']) {
+    for (const key of ['openclawPassword', 'localaiKey', 'openaiApiKey', 'elevenlabsApiKey']) {
       assert.equal(Object.hasOwn(saved, key), false, 'Blank secret must not be submitted');
     }
   }

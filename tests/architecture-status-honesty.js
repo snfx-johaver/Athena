@@ -91,7 +91,7 @@ function control(label, fn) {
 
 function rendererHarness(mutate = source => source, environment = {}) {
   const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
-  assert.match(source, /scope: 'routing'[^]*mode: 'flat'[^]*fit: true/);
+  assert.match(source, /scope: 'routing'[^]*mode: '3d'[^]*fit: false/);
   assert.match(source, /await readOperationalData\(model\)[^]*paintRouting\(container, model\)/);
   assert.match(source, /new ResizeObserver\([^]*model\.routing\.fit = true/);
   const created = [];
@@ -1220,35 +1220,77 @@ async function main() {
     assert.ok(exports.ArchitectureUniverse);
     return exports.ArchitectureUniverse;
   }
-  check('mounted 3D inspector and labels repaint changed endpoints, facts and connections without losing selection', () => {
+  function mountedUniverseHarness(mutate = source => source) {
     const { element } = rendererHarness();
-    const elements = new Map();
+    const elements = new Map(), frames = new Map();
+    let now = 0, sequence = 0, intersection;
     const get = selector => {
       if (!elements.has(selector)) {
         const node = element(selector);
         node.querySelector = get;
         node.querySelectorAll = () => [];
-        node.addEventListener = () => {};
+        node.listeners = new Map();
+        node.addEventListener = (name, fn, options) => {
+          if (!node.listeners.has(name)) node.listeners.set(name, []);
+          node.listeners.get(name).push({ fn, signal: options?.signal });
+        };
         node.focus = () => {};
+        node.isConnected = true;
+        node.captures = new Set();
+        node.setPointerCapture = id => node.captures.add(id);
+        node.hasPointerCapture = id => node.captures.has(id);
+        node.releasePointerCapture = id => node.captures.delete(id);
         node.clientWidth = 1000;
         node.clientHeight = 700;
         elements.set(selector, node);
       }
       return elements.get(selector);
     };
-    const window = { matchMedia: () => ({ matches: true, addEventListener() {} }) };
-    vm.runInNewContext(fs.readFileSync(path.join(ROOT, 'public/apps/architecture/universe.js'), 'utf8'), {
-      window, document: { activeElement: null }, AbortController,
-      performance: { now: () => 0 }, requestAnimationFrame: () => 1, cancelAnimationFrame() {},
+    const media = get('media'), document = get('document');
+    media.matches = false;
+    document.activeElement = null;
+    document.hidden = false;
+    document.elementFromPoint = () => null;
+    const window = { matchMedia: () => media };
+    const source = mutate(fs.readFileSync(path.join(ROOT, 'public/apps/architecture/universe.js'), 'utf8'))
+      .replace('      focusComponent(id) {', '      cameraForTest() { return { ...camera }; },\n      focusComponent(id) {');
+    vm.runInNewContext(source, {
+      window, document, AbortController,
+      performance: { now: () => now },
+      requestAnimationFrame: fn => { frames.set(++sequence, fn); return sequence; },
+      cancelAnimationFrame: id => frames.delete(id),
       ResizeObserver: class { observe() {} disconnect() {} },
+      IntersectionObserver: class { constructor(fn) { intersection = fn; } observe() {} disconnect() {} },
     });
+    function emit(selector, type, extra = {}) {
+      const target = get(selector);
+      const event = { type, target, pointerId: 1, button: 0, clientX: 0, clientY: 0, preventDefault() {}, ...extra };
+      const fire = node => {
+        for (const { fn, signal } of node.listeners.get(type) || []) if (!signal?.aborted) fn(event);
+      };
+      if (selector === 'svg') fire(get('.arch-universe'));
+      fire(target);
+    }
+    return {
+      get, media, document, frames, emit, mount: window.ArchitectureUniverse.mount,
+      visibility(on) { intersection([{ isIntersecting: on }]); },
+      advance(ms) {
+        now += ms;
+        const pending = [...frames.values()];
+        frames.clear();
+        pending.forEach(fn => fn(now));
+      },
+    };
+  }
+  check('mounted 3D inspector and labels repaint changed endpoints, facts and connections without losing selection', () => {
+    const { get, mount } = mountedUniverseHarness();
     const graph = { layers: [{ id: 'runtime', label: 'Runtime' }],
       nodes: [{ id: 'gateway', label: 'Gateway', layer: 'runtime', detail: 'Protocol' }], edges: [] };
     const options = (endpoint, version) => ({
       graph, endpoints: () => [endpoint], factLabels: {}, select() {},
       evidence: () => ({ state: 'live', source: 'protocol', badge: 'reachable', rows: [['Version', version]] }),
     });
-    const universe = window.ArchitectureUniverse.mount(get('host'), options('192.0.2.10:8080', 'one'));
+    const universe = mount(get('host'), options('192.0.2.10:8080', 'one'));
     assert.equal(universe.focusComponent('gateway'), true);
     universe.update(options('192.0.2.11:9000', 'two'));
     const hud = get('.au-hud');
@@ -1266,6 +1308,73 @@ async function main() {
     universe.update(options('192.0.2.11:9000', 'two'));
     assert.match(hud.innerHTML, /no longer in the discovery snapshot/);
     universe.destroy();
+  });
+  function assertIdleOrbit(mutate) {
+    const h = mountedUniverseHarness(mutate);
+    const universe = h.mount(h.get('host'), {
+      graph: topology.getTopology().system, endpoints: () => [], factLabels: {}, select() {},
+      evidence: () => ({ state: 'unknown', source: 'none', badge: 'unknown', rows: [] }),
+    });
+    const yaw = () => universe.cameraForTest().yaw;
+    h.advance(100);
+    const initial = yaw();
+    h.advance(100);
+    assert.ok(Math.abs(yaw() - initial - .004) < 1e-10, 'Idle rotation must advance slowly with elapsed time');
+    for (const pointerType of ['mouse', 'touch']) {
+      h.emit('svg', 'pointerdown', { pointerType });
+      h.emit('svg', 'lostpointercapture', { target: { dataset: { auNode: 'gateway' } } });
+      const held = yaw();
+      h.advance(1000);
+      assert.equal(yaw(), held, 'Holding a pointer pauses rotation even after the idle interval');
+      h.emit('svg', 'pointerup', { pointerType });
+      h.advance(700);
+      assert.equal(yaw(), held, 'Release retains a short idle interval');
+      h.advance(100);
+      assert.ok(yaw() > held, 'Rotation resumes after pointer release');
+    }
+    for (const type of ['pointermove', 'wheel', 'keydown']) {
+      h.emit('svg', type, { deltaY: 0, deltaMode: 0, key: 'x' });
+      const paused = yaw();
+      h.advance(700);
+      assert.equal(yaw(), paused, `${type} pauses automatic motion`);
+      h.advance(100);
+      assert.ok(yaw() > paused, `${type} idle resumes automatic motion`);
+    }
+    h.emit('svg', 'pointerdown', { pointerType: 'touch' });
+    h.emit('svg', 'pointercancel', { pointerType: 'touch' });
+    const cancelled = yaw();
+    h.advance(800);
+    assert.ok(yaw() > cancelled, 'Cancelled touch does not leave rotation stuck');
+    const action = { dataset: { auAction: 'motion' } };
+    action.closest = () => action;
+    action.setAttribute = () => {};
+    h.emit('.arch-universe', 'click', { target: action });
+    assert.equal(h.frames.size, 0, 'Explicit pause cancels the animation');
+    h.emit('.arch-universe', 'click', { target: action });
+    assert.equal(h.frames.size, 1, 'Explicit resume starts only one animation');
+    for (const gate of ['reduced motion', 'hidden document', 'offscreen view']) {
+      if (gate === 'reduced motion') { h.media.matches = true; h.emit('media', 'change'); }
+      if (gate === 'hidden document') { h.document.hidden = true; h.emit('document', 'visibilitychange'); }
+      if (gate === 'offscreen view') h.visibility(false);
+      assert.equal(h.frames.size, 0, `${gate} stops animation work`);
+      if (gate === 'reduced motion') { h.media.matches = false; h.emit('media', 'change'); }
+      if (gate === 'hidden document') { h.document.hidden = false; h.emit('document', 'visibilitychange'); }
+      if (gate === 'offscreen view') h.visibility(true);
+      assert.equal(h.frames.size, 1, `${gate} restoration starts exactly one loop`);
+    }
+    universe.destroy();
+    assert.equal(h.frames.size, 0, 'Closing the view cancels its animation');
+    h.emit('document', 'visibilitychange');
+    assert.equal(h.frames.size, 0, 'Destroyed views never restart');
+  }
+  check('3D idle rotation pauses for mouse, touch, wheel and keyboard and respects motion, visibility and teardown', () => {
+    assertIdleOrbit(source => source);
+  });
+  control('inert automatic rotation fails the measured angle change', () => {
+    assertIdleOrbit(source => source.replace('Math.min(elapsed, 100) * .00004', '0'));
+  });
+  control('rotation cannot ignore a held touch after its initial idle interval', () => {
+    assertIdleOrbit(source => source.replace('!pointers.size && !raf', 'true && !raf'));
   });
   function assertConstellations(mutate) {
     const graph = topology.getTopology().system;

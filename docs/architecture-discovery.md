@@ -44,6 +44,12 @@ default port when omitted. Database and queue addresses reuse the effective
 runtime configuration. Credentials, URL paths and query strings are excluded;
 components without a known endpoint have no address line.
 
+The System Routing Map opens in **3D** in Architecture and the Frost widget.
+The camera turns slowly while idle, pauses during touch, mouse or keyboard
+interaction, and resumes after a short idle interval. **Controls > Pause motion**
+stops it explicitly; reduced-motion preferences and hidden views also stop
+rotation. **Layer hierarchy** remains available as the flat view.
+
 Admin groups the SearXNG reachability endpoint and MCP hub inventory under
 **Architecture discovery and probes**, alongside the observability endpoints.
 These retain their existing saved values and test/save behavior. Frost web

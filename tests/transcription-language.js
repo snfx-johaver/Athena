@@ -78,6 +78,7 @@ async function requestBatch(source, route, language, filtered = false, failure =
     transcribeLimiter: null, requireAuth: null,
     transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage,
     assessTranscription, sanitiseAcoustics, sanitiseTurnSource,
+    elevenlabsSpeech: require('../lib/elevenlabsSpeech'),
     readJSON: () => ({ integrations: { sttAllowedLanguages: allowedLanguages } }),
     getSttRoute: () => route,
     getSttBase: () => 'http://offline.invalid',

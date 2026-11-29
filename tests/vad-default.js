@@ -16,8 +16,8 @@ const server = read('server.js');
 
 assert.doesNotMatch(html, /id="int-localai-vad-model"/);
 assert.doesNotMatch(admin, /getElementById\('int-localai-vad-model'\)/);
-assert.match(html, /Browser speech detection uses audio levels and the Turn-Taking settings/);
-assert.match(html, /Previously saved VAD model values are retained/);
+assert.match(html, /Browser speech detection uses audio levels and Turn-Taking/);
+assert.doesNotMatch(html, /Previously saved VAD model values/);
 assert.match(server, /vadModel: int\.localaiVadModel \|\| 'silero-vad-ggml'/,
   'Do not remove legacy API compatibility or persisted settings');
 const threshold = server.match(/wakeWordThreshold: parseFloat\(int\.localaiWakewordThreshold\) \|\| ([\d.]+)/)?.[1];
