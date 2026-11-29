@@ -6967,23 +6967,6 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   res.json({ success: true });
 });
 
-app.post('/api/admin/integrations/test-elevenlabs', aiLimiter, requireAuth, verifyCsrf, async (req, res) => {
-  const controller = new AbortController();
-  const unbind = bindClientAbandonment(req, res, controller);
-  try {
-    const current = readJSON('settings.json').integrations || {};
-    const config = elevenlabsSpeech.configuration({ ...current, ...elevenlabsSpeech.settingsPatch(req.body) });
-    const result = await elevenlabsSpeech.checkVoice(config, { signal: controller.signal });
-    if (!controller.signal.aborted) res.json(result);
-  } catch (error) {
-    logger.info('voice', 'elevenlabs-check', { outcome: 'error', reason: error.code || 'exception' });
-    if (!controller.signal.aborted) res.status(error.status || 502).json({
-      error: error instanceof elevenlabsSpeech.ElevenLabsError ? error.message : 'ElevenLabs check failed',
-      reason: error.code || 'exception',
-    });
-  } finally { unbind(); }
-});
-
 // Test local model service connection
 app.post('/api/admin/integrations/test-localai', requireAuth, async (req, res) => {
   const settings = readJSON('settings.json');
@@ -7545,6 +7528,22 @@ const aiLimiter = rateLimit({
   standardHeaders: true,
   legacyHeaders: false,
   message: { error: 'Too many AI requests, please slow down' },
+});
+app.post('/api/admin/integrations/test-elevenlabs', aiLimiter, requireAuth, verifyCsrf, async (req, res) => {
+  const controller = new AbortController();
+  const unbind = bindClientAbandonment(req, res, controller);
+  try {
+    const current = readJSON('settings.json').integrations || {};
+    const config = elevenlabsSpeech.configuration({ ...current, ...elevenlabsSpeech.settingsPatch(req.body) });
+    const result = await elevenlabsSpeech.checkVoice(config, { signal: controller.signal });
+    if (!controller.signal.aborted) res.json(result);
+  } catch (error) {
+    logger.info('voice', 'elevenlabs-check', { outcome: 'error', reason: error.code || 'exception' });
+    if (!controller.signal.aborted) res.status(error.status || 502).json({
+      error: error instanceof elevenlabsSpeech.ElevenLabsError ? error.message : 'ElevenLabs check failed',
+      reason: error.code || 'exception',
+    });
+  } finally { unbind(); }
 });
 const writingLimiter = rateLimit({
   windowMs: 1 * 60 * 1000,
