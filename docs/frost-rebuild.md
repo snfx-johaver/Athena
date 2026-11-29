@@ -49,7 +49,19 @@ Home/End and theme buttons are also supported.
 
 AI usage polling retains its one-minute refresh deadline across rail reflows
 and visibility notifications. Freshness still comes from the native snapshot,
-not the browser's refresh time.
+not the browser's refresh time. AI Cost & Usage separates report computation
+time from the authenticated native check: an explicitly fresh, complete native
+cache confirms an unchanged report without requiring it to be recomputed.
+Missing native freshness confirmation retains timestamp-based freshness;
+incomplete or unavailable reports cannot establish current budget health.
+Recorded model-rate costs, including zero local-model rates, are estimates,
+not provider billing or electricity costs.
+
+Car freshness uses validated Home Assistant `last_reported` timestamps, with
+`last_updated` as the conservative legacy or invalid-report fallback. The oldest
+valid mapped field determines snapshot age. Details retain the state-update
+time separately; neither an HA report nor a widget read proves a new on-vehicle
+or manufacturer measurement. Unavailable fields and private attributes remain excluded.
 
 ## Unified Stack Pulse widget
 
