@@ -23,3 +23,8 @@ For a display-only request, discover the existing presentation capability, resol
 Use deterministic collectors for routine measurements and reasoning for interpretation and priorities.
 
 When the native communications plugin is enabled for the current caller, its task guidance owns messaging discovery, history coverage and draft approval. Read its declared tool/skill detail for that task; do not infer messaging access or history from an unrelated channel's connection state.
+
+When Frost Calls is enabled, use `frost_call` for reviewed outbound calling,
+not a second agent or direct carrier client. `frost-calls.md` owns the call
+policy. Do not bypass its destination, rate, disclosure or approval boundaries
+with the stock `voice_call` tool, shell commands or another worker.

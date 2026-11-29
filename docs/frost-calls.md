@@ -1,0 +1,182 @@
+# Frost outbound telephone calls
+
+Calls is a companion inside Frost, not another runtime. Official
+`@openclaw/voice-call` owns Twilio, realtime audio, call state, session
+continuity, transcripts and requester reports in the **existing Gateway**.
+`snfx-calls` only validates briefs, restricts outbound admission and projects
+stock RPC/report data into the authenticated widget. No Twilio SDK, carrier
+webhook or audio proxy runs in Athena.
+
+## Opt-in setup
+
+Confirm the **existing** Gateway, Frost agent and selected services first.
+Do not run the fresh installer on existing state. Source installations currently
+pin OpenClaw **2026.11.8**; the current Voice Call package declares a
+**2026.11.11** host/SDK floor. Have the operator qualify a compatible **stock**
+release through the existing maintenance procedure, preserving sessions,
+plugins, credentials and all configured models. App updates do not upgrade
+OpenClaw. Do not force-install an incompatible plugin or fork core.
+
+1. In your existing Twilio account, complete any trial verification and acquire
+   a **voice-capable** number under Phone Numbers. Trial accounts restrict
+   destinations; review caller ID, geographic permissions and call pricing.
+   Do not use the console password as a programmable API credential.
+2. Obtain the account SID and API auth token from the Twilio Console. Put
+   `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` in the
+   Gateway's **private** environment file/secret manager, with access restricted
+   to its operator. Pass that file to the existing Gateway service; do not
+   attach secrets to source, Docker build contexts, Athena, browser or logs.
+   Use OpenClaw SecretRefs for supported secret fields. `.env.example` lists
+   the names only; it does not configure the Gateway.
+3. Run in the existing Gateway's operator terminal:
+
+   ```sh
+   openclaw plugins install @openclaw/voice-call
+   ```
+
+   Install the repository's companion with
+   `openclaw plugins install /trusted/source/integrations/openclaw/snfx-calls`,
+   or use its read-only `/app/athena-plugins/snfx-calls` bundle on fresh
+   installations. Preserve the existing `plugins.allow` and load paths; add
+   `voice-call`, `snfx-calls` and the existing `openai` provider if needed.
+   Grant `frost_call` through the owning Frost agent's existing tool policy.
+   Deny the general `voice_call` tool for that agent to prevent bypassing this
+   reviewed outbound lane; preserve all other tool rules. Realtime's bound
+   `openclaw_end_call` remains independent of that general tool.
+4. **Merge**, never replace, `config/frost-calls.patch.json` into the private
+   OpenClaw configuration. Replace its agent ID with the **existing Frost**
+   agent. Keep that agent's strongest configured frontier model, fallbacks
+   and normal tool policy. No `responseModel` or consult model override is
+   added. The selected OpenAI realtime provider uses its dedicated stock
+   realtime model default; it does not send every spoken turn through Frost.
+   Existing supported OpenAI provider credentials are preferred; if those
+   cannot authorize realtime, supply a private `OPENAI_API_KEY` or supported
+   provider SecretRef. A GitHub Copilot credential alone is not an OpenAI API
+   credential. Do not enable streaming alongside realtime.
+5. Set your actual public HTTPS Voice Call URL (the documented
+   `FROST_VOICE_PUBLIC_URL` placeholder is copied into `publicUrl`, not read
+   automatically). Forward **only** `/voice/webhook` and
+   `/voice/stream/realtime/` to port 3334 in the existing Gateway. The stream
+   requires WebSocket upgrades and its dynamic token suffix. Keep the port
+   private on the Compose network; do not publish the Gateway control plane
+   or disable Athena authentication. For a same-host non-container deployment,
+   change `serve.bind` to `127.0.0.1`. Use your existing TLS reverse proxy, or
+   stock supported Tailscale exposure, not another application container.
+6. Restrict `webhookSecurity.allowedHosts` to the actual public hostname.
+   Keep `trustForwardingHeaders: false`; if forwarded identity is necessary,
+   configure only the actual proxy IPs in `trustedProxyIPs` and strip client
+   supplied forwarding headers at the proxy. Preserve the original public
+   scheme, host, path, query and POST body for Twilio signature verification.
+   Never set `skipSignatureVerification`. Secure URLs and signature checks
+   are required for callbacks; outbound initiation is never a public endpoint.
+7. In the Twilio number's Voice configuration, set **Voice webhook**, method
+   **POST**, to `https://YOUR_VOICE_HOST/voice/webhook`. Set **Status Callback**,
+   also **POST**, to `https://YOUR_VOICE_HOST/voice/webhook?type=status`,
+   including the completed event. Outbound callbacks are set automatically
+   by the stock plugin. Keep inbound allowlist empty and callbacks disabled
+   unless incoming calls are separately authorized; stock realtime requires
+   `inboundPolicy: "allowlist"`, not `"disabled"`.
+8. Configure `snfx-calls.allowedNumbers` for initial explicitly approved
+   destinations. Broad country `allowedPrefixes` are an operator choice, not
+   an automatic default. Add premium/high-cost prefixes to `blockedPrefixes`
+   and restrict Twilio geographic permissions separately. Default limits are
+   one active call, five initiations/hour and ten minutes/call. Empty
+   destination allowlists fail closed. Hold silence ends after two minutes;
+   native consults pause that idle timer. Tune finite limits for expected IVRs.
+9. Put `frost-calls.md` in the existing Frost workspace. The configuration
+   patch already includes the call policy in `realtime.instructions`; preserve useful
+   stock voice instructions. Do not load all private profile files into the
+   realtime capsule (`agentContext.enabled` remains false). Authorized facts
+   are supplied by the call brief; deeper context goes through agent consult.
+   Instance names, representation names, callback details and private guidance
+   stay in private profile/configuration or the reviewed request, never source.
+
+The plugin supports `twilio.region: "ie1"` (Ireland) and `"au1"` as well as
+its US1 default. **Prefer IE1 only if your selected stock version, Twilio number,
+Media Streams routing and credentials are qualified for that region.**
+Use credentials created in that region. A new global account does not imply IE1
+capability. `TWILIO_REGION` is a documentation placeholder; set the plugin's
+actual field explicitly. Do not silently migrate or force a region.
+
+## Validation and one authorized smoke call
+
+In the existing Gateway terminal:
+
+```sh
+openclaw voicecall setup
+openclaw voicecall setup --json
+openclaw voicecall smoke --to "+316XXXXXXXX"
+```
+
+Replace the masked destination with your own verified E.164 test number.
+Inspect JSON `ok` and **every check** as well as exit status; `setup` does not
+guarantee carrier reachability or realtime credentials. Smoke without `--yes`
+is a dry run and must report no live call. Check Frost Calls connection status
+and native realtime provider authentication before proceeding.
+
+Only after configuration is complete and the operator **explicitly authorizes
+one real test call**, run:
+
+```sh
+openclaw voicecall smoke --to "+316XXXXXXXX" --yes
+```
+
+The stock smoke default is a short **notify** call, not proof of a full-duplex
+conversation. To validate realtime instead, use one explicitly approved
+conversation-mode test (`--mode conversation`) with the documented smoke
+options, check actual two-way speech, interruption, a substantive Frost consult,
+clean hang-up and delivered transcript/report. Do not place both tests without
+authorization. No implementation or automated regression test calls a carrier.
+
+## Use and boundaries
+
+Enable Calls in the existing Frost widget catalog and use a native **Agent**
+conversation owned by configured Frost. Athena checks its existing administrator
+authority, session authentication and CSRF protection; it derives native
+identity server-side. The browser cannot choose another agent/session or see
+provider credentials. Ordinary Chat, Agent, Code, local voice and model flows
+are unchanged.
+
+Natural-language requests are drafted into the **existing Frost composer**,
+where the owning agent resolves the destination and consequential details.
+`frost_call` prepares the typed brief. The compact review can be edited and
+started directly. An already explicit instruction with all consequential
+details may start through the same native tool without a second confirmation.
+Follow-up calls prepare a new review; no failed, cancelled or completed call
+is automatically redialed. A pre-call edit creates a new immutable brief.
+
+Live state is stock Voice Call state. The waveform is a restrained **state**
+visual, not an audio meter. Consult indication observes actual native call
+turn hooks and never reveals reasoning, prompts or tool payloads. Transcript
+lines come from stock final-speech batches (normally five seconds), not an
+invented word stream. Mute/audio monitoring are not supported and no fake
+controls are shown. Guidance uses stock `voicecall.steer`.
+
+Stock requester reports remain in the authorized native session. The companion
+extracts bounded structured details once using the **same owning Frost model**,
+without authorizing tool work. Only actual report evidence supports a confirmed
+reservation card; a completed carrier call alone does not. A calendar download
+is offered only for explicitly confirmed timezone-aware start **and end** times.
+It never writes a calendar or invents reservation duration.
+
+Native plugin-state holds bounded immutable requests, dispatch references and
+structured summaries, not a parallel call engine or transcript database.
+Prepared requests and settled summaries expire after the private configured
+`retentionDays` (seven by default); unresolved initiations and active call references
+stay retained until the call settles or an operator reconciles it. Align this
+with your existing privacy policy. Native call logs and
+session transcripts retain their existing OpenClaw policies and access.
+No raw recording is enabled. A missing/partial transcript, failed report or
+interrupted summary stays visibly unavailable, not a fabricated success.
+
+An initiation is reserved durably **before** the external RPC. A timeout,
+restart or lost receipt leaves it **unknown**, never replayable. Inspect stock
+`openclaw voicecall status --json` and Twilio call logs, end any remaining call,
+then use the widget's explicit **Release verified initiation** control only
+after confirming no carrier call remains. This releases admission, not a
+booking confirmation, refund or automatic retry. Closing/minimizing Frost
+stops presentation polling, **not** the native phone call.
+
+Upstream references: [Voice Call](https://docs.openclaw.ai/plugins/voice-call),
+[realtime and consult](https://docs.openclaw.ai/plugins/voice-call/realtime-and-streaming),
+[Twilio regional APIs](https://www.twilio.com/docs/global-infrastructure/using-the-twilio-rest-api-in-a-non-us-region).
