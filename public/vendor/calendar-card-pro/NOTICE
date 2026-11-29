@@ -1,0 +1,37 @@
+THIRD-PARTY LICENSES AND ATTRIBUTIONS
+
+Calendar Card Pro is licensed under the MIT License (see LICENSE).
+
+It incorporates code and design elements from the following projects:
+
+1. lit / LitElement
+   Copyright (c) 2017 Google LLC
+   BSD-3-Clause License
+   https://github.com/lit/lit/
+
+2. Home Assistant Frontend
+   Copyright (c) 2013-present Home Assistant contributors
+   Apache License 2.0
+   https://github.com/home-assistant/frontend
+
+   Calendar Card Pro uses components from and is designed to work with
+   Home Assistant. Interaction patterns were inspired by Home Assistant's
+   Tile Card component.
+
+3. Design Inspiration
+   Calendar design elements were inspired by Home Assistant community member
+   @kdw2060's button-card calendar design.
+   https://community.home-assistant.io/t/calendar-add-on-some-calendar-designs/385790
+
+4. Grid View Design
+   The grid (time axis) view was designed with reference to a proposed
+   implementation by GitHub user @lenaxia, discussed in issue/proposal #339.
+   https://github.com/alexpfau/calendar-card-pro/issues/339
+
+   No code was carried across. The proposal was read for its design decisions
+   rather than merged as a pull request. Two
+   in particular are theirs: positioning events by wall-clock minutes rather
+   than by elapsed milliseconds, which is what keeps placement correct on
+   daylight-saving transition days, and drawing a multi-day all-day event as
+   one continuous banner with continuation marks rather than as a separate
+   chip in each day it covers.

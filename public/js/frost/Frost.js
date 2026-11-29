@@ -1,8 +1,9 @@
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=5';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
-import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=13';
+import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=14';
 import { createMediaWidget } from './mediaWidgets.js?v=6';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=5';
+import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=1';
 import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=19';
 import { widgetIcon } from './widgetIcons.js?v=4';
 import { solarPhase } from './solarPhase.js?v=1';
@@ -13,8 +14,8 @@ import { initializeVisualMode } from './visualMode.js?v=1';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=7';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=7';
 import { createVisualWidgets } from './visualWidgets.js?v=16';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=41';
-import './widgetCoordinator.js?v=33';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=42';
+import './widgetCoordinator.js?v=34';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=20';
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
@@ -1783,6 +1784,18 @@ async function setupVoice() {
     const markdownWorkspaceWidget = createMarkdownWorkspaceWidget();
     const mediaWidgets = [createMediaWidget('spotify')];
     const microsoftTodoWidget = createMicrosoftTodoWidget();
+    const calendarWidget = createCalendarWidget({
+      conversation: () => window._frostNavigatorConversation?.()?.id || '',
+      propose: text => draftNavigatorRequest(panel.querySelector('.frost-input'), text),
+      onConfig: config => {
+        if (!widgetPreferencesReady) return;
+        savedWidgetLayout.calendar = { ...savedWidgetLayout.calendar, calendar: config };
+        persistWidgetLayout();
+      },
+    });
+    window._frostCalendarContext = text => /\b(?:calendar|agenda|appointments?|meetings?|events?|afspraken|afspraak)\b/i.test(text)
+      || /\b(?:move|reschedule|cancel|delete|change|edit)\b.*\b(?:it|this|that)\b/i.test(text)
+      ? calendarWidget.context() : null;
     const unifiCameraWidget = createUnifiCameraWidget();
     const themeSelectorWidget = createThemeSelectorWidget();
     const navigatorWidget = createNavigatorWidget({
@@ -1801,7 +1814,7 @@ async function setupVoice() {
     window._frostNavigatorContext = id => navigatorWidget.context(id);
     window._frostNavigatorVoiceState = value => navigatorWidget.voiceState(value);
     window._frostNavigatorConversationChanged = () => navigatorWidget.conversationChanged();
-    const nativeDataWidgets = [...mediaWidgets, microsoftTodoWidget, unifiCameraWidget, navigatorWidget];
+    const nativeDataWidgets = [...mediaWidgets, microsoftTodoWidget, calendarWidget, unifiCameraWidget, navigatorWidget];
 
     const browserTasksPanel = document.createElement('section');
     browserTasksPanel.className = 'frost-cc-panel';
@@ -2439,6 +2452,7 @@ async function setupVoice() {
               ...(persisted.height ? { height: persisted.height } : {}) } : {}),
           ...(panel.dataset.widgetDetachable === 'true' && persisted.floating
             ? { floating: floatingWidgets.contains(panel) ? floatingWidgets.geometry(panel) : persisted.floating } : {}),
+          ...(id === 'calendar' ? { calendar: calendarWidget.config() } : {}),
         };
       }
       // Keep slots for detached cards so removal cannot give two cards the
@@ -2729,7 +2743,16 @@ async function setupVoice() {
       return { label, temporary: false };
     }
     async function applyNativeWidgetAction(action, isCurrent) {
-      if (action.type === 'widget.present') return presentWidgetAction(action);
+      if (action.type === 'widget.present') {
+        const result = presentWidgetAction(action);
+        if (action.calendar) {
+          if (typeof isCurrent !== 'function' || !isCurrent()) throw new Error('Calendar conversation is no longer current');
+          setWidgetMinimized(calendarWidget.element, false);
+          calendarWidget.start();
+          if (!calendarWidget.command(action.calendar)?.handled) throw new Error('Calendar display command is unavailable');
+        }
+        return result;
+      }
       if (typeof isCurrent !== 'function' || !isCurrent()) throw new Error('Widget conversation is no longer current');
       const id = activityWidgetId(action.widgetId, nativeActivityEnabled);
       const panel = widgetRegistry.get(id);
@@ -3692,6 +3715,15 @@ async function setupVoice() {
     window.SNFXHandleWidgetCommand = handleWidgetCommand;
     window.addEventListener('frost:widget-context', event => {
       if (modes.mode !== 'command-center' || event.detail?.presentationOnly) return;
+      if (calendarPresentationIntent(event.detail?.text)) {
+        applyTargetedWidgetCommand({ action: 'open', ids: ['calendar'] }, event.detail.text);
+      }
+      const calendarCommand = calendarWidget.voice(event.detail?.text);
+      if (calendarCommand?.handled) {
+        event.detail.result = calendarCommand;
+        if (event.cancelable) event.preventDefault();
+        return;
+      }
       if (navigatorPresentationIntent(event.detail?.text)) {
         applyTargetedWidgetCommand({ action: 'open', ids: ['navigator'] }, event.detail.text);
         navigatorWidget.setDisplay('expanded');
@@ -3909,6 +3941,7 @@ async function setupVoice() {
     registerWidget(markdownWorkspaceWidget.element, 'markdown-workspace', 'right');
     registerWidget(mediaWidgets[0].element, 'spotify', 'right');
     registerWidget(microsoftTodoWidget.element, 'microsoft-todo', 'right');
+    registerWidget(calendarWidget.element, 'calendar', 'right');
     registerWidget(unifiCameraWidget.element, 'unifi-cameras', 'right');
     registerWidget(navigatorWidget.element, 'navigator', 'right');
     const cameraLauncher = document.createElement('button');
@@ -4507,6 +4540,7 @@ async function setupVoice() {
       columnPreferences.left = layout.columns.left;
       columnPreferences.right = layout.columns.right;
       savedWidgetLayout = activityWidgetLayout(pulseWidgetLayout(layout.widgets), nativeActivityEnabled);
+      calendarWidget.configure(savedWidgetLayout.calendar?.calendar);
       savedLayouts = Array.isArray(layout.savedLayouts) ? layout.savedLayouts : [];
       activeLayoutId = layout.activeLayoutId || 'preset:balanced';
       if (!Object.hasOwn(savedWidgetLayout, 'unifi-cameras')) {

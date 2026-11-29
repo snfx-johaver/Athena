@@ -305,6 +305,8 @@ async function main() {
     const context = vm.createContext({
       ...intents,
       navigatorPresentationIntent,
+      calendarPresentationIntent: () => false,
+      calendarWidget: { voice: () => null },
       applyTargetedWidgetCommand: command => navigatorCommands.push(command),
       navigatorWidget: { setDisplay: display => navigatorDisplays.push(display) },
       ...Object.fromEntries([...new Set(handler.match(/\b\w+CoordinatorEnabled\b/g))].map(name => [name, false])),

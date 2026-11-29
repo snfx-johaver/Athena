@@ -1,0 +1,37 @@
+:root {
+  --primary-color: #8ccaff;
+  --primary-text-color: #e6edf3;
+  --secondary-text-color: #9aa9b8;
+  --divider-color: #344252;
+  --ha-card-background: #161d27;
+  --secondary-background-color: #202a36;
+  --ha-font-family-body: ui-monospace, monospace;
+  --ha-font-family-heading: var(--ha-font-family-body);
+  --ha-card-border-width: 0px;
+  --ha-card-border-radius: 12px;
+  --calendar-card-background-color: transparent;
+  --calendar-card-color-event: var(--primary-text-color);
+  --calendar-card-color-time: var(--secondary-text-color);
+  --calendar-card-color-location: var(--secondary-text-color);
+  --calendar-card-color-description: var(--secondary-text-color);
+  --calendar-card-color-day: var(--primary-color);
+  --calendar-card-color-weekday: var(--secondary-text-color);
+  --calendar-card-color-month: var(--secondary-text-color);
+  --calendar-card-font-size-event: 12px;
+  --calendar-card-font-size-time: 11px;
+  --calendar-card-font-size-location: 11px;
+  --calendar-card-font-size-description: 11px;
+  --calendar-card-event-border-radius: 9px;
+  --calendar-card-day-spacing: 12px;
+  --calendar-card-event-spacing: 7px;
+  --calendar-card-line-color-vertical: var(--divider-color);
+  --calendar-card-now-color: var(--primary-color);
+  --calendar-card-progress-bar-color: var(--primary-color);
+}
+html, body { margin: 0; padding: 0; min-height: 100%; background: transparent; color: var(--primary-text-color); font: 12px var(--ha-font-family-body); }
+body { padding: 4px; box-sizing: border-box; }
+ha-card, calendar-card-pro { display: block; }
+ha-icon { display: inline-flex; align-items: center; width: 20px; height: 20px; }
+ha-icon svg { width: 100%; height: 100%; }
+ha-ripple { display: none; }
+calendar-card-pro { --calendar-card-height: auto; --calendar-card-max-height: none; }

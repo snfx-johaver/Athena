@@ -530,6 +530,8 @@ async function voiceTransportControl(source, native) {
       modes: { mode: 'command-center' },
       window: { addEventListener: (_name, listener) => { callback = listener; } },
       navigatorPresentationIntent: () => { classified++; return false; },
+      calendarPresentationIntent: () => false,
+      calendarWidget: { voice: () => null },
       handleWidgetCommand: () => ({ handled: true, message: 'Legacy fixture' }),
     });
     const implementation = source.slice(start, end);

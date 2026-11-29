@@ -1,4 +1,5 @@
 import { validFloatingWidget } from './floatingWidgets.js?v=7';
+import './calendarConfig.js?v=1';
 const endpoint = '/api/frost/widgets/layout';
 const cachePrefix = 'frost-widget-account-v1:';
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -9,6 +10,7 @@ const same = (a, b) => {
     && ids.length === Object.keys(b.widgets).length && ids.every(id => b.widgets[id]
       && ['rail', 'column', 'order', 'minimized', 'removed', 'span', 'height'].every(key => a.widgets[id][key] === b.widgets[id][key])
       && JSON.stringify(a.widgets[id].floating) === JSON.stringify(b.widgets[id].floating))
+    && JSON.stringify(a.widgets.calendar?.calendar) === JSON.stringify(b.widgets.calendar?.calendar)
     && JSON.stringify(a.savedLayouts || []) === JSON.stringify(b.savedLayouts || [])
     && (a.activeLayoutId || 'preset:balanced') === (b.activeLayoutId || 'preset:balanced');
 };
@@ -35,7 +37,8 @@ export function validWidgetLayout(layout) {
     && typeof entry.minimized === 'boolean' && typeof entry.removed === 'boolean'
     && (entry.floating === undefined || validFloatingWidget(entry.floating))
     && (entry.span === undefined || [1, 2, 3, 4, 5, 6, 'full'].includes(entry.span))
-    && (entry.height === undefined || Number.isInteger(entry.height) && entry.height >= 120 && entry.height <= 1200))
+    && (entry.height === undefined || Number.isInteger(entry.height) && entry.height >= 120 && entry.height <= 1200)
+    && (entry.calendar === undefined || id === 'calendar' && validCalendarSettings(entry.calendar)))
     && (layout.savedLayouts === undefined || Array.isArray(layout.savedLayouts)
       && layout.savedLayouts.length <= 20 && layout.savedLayouts.every(saved =>
         saved && typeof saved.id === 'string' && /^saved-[a-f0-9-]{36}$/.test(saved.id)
@@ -45,6 +48,10 @@ export function validWidgetLayout(layout) {
     && (layout.activeLayoutId === undefined || typeof layout.activeLayoutId === 'string'
       && (['custom', 'preset:balanced', 'preset:focus', 'preset:wide'].includes(layout.activeLayoutId)
         || layout.savedLayouts?.some(saved => saved.id === layout.activeLayoutId)));
+}
+
+function validCalendarSettings(value) {
+  try { window.FrostCalendarConfig.validateCalendarConfig(value); return true; } catch { return false; }
 }
 
 export function createWidgetLayoutStore({

@@ -190,7 +190,7 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   api.registerTool({
     name: "presentation_present_widget",
     catalogMode: "direct-only",
-    description: "Show an existing Athena widget/view using its saved selection by opening, expanding, focusing or highlighting it. Choose the widgetId from this schema; do not enumerate source-data IDs to open a view. The widget loads its own source and supplies its own selection controls. For a display-only request, use the returned acknowledgement as the single-sentence final reply, without follow-up offers, source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is current or healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
+    description: "Show an existing Athena widget/view using its saved selection by opening, expanding, focusing or highlighting it. For Calendar only, calendar can select a layout, page forwards/backwards or request refresh; it never creates or changes events. Choose the widgetId from this schema; do not enumerate source-data IDs to open a view. The widget loads its own source and supplies its own selection controls. For a display-only request, use the returned acknowledgement as the single-sentence final reply, without follow-up offers, source investigation or a worker. Returns a typed UI request, not proof the browser rendered it or its source is current or healthy. Uses existing open/expand preferences, preserves positions and never supplies HTML.",
     parameters: {
       ...objectSchema({
         widgetId: {
@@ -200,24 +200,32 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
         },
         behavior: { type: "array", minItems: 1, maxItems: 4, uniqueItems: true,
           items: { type: "string", enum: ["open", "expand", "focus", "highlight"] } },
+        calendar: { ...objectSchema({
+          action: { type: "string", enum: ["view", "refresh", "next", "previous"] },
+          view: { type: "string", enum: ["list", "column", "grid", "month"],
+            description: "Required only for action=view. Agenda=list, Columns=column, Time grid=grid, Month=month." },
+        }), required: ["action"] },
       }),
       required: ["widgetId", "behavior"],
     },
     async execute(_id, params) {
-      exactObject(params, ["widgetId", "behavior"]);
+      exactObject(params, ["widgetId", "behavior", "calendar"]);
       const data = await catalog();
       const known = new Set(data.catalog.map(widget => widget.id));
       const enabled = new Set(data.catalog.filter(widget => widget.enabled).map(widget => widget.id));
       const validated = validateWidgetPresentation({
         type: "widget.present", version: 1, requestId: randomUUID(),
         widgetId: params.widgetId, behavior: params.behavior,
+        ...(params.calendar !== undefined ? { calendar: params.calendar } : {}),
         reason: "runtime-request", source: "openclaw", ttlMs: 10000,
       }, { knownWidgetIds: known, enabledWidgetIds: enabled, authorizedWidgetIds: enabled });
       if (!validated.ok) throw new Error(validated.error.message);
       const title = requiredText(CATALOG.find(widget => widget.id === validated.action.widgetId)?.title,
         128, "Canonical widget title");
       return result({ status: "requested", presentation: validated.action,
-        acknowledgement: `Opening the ${title} view.` });
+        acknowledgement: validated.action.calendar?.action === 'refresh' ? 'Refreshing the Calendar view.'
+          : ['next', 'previous'].includes(validated.action.calendar?.action) ? 'Changing the Calendar page.'
+            : `Opening the ${title} view.` });
     },
   });
 

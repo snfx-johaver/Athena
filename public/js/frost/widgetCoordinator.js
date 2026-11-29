@@ -80,7 +80,7 @@
   const DEFAULT_HOME_ASSISTANT_LIFECYCLE_ENABLED = false;
   const ALLOWED_KEYS = new Set([
     'type', 'version', 'requestId', 'taskId', 'runId', 'widgetId',
-    'behavior', 'reason', 'source', 'ttlMs',
+    'behavior', 'reason', 'source', 'ttlMs', 'calendar',
   ]);
   const ALLOWED_BEHAVIORS = new Set(['open', 'expand', 'focus', 'highlight']);
   const TOKEN = /^[a-z0-9][a-z0-9._:-]{0,127}$/i;
@@ -415,6 +415,20 @@
     if (type === UPDATE_TYPE && !SOURCE_REFRESH_WIDGET_IDS.includes(widgetId)) {
       return failure('update_unavailable', `Source refresh is unavailable for widget: ${widgetId}`);
     }
+    let calendar;
+    const calendarRequest = read('calendar');
+    if (calendarRequest !== undefined) {
+      if (type !== TYPE || widgetId !== 'calendar' || !safeOwnDataObject(calendarRequest)
+          || Object.keys(calendarRequest).some(key => !['action', 'view'].includes(key))
+          || !['view', 'refresh', 'next', 'previous'].includes(calendarRequest.action)
+          || (calendarRequest.action === 'view'
+            ? !['list', 'column', 'grid', 'month'].includes(calendarRequest.view)
+            : calendarRequest.view !== undefined)) {
+        return failure('invalid_calendar_command', 'Calendar display command is invalid');
+      }
+      calendar = Object.freeze({ action: calendarRequest.action,
+        ...(calendarRequest.action === 'view' ? { view: calendarRequest.view } : {}) });
+    }
 
     const behavior = read('behavior');
     if (type !== TYPE && behavior !== undefined) {
@@ -453,6 +467,7 @@
       requestId,
       widgetId,
       ...(type === TYPE ? { behavior: Object.freeze(normalizedBehavior) } : {}),
+      ...(calendar ? { calendar } : {}),
       reason,
       source,
       ttlMs,

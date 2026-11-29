@@ -1,5 +1,23 @@
 # Third-Party Notices
 
+## Calendar Card Pro
+
+The Frost calendar widget embeds the unmodified Calendar Card Pro 6.1.1 renderer.
+
+- Source: https://github.com/alexpfau/calendar-card-pro
+- License: MIT
+- License and upstream notices: `public/vendor/calendar-card-pro/LICENSE` and `NOTICE`.
+- Included Lit and Home Assistant licenses: `LICENSE.lit` (BSD 3-Clause) and
+  `LICENSE.home-assistant` (Apache License 2.0), in the same directory.
+
+## Unicode CLDR
+
+Calendar timezone conversion uses the CLDR 48 Windows-to-IANA timezone mappings.
+
+- Source: https://github.com/unicode-org/cldr
+- Files: `public/vendor/cldr/windowsZones.json`
+- License: Unicode License v3, preserved in `public/vendor/cldr/LICENSE`.
+
 ## HLS.js
 
 The UniFi camera widget serves the unmodified HLS.js 1.7.4 browser player from
