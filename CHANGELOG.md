@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.70.0](https://github.com/snfx-johaver/Athena/compare/v5.69.5...v5.70.0) (2026-11-29)
+
+
+### Added
+
+* refine Admin speech controls and default routing maps to 3D ([0f8312d](https://github.com/snfx-johaver/Athena/commit/0f8312d7ce34a5ce69bfcf376e12cb5b5abd9819))
+
+
+### Fixed
+
+* **speech:** initialize the limiter before registering ElevenLabs ([86a251b](https://github.com/snfx-johaver/Athena/commit/86a251b48e0d045a49edf8e1bddc88da44d695fe))
+
 ## [5.69.5](https://github.com/snfx-johaver/Athena/compare/v5.69.4...v5.69.5) (2026-11-29)
 
 
