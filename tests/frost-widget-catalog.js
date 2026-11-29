@@ -60,7 +60,7 @@ check('widget content reflows by card width, not just screen width', () => {
     /@container frost-widget \(max-width: 180px\)\s*\{\s*\.frost-cc-widget \.frost-cc-kv\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/);
   assert.match(widgetControlsCss, /:is\(dt, dd\)\s*\{[^}]*min-width:\s*0;[^}]*white-space:\s*normal/);
   assert.match(widgetControlsCss,
-    /\.frost-cc-weather-forecast\s*\{[^}]*repeat\(auto-fit, minmax\(min\(64px, 100%\), 1fr\)\)/);
+    /\.frost-cc-weather-forecast\s*\{[^}]*grid-template-columns:\s*repeat\(5, minmax\(0, 1fr\)\)/);
   assert.match(widgetControlsCss,
     /\.frost-cc-agent-metrics\s*\{[^}]*repeat\(auto-fit, minmax\(min\(130px, 100%\), 1fr\)\)/);
   assert.match(widgetControlsCss,
