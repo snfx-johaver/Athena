@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.71.0](https://github.com/snfx-johaver/Athena/compare/v5.70.0...v5.71.0) (2026-11-29)
+
+
+### Added
+
+* **frost:** add Outlook and Google calendar widget ([#427](https://github.com/snfx-johaver/Athena/issues/427)) ([ae9f789](https://github.com/snfx-johaver/Athena/commit/ae9f7890b6de27d234f15595ca9cca36d223b7e5))
+
+
+### Fixed
+
+* **ci:** account for the isolated calendar widget ([#429](https://github.com/snfx-johaver/Athena/issues/429)) ([e28583e](https://github.com/snfx-johaver/Athena/commit/e28583e72228313e089aae5af459ccb8b7d4e53a))
+
+
+### Documentation
+
+* **frost:** register calendar files in README tree ([#428](https://github.com/snfx-johaver/Athena/issues/428)) ([72e26f7](https://github.com/snfx-johaver/Athena/commit/72e26f79b24421b594548583c32920eb1f35b06f))
+
 ## [5.70.0](https://github.com/snfx-johaver/Athena/compare/v5.69.5...v5.70.0) (2026-11-29)
 
 
