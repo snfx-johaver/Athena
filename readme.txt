@@ -1644,6 +1644,7 @@ snfx-online/
     frostActionSource.js      Lease-bound current source for exact native ENVOY draft requests
     envoyPreviewResult.js     Strict public-source preview validation with explicit fence normalization
     frostBoardActionCatalog.js Site-owned bounded actions for measured private board capabilities
+    frostCalendar.js          Read-only native Outlook and Google calendar adapters
     frostExecutiveMetadata.js Bounded executive items, KPIs, source links and narration filtering
     frostHubTeam.js           Employee-bound safe prep evidence, five sentences and eight-field table
     sentinelLinkedinDraft.js  Direct SENTINEL prompt routing into the strict ATLAS draft lifecycle
@@ -1983,6 +1984,7 @@ snfx-online/
     frost-onboarding.js      Selected-job receipts, no-replay, shared locks and browser rejecting controls
     frost-hologram.js        Shared hologram rendering
     frost-native-entry.js   Native chat and voice admission
+    frost-calendar.js       Calendar reads, settings, native commands and selection lifecycle
     frost-rebuild.js        Native guidance and staging
     frost-request-journey.js Native request journey projection
     frost-runtime-presentation.js Native widget presentation
