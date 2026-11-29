@@ -2343,7 +2343,7 @@
             <p id="security-overview" role="status">Sign in to load account security.</p>
             <div id="security-controls" hidden>
               <div class="form-group">
-                <label for="security-password">Current password (required for security changes and token creation)</label>
+                <label for="security-password">Current password (required for local account security changes)</label>
                 <input type="password" id="security-password" class="input" autocomplete="current-password" />
               </div>
               <div class="form-group">
@@ -2372,8 +2372,22 @@
                 <label for="security-recovery-key">Save this recovery key now. It cannot be shown again.</label>
                 <input type="text" id="security-recovery-key" class="input" readonly autocomplete="off" />
               </div>
-              <h3>Access tokens and GitHub Copilot</h3>
-              <p>Tokens grant only selected API/MCP permissions, not Admin or browser access. Read scopes include private deployment data; write scopes can replace data. Password, MFA and passkey changes invalidate existing tokens.</p>
+              <div id="security-personal-tokens"></div>
+            </div>
+          </div>
+
+          <div class="content-block" id="system-access-tokens">
+            <h3>System access tokens and GitHub Copilot</h3>
+            <p>Deployment administrators can create and revoke these shared integration tokens, including when signed in with Microsoft. Tokens grant only selected API/MCP permissions, not Admin or browser access. Read scopes include private deployment data; write scopes can replace data. Tokens expire or can be explicitly revoked; personal password, MFA and passkey changes do not invalidate system tokens. Creator identity is retained for audit only.</p>
+            <p id="security-token-status" role="status">Sign in to load system access tokens.</p>
+            <div id="security-token-controls" hidden>
+              <div id="security-token-local-proof" hidden>
+                <label for="security-token-password">Current local password</label>
+                <input type="password" id="security-token-password" class="input" autocomplete="current-password" />
+                <label for="security-token-factor">Authenticator code or recovery key (if MFA is enabled)</label>
+                <input type="text" id="security-token-factor" class="input" autocomplete="one-time-code" spellcheck="false" />
+              </div>
+              <p id="security-token-microsoft-proof" hidden>Creating or revoking a token requires Microsoft authentication within the last five minutes. <button type="button" class="btn" id="security-token-reauthenticate">Sign in again with Microsoft</button></p>
               <label for="security-token-name">Token name</label>
               <input type="text" id="security-token-name" class="input" maxlength="100" placeholder="GitHub Copilot on my laptop" />
               <label for="security-token-days">Expires after (days, maximum 365)</label>
@@ -2396,8 +2410,8 @@
               <input type="text" id="security-mcp-url" class="input" readonly />
               <label for="security-api-url">HTTP API base URL</label>
               <input type="text" id="security-api-url" class="input" readonly />
-              <button type="button" class="btn" id="security-hide-secrets">Hide displayed secrets and clear passwords</button>
             </div>
+            <button type="button" class="btn" id="security-hide-secrets">Hide displayed secrets and clear passwords</button>
             <div id="security-status" class="status-msg" role="status"></div>
           </div>
 
@@ -2453,8 +2467,8 @@
   <script src="/js/authSession.js?v=2"></script>
   <script src="/utils/siteTime.js?v=1"></script>
   <script src="/js/frost/persona.js?v=6"></script>
-  <script src="/js/account-security.js?v=2"></script>
-  <script src="/js/admin.js?v=141"></script>
+  <script src="/js/account-security.js?v=3"></script>
+  <script src="/js/admin.js?v=142"></script>
   <script src="/js/platform-updates.js?v=6"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

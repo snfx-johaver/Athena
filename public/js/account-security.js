@@ -3,8 +3,9 @@
   const el = id => document.getElementById(id);
   let busy = false;
   let state = null;
+  let tokenState = null;
   const fields = ['security-password', 'security-factor', 'security-totp-secret', 'security-totp-code',
-    'security-recovery-key', 'security-token-value'];
+    'security-recovery-key', 'security-token-value', 'security-token-password', 'security-token-factor'];
   function clearSecrets() {
     for (const id of fields) el(id).value = '';
     for (const id of ['security-totp-enrollment', 'security-recovery-output', 'security-token-output']) el(id).hidden = true;
@@ -12,6 +13,10 @@
   function proof() {
     return { currentPassword: el('security-password').value,
       ...window.snfxAuthSession.factor(el('security-factor').value) };
+  }
+  function tokenProof() {
+    return tokenState?.localAccount ? { currentPassword: el('security-token-password').value,
+      ...window.snfxAuthSession.factor(el('security-token-factor').value) } : {};
   }
   function availability() {
     if (!state?.localAccount) return;
@@ -50,18 +55,41 @@
       const data = await request('/');
       state = data;
       el('security-controls').hidden = !data.localAccount;
-      if (!data.localAccount) { el('security-overview').textContent = data.message; return; }
-      el('security-overview').textContent = 'Authenticator MFA: ' + (data.mfaEnabled ? 'enabled' : 'disabled')
+      if (!data.localAccount) el('security-overview').textContent = data.message;
+      else {
+        el('security-overview').textContent = 'Authenticator MFA: ' + (data.mfaEnabled ? 'enabled' : 'disabled')
         + '. Passkeys: ' + data.passkeys.length + '. Recovery key: ' + (data.recoveryAvailable ? 'available' : 'not available')
         + (data.passkeysAvailable ? '.' : '. Passkeys require the deployment AUTH_ORIGIN setting.')
         + (data.mfaAvailable ? '' : ' Authenticator MFA requires a persistent deployment SESSION_SECRET.');
-      availability();
-      el('security-passkeys').replaceChildren(...data.passkeys.map(p => item(
-        'Passkey: ' + p.label, 'Remove', async () => {
-          if (!window.confirm('Remove this passkey? Other sessions and existing access tokens will be invalidated.')) return;
-          await request('/passkeys/' + encodeURIComponent(p.id), 'DELETE', proof());
-          await load();
-        })));
+        availability();
+        el('security-passkeys').replaceChildren(...data.passkeys.map(p => item(
+          'Passkey: ' + p.label, 'Remove', async () => {
+            if (!window.confirm('Remove this passkey? Other sessions and existing personal access tokens will be invalidated. System tokens are unaffected.')) return;
+            await request('/passkeys/' + encodeURIComponent(p.id), 'DELETE', proof());
+            await load();
+          })));
+        el('security-personal-tokens').replaceChildren(...data.tokens.map(t => item(
+          'Legacy personal token: ' + t.label + (t.revoked_at || t.invalidated || Date.parse(t.expires_at) <= Date.now() ? ' - inactive' : ''),
+          'Revoke', t.revoked_at || t.invalidated || Date.parse(t.expires_at) <= Date.now() ? null : async () => {
+            if (!window.confirm('Revoke personal token ' + t.label + '?')) return;
+            await request('/personal-tokens/' + encodeURIComponent(t.id), 'DELETE', {});
+            await load();
+          })));
+      }
+    } catch (error) {
+      el('security-overview').textContent = 'Could not load account security: ' + error.message;
+      el('security-controls').hidden = true;
+    }
+    await loadTokens();
+  }
+  async function loadTokens() {
+    try {
+      const data = await request('/tokens');
+      tokenState = data;
+      el('security-token-controls').hidden = false;
+      el('security-token-local-proof').hidden = !data.localAccount;
+      el('security-token-microsoft-proof').hidden = data.localAccount;
+      el('security-token-status').textContent = 'System-wide integration tokens. Creation and revocation require recent authentication.';
       el('security-tokens').replaceChildren(...data.tokens.map(t => {
         const inactive = t.revoked_at || t.invalidated || Date.parse(t.expires_at) <= Date.now();
         return item(t.label + ' (' + t.prefix + '...) - ' + t.scopes.join(', ')
@@ -70,15 +98,16 @@
           + (t.last_used_at ? ' - last used ' + window.SNFXTime.dateTime(t.last_used_at) : ' - never used'),
         'Revoke', inactive ? null : async () => {
           if (!window.confirm('Revoke ' + t.label + '?')) return;
-          await request('/tokens/' + encodeURIComponent(t.id), 'DELETE', {});
+          await request('/tokens/' + encodeURIComponent(t.id), 'DELETE', tokenProof());
           await load();
         });
       }));
       el('security-mcp-url').value = window.location.origin + '/api/access/mcp';
       el('security-api-url').value = window.location.origin + '/api/access';
     } catch (error) {
-      el('security-overview').textContent = 'Could not load account security: ' + error.message;
-      el('security-controls').hidden = true;
+      tokenState = null;
+      el('security-token-status').textContent = 'Could not load system access tokens: ' + error.message;
+      el('security-token-controls').hidden = true;
     }
   }
   function showRecovery(data) {
@@ -119,7 +148,7 @@
     el('security-status').textContent = 'MFA enabled. Save the new recovery key; any previous recovery key was replaced.';
   });
   on('security-totp-disable', async () => {
-    if (!window.confirm('Disable authenticator MFA? Password-only login will be available. Existing access tokens will stop working.')) return;
+    if (!window.confirm('Disable authenticator MFA? Password-only login will be available. Existing personal access tokens will stop working; system tokens are unaffected.')) return;
     await request('/totp', 'DELETE', proof());
     clearSecrets();
     await load();
@@ -145,15 +174,20 @@
     el('security-status').textContent = 'New single-use recovery key generated. The previous key no longer works.';
   });
   on('security-token-create', async () => {
-    const data = await request('/tokens', 'POST', { ...proof(), label: el('security-token-name').value.trim(),
+    const data = await request('/tokens', 'POST', { ...tokenProof(), label: el('security-token-name').value.trim(),
       days: Number(el('security-token-days').value),
       scopes: Array.from(document.querySelectorAll('input[name="security-scope"]:checked'), input => input.value) });
     el('security-token-value').value = data.token;
     el('security-token-output').hidden = false;
-    el('security-password').value = '';
-    el('security-factor').value = '';
+    el('security-token-password').value = '';
+    el('security-token-factor').value = '';
     await load();
     el('security-status').textContent = 'Access token created. Copy it now; it cannot be shown again.';
+  });
+  on('security-token-reauthenticate', async () => {
+    if (typeof window.SNFXMicrosoftSignIn !== 'function') throw new Error('Microsoft sign-in is not available.');
+    clearSecrets();
+    await window.SNFXMicrosoftSignIn();
   });
   el('security-hide-secrets').addEventListener('click', clearSecrets);
   window.addEventListener('pagehide', clearSecrets);

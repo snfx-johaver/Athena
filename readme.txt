@@ -1793,7 +1793,7 @@ snfx-online/
   migrate/
     schema.sql                Idempotent PostgreSQL DDL
     socialSchema.js           Canonical social DDL section reader for boot migrations
-    008_account_security.sql  MFA, passkeys, single-use challenges and scoped token storage
+    008_account_security.sql  MFA, passkeys, single-use challenges and personal/system token storage
     run.js                    Migration CLI (dry-run, verify, phased)
     platform.js               Transactional schema-only lifecycle migration; no legacy content import
     dal.js                    PostgreSQL runtime repositories
@@ -1846,7 +1846,7 @@ snfx-online/
       native-execution-details.js Collapsed, silent, lazy OpenClaw activity disclosure
       embedding-status.js     Truthful indexed/total RAG status presentation
       admin.js                Admin panel logic
-      account-security.js     Local MFA/passkey/recovery enrollment and access-token management
+      account-security.js     Local MFA/passkey/recovery enrollment and system access-token management
       scene.js                Three.js 3D scene
       frost/
         config.js             AI config loader

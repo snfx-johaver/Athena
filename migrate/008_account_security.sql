@@ -42,6 +42,20 @@ CREATE TABLE IF NOT EXISTS admin_access_tokens (
 );
 CREATE INDEX IF NOT EXISTS admin_access_tokens_user ON admin_access_tokens(user_id);
 
+CREATE TABLE IF NOT EXISTS system_access_tokens (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  created_by TEXT NOT NULL,
+  label VARCHAR(100) NOT NULL,
+  token_hash TEXT UNIQUE NOT NULL,
+  prefix VARCHAR(20) NOT NULL,
+  scopes JSONB NOT NULL CHECK (jsonb_typeof(scopes) = 'array'),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  expires_at TIMESTAMPTZ NOT NULL,
+  last_used_at TIMESTAMPTZ,
+  revoked_at TIMESTAMPTZ,
+  revoked_by TEXT
+);
+
 ALTER TABLE knowledge_documents DROP CONSTRAINT IF EXISTS knowledge_documents_source_system_check;
 ALTER TABLE knowledge_documents ADD CONSTRAINT knowledge_documents_source_system_check
   CHECK (source_system IN ('scout', 'openclaw', 'access-token'));

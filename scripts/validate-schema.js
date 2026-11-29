@@ -25,7 +25,7 @@ async function main() {
       }
     }
     for (const table of ['social_users', 'blog_posts', 'user_sessions', 'admin_users', 'audit_log', 'instance_settings',
-      'admin_account_security', 'admin_passkeys', 'admin_auth_challenges', 'admin_access_tokens']) {
+      'admin_account_security', 'admin_passkeys', 'admin_auth_challenges', 'admin_access_tokens', 'system_access_tokens']) {
       const { rows } = await db.query('SELECT to_regclass($1)::text AS name', [table]);
       assert.equal(rows[0].name, table, `Migration did not create ${table}`);
     }
