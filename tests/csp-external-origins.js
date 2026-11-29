@@ -233,11 +233,17 @@ function scanHtml(src, file, map) {
 // prose in comments, and `placeholder="https://..."`-style example text never
 // reaches here because attributes are matched by name above.
 function scanScript(src, file, map, lineOffset = 0) {
+  const anchors = [...src.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:node|(?:document|doc)\.createElement)\(\s*['"]a['"]/g)]
+    .map(match => match[1]);
   src.split(/\r?\n/).forEach((line, i) => {
     const trimmed = line.trim();
     if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return;
-    const fetching = line.replace(/\b[A-Za-z_$][\w$.]*\.placeholder\s*=\s*(["'`])https:\/\/[^"'`]*\1/g, '')
+    let fetching = line.replace(/\b[A-Za-z_$][\w$.]*\.placeholder\s*=\s*(["'`])https:\/\/[^"'`]*\1/g, '')
       .replace(/\b[A-Za-z_$][\w$.]*\s*(?:===|!==)\s*(["'`])https:\/\/[^"'`]*\1/g, '');
+    for (const anchor of anchors) {
+      const escaped = anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      fetching = fetching.replace(new RegExp(`\\b${escaped}\\.href\\s*=\\s*(["'\`])https:\\/\\/[^"'\`]*\\1`, 'g'), '');
+    }
     for (const m of fetching.matchAll(/["'`]\s*(https:\/\/[A-Za-z0-9.*-]+)/g)) {
       try { addHost(map, new URL(m[1]).hostname, file, lineOffset + i + 1); } catch { /* not a URL */ }
     }
@@ -261,17 +267,63 @@ ok(!comparisonControl.has('navigation.example'), 'a navigation-origin comparison
 ok(comparisonControl.has('fetch.example'), 'excluding a comparison must not hide a real fetch on the same line');
 ok(!placeholderControl.has('placeholder.example'), 'a script input placeholder is not a network request');
 ok(placeholderControl.has('fetch.example'), 'excluding a placeholder must not hide a real fetch on the same line');
+const anchorControl = new Map();
+scanScript("const help = document.createElement('a'); help.href = 'https://help.example'; fetch('https://fetch.example');", 'control.js', anchorControl);
+ok(!anchorControl.has('help.example'), 'an anchor navigation URL is not a subresource request');
+ok(anchorControl.has('fetch.example'), 'excluding anchor navigation must not hide a fetch on the same line');
+const stylesheetControl = new Map();
+scanScript("const sheet = document.createElement('link'); sheet.href = 'https://styles.example';", 'control.js', stylesheetControl);
+ok(stylesheetControl.has('styles.example'), 'a link stylesheet href remains a subresource request');
+
+const isolated = new Map();
+const frameFile = 'public/ui/calendar.html';
+const isolatedParents = new Map([
+  ['public/js/frost/calendarFrame.js', frameFile],
+  ['public/vendor/calendar-card-pro/calendar-card-pro.js', 'public/js/frost/calendarFrame.js'],
+]);
+const escapedImports = [];
+const frameSource = fs.readFileSync(path.join(ROOT, frameFile), 'utf8');
+const framePolicy = frameSource.match(/<meta\s+http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)?.[1] || '';
+function privateCalendarPolicy(policy) {
+  return ['default-src', 'connect-src'].every(name => {
+    const tokens = directiveTokens(policy, name);
+    return tokens?.length === 1 && tokens[0] === "'none'";
+  }) && ['script-src', 'font-src'].every(name => {
+    const tokens = directiveTokens(policy, name);
+    return tokens?.length === 1 && tokens[0] === "'self'";
+  }) && directiveTokens(policy, 'img-src')?.every(token => ["'self'", 'data:'].includes(token)) === true
+    && directiveTokens(policy, 'style-src')?.every(token => ["'self'", "'unsafe-inline'"].includes(token)) === true;
+}
+ok(privateCalendarPolicy(framePolicy), 'the isolated calendar denies external connections, scripts, fonts and images');
+ok(!privateCalendarPolicy(framePolicy.replace("connect-src 'none'", "connect-src 'none' https://example.com")),
+  'MUST-FAIL: adding an external calendar connection invalidates its privacy boundary');
+ok(!privateCalendarPolicy(framePolicy.replace("img-src 'self' data:", "img-src 'self' data: https://example.com")),
+  'MUST-FAIL: adding an external calendar image invalidates its privacy boundary');
 (function walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) { walk(full); continue; }
     const rel = path.relative(ROOT, full).replace(/\\/g, '/');
     const src = fs.readFileSync(full, 'utf8');
+    if (/\.(?:m?js|html?)$/i.test(entry.name)) {
+      for (const [script, parent] of isolatedParents) {
+        if (rel === script || rel === parent) continue;
+        if (src.includes('/' + path.basename(script))) escapedImports.push(`${rel}: ${script}`);
+      }
+    }
     if (/\.html?$/i.test(entry.name)) scanHtml(src, rel, scanned);
-    else if (/\.m?js$/i.test(entry.name)) scanScript(src, rel, scanned);
+    else if (/\.m?js$/i.test(entry.name)) scanScript(src, rel, isolatedParents.has(rel) ? isolated : scanned);
     else if (/\.css$/i.test(entry.name)) scanCss(src, rel, scanned);
   }
 })(PUBLIC_DIR);
+ok(escapedImports.length === 0, 'calendar scripts are not loaded outside their isolated parent chain',
+  escapedImports.join(', '));
+ok(isolated.has('geocoding-api.open-meteo.com') && isolated.has('www.google.com'),
+  'the calendar scan sees its vendor network attempts instead of silently omitting them');
+for (const [script, parent] of isolatedParents) {
+  ok(fs.readFileSync(path.join(ROOT, parent), 'utf8').includes('/' + path.basename(script)),
+    `${script} is loaded by its declared isolated parent`);
+}
 
 // Anti-vacuous. A scanner that matched nothing would make every assertion below
 // trivially true -- the same silent-green failure as the bug being fixed.
