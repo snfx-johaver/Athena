@@ -1,0 +1,183 @@
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === 'object' && module.exports) module.exports = api;
+  else root.FrostWakeProfiles = api;
+}(typeof globalThis !== 'undefined' ? globalThis : this, function () {
+  'use strict';
+
+  const PERIODS = ['any', 'morning', 'afternoon', 'evening', 'night'];
+  const TOKENS = ['name', 'assistant', 'timeOfDay', 'issueCount', 'repositories', 'hours'];
+  const MODEL_ID = /^(?:builtin|[a-f0-9-]{36}\.onnx)$/;
+  let loading = null;
+
+  function load() {
+    if (!loading) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      loading = fetch('/api/instance/voice/config', {
+        credentials: 'same-origin', cache: 'no-store', signal: controller.signal,
+      })
+      .then(async response => {
+        if (!response.ok) throw new Error(`Wake settings could not be loaded (${response.status})`);
+        const data = await response.json();
+        const config = normalize(data.config);
+        if (config.modelId !== 'builtin' && (!data.model
+          || data.model.id !== config.modelId || data.model.url !== `/uploads/wake/${config.modelId}`)) {
+          throw new Error('Configured wake model is unavailable');
+        }
+        return { config, model: data.model || null };
+      }).catch(error => { loading = null; throw error; }).finally(() => clearTimeout(timer));
+    }
+    return loading;
+  }
+
+  function defaults() {
+    return {
+      modelId: 'builtin', modelPhrase: 'Frost', modelProfileId: 'welcome',
+      github: { enabled: false, repositories: [], hours: 24 },
+      profiles: [
+        {
+          id: 'welcome', title: 'Everyday welcome', phrases: ['Hey {assistant}', '{assistant}'],
+          responses: [
+            { text: 'Good morning, {name}. What shall we make happen today?', period: 'morning', condition: 'always' },
+            { text: 'Morning, {name}! Ready when you are.', period: 'morning', condition: 'always' },
+            { text: 'Good afternoon, {name}. What can I help you with?', period: 'afternoon', condition: 'always' },
+            { text: 'Hello, {name}. How is your afternoon going?', period: 'afternoon', condition: 'always' },
+            { text: 'Good evening, {name}. What is on your mind?', period: 'evening', condition: 'always' },
+            { text: 'Evening, {name}. Let us wrap up something good.', period: 'evening', condition: 'always' },
+            { text: 'Hello, night owl. What can I help you with, {name}?', period: 'night', condition: 'always' },
+            { text: 'Still here, {name}. What do you need?', period: 'night', condition: 'always' },
+          ],
+        },
+        {
+          id: 'briefing', title: 'What is new?', phrases: ['Hey {assistant} what is new', '{assistant} status'],
+          responses: [
+            { text: 'New open GitHub issues in the last {hours} hours: {issueCount}. Repositories: {repositories}.', period: 'any', condition: 'github-issues' },
+            { text: 'Hello, {name}. What would you like to check?', period: 'any', condition: 'always' },
+          ],
+        },
+        {
+          id: 'ready', title: 'A quick hello', phrases: ['Hello {assistant}', 'Are you there {assistant}'],
+          responses: [
+            { text: 'I am here, {name}. What do you need?', period: 'any', condition: 'always' },
+            { text: 'Ready when you are, {name}.', period: 'any', condition: 'always' },
+          ],
+        },
+      ],
+    };
+  }
+
+  function invalid(message) {
+    const error = new Error(message);
+    error.status = 400;
+    throw error;
+  }
+
+  function text(value, limit, label) {
+    if (typeof value !== 'string' || !value.trim() || value.trim().length > limit
+      || /[\u0000-\u001f\u007f]/.test(value)) invalid(`${label} must contain 1-${limit} characters`);
+    return value.trim();
+  }
+
+  function speech(value) {
+    return String(value).normalize('NFKC').toLocaleLowerCase()
+      .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
+  }
+
+  function normalize(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('Wake settings must be an object');
+    if (typeof value.modelId !== 'string' || !MODEL_ID.test(value.modelId)) invalid('Select a stored wake model');
+    const modelPhrase = value.modelId === 'builtin' ? 'Frost' : text(value.modelPhrase, 80, 'Model wake phrase');
+    if (!Array.isArray(value.profiles) || value.profiles.length > 12) invalid('Use at most 12 wake cards');
+    const ids = new Set(), phrases = new Set();
+    const profiles = value.profiles.map(profile => {
+      if (!profile || typeof profile !== 'object') invalid('Wake card is invalid');
+      const id = text(profile.id, 64, 'Wake card id');
+      if (!/^[a-zA-Z0-9_-]+$/.test(id) || ids.has(id)) invalid('Wake card ids must be unique');
+      ids.add(id);
+      if (!Array.isArray(profile.phrases) || profile.phrases.length > 8) invalid('Use at most 8 phrases per card');
+      if (!Array.isArray(profile.responses) || profile.responses.length > 12) invalid('Use at most 12 replies per card');
+      return {
+        id, title: text(profile.title, 80, 'Wake card title'),
+        phrases: profile.phrases.map(phrase => {
+          const clean = text(phrase, 100, 'Wake phrase');
+          if (/\{(?!assistant\})[^}]*\}/.test(clean)) invalid('Wake phrases support only {assistant}');
+          const key = speech(clean);
+          if (!key || phrases.has(key)) invalid('Wake phrases must be distinct');
+          phrases.add(key);
+          return clean;
+        }),
+        responses: profile.responses.map(response => {
+          if (!response || !PERIODS.includes(response.period)
+            || !['always', 'github-issues'].includes(response.condition)) invalid('Reply condition is invalid');
+          const template = text(response.text, 360, 'Reply');
+          for (const token of template.matchAll(/\{([^{}]+)\}/g)) {
+            if (!TOKENS.includes(token[1])) invalid(`Unknown reply token: ${token[1]}`);
+            if (['issueCount', 'repositories'].includes(token[1]) && response.condition !== 'github-issues') {
+              invalid('GitHub tokens require the New GitHub issues condition');
+            }
+          }
+          return { text: template, period: response.period, condition: response.condition };
+        }),
+      };
+    });
+    const modelProfileId = typeof value.modelProfileId === 'string' ? value.modelProfileId : '';
+    if (modelProfileId && !ids.has(modelProfileId)) invalid('Select an existing model reply card');
+    const github = value.github;
+    if (!github || typeof github.enabled !== 'boolean'
+      || !Array.isArray(github.repositories) || github.repositories.length > 5
+      || !Number.isInteger(github.hours) || github.hours < 1 || github.hours > 168) invalid('GitHub briefing settings are invalid');
+    const repositories = [...new Set(github.repositories.map(repository => {
+      const name = text(repository, 200, 'Repository');
+      if (!/^[a-zA-Z0-9][a-zA-Z0-9-]*\/[a-zA-Z0-9_.-]+$/.test(name)) invalid('Use owner/repository names');
+      return name;
+    }))];
+    return { modelId: value.modelId, modelPhrase, modelProfileId, profiles,
+      github: { enabled: github.enabled, repositories, hours: github.hours } };
+  }
+
+  function period(hour) {
+    if (!Number.isInteger(hour) || hour < 0 || hour > 23) invalid('Hour must be between 0 and 23');
+    return hour >= 5 && hour < 12 ? 'morning' : hour < 17 && hour >= 12 ? 'afternoon'
+      : hour >= 17 && hour < 22 ? 'evening' : 'night';
+  }
+
+  function matchProfile(transcript, profiles, assistant) {
+    const heard = speech(transcript);
+    let best = null;
+    for (const profile of profiles) {
+      for (const template of profile.phrases) {
+        const phrase = speech(template.replace(/\{assistant\}/g, () => assistant));
+        if (phrase && (heard === phrase || heard.startsWith(phrase + ' '))
+          && (!best || phrase.length > best.length)) best = { profileId: profile.id, phrase: template, length: phrase.length };
+      }
+    }
+    return best ? { matched: true, profileId: best.profileId, phrase: best.phrase } : null;
+  }
+
+  function selectResponse(profile, hour, context = {}, random = Math.random) {
+    const currentPeriod = period(hour);
+    const eligible = profile.responses.filter(response =>
+      (response.period === 'any' || response.period === currentPeriod)
+      && (response.condition === 'always' || (context.github?.available === true && context.github.issueCount > 0)));
+    if (!eligible.length) return null;
+    const priority = response => (response.condition === 'github-issues' ? 2 : 0) + (response.period === currentPeriod ? 1 : 0);
+    const score = Math.max(...eligible.map(priority));
+    const choices = eligible.filter(response => priority(response) === score);
+    return choices[Math.min(choices.length - 1, Math.max(0, Math.floor(random() * choices.length)))];
+  }
+
+  function render(template, values) {
+    return template.replace(/\{([^{}]+)\}/g, (match, key) =>
+      Object.prototype.hasOwnProperty.call(values, key) ? String(values[key]) : match);
+  }
+
+  function invitation(config, mode, assistant) {
+    if (mode === 'off') return '';
+    if (mode === 'wake-word-model') return config.modelId === 'builtin' ? 'Hey Frost' : config.modelPhrase;
+    const phrase = config.profiles.find(profile => profile.phrases.length)?.phrases[0];
+    return phrase ? phrase.replace(/\{assistant\}/g, () => assistant) : '';
+  }
+
+  return { PERIODS, TOKENS, defaults, normalize, period, matchProfile, selectResponse, render, invitation, load };
+}));

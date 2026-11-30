@@ -406,10 +406,10 @@ check('idle invitation resumes after conversation activity and uses speech captu
   assert.ok(bridge, 'Read the actual voice-to-avatar state bridge');
   const voiceController = { isListening: true, conversationActive: true, preListenerState: 'listening' };
   const context = { window: {}, voiceController, visualResponseControl: { hidden: true }, statusClaimUntil: 0, Date,
-    VOICE_CONFIG: { voiceTriggerMode: 'name-in-transcript' }, assistantText: () => 'Nova' };
+    VOICE_CONFIG: { VOICE_TRIGGER_MODE: 'name-in-transcript' }, assistantText: () => 'Nova' };
   const readState = vm.runInNewContext('() => ({' + bridge[1] + '})', context);
   assert.equal(readState().wakeName, 'Nova');
-  context.VOICE_CONFIG.voiceTriggerMode = 'wake-word-model';
+  context.VOICE_CONFIG.VOICE_TRIGGER_MODE = 'wake-word-model';
   assert.equal(readState().wakeName, 'Frost', 'Renaming must not claim to retrain the fixed wake model');
   assert.equal(readState().inviting, true, 'A completed conversation must not permanently suppress the prompt');
   voiceController.preListenerState = 'capturing';

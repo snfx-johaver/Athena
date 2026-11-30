@@ -5598,18 +5598,44 @@ async function setupVoice() {
   // TRANSITION cannot.
   let lastPreListenerState = null;
 
-  function openWakePanel() {
+  function openWakePanel(profileId) {
     if (panel && orb) {
       panel.classList.add('open');
       orb.style.opacity = '0';
       orb.style.transform = 'scale(0.5)';
       orb.style.pointerEvents = 'none';
     }
-    voiceController.beginConversation();
     if (window._frostSetSpeaking) window._frostSetSpeaking(true);
     setStatus('✨ Wake detected!');
-    // Do not transcribe speaker leakage from the wake acknowledgement itself.
-    voiceController.speak('Hey! What can I help you with?', { allowBargeIn: false });
+    const config = VOICE_CONFIG.WAKE_PROFILES;
+    const selected = profileId || config?.modelProfileId || '';
+    void voiceController.greet(async () => {
+      if (!config) throw new Error('Wake reply settings are unavailable');
+      if (!selected) return '';
+      const hour = new Date().getHours();
+      try {
+        const query = new URLSearchParams({ profile: selected, hour: String(hour) });
+        const response = await sharedFetchWithDeadline('/api/instance/voice/greeting?' + query,
+          { cache: 'no-store', credentials: 'same-origin' }, 4500);
+        if (!response.ok || typeof response.data?.text !== 'string') throw new Error('Wake greeting could not be loaded');
+        if (response.data.warning) console.warn('[Frost] Wake briefing:', response.data.warning);
+        return response.data.text;
+      } catch (error) {
+        console.warn('[Frost] Using local wake replies; briefing request failed:', error.message);
+        const profile = config.profiles.find(item => item.id === selected);
+        const response = profile && window.FrostWakeProfiles.selectResponse(profile, hour);
+        const fallback = response ? window.FrostWakeProfiles.render(response.text, {
+          name: window.FrostPersona.userName(), assistant: window.FrostPersona.assistantName(),
+          timeOfDay: window.FrostWakeProfiles.period(hour), hours: config.github.hours,
+        }) : '';
+        const warning = config.github.enabled && profile?.responses.some(item => item.condition === 'github-issues')
+          ? 'Your GitHub briefing is currently unavailable.' : '';
+        return [fallback, warning].filter(Boolean).join(' ');
+      }
+    }).catch(error => {
+      console.error('[Frost] Wake greeting failed:', error.message);
+      setStatus('Wake greeting unavailable');
+    });
   }
 
   let voiceHistoryClearGeneration = 0;
@@ -5705,13 +5731,16 @@ async function setupVoice() {
       }
     },
 
-    onWakeWord: () => {
+    onWakeWord: (verdict) => {
+      const profileId = typeof verdict?.profileId === 'string'
+        ? verdict.profileId : VOICE_CONFIG.WAKE_PROFILES?.modelProfileId || '';
       if (
         typeof document !== 'undefined'
         && document.body?.dataset.frostStandalone !== 'true'
         && commandCenterEnabled
       ) {
         try {
+          window.sessionStorage.setItem(wakeHandoffKey + ':profile', profileId);
           window.sessionStorage.setItem(wakeHandoffKey, 'pending');
         } catch {
           console.warn('[Frost] Could not preserve wake greeting across navigation');
@@ -5719,7 +5748,7 @@ async function setupVoice() {
         window.location.assign('/frost');
         return;
       }
-      openWakePanel();
+      openWakePanel(profileId);
     },
 
     onHeard: (result) => {
@@ -5901,7 +5930,10 @@ async function setupVoice() {
 
   const visualResponseControl = panel.querySelector('.frost-stop-response');
   const readHologramState = () => ({
-    wakeName: VOICE_CONFIG.voiceTriggerMode === 'wake-word-model' ? 'Frost' : assistantText('Frost'),
+    wakeName: VOICE_CONFIG.VOICE_TRIGGER_MODE === 'wake-word-model'
+      ? VOICE_CONFIG.WAKE_PROFILES?.modelPhrase || 'Frost' : assistantText('Frost'),
+    wakePhrase: VOICE_CONFIG.WAKE_PROFILES && window.FrostWakeProfiles
+      ? window.FrostWakeProfiles.invitation(VOICE_CONFIG.WAKE_PROFILES, VOICE_CONFIG.VOICE_TRIGGER_MODE, assistantText('Frost')) : '',
     name: window._frostGetVisualState ? window._frostGetVisualState() : 'idle',
     muted: voiceController.muted,
     listening: voiceController.isListening || voiceController.isRecording,
@@ -6456,16 +6488,21 @@ async function setupVoice() {
   // it before speaking so refreshes and duplicate startup work cannot greet
   // twice.
   let wakeHandoffPending = false;
+  let wakeHandoffProfile = '';
   if (document.body?.dataset.frostStandalone === 'true') {
     try {
       wakeHandoffPending = window.sessionStorage.getItem(wakeHandoffKey) === 'pending';
-      if (wakeHandoffPending) window.sessionStorage.removeItem(wakeHandoffKey);
+      if (wakeHandoffPending) {
+        wakeHandoffProfile = window.sessionStorage.getItem(wakeHandoffKey + ':profile') || '';
+        window.sessionStorage.removeItem(wakeHandoffKey);
+        window.sessionStorage.removeItem(wakeHandoffKey + ':profile');
+      }
     } catch {
       wakeHandoffPending = false;
     }
   }
   if (wakeHandoffPending) {
-    openWakePanel();
+    openWakePanel(wakeHandoffProfile);
   }
 }
 

@@ -115,6 +115,16 @@ export const VOICE_CONFIG = {
 // Load dynamic config from server (updates VOICE_CONFIG in place)
 export async function loadVoiceConfig() {
   try {
+    if (!globalThis.FrostWakeProfiles) throw new Error('Wake settings module did not load');
+    const wake = await globalThis.FrostWakeProfiles.load();
+    VOICE_CONFIG.WAKE_PROFILES = wake.config;
+    VOICE_CONFIG.WAKE_MODEL = wake.model;
+    VOICE_CONFIG.WAKE_CONFIG_FAILED = false;
+  } catch (error) {
+    VOICE_CONFIG.WAKE_CONFIG_FAILED = true;
+    console.error('[Frost] Wake settings unavailable:', error.message);
+  }
+  try {
     const res = await fetch('/api/ai/config');
     if (res.ok) {
       const cfg = await res.json();

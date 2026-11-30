@@ -47,6 +47,32 @@ function loadOnnxRuntime() {
   return ortReady;
 }
 
+async function validateClassifierSession(session, ort) {
+  if (session.inputNames.length !== 1 || session.outputNames.length !== 1) {
+    throw new Error('Wake classifiers require one input and one output');
+  }
+  const result = await session.run({
+    [session.inputNames[0]]: new ort.Tensor('float32', new Float32Array(16 * 96), [1, 16, 96]),
+  });
+  const score = result[session.outputNames[0]]?.data;
+  if (!score || score.length !== 1 || !Number.isFinite(score[0]) || score[0] < 0 || score[0] > 1) {
+    throw new Error('Wake classifiers must return one finite probability between 0 and 1');
+  }
+}
+
+export async function validateCustomWakeModel(buffer) {
+  const ort = await loadOnnxRuntime();
+  ort.env.wasm.wasmPaths = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.20.0/dist/';
+  ort.env.wasm.numThreads = 1;
+  let session;
+  try {
+    session = await ort.InferenceSession.create(buffer, { executionProviders: ['wasm'] });
+    await validateClassifierSession(session, ort);
+  } finally {
+    if (session) await session.release();
+  }
+}
+
 // Identifies this consumer to the shared AudioHub. Stable, because releasing
 // under a different name than you acquired under leaves the microphone on.
 const AUDIO_CONSUMER_ID = 'wake-word';
@@ -102,7 +128,11 @@ export class WakeWordDetector {
    * @param {Function} [options.onDetected] - Callback(confidence) on detection
    * @param {Function} [options.onAudioLevel] - Callback(rms) on each audio chunk (0-1 range)
    */
-  constructor({ threshold = 0.85, cooldownMs = 2000, consecutiveRequired = 3, warmupMs = 1500, onDetected = () => {}, onAudioLevel = null } = {}) {
+  constructor({ threshold = 0.85, cooldownMs = 2000, consecutiveRequired = 3, warmupMs = 1500, onDetected = () => {}, onAudioLevel = null, model = null } = {}) {
+    if (model && (typeof model.url !== 'string' || !/^\/uploads\/wake\/[a-f0-9-]{36}\.onnx$/.test(model.url))) {
+      throw new Error('Wake model must be a stored same-origin upload');
+    }
+    this.model = model;
     this.threshold = threshold;
     this.cooldownMs = cooldownMs;
     this.consecutiveRequired = consecutiveRequired;
@@ -218,27 +248,33 @@ export class WakeWordDetector {
       ort.env.wasm.numThreads = 1; // Avoid requiring crossOriginIsolated headers
 
       console.log('[WakeWord] Loading ONNX models...');
+      const loadedSessions = [];
       try {
         // Fetch models as ArrayBuffers
         const [melBuf, embBuf, frostBuf, frostDataBuf] = await Promise.all([
           fetch(`${MODELS_BASE}/melspectrogram.onnx`).then(r => { if (!r.ok) throw new Error(`melspectrogram fetch failed: ${r.status}`); return r.arrayBuffer(); }),
           fetch(`${MODELS_BASE}/embedding_model.onnx`).then(r => { if (!r.ok) throw new Error(`embedding_model fetch failed: ${r.status}`); return r.arrayBuffer(); }),
-          fetch(`${MODELS_BASE}/frost.onnx`).then(r => { if (!r.ok) throw new Error(`frost fetch failed: ${r.status}`); return r.arrayBuffer(); }),
-          fetch(`${MODELS_BASE}/frost.onnx.data`).then(r => { if (!r.ok) throw new Error(`frost.onnx.data fetch failed: ${r.status}`); return r.arrayBuffer(); }),
+          fetch(this.model?.url || `${MODELS_BASE}/frost.onnx`).then(r => { if (!r.ok) throw new Error(`wake classifier fetch failed: ${r.status}`); return r.arrayBuffer(); }),
+          this.model ? Promise.resolve(null)
+            : fetch(`${MODELS_BASE}/frost.onnx.data`).then(r => { if (!r.ok) throw new Error(`frost.onnx.data fetch failed: ${r.status}`); return r.arrayBuffer(); }),
         ]);
-        console.log(`[WakeWord] Models fetched: mel=${melBuf.byteLength}B, emb=${embBuf.byteLength}B, frost=${frostBuf.byteLength}B, frostData=${frostDataBuf.byteLength}B`);
+        console.log(`[WakeWord] Models fetched: mel=${melBuf.byteLength}B, emb=${embBuf.byteLength}B, classifier=${frostBuf.byteLength}B, externalData=${frostDataBuf?.byteLength || 0}B`);
         const sessionOpts = { executionProviders: ['wasm'] };
         // Load sequentially to reduce peak memory pressure
         const melspec = await ort.InferenceSession.create(melBuf, sessionOpts);
+        loadedSessions.push(melspec);
         console.log('[WakeWord] melspectrogram model loaded');
         const embedding = await ort.InferenceSession.create(embBuf, sessionOpts);
+        loadedSessions.push(embedding);
         console.log('[WakeWord] embedding model loaded');
         // frost.onnx uses external data file for weights
-        const frostOpts = {
+        const frostOpts = this.model ? sessionOpts : {
           executionProviders: ['wasm'],
           externalData: [{ path: 'frost.onnx.data', data: frostDataBuf }],
         };
         const frost = await ort.InferenceSession.create(frostBuf, frostOpts);
+        loadedSessions.push(frost);
+        if (this.model) await validateClassifierSession(frost, ort);
         console.log('[WakeWord] frost model loaded');
         this.melspecSession = melspec;
         this.embeddingSession = embedding;
@@ -250,6 +286,12 @@ export class WakeWordDetector {
         console.log('[WakeWord] emb inputs:', this.embeddingSession.inputNames, 'outputs:', this.embeddingSession.outputNames);
         console.log('[WakeWord] frost inputs:', this.frostSession.inputNames, 'outputs:', this.frostSession.outputNames);
       } catch (err) {
+        for (const session of loadedSessions) {
+          if (typeof session.release !== 'function') continue;
+          try { await session.release(); } catch (releaseError) {
+            console.error('[WakeWord] Model cleanup failed:', releaseError.message);
+          }
+        }
         console.warn('[WakeWord] Models failed to load — wake word disabled, mic level still active:', err);
         // Recorded, not rethrown. The no-rethrow is deliberate and documented
         // in VoiceController's catch: mic level survives a failed download, so
@@ -459,6 +501,11 @@ export class WakeWordDetector {
         [this.frostSession.inputNames[0]]: frostInput,
       });
       const score = frostResult[this.frostSession.outputNames[0]].data[0];
+      if (!Number.isFinite(score) || score < 0 || score > 1) {
+        this.modelsFailed = true;
+        this.modelsLoaded = false;
+        throw new Error('Wake classifier returned an invalid probability');
+      }
 
       // Log scores periodically to help debug
       if (score > 0.1 || this._chunkCount % 100 === 0) {
@@ -557,7 +604,7 @@ export class WakeWordDetector {
         // at most one; the alternative of a full list is a denial of service on
         // the log for a case that does not arise.
         if (Number.isFinite(rms)) this._window.rmsAtDetection = rms;
-        console.log(`[WakeWord] "Frost" detected! score=${score.toFixed(3)}`);
+        console.log(`[WakeWord] Classifier detected! score=${score.toFixed(3)}`);
 
         // --- Clear the context window, not just the hit counter. The 16 embeddings
         // that just triggered stay in the buffer otherwise, so the very next chunk
@@ -629,6 +676,7 @@ export class WakeWordDetector {
     const elapsed = Date.now() - w.since;
     this._resetWindow();
     return {
+      modelId: this.model ? this.model.url.split('/').pop() : 'builtin',
       chunks: w.chunks,
       warmupChunks: w.warmupChunks,
       maxScore: w.chunks > 0 ? Number(w.maxScore.toFixed(4)) : null,

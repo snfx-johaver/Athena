@@ -22,6 +22,7 @@
   <!-- Admin-specific styles -->
   <link rel="stylesheet" href="/css/admin.css?v=61" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=4" />
+  <link rel="stylesheet" href="/css/wake-configurator.css?v=1" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=9" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
   <link rel="stylesheet" href="/ui/styles/code-rain.css?v=1" />
@@ -819,27 +820,6 @@
               <label for="int-voice-silence-after-speech">Wait after you stop talking (ms)</label>
               <input type="number" id="int-voice-silence-after-speech" class="input" placeholder="1500" min="500" max="5000" step="100" />
               <small class="form-hint">How long <span data-assistant-name>Frost</span> waits after you stop talking before deciding you are finished. <strong>Leave empty for the default of 1500 ms.</strong> Raise it if <span data-assistant-name>Frost</span> cuts you off while you are still thinking mid-sentence; lower it if <span data-assistant-name>Frost</span> feels slow to reply. Normal speech pauses run about 200 ms between words and 500 ms between clauses, so anything near the 500 ms minimum will chop sentences in half. Allowed range is <strong>500–5000 ms</strong> and a value outside it is refused rather than quietly adjusted — 5000 is the ceiling because a recording is force-stopped at 10 seconds regardless, and the wait has to be able to finish first.</small>
-            </div>
-          </div>
-
-          <!-- Wake trigger — what opens the panel when it is closed -->
-          <div class="content-block" data-integration-section="voice">
-            <h3>👂 Wake Trigger</h3>
-            <p class="block-desc">What makes <span data-assistant-name>Frost</span> open the command centre while the panel is closed.</p>
-            <div class="form-group">
-              <label for="int-voice-trigger-mode">Trigger</label>
-              <select id="int-voice-trigger-mode" class="input">
-                <option value="">Default — speech, then confirm by transcript</option>
-                <option value="speech-then-confirm">Speech, then confirm by transcript</option>
-                <option value="wake-word-model">Wake word model (frost.onnx)</option>
-                <option value="off">Off — nothing opens the panel by itself</option>
-              </select>
-              <small class="form-hint"><strong>Speech, then confirm</strong> records detected speech and opens the panel only when the selected transcription provider hears <span data-assistant-name>Frost</span>'s name. Cloud providers receive each recorded utterance and may charge for it. <strong>Wake word model</strong> runs locally but can trigger on background noise; speech-then-confirm is recommended. <strong>Off</strong> leaves manual opening only.</small>
-            </div>
-            <div class="form-group">
-              <label for="int-prelistener-silence">Pre-listener endpoint (ms)</label>
-              <input type="number" id="int-prelistener-silence" class="input" placeholder="600" min="200" max="1500" step="50" />
-              <small class="form-hint">How long the pre-listener waits after speech stops before it sends what it heard for transcription. <strong>Leave empty for the default of 600 ms.</strong> This is <em>not</em> the Turn-Taking value above and changing it does not affect conversation turns: a pre-listener is waiting for two words, a conversation turn is waiting for a sentence, so they are deliberately separate numbers. Allowed range is <strong>200–1500 ms</strong> and a value outside it is refused rather than quietly adjusted. Only applies when the trigger is set to speech-then-confirm.</small>
             </div>
           </div>
 
@@ -2082,8 +2062,29 @@
 
       <div class="panel" id="panel-music">
         <h2>Sound &amp; Music</h2>
-        <p class="panel-desc">Manage background music, playback defaults and the initial microphone state.</p>
+        <p class="panel-desc">Shape how your assistant wakes, greets you and sounds.</p>
         <div class="settings-sections">
+          <div class="content-block">
+            <h3>Wake Experience</h3>
+            <p class="block-desc">Your phrase, the right moment, a personal reply. Phrase-specific cards use speech confirmation; the trained model uses one selected reply card.</p>
+            <div class="form-group">
+              <label for="int-voice-trigger-mode">Wake trigger</label>
+              <select id="int-voice-trigger-mode" class="input">
+                <option value="">Default — speech, then confirm by transcript</option>
+                <option value="speech-then-confirm">Speech, then confirm by transcript</option>
+                <option value="wake-word-model">Wake word model (selected below)</option>
+                <option value="off">Off — nothing opens the panel by itself</option>
+              </select>
+              <small class="form-hint">Speech confirmation uses the phrase cards below and your selected transcription provider. Cloud providers receive recorded utterances and may charge for them. Model mode runs locally and uses the selected trained classifier. Off leaves manual opening only.</small>
+            </div>
+            <div class="form-group">
+              <label for="int-prelistener-silence">Pre-listener endpoint (ms)</label>
+              <input type="number" id="int-prelistener-silence" class="input" placeholder="600" min="200" max="1500" step="50" />
+              <small class="form-hint">How long the pre-listener waits after speech stops before it sends what it heard for transcription. <strong>Leave empty for the default of 600 ms.</strong> This is separate from Turn-Taking: a pre-listener waits for a wake phrase, while a conversation turn waits for a sentence. Allowed range is <strong>200–1500 ms</strong> and a value outside it is refused rather than quietly adjusted. Only applies when the trigger is set to speech-then-confirm.</small>
+            </div>
+            <div id="wake-configurator" class="wake-configurator"></div>
+            <div id="wake-config-status" class="status-msg" role="status" aria-live="polite"></div>
+          </div>
           <div class="content-block">
             <h3>Playback Defaults</h3>
             <div class="form-group">
@@ -2443,6 +2444,7 @@
   <script src="/js/apple-auth.js?v=1"></script>
   <script src="/utils/siteTime.js?v=1"></script>
   <script src="/js/frost/persona.js?v=9"></script>
+  <script src="/js/frost/wakeProfiles.js?v=1"></script>
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=1"></script>
   <script src="/js/admin.js?v=159"></script>
@@ -2451,6 +2453,7 @@
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
   <script src="/js/instance-admin.js?v=11"></script>
+  <script src="/js/wake-configurator.js?v=1"></script>
   <script src="/js/instance-presentation.js?v=9"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->

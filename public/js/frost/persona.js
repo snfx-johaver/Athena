@@ -150,7 +150,7 @@
     return null;
   }
 
-  const api = { configure, greeting, assistantName, systemName, displayText, applyDisplayNames, written, voice, simpleCommandKind, simpleReply };
+  const api = { configure, greeting, userName, assistantName, systemName, displayText, applyDisplayNames, written, voice, simpleCommandKind, simpleReply };
   Object.defineProperty(api, 'core', { enumerable: true, get: core });
   return Object.freeze(api);
 }));

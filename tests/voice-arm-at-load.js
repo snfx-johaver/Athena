@@ -50,6 +50,8 @@ const APP_PATH = path.join(root, 'public/js/app.js');
 const frostSource = fs.readFileSync(FROST_PATH, 'utf8');
 const wwdSource = fs.readFileSync(WWD_PATH, 'utf8');
 const appSource = fs.readFileSync(APP_PATH, 'utf8');
+const controllerSource = fs.readFileSync(path.join(root, 'public/js/frost/VoiceController.js'), 'utf8');
+const wakeProfiles = require('../public/js/frost/wakeProfiles');
 const { resolveDefaults } = require('../lib/featureDefaults');
 
 let passed = 0;
@@ -139,8 +141,8 @@ const ANCHORS = {
   armVoiceAtLoad: 'async function armVoiceAtLoad() {',
   syncVoiceArmed: 'function syncVoiceArmed() {',
   muteVoice: 'function muteVoice() {',
-  openWakePanel: 'function openWakePanel() {',
-  onWakeWord: 'onWakeWord: () => {',
+  openWakePanel: 'function openWakePanel(profileId) {',
+  onWakeWord: 'onWakeWord: (verdict) => {',
 };
 
 const MUTE_READ_FIRST = "const FROST_MUTE_KEY = 'frost:muted';";
@@ -208,13 +210,14 @@ check('command-centre navigation preserves one pending wake greeting', () => {
   const consume = frostSource.indexOf('let wakeHandoffPending = false;');
   assert.ok(ready !== -1 && consume > ready,
     'the standalone page must not consume the wake before voice setup is ready');
-  const handoffBlock = extractBlock(frostSource, 'if (wakeHandoffPending) {');
-  assert.strictEqual((handoffBlock.match(/openWakePanel\(\)/g) || []).length, 1,
+  const handoffBlock = frostSource.slice(consume);
+  assert.strictEqual((handoffBlock.match(/openWakePanel\(wakeHandoffProfile\)/g) || []).length, 1,
     'one wake handoff must enter the shared wake path exactly once');
   const wakePanelBlock = extractBlock(frostSource, ANCHORS.openWakePanel);
-  assert.strictEqual((wakePanelBlock.match(/voiceController\.speak\(/g) || []).length, 1,
+  assert.strictEqual((wakePanelBlock.match(/voiceController\.greet\(/g) || []).length, 1,
     'the shared wake path must produce exactly one greeting');
-  assert.match(wakePanelBlock, /voiceController\.beginConversation\(\);[\s\S]*voiceController\.speak\(/,
+  const greeting = extractBlock(controllerSource, 'async greet(resolveGreeting) {');
+  assert.match(greeting, /this\.beginConversation\(\);[\s\S]*this\._pauseTriggerSources\(\);[\s\S]*await resolveGreeting\(\);[\s\S]*this\.speak\(/,
     'conversation mode must begin before the greeting is spoken');
 });
 
@@ -353,7 +356,9 @@ function buildHarness(source, opts) {
     _setState(k, v) { this._state[k] = v; },
     noteMicPermission() {},
     noteMicFailure() {},
-    beginConversation() { env.conversationBegun = true; },
+    beginConversation() { env.conversationBegun = true; this.conversationActive = true; },
+    _afterSpeaking() {},
+    greet: new Function('return ({' + extractBlock(controllerSource, 'async greet(resolveGreeting) {') + '}).greet;')(),
     speak() { env.spoke = true; },
   };
 
@@ -409,7 +414,7 @@ function buildHarness(source, opts) {
 
   const factory = new Function(
     'voiceController', 'navigator', 'window', 'console', 'localStorage',
-    'panel', 'orb', 'setStatus', '__drain', 'micEnabledByDefault', body,
+    'panel', 'orb', 'setStatus', '__drain', 'micEnabledByDefault', 'VOICE_CONFIG', 'sharedFetchWithDeadline', body,
   );
 
   const drain = async () => {
@@ -418,8 +423,9 @@ function buildHarness(source, opts) {
 
   const api = factory(
     voiceController, fakeNavigator, fakeWindow,
-    { log() {}, warn() {} }, storage,
+    { log() {}, warn() {}, error: console.error }, storage,
     panel, orb, () => {}, drain, options.defaultMicEnabled === true,
+    { WAKE_PROFILES: wakeProfiles.defaults() }, async () => ({ ok: true, data: { text: 'Hello, Reader.' } }),
   );
 
   // The real onWakeWord body, so "the wake word fires" is asserted by the
@@ -428,8 +434,8 @@ function buildHarness(source, opts) {
   const wakeInner = wakeBody.slice(wakeBody.indexOf('{') + 1, wakeBody.lastIndexOf('}'));
   // eslint-disable-next-line no-new-func
   env.onWakeWord = new Function(
-    'panel', 'orb', 'voiceController', 'window', 'setStatus', 'openWakePanel', wakeInner,
-  ).bind(null, panel, orb, voiceController, fakeWindow, () => {}, api.openWakePanel);
+    'panel', 'orb', 'voiceController', 'window', 'setStatus', 'openWakePanel', 'VOICE_CONFIG', 'verdict', wakeInner,
+  ).bind(null, panel, orb, voiceController, fakeWindow, () => {}, api.openWakePanel, { WAKE_PROFILES: wakeProfiles.defaults() });
 
   return { api, env, panel, detector, voiceController, drain };
 }
