@@ -1470,6 +1470,7 @@ snfx-online/
       requirements.txt        CPU-only subtitle processing dependencies
       runner.js               Admission, fixed jobs, resource release and reviewed acceptance
       batches.js              Durable preview-bound batches, pause/cancel and scheduling
+      backups.js              Minimal original-backup ownership and guarded manual purge state
       policy.js               Validated instance scheduling policy shared with Admin
       tracks.js               Probe-backed language retention and exact cleanup previews
       catalogue.js            Explicit incremental filesystem inventory with mount-outage protection
@@ -1477,6 +1478,7 @@ snfx-online/
       devices.js              Explicit player assumptions and unknown-aware compatibility predictions
       process.py              One-shot media/subtitle processing; no Frost fallback
       accept.py               Pinned-directory, no-clobber commit with retained original
+      purge-backup.py         Hash-bound original-only purge with exclusive quarantine
     kometa-runner/
       Dockerfile              Isolated Docker CLI image; web process has no socket
       runner.js               Fixed collections/overlays commands, timeout and cancel

@@ -11,6 +11,12 @@
   const paths = {
     refresh: 'M20 7v5h-5M4 17v-5h5M6 7a7 7 0 0 1 12-1l2 6M18 17a7 7 0 0 1-12 1l-2-6',
     open: 'M14 3h7v7M21 3 10 14M10 3H3v18h18v-7',
+    left: 'm14 6-6 6 6 6',
+    right: 'm10 6 6 6-6 6',
+    download: 'M12 3v12m-5-5 5 5 5-5M5 17v4h14v-4',
+    trash: 'M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7M14 10v7',
+    clear: 'm6 6 12 12M18 6 6 18',
+    folder: 'M3 7V4h6l2 3h10v14H3Z',
     play: 'm8 5 11 7-11 7Z',
     pause: 'M8 5v14M16 5v14',
     search: 'm16 16 5 5M18 10a8 8 0 1 1-16 0 8 8 0 0 1 16 0',
@@ -24,6 +30,33 @@
   };
   function icon(name) {
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${paths[name] || paths.info}"/></svg>`;
+  }
+  function replacePanel(panel, html, configure) {
+    const active = root.document?.activeElement;
+    const focused = active && panel.contains?.(active) ? active : null;
+    const label = focused?.getAttribute('aria-label');
+    const name = focused?.getAttribute('name');
+    const identity = Object.entries(focused?.dataset || {});
+    const value = focused?.value;
+    const start = focused?.selectionStart, end = focused?.selectionEnd;
+    const expanded = new Map([...panel.querySelectorAll('details[data-mb-batch]')]
+      .map(detail => [detail.dataset.mbBatch, detail.open]));
+    panel.innerHTML = html;
+    for (const detail of panel.querySelectorAll('details[data-mb-batch]')) {
+      if (expanded.has(detail.dataset.mbBatch)) detail.open = expanded.get(detail.dataset.mbBatch);
+    }
+    configure?.();
+    if (!focused) return;
+    const replacement = [...panel.querySelectorAll('[aria-label], [name]')].find(candidate =>
+      candidate.tagName === focused.tagName && identity.every(([key, value]) => candidate.dataset?.[key] === value) && (label
+        ? candidate.getAttribute('aria-label') === label : name && candidate.getAttribute('name') === name));
+    if (replacement && !replacement.disabled) {
+      if (name && typeof value === 'string') replacement.value = value;
+      replacement.focus({ preventScroll: true });
+      if (Number.isInteger(start) && Number.isInteger(end)) replacement.setSelectionRange?.(start, end);
+    } else {
+      panel.querySelector('[data-mp-refresh], [data-mb-refresh]')?.focus({ preventScroll: true });
+    }
   }
   function button(label, name, attributes) {
     return `<button type="button" class="me-icon" aria-label="${escape(label)}" title="${escape(label)}" ${attributes}>${icon(name)}</button>`;
@@ -290,7 +323,7 @@
       control.innerHTML = icon(name);
     }
   }
-  const api = { render, chart, enhance, icon };
+  const api = { render, chart, enhance, icon, replacePanel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXMediaExecutive = api;
 })(typeof window !== 'undefined' ? window : globalThis);

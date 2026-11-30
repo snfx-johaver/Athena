@@ -4553,6 +4553,7 @@
     document.getElementById('int-media-daily-limit').value = policy.dailyLimit === null ? '' : policy.dailyLimit;
     document.getElementById('int-media-runtime-hours').value = policy.maxRuntimeHours === undefined ? 0 : policy.maxRuntimeHours;
     document.getElementById('int-media-stall-minutes').value = policy.stallMinutes === undefined ? 60 : policy.stallMinutes;
+    document.getElementById('int-media-input-read-rate').value = policy.inputReadRate ?? 2;
     document.getElementById('int-media-concurrency').value = policy.concurrency;
     document.getElementById('int-media-time-zone').value = policy.timeZone;
     document.getElementById('int-media-automatic').checked = policy.automatic;
@@ -4589,6 +4590,7 @@
       dailyLimit: dailyLimit === '' ? null : Number(dailyLimit),
       maxRuntimeHours: Number(runtimeHours),
       stallMinutes: Number(stallMinutes),
+      inputReadRate: Number(document.getElementById('int-media-input-read-rate').value),
       concurrency: Number(document.getElementById('int-media-concurrency').value),
       timeZone: document.getElementById('int-media-time-zone').value.trim(),
       automatic: document.getElementById('int-media-automatic').checked,

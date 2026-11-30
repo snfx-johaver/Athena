@@ -6,6 +6,13 @@ from pathlib import Path
 import stat
 import sys
 
+CHUNK_BYTES = 1024 * 1024
+IO_WINDOW_BYTES = 16 * CHUNK_BYTES
+
+
+def release_pages(descriptor, offset, length):
+    os.posix_fadvise(descriptor, offset, length, os.POSIX_FADV_DONTNEED)
+
 
 def checksum(directory, name):
     descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=directory)
@@ -14,9 +21,17 @@ def checksum(directory, name):
         if not stat.S_ISREG(info.st_mode):
             raise ValueError("Acceptance requires regular files")
         result = hashlib.sha256()
-        with os.fdopen(os.dup(descriptor), "rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+        offset, pending = 0, 0
+        with os.fdopen(os.dup(descriptor), "rb", buffering=0) as stream:
+            for chunk in iter(lambda: stream.read(CHUNK_BYTES), b""):
                 result.update(chunk)
+                pending += len(chunk)
+                if pending >= IO_WINDOW_BYTES:
+                    release_pages(descriptor, offset, pending)
+                    offset += pending
+                    pending = 0
+            if pending:
+                release_pages(descriptor, offset, pending)
         return result.hexdigest(), info
     finally:
         os.close(descriptor)
@@ -45,11 +60,23 @@ def stage_output(directory, file):
             raise ValueError("Reviewed output must be a regular file")
         destination = os.open("output", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW,
                               0o600, dir_fd=directory)
-        with os.fdopen(destination, "wb") as target, os.fdopen(os.dup(descriptor), "rb") as source:
-            for chunk in iter(lambda: source.read(1024 * 1024), b""):
+        offset, pending = 0, 0
+        with os.fdopen(destination, "wb") as target, os.fdopen(os.dup(descriptor), "rb", buffering=0) as source:
+            for chunk in iter(lambda: source.read(CHUNK_BYTES), b""):
                 target.write(chunk)
+                pending += len(chunk)
+                if pending >= IO_WINDOW_BYTES:
+                    target.flush()
+                    os.fsync(target.fileno())
+                    release_pages(target.fileno(), offset, pending)
+                    release_pages(descriptor, offset, pending)
+                    offset += pending
+                    pending = 0
             target.flush()
             os.fsync(target.fileno())
+            if pending:
+                release_pages(target.fileno(), offset, pending)
+                release_pages(descriptor, offset, pending)
     finally:
         os.close(descriptor)
 
@@ -111,6 +138,7 @@ def commit(value):
         # link is exclusive: a new concurrent destination is never overwritten.
         os.link("output", value["target"], src_dir_fd=backup, dst_dir_fd=parent, follow_symlinks=False)
         os.unlink("output", dir_fd=backup)
+        os.fsync(backup)
         os.fsync(parent)
         return {"applied": True, "backup": value["backup"] if target_info else None}
     except Exception:

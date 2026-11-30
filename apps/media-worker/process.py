@@ -48,6 +48,13 @@ def execution_limits():
     return tuple(values)
 
 
+def input_read_rate():
+    value = os.environ.get("MEDIA_INPUT_READ_RATE", "2")
+    if value not in ("2", "4"):
+        raise ValueError("Choose bounded 2x or 4x processor input pacing")
+    return value
+
+
 @contextmanager
 def progress_watchdog():
     runtime, stall = execution_limits()
@@ -336,7 +343,7 @@ def encode(operation, info, gpu):
     args = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "warning", "-threads", "2", "-filter_threads", "1"]
     if operation == "hdr-to-sdr":
         args += ["-init_hw_device", "vulkan=media:0", "-filter_hw_device", "media"]
-    args += ["-readrate", "2", "-i", str(SOURCE),
+    args += ["-readrate", input_read_rate(), "-i", str(SOURCE),
             "-map", "0", "-map_metadata", "0", "-map_chapters", "0", "-c", "copy"]
     cleanup_plan = None
     hdr_metadata = None
@@ -596,7 +603,7 @@ def dolby_transcode(info):
     params = ["pools=2", "frame-threads=1", "lookahead-threads=1", "rc-lookahead=8", "ref=2"]
     params += hdr_parameters(static)
     args = ["ffmpeg", "-hide_banner", "-nostdin", "-v", "warning", "-threads", "2", "-filter_threads", "1",
-            "-readrate", "2", "-i", str(SOURCE), "-map", "0:v:0", "-c:v", "libx265",
+            "-readrate", input_read_rate(), "-i", str(SOURCE), "-map", "0:v:0", "-c:v", "libx265",
             "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p10le", "-dolbyvision", "0",
             "-x265-params", ":".join(params), "-fps_mode:v", "passthrough", "-threads:v", "2"]
     for key, option in (("color_primaries", "-color_primaries"), ("color_transfer", "-color_trc"),

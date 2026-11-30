@@ -12,12 +12,15 @@ const { promisify } = require('node:util');
 const { createBatches, previewEvidence } = require('./batches');
 const tracks = require('./tracks');
 const { createCatalogue } = require('./catalogue');
+const { createBackups } = require('./backups');
 const { fileStamp } = require('./metadata');
 const { DEFAULT_POLICY, validatePolicy } = require('./policy');
 const execute = promisify(execFile);
 const ID = /^[a-f0-9]{32}$/;
+const OWNER = /^[a-f0-9]{64}$/;
 const OPERATIONS = new Set(['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr', 'remux', 'remuxclean', 'dv7-to-p8', 'subtitle-pipeline', 'extract', 'transcribe', 'clean', 'translate', 'sync']);
 const ENCODERS = new Set(['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr']);
+const SETTLED = new Set(['accepted', 'declined', 'failed', 'canceled']);
 
 function reject(message, status = 400) { return Object.assign(new Error(message), { status }); }
 function inside(root, file) {
@@ -47,10 +50,13 @@ async function atomic(file, value) {
       if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= 5) throw error;
       await new Promise(resolve => setTimeout(resolve, 20 * (attempt + 1)));
     }
-    if (process.platform !== 'win32') {
-      const directory = await fs.open(path.dirname(file), 'r');
-      try { await directory.sync(); } finally { await directory.close(); }
-    }
+  }
+  await syncDirectory(path.dirname(file));
+}
+async function syncDirectory(directory) {
+  if (process.platform !== 'win32') {
+    const handle = await fs.open(directory, 'r');
+    try { await handle.sync(); } finally { await handle.close(); }
   }
 }
 async function regular(file) {
@@ -62,8 +68,10 @@ function project(job) {
   return {
     id: job.id, title: job.title, operation: job.operation, status: job.status, phase: job.phase,
     percent: job.percent ?? null, profile: job.profile, language: job.language, limits: job.limits || null,
+    reportedAt: job.progressUpdatedAt || null,
     createdAt: job.createdAt, finishedAt: job.finishedAt || null,
     message: job.message || null,
+    acceptanceRefused: job.acceptanceRefused === true,
     result: job.result ? { sourceBytes: job.result.sourceBytes, outputBytes: job.result.outputBytes,
       sourceSha256: job.result.sourceSha256, outputSha256: job.result.outputSha256,
       metrics: job.result.metrics, elapsedSeconds: job.result.elapsedSeconds } : null,
@@ -118,7 +126,10 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     if (records.size >= 128 && !records.has(job.id)) records.delete(records.keys().next().value);
     records.set(job.id, JSON.stringify(job));
   };
-  let active = null, batchPending = () => false;
+  let active = null, batchPending = () => false, historyGuard = () => null, receiptGeneration = 0;
+  let backupGuard = () => 'Batch dependency state is not yet confirmed.', backupReferences = () => true;
+  let backupGuardRevision = () => null;
+  const backups = createBackups(config, { write: atomic, sync: syncDirectory });
   const inspectionMarker = path.join(config.state, 'inspection.json');
   const catalogue = createCatalogue({ directory: config.state, roots: config.roots,
     probe: inspect, isBusy: () => Boolean(active) || batchPending() });
@@ -126,13 +137,185 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
   async function save(job) { await atomic(recordPath(job.id), job); remember(job); }
   async function read(id) {
     if (!ID.test(id)) throw reject('Invalid job identity');
-    if (records.has(id)) return JSON.parse(records.get(id));
+    if (active?.job?.id === id && records.has(id)) return reported(JSON.parse(records.get(id)));
+    const generation = receiptGeneration;
     let job;
-    try { job = JSON.parse(await fs.readFile(recordPath(id), 'utf8')); }
+    try { job = (await receipt(id)).job; }
     catch (error) { if (error.code === 'ENOENT') throw reject('Job not found', 404); throw error; }
     if (job.id !== id) throw reject('Job receipt identity changed', 409);
+    if (generation !== receiptGeneration) return read(id);
     remember(job);
     return job;
+  }
+  function reported(job) {
+    return active?.kind === 'acceptance' && active.job.id === job.id && job.status === 'accepted'
+      ? { ...job, status: 'accepting', phase: 'acceptance-finalizing', percent: null } : job;
+  }
+  async function receipt(id) {
+    const file = recordPath(id);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const before = fileStamp(await fs.lstat(file, { bigint: true }));
+      const text = await fs.readFile(file, 'utf8');
+      const after = fileStamp(await fs.lstat(file, { bigint: true }));
+      if (JSON.stringify(before) !== JSON.stringify(after)) continue;
+      const job = JSON.parse(text);
+      if (job.id !== id) throw reject('Job receipt identity changed', 409);
+      return { job, stamp: after, revision: crypto.createHash('sha256').update(text).digest('hex') };
+    }
+    throw reject('Job receipt changed repeatedly; refresh history', 409);
+  }
+  function historyReason(job, lock) {
+    if (active && active !== lock) return 'A media operation or its cleanup is still active. Wait for it to settle.';
+    if (!SETTLED.has(job.status)) return job.status === 'review'
+      ? 'Held output needs an explicit accept or decline decision.'
+      : job.status === 'interrupted' ? 'Interrupted execution or acceptance needs inspection; its outcome is unconfirmed.'
+        : 'This job has not settled.';
+    if (!Number.isFinite(Date.parse(job.finishedAt))) return 'No confirmed completion time is recorded.';
+    if (['failed', 'canceled'].includes(job.status) && job.result) return 'Retained output evidence needs inspection.';
+    return historyGuard(job);
+  }
+  async function receiptInventory() {
+    const names = (await fs.readdir(config.state)).filter(name => /^[a-f0-9]{32}\.json$/.test(name)).sort();
+    if (names.length > 20000) throw reject('Job receipt inventory exceeds its supported bound; inspect private history', 409);
+    const entries = [];
+    for (const name of names) entries.push(await receipt(name.slice(0, -5)));
+    const revision = crypto.createHash('sha256').update(JSON.stringify(entries.map(entry =>
+      [entry.job.id, entry.revision, entry.stamp]))).digest('hex');
+    return { entries, revision };
+  }
+  function backupContext(inventory) {
+    return { revision: [inventory.revision, backupGuardRevision()], reason: record => {
+      if (active || catalogue.running()) return 'A Media operation or cleanup is active; wait for it to settle.';
+      const location = backups.paths(record);
+      const dependent = inventory.entries.map(entry => entry.job).find(job =>
+        (job.id === record.id && job.status !== 'accepted')
+        || job.id !== record.id && (job.source?.provider === record.source || job.source?.local === location.source
+          || job.target === location.target) && (!SETTLED.has(job.status)
+            || ['failed', 'canceled'].includes(job.status) && job.result));
+      return dependent ? 'Unsettled execution, review or acceptance depends on this file. Preserve the original backup.'
+        : backupGuard(record);
+    } };
+  }
+  async function backupSnapshot(ids, inventory) {
+    inventory ||= await receiptInventory();
+    const jobs = new Map(inventory.entries.map(entry => [entry.job.id, entry.job]));
+    const context = backupContext(inventory);
+    const entries = await Promise.all(ids.map(id => backups.describe(id, jobs.get(id), context)));
+    return { entries, revision: backups.revision(entries), inventory };
+  }
+  async function backupStatuses(ids, inventory) {
+    const snapshot = await backupSnapshot([...new Set(ids)], inventory);
+    return { backups: snapshot.entries.map(entry => entry.public), revision: snapshot.revision };
+  }
+  async function listBackups(owner, query = {}) {
+    if (!OWNER.test(owner || '')) throw reject('Authenticated operator required', 403);
+    if (Object.keys(query).some(key => key !== 'page') || !/^[1-9]\d{0,2}$/.test(query.page || '1')
+        || Number(query.page || 1) > 667) throw reject('Choose a valid backup page', 400);
+    const inventory = await receiptInventory();
+    const ids = [...new Set([...await backups.names(), ...inventory.entries.filter(entry => entry.job.backup)
+      .map(entry => entry.job.id)])].sort().reverse();
+    if (ids.length > 20000) throw reject('Backup ownership inventory exceeds its supported bound');
+    const page = Number(query.page || 1);
+    return { ...await backupStatuses(ids.slice((page - 1) * 30, page * 30), inventory),
+      total: ids.length, page, pageSize: 30 };
+  }
+  async function processorContainers() {
+    try {
+      const { stdout } = await command('docker', ['container', 'ls', '--all', '--format', '{{json .}}'],
+        { timeout: 10000, maxBuffer: 1024 * 1024 });
+      if (typeof stdout !== 'string') throw Error('Container inventory missing');
+      const rows = stdout.trim() ? stdout.trim().split(/\r?\n/).map(line => JSON.parse(line)) : [];
+      if (rows.some(row => !row || !/^[a-f0-9]{12,64}$/.test(row.ID || '') || typeof row.Names !== 'string'
+          || !row.Names || typeof row.Labels !== 'string')) throw Error('Container inventory invalid');
+      return rows;
+    } catch (error) {
+      console.error('Media container inventory failed:', error.message);
+      throw reject('Processor container inventory could not be confirmed. No cleanup started.', 503);
+    }
+  }
+  async function purgeBackups(input, owner, ids, dependencyGuard) {
+    if (!OWNER.test(owner || '')) throw reject('Authenticated operator required', 403);
+    if (!input || input.confirm !== true || Object.keys(input).some(key => !['action', 'id', 'revision', 'confirm'].includes(key))
+        || !['purge', 'purge-batch'].includes(input.action) || !ID.test(input.id || '')
+        || !/^[a-f0-9]{64}$/.test(input.revision || '') || !Array.isArray(ids) || ids.length > 500
+        || ids.some(id => !ID.test(id))) throw reject('Confirm exact backups and their current revision', 400);
+    ids = [...new Set(ids)];
+    if (input.action === 'purge' && (ids.length !== 1 || ids[0] !== input.id)) throw reject('Select the exact original backup', 400);
+    if (active || catalogue.running()) throw reject('A Media operation is active. No backup purge started.');
+    const snapshot = await backupSnapshot(ids);
+    const revision = input.action === 'purge' ? snapshot.entries[0]?.public.revision : snapshot.revision;
+    if (revision !== input.revision) throw reject('Backup or dependency evidence changed. Refresh before purging.');
+    const containers = await processorContainers();
+    const eligible = snapshot.entries.filter(entry => {
+      if (!entry.public.eligible) return false;
+      const location = backups.paths(entry.record);
+      const related = new Set([entry.record.id, ...snapshot.inventory.entries.filter(({ job }) =>
+        job.source?.provider === entry.record.source || job.source?.local === location.source || job.target === location.target)
+        .map(({ job }) => job.id)]);
+      return !containers.some(row => [...related].some(id => row.Names.split(',').includes(containerName(id))
+        || row.Labels.split(',').includes('athena.media.job=' + id)));
+    });
+    if (!eligible.length) throw reject(snapshot.entries[0]?.public.reason
+      || 'No eligible backups. Current dependencies or retained processor containers protect them.');
+    if (active || catalogue.running()) throw reject('A Media operation started during inspection. No backup purge started.');
+    const lock = { kind: 'backup-purge', abort: new AbortController() };
+    const operationId = crypto.randomBytes(16).toString('hex');
+    active = lock;
+    const prepared = [];
+    try {
+      if (backups.revision((await backupSnapshot(ids)).entries) !== snapshot.revision) {
+        throw reject('Backup evidence changed during container inspection; nothing purged.');
+      }
+      // The reservation itself changes protection, not the file/revision evidence.
+      const guards = await dependencyGuard();
+      for (const entry of eligible) prepared.push(await backups.pending(entry, operationId));
+      lock.promise = (async () => {
+        let settled = false;
+        try {
+          for (let index = 0; index < prepared.length; index++) {
+            const record = prepared[index];
+            try {
+              lock.abort.signal.throwIfAborted();
+              const location = backups.paths(record);
+              const receipt = snapshot.inventory.entries.find(entry => entry.job.id === record.id);
+              const result = await command('python3', [path.join(__dirname, 'purge-backup.py'), JSON.stringify({
+                ...record, directory: location.parent,
+                guards: [...guards, await backups.guard(record), ...(receipt
+                  ? [{ file: recordPath(record.id), sha256: receipt.revision }] : [])],
+              })], { timeout: 3600000, maxBuffer: 4096, signal: lock.abort.signal });
+              const value = JSON.parse(result.stdout);
+              if (value.purged !== true || value.bytes !== record.originalBytes
+                  || value.currentFilesPreserved !== true || value.heldOutputsPreserved !== true) {
+                throw reject('No valid backup purge confirmation returned');
+              }
+              await backups.finish(record);
+            } catch (error) {
+              console.error('Media backup purge not confirmed:', error.message);
+              await backups.finish(record, error);
+              for (const remaining of prepared.slice(index + 1)) {
+                await backups.unattempted(remaining);
+              }
+              break;
+            }
+          }
+          settled = true;
+        } finally { if (settled && active === lock) active = null; }
+      })();
+      lock.promise.catch(error => { console.error('Media backup purge persistence failed:', error.message); });
+      return { operationId, state: 'checking', selected: prepared.length, protected: ids.length - prepared.length,
+        currentFilesPreserved: true, heldOutputsPreserved: true };
+    } catch (error) {
+      for (const record of prepared) await backups.finish(record, error);
+      if (active === lock) active = null;
+      throw error;
+    }
+  }
+  async function pruneBackups() {
+    await backups.prune(async id => {
+      if (backupReferences(id)) return true;
+      try { await fs.lstat(recordPath(id)); return true; }
+      catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+    });
   }
   async function resolveSource(providerPath) {
     if (typeof providerPath !== 'string' || providerPath.length > 2000 || /[\0\r\n]/.test(providerPath)) {
@@ -171,6 +354,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       await fs.unlink(inspectionMarker);
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
     await catalogue.init();
+    await backups.init();
     for (const name of await fs.readdir(config.state)) {
       if (!/^[a-f0-9]{32}\.json$/.test(name)) continue;
       const job = await read(name.slice(0, -5));
@@ -188,12 +372,17 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
   }
   async function list(owner, query) {
     if (!/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Authenticated job owner required', 403);
-    const names = (await fs.readdir(config.state)).filter(name => /^[a-f0-9]{32}\.json$/.test(name));
-    if (names.length > 20000) throw reject('Job receipt inventory exceeds its supported bound; inspect private history', 409);
-    const jobs = [];
-    for (const name of names) jobs.push(project(await read(name.slice(0, -5))));
+    const inventory = await receiptInventory();
+    const jobs = await Promise.all(inventory.entries.map(async ({ job, revision }) => {
+      const reason = historyReason(job) || await backupHistoryReason(job);
+      return { ...project(reported(job)), history: { removable: !reason, reason, revision } };
+    }));
     jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    if (!query) return jobs.slice(0, 30);
+    const decorate = async selected => {
+      const owned = await backupStatuses(selected.map(job => job.id), inventory);
+      return selected.map((job, index) => ({ ...job, backup: owned.backups[index] }));
+    };
+    if (!query) return decorate(jobs.slice(0, 30));
     if (Object.keys(query).some(key => !['page', 'q', 'status', 'operation'].includes(key))
         || query.q && (typeof query.q !== 'string' || query.q.length > 120)
         || query.status && !['starting', 'running', 'review', 'accepted', 'declined', 'failed', 'canceled', 'interrupted', 'accepting'].includes(query.status)
@@ -204,7 +393,83 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       && (!query.operation || job.operation === query.operation)
       && (!query.q || job.id === query.q || job.title.toLowerCase().includes(query.q.toLowerCase())));
     const page = Number(query.page || 1);
-    return { jobs: selected.slice((page - 1) * 30, page * 30), total: selected.length, page, pageSize: 30 };
+    return { jobs: await decorate(selected.slice((page - 1) * 30, page * 30)), total: selected.length, page, pageSize: 30,
+      historyRevision: inventory.revision, removableCount: jobs.filter(job => job.history.removable).length };
+  }
+  async function backupHistoryReason(job) {
+    if (!job.backup) return null;
+    try {
+      const ownership = await backups.read(job.id, job);
+      return ['pending', 'checking', 'unconfirmed'].includes(ownership?.state)
+        ? 'Backup or acceptance completion is unconfirmed; preserve its receipt until inspected.' : null;
+    } catch (error) { if (error.status) return error.message; throw error; }
+  }
+  async function removeHistory(input, owner, verifyDependencies) {
+    if (!/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Authenticated operator required', 403);
+    if (!input || input.confirm !== true || Object.keys(input).some(key => !['action', 'id', 'revision', 'confirm'].includes(key))
+        || !['remove', 'clear-finished'].includes(input.action) || !/^[a-f0-9]{64}$/.test(input.revision || '')
+        || (input.action === 'remove' ? !ID.test(input.id || '') : input.id !== undefined)) {
+      throw reject('Confirm an exact history removal and its current revision');
+    }
+    if (active || catalogue.running()) throw reject('A media operation, inspection or cleanup is still active. No history removed.', 409);
+    const lock = { history: true, abort: new AbortController() };
+    active = lock;
+    let removed = 0;
+    try {
+      if (await fs.realpath(config.state) !== config.state) throw reject('Private receipt directory identity changed', 409);
+      const before = await receiptInventory();
+      const selected = input.action === 'remove' ? before.entries.filter(entry => entry.job.id === input.id) : before.entries;
+      if (!selected.length && input.action === 'remove') throw reject('Job history record not found; refresh history', 409);
+      if ((input.action === 'remove' ? selected[0].revision : before.revision) !== input.revision) {
+        throw reject('History changed after confirmation. Refresh before removing records.', 409);
+      }
+      const candidates = selected.filter(entry => !historyReason(entry.job, lock));
+      if (input.action === 'remove' && !candidates.length) throw reject(historyReason(selected[0].job, lock), 409);
+      let protectedCount = selected.length - candidates.length;
+      if (candidates.length) {
+        // Read-only container evidence: history cleanup never stops a process or clears a lock.
+        const containers = await processorContainers();
+        const after = await receiptInventory();
+        if (before.revision !== after.revision) throw reject('History changed during inspection; no history removed', 409);
+        await verifyDependencies();
+        for (const entry of candidates) {
+          const job = entry.job;
+          const reason = historyReason(job, lock) || await backupHistoryReason(job) || (containers.some(row =>
+            row.Names.split(',').includes(containerName(job.id))
+            || row.Labels.split(',').includes('athena.media.job=' + job.id))
+            ? 'A processor container is still retained for this job. Inspect and settle it separately.' : null);
+          if (reason) {
+            if (input.action === 'remove') throw reject(reason, 409);
+            protectedCount++; continue;
+          }
+          await verifyDependencies();
+          lock.abort.signal.throwIfAborted();
+          const current = await receipt(job.id);
+          if (current.revision !== entry.revision || JSON.stringify(current.stamp) !== JSON.stringify(entry.stamp)) {
+            throw reject('History changed during removal; refresh to inspect the remaining records', 409);
+          }
+          lock.abort.signal.throwIfAborted();
+          await backups.capture(job);
+          const retained = await receipt(job.id);
+          if (retained.revision !== entry.revision || JSON.stringify(retained.stamp) !== JSON.stringify(entry.stamp)) {
+            throw reject('History changed while preserving backup ownership; nothing further removed.');
+          }
+          await fs.unlink(recordPath(job.id));
+          receiptGeneration++;
+          records.delete(job.id);
+          removed++;
+        }
+        await syncDirectory(config.state);
+        await pruneBackups();
+      }
+      return { removed, protected: protectedCount, filesPreserved: true };
+    } catch (error) {
+      if (removed) {
+        console.error('Media history cleanup incomplete:', error.message);
+        throw reject(`History cleanup incomplete: ${removed} records removed. Refresh to inspect remaining history. Files were not removed.`, 503);
+      }
+      throw error;
+    } finally { if (active === lock) active = null; }
   }
   async function authorized(id, owner) {
     if (!/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Authenticated operator required', 403);
@@ -332,7 +597,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       for (const name of receipts) {
         const previous = await read(name.slice(0, -5));
         if (previous.source.provider === input.source && previous.operation === input.operation
-            && ['starting', 'running', 'review', 'accepting'].includes(previous.status)) {
+            && ['starting', 'running', 'review', 'accepting', 'interrupted'].includes(previous.status)) {
           throw reject('This file and operation already have an unresolved receipt; review it before starting again', 409);
         }
       }
@@ -367,7 +632,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       if (existing) await regular(target);
       const job = { id: current.id, owner, title: input.title, operation: input.operation, language: input.language,
         profile: encoding ? 'nvenc-1080-sdr' : 'cpu', createdAt: now(), status: 'starting', phase: 'preparing',
-        limits: { maxRuntimeHours: policy.maxRuntimeHours, stallMinutes: policy.stallMinutes },
+        limits: { maxRuntimeHours: policy.maxRuntimeHours, stallMinutes: policy.stallMinutes, inputReadRate: policy.inputReadRate },
         source, expectedSource: expectedSource || cleanupPlan?.sourcePin, trackPlan: cleanupPlan,
         subtitle, expectedSubtitle, subtitleLanguage: input.subtitleLanguage,
         sourceLanguage: input.sourceLanguage, stages: input.stages, directory, target,
@@ -394,7 +659,8 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     else if (job.sourceLanguage) args.push('-e', 'MEDIA_SUBTITLE_SOURCE_LANGUAGE=' + job.sourceLanguage);
     if (job.stages) args.push('-e', 'MEDIA_SUBTITLE_STAGES=' + JSON.stringify(job.stages));
     args.push('-e', 'MEDIA_MAX_RUNTIME_SECONDS=' + job.limits.maxRuntimeHours * 3600,
-      '-e', 'MEDIA_STALL_SECONDS=' + job.limits.stallMinutes * 60);
+      '-e', 'MEDIA_STALL_SECONDS=' + job.limits.stallMinutes * 60,
+      '-e', 'MEDIA_INPUT_READ_RATE=' + (job.limits.inputReadRate ?? 2));
     if (job.profile === 'nvenc-1080-sdr') {
       args.push('--gpus', 'device=0', '-e', 'NVIDIA_DRIVER_CAPABILITIES=compute,video,utility');
     }
@@ -404,7 +670,15 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
   async function removeContainer(current, timeout = 20000) {
     if (current.containerRemoved) return;
     if (current.removing) return current.removing;
-    current.removing = command('docker', ['rm', '-f', '-v', containerName(current.id)], { timeout, maxBuffer: 4096 })
+    current.removing = (async () => {
+      try {
+        return await command('docker', ['rm', '-f', '-v', containerName(current.id)], { timeout, maxBuffer: 4096 });
+      } catch (error) {
+        if (error.code !== 'EAGAIN') throw error;
+        await new Promise(resolve => setTimeout(resolve, 250));
+        return command('docker', ['rm', '-f', '-v', containerName(current.id)], { timeout, maxBuffer: 4096 });
+      }
+    })()
       .catch(error => { if (!String(error.stderr).includes('No such container')) throw error; })
       .then(() => { current.containerRemoved = true; current.containerCreated = false; });
     try { await current.removing; }
@@ -435,7 +709,6 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       }
     };
     const stop = reason => !observing || current.canceled ? Promise.resolve() : stopContainer(current, reason).catch(error => {
-      current.reason = 'Worker stop could not be confirmed';
       console.error('Media stop failed:', error.message);
     });
     try {
@@ -484,7 +757,10 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
               if (!observing || current.canceled) return;
               if (capacity.freeMiB < 768) await stop('GPU reserve fell below 768 MiB; only this media job was stopped');
             }
-          } catch { await stop('Resource capacity could not be observed; only this media job was stopped'); }
+          } catch (error) {
+            console.error('Media capacity observation failed:', error.message);
+            await stop('Resource capacity could not be observed; only this media job was stopped');
+          }
         })().finally(() => { checking = null; });
       }, job.profile === 'nvenc-1080-sdr' ? 500 : 2000);
       await snapshot(job.source.local, path.join(job.directory, 'source'), current.abort.signal, job.expectedSource,
@@ -522,6 +798,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
           try { value = JSON.parse(line); } catch { continue; }
           if (!/^[a-z-]{1,40}$/.test(value.phase || '')) continue;
           job.phase = value.phase;
+          job.progressUpdatedAt = now();
           if (value.processed === undefined) advance(value.phase,
             Number.isFinite(value.percent) && value.percent >= 0 && value.percent <= 100 ? value.percent : 0);
           else if (Number.isSafeInteger(value.processed) && value.processed >= 0) advance(value.phase, value.processed);
@@ -530,6 +807,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         }
       });
       const exit = await new Promise((resolve, rejectPromise) => {
+        child.once('exit', finishObserving);
         child.once('error', error => { finishObserving(); rejectPromise(error); });
         child.once('close', code => { finishObserving(); resolve(code); });
       });
@@ -562,7 +840,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       finishObserving();
       if (checking) await checking;
       if (current.stopping) await current.stopping.catch(error => {
-        cleanupFailed = true; console.error('Media stop failed:', error.message);
+        console.error('Media stop attempt failed; final removal must confirm cleanup:', error.message);
       });
       await saving.catch(error => { cleanupFailed = true; console.error('Progress persistence failed:', error.message); });
       if (log) await log.close().catch(error => {
@@ -623,52 +901,90 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         if (job.directory !== path.join(config.scratch, job.id)) throw reject('Invalid private output directory');
         await fs.rm(job.directory, { recursive: true });
         job.status = 'declined'; job.message = 'Output discarded. Original unchanged.';
+        delete job.acceptanceRefused;
       } else {
-        const source = await resolveSource(job.source.provider);
-        if (source.local !== job.source.local || await hash(source.local, undefined, lock.abort.signal) !== job.result.sourceSha256) {
-          throw reject('Original changed since processing; acceptance refused', 409);
-        }
-        const target = ENCODERS.has(job.operation) || ['remux', 'remuxclean', 'dv7-to-p8'].includes(job.operation) ? source.local
-          : source.local.replace(/\.[^.]+$/, '') + '.' + job.language + '.srt';
-        if (job.target !== target || job.directory !== path.join(config.scratch, job.id)) {
-          throw reject('Stored destination identity changed', 409);
-        }
-        const output = path.join(job.directory, job.result.output);
-        await regular(output);
-        if (await hash(output, undefined, lock.abort.signal) !== expectedSha256) throw reject('Reviewed output changed; acceptance refused', 409);
-        const existing = await fs.lstat(job.target).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
-        const replacingSource = job.target === job.source.local;
-        if (existing) await regular(job.target);
-        const expected = replacingSource ? job.result.sourceSha256 : job.expectedTargetSha256;
-        if (Boolean(existing) !== Boolean(replacingSource || expected)
-            || existing && await hash(job.target, undefined, lock.abort.signal) !== expected) throw reject('Destination changed; acceptance refused', 409);
         job.status = 'accepting';
+        job.phase = 'checking-acceptance';
+        job.percent = null;
+        job.message = 'Acceptance requested. Checking source and output; installation is not yet confirmed.';
+        delete job.acceptanceRefused;
+        lock.kind = 'acceptance';
         await save(job);
-        const backup = path.basename(job.target) + '.athena-' + job.id + '.original';
-        const committed = await command('python3', [path.join(__dirname, 'accept.py'), JSON.stringify({
-          directory: path.dirname(job.target), source: path.basename(job.source.local),
-          target: path.basename(job.target), output, backup,
-          sourceSha256: job.result.sourceSha256, outputSha256: expectedSha256, targetSha256: expected,
-        })], { timeout: 3600000, maxBuffer: 4096, signal: lock.abort.signal });
-        if (JSON.parse(committed.stdout).applied !== true) throw reject('Acceptance not confirmed', 409);
-        job.backup = existing ? path.join(path.dirname(job.target), backup, 'original') : null;
-        job.status = 'accepted';
-        await fs.unlink(output);
-        job.message = existing ? 'Reviewed output applied. Previous file retained beside it as a private backup.'
-          : 'Reviewed subtitle sidecar saved. Original video unchanged.';
+        lock.job = job;
+        lock.promise = acceptReviewed(job, expectedSha256, lock);
+        lock.promise.catch(error => { console.error('Media acceptance persistence failed:', error.message); });
+        return project(job);
       }
       job.finishedAt = now();
       await save(job);
       return project(job);
-    } catch (error) {
-      const current = await read(id).catch(() => null);
-      if (current?.status === 'accepting') {
-        current.status = 'interrupted';
-        current.message = 'Acceptance not confirmed. Inspect this job and its retained original/output before any new decision.';
-        await save(current);
+    } finally { if (active === lock && lock.kind !== 'acceptance') active = null; }
+  }
+  async function acceptReviewed(job, expectedSha256, lock) {
+    let installationStarted = false, settled = false;
+    try {
+      lock.abort.signal.throwIfAborted();
+      const source = await resolveSource(job.source.provider);
+      if (source.local !== job.source.local || await hash(source.local, undefined, lock.abort.signal) !== job.result.sourceSha256) {
+        throw reject('Original changed since processing; acceptance refused', 409);
       }
-      throw error;
-    } finally { if (active === lock) active = null; }
+      const target = ENCODERS.has(job.operation) || ['remux', 'remuxclean', 'dv7-to-p8'].includes(job.operation) ? source.local
+        : source.local.replace(/\.[^.]+$/, '') + '.' + job.language + '.srt';
+      if (job.target !== target || job.directory !== path.join(config.scratch, job.id)) {
+        throw reject('Stored destination identity changed', 409);
+      }
+      const output = path.join(job.directory, job.result.output);
+      await regular(output);
+      if (await hash(output, undefined, lock.abort.signal) !== expectedSha256) throw reject('Reviewed output changed; acceptance refused', 409);
+      const existing = await fs.lstat(job.target).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+      const replacingSource = job.target === job.source.local;
+      if (existing) await regular(job.target);
+      const expected = replacingSource ? job.result.sourceSha256 : job.expectedTargetSha256;
+      if (Boolean(existing) !== Boolean(replacingSource || expected)
+          || existing && await hash(job.target, undefined, lock.abort.signal) !== expected) throw reject('Destination changed; acceptance refused', 409);
+      const backup = path.basename(job.target) + '.athena-' + job.id + '.original';
+      job.backup = existing ? path.join(path.dirname(job.target), backup, 'original') : null;
+      job.phase = 'installing-reviewed-output';
+      job.message = 'Installing the reviewed output with an original backup. Wait for confirmed acceptance.';
+      await save(job);
+      lock.abort.signal.throwIfAborted();
+      installationStarted = true;
+      const committed = await command('python3', [path.join(__dirname, 'accept.py'), JSON.stringify({
+        directory: path.dirname(job.target), source: path.basename(job.source.local),
+        target: path.basename(job.target), output, backup,
+        sourceSha256: job.result.sourceSha256, outputSha256: expectedSha256, targetSha256: expected,
+      })], { timeout: 3600000, maxBuffer: 4096, signal: lock.abort.signal });
+      if (JSON.parse(committed.stdout).applied !== true) throw reject('Acceptance not confirmed', 409);
+      job.status = 'accepted';
+      job.phase = 'accepted';
+      job.percent = 100;
+      job.finishedAt = now();
+      await backups.capture(job, 'pending');
+      job.message = existing ? 'Reviewed output applied. Previous file retained beside it as a private backup.'
+        : 'Reviewed subtitle sidecar saved. Original video unchanged.';
+      await save(job);
+      await backups.confirm(job.id);
+      await fs.unlink(output);
+      settled = true;
+    } catch (error) {
+      console.error('Media acceptance not confirmed:', error.message);
+      if (!installationStarted) {
+        job.status = 'review';
+        job.phase = 'review';
+        job.percent = 100;
+        job.acceptanceRefused = true;
+        job.message = 'Acceptance refused before installation. Original and held output unchanged. '
+          + (error.status ? error.message : 'Inspect private diagnostics before a new decision.');
+      } else {
+        job.status = 'interrupted';
+        job.phase = 'acceptance-unconfirmed';
+        job.percent = null;
+        job.message = 'Acceptance not confirmed. Installation may have completed; inspect the target, backup and retained output before any new decision. Nothing will be replayed.';
+      }
+      job.finishedAt = now();
+      await save(job);
+      settled = true;
+    } finally { if (settled && active === lock) active = null; }
   }
   async function preview(id, owner, expectedSha256) {
     const job = await authorized(id, owner);
@@ -694,7 +1010,10 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     if (!value) {
       if (catalogue.running()) catalogue.stop();
       const current = active;
-      if (current?.job) {
+      if (current?.kind === 'acceptance' || current?.kind === 'backup-purge') {
+        current.abort.abort();
+        await current.promise;
+      } else if (current?.job) {
         await stopContainer(current, 'Module disabled or worker stopped; original preserved');
         await current.promise;
       } else current?.abort?.abort();
@@ -710,16 +1029,28 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     }
     catalogue.close();
   }
-  return { init, start, list, read, cancel, review, preview, gpu, dockerArgs, resolveSource, capabilities,
+  return { init, start, list, read, cancel, review, preview, gpu, dockerArgs, resolveSource, capabilities, removeHistory,
+    listBackups, backupStatuses, purgeBackups, pruneBackups,
+    setBackupGuard: (guard, references, revision) => {
+      backupGuard = guard; backupReferences = references; backupGuardRevision = revision;
+    },
+    busy: () => Boolean(active), activity: () => ({ busy: Boolean(active) || catalogue.running(),
+      kind: active?.kind || (active ? 'processing' : catalogue.running() ? 'filesystem-scan' : null) }),
+    receiptExists: async id => {
+      if (!ID.test(id || '')) throw reject('Invalid job identity');
+      try { await regular(recordPath(id)); return true; }
+      catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+    },
+    setHistoryGuard: guard => { historyGuard = guard; },
     enabled: () => enabled, assertEnabled, setEnabled, shutdown,
     validateInput, pin, inspect, trackPlan, catalogue,
     inspectionBusy: () => catalogue.running(), setBatchGuard: guard => { batchPending = guard; } };
 }
 
-async function serve(configFile, token, { port = 9084, host = '0.0.0.0' } = {}) {
+async function serve(configFile, token, { port = 9084, host = '0.0.0.0', workerOptions = {} } = {}) {
   if (!/^[a-f0-9]{64}$/.test(token || '')) throw reject('Media worker needs a private 32-byte token');
   const privateConfig = JSON.parse(await fs.readFile(configFile, 'utf8'));
-  const worker = createWorker(privateConfig);
+  const worker = createWorker(privateConfig, workerOptions);
   const batches = createBatches(privateConfig.state, { worker });
   try { await worker.init(); await batches.init(); }
   catch (error) {
@@ -802,10 +1133,31 @@ async function serve(configFile, token, { port = 9084, host = '0.0.0.0' } = {}) 
         }
       }
       else if (req.method === 'GET' && url.pathname === '/jobs') {
-        result = { jobs: await worker.list(owner), capabilities: await worker.capabilities() };
+        result = { ...await worker.list(owner, {}), capabilities: await worker.capabilities(), activity: worker.activity() };
       }
       else if (req.method === 'GET' && url.pathname === '/history') {
         result = await worker.list(owner, Object.fromEntries(url.searchParams));
+      }
+      else if (url.pathname === '/history/action') {
+        if (req.method !== 'POST' || req.headers['x-media-confirm'] !== 'true') throw reject('Explicit history confirmation required');
+        let body = '';
+        for await (const chunk of req) {
+          body += chunk;
+          if (Buffer.byteLength(body) > 1024) throw reject('History request exceeds its bound', 413);
+        }
+        result = await batches.removeHistory(JSON.parse(body), owner);
+      }
+      else if (url.pathname === '/backups') {
+        if (req.method === 'GET') result = await worker.listBackups(owner, Object.fromEntries(url.searchParams));
+        else {
+          if (req.method !== 'POST' || req.headers['x-media-confirm'] !== 'true') throw reject('Explicit backup purge confirmation required');
+          let body = '';
+          for await (const chunk of req) {
+            body += chunk;
+            if (Buffer.byteLength(body) > 1024) throw reject('Backup purge request exceeds its bound', 413);
+          }
+          result = await batches.purgeBackups(JSON.parse(body), owner);
+        }
       }
       else if (req.method === 'POST' && url.pathname === '/jobs') {
         let body = '';

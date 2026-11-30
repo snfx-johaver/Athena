@@ -1,5 +1,6 @@
 """Offline processor controls: standard library only, no models, containers or media."""
 import importlib.util
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -9,14 +10,286 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 from datetime import timedelta
+from contextlib import ExitStack, contextmanager
 
 sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("media_processor", Path(__file__).parents[1] / "apps" / "media-worker" / "process.py")
 processor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(processor)
+accept_spec = importlib.util.spec_from_file_location("media_accept", Path(__file__).parents[1] / "apps" / "media-worker" / "accept.py")
+acceptance = importlib.util.module_from_spec(accept_spec)
+accept_spec.loader.exec_module(acceptance)
+purge_spec = importlib.util.spec_from_file_location("media_purge", Path(__file__).parents[1] / "apps" / "media-worker" / "purge-backup.py")
+purger = importlib.util.module_from_spec(purge_spec)
+with patch.dict(sys.modules, {"accept": acceptance}):
+    purge_spec.loader.exec_module(purger)
+
+
+class BackupPurge(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Requires actual Linux directory handles and renameat2")
+    def test_linux_native_purge_and_exclusive_rename_preserve_competing_files(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            target, held = root / "movie.mkv", root / "held.mkv"
+            target.write_bytes(b"accepted movie")
+            held.write_bytes(b"held output")
+            backup = root / ("movie.mkv.athena-" + "a" * 32 + ".original")
+            backup.mkdir(mode=0o700)
+            original = backup / "original"
+            original.write_bytes(b"previous movie")
+            value = {"directory": str(root), "backupName": backup.name, "targetName": target.name,
+                     "quarantineName": ".purge-" + "b" * 32,
+                     "originalSha256": hashlib.sha256(original.read_bytes()).hexdigest(),
+                     "targetSha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+                     "guards": [{"file": str(held), "sha256": hashlib.sha256(held.read_bytes()).hexdigest()}],
+                     "stamps": {"parent": purger.stamp(root.stat(), True), "backup": purger.stamp(backup.stat(), True),
+                                "original": purger.stamp(original.stat()), "target": purger.stamp(target.stat())}}
+            self.assertTrue(purger.purge(value)["purged"])
+            self.assertEqual(list(backup.iterdir()), [])
+            self.assertEqual(target.read_bytes(), b"accepted movie")
+            self.assertEqual(held.read_bytes(), b"held output")
+            original.write_bytes(b"preserve original")
+            quarantine = backup / value["quarantineName"]
+            quarantine.write_bytes(b"preserve competitor")
+            descriptor = os.open(backup, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                with self.assertRaises(FileExistsError):
+                    purger.rename_exclusive(descriptor, "original", quarantine.name)
+                self.assertEqual(original.read_bytes(), b"preserve original")
+                self.assertEqual(quarantine.read_bytes(), b"preserve competitor")
+            finally:
+                os.close(descriptor)
+
+    @contextmanager
+    def fixture(self, after_move=None, after_hash=None):
+        with tempfile.TemporaryDirectory() as temporary, ExitStack() as stack:
+            root = Path(temporary)
+            backup = root / "movie.mkv.athena-original"
+            backup.mkdir()
+            target, original, held, dependency = root / "movie.mkv", backup / "original", root / "held.mkv", root / "batches.json"
+            target.write_bytes(b"accepted movie")
+            original.write_bytes(b"original movie")
+            held.write_bytes(b"held review")
+            dependency.write_bytes(b"settled dependencies")
+            native = {key: getattr(os, key) for key in ("open", "close", "fstat", "stat", "listdir", "unlink")}
+            directories = {100001: root, 100002: backup}
+            descriptors = {}
+            value = {"directory": str(root), "backupName": backup.name, "targetName": target.name,
+                     "quarantineName": ".purge-fixture", "targetSha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+                     "originalSha256": hashlib.sha256(original.read_bytes()).hexdigest(),
+                     "stamps": {"parent": purger.stamp(root.stat(), True), "backup": purger.stamp(backup.stat(), True),
+                                "original": purger.stamp(original.stat()), "target": purger.stamp(target.stat())},
+                     "guards": [{"file": str(dependency), "sha256": hashlib.sha256(dependency.read_bytes()).hexdigest()}]}
+            def resolve(name, descriptor=None):
+                return directories[descriptor] / name if descriptor in directories else Path(name)
+            def opened(name, flags, mode=0o777, *, dir_fd=None):
+                if flags & 0x40000000:
+                    self.assertEqual(resolve(name, dir_fd), backup)
+                    return 100002
+                descriptor = native["open"](resolve(name, dir_fd), flags, mode)
+                descriptors[descriptor] = resolve(name, dir_fd)
+                return descriptor
+            def renamed(descriptor, source, destination):
+                old, new = resolve(source, descriptor), resolve(destination, descriptor)
+                os.link(old, new)
+                native["unlink"](old)
+                if after_move and source == "original":
+                    after_move(root, backup, directories)
+            checksum = purger.checksum
+            def hashed(descriptor, name):
+                result = checksum(descriptor, name)
+                if after_hash:
+                    after_hash(root, name)
+                return result
+            for mock in [
+                patch.object(purger, "open_directory", return_value=100001),
+                patch.object(purger, "verify_directory"),
+                patch.object(purger, "rename_exclusive", side_effect=renamed),
+                patch.object(purger, "checksum", side_effect=hashed),
+                patch.object(acceptance, "release_pages"),
+                patch.object(os, "O_DIRECTORY", 0x40000000, create=True),
+                patch.object(os, "O_NOFOLLOW", 0, create=True),
+                patch.object(os, "open", side_effect=opened),
+                patch.object(os, "close", side_effect=lambda fd: None if fd in directories else native["close"](fd)),
+                patch.object(os, "fstat", side_effect=lambda fd: native["stat"](directories[fd]) if fd in directories
+                             else native["stat"](descriptors[fd]) if sys.platform == "win32" and fd in descriptors else native["fstat"](fd)),
+                patch.object(os, "stat", side_effect=lambda name, *, dir_fd=None, follow_symlinks=True:
+                             native["stat"](resolve(name, dir_fd), follow_symlinks=follow_symlinks)),
+                patch.object(os, "listdir", side_effect=lambda fd: native["listdir"](directories[fd] if fd in directories else fd)),
+                patch.object(os, "unlink", side_effect=lambda name, *, dir_fd=None: native["unlink"](resolve(name, dir_fd))),
+                patch.object(os, "fsync"),
+            ]:
+                stack.enter_context(mock)
+            yield value, root, backup
+
+    def test_purge_deletes_only_the_verified_original_and_preserves_current_and_held_output(self):
+        with self.fixture() as (value, root, backup):
+            result = purger.purge(value)
+            self.assertEqual(result, {"purged": True, "bytes": len(b"original movie"),
+                                     "currentFilesPreserved": True, "heldOutputsPreserved": True})
+            self.assertEqual(list(backup.iterdir()), [])
+            self.assertEqual((root / "movie.mkv").read_bytes(), b"accepted movie")
+            self.assertEqual((root / "held.mkv").read_bytes(), b"held review")
+
+    def test_changed_hash_unexpected_contents_and_stale_metadata_never_delete(self):
+        for mutation in ("hash", "contents", "stamp"):
+            with self.fixture() as (value, _root, backup):
+                if mutation == "hash":
+                    value["originalSha256"] = "0" * 64
+                elif mutation == "contents":
+                    (backup / "unowned").write_bytes(b"preserve me")
+                else:
+                    value["stamps"]["original"]["ino"] = "0"
+                with self.assertRaises(ValueError):
+                    purger.purge(value)
+                self.assertEqual((backup / "original").read_bytes(), b"original movie")
+
+    def test_current_target_changed_after_quarantine_restores_the_original(self):
+        def changed(root, _backup, _directories):
+            (root / "movie.mkv").write_bytes(b"concurrent installed file")
+        with self.fixture(after_move=changed) as (value, root, backup):
+            with self.assertRaisesRegex(ValueError, "Current installed"):
+                purger.purge(value)
+            self.assertEqual((backup / "original").read_bytes(), b"original movie")
+            self.assertEqual((root / "movie.mkv").read_bytes(), b"concurrent installed file")
+
+    def test_replaced_backup_directory_is_not_unlinked_through_the_new_name(self):
+        def changed(root, backup, directories):
+            moved = root / "moved-owned-backup"
+            backup.rename(moved)
+            directories[100002] = moved
+            backup.mkdir()
+            (backup / "original").write_bytes(b"unowned replacement")
+        with self.fixture(after_move=changed) as (value, root, backup):
+            with self.assertRaisesRegex(ValueError, "Backup directory moved"):
+                purger.purge(value)
+            self.assertEqual((backup / "original").read_bytes(), b"unowned replacement")
+            self.assertEqual((root / "moved-owned-backup" / "original").read_bytes(), b"original movie")
+
+    def test_dependency_changing_during_checksum_is_refused_before_quarantine(self):
+        def changed(root, name):
+            if name == "batches.json":
+                (root / name).write_bytes(b"new active dependency")
+        with self.fixture(after_hash=changed) as (value, _root, backup):
+            with self.assertRaisesRegex(ValueError, "checksum changed"):
+                purger.purge(value)
+            self.assertEqual((backup / "original").read_bytes(), b"original movie")
+
+    def test_concurrent_original_after_quarantine_is_never_overwritten_or_deleted(self):
+        def changed(_root, backup, _directories):
+            (backup / "original").write_bytes(b"concurrent original")
+        with self.fixture(after_move=changed) as (value, _root, backup):
+            with self.assertRaisesRegex(ValueError, "Unexpected files"):
+                purger.purge(value)
+            self.assertEqual((backup / "original").read_bytes(), b"concurrent original")
+            self.assertEqual((backup / value["quarantineName"]).read_bytes(), b"original movie")
+
+
+class AcceptanceIO(unittest.TestCase):
+    def fixture(self, total):
+        events = []
+        source = SimpleNamespace(remaining=total, digest=hashlib.sha256())
+        target = SimpleNamespace(dirty=0, maximum=0, digest=hashlib.sha256())
+        class Stream:
+            def __init__(self, reading):
+                self.reading = reading
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                pass
+            def read(self, size):
+                count = min(size, source.remaining)
+                source.remaining -= count
+                chunk = b"x" * count
+                source.digest.update(chunk)
+                return chunk
+            def write(self, chunk):
+                target.dirty += len(chunk)
+                target.maximum = max(target.maximum, target.dirty)
+                if target.dirty > 16 * 1024 * 1024:
+                    raise MemoryError("Planted dirty-page budget exceeded")
+                target.digest.update(chunk)
+                events.append(("write", len(chunk)))
+                return len(chunk)
+            def flush(self):
+                events.append(("flush",))
+            def fileno(self):
+                return 20
+        def sync(descriptor):
+            self.assertEqual(descriptor, 20)
+            events.append(("sync", target.dirty))
+            target.dirty = 0
+        def advice(descriptor, offset, length, mode):
+            if descriptor == 20:
+                self.assertEqual(target.dirty, 0, "Dirty output pages must be synced before discard advice")
+            events.append(("advice", descriptor, offset, length, mode))
+        return source, target, events, [
+            patch.object(acceptance.os, "O_NOFOLLOW", 0, create=True),
+            patch.object(acceptance.os, "open", side_effect=[10, 20]),
+            patch.object(acceptance.os, "close"),
+            patch.object(acceptance.os, "dup", return_value=11),
+            patch.object(acceptance.os, "fstat", return_value=SimpleNamespace(st_mode=0o100600)),
+            patch.object(acceptance.os, "fdopen", side_effect=lambda descriptor, *_args, **_kwargs: Stream(descriptor != 20)),
+            patch.object(acceptance.os, "fsync", side_effect=sync),
+            patch.object(acceptance.os, "POSIX_FADV_DONTNEED", 4, create=True),
+            patch.object(acceptance.os, "posix_fadvise", side_effect=advice, create=True),
+        ]
+
+    def run_fixture(self, operation, total=33 * 1024 * 1024 + 17):
+        source, target, events, patches = self.fixture(total)
+        for value in patches:
+            value.start()
+        try:
+            result = operation()
+            return result, source, target, events
+        finally:
+            for value in reversed(patches):
+                value.stop()
+
+    def test_staging_syncs_within_the_dirty_budget_and_preserves_every_byte(self):
+        _result, source, target, events = self.run_fixture(lambda: acceptance.stage_output(30, "/review/output"))
+        self.assertEqual(source.remaining, 0)
+        self.assertEqual(target.digest.hexdigest(), source.digest.hexdigest())
+        self.assertLessEqual(target.maximum, 16 * 1024 * 1024)
+        self.assertEqual(target.dirty, 0)
+        self.assertEqual([event[1] for event in events if event[0] == "sync"],
+                         [16 * 1024 * 1024, 16 * 1024 * 1024, 1024 * 1024 + 17])
+
+    def test_sync_failure_stops_staging_without_claiming_durable_output(self):
+        def operation():
+            with patch.object(acceptance.os, "fsync", side_effect=OSError("Planted sync failure")):
+                with self.assertRaisesRegex(OSError, "sync failure"):
+                    acceptance.stage_output(30, "/review/output")
+        _result, source, target, _events = self.run_fixture(operation)
+        self.assertGreater(source.remaining, 0)
+        self.assertLessEqual(target.maximum, 16 * 1024 * 1024)
+
+    def test_cache_advice_failure_is_explicit_not_an_unbounded_success_fallback(self):
+        def operation():
+            with patch.object(acceptance.os, "posix_fadvise", side_effect=OSError("Planted advice failure")):
+                with self.assertRaisesRegex(OSError, "advice failure"):
+                    acceptance.stage_output(30, "/review/output")
+        _result, source, _target, _events = self.run_fixture(operation)
+        self.assertGreater(source.remaining, 0)
+
+    def test_checksum_releases_read_windows_without_changing_the_digest(self):
+        result, source, _target, events = self.run_fixture(lambda: acceptance.checksum(30, "original"))
+        self.assertEqual(result[0], source.digest.hexdigest())
+        self.assertEqual(source.remaining, 0)
+        windows = [event[3] for event in events if event[0] == "advice"]
+        self.assertEqual(windows, [16 * 1024 * 1024, 16 * 1024 * 1024, 1024 * 1024 + 17])
 
 
 class ExecutionPolicy(unittest.TestCase):
+    def test_input_pacing_is_bounded_and_legacy_default_remains_two(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(processor.input_read_rate(), "2")
+        with patch.dict(os.environ, {"MEDIA_INPUT_READ_RATE": "4"}, clear=True):
+            self.assertEqual(processor.input_read_rate(), "4")
+        for value in ("0", "1", "8", "unlimited", "2.0", ""):
+            with patch.dict(os.environ, {"MEDIA_INPUT_READ_RATE": value}, clear=True):
+                with self.assertRaisesRegex(ValueError, "input pacing"):
+                    processor.input_read_rate()
     def test_execution_limits_are_explicit_and_never_treat_invalid_values_as_unlimited(self):
         with patch.dict(os.environ, {}, clear=True):
             self.assertEqual(processor.execution_limits(), (0, 3600))
