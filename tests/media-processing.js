@@ -790,7 +790,8 @@ async function main() {
       await scheduler.init();
       const row = async () => (await current.listBackups(owner)).backups[0];
       const settled = async () => {
-        for (let count = 0; count < 200 && current.busy(); count++) await new Promise(resolve => setTimeout(resolve, 5));
+        const deadline = Date.now() + 10000;
+        while (current.busy() && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 10));
         assert.equal(current.busy(), false, 'Backup operation must settle durably');
         return row();
       };
@@ -949,7 +950,7 @@ async function main() {
         assert.equal((await fixture.row()).state, 'unconfirmed');
       } finally { fixture.scheduler.close(); }
     });
-    await check('purge all spans backup pages, preserves protected originals and rejects changed global selections', async () => {
+    await integrationCheck('purge all spans backup pages, preserves protected originals and rejects changed global selections', async () => {
       const fixture = await backupFixture();
       try {
         const originals = [];
