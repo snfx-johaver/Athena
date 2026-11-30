@@ -3,6 +3,19 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.76.0](https://github.com/snfx-johaver/Athena/compare/v5.75.0...v5.76.0) (2026-11-30)
+
+
+### Added
+
+* **theme:** add GeoCities skin and homepage theme dial ([#438](https://github.com/snfx-johaver/Athena/issues/438)) ([08d583a](https://github.com/snfx-johaver/Athena/commit/08d583a1294b1043f53b4e9595a17f2bf0dedf61))
+
+
+### Fixed
+
+* **test:** decouple hologram motifs from theme ordering ([#440](https://github.com/snfx-johaver/Athena/issues/440)) ([7b44f4a](https://github.com/snfx-johaver/Athena/commit/7b44f4aac5ef2dfa3d9599fd460c4dae1b8a58d0))
+* **test:** preserve scoped theme font reachability ([#439](https://github.com/snfx-johaver/Athena/issues/439)) ([2d84ceb](https://github.com/snfx-johaver/Athena/commit/2d84ceb16b14ff98031ec5b30602da0b0a0a3f5f))
+
 ## [5.75.0](https://github.com/snfx-johaver/Athena/compare/v5.74.0...v5.75.0) (2026-11-30)
 
 
