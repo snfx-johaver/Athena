@@ -1756,7 +1756,7 @@ function publicContentView(content) {
   const view = { ...content };
   if (Array.isArray(view.sections)) {
     view.sections = view.sections
-      .filter(s => !(s && s.authOnly))
+      .filter(s => !(s && (s.authOnly || s.template === 'heart')))
       .map(s => {
         if (!s || !Object.prototype.hasOwnProperty.call(s, 'links')) return s;
         const { links, ...rest } = s;

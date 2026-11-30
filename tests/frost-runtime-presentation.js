@@ -627,6 +627,9 @@ async function main() {
   assert.deepEqual(keeperCatalog.boards.targets.map(target => target.id), ['source-coverage', 'knowledge-browser']);
   assert.equal(keeperCatalog.catalog, undefined);
   assert(Buffer.byteLength(JSON.stringify(keeperCatalog)) < 1500, 'Scoped catalogue must stay bounded');
+  const nexusCatalog = (await invoke('presentation_catalog', { persona: 'nexus' })).details;
+  assert.deepEqual(nexusCatalog.boards.targets.map(target => target.id), ['daily-brief', 'communication']);
+  assert.deepEqual((await invoke('presentation_catalog', { persona: 'hearth' })).details.boards.targets, []);
   await assert.rejects(invoke('presentation_catalog', { persona: 'invented' }), /Unknown Council persona/);
   for (const widgetId of ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']) {
     const shown = await invoke('presentation_present_widget', { widgetId, behavior: ['open', 'highlight'] });
@@ -684,6 +687,12 @@ async function main() {
   assert.equal(payload.metadata.agentId, 'main');
   assert.equal(payload.metadata.sessionKey, actor.sessionKey);
   assert.equal(payload.metadata.executive.kpis[0].value, '1');
+  await invoke('presentation_publish_board', { ...board, persona: 'nexus', boardId: 'communication' });
+  const communication = JSON.parse(requests.at(-1).body).boards[0];
+  assert.equal(communication.slug, 'openclaw-nexus-presentation-communication');
+  assert.equal(communication.title, 'Communication');
+  assert.equal(communication.agent_key, 'nexus');
+  assert.equal(communication.metadata.acting_agent_id, 'main');
   for (const mutate of [
     (executive, future) => { executive.as_of = future; executive.stale_after = new Date(Date.parse(future) + 3600000).toISOString(); },
     (executive, future) => { executive.kpis[0].measured_at = future; },
@@ -702,7 +711,8 @@ async function main() {
   for (const [persona, boardId] of [['sentinel', 'sentinel'],
     ['keeper', 'openclaw-frost-private-source-coverage'], ['grid', 'repository-status'],
     ['grid', 'infrastructure-pulse'], ['grid', 'graphs-insights'],
-    ['curator', 'media-pulse'], ['atlas', 'cto-pulse']]) {
+    ['curator', 'media-pulse'], ['atlas', 'cto-pulse'],
+    ['hearth', 'communication'], ['hearth', 'household-pulse']]) {
     const invalid = { ...board, persona, boardId };
     const before = requests.filter(request => request.url.endsWith('/boards')).length;
     await assert.rejects(invoke('presentation_publish_board', invalid), /Canonical|no private board/);

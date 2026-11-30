@@ -155,6 +155,7 @@ check('installer proves health before and after without registration or linking'
 check('contract routes household work to HEARTH and keeps exact send approval', () => {
   assert.match(CONTRACT, /owned by Frost/);
   assert.match(CONTRACT, /delegate household state[\s\S]*to `hearth`/);
+  assert.match(CONTRACT, /use `nexus` for private Signal\/WhatsApp messaging/);
   assert.match(CONTRACT, /exact approved target and exact[\s\S]*approved content/);
   assert.match(CONTRACT, /preserve the existing Signal MCP action path/);
   assert.match(README, /Home Assistant coexistence/);

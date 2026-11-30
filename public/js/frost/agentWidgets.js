@@ -179,7 +179,8 @@ export function agentRows(key, data) {
     );
   }
   const boards = boardRecords(data.boards?.boards)
-    ? data.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key) : null;
+    ? data.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key
+      && globalThis.SNFXBoardProducts.resolveLink(key, board.slug).role === key) : null;
   const publishedReports = boards?.filter(board => board.metadata?.profile_board !== true);
   const latest = publishedReports?.slice().sort((a, b) =>
     (Date.parse(b.published_at || b.updated_at) || 0) - (Date.parse(a.published_at || a.updated_at) || 0))[0];
@@ -419,6 +420,11 @@ export function agentImage(value) {
 }
 
 export function sectionDestination(template, doc = document) {
+  if (template === 'heart') {
+    const sections = [...doc.querySelectorAll('.custom-body--heart')].map(host => host.closest('section[id]'))
+      .filter(section => section && !section.hidden && section.style.display !== 'none');
+    return sections.length === 1 ? { section: sections[0], href: `/#${encodeURIComponent(sections[0].id)}` } : null;
+  }
   const section = doc.querySelector(`.custom-body--${template}`)?.closest('section[id]');
   return section ? { section, href: `/#${encodeURIComponent(section.id)}` } : null;
 }
@@ -428,12 +434,20 @@ export async function openAgentDestination(template, component, {
   boardView = 'actions',
   fetchImpl = globalThis.fetch,
 } = {}) {
+  if (template === 'command') {
+    const resolved = globalThis.SNFXBoardProducts.resolveLink(component, boardSlug);
+    component = resolved.role; boardSlug = resolved.slug;
+  }
   const gridActions = template === 'command' && component === 'grid';
   if (gridActions) { template = 'architecture'; component = null; }
+  if (template === 'command' && component === 'hearth'
+      && boardSlug === 'openclaw-hearth-presentation-household-pulse') {
+    template = 'heart'; component = null;
+  }
   const destination = sectionDestination(template, doc);
   if (!destination) {
     if (doc.body?.dataset.frostStandalone !== 'true'
-      || !['command', 'architecture', 'kometa'].includes(template)) {
+      || !['command', 'architecture', 'kometa', 'heart'].includes(template)) {
       return { ok: false, error: 'Section is not available.' };
     }
     try {
@@ -465,6 +479,11 @@ export async function openAgentDestination(template, component, {
     } catch (error) {
       return { ok: false, error: `Could not open section: ${error.message}` };
     }
+  }
+  if (template === 'heart' && typeof win.openHeartSection === 'function') {
+    const result = win.openHeartSection();
+    if (result.ok) leave();
+    return result;
   }
   if (gridActions) {
     if (typeof win.openArchitectureActions !== 'function') {
@@ -627,6 +646,10 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
         button.title = board.draft_transport_unavailable_reason || 'ENVOY draft transport is unavailable.';
         button.textContent += ' (unavailable)';
       }
+    }
+    if (key === 'hearth') {
+      const button = navigation(problems, 'Open Home', 'openclaw-hearth-presentation-household-pulse');
+      button.title = 'Open household readings and alerts in the Home site section.';
     }
     if (key === 'curator') {
       problems.append(text('p', 'frost-cc-agent-note', 'Library, requests and operations live in Media.'));

@@ -162,8 +162,9 @@ upstream freshness; the stored board and its history are not rewritten.
 
 GRID reuses the configured Architecture service's bounded cached inventory,
 health and telemetry observations, preserving their original observation times
-and stale/error states. HEARTH Household Pulse reuses only explicitly mapped
-Home Assistant widget observations. PULSE receives the configured room
+and stale/error states. Household readings live in the private **Home** site
+section, not a HEARTH board; it reuses only explicitly mapped Home Assistant
+widget observations from `/api/frost/widgets/home-assistant`. PULSE receives the configured room
 temperature, with units and source-update/read times, as environment context,
 not wearable health or a trend. ENVOY Draft Queue reads at most 100 current,
 unscheduled LinkedIn drafts linked to completed private OpenClaw ENVOY actions
@@ -199,7 +200,7 @@ Attention and result lists use compact one- or two-line rows with inline status,
 source/action links and follow-up controls. Repeated title/description text is
 shown once; expanding a follow-up retains the complete context and reviewed prompt.
 
-Canonical GRID, HEARTH Communication, KEEPER Knowledge Source Browser, PULSE and
+Canonical GRID, NEXUS Communication, KEEPER Knowledge Source Browser, PULSE and
 ENVOY Social Engagement boards reuse only existing strict operational actions,
 with exact private visibility, role and OpenClaw runtime checks at catalogue and
 preparation boundaries, including previously stored action items. Owner feedback
@@ -247,6 +248,57 @@ on OpenClaw. Use the
 and [payload fixture](../tests/fixtures/athena-board-publication.json) as templates.
 The fixture is explicitly illustrative, not a live health report.
 
+## Home site section
+
+Add **Home** from **Site Content > Pages & Order** using the Home template.
+Its visibility and order use the same controls as other site sections; it is
+always authentication-only. Configure its existing Home Assistant entity mapping
+in Admin. Home shows the mapped badges, household alerts, security state and
+configured temperature/energy readings, with explicit unavailable states.
+It adds no device controls or OpenClaw permissions.
+
+HEARTH's **Open Home** link resolves the saved section ID, including from
+standalone Frost. Saved `frostBoard=openclaw-hearth-presentation-household-pulse`
+links open Home instead. If Home is missing, hidden or ambiguous, navigation
+reports that rather than guessing a destination. Household Pulse is no longer
+an automation output or a canonical board; retained board history is not deleted.
+
+## NEXUS Communication
+
+Communication is a private **NEXUS** board alongside Daily Brief + Open Loops,
+with canonical identity `openclaw-nexus-presentation-communication`. NEXUS owns
+Signal/WhatsApp channel inspection and message preparation/send operations;
+HEARTH retains Home Assistant and household responsibilities, not messaging
+tools or operations. Agent widgets use the same catalogue and execution
+contracts, so Communication and its inspection action appear under NEXUS.
+Saved HEARTH Communication and legacy channel-board links resolve to the NEXUS
+product; old reports and receipts remain retained history, not active controls.
+
+This transfer does not expand native authority. Frost remains the native acting
+agent; personas are contextual lenses, not new identities. Existing exact
+caller/session grants, private/work isolation and target/content send approval
+remain mandatory. Cron readiness reads only the bounded connection flag and
+never gains private message-history or send permission.
+
+For an existing deployment, update the app and installed native publisher/core
+guidance together through their supported, separately owned update paths.
+Refreshing source defaults does not rewrite installed jobs: disable the retired
+HEARTH board job and revision-guard the existing NEXUS message using
+`communicationCronPatch` from `integrations/openclaw/guidance-sync.cjs`.
+It retires HEARTH's payload as well as disabling it, and adds the Communication
+target/readiness guidance to NEXUS without replacing local guidance.
+Apply only a returned `status: update` request through native `cron.update`;
+`status: current` is an explicitly verified no-op. Use
+`verifyCommunicationCronReadback` against the fresh native result.
+Preserve the actual cadence, time zone, NEXUS enabled state, agent identity,
+tool policy, delivery settings and existing run receipts. Inventory all native
+job pages first, including disabled jobs; detect duplicate declarations and
+inspect any additional job still referring to retired HEARTH products rather
+than treating a scoped list as complete. Wait for affected runs and global
+mutation lanes to drain before changing definitions. Read back the exact definition, publish and
+verify the new NEXUS target before considering the transfer live; do not delete
+history, recreate grants or run a real send to test it.
+
 ## Architecture products
 
 | Role | Work / Scout | Private / OpenClaw |
@@ -254,9 +306,9 @@ The fixture is explicitly illustrative, not a live health report.
 | SENTINEL | Risk & Assurance; Boundary Watch | Risk & Assurance; Boundary Watch |
 | CURATOR | - | Media Pulse (link to existing Media) |
 | GRID | - | Infra Pulse; Topology, trends & causal insights |
-| HEARTH | - | Household Pulse; Communication |
+| HEARTH | - | Home (site section) |
 | ATLAS | CTO Pulse; Learning & readiness | - |
-| NEXUS | Daily Brief + Open Loops | Daily Brief + Open Loops |
+| NEXUS | Daily Brief + Open Loops | Daily Brief + Open Loops; Communication |
 | HUB | Team Pulse; Hub Progress; Personal goals & insights | - |
 | FORGE | Repository status | Build & Delivery; Repository status |
 | KEEPER | Data, Models & Governance; Knowledge Source Browser | Data, Models & Governance; Knowledge Source Browser |

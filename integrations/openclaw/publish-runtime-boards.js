@@ -212,55 +212,27 @@ function buildRuntimeBoards(source, measuredAt) {
     gridItems.length ? `${gridItems.length} infrastructure checks need attention` : 'Tool hub and Gateway respond',
     gridItems, gridKpis, measuredAt, gridSections));
 
-  const hearthItems = [];
-  const hearthKpis = [];
+  const communicationItems = [];
+  const communicationKpis = [];
   const messaging = source.messaging;
-  if (messaging?.connected === false) hearthItems.push(item('whatsapp-disconnected',
-    'WhatsApp is disconnected', 'Check the existing linked device before sending household messages.', { priority: 'high' }));
-  else if (messaging?.connected !== true) hearthItems.push(item('whatsapp-unavailable',
+  if (messaging?.connected === false) communicationItems.push(item('whatsapp-disconnected',
+    'WhatsApp is disconnected', 'Check the existing linked device before sending private messages.', { priority: 'high' }));
+  else if (messaging?.connected !== true) communicationItems.push(item('whatsapp-unavailable',
     'WhatsApp connection could not be verified', 'Check channel readiness before retrying a message.'));
   const approvals = count(messaging?.approvals);
   if (approvals !== null) {
-    hearthKpis.push(metric('pending-approvals', 'Pending WhatsApp approvals', approvals, sourceTime('messaging')));
-    if (approvals > 0) hearthItems.push(item('whatsapp-approvals', `Review ${approvals} pending WhatsApp approvals`,
+    communicationKpis.push(metric('pending-approvals', 'Pending WhatsApp approvals', approvals, sourceTime('messaging')));
+    if (approvals > 0) communicationItems.push(item('whatsapp-approvals', `Review ${approvals} pending WhatsApp approvals`,
       'Confirm the intended sender and request before approving.', { type: 'approval', priority: 'high' }));
   }
-  const hearthSections = [section('messaging', 'Household channel readiness', 'whatsapp__get_connection_status',
+  const communicationSections = [section('messaging', 'Private channel readiness', 'whatsapp__get_connection_status',
     typeof messaging?.connected === 'boolean',
     messaging?.connected ? 'WhatsApp reports connected; sending still requires the existing owner approval.'
       : 'WhatsApp reports disconnected. Restore the existing linked device before preparing a send.',
     'WhatsApp readiness could not be read. Check the configured channel source; no message has been sent.')];
-  const home = source.home;
-  if (home?.connected === true) {
-    for (const signal of Array.isArray(home.alertSignals) ? home.alertSignals : []) {
-      if (!signal || !['binary_sensor.all_smoke_sensors', 'binary_sensor.all_water_sensors',
-        'binary_sensor.all_doors', 'binary_sensor.all_windows'].includes(signal.id) || signal.state !== 'on') continue;
-      const danger = /smoke|water/.test(signal.id);
-      hearthItems.push(item(`home-${signal.id}`, `${signal.label}: ${danger ? 'Detected' : 'Open'}`,
-        danger ? 'Check the household alert immediately.' : 'Review the open-entry sensor before leaving home.',
-        { priority: danger ? 'critical' : 'medium', url: signal.href || '' }));
-    }
-    hearthKpis.push(metric('home-assistant', 'Home Assistant', 'Connected', sourceTime('home')));
-  } else hearthItems.push(item('home-unavailable', 'Household alerts could not be read',
-    'Check Home Assistant before relying on security or safety status.'));
-  hearthSections.push(section('home', 'Home Assistant connection', 'Existing Home Assistant read-only snapshot',
-    home?.connected === true,
-    'The read-only snapshot received entity data. Connection alone is not complete household or alert coverage.',
-    'Home Assistant readings could not be obtained. Restore the existing read-only snapshot source.'));
-  for (const [id, label] of [['binary_sensor.all_smoke_sensors', 'Smoke alerts'],
-    ['binary_sensor.all_water_sensors', 'Water alerts'], ['binary_sensor.all_doors', 'Door alerts'],
-    ['binary_sensor.all_windows', 'Window alerts']]) {
-    const signal = home?.connected === true && Array.isArray(home.alertSignals)
-      && home.alertSignals.find(entry => entry?.id === id);
-    const known = signal && ['on', 'off'].includes(signal.state);
-    hearthSections.push(section(id, label, `Home Assistant ${id}`, known,
-      signal?.state === 'off' ? 'The checked signal is inactive; no alert is reported by this source.'
-        : 'The checked signal is active; review the alert before acting.',
-      'This alert signal is missing or unknown. Filtered badge absence is not an all-clear; restore this sensor reading.'));
-  }
-  boards.push(board('hearth', 'openclaw-hearth-channels',
-    hearthItems.length ? `${hearthItems.length} household items need attention` : 'Household connections and checked signals',
-    hearthItems, hearthKpis, measuredAt, hearthSections));
+  boards.push(board('nexus', 'openclaw-nexus-presentation-communication',
+    communicationItems.length ? `${communicationItems.length} communication items need attention` : 'Private channel connection observed',
+    communicationItems, communicationKpis, measuredAt, communicationSections));
 
   const memoryItems = [item('memory-evidence-unavailable',
     'Private-memory hygiene cannot be verified',
@@ -312,8 +284,6 @@ async function collectRuntimeSources(settings, env) {
   const { candidateHubOrigins, probeMcpHub } = require('../../lib/architectureStatus');
   const { applyGatewayRuntimeEnv } = require('../../lib/gatewayIntegrationSettings');
   const { getGatewayStatus } = require('../../lib/openclawGateway');
-  const { resolveHomeAssistantTelemetryConfig } = require('../../lib/homeAssistantTelemetryConfig');
-  const { loadHomeAssistantSnapshot } = require('../../lib/homeAssistantWidget');
   const { decrypt } = require('../../social/crypto');
   const dal = require('../../migrate/dal');
   const servers = resolveServers(settings.integrations || {});
@@ -369,10 +339,6 @@ async function collectRuntimeSources(settings, env) {
     messaging: async () => messagingStatus(await read('messaging', 'whatsapp__get_connection_status')),
     hub: () => probeMcpHub({ origins: candidateHubOrigins(servers) }),
     gateway: () => getGatewayStatus(),
-    home: () => loadHomeAssistantSnapshot({
-      ...resolveHomeAssistantTelemetryConfig({ settings, env, decrypt, resolveMcpServers: resolveServers }),
-      listTools, callTool, onError: message => console.error(message),
-    }),
     memory: async () => (await dal.getPool().query("SELECT to_regclass('public.frost_memory') IS NOT NULL AS present")).rows[0]?.present,
     agentFailures: async () => (await dal.getPool().query(`SELECT agent_id, error_code, updated_at FROM (
       SELECT DISTINCT ON (agent_id) agent_id, error_code, updated_at, status

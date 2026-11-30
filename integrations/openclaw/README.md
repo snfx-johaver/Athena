@@ -2339,13 +2339,15 @@ bash integrations/openclaw/install-signal-channel.sh
 ```
 
 Signal DMs enter the `main` Frost conversation. Frost keeps the human-facing
-conversation and delegates household state, family coordination, Home
-Assistant, and private household messaging to HEARTH. Pairing remains the
+conversation, uses HEARTH for household state, family coordination and Home
+Assistant, and NEXUS for private Signal/WhatsApp communication. These personas
+do not change native caller identity or grant tool authority. Pairing remains the
 default sender gate; approve only the intended human sender with OpenClaw's
 pairing command.
 
 This channel configuration does not remove or replace any `mcp.servers.signal`
-entry. HEARTH retains the existing Signal MCP tool/action path. Every
+entry. NEXUS owns the existing private messaging tool/action contract; HEARTH
+retains only its household/Home Assistant operations. Every
 `message.send` execution additionally requires an exact target and exact
 content approval binding; changed target or content is blocked before the
 OpenClaw agent runs. Unapproved send and reply requests are refused before
@@ -2353,7 +2355,7 @@ content solicitation or connector dispatch. Channel-readiness operations accept
 only a closed projection of connection state, transport health, and a coarse
 error code; account identifiers, contacts, inventories, activity timestamps,
 message content, and authentication detail are rejected at the response
-boundary. Board-triggered readiness checks bypass the mutation-capable HEARTH
+boundary. Board-triggered readiness checks bypass the mutation-capable NEXUS
 agent and derive that projection only from the source-controlled safe MCP
 catalogue policy. Message drafts remain automatic. Actual sends expose an editable
 preview with the safe channel/account label, recipients, exact body,
@@ -2562,7 +2564,7 @@ node integrations/openclaw/package-board-publisher.js /tmp/snfx-board-publisher-
 The output directory must not exist. The command prints a JSON manifest of
 relative file paths, byte lengths, and SHA-256 hashes. Install only that staged
 directory, not the source plugin directory: packaging includes the exact safe
-MCP policy and shared HEARTH contract as plugin-local CommonJS dependencies and
+MCP policy and shared messaging contract as plugin-local CommonJS dependencies and
 rebases their import paths without changing their behavior or authority.
 The host supplies the OpenClaw plugin SDK; the application checkout is not a
 runtime dependency. Preserve deployment-owned configuration, tokens, the
@@ -2676,7 +2678,7 @@ retries; authorization, permission, invalid-input and boundary failures are
 terminal.
 
 The site currently offers bounded actions for GRID runtime inspection, CURATOR
-library/download inspection, HEARTH channel readiness, KEEPER memory hygiene,
+library/download inspection, NEXUS channel readiness, KEEPER memory hygiene,
 AUREUS quotes, PULSE wellbeing/environment inspection and ENVOY private
 relationship research preparation. These actions are read-only or preparation
 only. They do not grant a new tool, connector or write permission.

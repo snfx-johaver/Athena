@@ -150,6 +150,20 @@ async function main() {
     assert.equal(products.title({ ...team, title: 'One-on-One Prep Board' }), 'Team Pulse');
     assert.equal(products.title({ ...current, title: 'Infrastructure status - date' }), 'Infrastructure Actions');
     assert.equal(products.find({ ...current, agent_key: 'constructor' }), null);
+    const household = { ...current, agent_key: 'hearth', slug: 'openclaw-hearth-presentation-household-pulse' };
+    const communication = { ...household, slug: 'openclaw-hearth-presentation-communication' };
+    const nexusCommunication = { ...communication, agent_key: 'nexus', slug: products.slug('nexus', 'communication', 'private') };
+    assert.deepEqual(ui.visibleBoards([household, communication, nexusCommunication]), [nexusCommunication],
+      'Home is a section and Communication belongs only to NEXUS without deleting retained history');
+    assert.equal(communication.slug, 'openclaw-hearth-presentation-communication');
+    assert.equal(products.slug('hearth', 'communication', 'private'), '');
+    assert.equal(products.slug('nexus', 'communication', 'work'), '');
+    for (const legacy of ['openclaw-hearth-presentation-communication', 'openclaw-hearth-channels']) {
+      assert.deepEqual(products.resolveLink('hearth', legacy), { role: 'nexus', slug: nexusCommunication.slug });
+      assert.deepEqual(products.resolveLink(null, legacy), { role: 'nexus', slug: nexusCommunication.slug });
+    }
+    assert.equal(products.slug('hearth', 'household-pulse', 'private'), '');
+    assert.equal(products.definitions.hearth.find(product => product.id === 'household-pulse').destination, 'heart');
   });
   await check('compact rows remove duplicate descriptions while full context and follow-up stay accessible', () => {
     const duplicate = render({ executive: { ...executive, items: [{
