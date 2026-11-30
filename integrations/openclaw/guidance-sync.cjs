@@ -223,12 +223,22 @@ function verifyCommunicationCronReadback(before, after, now = Date.now()) {
   if (plan.status !== 'update') throw new Error('No Communication automation update was planned');
   const { patch } = plan.request;
   const expected = { ...before, ...patch, payload: { ...before.payload, ...patch.payload } };
+  const activationChanged = expected.enabled !== before.enabled;
+  const projectedNextRunMatches = job => !Object.hasOwn(job, 'nextRunAtMs')
+    || job.nextRunAtMs === job.state?.nextRunAtMs;
+  const activationValid = !activationChanged
+    || before.state?.scheduleActivatedAtMs === undefined && after?.state?.scheduleActivatedAtMs === undefined
+    || Number.isSafeInteger(after?.state?.scheduleActivatedAtMs)
+      && after.state.scheduleActivatedAtMs === after.updatedAtMs
+      && after.updatedAtMs >= before.updatedAtMs && after.updatedAtMs <= now;
   const definition = job => {
-    const { configRevision, updatedAtMs, state, ...rest } = job;
+    const { configRevision, updatedAtMs, nextRunAtMs: projectedNextRunAtMs, state, ...rest } = job;
     const { nextRunAtMs, ...receipts } = state || {};
+    if (activationChanged) delete receipts.scheduleActivatedAtMs;
     return { ...rest, state: receipts };
   };
   if (!after?.configRevision || after.configRevision === before.configRevision
+      || !projectedNextRunMatches(before) || !projectedNextRunMatches(after) || !activationValid
       || after.state?.runningAtMs || !isDeepStrictEqual(definition(after), definition(expected))
       || (expected.enabled && (!Number.isFinite(after.state?.nextRunAtMs) || after.state.nextRunAtMs <= now))
       || (!expected.enabled && after.state?.nextRunAtMs !== undefined)
