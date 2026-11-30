@@ -786,7 +786,7 @@ ok(/overflow:\s*auto;/.test(layoutRule('.kmt-log')) &&
   /overflow-y:\s*auto;/.test(layoutRule('.kmt-galaxy-detail')) &&
   /overflow:\s*auto;/.test(layoutRule('.kmt-yaml-diff')),
   'activity logs, galaxy detail and YAML diffs retain intentional inner scrolling');
-ok(/@media \(max-width: 768px\)[\s\S]*?\.kmt-tabstrip\s*\{[^}]*overflow-x:\s*auto;/.test(cssSrc),
+ok(/@media \(max-width: 768px\)[\s\S]*?\.kmt-tabstrip\s*(?:,\s*\.social-view-nav\s*)?\{[^}]*overflow-x:\s*auto;/.test(cssSrc),
   'mobile Curator tabs retain horizontal scrolling');
 
 const cssRegion = (() => {
