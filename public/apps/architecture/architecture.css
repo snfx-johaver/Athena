@@ -754,7 +754,7 @@
   gap: 8px;
   min-width: 0;
   font-family: var(--font);
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: calc(13px * var(--site-font-scale, 1));
   font-weight: 600;
   color: var(--f-dim);
   background: color-mix(in srgb, var(--f-deep) 86%, transparent);
