@@ -348,6 +348,17 @@ check('installed Communication jobs migrate without changing schedule, authority
         payload: { ...before.payload, ...plan.request.patch.payload },
         state: { lastStatus: 'ok', ...(role === 'nexus' && enabled ? { nextRunAtMs: now + 60000 } : {}) } };
       assert(verifyCommunicationCronReadback(before, after, now));
+      const readViewBefore = { ...before, nextRunAtMs: before.state.nextRunAtMs,
+        state: { ...before.state, scheduleActivatedAtMs: now - 10000 } };
+      const readViewAfter = { ...after, updatedAtMs: now, nextRunAtMs: after.state.nextRunAtMs,
+        state: { ...after.state, scheduleActivatedAtMs: before.enabled !== after.enabled ? now : now - 10000 } };
+      assert(verifyCommunicationCronReadback(readViewBefore, readViewAfter, now));
+      for (const change of [
+        { nextRunAtMs: now + 1 },
+        { state: { ...readViewAfter.state, scheduleActivatedAtMs: now + 1 } },
+        { state: { ...readViewAfter.state, lastStatus: 'changed receipt' } },
+      ]) assert.throws(() => verifyCommunicationCronReadback(readViewBefore,
+        { ...readViewAfter, ...change }, now), /readback/);
       assert.deepEqual(communicationCronPatch(after), { status: 'current', id: before.id });
       assert.deepEqual(after.schedule, before.schedule);
       assert.deepEqual(after.payload.toolsAllow, before.payload.toolsAllow);

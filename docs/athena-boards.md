@@ -289,7 +289,9 @@ It retires HEARTH's payload as well as disabling it, and adds the Communication
 target/readiness guidance to NEXUS without replacing local guidance.
 Apply only a returned `status: update` request through native `cron.update`;
 `status: current` is an explicitly verified no-op. Use
-`verifyCommunicationCronReadback` against the fresh native result.
+`verifyCommunicationCronReadback` against the fresh native result. It checks
+projected next-run fields against scheduler state and accepts a retirement
+activation reset only when it matches the job's update timestamp.
 Preserve the actual cadence, time zone, NEXUS enabled state, agent identity,
 tool policy, delivery settings and existing run receipts. Inventory all native
 job pages first, including disabled jobs; detect duplicate declarations and
