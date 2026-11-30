@@ -137,8 +137,11 @@ test('CardDAV round-trips escaped/folded data and preserves unknown fields, grou
   assert.equal(calls[1].init.headers['If-Match'], '"a1"');
   assert.equal(calls[1].init.redirect, 'error');
   assert.equal(calls[1].init.headers.Authorization, 'Basic ' + Buffer.from('user:app-specific').toString('base64'));
+  const credentialedUrl = new URL('https://contacts.icloud.com/');
+  credentialedUrl.username = 'synthetic-user';
+  credentialedUrl.password = 'synthetic-password';
   for (const bad of ['https://evil.test/card/', 'http://contacts.icloud.com/card/', 'https://p01-contacts.icloud.com/else/u.vcf',
-    appleUrl + '%2e%2e/u.vcf', 'https://user:pass@contacts.icloud.com/']) assert.throws(() => safeAppleUrl(bad, appleUrl), /invalid/);
+    appleUrl + '%2e%2e/u.vcf', credentialedUrl.href]) assert.throws(() => safeAppleUrl(bad, appleUrl), /invalid/);
 });
 test('CardDAV discovery validates DAV response shapes, permits only iCloud redirects and selects a real collection', async () => {
   let step = 0;
