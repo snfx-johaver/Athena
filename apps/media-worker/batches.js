@@ -73,6 +73,8 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
     return state.started.filter(time => localClock(state.policy, time).day === today).length;
   }
   async function view(batch) {
+    const owned = worker.backupStatuses
+      ? await worker.backupStatuses(batch.items.filter(item => item.jobId).map(item => item.jobId)) : null;
     const items = await Promise.all(batch.items.map(async item => {
       const exists = item.jobId && (!worker.receiptExists || await worker.receiptExists(item.jobId));
       const job = exists ? await worker.read(item.jobId) : null;
@@ -81,6 +83,7 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
         ? item.status : job?.status || item.status;
       return { id: item.id, title: item.input.title, status,
         identity: item.input.identity || null, jobId: item.jobId || null,
+        backup: owned?.backups.find(backup => backup.id === item.jobId) || null,
         message: item.message?.slice(0, 160) || null,
         historyRemoved: Boolean(item.jobId && !exists && ['accepted', 'declined', 'failed', 'canceled'].includes(item.status)),
         receipt: job ? { id: job.id, status: job.status, phase: job.phase || null,
@@ -89,6 +92,14 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
     }));
     return { id: batch.id, requestId: batch.requestId, operation: batch.operation, createdAt: batch.createdAt,
       paused: batch.paused, mode: batch.mode, message: batch.message || null,
+      backupRevision: owned?.revision || null,
+      backupSummary: owned ? owned.backups.reduce((summary, backup) => {
+        summary.states[backup.state] = (summary.states[backup.state] || 0) + 1;
+        if (backup.eligible) summary.eligible++;
+        if (backup.bytes === null) summary.unknown++;
+        else summary.bytes += backup.bytes;
+        return summary;
+      }, { eligible: 0, bytes: 0, unknown: 0, states: { 'not-created': batch.items.filter(item => !item.jobId).length } }) : null,
       items,
       counts: items.reduce((counts, item) => {
         counts[item.status] = (counts[item.status] || 0) + 1; return counts;
@@ -98,7 +109,7 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
     return { schemaVersion: 1, policy: state.policy, policySha256: crypto.createHash('sha256')
       .update(JSON.stringify(state.policy)).digest('hex'),
     usedToday: usedToday(), inWindow: inWindow(state.policy, now()),
-    overrideUntil: state.overrideUntil, schedulerError: fault,
+    overrideUntil: state.overrideUntil, schedulerError: fault, activity: worker.activity?.() || null,
     running: state.batches.flatMap(batch => batch.items).filter(item => item.status === 'running').length,
     totalBatches: state.batches.length, page, pageSize: 1,
     batches: await Promise.all(state.batches.slice().reverse().slice(page - 1, page).map(view)) };
@@ -141,7 +152,8 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
     if (closed || fault) return;
     let changed = await refreshReceipts();
     const running = state.batches.some(batch => batch.items.some(item => item.status === 'running'));
-    if ((!worker.enabled || worker.enabled()) && !running && (state.policy.dailyLimit === null || usedToday() < state.policy.dailyLimit)) {
+    if ((!worker.enabled || worker.enabled()) && !worker.busy?.() && !running
+        && (state.policy.dailyLimit === null || usedToday() < state.policy.dailyLimit)) {
       const batch = state.batches.find(value => !value.paused
         && (value.mode === 'manual' || state.overrideUntil > now()
           || state.policy.automatic && inWindow(state.policy, now()))
@@ -177,6 +189,14 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
     schedule();
   }
   async function init() {
+    worker.setBackupGuard?.(record => {
+      if (!state || closed || fault) return 'Batch dependencies need inspection before backup purge.';
+      return state.batches.some(batch => batch.items.some(item =>
+        ['queued', 'submitting', 'running', 'blocked', 'review', 'interrupted'].includes(item.status)
+        && (item.jobId === record.id || item.input.source === record.source)))
+        ? 'Unsettled batch work depends on this file; preserve its original backup.' : null;
+    }, jobId => !state || state.batches.some(batch => batch.items.some(item => item.jobId === jobId)),
+    () => crypto.createHash('sha256').update(JSON.stringify({ state, closed, fault })).digest('hex'));
     worker.setHistoryGuard?.(historyReason);
     worker.setBatchGuard?.(() => state?.batches.some(batch => !batch.paused && batch.items.some(item =>
       ['queued', 'running', 'submitting'].includes(item.status))) || false);
@@ -360,11 +380,25 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
           : batch.paused ? 'Paused. No next item will start.' : 'Resumed within the saved daily/resource limits.';
       }
       await save();
+      if (input.action === 'clear-history') await worker.pruneBackups?.();
       schedule();
       return inventory();
     });
   }
   return { init, preview, submit, action,
+    purgeBackups: (input, owner) => locked(async () => {
+      authorize(owner);
+      if (!state || closed || fault) throw reject('Confirm durable batch recovery before backup cleanup', 409);
+      if (await refreshReceipts()) await save();
+      const batch = state.batches.find(value => value.id === input?.id);
+      if (input?.action === 'purge-batch' && !batch) throw reject('Batch not found', 404);
+      const ids = input?.action === 'purge-batch' ? batch.items.filter(item => item.jobId).map(item => item.jobId) : [input?.id];
+      return worker.purgeBackups(input, owner, ids, async () => {
+        const bytes = await fs.readFile(file);
+        if (JSON.stringify(JSON.parse(bytes)) !== JSON.stringify(state)) throw reject('Batch dependency evidence changed', 409);
+        return [{ file, sha256: crypto.createHash('sha256').update(bytes).digest('hex') }];
+      });
+    }),
     removeHistory: (input, owner) => locked(async () => {
       authorize(owner);
       if (!state || closed || fault) throw reject('Batch state needs explicit recovery before history removal', 409);

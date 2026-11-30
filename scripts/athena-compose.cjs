@@ -162,7 +162,7 @@ function generateModuleCompose({ project, modules, media = {}, operator, images 
   const needsOperator = (installed && media.processing) || (enabled && media.kometa);
   if (needsOperator && !operator) throw new Error('Selected processing/Kometa requires the shared bounded operator');
   if (operator) {
-    object(operator, ['config', 'workerConfig'], 'operator recipe');
+    object(operator, ['config', 'workerConfig', 'pidsLimit'], 'operator recipe');
     object(operator.config, ['schemaVersion', 'capabilities', 'updates', 'telemetry', 'kometa', 'media', 'provisioning'], 'operator configuration');
     operatorConfig = structuredClone(operator.config);
     if (operatorConfig.schemaVersion !== 1) throw new Error('Unsupported operator configuration version');
@@ -203,6 +203,10 @@ function generateModuleCompose({ project, modules, media = {}, operator, images 
         bind(worker.state, worker.state), bind(worker.hostScratch, worker.scratch),
         bind(worker.hostModels, worker.models, true));
     } else delete operatorConfig.media;
+    const pidsLimit = operator.pidsLimit === undefined ? (caps.media ? 256 : 128) : operator.pidsLimit;
+    if (!Number.isInteger(pidsLimit) || pidsLimit < 128 || pidsLimit > 512) {
+      throw new Error('Operator pidsLimit must be an integer from 128 to 512');
+    }
     if (Object.values(caps).some(Boolean)) services.operator = {
       image: immutableImage(images.operator),
       restart: 'unless-stopped', init: true, stop_grace_period: '30s',
@@ -214,7 +218,7 @@ function generateModuleCompose({ project, modules, media = {}, operator, images 
         ...((needsOperator && media.processing) || caps.moduleDeployment ? ['CHOWN'] : []),
         ...(caps.updates || caps.moduleDeployment || caps.kometa || caps.media ? ['DAC_OVERRIDE'] : []),
       ],
-      security_opt: ['no-new-privileges:true'], pids_limit: 128, mem_limit: '512m',
+      security_opt: ['no-new-privileges:true'], pids_limit: pidsLimit, mem_limit: '512m',
     };
     else operatorConfig = undefined;
     if (gpuSelected) {

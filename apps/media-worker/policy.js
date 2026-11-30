@@ -1,7 +1,7 @@
 'use strict';
 
 const DEFAULT_POLICY = Object.freeze({ automatic: false, dailyLimit: null, concurrency: 1, timeZone: 'UTC',
-  maxRuntimeHours: 0, stallMinutes: 60,
+  maxRuntimeHours: 0, stallMinutes: 60, inputReadRate: 2,
   weekdays: { start: '01:00', end: '07:00' }, weekend: { start: '01:00', end: '07:00' } });
 const SUBTITLE_STAGES = ['extract', 'transcribe', 'clean', 'translate', 'sync'];
 function validateStages(stages, operation) {
@@ -15,7 +15,7 @@ function validateStages(stages, operation) {
 function validatePolicy(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)
       || Object.keys(value).some(key => !['automatic', 'dailyLimit', 'concurrency', 'timeZone', 'weekdays', 'weekend',
-        'maxRuntimeHours', 'stallMinutes'].includes(key))
+        'maxRuntimeHours', 'stallMinutes', 'inputReadRate'].includes(key))
       || typeof value.automatic !== 'boolean'
       || (value.dailyLimit !== null && (!Number.isSafeInteger(value.dailyLimit) || value.dailyLimit < 0 || value.dailyLimit > 500))
       || value.concurrency !== 1
@@ -25,6 +25,8 @@ function validatePolicy(value) {
   // Existing persisted policies lack execution limits; their daily allowance is not reinterpreted.
   const maxRuntimeHours = value.maxRuntimeHours === undefined ? DEFAULT_POLICY.maxRuntimeHours : value.maxRuntimeHours;
   const stallMinutes = value.stallMinutes === undefined ? DEFAULT_POLICY.stallMinutes : value.stallMinutes;
+  const inputReadRate = value.inputReadRate === undefined ? DEFAULT_POLICY.inputReadRate : value.inputReadRate;
+  if (![2, 4].includes(inputReadRate)) throw Object.assign(new Error('Choose bounded 2x or 4x Media input pacing'), { status: 400 });
   if (!Number.isSafeInteger(maxRuntimeHours) || maxRuntimeHours < 0 || maxRuntimeHours > 168
       || !Number.isSafeInteger(stallMinutes) || stallMinutes < 1 || stallMinutes > 1440) {
     throw Object.assign(new Error('Choose a runtime of 0-168 hours (0: no deadline) and a stall interval of 1-1440 minutes'), { status: 400 });
@@ -39,7 +41,7 @@ function validatePolicy(value) {
     }
   }
   return { automatic: value.automatic, dailyLimit: value.dailyLimit, concurrency: 1, timeZone: value.timeZone,
-    maxRuntimeHours, stallMinutes,
+    maxRuntimeHours, stallMinutes, inputReadRate,
     weekdays: { ...value.weekdays }, weekend: { ...value.weekend } };
 }
 module.exports = { DEFAULT_POLICY, validatePolicy, validateStages, SUBTITLE_STAGES };

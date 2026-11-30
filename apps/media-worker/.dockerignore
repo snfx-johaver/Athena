@@ -4,10 +4,12 @@
 !requirements.txt
 !runner.js
 !batches.js
+!backups.js
 !policy.js
 !tracks.js
 !catalogue.js
 !metadata.js
 !devices.js
 !accept.py
+!purge-backup.py
 !process.py

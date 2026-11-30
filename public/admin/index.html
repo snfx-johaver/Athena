@@ -1141,6 +1141,14 @@
                 <input id="int-media-stall-minutes" class="input" type="number" min="1" max="1440" step="1" value="60" required />
               </div>
               <div class="form-group">
+                <label for="int-media-input-read-rate">FFmpeg input pacing</label>
+                <select id="int-media-input-read-rate" name="mediaInputReadRate" autocomplete="off" class="input">
+                  <option value="2">2x (generic default)</option>
+                  <option value="4">4x (qualify on your hardware first)</option>
+                </select>
+                <small class="form-hint">For future jobs after applying saved policy. This is an input ceiling, not guaranteed processing speed. Quality settings, copied audio/subtitles and single-processor safeguards stay unchanged.</small>
+              </div>
+              <div class="form-group">
                 <label for="int-media-time-zone">Scheduling time zone</label>
                 <input id="int-media-time-zone" class="input" type="text" maxlength="80" value="UTC" />
               </div>
@@ -2516,7 +2524,7 @@
   <script src="/utils/siteTime.js?v=1"></script>
   <script src="/js/frost/persona.js?v=6"></script>
   <script src="/js/account-security.js?v=3"></script>
-  <script src="/js/admin.js?v=143"></script>
+  <script src="/js/admin.js?v=144"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

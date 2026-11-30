@@ -204,6 +204,11 @@ original private input. Model caches are not image inputs. CPU is the portable
 default; NVIDIA utility/device reservations are added only for an explicitly
 qualified `nvenc-1080-sdr` worker profile.
 
+Generated operators with Media use a 256-PID limit; other operators default to
+128. The private recipe accepts `operator.pidsLimit` from 128 to 512. Review an
+existing deployment's process/thread headroom and explicitly update its private
+Compose limit when needed; replacing an image does not change that limit.
+
 For Admin-driven provisioning, select operator capability `moduleDeployment`
 and `provisioning.config: "/srv/athena/module-deployment.json"`. The operator
 launches the fixed, named one-shot from its own pinned image; this survives an

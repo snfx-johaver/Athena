@@ -243,6 +243,7 @@ async function main() {
     nodes['int-media-daily-limit'] = { value: '20' };
     nodes['int-media-runtime-hours'] = { value: '0' };
     nodes['int-media-stall-minutes'] = { value: '60' };
+    nodes['int-media-input-read-rate'] = { value: '4' };
     nodes['int-media-concurrency'] = { value: '1' };
     nodes['int-media-time-zone'] = { value: 'Europe/Amsterdam' };
     nodes['int-media-automatic'] = { checked: false };
@@ -259,7 +260,7 @@ async function main() {
     }, { SNFXTime: siteTime });
     const first = {}; api.collectAdditionalCuratorFields(first);
     assert.strictEqual(first.mediaSubtitleLanguage, 'nl');
-    assert.deepStrictEqual(first.mediaBatchPolicy, { dailyLimit: 20, maxRuntimeHours: 0, stallMinutes: 60,
+    assert.deepStrictEqual(first.mediaBatchPolicy, { dailyLimit: 20, maxRuntimeHours: 0, stallMinutes: 60, inputReadRate: 4,
       concurrency: 1, timeZone: 'Europe/Amsterdam',
       automatic: false, weekdays: { start: '01:00', end: '07:00' }, weekend: { start: '01:00', end: '07:00' } });
     for (const [value, expected] of [['', null], ['0', 0]]) {
@@ -281,6 +282,9 @@ async function main() {
     assert.match(saveHandler, /e\.code === 'MEDIA_ADMIN_JSON' \? e\.message/);
     const refreshed = curator.maskSecrets(first);
     api.applyAdditionalCuratorFields(refreshed);
+    assert.strictEqual(nodes['int-media-input-read-rate'].value, 4);
+    api.applyAdditionalCuratorFields({ ...refreshed, mediaBatchPolicy: { ...first.mediaBatchPolicy, inputReadRate: undefined } });
+    assert.strictEqual(nodes['int-media-input-read-rate'].value, 2, 'Older saved policies hydrate the generic pacing default');
     for (const id of providers.IDS) {
       assert.strictEqual(nodes[`int-${id}-key`].value, '');
       assert.strictEqual(nodes[`int-${id}-key`].placeholder, refreshed[`${id}ApiKey`]);

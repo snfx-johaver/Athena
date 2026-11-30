@@ -63,6 +63,14 @@
         : 'Start permits this manual batch outside the saved time window, within daily and resource limits.'}
         Pause stops admission before the next item, not the current processor. Cancel removes only unstarted queue items.</p>
       <p class="me-note">${escape(batch.message || 'Outputs are held for separate review. Starting a batch never accepts them.')}</p>
+      ${batch.backupSummary ? `<p class="me-note">Original backups are created after acceptance, not encoding:
+        ${escape(Object.entries(batch.backupSummary.states).filter(([, count]) => count)
+          .map(([status, count]) => `${count} ${status.replace(/-/g, ' ')}`).join(' / '))}.
+        ${escape(batch.backupSummary.eligible)} eligible for manual purge.
+        Known measured size: ${escape(processing.formatBytes(batch.backupSummary.bytes))}${batch.backupSummary.unknown
+          ? '; ' + escape(batch.backupSummary.unknown) + ' sizes unavailable' : ''}.</p>
+        ${processing.backupControl({ id: batch.id, revision: batch.backupRevision,
+          eligible: batch.backupSummary.eligible > 0 }, 'purge-batch')}` : ''}
       ${batch.items.map(item => `<div class="mb-queue-row"><span title="${escape(item.title)}">${escape(item.title)}</span>
         <strong>${escape(item.status)}</strong>${item.historyRemoved ? '<small>Job receipt no longer available; batch summary retained.</small>' : item.jobId ? `<div class="mp-controls"><code>${escape(item.jobId.slice(0, 8))}</code>
           ${item.status === 'running' ? control('Stop current processor', 'stop', `data-mp-action="cancel" data-mp-id="${escape(item.jobId)}"`, 'Stop current processor') : ''}
@@ -73,6 +81,7 @@
           : processing.renderProgress({ status: item.status })}
         ${item.receipt && item.receipt.status !== item.status ? `<small class="me-note">Batch state: ${escape(item.status)};
           current receipt: ${escape(item.receipt.status)}. Inspect execution before any retry.</small>` : ''}
+        ${processing.renderBackup(item.backup, item.title)}
         ${item.message ? `<small>${escape(item.message)}</small>` : ''}</div>`).join('')}</details>`).join('')
       || '<p class="me-empty">No batches. Select files, preview, then queue them paused.</p>';
   }
@@ -97,7 +106,14 @@
         ${control('Accept exact reviewed output', 'test', `data-mp-action="accept" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(job.result.outputSha256)}"`, 'Accept exact reviewed output')}
         ${control('Decline held output', 'trash', `data-mp-action="decline" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(job.result.outputSha256)}"`, 'Decline held output')}</div>` : ''}
       ${processing.historyControls(job)}
+      ${processing.renderBackup(job.backup, job.title)}
       ${job.message ? `<small>${escape(job.message)}</small>` : ''}</div>`).join('') || '<p class="me-empty">No matching receipts.</p>'}`;
+  }
+  function backupsView(data) {
+    return `<p class="me-note">Retained originals remain manageable here after processing history is removed.
+      Only manually confirmed, unchanged acceptance-owned originals can be purged. Current files and held outputs stay untouched; empty backup directories remain.</p>
+      ${(data.backups || []).map(backup => `<article class="mp-job">${processing.renderBackup(backup)}</article>`).join('')
+        || '<p class="me-empty">No registered original backups. Outputs awaiting review have not created acceptance backups.</p>'}`;
   }
   function policyView(data) {
     const policy = data.policy;
@@ -110,6 +126,7 @@
       <span>Runtime: ${policy.maxRuntimeHours === undefined ? '8h / legacy worker'
         : policy.maxRuntimeHours ? escape(policy.maxRuntimeHours) + 'h' : 'no fixed deadline'}</span>
       <span>No progress: ${policy.stallMinutes === undefined ? 'not configured' : escape(policy.stallMinutes) + ' min'}</span>
+      <span>FFmpeg input ceiling: ${escape(policy.inputReadRate ?? 2)}x / future jobs only</span>
       <span>Automatic: ${policy.automatic ? 'enabled' : 'off'}</span>
       <span>Weekdays ${escape(siteTime.clockInput(policy.weekdays.start))}-${escape(siteTime.clockInput(policy.weekdays.end))}</span>
       <span>Weekends ${escape(siteTime.clockInput(policy.weekend.start))}-${escape(siteTime.clockInput(policy.weekend.end))}</span>
@@ -132,8 +149,9 @@
         dispose?.();
         const state = actionScope.mediaBatches ||= { selected: new Map(), pending: false, uncertain: new Set(),
           view: 'queue', page: 1, historyPage: 1, historyQuery: {}, message: '' };
+        state.backupPage ||= 1;
         const abort = new AbortController();
-        let timer, plan = null, available = false, batchData = null, historyData = null, readRevision = 0;
+        let timer, plan = null, available = false, batchData = null, historyData = null, backupData = null, readRevision = 0;
         const panel = element.querySelector('[data-mb-panel]');
         const feedback = () => element.querySelector('[data-mb-feedback]');
         function paintSelection() {
@@ -163,23 +181,25 @@
           if (abort.signal.aborted || !element.isConnected) return;
           paintSelection();
           if (!panel) return;
+          const paging = state.view === 'history' ? { page: state.historyPage, size: 30, total: historyData?.total || 0, label: 'history' }
+            : state.view === 'backups' ? { page: state.backupPage, size: 30, total: backupData?.total || 0, label: 'backup' }
+              : { page: state.page, size: batchData?.pageSize || 1, total: batchData?.totalBatches || 0, label: 'queue' };
           executive.replacePanel(panel, `<article class="me-card"><header class="mp-header"><h4>Batch control</h4>
             ${control('Refresh batch and history evidence', 'refresh', 'data-mb-refresh')}</header>
-            <nav class="mp-controls" aria-label="Batch views">${['queue', 'history', 'policy'].map(view =>
+            <nav class="mp-controls" aria-label="Batch views">${['queue', 'history', 'backups', 'policy'].map(view =>
               `<button type="button" class="me-icon" data-mb-view="${view}" aria-label="${view[0].toUpperCase() + view.slice(1)}" aria-pressed="${state.view === view}">${escape(view[0].toUpperCase() + view.slice(1))}</button>`).join('')}</nav>
             <p class="me-feedback" role="status" aria-live="polite" data-mb-panel-feedback>${escape(state.message)}</p>
             ${!available ? `<p class="me-note">${configured ? 'Durable batch evidence unavailable. No batch will be submitted.'
               : 'Configure the isolated worker in Admin / Integrations / Media.'}</p>` : state.view === 'policy'
               ? policyView(batchData) : state.view === 'history' ? historyView(historyData || {})
+                : state.view === 'backups' ? backupsView(backupData || {})
                 : queueView(batchData)}
             ${batchData?.schedulerError ? `<p class="me-feedback" role="alert">${escape(batchData.schedulerError)}</p>
               ${control('Reconcile receipts and confirm durable recovery; all batches stay paused', 'refresh', 'data-mb-action="recover"', 'Reconcile receipts; keep batches paused')}` : ''}
             ${available && state.view !== 'policy' ? `<nav class="mp-controls" aria-label="Batch or job history pages">
-              ${control(state.view === 'history' ? 'Previous history page' : 'Previous queue page', 'left', `data-mb-page="-1"${(state.view === 'history' ? state.historyPage : state.page) <= 1 ? ' disabled' : ''}`)}
-              <span>Page ${state.view === 'history' ? state.historyPage : state.page} / ${Math.max(1,
-                Math.ceil(state.view === 'history' ? (historyData?.total || 0) / 30 : batchData.totalBatches / batchData.pageSize))}</span>
-              ${control(state.view === 'history' ? 'Next history page' : 'Next queue page', 'right', `data-mb-page="1"${(state.view === 'history' ? state.historyPage * 30 >= (historyData?.total || 0)
-                : state.page * batchData.pageSize >= batchData.totalBatches) ? ' disabled' : ''}`)}
+              ${control('Previous ' + paging.label + ' page', 'left', `data-mb-page="-1"${paging.page <= 1 ? ' disabled' : ''}`)}
+              <span>Page ${paging.page} / ${Math.max(1, Math.ceil(paging.total / paging.size))}</span>
+              ${control('Next ' + paging.label + ' page', 'right', `data-mb-page="1"${paging.page * paging.size >= paging.total ? ' disabled' : ''}`)}
               ${state.view === 'queue' ? control('Clear finished batch summaries (retain job receipts)', 'trash', 'data-mb-action="clear-history"', 'Clear finished batch summaries') : ''}
             </nav>` : ''}</article>`, () => {
           panel.querySelectorAll('[data-mb-action]').forEach(input => {
@@ -190,6 +210,10 @@
             input.disabled = !available || state.pending || actionScope.mediaProcessing?.pending
               || actionScope.mediaProcessing?.historyUnknown
               || input.dataset.mpHistory === 'clear-finished' && !(historyData?.removableCount > 0);
+          });
+          panel.querySelectorAll('[data-mp-backup]').forEach(input => {
+            input.disabled ||= !available || state.pending || actionScope.mediaProcessing?.pending
+              || actionScope.mediaProcessing?.backupUnknown || batchData?.activity?.busy;
           });
           });
         }
@@ -213,9 +237,11 @@
             }
             const history = view === 'history' ? { ...await read('/api/curator/processing/history?'
               + new URLSearchParams({ ...historyQuery, page: historyPage })), query: historyQuery } : null;
+            const owned = view === 'backups' ? await read('/api/curator/processing/backups?page=' + state.backupPage) : null;
             if (revision !== readRevision || abort.signal.aborted) return;
             batchData = current;
             if (history) historyData = history;
+            if (owned) backupData = owned;
             available = true;
             const active = item => ['starting', 'running', 'accepting'].includes(item.status);
             const visibleItems = batchData.batches.flatMap(batch => batch.items);
@@ -225,7 +251,7 @@
               element.dispatchEvent?.(new Event('media-jobs-changed'));
             }
             if (!root.document?.hidden) {
-              if (visibleItems.some(active)) timer = setTimeout(refresh, 2000);
+              if (visibleItems.some(active) || batchData.activity?.busy) timer = setTimeout(refresh, 2000);
               else if (batchData.batches.some(batch => !batch.paused && batch.items.some(item => item.status === 'queued'))) {
                 timer = setTimeout(refresh, 15000);
               }
@@ -286,6 +312,7 @@
           }
           if (input.dataset.mbPage) {
             if (state.view === 'history') state.historyPage += Number(input.dataset.mbPage);
+            else if (state.view === 'backups') state.backupPage += Number(input.dataset.mbPage);
             else state.page += Number(input.dataset.mbPage);
             await refresh(); return;
           }
@@ -384,18 +411,22 @@
         element.addEventListener('click', click);
         element.addEventListener('submit', submitFilter);
         element.addEventListener('media-history-changed', refresh);
+        element.addEventListener('media-backups-changed', refresh);
+        element.addEventListener('media-processing-changed', refresh);
         root.document?.addEventListener('visibilitychange', visibility);
         dispose = () => { abort.abort(); clearTimeout(timer);
           element.removeEventListener('change', change); element.removeEventListener('click', click);
           element.removeEventListener('submit', submitFilter);
           element.removeEventListener('media-history-changed', refresh);
+          element.removeEventListener('media-backups-changed', refresh);
+          element.removeEventListener('media-processing-changed', refresh);
           root.document?.removeEventListener('visibilitychange', visibility); };
         paintSelection();
         await refresh();
       },
     };
   }
-  const api = { selection, checkbox, queueView, historyView, policyView, createController };
+  const api = { selection, checkbox, queueView, historyView, backupsView, policyView, createController };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXMediaBatches = api;
 })(typeof window !== 'undefined' ? window : globalThis);

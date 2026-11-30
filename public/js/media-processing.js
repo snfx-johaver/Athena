@@ -20,8 +20,12 @@
     remove: 'Permanently remove only this settled processing history record? Movies, subtitles, backups and all retained files stay unchanged. This cannot be undone.',
     'clear-finished': 'Permanently clear all removable finished processing history, across every page and filter? Running jobs, pending reviews and unresolved work stay protected. Movies, subtitles, backups and all retained files stay unchanged. This cannot be undone.',
   };
-  const bytes = value => Number.isSafeInteger(value) && value >= 0
-    ? (value / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' GiB' : 'Unknown';
+  const bytes = value => {
+    if (!Number.isSafeInteger(value) || value < 0) return 'Unknown';
+    const unit = value ? Math.min(5, Math.floor(Math.log2(value) / 10)) : 0;
+    return (value / 1024 ** unit).toLocaleString(undefined, { maximumFractionDigits: 2 })
+      + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB'][unit];
+  };
   function button(label, icon, attributes, text = '') {
     return `<button type="button" class="me-icon" aria-label="${escape(label)}" title="${escape(label)}" ${attributes}>${shared.icon(icon)}${text ? `<span>${escape(text)}</span>` : ''}</button>`;
   }
@@ -31,6 +35,21 @@
       ? `<button type="button" class="me-icon" data-mp-history="remove" data-mp-id="${escape(job.id)}"
           data-mp-revision="${escape(job.history.revision)}" aria-label="Remove history: ${escape(job.title)}" title="Remove history: ${escape(job.title)}">${shared.icon('trash')}<span>Remove</span></button>`
       : `<small class="me-note">History protected: ${escape(job.history.reason || 'Current settlement evidence unavailable.')}</small>`;
+  }
+  function backupControl(backup, action = 'purge', title = '') {
+    if (!backup || !/^[a-f0-9]{64}$/.test(backup.revision || '')) return '';
+    const label = action === 'purge-batch' ? "Purge this batch's eligible backups" : 'Purge backup';
+    return button(label + (title ? ': ' + title : ''), 'trash',
+      `data-mp-backup="${action}" data-mp-id="${escape(backup.id)}" data-mp-revision="${escape(backup.revision)}"${backup.eligible ? '' : ' disabled'}`, label);
+  }
+  function renderBackup(backup, title = '') {
+    if (!backup) return '';
+    return `<div class="mp-backup"><strong>Original backup: ${escape(backup.state.replace(/-/g, ' '))}</strong>
+      ${backup.location ? `<span>${backup.bytes === null ? 'Size unavailable' : escape(bytes(backup.bytes)) + ' measured'}</span>
+        <details class="me-details"><summary>Backup location</summary><code class="mp-hash">${escape(backup.location)}</code></details>` : ''}
+      ${backup.reason ? `<small class="me-note">${escape(backup.reason)}</small>` : ''}
+      ${backup.state === 'checking' ? '<progress aria-label="Checking original backup; purge not yet confirmed"></progress>' : ''}
+      ${backupControl(backup, 'purge', title)}</div>`;
   }
   function controls(row, tab) {
     if (row.missing || !Number.isSafeInteger(row.libraryId) || (row.kind === 'file'
@@ -85,6 +104,7 @@
       return `<article class="mp-job"><header><div><h4>${escape(job.title)}</h4><small>${escape(labels[job.operation] || job.operation)}
         / ${escape(job.profile)} / ${escape(job.status)}</small></div><div class="mp-controls">${actions}${historyControls(job)}</div></header>
         ${renderProgress(job)}
+        ${renderBackup(job.backup, job.title)}
         ${result ? `<div class="mp-measured">${video ? `<span>${escape(bytes(result.sourceBytes))}</span><b aria-hidden="true">&rarr;</b>` : ''}
           <strong>${escape(bytes(result.outputBytes))}</strong>
           ${video && result.sourceBytes > 0 ? `<small>${escape((Math.abs(1 - result.outputBytes / result.sourceBytes) * 100).toFixed(1))}% measured size ${result.outputBytes <= result.sourceBytes ? 'reduction' : 'increase'}</small>`
@@ -95,6 +115,7 @@
           <details class="me-details"><summary>Output receipt</summary><code class="mp-hash">${escape(result.outputSha256)}</code>
           ${job.limits ? `<small>Runtime: ${job.limits.maxRuntimeHours ? escape(job.limits.maxRuntimeHours) + 'h' : 'no fixed deadline'}
             / no-progress stop: ${escape(job.limits.stallMinutes)} min</small>` : ''}</details>` : ''}
+        ${job.limits ? `<small class="me-note">Pinned FFmpeg input ceiling: ${escape(job.limits.inputReadRate ?? 2)}x. Not a measured speed.</small>` : ''}
         <p class="me-note">${escape(job.message || (active(job) && job.phase
           ? 'Current phase: ' + job.phase.replace(/-/g, ' ') + '. Progress is the last worker-reported measurement.'
           : 'Waiting for current job evidence.'))}</p></article>`;
@@ -119,23 +140,29 @@
             ${available && /^[a-f0-9]{64}$/.test(state.historyRevision || '') ? `<button type="button" class="me-icon"
               data-mp-history="clear-finished" data-mp-revision="${escape(state.historyRevision)}"
               ${state.removableCount > 0 ? '' : 'disabled'} aria-label="Clear finished job history" title="Clear finished job history">${shared.icon('trash')}<span>Clear finished</span></button>` : ''}</div></header>
-            <p class="me-note">${state.jobs.some(active) ? 'Active processing: worker resources are in use. Frost stays unchanged.'
+            <p class="me-note">${state.activity?.kind === 'backup-purge' ? 'Manual backup purge is checking exact files. Deletion is not yet confirmed.'
+              : state.jobs.some(active) ? 'Active processing: worker resources are in use. Frost stays unchanged.'
+                : state.activity?.busy ? 'Active Media operation: worker resources are in use. Frost stays unchanged.'
               : available ? 'No active processing jobs in the returned receipts. Frost stays unchanged.'
                 : 'Current activity could not be established. Frost stays unchanged.'}</p>
             <p class="me-note">CPU / 4K60. HEVC HDR retains HDR10/HLG or single-layer DV5/8.1 metadata. HDR to SDR explicitly removes HDR. DV7 to P8.1 drops the enhancement layer; full P4/P7 encoding is unavailable. No HDR GPU.</p>
             <p class="me-note">Remux keeps all coded tracks without re-encoding. HEVC/H.264 video conversion is lossy; audio stays unchanged, so it does not resolve unsupported audio formats. Player assumptions belong in Admin, not a guaranteed compression preset.</p>
             <p class="me-feedback" role="status" aria-live="polite">${escape(state.message)}</p>
             <div class="mp-jobs">${renderJobs(state.jobs)}</div></article>`, () => {
-          const running = state.jobs.some(active);
+          const running = state.activity?.busy || state.jobs.some(active);
           element.querySelectorAll('[data-mp-start]').forEach(control => {
             control.disabled = !available || running || state.pending || state.receipts.has(control.dataset.mpStart)
               || !state.capabilities.operations?.includes(JSON.parse(control.dataset.mpStart).operation);
           });
           container.querySelectorAll('[data-mp-action]').forEach(control => {
-            control.disabled = !available || state.pending || state.receipts.has(control.dataset.mpId + ':' + control.dataset.mpAction);
+            control.disabled = !available || state.pending || running && control.dataset.mpAction !== 'cancel'
+              || state.receipts.has(control.dataset.mpId + ':' + control.dataset.mpAction);
+          });
+          element.querySelectorAll('[data-mp-backup]').forEach(control => {
+            control.disabled ||= !available || state.pending || state.backupUnknown || running;
           });
           element.querySelectorAll('[data-mp-history]').forEach(control => {
-            control.disabled = !available || state.pending || state.historyUnknown
+            control.disabled = !available || state.pending || state.historyUnknown || running
               || control.dataset.mpHistory === 'clear-finished' && !(state.removableCount > 0);
           });
           });
@@ -154,6 +181,7 @@
             }
             state.jobs = data.jobs;
             state.capabilities = data.capabilities;
+            state.activity = data.activity;
             state.historyRevision = data.historyRevision;
             state.removableCount = data.removableCount;
             for (const [key, id] of state.receipts) {
@@ -172,7 +200,7 @@
               }
             }
             available = true;
-            if (!root.document?.hidden && state.jobs.some(active)) timer = setTimeout(refresh, 2000);
+            if (!root.document?.hidden && (state.activity?.busy || state.jobs.some(active))) timer = setTimeout(refresh, 2000);
           } catch (error) {
             if (readAbort.signal.aborted || revision !== readRevision) return;
             available = false;
@@ -185,6 +213,44 @@
           const start = event.target.closest('[data-mp-start]');
           const action = event.target.closest('[data-mp-action]');
           const history = event.target.closest('[data-mp-history]');
+          const backup = event.target.closest('[data-mp-backup]');
+          if (backup) {
+            if (backup.disabled || state.pending || state.backupUnknown) return;
+            const input = { action: backup.dataset.mpBackup, id: backup.dataset.mpId,
+              revision: backup.dataset.mpRevision, confirm: true };
+            if (!confirmImpl('Permanently purge ' + (input.action === 'purge-batch' ? "this batch's currently eligible original backups" : 'this exact original backup')
+              + '? This is irreversible: previous-file rollback will be lost. Current movies/subtitles and held review outputs stay untouched. Empty private backup directories remain. Protected or changed backups are not deleted.')) return;
+            state.pending = true; paint();
+            let submitted = false;
+            try {
+              const token = await csrfToken?.();
+              if (!token) throw new Error('CSRF authorization unavailable; nothing submitted.');
+              submitted = true;
+              const response = await fetchImpl('/api/curator/processing/backups', { method: 'POST',
+                credentials: 'same-origin', redirect: 'error',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+                body: JSON.stringify(input), signal: AbortSignal.timeout(30000) });
+              const receipt = await response.json();
+              if (!response.ok && [400, 401, 403, 409].includes(response.status)) {
+                state.message = (receipt.error || 'Backup purge refused.') + ' Refresh backup evidence before another decision.';
+                return;
+              }
+              if (!response.ok || receipt.state !== 'checking' || !/^[a-f0-9]{32}$/.test(receipt.operationId || '')
+                  || !Number.isSafeInteger(receipt.selected) || receipt.selected < 1
+                  || receipt.currentFilesPreserved !== true || receipt.heldOutputsPreserved !== true) {
+                throw new Error(receipt.error || 'No valid backup purge acknowledgement returned.');
+              }
+              state.message = `${receipt.selected} original backups reserved for verification. Purge is not yet confirmed; follow their measured states.`;
+            } catch (error) {
+              state.backupUnknown = submitted;
+              state.message = error.message + ' No automatic retry. Inspect backups; reload before another purge if the outcome is unknown.';
+            } finally {
+              state.pending = false;
+              await refresh();
+              element.dispatchEvent?.(new Event('media-backups-changed'));
+            }
+            return;
+          }
           if (history) {
             if (history.disabled || state.pending || state.historyUnknown) return;
             const input = { action: history.dataset.mpHistory, revision: history.dataset.mpRevision,
@@ -262,6 +328,7 @@
             state.message = error.message + ' No automatic retry. Inspect jobs before making another attempt.';
           } finally { state.pending = false; }
           await refresh();
+          element.dispatchEvent?.(new Event('media-processing-changed'));
         }
         function change(event) {
           if (!event.target.matches('[data-mp-picker]')) return;
@@ -282,7 +349,7 @@
       },
     };
   }
-  const api = { controls, historyControls, renderJobs, renderProgress, createController };
+  const api = { controls, historyControls, backupControl, renderBackup, formatBytes: bytes, renderJobs, renderProgress, createController };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXMediaProcessing = api;
 })(typeof window !== 'undefined' ? window : globalThis);

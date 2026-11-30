@@ -66,6 +66,13 @@ try {
   const processing = generateModuleCompose({ ...common, modules, ...deployment });
   assert.deepEqual(Object.keys(processing.compose.services), ['operator']);
   assert.equal(processing.compose.services['media-processor'], undefined, 'Processor is ephemeral, never an idle Compose service');
+  assert.equal(processing.compose.services.operator.pids_limit, 256);
+  assert.equal(generateModuleCompose({ ...common, modules, ...deployment,
+    operator: { ...operator, pidsLimit: 384 } }).compose.services.operator.pids_limit, 384);
+  for (const pidsLimit of [64, 513, 256.5, '256', null]) {
+    assert.throws(() => generateModuleCompose({ ...common, modules, ...deployment,
+      operator: { ...operator, pidsLimit } }), /pidsLimit/);
+  }
   assert.doesNotMatch(JSON.stringify(processing), /nvidia|reservations|NVIDIA/i);
   assert(processing.compose.services.operator.volumes.some(mount => mount.target === '/library/movies'));
   assert(!processing.compose.services.operator.volumes.some(mount => mount.target === '/library/series'));

@@ -138,6 +138,7 @@ def commit(value):
         # link is exclusive: a new concurrent destination is never overwritten.
         os.link("output", value["target"], src_dir_fd=backup, dst_dir_fd=parent, follow_symlinks=False)
         os.unlink("output", dir_fd=backup)
+        os.fsync(backup)
         os.fsync(parent)
         return {"applied": True, "backup": value["backup"] if target_info else None}
     except Exception:

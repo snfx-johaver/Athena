@@ -12,10 +12,12 @@ const { promisify } = require('node:util');
 const { createBatches, previewEvidence } = require('./batches');
 const tracks = require('./tracks');
 const { createCatalogue } = require('./catalogue');
+const { createBackups } = require('./backups');
 const { fileStamp } = require('./metadata');
 const { DEFAULT_POLICY, validatePolicy } = require('./policy');
 const execute = promisify(execFile);
 const ID = /^[a-f0-9]{32}$/;
+const OWNER = /^[a-f0-9]{64}$/;
 const OPERATIONS = new Set(['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr', 'remux', 'remuxclean', 'dv7-to-p8', 'subtitle-pipeline', 'extract', 'transcribe', 'clean', 'translate', 'sync']);
 const ENCODERS = new Set(['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr']);
 const SETTLED = new Set(['accepted', 'declined', 'failed', 'canceled']);
@@ -48,10 +50,13 @@ async function atomic(file, value) {
       if (process.platform !== 'win32' || !['EPERM', 'EACCES', 'EBUSY'].includes(error.code) || attempt >= 5) throw error;
       await new Promise(resolve => setTimeout(resolve, 20 * (attempt + 1)));
     }
-    if (process.platform !== 'win32') {
-      const directory = await fs.open(path.dirname(file), 'r');
-      try { await directory.sync(); } finally { await directory.close(); }
-    }
+  }
+  await syncDirectory(path.dirname(file));
+}
+async function syncDirectory(directory) {
+  if (process.platform !== 'win32') {
+    const handle = await fs.open(directory, 'r');
+    try { await handle.sync(); } finally { await handle.close(); }
   }
 }
 async function regular(file) {
@@ -122,6 +127,9 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     records.set(job.id, JSON.stringify(job));
   };
   let active = null, batchPending = () => false, historyGuard = () => null, receiptGeneration = 0;
+  let backupGuard = () => 'Batch dependency state is not yet confirmed.', backupReferences = () => true;
+  let backupGuardRevision = () => null;
+  const backups = createBackups(config, { write: atomic, sync: syncDirectory });
   const inspectionMarker = path.join(config.state, 'inspection.json');
   const catalogue = createCatalogue({ directory: config.state, roots: config.roots,
     probe: inspect, isBusy: () => Boolean(active) || batchPending() });
@@ -129,7 +137,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
   async function save(job) { await atomic(recordPath(job.id), job); remember(job); }
   async function read(id) {
     if (!ID.test(id)) throw reject('Invalid job identity');
-    if (active?.job?.id === id && records.has(id)) return JSON.parse(records.get(id));
+    if (active?.job?.id === id && records.has(id)) return reported(JSON.parse(records.get(id)));
     const generation = receiptGeneration;
     let job;
     try { job = (await receipt(id)).job; }
@@ -138,6 +146,10 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     if (generation !== receiptGeneration) return read(id);
     remember(job);
     return job;
+  }
+  function reported(job) {
+    return active?.kind === 'acceptance' && active.job.id === job.id && job.status === 'accepted'
+      ? { ...job, status: 'accepting', phase: 'acceptance-finalizing', percent: null } : job;
   }
   async function receipt(id) {
     const file = recordPath(id);
@@ -170,6 +182,140 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     const revision = crypto.createHash('sha256').update(JSON.stringify(entries.map(entry =>
       [entry.job.id, entry.revision, entry.stamp]))).digest('hex');
     return { entries, revision };
+  }
+  function backupContext(inventory) {
+    return { revision: [inventory.revision, backupGuardRevision()], reason: record => {
+      if (active || catalogue.running()) return 'A Media operation or cleanup is active; wait for it to settle.';
+      const location = backups.paths(record);
+      const dependent = inventory.entries.map(entry => entry.job).find(job =>
+        (job.id === record.id && job.status !== 'accepted')
+        || job.id !== record.id && (job.source?.provider === record.source || job.source?.local === location.source
+          || job.target === location.target) && (!SETTLED.has(job.status)
+            || ['failed', 'canceled'].includes(job.status) && job.result));
+      return dependent ? 'Unsettled execution, review or acceptance depends on this file. Preserve the original backup.'
+        : backupGuard(record);
+    } };
+  }
+  async function backupSnapshot(ids, inventory) {
+    inventory ||= await receiptInventory();
+    const jobs = new Map(inventory.entries.map(entry => [entry.job.id, entry.job]));
+    const context = backupContext(inventory);
+    const entries = await Promise.all(ids.map(id => backups.describe(id, jobs.get(id), context)));
+    return { entries, revision: backups.revision(entries), inventory };
+  }
+  async function backupStatuses(ids, inventory) {
+    const snapshot = await backupSnapshot([...new Set(ids)], inventory);
+    return { backups: snapshot.entries.map(entry => entry.public), revision: snapshot.revision };
+  }
+  async function listBackups(owner, query = {}) {
+    if (!OWNER.test(owner || '')) throw reject('Authenticated operator required', 403);
+    if (Object.keys(query).some(key => key !== 'page') || !/^[1-9]\d{0,2}$/.test(query.page || '1')
+        || Number(query.page || 1) > 667) throw reject('Choose a valid backup page', 400);
+    const inventory = await receiptInventory();
+    const ids = [...new Set([...await backups.names(), ...inventory.entries.filter(entry => entry.job.backup)
+      .map(entry => entry.job.id)])].sort().reverse();
+    if (ids.length > 20000) throw reject('Backup ownership inventory exceeds its supported bound');
+    const page = Number(query.page || 1);
+    return { ...await backupStatuses(ids.slice((page - 1) * 30, page * 30), inventory),
+      total: ids.length, page, pageSize: 30 };
+  }
+  async function processorContainers() {
+    try {
+      const { stdout } = await command('docker', ['container', 'ls', '--all', '--format', '{{json .}}'],
+        { timeout: 10000, maxBuffer: 1024 * 1024 });
+      if (typeof stdout !== 'string') throw Error('Container inventory missing');
+      const rows = stdout.trim() ? stdout.trim().split(/\r?\n/).map(line => JSON.parse(line)) : [];
+      if (rows.some(row => !row || !/^[a-f0-9]{12,64}$/.test(row.ID || '') || typeof row.Names !== 'string'
+          || !row.Names || typeof row.Labels !== 'string')) throw Error('Container inventory invalid');
+      return rows;
+    } catch (error) {
+      console.error('Media container inventory failed:', error.message);
+      throw reject('Processor container inventory could not be confirmed. No cleanup started.', 503);
+    }
+  }
+  async function purgeBackups(input, owner, ids, dependencyGuard) {
+    if (!OWNER.test(owner || '')) throw reject('Authenticated operator required', 403);
+    if (!input || input.confirm !== true || Object.keys(input).some(key => !['action', 'id', 'revision', 'confirm'].includes(key))
+        || !['purge', 'purge-batch'].includes(input.action) || !ID.test(input.id || '')
+        || !/^[a-f0-9]{64}$/.test(input.revision || '') || !Array.isArray(ids) || ids.length > 500
+        || ids.some(id => !ID.test(id))) throw reject('Confirm exact backups and their current revision', 400);
+    ids = [...new Set(ids)];
+    if (input.action === 'purge' && (ids.length !== 1 || ids[0] !== input.id)) throw reject('Select the exact original backup', 400);
+    if (active || catalogue.running()) throw reject('A Media operation is active. No backup purge started.');
+    const snapshot = await backupSnapshot(ids);
+    const revision = input.action === 'purge' ? snapshot.entries[0]?.public.revision : snapshot.revision;
+    if (revision !== input.revision) throw reject('Backup or dependency evidence changed. Refresh before purging.');
+    const containers = await processorContainers();
+    const eligible = snapshot.entries.filter(entry => {
+      if (!entry.public.eligible) return false;
+      const location = backups.paths(entry.record);
+      const related = new Set([entry.record.id, ...snapshot.inventory.entries.filter(({ job }) =>
+        job.source?.provider === entry.record.source || job.source?.local === location.source || job.target === location.target)
+        .map(({ job }) => job.id)]);
+      return !containers.some(row => [...related].some(id => row.Names.split(',').includes(containerName(id))
+        || row.Labels.split(',').includes('athena.media.job=' + id)));
+    });
+    if (!eligible.length) throw reject(snapshot.entries[0]?.public.reason
+      || 'No eligible backups. Current dependencies or retained processor containers protect them.');
+    if (active || catalogue.running()) throw reject('A Media operation started during inspection. No backup purge started.');
+    const lock = { kind: 'backup-purge', abort: new AbortController() };
+    const operationId = crypto.randomBytes(16).toString('hex');
+    active = lock;
+    const prepared = [];
+    try {
+      if (backups.revision((await backupSnapshot(ids)).entries) !== snapshot.revision) {
+        throw reject('Backup evidence changed during container inspection; nothing purged.');
+      }
+      // The reservation itself changes protection, not the file/revision evidence.
+      const guards = await dependencyGuard();
+      for (const entry of eligible) prepared.push(await backups.pending(entry, operationId));
+      lock.promise = (async () => {
+        let settled = false;
+        try {
+          for (let index = 0; index < prepared.length; index++) {
+            const record = prepared[index];
+            try {
+              lock.abort.signal.throwIfAborted();
+              const location = backups.paths(record);
+              const receipt = snapshot.inventory.entries.find(entry => entry.job.id === record.id);
+              const result = await command('python3', [path.join(__dirname, 'purge-backup.py'), JSON.stringify({
+                ...record, directory: location.parent,
+                guards: [...guards, await backups.guard(record), ...(receipt
+                  ? [{ file: recordPath(record.id), sha256: receipt.revision }] : [])],
+              })], { timeout: 3600000, maxBuffer: 4096, signal: lock.abort.signal });
+              const value = JSON.parse(result.stdout);
+              if (value.purged !== true || value.bytes !== record.originalBytes
+                  || value.currentFilesPreserved !== true || value.heldOutputsPreserved !== true) {
+                throw reject('No valid backup purge confirmation returned');
+              }
+              await backups.finish(record);
+            } catch (error) {
+              console.error('Media backup purge not confirmed:', error.message);
+              await backups.finish(record, error);
+              for (const remaining of prepared.slice(index + 1)) {
+                await backups.unattempted(remaining);
+              }
+              break;
+            }
+          }
+          settled = true;
+        } finally { if (settled && active === lock) active = null; }
+      })();
+      lock.promise.catch(error => { console.error('Media backup purge persistence failed:', error.message); });
+      return { operationId, state: 'checking', selected: prepared.length, protected: ids.length - prepared.length,
+        currentFilesPreserved: true, heldOutputsPreserved: true };
+    } catch (error) {
+      for (const record of prepared) await backups.finish(record, error);
+      if (active === lock) active = null;
+      throw error;
+    }
+  }
+  async function pruneBackups() {
+    await backups.prune(async id => {
+      if (backupReferences(id)) return true;
+      try { await fs.lstat(recordPath(id)); return true; }
+      catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+    });
   }
   async function resolveSource(providerPath) {
     if (typeof providerPath !== 'string' || providerPath.length > 2000 || /[\0\r\n]/.test(providerPath)) {
@@ -208,6 +354,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       await fs.unlink(inspectionMarker);
     } catch (error) { if (error.code !== 'ENOENT') throw error; }
     await catalogue.init();
+    await backups.init();
     for (const name of await fs.readdir(config.state)) {
       if (!/^[a-f0-9]{32}\.json$/.test(name)) continue;
       const job = await read(name.slice(0, -5));
@@ -226,12 +373,16 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
   async function list(owner, query) {
     if (!/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Authenticated job owner required', 403);
     const inventory = await receiptInventory();
-    const jobs = inventory.entries.map(({ job, revision }) => {
-      const reason = historyReason(job);
-      return { ...project(job), history: { removable: !reason, reason, revision } };
-    });
+    const jobs = await Promise.all(inventory.entries.map(async ({ job, revision }) => {
+      const reason = historyReason(job) || await backupHistoryReason(job);
+      return { ...project(reported(job)), history: { removable: !reason, reason, revision } };
+    }));
     jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-    if (!query) return jobs.slice(0, 30);
+    const decorate = async selected => {
+      const owned = await backupStatuses(selected.map(job => job.id), inventory);
+      return selected.map((job, index) => ({ ...job, backup: owned.backups[index] }));
+    };
+    if (!query) return decorate(jobs.slice(0, 30));
     if (Object.keys(query).some(key => !['page', 'q', 'status', 'operation'].includes(key))
         || query.q && (typeof query.q !== 'string' || query.q.length > 120)
         || query.status && !['starting', 'running', 'review', 'accepted', 'declined', 'failed', 'canceled', 'interrupted', 'accepting'].includes(query.status)
@@ -242,8 +393,16 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       && (!query.operation || job.operation === query.operation)
       && (!query.q || job.id === query.q || job.title.toLowerCase().includes(query.q.toLowerCase())));
     const page = Number(query.page || 1);
-    return { jobs: selected.slice((page - 1) * 30, page * 30), total: selected.length, page, pageSize: 30,
+    return { jobs: await decorate(selected.slice((page - 1) * 30, page * 30)), total: selected.length, page, pageSize: 30,
       historyRevision: inventory.revision, removableCount: jobs.filter(job => job.history.removable).length };
+  }
+  async function backupHistoryReason(job) {
+    if (!job.backup) return null;
+    try {
+      const ownership = await backups.read(job.id, job);
+      return ['pending', 'checking', 'unconfirmed'].includes(ownership?.state)
+        ? 'Backup or acceptance completion is unconfirmed; preserve its receipt until inspected.' : null;
+    } catch (error) { if (error.status) return error.message; throw error; }
   }
   async function removeHistory(input, owner, verifyDependencies) {
     if (!/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Authenticated operator required', 403);
@@ -269,26 +428,13 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       let protectedCount = selected.length - candidates.length;
       if (candidates.length) {
         // Read-only container evidence: history cleanup never stops a process or clears a lock.
-        let containers;
-        try {
-          const { stdout } = await command('docker', ['container', 'ls', '--all', '--format', '{{json .}}'],
-            { timeout: 10000, maxBuffer: 1024 * 1024 });
-          if (typeof stdout !== 'string') throw Error('Container inventory missing');
-          containers = stdout.trim() ? stdout.trim().split(/\r?\n/).map(line => JSON.parse(line)) : [];
-          if (containers.some(row => !row || !/^[a-f0-9]{12,64}$/.test(row.ID || '')
-              || typeof row.Names !== 'string' || !row.Names || typeof row.Labels !== 'string')) {
-            throw Error('Container inventory invalid');
-          }
-        } catch (error) {
-          console.error('Media history container inspection failed:', error.message);
-          throw reject('Processor container inventory could not be confirmed. No history removed.', 503);
-        }
+        const containers = await processorContainers();
         const after = await receiptInventory();
         if (before.revision !== after.revision) throw reject('History changed during inspection; no history removed', 409);
         await verifyDependencies();
         for (const entry of candidates) {
           const job = entry.job;
-          const reason = historyReason(job, lock) || (containers.some(row =>
+          const reason = historyReason(job, lock) || await backupHistoryReason(job) || (containers.some(row =>
             row.Names.split(',').includes(containerName(job.id))
             || row.Labels.split(',').includes('athena.media.job=' + job.id))
             ? 'A processor container is still retained for this job. Inspect and settle it separately.' : null);
@@ -303,15 +449,18 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
             throw reject('History changed during removal; refresh to inspect the remaining records', 409);
           }
           lock.abort.signal.throwIfAborted();
+          await backups.capture(job);
+          const retained = await receipt(job.id);
+          if (retained.revision !== entry.revision || JSON.stringify(retained.stamp) !== JSON.stringify(entry.stamp)) {
+            throw reject('History changed while preserving backup ownership; nothing further removed.');
+          }
           await fs.unlink(recordPath(job.id));
           receiptGeneration++;
           records.delete(job.id);
           removed++;
         }
-        if (removed && process.platform !== 'win32') {
-          const directory = await fs.open(config.state, 'r');
-          try { await directory.sync(); } finally { await directory.close(); }
-        }
+        await syncDirectory(config.state);
+        await pruneBackups();
       }
       return { removed, protected: protectedCount, filesPreserved: true };
     } catch (error) {
@@ -483,7 +632,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       if (existing) await regular(target);
       const job = { id: current.id, owner, title: input.title, operation: input.operation, language: input.language,
         profile: encoding ? 'nvenc-1080-sdr' : 'cpu', createdAt: now(), status: 'starting', phase: 'preparing',
-        limits: { maxRuntimeHours: policy.maxRuntimeHours, stallMinutes: policy.stallMinutes },
+        limits: { maxRuntimeHours: policy.maxRuntimeHours, stallMinutes: policy.stallMinutes, inputReadRate: policy.inputReadRate },
         source, expectedSource: expectedSource || cleanupPlan?.sourcePin, trackPlan: cleanupPlan,
         subtitle, expectedSubtitle, subtitleLanguage: input.subtitleLanguage,
         sourceLanguage: input.sourceLanguage, stages: input.stages, directory, target,
@@ -510,7 +659,8 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     else if (job.sourceLanguage) args.push('-e', 'MEDIA_SUBTITLE_SOURCE_LANGUAGE=' + job.sourceLanguage);
     if (job.stages) args.push('-e', 'MEDIA_SUBTITLE_STAGES=' + JSON.stringify(job.stages));
     args.push('-e', 'MEDIA_MAX_RUNTIME_SECONDS=' + job.limits.maxRuntimeHours * 3600,
-      '-e', 'MEDIA_STALL_SECONDS=' + job.limits.stallMinutes * 60);
+      '-e', 'MEDIA_STALL_SECONDS=' + job.limits.stallMinutes * 60,
+      '-e', 'MEDIA_INPUT_READ_RATE=' + (job.limits.inputReadRate ?? 2));
     if (job.profile === 'nvenc-1080-sdr') {
       args.push('--gpus', 'device=0', '-e', 'NVIDIA_DRIVER_CAPABILITIES=compute,video,utility');
     }
@@ -520,7 +670,15 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
   async function removeContainer(current, timeout = 20000) {
     if (current.containerRemoved) return;
     if (current.removing) return current.removing;
-    current.removing = command('docker', ['rm', '-f', '-v', containerName(current.id)], { timeout, maxBuffer: 4096 })
+    current.removing = (async () => {
+      try {
+        return await command('docker', ['rm', '-f', '-v', containerName(current.id)], { timeout, maxBuffer: 4096 });
+      } catch (error) {
+        if (error.code !== 'EAGAIN') throw error;
+        await new Promise(resolve => setTimeout(resolve, 250));
+        return command('docker', ['rm', '-f', '-v', containerName(current.id)], { timeout, maxBuffer: 4096 });
+      }
+    })()
       .catch(error => { if (!String(error.stderr).includes('No such container')) throw error; })
       .then(() => { current.containerRemoved = true; current.containerCreated = false; });
     try { await current.removing; }
@@ -551,7 +709,6 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       }
     };
     const stop = reason => !observing || current.canceled ? Promise.resolve() : stopContainer(current, reason).catch(error => {
-      current.reason = 'Worker stop could not be confirmed';
       console.error('Media stop failed:', error.message);
     });
     try {
@@ -600,7 +757,10 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
               if (!observing || current.canceled) return;
               if (capacity.freeMiB < 768) await stop('GPU reserve fell below 768 MiB; only this media job was stopped');
             }
-          } catch { await stop('Resource capacity could not be observed; only this media job was stopped'); }
+          } catch (error) {
+            console.error('Media capacity observation failed:', error.message);
+            await stop('Resource capacity could not be observed; only this media job was stopped');
+          }
         })().finally(() => { checking = null; });
       }, job.profile === 'nvenc-1080-sdr' ? 500 : 2000);
       await snapshot(job.source.local, path.join(job.directory, 'source'), current.abort.signal, job.expectedSource,
@@ -647,6 +807,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         }
       });
       const exit = await new Promise((resolve, rejectPromise) => {
+        child.once('exit', finishObserving);
         child.once('error', error => { finishObserving(); rejectPromise(error); });
         child.once('close', code => { finishObserving(); resolve(code); });
       });
@@ -679,7 +840,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       finishObserving();
       if (checking) await checking;
       if (current.stopping) await current.stopping.catch(error => {
-        cleanupFailed = true; console.error('Media stop failed:', error.message);
+        console.error('Media stop attempt failed; final removal must confirm cleanup:', error.message);
       });
       await saving.catch(error => { cleanupFailed = true; console.error('Progress persistence failed:', error.message); });
       if (log) await log.close().catch(error => {
@@ -797,11 +958,13 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       job.status = 'accepted';
       job.phase = 'accepted';
       job.percent = 100;
-      await fs.unlink(output);
+      job.finishedAt = now();
+      await backups.capture(job, 'pending');
       job.message = existing ? 'Reviewed output applied. Previous file retained beside it as a private backup.'
         : 'Reviewed subtitle sidecar saved. Original video unchanged.';
-      job.finishedAt = now();
       await save(job);
+      await backups.confirm(job.id);
+      await fs.unlink(output);
       settled = true;
     } catch (error) {
       console.error('Media acceptance not confirmed:', error.message);
@@ -847,7 +1010,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     if (!value) {
       if (catalogue.running()) catalogue.stop();
       const current = active;
-      if (current?.kind === 'acceptance') {
+      if (current?.kind === 'acceptance' || current?.kind === 'backup-purge') {
         current.abort.abort();
         await current.promise;
       } else if (current?.job) {
@@ -867,6 +1030,12 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     catalogue.close();
   }
   return { init, start, list, read, cancel, review, preview, gpu, dockerArgs, resolveSource, capabilities, removeHistory,
+    listBackups, backupStatuses, purgeBackups, pruneBackups,
+    setBackupGuard: (guard, references, revision) => {
+      backupGuard = guard; backupReferences = references; backupGuardRevision = revision;
+    },
+    busy: () => Boolean(active), activity: () => ({ busy: Boolean(active) || catalogue.running(),
+      kind: active?.kind || (active ? 'processing' : catalogue.running() ? 'filesystem-scan' : null) }),
     receiptExists: async id => {
       if (!ID.test(id || '')) throw reject('Invalid job identity');
       try { await regular(recordPath(id)); return true; }
@@ -964,7 +1133,7 @@ async function serve(configFile, token, { port = 9084, host = '0.0.0.0', workerO
         }
       }
       else if (req.method === 'GET' && url.pathname === '/jobs') {
-        result = { ...await worker.list(owner, {}), capabilities: await worker.capabilities() };
+        result = { ...await worker.list(owner, {}), capabilities: await worker.capabilities(), activity: worker.activity() };
       }
       else if (req.method === 'GET' && url.pathname === '/history') {
         result = await worker.list(owner, Object.fromEntries(url.searchParams));
@@ -977,6 +1146,18 @@ async function serve(configFile, token, { port = 9084, host = '0.0.0.0', workerO
           if (Buffer.byteLength(body) > 1024) throw reject('History request exceeds its bound', 413);
         }
         result = await batches.removeHistory(JSON.parse(body), owner);
+      }
+      else if (url.pathname === '/backups') {
+        if (req.method === 'GET') result = await worker.listBackups(owner, Object.fromEntries(url.searchParams));
+        else {
+          if (req.method !== 'POST' || req.headers['x-media-confirm'] !== 'true') throw reject('Explicit backup purge confirmation required');
+          let body = '';
+          for await (const chunk of req) {
+            body += chunk;
+            if (Buffer.byteLength(body) > 1024) throw reject('Backup purge request exceeds its bound', 413);
+          }
+          result = await batches.purgeBackups(JSON.parse(body), owner);
+        }
       }
       else if (req.method === 'POST' && url.pathname === '/jobs') {
         let body = '';

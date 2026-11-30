@@ -229,6 +229,29 @@ measured savings.
   Changed evidence refuses removal; an unknown or partial response requires
   inspection, never an automatic retry. Disabled-but-installed Media retains
   history cleanup without admitting new processing.
+- **Backups** is shared by Media Manager, Subtitle Manager and Index. Each
+  accepted output and batch reports measured original-backup size, location and
+  current protection. Backups arise on acceptance, not on encoding completion;
+  newly created subtitle sidecars have no previous-file backup. **Purge backup**
+  and **Purge this batch's eligible backups** are separate, irreversible,
+  authenticated and CSRF-bound confirmations. There is no automatic purge.
+  Purging removes only the verified original file; empty private backup
+  directories remain. Current movies/subtitles and held outputs are untouched.
+  Removing history first saves only minimal backup ownership, hashes and file
+  identities, not a hidden job-history archive. Retained originals remain
+  manageable in Backups; confirmed-purged metadata is pruned only after both
+  receipt and batch references disappear and no backup contents remain.
+  Purge acknowledges durable **checking**, not deletion. It reserves existing
+  worker admission while bounded Python checks rehash original/current files,
+  pin directories and verify durable receipt/batch/ownership dependencies.
+  Linux `renameat2(RENAME_NOREPLACE)` exclusively quarantines the exact original
+  before rechecking and unlinking only that file. Unsupported exclusive rename,
+  symlinks, unexpected contents, retained processor containers, changed files
+  and unresolved processing/review/acceptance protect backups. Competing files
+  are preserved on refusal. Restart or unconfirmed persistence leaves a visible
+  unconfirmed state; nothing is replayed. Batch purge stops at the first uncertain
+  item. Remaining unattempted backups stay retained. Queued work waits for the
+  reservation instead of starting or being falsely marked failed.
 - Admin's database-backed batch policy defaults to automatic scheduling off,
   one processor, no daily cap, no fixed runtime deadline and a 60-minute
   no-progress watchdog. Daily allowance and runtime are operating preferences,
@@ -237,6 +260,12 @@ measured savings.
   Admin accepts a blank daily allowance (stored as `null`) for no daily cap,
   or 0-500 starts per local day. Runtime is 0-168 hours; zero disables the
   absolute deadline. The mandatory stall interval is 1-1440 minutes.
+  **FFmpeg input pacing** permits only 2x (generic default) or 4x; older policies
+  retain 2x. Save in Admin, then explicitly apply the saved policy. Each future
+  job pins the selected ceiling into its receipt and isolated processor
+  environment. Existing jobs are unchanged. A ceiling is not a measured speed:
+  encoder quality, copied audio/subtitle tracks, CPU/GPU guards and one-processor
+  admission are unchanged.
   Explicitly apply a saved policy
   from the Media policy view. Weekday/weekend windows support midnight crossing;
   equal endpoints mean all day. Two/eight-hour overrides expire and never bypass
@@ -252,6 +281,13 @@ measured savings.
   scratch. Processors mount that snapshot read-only, not a caller-controlled host
   media path. Source changes are rechecked before acceptance.
 - Each processor has no network, a read-only root, two CPUs, 6 GiB RAM and 128 PIDs.
+  The shared operator is a different cgroup: generated Media deployments reserve
+  256 PIDs, with an explicit private `operator.pidsLimit` override restricted to
+  integers from 128 to 512. Operators without Media retain the 128-PID default.
+  Existing deployments must review and explicitly change their private Compose
+  limit; updating an image alone cannot increase it. Both controller images use
+  stock `GOMAXPROCS=2` to bound Docker CLI CPU scheduling, not to promise a fixed
+  total thread count. Keep the memory, processor and GPU limits unchanged.
   At least 8 GiB available host RAM and scratch for input/output plus a reserve
   are required. Active memory/scratch reserve failures stop only that job.
   Execution limits are pinned in each job receipt. A configured absolute
@@ -260,12 +296,19 @@ measured savings.
   actual copied/hashed bytes, advancing encoded timestamps, verified frames and
   growing private output files count; repeating a percentage, phase or diagnostic
   heartbeat does not. Restart interrupts, rather than resumes, running jobs.
-- Controller resource observations and execution timers end at processor exit;
+- Controller resource observations and execution timers end at attached process
+  exit, without waiting for diagnostic pipes to close;
   observations already in flight cannot cancel subsequent output validation.
   Review becomes available only after successful exit, verified output checksum
   and byte count, and confirmed processor/scratch cleanup. Stop and final cleanup
   share removal of that job's processor. Cleanup or persistence failures retain
   a failed receipt and block new work; they never promote retained output.
+  A definite Docker cleanup spawn `EAGAIN` is retried once after 250 ms, for that
+  exact container only. A failed stop attempt does not permanently latch admission
+  when final container removal and receipt/scratch persistence are confirmed.
+  Unconfirmed final removal remains blocked; no processing, acceptance or purge
+  is replayed. Previously latched live receipts require operator-led inspection
+  and idle-state recovery, not deleting history or accepting unverified files.
 - `cpu` never receives a GPU. HDR operations always use CPU, even if the
   configured SDR profile is NVENC. Mesa Lavapipe supplies software Vulkan;
   its fixed ICD and two-thread limit do not expose a physical GPU.
@@ -342,6 +385,9 @@ measured savings.
   host qualification still needs its actual storage and memory-pressure evidence.
   No unsafe overwrite fallback or automatic interrupted-acceptance recovery is
   provided.
+  Acceptance remains publicly **accepting** until backup ownership and the final
+  receipt are durable and held-output release has completed; persistence failure
+  preserves the held output and remains interrupted rather than reporting success.
 - Review supports authenticated download, HEAD and byte ranges. VLC playlists
   export a 15-minute, receipt-pinned read capability, never the operator's login
   session or worker token. A configured canonical origin is required. Treat the
@@ -412,8 +458,54 @@ Always review the held subtitle output before acceptance.
 
 `node tests/media-processing.js` is the pure, offline fast-CI subset.
 `node tests/media-processing.js --integration` also exercises real loopback
-HEAD/range/VLC authorization and ten offline Python processor controls; it is
+HEAD/range/VLC authorization and 32 offline Python processor controls; it is
 enrolled in the full unit suite. Those controls are not substitutes for exact
 image execution with synthetic media, Browser acceptance, resource qualification
 or lifecycle admission. Advanced HDR/DV conversion must not be enabled merely
 because the supplied package offered it on different hardware.
+
+### Bounded 2x versus 4x input-pacing qualification
+
+Run only after separately confirming global Media idleness, no acceptance/purge
+or inventory inspection, and paused unstarted batches. Use an operator-owned
+synthetic SDR clip of at most 120 seconds, not a current library movie. Confirm
+at least 1280 MiB free GPU memory and an idle encoder using the same current
+`nvidia-smi` evidence as worker admission. Abort if resources are unconfirmed;
+do not evict or pause Frost models. Reserve the usual scratch safety margin.
+
+Use the exact pinned processor image and two new, private, empty output
+directories. Run sequentially, never concurrently. On the Linux Docker host,
+the fixed processor invocation is:
+
+```sh
+# Set IMAGE to the installed processor digest, INPUT to the synthetic clip,
+# and WORK to a new absolute private output directory for this one run.
+# Use RATE=2 first; repeat with RATE=4 and a different empty WORK.
+docker run --rm --pull never --network none --read-only \
+  --cap-drop ALL --security-opt no-new-privileges \
+  --cpus 2 --memory 6g --pids-limit 128 \
+  --tmpfs /tmp:size=256m,noexec,nosuid \
+  --gpus device=0 -e NVIDIA_DRIVER_CAPABILITIES=compute,video,utility \
+  --mount "type=bind,src=$INPUT,dst=/input/source,readonly" \
+  --mount "type=bind,src=$WORK,dst=/work" \
+  -e MEDIA_INPUT_READ_RATE="$RATE" \
+  -e MEDIA_MAX_RUNTIME_SECONDS=600 -e MEDIA_STALL_SECONDS=120 \
+  "$IMAGE" transcode en nvenc-1080-sdr
+```
+
+This manual qualification is not scheduler admission: its operator must perform
+the idleness and GPU checks above. The fixed runtime/stall controls remain in
+the processor. Only a read-only synthetic input and disposable output directory
+are mounted: there is no current-library write mount or acceptance step.
+Do not invoke `accept.py`, purge backups, start a real batch, or change encoder
+quality/audio settings for the comparison.
+
+Record both exit codes, wall time, actual encoding progress/speed and measured
+CPU/GPU/memory observations. Compare complete output receipts, durations, video
+dimensions, copied audio/subtitle payloads and subjective video quality. Report
+sampled maxima as samples, not kernel peak measurements. A lower ceiling or
+incomplete output is not a successful comparison. Keep the generic 2x policy
+unless the complete 4x result and resource evidence justify an explicit private
+Admin setting. This comparison does not qualify NAS acceptance I/O or the
+operator cgroup's peak memory; those require separate disposable installation
+tests on the actual storage and resource configuration.

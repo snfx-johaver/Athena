@@ -70,6 +70,9 @@
 .media-workbench .mb-queue-row > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .media-workbench .mb-queue-row > small, .media-workbench .mb-queue-row > .mp-controls { grid-column: 1 / -1; overflow-wrap: anywhere; }
 .media-workbench .mb-queue-row > .mp-progress { grid-column: 1 / -1; margin: 8px 0; }
+.media-workbench .mp-backup { display: grid; gap: 8px; margin: 12px 0; overflow-wrap: anywhere; }
+.media-workbench .mb-queue-row > .mp-backup { grid-column: 1 / -1; }
+.media-workbench .mp-backup progress { width: 100%; accent-color: var(--accent); }
 .media-workbench .mb-policy > p { flex-basis: 100%; }
 @container media-workbench (max-width: 500px) {
   .media-workbench .mb-queue-row { grid-template-columns: minmax(0, 1fr) 80px; }

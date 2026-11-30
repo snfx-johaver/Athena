@@ -191,15 +191,18 @@ async function main() {
     const input = { source: '/movies/Title, with comma.mkv', title: 'Fixture', operation: 'transcode',
       language: 'nl', confirm: true };
     await check('legacy daily allowances retain zero/finite semantics while explicit no-cap and execution limits validate strictly', () => {
-      const { maxRuntimeHours, stallMinutes, ...legacy } = { ...DEFAULT_POLICY, dailyLimit: 20 };
+      const { maxRuntimeHours, stallMinutes, inputReadRate, ...legacy } = { ...DEFAULT_POLICY, dailyLimit: 20 };
       assert.equal(validatePolicy(legacy).dailyLimit, 20);
       assert.equal(validatePolicy(legacy).maxRuntimeHours, 0);
       assert.equal(validatePolicy(legacy).stallMinutes, 60);
+      assert.equal(validatePolicy(legacy).inputReadRate, 2);
+      assert.equal(validatePolicy({ ...legacy, inputReadRate: 4 }).inputReadRate, 4);
       assert.equal(validatePolicy({ ...legacy, dailyLimit: 0 }).dailyLimit, 0);
       assert.equal(validatePolicy({ ...legacy, dailyLimit: null }).dailyLimit, null);
       for (const change of [{ dailyLimit: -1 }, { dailyLimit: 501 }, { dailyLimit: 'unlimited' },
         { maxRuntimeHours: null }, { maxRuntimeHours: -1 }, { maxRuntimeHours: 169 },
-        { stallMinutes: 0 }, { stallMinutes: 1441 }, { stallMinutes: 1.5 }]) {
+        { stallMinutes: 0 }, { stallMinutes: 1441 }, { stallMinutes: 1.5 },
+        { inputReadRate: 0 }, { inputReadRate: 8 }, { inputReadRate: '4' }, { inputReadRate: null }]) {
         assert.throws(() => validatePolicy({ ...DEFAULT_POLICY, ...change }), { status: 400 });
       }
     });
@@ -722,6 +725,276 @@ async function main() {
         }
       } finally { global.fetch = originalFetch; }
     });
+    async function backupFixture(mode = 'success', kind = 'movie') {
+      const id = require('node:crypto').randomBytes(16).toString('hex'), batchId = require('node:crypto').randomBytes(16).toString('hex');
+      const directory = path.join(root, 'backup-state-' + id);
+      const video = kind === 'episode' ? path.join(library, 'Series-' + id, 'Season 01', 'episode.mkv')
+        : path.join(library, 'backup-' + id + '.mkv');
+      await fs.mkdir(path.dirname(video), { recursive: true });
+      const local = kind === 'subtitle' ? video.replace(/\.mkv$/, '.nl.srt') : video;
+      if (local !== video) await fs.writeFile(video, 'preserved source video');
+      const provider = kind === 'episode' ? '/tv' : '/movies';
+      const backup = local + '.athena-' + id + '.original', original = path.join(backup, 'original');
+      const held = path.join(scratch, id);
+      await fs.mkdir(backup); await fs.writeFile(original, 'original backup fixture');
+      await fs.writeFile(local, 'accepted backup fixture');
+      await fs.mkdir(held); await fs.writeFile(path.join(held, 'output.mkv'), 'held output fixture');
+      const other = path.join(library, 'queued-' + id + '.mkv');
+      await fs.writeFile(other, 'queued source fixture');
+      let release, purges = 0, rows = '';
+      const gate = new Promise(resolve => { release = resolve; });
+      const current = createWorker({ ...config, state: directory, roots: [{ ...config.roots[0], provider }] }, { memoryAvailable,
+        launch: () => { throw Error('Backup management must not launch processing'); },
+        command: async (file, args) => {
+          if (file === 'docker') {
+            assert.deepEqual(args, ['container', 'ls', '--all', '--format', '{{json .}}']);
+            return { stdout: rows };
+          }
+          assert.equal(file, 'python3'); assert.equal(path.basename(args[0]), 'purge-backup.py');
+          purges++;
+          const value = JSON.parse(args[1]);
+          if (mode === 'held') await gate;
+          for (const guard of value.guards) assert.equal(await hash(guard.file), guard.sha256);
+          const installed = path.join(value.directory, value.targetName), owned = path.join(value.directory, value.backupName, 'original');
+          assert.equal(await hash(installed), value.targetSha256, 'Current installed hash must still match');
+          assert.equal(await hash(owned), value.originalSha256, 'Only the exact original may be deleted');
+          await fs.unlink(owned);
+          if (mode === 'unconfirmed') throw Error('Planted loss of purge confirmation after unlink');
+          return { stdout: JSON.stringify({ purged: true, bytes: Buffer.byteLength('original backup fixture'),
+            currentFilesPreserved: true, heldOutputsPreserved: true }) };
+        },
+      });
+      await current.init();
+      const job = { id, owner, operation: kind === 'subtitle' ? 'clean' : 'remux', title: 'Backup fixture', profile: 'cpu', status: 'accepted',
+        createdAt: new Date().toISOString(), finishedAt: new Date().toISOString(),
+        source: { provider: provider + '/' + path.relative(library, video).split(path.sep).join('/'), local: video },
+        expectedTargetSha256: local === video ? null : await hash(original),
+        target: local, backup: original, originalPreserved: true,
+        result: { sourceSha256: await hash(local === video ? original : video), outputSha256: await hash(local), sourceBytes: 23, outputBytes: 23 } };
+      await fs.writeFile(path.join(directory, id + '.json'), JSON.stringify(job));
+      await fs.writeFile(path.join(directory, 'batches.json'), JSON.stringify({
+        schemaVersion: 1, policy: DEFAULT_POLICY, started: [], overrideUntil: 0,
+        batches: [{ id: batchId, requestId: require('node:crypto').randomBytes(16).toString('hex'),
+          operation: job.operation, owner, createdAt: job.createdAt, paused: false, mode: 'manual',
+          items: [
+            { id: require('node:crypto').randomBytes(16).toString('hex'), status: 'accepted', jobId: id,
+              input: { ...input, operation: job.operation, source: job.source.provider }, subtitlePin: null,
+              sourcePin: fileStamp(await fs.lstat(video, { bigint: true })) },
+            { id: require('node:crypto').randomBytes(16).toString('hex'), status: 'queued',
+              input: { ...input, operation: job.operation, source: provider + '/' + path.basename(other) }, subtitlePin: null,
+              sourcePin: fileStamp(await fs.lstat(other, { bigint: true })) },
+          ] }],
+      }));
+      const scheduler = createBatches(directory, { worker: current, timers: false });
+      await scheduler.init();
+      const row = async () => (await current.listBackups(owner)).backups[0];
+      const settled = async () => {
+        for (let count = 0; count < 200 && current.busy(); count++) await new Promise(resolve => setTimeout(resolve, 5));
+        assert.equal(current.busy(), false, 'Backup operation must settle durably');
+        return row();
+      };
+      return { id, batchId, directory, current, scheduler, job, local, video, original, held, row, settled,
+        release, purges: () => purges, containers: value => { rows = value; } };
+    }
+    await check('owned backups survive permanent history removal and batch purge preserves installed, held and queued files', async () => {
+      const fixture = await backupFixture('held');
+      const { current, scheduler, id } = fixture;
+      try {
+        const history = (await current.list(owner, { q: id })).jobs[0].history;
+        await scheduler.removeHistory({ action: 'remove', id, revision: history.revision, confirm: true }, owner);
+        await assert.rejects(current.read(id), { status: 404 });
+        const retained = await fixture.row();
+        assert.equal(retained.state, 'retained'); assert.equal(retained.eligible, true);
+        assert.equal(retained.bytes, Buffer.byteLength('original backup fixture'));
+        const ownership = JSON.parse(await fs.readFile(path.join(fixture.directory, 'backups', id + '.json')));
+        for (const key of ['title', 'owner', 'result', 'metrics', 'operation']) assert(!Object.hasOwn(ownership, key));
+        const batch = (await scheduler.list(owner)).batches[0];
+        assert.equal(batch.items[0].historyRemoved, true);
+        assert.equal(batch.items[0].backup.id, id); assert.equal(batch.backupSummary.eligible, 1);
+        const ack = await scheduler.purgeBackups({ action: 'purge-batch', id: fixture.batchId,
+          revision: batch.backupRevision, confirm: true }, owner);
+        assert.equal(ack.state, 'checking'); assert.equal(ack.selected, 1);
+        assert.equal(current.activity().kind, 'backup-purge');
+        assert.equal((await fixture.row()).state, 'checking');
+        await scheduler.tick();
+        assert.equal((await scheduler.list(owner)).batches[0].items[1].status, 'queued',
+          'Purge reservation must wait, not block or start the next queued item');
+        await assert.rejects(current.start(input, owner), /active/);
+        fixture.release();
+        assert.equal((await fixture.settled()).state, 'purged');
+        assert.equal(fixture.purges(), 1);
+        assert.equal(await fs.readFile(fixture.local, 'utf8'), 'accepted backup fixture');
+        assert.equal(await fs.readFile(path.join(fixture.held, 'output.mkv'), 'utf8'), 'held output fixture');
+        await assert.rejects(fs.stat(fixture.original), { code: 'ENOENT' });
+        await scheduler.action({ action: 'cancel', id: fixture.batchId, confirm: true }, owner);
+        await scheduler.action({ action: 'clear-history', confirm: true }, owner);
+        assert.equal((await current.listBackups(owner)).total, 0, 'Only confirmed-purged unreferenced metadata is pruned');
+      } finally { fixture.release(); await current.setEnabled(false); scheduler.close(); }
+    });
+    await check('episode and subtitle original backups remain manageable after history deletion without changing source videos or installed sidecars', async () => {
+      for (const kind of ['episode', 'subtitle']) {
+        const fixture = await backupFixture('success', kind);
+        const { current, scheduler, id } = fixture;
+        try {
+          const video = await hash(fixture.video), target = await hash(fixture.local);
+          const history = (await current.list(owner, { q: id })).jobs[0].history;
+          await scheduler.removeHistory({ action: 'remove', id, revision: history.revision, confirm: true }, owner);
+          const row = await fixture.row();
+          assert.equal(row.eligible, true);
+          await scheduler.purgeBackups({ action: 'purge', id, revision: row.revision, confirm: true }, owner);
+          assert.equal((await fixture.settled()).state, 'purged');
+          assert.equal(await hash(fixture.video), video);
+          assert.equal(await hash(fixture.local), target);
+          assert.equal(await fs.readFile(path.join(fixture.held, 'output.mkv'), 'utf8'), 'held output fixture');
+        } finally { await current.setEnabled(false); scheduler.close(); }
+      }
+    });
+    await check('batch purge stops on its first uncertain item and restores only unchanged unattempted ownership', async () => {
+      const fixture = await backupFixture('unconfirmed');
+      const second = require('node:crypto').randomBytes(16).toString('hex');
+      const local = path.join(library, 'unattempted-' + second + '.mkv'), backup = local + '.athena-' + second + '.original';
+      await fs.mkdir(backup); await fs.writeFile(path.join(backup, 'original'), 'original backup fixture');
+      await fs.writeFile(local, 'accepted backup fixture');
+      const secondJob = { ...fixture.job, id: second, source: { provider: '/movies/' + path.basename(local), local },
+        target: local, backup: path.join(backup, 'original') };
+      await fs.writeFile(path.join(fixture.directory, second + '.json'), JSON.stringify(secondJob));
+      try {
+        const ids = [fixture.id, second], snapshot = await fixture.current.backupStatuses(ids);
+        const file = path.join(fixture.directory, 'batches.json');
+        await fixture.current.purgeBackups({ action: 'purge-batch', id: fixture.batchId,
+          revision: snapshot.revision, confirm: true }, owner, ids, async () => [{ file, sha256: await hash(file) }]);
+        await fixture.settled();
+        const result = await fixture.current.backupStatuses(ids);
+        assert.equal(result.backups[0].state, 'unconfirmed');
+        assert.equal(result.backups[1].state, 'retained');
+        assert.equal(fixture.purges(), 1);
+        assert.equal(await fs.readFile(path.join(backup, 'original'), 'utf8'), 'original backup fixture');
+        const ownership = JSON.parse(await fs.readFile(path.join(fixture.directory, 'backups', second + '.json')));
+        assert.equal(ownership.operationId, undefined);
+      } finally { await fixture.current.setEnabled(false); fixture.scheduler.close(); }
+    });
+    await check('backup purge rejects stale revisions, retained containers and competing purge admission without deleting twice', async () => {
+      const fixture = await backupFixture('held');
+      const { current, scheduler, id } = fixture;
+      try {
+        const first = await fixture.row();
+        await fs.writeFile(fixture.local, 'changed installed movie');
+        await assert.rejects(scheduler.purgeBackups({ action: 'purge', id, revision: first.revision, confirm: true }, owner), /changed/);
+        assert.equal(fixture.purges(), 0);
+        await fs.writeFile(fixture.local, 'accepted backup fixture');
+        fixture.containers(JSON.stringify({ ID: 'b'.repeat(12), Names: 'athena-media-' + id, Labels: 'athena.media.job=' + id }));
+        const retained = await fixture.row();
+        await assert.rejects(scheduler.purgeBackups({ action: 'purge', id, revision: retained.revision, confirm: true }, owner), /containers/);
+        fixture.containers('');
+        const currentRow = await fixture.row();
+        const request = { action: 'purge', id, revision: currentRow.revision, confirm: true };
+        const guards = async () => [{ file: path.join(fixture.directory, 'batches.json'),
+          sha256: await hash(path.join(fixture.directory, 'batches.json')) }];
+        const outcomes = await Promise.allSettled([current.purgeBackups(request, owner, [id], guards),
+          current.purgeBackups(request, owner, [id], guards)]);
+        assert.equal(outcomes.filter(value => value.status === 'fulfilled').length, 1);
+        fixture.release(); await fixture.settled();
+        assert.equal(fixture.purges(), 1);
+      } finally { fixture.release(); await current.setEnabled(false); scheduler.close(); }
+    });
+    await check('unconfirmed backup purge remains protected across restart and cannot be retried or erased as settled history', async () => {
+      const fixture = await backupFixture('unconfirmed');
+      const { current, scheduler, id } = fixture;
+      try {
+        const retained = await fixture.row();
+        await scheduler.purgeBackups({ action: 'purge', id, revision: retained.revision, confirm: true }, owner);
+        assert.equal((await fixture.settled()).state, 'unconfirmed');
+        const row = (await current.list(owner, { q: id })).jobs[0];
+        assert.equal(row.history.removable, false);
+        await assert.rejects(scheduler.removeHistory({ action: 'remove', id, revision: row.history.revision, confirm: true }, owner), /unconfirmed/);
+        await assert.rejects(scheduler.purgeBackups({ action: 'purge', id, revision: (await fixture.row()).revision, confirm: true }, owner), /confirmed|missing/);
+        await current.setEnabled(false);
+        const restarted = createWorker({ ...config, state: fixture.directory }, { memoryAvailable,
+          command: () => { throw Error('Restart must not replay a purge'); } });
+        await restarted.init();
+        assert.equal((await restarted.listBackups(owner)).backups[0].state, 'unconfirmed');
+        assert.equal(await fs.readFile(fixture.local, 'utf8'), 'accepted backup fixture');
+        assert.equal(await fs.readFile(path.join(fixture.held, 'output.mkv'), 'utf8'), 'held output fixture');
+      } finally { fixture.release(); await current.setEnabled(false); scheduler.close(); }
+    });
+    await check('review, interrupted acceptance, failed retained output and symbolic backup evidence stay protected', async () => {
+      const fixture = await backupFixture();
+      const { current, scheduler, id } = fixture;
+      try {
+        for (const status of ['review', 'interrupted', 'failed', 'canceled']) {
+          await fs.writeFile(path.join(fixture.directory, id + '.json'), JSON.stringify({ ...fixture.job, status }));
+          const row = await fixture.row();
+          assert.equal(row.eligible, false);
+          await assert.rejects(scheduler.purgeBackups({ action: 'purge', id, revision: row.revision, confirm: true }, owner), /Unsettled|unconfirmed|acceptance/);
+        }
+        await fs.writeFile(path.join(fixture.directory, id + '.json'), JSON.stringify(fixture.job));
+        const lstat = fs.lstat;
+        fs.lstat = async (file, options) => file === fixture.original ? { isSymbolicLink: () => true } : lstat(file, options);
+        try {
+          const row = await fixture.row();
+          assert.equal(row.eligible, false); assert.equal(row.state, 'changed');
+          assert.match(row.reason, /symbolic/);
+        } finally { fs.lstat = lstat; }
+        assert.equal(fixture.purges(), 0);
+        assert.equal(await fs.readFile(fixture.original, 'utf8'), 'original backup fixture');
+      } finally { await current.setEnabled(false); scheduler.close(); }
+    });
+    await check('backup proxy requires exact confirmation and treats checking as acknowledgement, never completed deletion', async () => {
+      const integrations = { mediaWorkerUrl: 'http://fixture.invalid', mediaWorkerToken: 'd'.repeat(64) };
+      const input = { action: 'purge', id: 'a'.repeat(32), revision: 'b'.repeat(64), confirm: true };
+      const original = global.fetch;
+      let calls = 0, value = { operationId: 'c'.repeat(32), state: 'checking', selected: 1, protected: 0,
+        currentFilesPreserved: true, heldOutputsPreserved: true };
+      global.fetch = async (url, options) => {
+        calls++;
+        assert.equal(url, integrations.mediaWorkerUrl + '/backups');
+        assert.equal(options.headers['X-Media-Owner'], owner);
+        assert.equal(options.headers['X-Media-Confirm'], 'true');
+        assert.deepEqual(JSON.parse(options.body), input);
+        return new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
+      };
+      try {
+        await assert.rejects(processing.purgeBackups({ ...input, confirm: false }, integrations, owner), { code: 'MEDIA_INVALID_INPUT' });
+        assert.equal(calls, 0);
+        assert.equal((await processing.purgeBackups(input, integrations, owner)).state, 'checking');
+        for (const change of [{ state: 'purged' }, { selected: 0 }, { heldOutputsPreserved: false }, { operationId: null }]) {
+          const previous = value; value = { ...previous, ...change };
+          await assert.rejects(processing.purgeBackups(input, integrations, owner), { code: 'MEDIA_UPSTREAM' });
+          value = previous;
+        }
+      } finally { global.fetch = original; }
+    });
+    await check('shared backup controls stay confirmed, labelled and blocked across remounts after unknown outcomes', async () => {
+      const id = 'a'.repeat(32), revision = 'b'.repeat(64);
+      const backup = { id, revision, state: 'retained', eligible: true, bytes: 23, location: '/movies/fixture/original', reason: null };
+      assert.match(view.renderBackup(backup), /Purge backup/);
+      assert.match(view.renderBackup(backup), /23 B measured/);
+      assert.match(view.renderBackup({ ...backup, bytes: null }), /Size unavailable/);
+      assert.match(batchView.backupsView({ backups: [backup] }), /Purge backup/);
+      assert.match(view.renderBackup({ ...backup, state: 'unconfirmed', eligible: false }), /disabled/);
+      assert.match(view.renderBackup({ ...backup, state: 'checking', eligible: false }), /<progress/);
+      assert.doesNotMatch(view.renderBackup({ ...backup, state: 'checking', eligible: false }), /progress[^>]* value=/);
+      const handlers = new Map(), panel = { innerHTML: '', querySelectorAll: () => [], querySelector: () => null };
+      const element = { isConnected: true, querySelector: selector => selector === '[data-mp-panel]' ? panel : null,
+        querySelectorAll: () => [], addEventListener: (name, callback) => handlers.set(name, callback),
+        removeEventListener: name => handlers.delete(name) };
+      let approved = false, writes = 0;
+      const controller = view.createController({ confirmImpl: () => approved, fetchImpl: async (_url, options) => {
+        if (options.method === 'POST') { writes++; throw Error('Planted loss of purge acknowledgement'); }
+        return { ok: true, json: async () => ({ jobs: [], capabilities: { profile: 'cpu', operations: [] }, activity: { busy: false, kind: null } }) };
+      } });
+      const actionScope = {};
+      const click = async () => {
+        const control = { disabled: false, dataset: { mpBackup: 'purge', mpId: id, mpRevision: revision } };
+        await handlers.get('click')({ target: { closest: selector => selector === '[data-mp-backup]' ? control : null } });
+      };
+      await controller.mount(element, { configured: true, actionScope, csrfToken: async () => 'fixture' });
+      await click(); assert.equal(writes, 0, 'No irreversible purge without browser confirmation');
+      approved = true; await click(); assert.equal(writes, 1);
+      assert.equal(actionScope.mediaProcessing.backupUnknown, true);
+      await controller.mount(element, { configured: true, actionScope, csrfToken: async () => 'fixture' });
+      await click(); assert.equal(writes, 1, 'Tab remount must not unlock unknown purge');
+    });
     await check('acceptance acknowledges durable pending work, preserves uncertain installations and never replays them or clears their history', async () => {
       for (const mode of ['success', 'unknown', 'disable']) {
         const local = path.join(library, 'async-' + mode + '.mkv'), id = String(workers.length).padStart(32, 'e');
@@ -804,7 +1077,7 @@ async function main() {
       const verifyCsrf = (req, res, next) => req.headers['x-csrf-token'] === 'fixture-csrf' ? next() : res.status(403).end();
       let audited;
       const sourceCode = await fs.readFile(path.join(__dirname, '..', 'server.js'), 'utf8');
-      const route = sourceCode.slice(sourceCode.indexOf("app.post('/api/curator/processing/history/action'"),
+      const route = sourceCode.slice(sourceCode.indexOf("app.get('/api/curator/processing/backups'"),
         sourceCode.indexOf("app.post('/api/curator/catalogue'"));
       assert(route.includes('mediaProcessing.historyAction') && route.includes('verifyCsrf') && route.includes('dal.audit.log'));
       new Function('app', 'requireAuth', 'verifyCsrf', 'frostIngestLimiter', 'mediaProcessing', 'mediaProcessingIntegrations',
@@ -817,6 +1090,14 @@ async function main() {
       const url = 'http://127.0.0.1:' + server.address().port + '/api/curator/processing/history/action';
       const headers = { 'Content-Type': 'application/json', 'x-fixture-user': 'operator', 'X-CSRF-Token': 'fixture-csrf' };
       try {
+        const backupUrl = url.replace('/history/action', '/backups');
+        assert.equal((await fetch(backupUrl)).status, 401);
+        assert.deepEqual((await (await fetch(backupUrl, { headers })).json()).backups, []);
+        const purge = { action: 'purge', id, revision: 'a'.repeat(64), confirm: true };
+        assert.equal((await fetch(backupUrl, { method: 'POST', headers: { ...headers, 'X-CSRF-Token': '' },
+          body: JSON.stringify(purge) })).status, 403);
+        assert.equal((await fetch(backupUrl, { method: 'POST', headers,
+          body: JSON.stringify({ ...purge, confirm: false }) })).status, 400);
         const data = await processing.history({}, integrations, owner);
         const input = { action: 'remove', id, revision: data.jobs[0].history.revision, confirm: true };
         assert.equal((await fetch(workerUrl + '/history/action', { method: 'POST', body: JSON.stringify(input) })).status, 401);
@@ -965,6 +1246,10 @@ async function main() {
                 cleanupPending?.();
               });
               if (cleanupMode === 'failure') throw Error('Planted cleanup failure');
+              if ((cleanupMode === 'limit-once' && removals === 1)
+                  || (cleanupMode === 'limit-twice' && removals <= 2)) {
+                throw Object.assign(Error('spawn docker EAGAIN'), { code: 'EAGAIN' });
+              }
               if (cleanupMode === 'absent') throw Object.assign(Error('Already removed'), { stderr: 'No such container' });
               if (child) { const closing = child; child = null; closing.emit('close', 143); }
             } finally { concurrentRemovals--; }
@@ -999,7 +1284,8 @@ async function main() {
           const closing = child; child = null;
           closing.stdout.end('{"phase":"review","percent":100}\n'); closing.stderr.end(); closing.emit('close', exit);
         };
-        await bounded(run({ fixture, job, result, finish, monitor: () => monitor(), deadline: () => deadline(),
+        await bounded(run({ fixture, job, result, finish, exited: () => child.emit('exit', 0),
+          monitor: () => monitor(), deadline: () => deadline(),
           settle: async () => {
             for (let count = 0; count < 200; count++) {
               const terminal = await fixture.read(job.id);
@@ -1063,6 +1349,44 @@ async function main() {
         assert.equal(control.counts().removals, 1, 'No late stop may race cleanup');
         control.releaseCleanup();
         assert.equal((await wait(control.job.id, 'review', control.fixture)).result.outputSha256, control.result.outputSha256);
+      });
+    });
+    await check('attached process exit stops resource observers before delayed pipe closure without promoting unchecked output', async () => {
+      await finalizationFixture(async control => {
+        await control.observeGpu('pending');
+        control.exited();
+        control.releaseGpu(true);
+        await new Promise(resolve => setImmediate(resolve));
+        const reads = control.counts().gpuReads;
+        control.monitor(); control.deadline();
+        assert.equal(control.counts().gpuReads, reads);
+        assert.equal(control.counts().removals, 0);
+        assert.equal((await control.fixture.read(control.job.id)).result, undefined);
+        assert.equal(control.fixture.busy(), true);
+        control.finish();
+        assert.equal((await control.settle()).status, 'review');
+      });
+    });
+    await check('spawn process-limit failures cannot leave a sticky admission lock after final removal is confirmed or promote canceled output', async () => {
+      for (const mode of ['limit-once', 'limit-twice']) await finalizationFixture(async control => {
+        control.cleanupMode(mode);
+        void control.observeGpu('failure');
+        if (mode === 'limit-twice') {
+          for (let count = 0; control.counts().removals < 2 && count < 200; count++) {
+            await new Promise(resolve => setTimeout(resolve, 5));
+          }
+          assert.equal(control.counts().removals, 2);
+          control.finish();
+        }
+        const terminal = await control.settle();
+        assert.equal(terminal.status, 'canceled');
+        assert.match(terminal.message, /capacity could not be observed/);
+        assert.equal(terminal.result, undefined);
+        assert.equal(control.fixture.busy(), false);
+        assert.equal(control.counts().maximumRemovals, 1);
+        assert.equal(control.counts().removals, mode === 'limit-once' ? 2 : 3);
+        assert.equal(await hash(path.join(scratch, control.job.id, 'output.mkv')), control.result.outputSha256);
+        await assert.rejects(control.fixture.preview(control.job.id, owner), /No retained review/);
       });
     });
     await check('active GPU limits and observation failures still cancel only their processor and never promote output', async () => {
@@ -1175,15 +1499,18 @@ async function main() {
       try {
         await guarded.init();
         const before = launchCount;
-        const policy = { ...DEFAULT_POLICY, maxRuntimeHours: 12, stallMinutes: 2 };
+        const policy = { ...DEFAULT_POLICY, maxRuntimeHours: 12, stallMinutes: 2, inputReadRate: 4 };
         const job = await guarded.start(input, owner, undefined, undefined, undefined, policy);
         policy.maxRuntimeHours = 1;
+        policy.inputReadRate = 2;
         await launched(before);
         assert.equal((await guarded.read(job.id)).limits.maxRuntimeHours, 12, 'Policy is pinned, not a mutable reference');
+        assert.equal((await guarded.read(job.id)).limits.inputReadRate, 4, 'Pacing changes affect future starts only');
         assert.deepEqual(timers, [12 * 3600000]);
         const args = calls.findLast(call => call.args[0] === 'create').args;
         assert(args.includes('MEDIA_MAX_RUNTIME_SECONDS=43200'));
         assert(args.includes('MEDIA_STALL_SECONDS=120'));
+        assert(args.includes('MEDIA_INPUT_READ_RATE=4'));
         runningChild.stdout.write('{"phase":"encoding","processed":100,"percent":99}\n');
         elapsed = 119000; monitor();
         await new Promise(resolve => originalTimeout(resolve, 20));
@@ -1511,7 +1838,7 @@ async function main() {
         [path.join(__dirname, 'media-processor.py')], { encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024 });
       assert.ifError(result.error);
       assert.equal(result.status, 0, result.stdout + result.stderr);
-      assert.match(result.stderr, /Ran 24 tests/);
+      assert.match(result.stderr, /Ran 32 tests/);
     });
     await check('review presentation escapes provider text, reports measured output and distinguishes DV remux from HDR encoding', async () => {
       const controls = view.controls({ kind: 'movie', fileId: 1, libraryId: 2, title: '<script>', dynamicRange: 'Dolby Vision HDR' }, 'optimize');
