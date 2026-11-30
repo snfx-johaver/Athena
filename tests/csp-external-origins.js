@@ -152,19 +152,36 @@ function directiveTokens(header, name) {
   return null;
 }
 
-function serialiseCsp(cb) {
+async function serialiseCsp(cb) {
   const app = express();
-  app.use(helmet({ contentSecurityPolicy: { directives } }));
-  app.get('/', (req, res) => res.type('text/plain').send('ok'));
+  const start = serverSrc.indexOf('app.use(helmet({');
+  const end = serverSrc.indexOf('\n}));', start);
+  if (start < 0 || end < start) throw new Error('Actual Helmet middleware was not found');
+  // eslint-disable-next-line no-new-func
+  new Function('app', 'helmet', 'aboutImageSource', 'readJSON',
+    serverSrc.slice(start, end + '\n}));'.length))(
+    app, helmet, require('../lib/siteMetadata').aboutImageSource, () => ({}),
+  );
+  app.use(express.static(PUBLIC_DIR));
+  app.use((req, res) => res.type('text/plain').send('ok'));
 
   const server = http.createServer(app);
-  server.listen(0, '127.0.0.1', () => {
-    const { port } = server.address();
-    http.get({ host: '127.0.0.1', port, path: '/' }, (res) => {
-      res.resume();
-      res.on('end', () => server.close(() => cb(res.headers['content-security-policy'] || '')));
-    }).on('error', () => server.close(() => cb('')));
+  await new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', resolve);
   });
+  let responses;
+  try {
+    const { port } = server.address();
+    responses = await Promise.all(['/', '/ui/calendar.html?v=2', '/ui/calendar.html',
+      '/frost/', '/admin/', '/ui/other.html', '/ui/calendar.html/extra'].map(async url => {
+      const response = await fetch(`http://127.0.0.1:${port}${url}`, { signal: AbortSignal.timeout(5000) });
+      return { url, status: response.status, headers: response.headers, body: await response.text() };
+    }));
+  } finally {
+    await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+  }
+  cb(responses[0].headers.get('content-security-policy') || '', responses);
 }
 
 // ---------------------------------------------------------------------------
@@ -353,9 +370,24 @@ for (const [host, where] of [...scanned].sort()) {
 // Layer B -- the GA4 origins, asserted on the wire.
 // ---------------------------------------------------------------------------
 
-serialiseCsp((header) => {
+serialiseCsp((header, responses) => {
   ok(header.length > 0, 'helmet emits a Content-Security-Policy header for the policy',
     'no header came back -- the serialisation harness failed, so nothing below is meaningful');
+
+  for (const response of responses) {
+    const calendar = ['/ui/calendar.html', '/ui/calendar.html?v=2'].includes(response.url);
+    const ancestors = directiveTokens(response.headers.get('content-security-policy') || '', 'frame-ancestors');
+    ok(ancestors?.length === 1 && ancestors[0] === (calendar ? "'self'" : "'none'"),
+      `${response.url} ${calendar ? 'allows only same-origin framing' : 'still denies all framing'} on the wire`);
+    ok(response.headers.get('x-frame-options') === 'SAMEORIGIN',
+      `${response.url} retains same-origin X-Frame-Options without contradicting the calendar policy`);
+    if (calendar) {
+      ok(response.status === 200 && response.body.includes('<title>Frost calendar</title>'),
+        `${response.url} serves the actual calendar document`);
+      ok(privateCalendarPolicy(response.body.match(/http-equiv="Content-Security-Policy"\s+content="([^"]+)"/)?.[1] || ''),
+        `${response.url} retains its restrictive renderer privacy policy`);
+    }
+  }
 
   ok(/script-src /.test(header) && /connect-src /.test(header) && /img-src /.test(header),
     'the serialised header carries script-src, connect-src and img-src');
@@ -567,4 +599,4 @@ serialiseCsp((header) => {
 
   console.log(`\npassed ${pass}   failed ${fail}\n`);
   process.exit(fail === 0 ? 0 : 1);
-});
+}).catch(error => { console.error(error); process.exitCode = 1; });

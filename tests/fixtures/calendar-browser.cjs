@@ -2,6 +2,8 @@
 const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const express = require('express');
+const helmet = require('helmet');
 const { projectEvent, calendarEntityId } = require('../../lib/frostCalendar');
 const root = path.resolve(__dirname, '..', '..', 'public');
 const day = new Date().toISOString().slice(0, 10);
@@ -9,7 +11,22 @@ const event = projectEvent({ id: 'fixture-event', subject: 'Planning', isAllDay:
   start: { dateTime: day + 'T09:00:00', timeZone: 'UTC' }, end: { dateTime: day + 'T10:30:00', timeZone: 'UTC' },
   location: { displayName: 'Meeting room' }, body: { content: 'Synthetic calendar fixture.', contentType: 'text' } });
 const calendar = { id: 'me', entityId: calendarEntityId('me'), name: 'Fixture calendar', canEdit: true, color: '#8ccaff' };
-const server = http.createServer(async (req, res) => {
+const app = express();
+async function start() {
+  const source = await fs.readFile(path.join(__dirname, '..', '..', 'server.js'), 'utf8');
+  const start = source.indexOf('app.use(helmet({');
+  const end = source.indexOf('\n}));', start);
+  if (start < 0 || end < start) throw new Error('Actual Helmet middleware was not found');
+  // eslint-disable-next-line no-new-func
+  new Function('app', 'helmet', 'aboutImageSource', 'readJSON',
+    source.slice(start, end + '\n}));'.length))(
+    app, helmet, require('../../lib/siteMetadata').aboutImageSource, () => ({}),
+  );
+  app.use(handleRequest);
+  const server = http.createServer(app);
+  server.listen(0, '127.0.0.1', () => console.log('Calendar fixture: http://127.0.0.1:' + server.address().port + '/fixture'));
+}
+async function handleRequest(req, res) {
   try {
     const url = new URL(req.url, 'http://fixture.invalid');
     if (url.pathname === '/fixture') {
@@ -46,5 +63,5 @@ const server = http.createServer(async (req, res) => {
     res.setHeader('Content-Type', { '.js': 'text/javascript', '.html': 'text/html', '.css': 'text/css' }[path.extname(filename)] || 'application/octet-stream');
     res.end(bytes);
   } catch { res.writeHead(404); res.end(); }
-});
-server.listen(0, '127.0.0.1', () => console.log('Calendar fixture: http://127.0.0.1:' + server.address().port + '/fixture'));
+}
+start().catch(error => { console.error(error); process.exitCode = 1; });
