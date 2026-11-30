@@ -112,6 +112,14 @@ use the full-path mapping above. Do not retire compatibility aliases until all
 saved selections and content consumers have been checked and migrated.
 
 In Admin, **Content & Layout > Pages & Order** owns page ordering and visibility.
+The saved **Section Label** owns generated editor card names, desktop/mobile menu
+label and section kicker, including built-in and self-rendering sections.
+Template badges and module/product names identify the section type; they do
+not override its saved display name or change its ID, route or content title.
+**Save Section** publishes only that section; **Save All Content** also saves
+the other sections and layout. Clearing a generated section's label input
+retains its loaded name; About falls back to `About`. Enter a nonblank name
+to rename a section.
 **Layout & Theme** is a peer subsection alongside **Site Content**,
 **Pages & Order** and **Blog Posts**, not a separate primary section.
 Integrations uses the same top submenu bar as the other Admin sections for its

@@ -1105,7 +1105,8 @@ const snapshot = {
     assert.match(read('public/admin/index.html'), /data-template="heart"/);
     for (const source of [admin, app]) {
       assert.match(source, /SELF_RENDERING_TEMPLATES = new Set\(\[[^\]]*'heart'/);
-      assert.match(source, /if \([^)]*template === 'heart'\) return 'Home'/);
+      assert.doesNotMatch(source, /if \([^)]*template === 'heart'\) return 'Home'/,
+        'The Home template must not override its saved section label');
     }
     assert.match(admin, /AUTH_LOCKED_TEMPLATES = new Set\(\[[^\]]*'heart'/);
     assert.match(read('public/index.html'), /type="module" src="\/js\/heart\.js\?v=\d+"/);

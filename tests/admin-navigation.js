@@ -545,15 +545,24 @@ test('desktop and mobile menu images precede labels without exposing private lin
       { id: 'hidden', label: 'Hidden', visible: false },
       { id: 'plain', label: 'Plain', visible: true, navImage: '' },
     ],
-    sectionDisplayLabel: section => section.label,
     document: {
       querySelector: () => desktop, getElementById: () => mobile,
       createElement(tag) { const node = makeNode(tag); node.classList.owner = node; return node; },
     },
   };
-  vm.runInNewContext(helper + '\n' + app.slice(start, end), context);
+  const label = app.match(/^  function sectionDisplayLabel\([^\n]*\) \{[\s\S]*?^  }/m)?.[0];
+  assert(label, 'exercise the shipped label helper');
+  context.sections.push(
+    { id: 'tubeqr', template: 'builtin', label: 'Video <QR> & links', visible: true },
+    { id: 'page-boards', template: 'command', label: 'My boards', visible: true },
+    { id: 'page-grid', template: 'architecture', label: 'My systems', visible: true },
+    { id: 'page-media', template: 'kometa', label: 'My library', visible: true },
+    { id: 'page-home', template: 'heart', label: 'My household', visible: true },
+  );
+  vm.runInNewContext(helper + '\n' + label + '\n' + app.slice(start, end), context);
   for (const [nav, privateClass] of [[desktop, 'nav-admin'], [mobile, 'mobile-admin']]) {
-    assert.deepEqual(nav.children.map(link => link.textContent), ['Social', 'Home', 'Plain']);
+    assert.deepEqual(nav.children.map(link => link.textContent),
+      ['Social', 'Home', 'Plain', 'Video <QR> & links', 'My boards', 'My systems', 'My library', 'My household']);
     assert.equal(nav.children[0].children[0].src, '/images/agents/envoy.png');
     assert.equal(nav.children[0].children[0].alt, '');
     assert.equal(nav.children[0].children[0].attributes['aria-hidden'], 'true');
@@ -589,7 +598,7 @@ test('status indicators use icons rather than color-only dots across site surfac
   assert.match(componentsCss, /\.status-dot\.green::before \{ content: '\\2713'; \}/);
 });
 
-test('Boards and Architecture are section names without renaming Frost or stored template keys', () => {
+test('template defaults and badges do not override saved section names or stored template keys', () => {
   assert.match(html, /data-panel="command">Boards<\/a>/);
   assert.match(html, /data-template="command"[\s\S]*?<span class="template-name">Boards<\/span>/);
   assert.match(html, /data-template="architecture"[\s\S]*?<span class="template-name">Architecture<\/span>/);
@@ -603,12 +612,13 @@ test('Boards and Architecture are section names without renaming Frost or stored
   const context = {};
   vm.runInNewContext(`${publicLabel[0]}\n${adminLabel[0]}`, context);
   for (const [template, oldLabel, expected] of [
-    ['command', 'Frost', 'Boards'],
-    ['command', 'Command', 'Boards'],
-    ['architecture', 'Grid', 'Architecture'],
+    ['command', 'Frost', 'Frost'],
+    ['command', 'Command', 'Command'],
+    ['architecture', 'Grid', 'Grid'],
     ['architecture', 'Architecture', 'Architecture'],
-    ['kometa', 'Kometa', 'Media'],
-    ['kometa', 'Curator', 'Media'],
+    ['kometa', 'Kometa', 'Kometa'],
+    ['kometa', 'Curator', 'Curator'],
+    ['heart', 'Household', 'Household'],
     ['builtin', 'Blog', 'Blog'],
   ]) {
     assert.strictEqual(context.sectionDisplayLabel({ template, label: oldLabel }), expected);

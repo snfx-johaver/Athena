@@ -130,8 +130,8 @@ function fakeRes() {
     label: 'Architecture',
     template: 'architecture',
   }, 0).section;
-  ok(legacyGrid.label === 'Grid',
-    'the legacy Architecture label migrates to the user-facing Grid name');
+  ok(legacyGrid.label === 'Architecture',
+    'saving an Architecture label does not silently rename it to Grid');
   const customGrid = contentSections.sanitizeSection({
     id: 'custom-grid',
     label: 'My systems',
@@ -707,6 +707,173 @@ function fakeRes() {
   const oldAuthRoute = extractHandler("app.get('/api/content',", contentDeps, oldAuthSource);
   assert.throws(() => assertPublic(oldAuthRoute.fn, staleSession()), /public representation/);
   ok(true, 'Actual handler protects expired/anonymous/initial sessions; valid and legacy sessions keep private access');
+
+  console.log('\n13. saved labels survive editor hydration, both save buttons and reload');
+  const clone = value => JSON.parse(JSON.stringify(value));
+  const fixtures = [
+    { id: 'about', template: 'about', label: 'Profile' },
+    { id: 'tubeqr', template: 'builtin', label: 'Video <QR> & "links"' },
+    { id: 'page-boards', template: 'command', label: 'Command' },
+    { id: 'page-grid', template: 'architecture', label: 'Architecture' },
+    { id: 'page-media', template: 'kometa', label: 'My library' },
+    { id: 'page-home', template: 'heart', label: 'Household' },
+    { id: 'page-notes', template: 'text', label: 'Notes' },
+  ].map((section, sortOrder) => ({
+    ...section, visible: true, authOnly: true, sortOrder, title: '', body: '',
+  }));
+  let saved = { hero: {}, sections: clone(fixtures) };
+  const routeDeps = {
+    ...deps,
+    readJSON: () => clone(saved),
+    writeJSON: (_file, value) => { saved = clone(value); },
+  };
+  const saveOne = extractHandler("app.put('/api/admin/content/section/:id'", routeDeps).fn;
+  const saveAll = extractHandler("app.put('/api/admin/content',", routeDeps).fn;
+  const decode = value => value.replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
+  const nodesById = new Map();
+  let rows = [];
+  function node() {
+    return {
+      value: '', dataset: {}, listeners: {},
+      classList: { add() {}, remove() {}, toggle() {} },
+      addEventListener(name, fn) { this.listeners[name] = fn; },
+      querySelector() { return null; }, querySelectorAll() { return []; },
+      appendChild(child) { nodesById.set(child.id, child); },
+      set innerHTML(html) {
+        this.html = html;
+        if (this.id === 'page-manager') {
+          rows = [...html.matchAll(/<div class="page-row(?: page-hidden)?" data-page-id="([^"]*)" data-page-template="([^"]*)" data-page-authonly="([^"]*)" data-page-image="([^"]*)"[^]*?<span class="page-label">([^]*?)<\/span>/g)]
+            .map(match => ({
+              dataset: { pageId: decode(match[1]), pageTemplate: decode(match[2]),
+                pageAuthonly: match[3], pageImage: decode(match[4]) },
+              querySelector(selector) {
+                if (selector === '.page-label') return { textContent: decode(match[5]) };
+                return { classList: { contains: () => selector === '.btn-lock' ? !!match[3]
+                  : !match[0].includes('page-hidden') } };
+              },
+            }));
+        } else if (this.id?.startsWith('custom-block-')) {
+          const input = node();
+          input.value = decode(html.match(/class="input custom-page-label" value="([^"]*)"/)[1]);
+          const heading = { textContent: decode(html.match(/<h3>([^]*?)<\/h3>/)[1]) };
+          this.querySelector = selector => selector === '.custom-page-label' ? input
+            : selector === '.custom-block-header h3' ? heading : null;
+        }
+      },
+      get innerHTML() {
+        return this.html ?? String(this.textContent || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      },
+    };
+  }
+  function byId(id) {
+    if (id.startsWith('custom-block-')) return nodesById.get(id) || null;
+    if (!nodesById.has(id)) nodesById.set(id, { ...node(), id });
+    return nodesById.get(id);
+  }
+  // Keep the setters on these nodes rather than copying their current values.
+  for (const id of ['page-manager', 'custom-page-editors']) {
+    const element = node();
+    element.id = id;
+    nodesById.set(id, element);
+  }
+  const ui = {
+    document: {
+      getElementById: byId, createElement: node,
+      querySelectorAll: selector => selector === '.page-row[data-page-id]' ? rows : [],
+    },
+    window: { SNFXNavigationImages: require('../public/utils/navigationImages') },
+    sectionTitleFallbacks: {}, sectionVersions: {}, currentCustomPages: {}, storedSections: {},
+    builtinPages: new Set(['about']), customEditors: {}, pageIcons: {}, pageTemplateIcons: {},
+    pageTemplateName: template => ({ architecture: 'Architecture', kometa: 'Media', heart: 'Home' }[template] || template),
+    heroMainTitleEditor: null, heroTitleEditor: null, heroSubtitleEditor: null, aboutEditor: null,
+    createSectionEditors: (_selector, configs) => configs.map(config => ({ root: { innerHTML: config.content || '' } })),
+    refreshSocialPreviewImage() {}, initPageDrag() {}, showPublicScrubWarning() {}, setTimeout() {},
+    headers: () => ({}), alert: text => assert.fail(text),
+    fetch: async (url, options) => {
+      if (url === '/api/content?editor=1') {
+        return { ok: true, json: async () => ({ ...clone(saved), sectionVersions: contentSections.sectionVersions(saved) }) };
+      }
+      const request = { body: JSON.parse(options.body), session: { username: 'fixture' } };
+      const res = fakeRes();
+      assert.equal(options.method, 'PUT');
+      if (url === '/api/admin/content') saveAll(request, res);
+      else {
+        assert.ok(url.startsWith('/api/admin/content/section/'));
+        request.params = { id: decodeURIComponent(url.split('/').pop()) };
+        saveOne(request, res);
+      }
+      assert.equal(res.statusCode, 200, JSON.stringify(res.body));
+      return { ok: true, json: async () => res.body };
+    },
+  };
+  const lift = name => {
+    const source = ADMIN_SRC.match(new RegExp('^  (?:async )?function ' + name + '\\([^\\n]*\\) \\{[^]*?^  \\}', 'm'))?.[0];
+    assert.ok(source, 'Execute shipped ' + name);
+    return source;
+  };
+  const fields = ADMIN_SRC.match(/^  const SECTION_FIELDS = \{[^]*?^  function sectionFields[^]*?^  \}/m)?.[0];
+  const oneSave = ADMIN_SRC.match(/^  window\.saveContentSection = async function[^]*?^  \};/m)?.[0];
+  assert.ok(fields && oneSave);
+  vm.createContext(ui);
+  vm.runInContext([fields, ...['escapeHtml', 'titleFallbackHint', 'pageDisplayLabel', 'loadContent', 'renderPageManager', 'getPageData',
+    'createCustomPageEditor', 'renderCustomPageEditors', 'buildSectionPayload', 'saveContentAndLayout'].map(lift), oneSave].join('\n'), ui);
+  function assertLoaded(expected) {
+    assert.deepEqual(clone(ui.getPageData()).map(page => [page.id, page.label]),
+      expected.map(page => [page.id, page.label]), 'Pages & Order reflects saved labels');
+    for (const section of expected) {
+      const input = section.id === 'about' ? byId('ce-about-label')
+        : byId('custom-block-' + section.id).querySelector('.custom-page-label');
+      assert.equal(input.value, section.label, section.id + ': label input reflects saved content');
+      if (section.id !== 'about') {
+        const block = byId('custom-block-' + section.id);
+        assert.ok(block.querySelector('.custom-block-header h3').textContent.endsWith(' ' + section.label));
+        assert.ok(block.innerHTML.includes('page-template-badge">' + ui.pageTemplateName(section.template) + '</span>'),
+          'Template badge remains separate from the display name');
+      }
+    }
+  }
+  await ui.loadContent();
+  assertLoaded(fixtures);
+  const saveButton = () => ({ textContent: 'Save', classList: { add() {}, remove() {} } });
+  for (const section of fixtures) {
+    const input = section.id === 'about' ? byId('ce-about-label')
+      : byId('custom-block-' + section.id).querySelector('.custom-page-label');
+    input.value = '  Renamed <' + section.id + '> & "ok"  ';
+    input.listeners.input({ target: input });
+    const siblings = clone(saved.sections.filter(other => other.id !== section.id));
+    await ui.window.saveContentSection(section.id, saveButton());
+    assert.equal(saved.sections.find(other => other.id === section.id).label, input.value.trim());
+    assert.deepEqual(saved.sections.filter(other => other.id !== section.id), siblings,
+      'Per-section rename never rewrites siblings');
+  }
+  const renamed = clone(saved.sections);
+  await ui.loadContent();
+  assertLoaded(renamed);
+  // Existing blank-input contract: retain the loaded name rather than publish an empty label.
+  for (const section of renamed) {
+    const input = section.id === 'about' ? byId('ce-about-label')
+      : byId('custom-block-' + section.id).querySelector('.custom-page-label');
+    input.value = '   ';
+    input.listeners.input({ target: input });
+  }
+  // About historically falls back to its generic label on a blank input.
+  const blankExpected = renamed.map(section => section.id === 'about' ? { ...section, label: 'About' } : section);
+  await ui.saveContentAndLayout({ currentTarget: { ...saveButton(), id: 'save-content-btn' } });
+  assert.deepEqual(saved.sections.map(section => section.label), blankExpected.map(section => section.label));
+  await ui.loadContent();
+  assertLoaded(blankExpected);
+  for (const section of fixtures.filter(section => section.id !== 'about')) {
+    const input = byId('custom-block-' + section.id).querySelector('.custom-page-label');
+    input.value = section.label;
+    input.listeners.input({ target: input });
+  }
+  await ui.saveContentAndLayout({ currentTarget: { ...saveButton(), id: 'save-layout-btn' } });
+  await ui.loadContent();
+  assertLoaded(fixtures.map(section => section.id === 'about' ? { ...section, label: 'About' } : section));
+  assert.deepEqual(saved.sections.map(section => [section.id, section.template]),
+    fixtures.map(section => [section.id, section.template]), 'Renames preserve internal identity and template keys');
+  ok(true, 'Actual editor listeners, headings, badges, escaping, blank edits, both saves and reload preserve the label contract');
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail === 0 ? 0 : 1);
