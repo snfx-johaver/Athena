@@ -26,7 +26,7 @@ const status = { pid: 7, degradedPlugins: [], shutdownBudget: { activeWork: { ro
 async function main() {
   const nativeRoot = path.join(__dirname, '../integrations/openclaw/native-guidance');
   const nativeNames = ['IDENTITY.md', 'SOUL.md', 'USER.md', 'FROST.md', 'AGENTS.md',
-    'frost-writing.md', 'frost-toolsuse.md', 'frost-memory-strategy.md'];
+    'frost-writing.md', 'frost-toolsuse.md', 'frost-memory-strategy.md', 'frost-calls.md'];
   const nativeFiles = Object.fromEntries(nativeNames.map(name => [name, fs.readFileSync(path.join(nativeRoot, name), 'utf8')]));
   check(() => {
     const retired = fs.readFileSync(path.join(nativeRoot, 'scripts/frost-guidance.py'), 'utf8');
