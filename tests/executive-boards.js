@@ -398,7 +398,8 @@ async function main() {
       const application = source.match(/<script src="\/js\/app\.js\?v=\d+"><\/script>/);
       assert.ok(renderer && application, 'Both versioned scripts must actually be loaded');
       assert.ok(renderer.index < application.index, 'The renderer must load before the application');
-      assert.match(source, /executive-boards\.css\?v=4/);
+      const stylesheet = source.match(/<link rel="stylesheet" href="\/css\/executive-boards\.css\?v=(\d+)"\s*\/?>/);
+      assert.ok(stylesheet && Number(stylesheet[1]) >= 4, 'Load the shared board stylesheet at version 4 or later');
       const products = source.match(/<script src="\/js\/frost\/boardProducts\.js\?v=\d+"><\/script>/);
       assert.ok(products && products.index < renderer.index, 'Load the shared catalogue before its consumers');
     }
