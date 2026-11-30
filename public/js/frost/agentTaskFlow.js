@@ -1,4 +1,4 @@
-import { assistantText } from './identity.js?v=2';
+import { assistantText } from './identity.js?v=3';
 
 const flowStates = {
   queued: ['requested', 'Requested'],

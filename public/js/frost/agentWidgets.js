@@ -1,4 +1,4 @@
-import { assistantText } from './identity.js?v=2';
+import { assistantText } from './identity.js?v=3';
 const SOURCES = {
   boards: '/api/frost/boards',
   tasks: '/api/frost/tasks?limit=100',

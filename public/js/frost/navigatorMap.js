@@ -1,4 +1,4 @@
-import { assistantText } from './identity.js?v=2';
+import { assistantText } from './identity.js?v=3';
 import { createNavigatorVisuals } from './navigatorVisuals.js?v=4';
 
 let loader = null;

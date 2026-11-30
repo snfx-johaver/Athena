@@ -1,4 +1,4 @@
-import { assistantText } from './identity.js?v=2';
+import { assistantText } from './identity.js?v=3';
 import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=4';
 import { getVisualMode } from './visualMode.js?v=1';
 
@@ -454,7 +454,7 @@ export function createNavigatorWidget(options = {}) {
     const version = ++mapGeneration;
     mapStatus.textContent = 'Loading map...';
     try {
-      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=11'));
+      const module = await (options.loadMapModule?.() || import('./navigatorMap.js?v=12'));
       if (version !== mapGeneration || !active || body.hidden) return;
       const created = await module.createNavigatorMap(mapHost, receipt?.mapConfiguration, {
         onSelect: select, onView: value => { mapView = value; openMorph(); }, quality: visualQuality,

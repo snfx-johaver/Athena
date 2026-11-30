@@ -1,4 +1,4 @@
-import { assistantText } from './identity.js?v=2';
+import { assistantText } from './identity.js?v=3';
 
 const AGENT_VISUALS = Object.freeze({
   main: { image: 'frost.png', get label() { return assistantText('Frost'); } },
