@@ -34,9 +34,17 @@ check('the root clips accidental horizontal overflow', () => {
 check('all site pages share 80% density at desktop and mobile widths', () => {
   assert.match(base, /html\s*\{[^}]*zoom:\s*0\.8/);
   assert.doesNotMatch(base, /@media [^{]+\{[^]*?zoom:\s*0\.8/);
+  const assertDensityVersion = page => {
+    const reference = page.match(/\/ui\/styles\/base\.css\?v=(\d+)["']/);
+    assert.ok(reference, 'the versioned density stylesheet must be loaded');
+    assert.ok(Number(reference[1]) >= 4, 'the density stylesheet must not use a pre-density cache key');
+  };
   for (const page of [index, adminIndex, tubeqrIndex]) {
-    assert.match(page, /\/ui\/styles\/base\.css\?v=4/);
+    assertDensityVersion(page);
   }
+  assert.throws(() => assertDensityVersion('<link href="/ui/styles/base.css?v=3">'), assert.AssertionError);
+  assert.throws(() => assertDensityVersion('<link href="/ui/styles/base.css">'), assert.AssertionError);
+  assertDensityVersion('<link href="/ui/styles/base.css?v=5">');
 });
 
 check('viewport surfaces and pointer coordinates compensate for global density', () => {

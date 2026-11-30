@@ -470,8 +470,6 @@ body {
 }
 .form-group.glowing-eyes-group > label { margin: 0; }
 
-.form-group.music-song-group { display: none; }
-
 .template-picker-label {
   margin-bottom: 8px;
   display: block;

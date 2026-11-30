@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=7" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=57" />
+  <link rel="stylesheet" href="/css/admin.css?v=58" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=3" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=7" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
@@ -199,7 +199,7 @@
       <div class="admin-section-tablist" data-admin-tabs="administration" hidden>
         <a href="#users" class="sidebar-link" data-panel="users">Users</a>
         <a href="#identity" class="sidebar-link" data-panel="identity">Identity</a>
-        <a href="#music" class="sidebar-link" data-panel="music">Music</a>
+        <a href="#music" class="sidebar-link" data-panel="music">Sound &amp; Music</a>
         <a href="#settings" class="sidebar-link" data-panel="settings">Settings</a>
         <a href="#updates" class="sidebar-link" data-panel="updates">Updates</a>
         <a href="#modules" class="sidebar-link" data-panel="modules">Modules</a>
@@ -268,7 +268,7 @@
           <span class="icon" aria-hidden="true">🏷️</span> Identity
         </a>
         <a href="#" class="sidebar-link" data-panel="music">
-          <span class="icon" aria-hidden="true">🎵</span> Music
+          <span class="icon" aria-hidden="true">🎵</span> Sound &amp; Music
         </a>
         <a href="#" class="sidebar-link" data-panel="settings">
           <span class="icon" aria-hidden="true">⚙️</span> Settings
@@ -1933,19 +1933,11 @@
       <!-- Settings Panel -->
       <div class="panel" id="panel-settings">
         <h2>Settings</h2>
-        <p class="panel-desc">Configure site identity, timezone, clock format and playback or microphone startup behavior. Visual settings are in Layout &amp; Theme.</p>
+        <p class="panel-desc">Configure the site timezone and clock format. Branding is in Identity, playback and microphone defaults are in Sound &amp; Music, and visual settings are in Layout &amp; Theme.</p>
 
         <div class="settings-sections">
           <div class="content-block">
             <h3>Site Settings</h3>
-            <div class="form-group">
-              <label for="set-sitename">Site Name</label>
-              <input type="text" id="set-sitename" class="input" />
-            </div>
-            <div class="form-group">
-              <label for="set-tagline">Site Tagline</label>
-              <input type="text" id="set-tagline" class="input" />
-            </div>
             <div class="form-group">
               <label for="set-timezone">Site Timezone</label>
               <select id="set-timezone" class="input" aria-describedby="site-time-help">
@@ -1962,38 +1954,6 @@
             </div>
             <button class="btn btn-primary" id="save-settings-btn">Save Settings</button>
             <div id="settings-status" class="status-msg"></div>
-          </div>
-
-          <div class="content-block">
-            <h3>Playback &amp; Microphone Defaults</h3>
-            <div class="form-group">
-              <label for="set-default-music">Music</label>
-              <select id="set-default-music" class="input" title="Music default">
-                <option value="off">Off</option>
-                <option value="random">Random</option>
-                <option value="specific">Specific Song</option>
-              </select>
-            </div>
-            <div class="form-group music-song-group" id="music-song-group">
-              <label for="set-default-music-song">Song</label>
-              <select id="set-default-music-song" class="input" title="Default song"></select>
-            </div>
-            <div class="form-group">
-              <label for="set-default-music-loggedin">Keep playing when logged in</label>
-              <select id="set-default-music-loggedin" class="input" title="Off pauses the background music when you log in; On leaves it playing">
-                <option value="off">Off</option>
-                <option value="on">On</option>
-              </select>
-            </div>
-            <div class="form-group">
-              <label for="set-default-frost-mic"><span data-assistant-name>Frost</span> microphone on by default</label>
-              <select id="set-default-frost-mic" class="input" title="Controls the initial microphone state when no browser preference has been saved">
-                <option value="off">Off</option>
-                <option value="on">On (default; requires microphone permission)</option>
-              </select>
-            </div>
-            <button class="btn btn-primary" id="save-defaults-btn">Save Defaults</button>
-            <div id="defaults-status" class="status-msg"></div>
           </div>
         </div>
       </div>
@@ -2155,8 +2115,8 @@
       </div>
 
       <div class="panel" id="panel-music">
-        <h2>Music</h2>
-        <p class="panel-desc">Manage the background music catalogue and default playback behavior.</p>
+        <h2>Sound &amp; Music</h2>
+        <p class="panel-desc">Manage background music, playback defaults and the initial microphone state.</p>
         <div class="settings-sections">
           <div class="content-block">
             <h3>Playback Defaults</h3>
@@ -2178,6 +2138,18 @@
             </label>
             <button type="button" class="btn btn-primary" id="instance-music-save">Save Music Settings</button>
             <div id="instance-music-status" class="status-msg" role="status"></div>
+          </div>
+          <div class="content-block">
+            <h3>Microphone Defaults</h3>
+            <div class="form-group">
+              <label for="set-default-frost-mic"><span data-assistant-name>Frost</span> microphone on by default</label>
+              <select id="set-default-frost-mic" class="input" title="Controls the initial microphone state when no browser preference has been saved">
+                <option value="off">Off</option>
+                <option value="on">On (default; requires microphone permission)</option>
+              </select>
+            </div>
+            <button class="btn btn-primary" id="save-defaults-btn">Save Microphone Defaults</button>
+            <div id="defaults-status" class="status-msg" role="status"></div>
           </div>
           <div class="content-block">
             <h3>Music Catalogue</h3>
@@ -2508,11 +2480,11 @@
   <script src="/utils/siteTime.js?v=1"></script>
   <script src="/js/frost/persona.js?v=9"></script>
   <script src="/js/account-security.js?v=3"></script>
-  <script src="/js/admin.js?v=152"></script>
+  <script src="/js/admin.js?v=153"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
-  <script src="/js/instance-admin.js?v=10"></script>
+  <script src="/js/instance-admin.js?v=11"></script>
   <script src="/js/instance-presentation.js?v=9"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->

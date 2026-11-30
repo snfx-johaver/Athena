@@ -377,12 +377,37 @@ test('page and visual controls stay in their Content and Layout subsections', ()
     assert(panels.design.includes(`id="${id}"`), `${id} belongs to the selected theme`);
     assert.strictEqual(html.split(`id="${id}"`).length - 1, 1);
   }
-  for (const id of ['set-default-music', 'set-default-frost-mic']) {
-    assert(panels.settings.includes(`id="${id}"`), `${id} remains independent of visual settings`);
-  }
   assert.match(js, /getElementById\('save-layout-btn'\)\.addEventListener\('click', saveContentAndLayout\)/);
   assert.match(css, /\.admin-topnav\s*\{[^}]*overflow-x: auto/);
   assert.match(css, /\.admin-topnav > a\s*\{[^}]*flex-shrink: 0;[^}]*white-space: nowrap/);
+});
+
+test('Identity and Sound & Music own their controls without duplicate Settings editors', () => {
+  const panels = Object.fromEntries([...html.matchAll(/<div class="panel" id="panel-([^"]+)">([\s\S]*?)(?=\n      (?:<div class="panel"|<section class="panel"|<!--)|$)/g)]
+    .map(match => [match[1], match[2]]));
+  for (const id of ['instance-system-name', 'instance-subtitle']) {
+    assert(panels.identity.includes(`id="${id}"`), `${id} belongs in Identity`);
+    assert.strictEqual(html.split(`id="${id}"`).length - 1, 1);
+  }
+  for (const id of ['instance-music-mode', 'instance-music-track', 'instance-music-logged-in',
+    'instance-music-save', 'instance-music-upload', 'set-default-frost-mic', 'save-defaults-btn']) {
+    assert(panels.music.includes(`id="${id}"`), `${id} belongs in Sound & Music`);
+    assert(!panels.settings.includes(`id="${id}"`), `${id} must leave Settings`);
+    assert.strictEqual(html.split(`id="${id}"`).length - 1, 1);
+  }
+  for (const id of ['set-sitename', 'set-tagline', 'set-default-music',
+    'set-default-music-song', 'set-default-music-loggedin', 'music-song-group']) {
+    assert(!html.includes(`id="${id}"`), `duplicate ${id} is removed`);
+    assert(!js.includes(`'${id}'`), `obsolete ${id} loading/saving is removed`);
+  }
+  assert.match(panels.music, /<h2>Sound &amp; Music<\/h2>/);
+  assert.match(js, /music: 'Sound & Music'/);
+  const musicLinks = [...html.matchAll(/<a\b[^>]*data-panel="music"[^>]*>([\s\S]*?)<\/a>/g)];
+  assert.strictEqual(musicLinks.length, 2, 'desktop and mobile both link to the stable music panel');
+  for (const link of musicLinks) assert(link[1].includes('Sound &amp; Music'));
+  for (const id of ['set-timezone', 'set-time-format', 'save-settings-btn']) {
+    assert(panels.settings.includes(`id="${id}"`), `${id} remains in Settings`);
+  }
 });
 
 test('menu images use safe defaults and preserve an explicit removal', () => {
@@ -541,7 +566,7 @@ test('Boards and Architecture are section names without renaming Frost or stored
   assert.match(publicJs, /a\.textContent = sectionDisplayLabel\(section\)/);
 });
 
-test('Frost microphone default is exposed and persisted by Site Defaults', () => {
+test('Frost microphone default has an independent save in Sound & Music', () => {
   assert.match(html, /<label for="set-default-frost-mic">Frost microphone on by default<\/label>/);
   assert.match(html, /<select id="set-default-frost-mic"[\s\S]*?<option value="off">Off<\/option>[\s\S]*?<option value="on">On \(default; requires microphone permission\)<\/option>/);
   assert(js.includes("defaults.frostMicEnabled === true ? 'on' : 'off'"));
@@ -607,18 +632,22 @@ test('public and Admin headers use one shared navigation contract', () => {
 async function checkSplitDefaults() {
   const nodes = {};
   let current = { jellyfish: true, bubbles: false, snowflakes: true, coderain: false,
-    theme: 'auto', music: 'random', musicLoggedIn: true, frostMicEnabled: false };
+    theme: 'auto', music: 'specific', defaultMusicSong: 'instance-track.mp3',
+    musicLoggedIn: true, frostMicEnabled: false };
   let failRead = false;
   let failWrite = false;
   let writes = 0;
-  const settings = { accentColor: '#123456', theme: 'light', siteName: 'Local instance',
+  let settingsEvent;
+  let submitted;
+  const settings = { accentColor: '#123456', theme: 'light', siteName: 'Local instance', siteTagline: 'Local subtitle',
     themeProfiles: { frost: { design: { modelOverride: 'local.glb', glowingEyes: true } } } };
   const context = {
-    window: { dispatchEvent() {}, SNFXTime: {
+    window: { dispatchEvent(event) { settingsEvent = event; }, SNFXTime: {
       ready: Promise.resolve(),
       configure: () => ({ siteTimeZone: 'Etc/UTC', siteTimeFormat: '24h' }),
+      resolve: data => data,
     } },
-    CustomEvent: class {},
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options?.detail; } },
     document: { createElement: () => ({ value: '', textContent: '' }),
       getElementById: id => nodes[id] ||= {
       value: '', style: {}, addEventListener(name, handler) { this[name] = handler; },
@@ -629,18 +658,17 @@ async function checkSplitDefaults() {
       if (url === '/api/admin/settings' && !options.method) return {
         ok: true, json: async () => ({ ...settings, defaults: current }),
       };
-      if (url === '/api/songs') return { json: async () => [] };
       assert.strictEqual(url, options.method === 'PUT' ? '/api/admin/settings' : '/api/settings/public');
       if (options.method !== 'PUT') return {
-        ok: !failRead, status: failRead ? 403 : 200, json: async () => ({ defaults: current }),
+        ok: !failRead, status: failRead ? 403 : 200, json: async () => ({ ...settings, defaults: current }),
       };
       writes++;
       if (!failWrite) {
-        const submitted = JSON.parse(options.body);
+        submitted = JSON.parse(options.body);
         if (submitted.defaults) current = submitted.defaults;
         else Object.assign(settings, submitted);
       }
-      return { ok: !failWrite, status: failWrite ? 500 : 200 };
+      return { ok: !failWrite, status: failWrite ? 500 : 200, json: async () => ({ success: !failWrite }) };
     },
   };
   for (const name of ['saveVisualSettings', 'saveDefaultFields']) {
@@ -650,14 +678,9 @@ async function checkSplitDefaults() {
   }
   await context.saveDefaultFields({ jellyfish: false }, 'visual-defaults-status');
   assert.strictEqual(current.jellyfish, false);
-  assert.strictEqual(current.music, 'random');
+  assert.strictEqual(current.music, 'specific');
   assert.strictEqual(current.musicLoggedIn, true);
   assert.strictEqual(current.frostMicEnabled, false);
-  await context.saveDefaultFields({ music: 'off', frostMicEnabled: true }, 'defaults-status');
-  assert.strictEqual(current.jellyfish, false);
-  assert.strictEqual(current.snowflakes, true);
-  assert.strictEqual(current.theme, 'auto');
-  assert.strictEqual(current.music, 'off');
   const priorWrites = writes;
   failRead = true;
   await context.saveDefaultFields({ snowflakes: false }, 'visual-defaults-status');
@@ -672,7 +695,7 @@ async function checkSplitDefaults() {
   const load = js.match(/^  async function loadSettings\([^]*?^  \}/m);
   assert(load);
   vm.runInNewContext(load[0], context);
-  for (const id of ['save-appearance-btn', 'save-visual-defaults-btn']) {
+  for (const id of ['save-appearance-btn', 'save-visual-defaults-btn', 'save-defaults-btn', 'save-settings-btn']) {
     const start = js.indexOf(`  document.getElementById('${id}').addEventListener`);
     const end = js.indexOf('\n  });', start);
     assert(start > 0 && end > start);
@@ -682,6 +705,33 @@ async function checkSplitDefaults() {
   await context.loadSettings();
   assert.strictEqual(nodes['set-accent'].value, '#123456');
   assert.strictEqual(nodes['set-default-snowflakes'].value, 'on');
+  assert.strictEqual(nodes['set-default-frost-mic'].value, 'off');
+  nodes['set-default-frost-mic'].value = 'on';
+  failRead = true;
+  const beforeMicrophone = writes;
+  await nodes['save-defaults-btn'].click();
+  assert.strictEqual(writes, beforeMicrophone);
+  assert.strictEqual(nodes['defaults-status'].className, 'status-msg error');
+  failRead = false;
+  failWrite = true;
+  await nodes['save-defaults-btn'].click();
+  assert.strictEqual(current.frostMicEnabled, false);
+  assert.strictEqual(nodes['defaults-status'].className, 'status-msg error');
+  failWrite = false;
+  const beforeDefaults = { ...current };
+  await nodes['save-defaults-btn'].click();
+  assert.deepStrictEqual(current, { ...beforeDefaults, frostMicEnabled: true },
+    'the actual microphone button must preserve selected track, logged-in playback and all visual defaults');
+  assert.strictEqual(settingsEvent.detail.source, 'microphone',
+    'microphone saves must not reload the adjacent playback form');
+  await context.loadSettings();
+  assert.strictEqual(nodes['set-default-frost-mic'].value, 'on');
+  await nodes['save-settings-btn'].click();
+  assert.deepStrictEqual(submitted, { siteTimeZone: 'Etc/UTC', siteTimeFormat: '24h' },
+    'time settings must not submit stale duplicate Identity fields');
+  assert.strictEqual(settings.siteName, 'Local instance');
+  assert.strictEqual(settings.siteTagline, 'Local subtitle');
+  assert.strictEqual(nodes['settings-status'].className, 'status-msg success');
   nodes['set-accent'].value = '#abcdef';
   nodes['save-appearance-btn'].click();
   for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
@@ -693,7 +743,8 @@ async function checkSplitDefaults() {
   for (let i = 0; i < 3; i++) await new Promise(resolve => setImmediate(resolve));
   assert.strictEqual(current.bubbles, true);
   assert.strictEqual(current.coderain, true);
-  assert.strictEqual(current.music, 'off');
+  assert.strictEqual(current.music, 'specific');
+  assert.strictEqual(current.defaultMusicSong, 'instance-track.mp3');
   assert.strictEqual(current.frostMicEnabled, true);
   assert.deepStrictEqual(settings.themeProfiles, { frost: { design: { modelOverride: 'local.glb', glowingEyes: true } } });
   await context.loadSettings();
