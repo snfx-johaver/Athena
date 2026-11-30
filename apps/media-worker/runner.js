@@ -65,6 +65,7 @@ function project(job) {
     percent: job.percent ?? null, profile: job.profile, language: job.language, limits: job.limits || null,
     createdAt: job.createdAt, finishedAt: job.finishedAt || null,
     message: job.message || null,
+    acceptanceRefused: job.acceptanceRefused === true,
     result: job.result ? { sourceBytes: job.result.sourceBytes, outputBytes: job.result.outputBytes,
       sourceSha256: job.result.sourceSha256, outputSha256: job.result.outputSha256,
       metrics: job.result.metrics, elapsedSeconds: job.result.elapsedSeconds } : null,
@@ -446,7 +447,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       for (const name of receipts) {
         const previous = await read(name.slice(0, -5));
         if (previous.source.provider === input.source && previous.operation === input.operation
-            && ['starting', 'running', 'review', 'accepting'].includes(previous.status)) {
+            && ['starting', 'running', 'review', 'accepting', 'interrupted'].includes(previous.status)) {
           throw reject('This file and operation already have an unresolved receipt; review it before starting again', 409);
         }
       }
@@ -737,52 +738,88 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         if (job.directory !== path.join(config.scratch, job.id)) throw reject('Invalid private output directory');
         await fs.rm(job.directory, { recursive: true });
         job.status = 'declined'; job.message = 'Output discarded. Original unchanged.';
+        delete job.acceptanceRefused;
       } else {
-        const source = await resolveSource(job.source.provider);
-        if (source.local !== job.source.local || await hash(source.local, undefined, lock.abort.signal) !== job.result.sourceSha256) {
-          throw reject('Original changed since processing; acceptance refused', 409);
-        }
-        const target = ENCODERS.has(job.operation) || ['remux', 'remuxclean', 'dv7-to-p8'].includes(job.operation) ? source.local
-          : source.local.replace(/\.[^.]+$/, '') + '.' + job.language + '.srt';
-        if (job.target !== target || job.directory !== path.join(config.scratch, job.id)) {
-          throw reject('Stored destination identity changed', 409);
-        }
-        const output = path.join(job.directory, job.result.output);
-        await regular(output);
-        if (await hash(output, undefined, lock.abort.signal) !== expectedSha256) throw reject('Reviewed output changed; acceptance refused', 409);
-        const existing = await fs.lstat(job.target).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
-        const replacingSource = job.target === job.source.local;
-        if (existing) await regular(job.target);
-        const expected = replacingSource ? job.result.sourceSha256 : job.expectedTargetSha256;
-        if (Boolean(existing) !== Boolean(replacingSource || expected)
-            || existing && await hash(job.target, undefined, lock.abort.signal) !== expected) throw reject('Destination changed; acceptance refused', 409);
         job.status = 'accepting';
+        job.phase = 'checking-acceptance';
+        job.percent = null;
+        job.message = 'Acceptance requested. Checking source and output; installation is not yet confirmed.';
+        delete job.acceptanceRefused;
+        lock.kind = 'acceptance';
         await save(job);
-        const backup = path.basename(job.target) + '.athena-' + job.id + '.original';
-        const committed = await command('python3', [path.join(__dirname, 'accept.py'), JSON.stringify({
-          directory: path.dirname(job.target), source: path.basename(job.source.local),
-          target: path.basename(job.target), output, backup,
-          sourceSha256: job.result.sourceSha256, outputSha256: expectedSha256, targetSha256: expected,
-        })], { timeout: 3600000, maxBuffer: 4096, signal: lock.abort.signal });
-        if (JSON.parse(committed.stdout).applied !== true) throw reject('Acceptance not confirmed', 409);
-        job.backup = existing ? path.join(path.dirname(job.target), backup, 'original') : null;
-        job.status = 'accepted';
-        await fs.unlink(output);
-        job.message = existing ? 'Reviewed output applied. Previous file retained beside it as a private backup.'
-          : 'Reviewed subtitle sidecar saved. Original video unchanged.';
+        lock.job = job;
+        lock.promise = acceptReviewed(job, expectedSha256, lock);
+        lock.promise.catch(error => { console.error('Media acceptance persistence failed:', error.message); });
+        return project(job);
       }
       job.finishedAt = now();
       await save(job);
       return project(job);
-    } catch (error) {
-      const current = await read(id).catch(() => null);
-      if (current?.status === 'accepting') {
-        current.status = 'interrupted';
-        current.message = 'Acceptance not confirmed. Inspect this job and its retained original/output before any new decision.';
-        await save(current);
+    } finally { if (active === lock && lock.kind !== 'acceptance') active = null; }
+  }
+  async function acceptReviewed(job, expectedSha256, lock) {
+    let installationStarted = false, settled = false;
+    try {
+      lock.abort.signal.throwIfAborted();
+      const source = await resolveSource(job.source.provider);
+      if (source.local !== job.source.local || await hash(source.local, undefined, lock.abort.signal) !== job.result.sourceSha256) {
+        throw reject('Original changed since processing; acceptance refused', 409);
       }
-      throw error;
-    } finally { if (active === lock) active = null; }
+      const target = ENCODERS.has(job.operation) || ['remux', 'remuxclean', 'dv7-to-p8'].includes(job.operation) ? source.local
+        : source.local.replace(/\.[^.]+$/, '') + '.' + job.language + '.srt';
+      if (job.target !== target || job.directory !== path.join(config.scratch, job.id)) {
+        throw reject('Stored destination identity changed', 409);
+      }
+      const output = path.join(job.directory, job.result.output);
+      await regular(output);
+      if (await hash(output, undefined, lock.abort.signal) !== expectedSha256) throw reject('Reviewed output changed; acceptance refused', 409);
+      const existing = await fs.lstat(job.target).catch(error => { if (error.code === 'ENOENT') return null; throw error; });
+      const replacingSource = job.target === job.source.local;
+      if (existing) await regular(job.target);
+      const expected = replacingSource ? job.result.sourceSha256 : job.expectedTargetSha256;
+      if (Boolean(existing) !== Boolean(replacingSource || expected)
+          || existing && await hash(job.target, undefined, lock.abort.signal) !== expected) throw reject('Destination changed; acceptance refused', 409);
+      const backup = path.basename(job.target) + '.athena-' + job.id + '.original';
+      job.backup = existing ? path.join(path.dirname(job.target), backup, 'original') : null;
+      job.phase = 'installing-reviewed-output';
+      job.message = 'Installing the reviewed output with an original backup. Wait for confirmed acceptance.';
+      await save(job);
+      lock.abort.signal.throwIfAborted();
+      installationStarted = true;
+      const committed = await command('python3', [path.join(__dirname, 'accept.py'), JSON.stringify({
+        directory: path.dirname(job.target), source: path.basename(job.source.local),
+        target: path.basename(job.target), output, backup,
+        sourceSha256: job.result.sourceSha256, outputSha256: expectedSha256, targetSha256: expected,
+      })], { timeout: 3600000, maxBuffer: 4096, signal: lock.abort.signal });
+      if (JSON.parse(committed.stdout).applied !== true) throw reject('Acceptance not confirmed', 409);
+      job.status = 'accepted';
+      job.phase = 'accepted';
+      job.percent = 100;
+      await fs.unlink(output);
+      job.message = existing ? 'Reviewed output applied. Previous file retained beside it as a private backup.'
+        : 'Reviewed subtitle sidecar saved. Original video unchanged.';
+      job.finishedAt = now();
+      await save(job);
+      settled = true;
+    } catch (error) {
+      console.error('Media acceptance not confirmed:', error.message);
+      if (!installationStarted) {
+        job.status = 'review';
+        job.phase = 'review';
+        job.percent = 100;
+        job.acceptanceRefused = true;
+        job.message = 'Acceptance refused before installation. Original and held output unchanged. '
+          + (error.status ? error.message : 'Inspect private diagnostics before a new decision.');
+      } else {
+        job.status = 'interrupted';
+        job.phase = 'acceptance-unconfirmed';
+        job.percent = null;
+        job.message = 'Acceptance not confirmed. Installation may have completed; inspect the target, backup and retained output before any new decision. Nothing will be replayed.';
+      }
+      job.finishedAt = now();
+      await save(job);
+      settled = true;
+    } finally { if (settled && active === lock) active = null; }
   }
   async function preview(id, owner, expectedSha256) {
     const job = await authorized(id, owner);
@@ -808,7 +845,10 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     if (!value) {
       if (catalogue.running()) catalogue.stop();
       const current = active;
-      if (current?.job) {
+      if (current?.kind === 'acceptance') {
+        current.abort.abort();
+        await current.promise;
+      } else if (current?.job) {
         await stopContainer(current, 'Module disabled or worker stopped; original preserved');
         await current.promise;
       } else current?.abort?.abort();

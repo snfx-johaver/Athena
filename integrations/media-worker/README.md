@@ -300,6 +300,13 @@ measured savings.
   preview still re-probes and pins execution. Provider-only rows do not invent
   stream inventories or cleanup savings.
 - Output remains held until download/inspection and hash-bound accept or decline.
+  Accept first persists an **accepting** receipt and acknowledges the request,
+  not completion. The browser polls that receipt while source/output checks and
+  installation run; it does not hold a 30-second HTTP request open for a
+  potentially hour-long install. Other starts, decisions and history removal
+  remain blocked during acceptance. A definite pre-installation refusal returns
+  to held review with an explicit reason; an uncertain installation remains
+  interrupted and is never replayed or treated as accepted.
   Accept rechecks source, destination and output. The helper opens every
   directory component without following symlinks, stages output through its
   pinned directory handles and rechecks directory identity before replacement.
@@ -308,7 +315,15 @@ measured savings.
   leave that filename unavailable while the moved original is verified. Both
   competing files remain if a race or uncertain commit is detected; inspect the
   interrupted receipt rather than retrying. The filesystem must support hard
-  links and directory fsync. No unsafe overwrite fallback is provided.
+  links and directory fsync. Staging flushes and fsyncs at most 16 MiB of writes
+  at a time and advises eviction of synced output/read windows using Linux
+  `posix_fadvise`; checksums likewise release read windows. Failures stop the
+  operation explicitly. This bounds unsynced staging writes and makes cached
+  pages reclaimable instead of accumulating a movie's dirty data in the shared
+  operator cgroup. It does not prove a particular NAS or cgroup's peak memory;
+  host qualification still needs its actual storage and memory-pressure evidence.
+  No unsafe overwrite fallback or automatic interrupted-acceptance recovery is
+  provided.
 - Review supports authenticated download, HEAD and byte ranges. VLC playlists
   export a 15-minute, receipt-pinned read capability, never the operator's login
   session or worker token. A configured canonical origin is required. Treat the

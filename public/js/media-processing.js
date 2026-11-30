@@ -132,8 +132,19 @@
             state.historyRevision = data.historyRevision;
             state.removableCount = data.removableCount;
             for (const [key, id] of state.receipts) {
-              if (state.jobs.some(job => job.id === id
-                  && ['accepted', 'declined', 'canceled', 'failed'].includes(job.status))) state.receipts.delete(key);
+              const job = state.jobs.find(job => job.id === id);
+              if (!job) continue;
+              if (key === id + ':accept' && ['accepted', 'interrupted'].includes(job.status)) {
+                state.message = job.message || (job.status === 'accepted' ? 'Reviewed output acceptance confirmed.'
+                  : 'Acceptance interrupted. Installation may have completed; inspect the retained target, backup and output. No retry was made.');
+              }
+              if (['accepted', 'declined', 'canceled', 'failed'].includes(job.status)
+                  || key === id + ':accept' && job.status === 'review' && job.acceptanceRefused === true) {
+                state.receipts.delete(key);
+                if (key === id + ':accept' && job.acceptanceRefused === true) {
+                  state.message = job.message || 'Acceptance refused before installation. Original and held output unchanged.';
+                }
+              }
             }
             available = true;
             if (state.jobs.some(active)) timer = setTimeout(refresh, 2000);

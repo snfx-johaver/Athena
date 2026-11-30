@@ -1,5 +1,6 @@
 """Offline processor controls: standard library only, no models, containers or media."""
 import importlib.util
+import hashlib
 import io
 import os
 from pathlib import Path
@@ -14,6 +15,104 @@ sys.dont_write_bytecode = True
 spec = importlib.util.spec_from_file_location("media_processor", Path(__file__).parents[1] / "apps" / "media-worker" / "process.py")
 processor = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(processor)
+accept_spec = importlib.util.spec_from_file_location("media_accept", Path(__file__).parents[1] / "apps" / "media-worker" / "accept.py")
+acceptance = importlib.util.module_from_spec(accept_spec)
+accept_spec.loader.exec_module(acceptance)
+
+
+class AcceptanceIO(unittest.TestCase):
+    def fixture(self, total):
+        events = []
+        source = SimpleNamespace(remaining=total, digest=hashlib.sha256())
+        target = SimpleNamespace(dirty=0, maximum=0, digest=hashlib.sha256())
+        class Stream:
+            def __init__(self, reading):
+                self.reading = reading
+            def __enter__(self):
+                return self
+            def __exit__(self, *_args):
+                pass
+            def read(self, size):
+                count = min(size, source.remaining)
+                source.remaining -= count
+                chunk = b"x" * count
+                source.digest.update(chunk)
+                return chunk
+            def write(self, chunk):
+                target.dirty += len(chunk)
+                target.maximum = max(target.maximum, target.dirty)
+                if target.dirty > 16 * 1024 * 1024:
+                    raise MemoryError("Planted dirty-page budget exceeded")
+                target.digest.update(chunk)
+                events.append(("write", len(chunk)))
+                return len(chunk)
+            def flush(self):
+                events.append(("flush",))
+            def fileno(self):
+                return 20
+        def sync(descriptor):
+            self.assertEqual(descriptor, 20)
+            events.append(("sync", target.dirty))
+            target.dirty = 0
+        def advice(descriptor, offset, length, mode):
+            if descriptor == 20:
+                self.assertEqual(target.dirty, 0, "Dirty output pages must be synced before discard advice")
+            events.append(("advice", descriptor, offset, length, mode))
+        return source, target, events, [
+            patch.object(acceptance.os, "O_NOFOLLOW", 0, create=True),
+            patch.object(acceptance.os, "open", side_effect=[10, 20]),
+            patch.object(acceptance.os, "close"),
+            patch.object(acceptance.os, "dup", return_value=11),
+            patch.object(acceptance.os, "fstat", return_value=SimpleNamespace(st_mode=0o100600)),
+            patch.object(acceptance.os, "fdopen", side_effect=lambda descriptor, *_args, **_kwargs: Stream(descriptor != 20)),
+            patch.object(acceptance.os, "fsync", side_effect=sync),
+            patch.object(acceptance.os, "POSIX_FADV_DONTNEED", 4, create=True),
+            patch.object(acceptance.os, "posix_fadvise", side_effect=advice, create=True),
+        ]
+
+    def run_fixture(self, operation, total=33 * 1024 * 1024 + 17):
+        source, target, events, patches = self.fixture(total)
+        for value in patches:
+            value.start()
+        try:
+            result = operation()
+            return result, source, target, events
+        finally:
+            for value in reversed(patches):
+                value.stop()
+
+    def test_staging_syncs_within_the_dirty_budget_and_preserves_every_byte(self):
+        _result, source, target, events = self.run_fixture(lambda: acceptance.stage_output(30, "/review/output"))
+        self.assertEqual(source.remaining, 0)
+        self.assertEqual(target.digest.hexdigest(), source.digest.hexdigest())
+        self.assertLessEqual(target.maximum, 16 * 1024 * 1024)
+        self.assertEqual(target.dirty, 0)
+        self.assertEqual([event[1] for event in events if event[0] == "sync"],
+                         [16 * 1024 * 1024, 16 * 1024 * 1024, 1024 * 1024 + 17])
+
+    def test_sync_failure_stops_staging_without_claiming_durable_output(self):
+        def operation():
+            with patch.object(acceptance.os, "fsync", side_effect=OSError("Planted sync failure")):
+                with self.assertRaisesRegex(OSError, "sync failure"):
+                    acceptance.stage_output(30, "/review/output")
+        _result, source, target, _events = self.run_fixture(operation)
+        self.assertGreater(source.remaining, 0)
+        self.assertLessEqual(target.maximum, 16 * 1024 * 1024)
+
+    def test_cache_advice_failure_is_explicit_not_an_unbounded_success_fallback(self):
+        def operation():
+            with patch.object(acceptance.os, "posix_fadvise", side_effect=OSError("Planted advice failure")):
+                with self.assertRaisesRegex(OSError, "advice failure"):
+                    acceptance.stage_output(30, "/review/output")
+        _result, source, _target, _events = self.run_fixture(operation)
+        self.assertGreater(source.remaining, 0)
+
+    def test_checksum_releases_read_windows_without_changing_the_digest(self):
+        result, source, _target, events = self.run_fixture(lambda: acceptance.checksum(30, "original"))
+        self.assertEqual(result[0], source.digest.hexdigest())
+        self.assertEqual(source.remaining, 0)
+        windows = [event[3] for event in events if event[0] == "advice"]
+        self.assertEqual(windows, [16 * 1024 * 1024, 16 * 1024 * 1024, 1024 * 1024 + 17])
 
 
 class ExecutionPolicy(unittest.TestCase):

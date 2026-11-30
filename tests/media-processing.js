@@ -479,10 +479,14 @@ async function main() {
       const held = await worker.read(job.id);
       await assert.rejects(worker.review(job.id, 'accept', 'a'.repeat(64), owner), /receipt changed/);
       await fs.writeFile(source, 'externally changed');
-      await assert.rejects(worker.review(job.id, 'accept', held.result.outputSha256, owner), /Original changed/);
+      assert.equal((await worker.review(job.id, 'accept', held.result.outputSha256, owner)).status, 'accepting');
+      const refused = await wait(job.id, 'review');
+      assert.equal(refused.acceptanceRefused, true);
+      assert.match(refused.message, /Original changed/);
       await fs.writeFile(source, 'original fixture bytes');
       const receipt = await worker.review(job.id, 'accept', held.result.outputSha256, owner);
-      assert.equal(receipt.status, 'accepted');
+      assert.equal(receipt.status, 'accepting');
+      await wait(job.id, 'accepted');
       assert.equal(await fs.readFile(source, 'utf8'), 'reviewed smaller fixture');
       assert.equal(await fs.readFile(path.join(source + '.athena-' + job.id + '.original', 'original'), 'utf8'), 'original fixture bytes');
       await assert.rejects(worker.review(job.id, 'accept', held.result.outputSha256, owner), /receipt changed/);
@@ -717,12 +721,75 @@ async function main() {
         }
       } finally { global.fetch = originalFetch; }
     });
+    await check('acceptance acknowledges durable pending work, preserves uncertain installations and never replays them or clears their history', async () => {
+      for (const mode of ['success', 'unknown', 'disable']) {
+        const local = path.join(library, 'async-' + mode + '.mkv'), id = String(workers.length).padStart(32, 'e');
+        const directory = path.join(scratch, id), stateDirectory = path.join(root, 'acceptance-' + mode);
+        await fs.writeFile(local, 'original fixture ' + mode);
+        await fs.mkdir(directory);
+        const output = path.join(directory, 'output.mkv');
+        await fs.writeFile(output, 'reviewed installation ' + mode);
+        let started, release;
+        const installing = new Promise(resolve => { started = resolve; });
+        const current = createWorker({ ...config, state: stateDirectory }, {
+          command: async (file, args, options) => {
+            assert.equal(file, 'python3', 'Acceptance must not send processor stop or cleanup commands');
+            await new Promise((resolve, reject) => {
+              release = resolve;
+              options.signal.addEventListener('abort', () => reject(Error('Planted installer abort')), { once: true });
+              started();
+            });
+            options.signal.throwIfAborted();
+            const result = await command(file, args);
+            if (mode === 'unknown') throw Error('Planted lost acknowledgement after installation');
+            return result;
+          },
+        });
+        await current.init();
+        const sourceSha256 = await hash(local), outputSha256 = await hash(output);
+        const receipt = { id, owner, title: 'Async fixture', operation: 'transcode', status: 'review', profile: 'cpu',
+          createdAt: '2026-11-20T12:00:00Z', finishedAt: '2026-11-20T13:00:00Z', directory, target: local,
+          source: { provider: '/movies/async-' + mode + '.mkv', local },
+          result: { output: 'output.mkv', sourceSha256, outputSha256, outputBytes: (await fs.stat(output)).size } };
+        await fs.writeFile(path.join(stateDirectory, id + '.json'), JSON.stringify(receipt));
+        const acknowledged = await current.review(id, 'accept', outputSha256, owner);
+        assert.equal(acknowledged.status, 'accepting');
+        assert.equal(acknowledged.percent, null);
+        assert.match(acknowledged.message, /not yet confirmed/);
+        await installing;
+        assert.equal(JSON.parse(await fs.readFile(path.join(stateDirectory, id + '.json'), 'utf8')).status, 'accepting');
+        await assert.rejects(current.review(id, 'accept', outputSha256, owner), /active/);
+        await assert.rejects(current.removeHistory({ id, action: 'remove', revision: 'a'.repeat(64), confirm: true }, owner,
+          async () => {}), /still active/);
+        if (mode === 'disable') await current.setEnabled(false);
+        else release();
+        const settled = await wait(id, mode === 'success' ? 'accepted' : 'interrupted', current);
+        if (mode === 'success') {
+          assert.equal(await hash(local), outputSha256);
+          assert.equal(await hash(path.join(settled.backup)), sourceSha256);
+          await assert.rejects(fs.stat(output), { code: 'ENOENT' });
+        } else {
+          assert.equal(await hash(output), outputSha256);
+          assert.equal((await current.list(owner))[0].history.removable, false);
+          if (mode === 'unknown') {
+            assert.equal(await hash(local), outputSha256, 'An installed file is not proof that its receipt was finalized');
+            assert.equal(await hash(settled.backup), sourceSha256);
+            await assert.rejects(current.start({ ...input, source: receipt.source.provider }, owner), /unresolved receipt/);
+          } else assert.equal(await hash(local), sourceSha256);
+        }
+      }
+    });
     await integrationCheck('real worker and application history endpoints enforce auth/CSRF/confirmation and permanently remove only receipts', async () => {
       const express = require('express'), token = 'd'.repeat(64), directory = path.join(root, 'history-http-state');
       const configFile = path.join(root, 'history-http-config.json');
       await fs.writeFile(configFile, JSON.stringify({ ...config, state: directory }));
+      let finishInstallation;
       const workerServer = await serve(configFile, token, { port: 0, host: '127.0.0.1',
-        workerOptions: { command: async (_file, args) => {
+        workerOptions: { command: async (file, args) => {
+          if (file === 'python3') {
+            await new Promise(resolve => { finishInstallation = resolve; });
+            return command(file, args);
+          }
           assert.deepEqual(args, ['container', 'ls', '--all', '--format', '{{json .}}']); return { stdout: '' };
         } } });
       const workerUrl = 'http://127.0.0.1:' + workerServer.address().port;
@@ -765,7 +832,36 @@ async function main() {
         await assert.rejects(fs.stat(receiptFile), { code: 'ENOENT' });
         assert.equal(await hash(source), before);
         assert.equal(audited[1], 'media.history.remove');
+        const acceptanceId = 'b'.repeat(32), local = path.join(library, 'http-accept.mkv');
+        const heldDirectory = path.join(scratch, acceptanceId), output = path.join(heldDirectory, 'output.mkv');
+        await fs.writeFile(local, 'original HTTP acceptance fixture');
+        await fs.mkdir(heldDirectory); await fs.writeFile(output, 'reviewed HTTP acceptance fixture');
+        const sourceSha256 = await hash(local), outputSha256 = await hash(output);
+        await fs.writeFile(path.join(directory, acceptanceId + '.json'), JSON.stringify({
+          id: acceptanceId, owner, operation: 'transcode', title: 'HTTP acceptance fixture', status: 'review', profile: 'cpu',
+          createdAt: '2026-11-20T12:00:00Z', finishedAt: '2026-11-20T13:00:00Z', target: local, directory: heldDirectory,
+          source: { provider: '/movies/http-accept.mkv', local },
+          result: { output: 'output.mkv', sourceSha256, outputSha256, outputBytes: (await fs.stat(output)).size },
+        }));
+        const acknowledgement = await processing.action({ id: acceptanceId, action: 'accept', sha256: outputSha256, confirm: true },
+          integrations, owner);
+        assert.equal(acknowledgement.status, 'accepting', 'HTTP must acknowledge pending work, not await the installer');
+        assert.equal((await processing.jobs(integrations, owner)).jobs[0].status, 'accepting');
+        assert.equal(await hash(local), sourceSha256);
+        for (let attempt = 0; !finishInstallation && attempt < 200; attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+        assert(finishInstallation, 'The held installer must actually run');
+        finishInstallation();
+        let accepted;
+        for (let attempt = 0; attempt < 200; attempt++) {
+          accepted = (await processing.jobs(integrations, owner)).jobs[0];
+          if (accepted.status === 'accepted') break;
+          await new Promise(resolve => setTimeout(resolve, 5));
+        }
+        assert.equal(accepted.status, 'accepted');
+        assert.equal(await hash(local), outputSha256);
+        assert.equal(await hash(path.join(local + '.athena-' + acceptanceId + '.original', 'original')), sourceSha256);
       } finally {
+        finishInstallation?.();
         await Promise.all([new Promise(resolve => server.close(resolve)), new Promise(resolve => workerServer.close(resolve))]);
       }
     });
@@ -1207,7 +1303,7 @@ async function main() {
         [path.join(__dirname, 'media-processor.py')], { encoding: 'utf8', timeout: 10000, maxBuffer: 1024 * 1024 });
       assert.ifError(result.error);
       assert.equal(result.status, 0, result.stdout + result.stderr);
-      assert.match(result.stderr, /Ran 20 tests/);
+      assert.match(result.stderr, /Ran 24 tests/);
     });
     await check('review presentation escapes provider text, reports measured output and distinguishes DV remux from HDR encoding', async () => {
       const controls = view.controls({ kind: 'movie', fileId: 1, libraryId: 2, title: '<script>', dynamicRange: 'Dolby Vision HDR' }, 'optimize');
@@ -1317,6 +1413,41 @@ async function main() {
         assert.equal(writes, 1);
         assert.equal(scheduled, 0);
       } finally { global.setTimeout = previous; }
+    });
+    await check('acceptance UI polls a pending receipt without retrying installation and releases only confirmed decisions', async () => {
+      for (const terminal of ['accepted', 'refused']) {
+        const id = 'a'.repeat(32), sha = 'b'.repeat(64), key = id + ':accept';
+        const control = { dataset: { mpId: id, mpAction: 'accept', mpSha: sha }, disabled: false };
+        const panel = { innerHTML: '', querySelectorAll: selector => selector === '[data-mp-action]' ? [control] : [] };
+        const handlers = new Map(), element = { isConnected: true,
+          querySelector: selector => selector === '[data-mp-panel]' ? panel : null, querySelectorAll: () => [],
+          addEventListener: (name, callback) => handlers.set(name, callback), removeEventListener: name => handlers.delete(name) };
+        let stage = 'review', poll, writes = 0;
+        const previous = global.setTimeout;
+        global.setTimeout = (callback, delay) => { assert.equal(delay, 2000); poll = callback; return 0; };
+        const actionScope = {};
+        const controller = view.createController({ confirmImpl: () => true, fetchImpl: async (_url, options) => {
+          if (options.method === 'POST') {
+            writes++; stage = 'accepting';
+            return { ok: true, json: async () => ({ id, status: 'accepting', originalPreserved: true,
+              message: 'Acceptance requested; installation not confirmed.' }) };
+          }
+          return { ok: true, json: async () => ({ jobs: [{ id, status: stage === 'refused' ? 'review' : stage,
+            acceptanceRefused: stage === 'refused', percent: stage === 'accepting' ? null : 100,
+            result: { outputSha256: sha } }], capabilities: { profile: 'cpu', operations: ['transcode'] } }) };
+        } });
+        try {
+          await controller.mount(element, { configured: true, actionScope, csrfToken: async () => 'fixture' });
+          await handlers.get('click')({ target: { closest: selector => selector === '[data-mp-action]' ? control : null } });
+          assert.equal(writes, 1); assert.equal(actionScope.mediaProcessing.receipts.get(key), id);
+          assert.equal(control.disabled, true); assert(poll);
+          assert.match(panel.innerHTML, /installation not confirmed/);
+          stage = terminal;
+          await poll();
+          assert.equal(writes, 1, 'Polling must never retry a reviewed installation');
+          assert.equal(actionScope.mediaProcessing.receipts.has(key), false);
+        } finally { global.setTimeout = previous; }
+      }
     });
     await check('a confirmed terminal receipt permits a new explicit run without clearing uncertain outcomes', async () => {
       const key = JSON.stringify({ kind: 'movie', fileId: 1, libraryId: 2, operation: 'transcode' });
