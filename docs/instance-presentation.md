@@ -130,6 +130,14 @@ settings are independent. **None (hide spine)** explicitly disables both the
 spine model and procedural spine, including its flow particles. This choice is
 saved per theme; **Procedural spine** retains the existing default.
 
+**Identity > Branding** is the sole editor for the site name and tagline
+(system name and subtitle); Settings no longer duplicates those fields.
+**Sound & Music** contains the single playback editor and music catalogue,
+plus independently saved microphone defaults. Playback uses the canonical
+`system/music` settings and retains compatibility projections for existing
+players. Microphone saves change only `frostMicEnabled`, preserving current
+playback and visual defaults. Existing `#music` links remain valid.
+
 **Settings > Site Settings** owns the site-wide IANA timezone and 24-hour or
 12-hour (AM/PM) clock format. `siteTimeZone` and `siteTimeFormat` are persisted
 in PostgreSQL `system/settings` and exposed through `/api/settings/public`;

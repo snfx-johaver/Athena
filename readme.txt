@@ -34,8 +34,9 @@ before leaving that chat; failed saves are not automatically replayed.
 
 Admin's Content & Layout section groups Site Content, Pages & Order, Blog Posts
 and Layout & Theme. Layout & Theme owns theme selection, colors, visual feature
-defaults, and 3D models/textures. Playback and microphone defaults stay in
-Administration > Settings; editing them does not overwrite visual defaults.
+defaults, and 3D models/textures. Playback and microphone defaults live in
+Administration > Sound & Music; editing them does not overwrite visual defaults.
+Identity is the sole editor for the site name and tagline; Settings owns time preferences.
 Each visual theme restores its own saved models, accent and visual defaults.
 An unused theme starts with its catalogue preset. Switching does not change
 identity, integrations, music or microphone preferences. Reload the site after

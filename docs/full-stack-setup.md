@@ -298,7 +298,7 @@ trusted proxy; the server trusts one proxy hop. Do not expose DB, Redis, Gateway
 model or worker ports publicly. A containerized proxy needs an explicitly
 configured private network route; its loopback is not the Docker host's.
 
-Admin's Music panel manages website background audio separately from native
+Admin's Sound & Music panel manages website background audio separately from native
 Spotify/Sonos/Cast integrations. Upload audio to add a track, or remove any
 catalogue entry, including a built-in track. Built-in removals are stored in
 PostgreSQL and survive app updates; uploaded-track removal also deletes its

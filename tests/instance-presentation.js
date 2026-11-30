@@ -204,6 +204,15 @@ async function testThemeAdmin() {
     await settle();
   };
   await context.window.SNFXInstanceAdmin.load();
+  byId('instance-music-mode').value = 'specific';
+  byId('instance-music-track').value = 'platform:welcome.mp3';
+  byId('instance-music-logged-in').checked = true;
+  context.window.dispatchEvent(new context.CustomEvent('snfx:instance-settings-saved', { detail: { source: 'microphone' } }));
+  await settle();
+  assert.equal(byId('instance-music-mode').value, 'specific',
+    'Saving adjacent microphone defaults must not discard unsaved playback selections');
+  assert.equal(byId('instance-music-track').value, 'platform:welcome.mp3');
+  assert.equal(byId('instance-music-logged-in').checked, true);
   context.window.addEventListener('snfx:music-catalogue', event => { musicEvent = event.detail; });
   const removalButtons = () => byId('instance-music-tracks').children
     .map(item => item.children[2]).filter(Boolean);

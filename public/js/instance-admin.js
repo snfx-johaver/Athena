@@ -416,7 +416,7 @@
     });
   }
   window.addEventListener('snfx:instance-settings-saved', event => {
-    if (event.detail?.source !== 'design') void load();
+    if (!['design', 'microphone'].includes(event.detail?.source)) void load();
   });
   byId('instance-icon').addEventListener('change', event => upload(event.target.files[0], 'icon'));
   byId('instance-music-upload').addEventListener('change', event => upload(event.target.files[0], 'music'));

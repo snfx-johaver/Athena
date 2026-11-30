@@ -27,7 +27,7 @@
 //      That is asserted here by running the shipped closure, not assumed.
 //
 // Like tests/kometa-sort.js, these assertions execute the SHIPPED source --
-// lifted out of server.js / app.js / admin.js by pattern and evaluated in a vm
+// lifted out of server.js / app.js / instance-admin.js by pattern and evaluated in a vm
 // sandbox -- rather than a re-implementation, which would pass forever while the
 // real code was broken.
 //
@@ -49,7 +49,7 @@ console.log('\nlogged-in music setting\n' + '\u2500'.repeat(52));
 
 const SERVER_JS = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 const APP_JS = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
-const ADMIN_JS = fs.readFileSync(path.join(ROOT, 'public/js/admin.js'), 'utf8');
+const INSTANCE_ADMIN_JS = fs.readFileSync(path.join(ROOT, 'public/js/instance-admin.js'), 'utf8');
 const ADMIN_HTML = fs.readFileSync(path.join(ROOT, 'public/admin/index.html'), 'utf8');
 const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
 
@@ -381,83 +381,81 @@ if (LISTENER_SRC && DECISION_SRC) {
 // ---------------------------------------------------------------------------
 // D. The admin panel -- both directions, because one alone is a half-failure
 // ---------------------------------------------------------------------------
-console.log('\n  the admin control (admin.js / admin HTML)');
+console.log('\n  the canonical admin control (instance-admin.js / admin HTML)');
 
-ok(/id="set-default-music-loggedin"/.test(ADMIN_HTML),
+ok(/id="instance-music-logged-in"/.test(ADMIN_HTML),
   'the admin page has the logged-in music control');
-ok(/<label for="set-default-music-loggedin">/.test(ADMIN_HTML),
+ok(/<label\b[^>]*>\s*<input\b[^>]*id="instance-music-logged-in"/.test(ADMIN_HTML),
   'the control has a label bound to it');
 
-// Placement: after the song sub-group, which belongs to the existing Music
-// setting. Between them it would read as though the song picker were part of
-// the new toggle.
-const songGroupAt = ADMIN_HTML.indexOf('id="music-song-group"');
-const newControlAt = ADMIN_HTML.indexOf('id="set-default-music-loggedin"');
+const songGroupAt = ADMIN_HTML.indexOf('id="instance-music-track"');
+const newControlAt = ADMIN_HTML.indexOf('id="instance-music-logged-in"');
 ok(songGroupAt > -1 && newControlAt > songGroupAt,
-  'the new control sits after the existing song sub-group, not between it and its select');
+  'the logged-in control follows the canonical song picker');
 
 // SAVE direction: run the shipped payload builder with stubbed inputs.
-const SAVE_SRC = (/^ {4}const musicSel = [^]*?^ {4}\}, 'defaults-status'\);$/m.exec(ADMIN_JS) || [null])[0];
-ok(typeof SAVE_SRC === 'string' && SAVE_SRC.includes('musicLoggedIn'),
-  'the admin save payload builder was lifted out of admin.js',
-  'either the block moved or musicLoggedIn is not being sent at all');
+const SAVE_SRC = (/^ {4}const mode = byId\('instance-music-mode'\)[^]*?^ {4}\};$/m.exec(INSTANCE_ADMIN_JS) || [null])[0];
+ok(typeof SAVE_SRC === 'string' && SAVE_SRC.includes('playWhenLoggedIn'),
+  'the canonical save payload builder was lifted out of instance-admin.js');
 
 function buildPayload(values) {
   const sandbox = {
-    document: { getElementById: (id) => ({ value: values[id] }) },
-    saveDefaultFields: fields => { sandbox.out = { defaults: fields }; },
+    byId: id => ({ value: values[id], checked: values[id] }),
   };
   vm.createContext(sandbox);
-  vm.runInContext(SAVE_SRC.replace('await saveDefaultFields(', 'saveDefaultFields('), sandbox);
+  vm.runInContext(SAVE_SRC + '\nglobalThis.out = payload;', sandbox);
   return sandbox.out;
 }
 
 if (SAVE_SRC) {
   const on = buildPayload({
-    'set-default-music': 'random', 'set-default-music-song': '',
-    'set-default-jellyfish': 'on', 'set-default-bubbles': 'off',
-    'set-default-snowflakes': 'off', 'set-default-theme': 'dark',
-    'set-default-music-loggedin': 'on',
+    'instance-music-mode': 'random', 'instance-music-track': '',
+    'instance-music-logged-in': true,
   });
-  ok(on && on.defaults && on.defaults.musicLoggedIn === true,
-    'saving with the control on sends musicLoggedIn: true',
-    `payload was ${JSON.stringify(on && on.defaults)}`);
+  ok(on.playWhenLoggedIn === true,
+    'saving with the control on sends playWhenLoggedIn: true');
 
   const off = buildPayload({
-    'set-default-music': 'random', 'set-default-music-song': '',
-    'set-default-jellyfish': 'on', 'set-default-bubbles': 'off',
-    'set-default-snowflakes': 'off', 'set-default-theme': 'dark',
-    'set-default-music-loggedin': 'off',
+    'instance-music-mode': 'random', 'instance-music-track': '',
+    'instance-music-logged-in': false,
   });
-  ok(off && off.defaults && off.defaults.musicLoggedIn === false,
-    'saving with the control off sends musicLoggedIn: false',
-    `payload was ${JSON.stringify(off && off.defaults)}`);
+  ok(off.playWhenLoggedIn === false,
+    'saving with the control off sends playWhenLoggedIn: false');
 
-  // The existing setting must still be carried by the same payload.
-  ok(off && off.defaults && off.defaults.music === 'random',
-    'the existing music setting is still sent alongside the new one');
+  ok(off.mode === 'random', 'the music mode is saved alongside logged-in playback');
+  const { applyPresentationToLegacySettings } = require('../lib/instancePresentation');
+  const selected = buildPayload({
+    'instance-music-mode': 'specific', 'instance-music-track': 'instance:track.mp3',
+    'instance-music-logged-in': true,
+  });
+  const projected = applyPresentationToLegacySettings({ defaults: { frostMicEnabled: false, jellyfish: true } }, 'music', selected);
+  ok(selected.defaultTrackId === 'instance:track.mp3'
+    && projected.defaults.defaultMusicSong === 'instance-track.mp3'
+    && projected.defaults.music === 'specific' && projected.defaults.musicLoggedIn === true
+    && projected.defaults.frostMicEnabled === false && projected.defaults.jellyfish === true,
+  'canonical playback saves retain track identity and project legacy defaults without overwriting microphone or visuals');
 }
 
 // LOAD direction: run the shipped assignment with a stubbed settings object.
-const LOAD_SRC = (/document\.getElementById\('set-default-music-loggedin'\)\.value =[^;]*;/.exec(ADMIN_JS) || [null])[0];
+const LOAD_SRC = (/byId\('instance-music-logged-in'\)\.checked =[^;]*;/.exec(INSTANCE_ADMIN_JS) || [null])[0];
 ok(typeof LOAD_SRC === 'string' && LOAD_SRC.length > 20,
   'the admin load assignment for the new control was located',
   'the control would render blank on every page load -- a silent half-failure');
 
-function loadValue(defaults) {
-  const el = { value: null };
-  const sandbox = { defaults, document: { getElementById: () => el } };
+function loadValue(music) {
+  const el = { checked: null };
+  const sandbox = { data: { music: require('../lib/instancePresentation').normalizeMusic(music) }, byId: () => el };
   vm.createContext(sandbox);
   vm.runInContext(LOAD_SRC, sandbox);
-  return el.value;
+  return el.checked;
 }
 
 if (LOAD_SRC) {
-  ok(loadValue({ musicLoggedIn: true }) === 'on',
+  ok(loadValue({ playWhenLoggedIn: true }) === true,
     'a stored true renders the control as On');
-  ok(loadValue({ musicLoggedIn: false }) === 'off',
+  ok(loadValue({ playWhenLoggedIn: false }) === false,
     'a stored false renders the control as Off');
-  ok(loadValue({}) === 'off',
+  ok(loadValue({}) === false,
     'a missing value renders the control as Off (the documented default)',
     'an absent key must not render as On, or the default would be wrong on fresh installs');
 }

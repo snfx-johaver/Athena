@@ -707,7 +707,7 @@
     identity: 'Identity',
     design: 'Layout & Theme',
     layout: 'Pages & Order',
-    music: 'Music',
+    music: 'Sound & Music',
     settings: 'Settings',
     updates: 'Updates',
     modules: 'Modules',
@@ -3942,8 +3942,6 @@
     if (!response.ok) throw new Error(`Could not load settings (${response.status})`);
     const settings = await response.json();
     const timeSettings = window.SNFXTime.configure(settings);
-    document.getElementById('set-sitename').value = settings.siteName || '';
-    document.getElementById('set-tagline').value = settings.siteTagline || '';
     const timezone = document.getElementById('set-timezone');
     const zones = [...new Set(['UTC', timeSettings.siteTimeZone, ...Intl.supportedValuesOf('timeZone')])].sort();
     timezone.replaceChildren(...zones.map(zone => {
@@ -3964,38 +3962,8 @@
     document.getElementById('set-default-coderain').value = defaults.coderain ? 'on' : 'off';
     document.getElementById('set-default-theme').value = defaults.theme || 'auto';
 
-    // Music: backward compat — boolean true → 'random', false → 'off'
-    let musicVal = defaults.music;
-    if (musicVal === true) musicVal = 'random';
-    else if (musicVal === false) musicVal = 'off';
-    const musicSelect = document.getElementById('set-default-music');
-    const songGroup = document.getElementById('music-song-group');
-    const songSelect = document.getElementById('set-default-music-song');
-    // Populate song list
-    try {
-      const songs = await (await fetch('/api/songs')).json();
-      songSelect.innerHTML = songs.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(window.SNFXMusicTracks ? window.SNFXMusicTracks.title(s) : s)}</option>`).join('');
-    } catch(e) { songSelect.innerHTML = ''; }
-    if (musicVal === 'off' || musicVal === 'random') {
-      musicSelect.value = musicVal;
-      songGroup.style.display = 'none';
-    } else {
-      // specific song
-      musicSelect.value = 'specific';
-      songSelect.value = musicVal;
-      songGroup.style.display = 'block';
-    }
-    musicSelect.addEventListener('change', () => {
-      songGroup.style.display = musicSelect.value === 'specific' ? 'block' : 'none';
-    });
-
-    // Logged-in music toggle. Absent or false reads as 'off', which is the
-    // documented default.
-    document.getElementById('set-default-music-loggedin').value =
-      defaults.musicLoggedIn === true ? 'on' : 'off';
     document.getElementById('set-default-frost-mic').value =
       defaults.frostMicEnabled === true ? 'on' : 'off';
-
   }
 
   // ---- INFRASTRUCTURE / SYSTEMS LINK EDITOR ----
@@ -4124,8 +4092,6 @@
   document.getElementById('save-settings-btn').addEventListener('click', async () => {
     const statusEl = document.getElementById('settings-status');
     const data = {
-      siteName: document.getElementById('set-sitename').value,
-      siteTagline: document.getElementById('set-tagline').value,
       siteTimeZone: document.getElementById('set-timezone').value,
       siteTimeFormat: document.getElementById('set-time-format').value,
     };
@@ -4153,7 +4119,7 @@
     }
   });
 
-  async function saveVisualSettings(data, statusId) {
+  async function saveVisualSettings(data, statusId, source) {
     const statusEl = document.getElementById(statusId);
     statusEl.textContent = 'Saving...';
     try {
@@ -4161,7 +4127,7 @@
       if (!res.ok) throw new Error(`Save failed (${res.status})`);
       statusEl.textContent = 'Settings saved.';
       statusEl.className = 'status-msg success';
-      window.dispatchEvent(new CustomEvent('snfx:instance-settings-saved'));
+      window.dispatchEvent(new CustomEvent('snfx:instance-settings-saved', { detail: { source } }));
     } catch (error) {
       statusEl.textContent = error.message;
       statusEl.className = 'status-msg error';
@@ -4174,13 +4140,13 @@
     }, 'appearance-status');
   });
 
-  async function saveDefaultFields(fields, statusId) {
+  async function saveDefaultFields(fields, statusId, source) {
     const statusEl = document.getElementById(statusId);
     try {
       const response = await fetch('/api/settings/public', { cache: 'no-store' });
       if (!response.ok) throw new Error(`Could not load current defaults (${response.status})`);
       const settings = await response.json();
-      await saveVisualSettings({ defaults: { ...settings.defaults, ...fields } }, statusId);
+      await saveVisualSettings({ defaults: { ...settings.defaults, ...fields } }, statusId, source);
     } catch (error) {
       statusEl.textContent = error.message;
       statusEl.className = 'status-msg error';
@@ -4205,18 +4171,9 @@
   });
 
   document.getElementById('save-defaults-btn').addEventListener('click', async () => {
-    const musicSel = document.getElementById('set-default-music').value;
-    let musicValue;
-    if (musicSel === 'specific') {
-      musicValue = document.getElementById('set-default-music-song').value;
-    } else {
-      musicValue = musicSel; // 'off' or 'random'
-    }
     await saveDefaultFields({
-      music: musicValue,
-      musicLoggedIn: document.getElementById('set-default-music-loggedin').value === 'on',
       frostMicEnabled: document.getElementById('set-default-frost-mic').value === 'on',
-    }, 'defaults-status');
+    }, 'defaults-status', 'microphone');
   });
 
   // The old `save-infra-btn` handler lived here and PUT settings.infraLinks.
