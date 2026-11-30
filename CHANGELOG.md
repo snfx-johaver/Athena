@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.76.1](https://github.com/snfx-johaver/Athena/compare/v5.76.0...v5.76.1) (2026-11-30)
+
+
+### Fixed
+
+* **calendar:** restore native calendar reads and settings ([926fd2e](https://github.com/snfx-johaver/Athena/commit/926fd2e44c7fd834e09a3dd134b7ae8396aa3c22))
+
 ## [5.76.0](https://github.com/snfx-johaver/Athena/compare/v5.75.0...v5.76.0) (2026-11-30)
 
 
