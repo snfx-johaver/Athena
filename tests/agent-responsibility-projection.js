@@ -72,10 +72,11 @@ check('projection schema is closed and keeps only approved categories', () => {
   const projection = projectAgentResponsibility('nexus');
   assert.deepStrictEqual(Object.keys(projection).sort(), [...SAFE_PROJECTION_KEYS].sort());
   assert.strictEqual(projection.agentDisplay, 'NEXUS');
-  assert.match(projection.domain, /Private and professional email, calendar, schedule/);
+  assert.match(projection.domain, /Personal email, calendar, schedule/);
   assert.ok(projection.capabilityClasses.includes('Drafting'));
   assert.ok(projection.capabilityClasses.includes('Messaging'));
-  assert.ok(projection.integrationClasses.includes('Work integration'));
+  assert.ok(!projection.integrationClasses.includes('Work integration'));
+  assert.ok(projectAgentResponsibility('hub').integrationClasses.includes('Work integration'));
   assert.ok(projection.integrationClasses.includes('Private agent runtime'));
   assert.ok(projection.approvalBoundaries.includes('Execution only with explicit approval'));
   assertNoForbiddenValues(projection);
@@ -151,9 +152,9 @@ check('summary snapshot contains only bounded role categories', () => {
   );
   assert.strictEqual(summary, [
     '**NEXUS**',
-    '- Domain: Private and professional email, calendar, schedule, priorities, commitments, and private Signal/WhatsApp communication',
+    '- Domain: Personal email, calendar, schedule, priorities, commitments, and private Signal/WhatsApp communication',
     '- Capability classes: Bounded investigation, Commitment and task updates, Drafting, Messaging',
-    '- Integration classes: Private agent runtime, Work integration',
+    '- Integration classes: Private agent runtime',
     '- Approval boundaries: Execution only with explicit approval, Observation and summarization, Preparation for owner review',
   ].join('\n'));
   assert.doesNotMatch(summary, /\b(?:task id|session id|handoff|connector|policy|instruction|memory file)\b/i);

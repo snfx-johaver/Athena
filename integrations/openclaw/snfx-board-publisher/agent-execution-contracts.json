@@ -67,7 +67,7 @@
       "skills": { "openclaw": ["execution-contract", "weather"] },
       "handoffs": [
         { "to": "grid", "when": "private infrastructure and current UniFi Network or Protect status need read-only diagnostics; no configuration, restart, shell or security changes" },
-        { "to": "nexus", "when": "email, calendar, schedule management or private Signal/WhatsApp messaging in the same trust domain: personal mail/calendar in OpenClaw only after verified Graph admission, private messaging in OpenClaw only, corporate Scout only; never move work credentials or context" },
+        { "to": "nexus", "when": "personal email, calendar, schedule management or private Signal/WhatsApp messaging through authorized OpenClaw capabilities; never route corporate accounts or transfer Scout context to personal Communication" },
         { "to": "atlas", "when": "strategic thinking or source-backed insights; Scout-only, no private runtime fallback or LinkedIn copywriting" },
         { "to": "envoy", "when": "LinkedIn or public communication drafting; OpenClaw uses public-source-only private previews, not scheduler drafts; work context stays Scout-side" },
         { "to": "forge", "when": "private engineering needs an implementation plan or non-mutating prototype validation within the original objective; delegate without repeated confirmation, never infer file, GitHub, deployment, external-effect, credential, tool or export authority" },
@@ -89,7 +89,7 @@
         "message.send": { "capability": "message.send", "approval": "execute" }
       },
       "tools": {
-        "openclaw": ["outlook_mail_read", "outlook_mail_write", "outlook_calendar_read", "outlook_calendar_write", "signal", "whatsapp", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["communication_read", "outlook_mail_read", "outlook_mail_write", "outlook_calendar_read", "outlook_calendar_write", "signal", "whatsapp", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "openclaw": ["execution-contract"]
@@ -119,7 +119,6 @@
         "scout": ["engagement-closeout", "hub-briefing-summary", "execution-contract"]
       },
       "handoffs": [
-        { "to": "nexus", "when": "a people outcome creates a commitment or executive follow-up" },
         { "to": "sentinel", "when": "sensitive personnel, sharing, permission, or compliance risk" },
         { "to": "keeper", "when": "a safe operating lesson should become durable work knowledge" }
       ]
@@ -139,8 +138,7 @@
       "handoffs": [
         { "to": "envoy", "when": "a strategic insight needs LinkedIn copy or public communication; hand over a source-backed brief, not a finished post" },
         { "to": "forge", "when": "a strategic idea needs a prototype, deck, demo, or code" },
-        { "to": "sentinel", "when": "public claims, permissions, confidentiality, or reputational risk" },
-        { "to": "nexus", "when": "a strategy choice creates an executive commitment" }
+        { "to": "sentinel", "when": "public claims, permissions, confidentiality, or reputational risk" }
       ]
     },
     "sentinel": {
@@ -164,7 +162,7 @@
         { "to": "envoy", "when": "the owner explicitly requests a reversible local LinkedIn draft or final preview; route through the strict ENVOY Scout action lifecycle and never publish or schedule" },
         { "to": "grid", "when": "a home-lab or service fault needs infrastructure diagnostics" },
         { "to": "keeper", "when": "a validated boundary rule should become durable policy" },
-        { "to": "nexus", "when": "a work-side risk requires owner communication or scheduling" }
+        { "to": "nexus", "when": "a private-side risk needs owner communication or scheduling within the same private OpenClaw domain" }
       ]
     },
     "forge": {
@@ -354,7 +352,7 @@
       },
       "handoffs": [
         { "to": "atlas", "when": "the communication needs strategic thinking or a source-backed insight brief, not public copy" },
-        { "to": "nexus", "when": "a private or work relationship creates an email, schedule, calendar action or executive follow-up in its own trust domain" },
+        { "to": "nexus", "when": "a private relationship creates a personal email, schedule, calendar action or follow-up within private OpenClaw; never transfer work context" },
         { "to": "hearth", "when": "private outreach depends on household or family context" },
         { "to": "sentinel", "when": "contact data, consent, sharing, or cross-boundary context is involved" }
       ]

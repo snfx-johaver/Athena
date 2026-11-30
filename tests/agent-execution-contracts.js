@@ -170,7 +170,9 @@ check('every canonical Council agent has a bounded execution contract', () => {
 check('runtime aliases resolve without creating duplicate identities', () => {
   assert.strictEqual(contractFor('keeper-life', 'openclaw').id, 'keeper');
   assert.strictEqual(contractFor('main', 'openclaw').id, 'frost');
-  assert.strictEqual(contractFor('nexus', 'copilot').runtime, 'scout');
+  assert.strictEqual(contractFor('sentinel', 'copilot').runtime, 'scout');
+  assert.strictEqual(contractFor('nexus', 'copilot'), null, 'Nexus no longer admits a work runtime');
+  assert.strictEqual(contractFor('nexus', 'openclaw').id, 'nexus');
 });
 
 check('SENTINEL integration audits require the owning namespace rather than unrelated HA probes', () => {

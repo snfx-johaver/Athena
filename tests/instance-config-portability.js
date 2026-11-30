@@ -213,16 +213,18 @@ async function widgetAdminContract() {
     if (!nodes.has(id)) nodes.set(id, node());
     return nodes.get(id);
   };
+  let communicationInstalled = false;
+  let responseCatalog = [{ id: 'home-assistant' }];
   const ui = vm.createContext({
     document: { getElementById: byId, createElement: node, querySelectorAll: selector => selector.includes('home-automation')
       ? [{ dataset: { widgetId: 'home-assistant' } }] : [] },
     widgetsLoaded: false, csrfToken: 'fixture', headers: () => ({ 'X-CSRF-Token': ui.csrfToken }), setTimeout() {},
-    productModuleDefinitions: [{ id: 'home-automation', widgets: ['home-assistant', 'audi', 'unifi-cameras', 'system-security'] }],
-    moduleInstalled: () => true,
+    productModuleDefinitions: require('../lib/productModules').DEFINITIONS,
+    moduleInstalled: id => id === 'home-automation' ? homeInstalled : id === 'communication' && communicationInstalled,
     fetchCsrf: async () => { ui.csrfToken = 'refreshed-fixture'; },
     fetch: async (url, options) => {
       if (url === '/api/admin/frost/widgets' && options.method !== 'PUT') return { ok: true, json: async () => ({
-        enabled: settings.frostWidgets.enabled, catalog: [{ id: 'home-assistant' }],
+        enabled: settings.frostWidgets.enabled, catalog: responseCatalog,
         settings: { ...settings.frostWidgets, homeAssistantMcpUrlConfigured: true, homeAssistantMcpTokenConfigured: true },
       }) };
       assert.equal(url, '/api/admin/frost/widgets');
@@ -325,6 +327,13 @@ async function widgetAdminContract() {
   assert.equal(uninstalledSave.statusCode, 200);
   assert(settings.frostWidgets.enabled.includes('home-assistant'), 'Saving visible widgets must retain uninstalled module preferences');
   assert.deepEqual(settings.frostWidgets.homeAssistantMapping, saved);
+  communicationInstalled = true;
+  responseCatalog = ['calendar', 'microsoft-todo', 'calls', 'agent-nexus', 'home-assistant'].map(id => ({ id }));
+  await ui.loadWidgets();
+  assert.equal(ui.widgetsLoaded, true);
+  const descendants = element => [element, ...(element.childNodes || []).flatMap(descendants)];
+  const links = descendants(byId('widgets-list')).filter(element => element.href === '#integrations/communication');
+  assert.equal(links.length, 4, 'All related widgets link to their shared module setup, without moving unrelated setup');
 }
 
 async function dalContract(source = read('migrate/dal.js')) {
