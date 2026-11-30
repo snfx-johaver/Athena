@@ -246,7 +246,7 @@ test('both Frost entry points load versioned Calls styles and the native compani
   const root = path.join(__dirname, '..');
   for (const file of ['public/index.html', 'public/frost/index.html']) {
     const source = fs.readFileSync(path.join(root, file), 'utf8');
-    assert.match(source, /frost-calls.css\?v=1/); assert.match(source, /Frost.js\?v=303/);
+    assert.match(source, /frost-calls.css\?v=\d+/); assert.match(source, /Frost.js\?v=\d+/);
   }
   const template = JSON.parse(fs.readFileSync(path.join(root, 'config/frost-calls.patch.json')));
   assert.equal(template.plugins.entries['voice-call'].config.streaming.enabled, false);

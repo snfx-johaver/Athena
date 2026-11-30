@@ -11,8 +11,8 @@ webhook or audio proxy runs in Athena.
 
 Confirm the **existing** Gateway, Frost agent and selected services first.
 Do not run the fresh installer on existing state. Source installations currently
-pin OpenClaw **2026.11.8**; the current Voice Call package declares a
-**2026.11.11** host/SDK floor. Have the operator qualify a compatible **stock**
+pin OpenClaw **2026.11.8**. Check the installed Voice Call package's declared
+minimum host/SDK version; have the operator qualify a compatible **stock**
 release through the existing maintenance procedure, preserving sessions,
 plugins, credentials and all configured models. App updates do not upgrade
 OpenClaw. Do not force-install an incompatible plugin or fork core.
@@ -46,13 +46,23 @@ OpenClaw. Do not force-install an incompatible plugin or fork core.
 4. **Merge**, never replace, `config/frost-calls.patch.json` into the private
    OpenClaw configuration. Replace its agent ID with the **existing Frost**
    agent. Keep that agent's strongest configured frontier model, fallbacks
-   and normal tool policy. No `responseModel` or consult model override is
-   added. The selected OpenAI realtime provider uses its dedicated stock
+   and normal tool policy. Set the plugin's `responseModel` to that existing
+   frontier model when the agent's general default is a local model. In the
+   qualified stock plugin this setting also selects realtime agent-consult
+   reasoning; it does not change Frost's normal chat model. The selected OpenAI realtime provider uses its dedicated stock
    realtime model default; it does not send every spoken turn through Frost.
    Existing supported OpenAI provider credentials are preferred; if those
    cannot authorize realtime, supply a private `OPENAI_API_KEY` or supported
    provider SecretRef. A GitHub Copilot credential alone is not an OpenAI API
    credential. Do not enable streaming alongside realtime.
+
+   For an existing **Azure OpenAI** deployment, use the same stock `openai`
+   realtime provider with `realtime.providers.openai.azureEndpoint`,
+   `azureDeployment`, `model` and a scoped `apiKey` SecretRef. A GA deployment
+   uses `/openai/v1/realtime?model=DEPLOYMENT`; omit `azureApiVersion` unless
+   deliberately using Azure's dated preview protocol. Use an Azure OpenAI key,
+   not a Speech resource key or GitHub Copilot credential. GPT-Live/Codex OAuth
+   is a different route and is not compatible with Azure endpoints.
 5. Set your actual public HTTPS Voice Call URL (the documented
    `FROST_VOICE_PUBLIC_URL` placeholder is copied into `publicUrl`, not read
    automatically). Forward **only** `/voice/webhook` and
@@ -180,3 +190,60 @@ stops presentation polling, **not** the native phone call.
 Upstream references: [Voice Call](https://docs.openclaw.ai/plugins/voice-call),
 [realtime and consult](https://docs.openclaw.ai/plugins/voice-call/realtime-and-streaming),
 [Twilio regional APIs](https://www.twilio.com/docs/global-infrastructure/using-the-twilio-rest-api-in-a-non-us-region).
+
+## Conversation quality and reporting
+
+Use bidirectional Media Streams with realtime audio, not a speech-to-text/TTS
+round trip for each utterance. Twilio sends raw mono 8 kHz mu-law audio; the
+stock bridge owns framing, playback marks and clearing buffered speech on
+interruption. Preserve its barge-in/VAD defaults until an explicitly authorized
+two-way call provides evidence for tuning. Keep spoken replies short, state
+the purpose early, and consult Frost for substantive work rather than every
+greeting. Leave time for the callee to respond.
+
+At the proxy, preserve HTTP/1.1 WebSocket Upgrade/Connection headers and the
+tokenized media path, avoid response buffering, and use finite read/send
+timeouts long enough for the call's silence/hold budget. Keep connect timeouts
+short. Place the realtime service near the qualified Twilio media region, but
+do not force IE1 with US1 credentials. Keep a finite call-duration cap, voicemail
+policy and idle hang-up; consults pause the stock idle timer. Actual latency,
+interruptions and intelligibility remain unverified until the authorized call.
+
+After hang-up, stock OpenClaw delivers a requester report and transcript to the
+owning Frost session. When Calls refreshes, the companion projects that evidence
+through the same owning Frost agent into a bounded outcome card: completed,
+unavailable, follow-up needed, failed or cancelled. Confirmed reservation details,
+cancellation terms and references appear only when supplied in the report.
+The widget provides recent history, expandable transcript and copy summary;
+calendar export appears only with explicit start/end timestamps. A missing
+report stays waiting/unavailable, never a successful booking. The Calls widget
+must be included in the deployed Athena build and its companion plugin enabled
+before this UI is available.
+
+Twilio references: [Media Streams](https://www.twilio.com/docs/voice/media-streams)
+and [WebSocket messages](https://www.twilio.com/docs/voice/media-streams/websocket-messages).
+
+## Optional Azure Speech backup for microphone STT
+
+In **Admin > Voice & Listening**, set Azure Speech's resource key, region and
+recognition locales, then select **Azure Speech** as the backup provider and
+save integrations. This uses the existing encrypted database settings and does
+not change primary STT, TTS, the selected voice, reasoning or call audio.
+Blank/masked keys preserve the saved value; explicit removal also disables
+environment-key fallback. Private `AZURE_SPEECH_KEY`/`AZURE_SPEECH_REGION` are
+optional operator alternatives. The resource must support Fast Transcription
+and use the S0 tier; no new Speech resource is created automatically.
+
+Backup submits the recording once only when the primary service is unconfigured,
+unreachable, rate-limited, times out or returns an invalid response. Valid silence,
+disallowed language, invalid audio and client disconnects never trigger replay.
+The primary gets 15 seconds only when backup is enabled, inside the unchanged
+30-second overall deadline. Azure uses the remaining budget. Voice diagnostics
+and the response identify the actual provider and fallback reason; Azure phrase
+confidence is kept as provider evidence, never fabricated Whisper probabilities.
+The existing language and transcript-retention rules still apply. Code-switched
+Azure output with no single verified language is rejected when an allowed-language
+list is configured. Athena stores no raw recording; Azure's account billing and
+data-handling policies apply.
+
+API: [Azure Fast Transcription](https://learn.microsoft.com/en-us/rest/api/speechtotext/transcriptions/transcribe?view=rest-speechtotext-2024-11-15).

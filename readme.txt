@@ -1651,6 +1651,7 @@ snfx-online/
     envoyPreviewResult.js     Strict public-source preview validation with explicit fence normalization
     frostBoardActionCatalog.js Site-owned bounded actions for measured private board capabilities
     frostCalendar.js          Read-only native Outlook and Google calendar adapters
+    frostCalls.js             Authenticated reviewed outbound call and report projection adapter
     frostExecutiveMetadata.js Bounded executive items, KPIs, source links and narration filtering
     frostHubTeam.js           Employee-bound safe prep evidence, five sentences and eight-field table
     sentinelLinkedinDraft.js  Direct SENTINEL prompt routing into the strict ATLAS draft lifecycle
@@ -1659,6 +1660,7 @@ snfx-online/
     sharedKnowledge.js        Scout/OpenClaw trust boundaries, validation and bounded result shaping
     ttsProvider.js            Health-first TTS provider selection & FROST_ENABLED
     elevenlabsSpeech.js       Bounded opt-in account-voice TTS and Scribe STT adapters
+    azureSpeech.js            Opt-in bounded Azure Speech backup transcription and provider evidence
     aiChatOptions.js          Chat reasoning control; keeps ~1.9s of dead air out
     chatModelSelection.js     Provider-owned model selection and stale local-model reconciliation
     aiProvider.js             Resolves the configured AI provider display name
@@ -2065,6 +2067,7 @@ snfx-online/
     client-abandonment.js     Normal HTTP completion versus genuine browser abandonment
     frost-widget-backend.js   Catalogue sanitising and honest metric aggregation
     frost-widget-catalog.js   Catalogue, Admin controls and widget rendering contracts
+    frost-calls.js            Reviewed briefs, single dial admission, native outcomes and Calls widget
     frost-widget-persistence.js Account isolation, conflicts, recovery and save lifecycle
     widget-interactions.js    Docked dimensions, theme rotation and usage refresh deadlines
     frost-agent-widgets.js    Per-agent metrics, freshness, lifecycle and Grid navigation
@@ -2282,7 +2285,7 @@ snfx-online/
     frost-command-center-wiring.js  The flag stays wired; /api/version exists
     speech-chunker.js         Sentence splitting: decimals, abbreviations, streaming
     speech-pipeline.js        TTS ordering, overlap and interruption
-    elevenlabs-speech.js      Speech API contracts, startup registration and preserved providers
+    elevenlabs-speech.js      Speech API contracts, Azure backup deadlines, secrecy and preserved providers
     streaming-stt.js          Framing, PCM16, silence is sent, transcript replaces
     speech-emoji.js           Emoji are not spoken, but stay in the transcript
     frost-streaming-speech-wiring.js  Streaming speech stays wired in VoiceController

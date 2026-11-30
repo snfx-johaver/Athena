@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const speech = require('../lib/elevenlabsSpeech');
+const azure = require('../lib/azureSpeech');
 const { resolveEffectiveTtsRoute, resolveEffectiveSttRoute } = require('../lib/ttsProvider');
 const { bindClientAbandonment } = require('../lib/clientAbandonment');
 const { transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage } = require('../lib/transcriptionLanguage');
@@ -32,7 +33,7 @@ function route(method, url, additions = {}) {
     app: { [method]: (...args) => { handler = args.at(-1); } },
     requireAuth() {}, verifyCsrf() {}, aiLimiter() {}, transcribeLimiter() {},
     Buffer, AbortController, AbortSignal, process: { env: {} },
-    elevenlabsSpeech: speech, bindClientAbandonment,
+    elevenlabsSpeech: speech, azureSpeech: azure, bindClientAbandonment,
     STT_TIMEOUT_MS: 30000, transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage,
     assessTranscription, sanitiseAcoustics, sanitiseTurnSource,
     previewText: text => text, logger: { info() {}, withoutVoiceText: require('../lib/logger').withoutVoiceText },
@@ -203,6 +204,117 @@ async function main() {
   assert.equal(result.statusCode, 424);
   assert.equal(result.payload.reason, 'not_configured');
 
+  const azureConfig = azure.configuration({ azureSpeechApiKey: 'offline-azure-key',
+    azureSpeechRegion: 'westeurope', azureSpeechLocales: ['en-US', 'nl-NL'] }, {});
+  const azureTranscript = { durationMilliseconds: 2000, combinedPhrases: [{ text: 'Hello world!' }],
+    phrases: [{ text: 'Hello world!', locale: 'en-US', confidence: 0.94,
+      offsetMilliseconds: 40, durationMilliseconds: 1000 }] };
+  let azureCalls = 0;
+  const azureFetch = async (url, options) => {
+    azureCalls++;
+    assert.equal(url, 'https://westeurope.api.cognitive.microsoft.com/speechtotext/transcriptions:transcribe?api-version=2024-11-15');
+    assert.equal(options.headers['Ocp-Apim-Subscription-Key'], 'offline-azure-key');
+    assert.equal(options.redirect, 'error');
+    assert.deepEqual(JSON.parse(options.body.get('definition')), { locales: ['en-US'], channels: [0] });
+    assert.deepEqual(Buffer.from(await options.body.get('audio').arrayBuffer()), Buffer.from('audio'));
+    return json(azureTranscript);
+  };
+  const backupSettings = { sttProvider: 'local', sttFallbackProvider: 'azure',
+    azureSpeechApiKey: azureConfig.apiKey, azureSpeechRegion: azureConfig.region,
+    azureSpeechLocales: azureConfig.locales, sttAllowedLanguages: ['en', 'nl'] };
+  const logs = [];
+  const backupAdditions = {
+    readJSON: () => ({ integrations: backupSettings }),
+    getSttRoute: () => 'local', getSttBase: () => '', getLocalAIKey: () => '',
+    logger: { info: (...args) => logs.push(args), withoutVoiceText: row => row },
+    azureSpeech: { ...azure, transcribe: (conf, audio, language, options) => azure.transcribe(conf, audio, language,
+      { ...options, fetchImpl: azureFetch }) },
+  };
+  const recording = { audio: 'YXVkaW8=', language: 'en' };
+  result = await invoke(route('post', '/api/ai/transcribe', backupAdditions), recording);
+  assert.equal(result.statusCode, 200, JSON.stringify(result.payload));
+  assert.equal(result.payload.provider, 'azure');
+  assert.equal(result.payload.text, 'Hello world!');
+  assert.equal(result.payload.fallback.reason, 'not_configured');
+  assert.equal(result.payload.speech.no_speech_prob, undefined);
+  assert.ok(logs.some(row => row[1] === 'stt-fallback' && row[2].primaryProvider === 'local'));
+  assert.equal(azureCalls, 1, 'Backup submits the recording exactly once');
+  assert.equal(backupSettings.sttProvider, 'local');
+  assert.equal(azure.normalizeTranscript({ durationMilliseconds: 2000, combinedPhrases: [], phrases: [] }).verdict.keep, false);
+  assert.throws(() => azure.normalizeTranscript({ ...azureTranscript, phrases: [] }), /evidence/);
+  assert.throws(() => azure.normalizeTranscript({ ...azureTranscript,
+    phrases: [{ ...azureTranscript.phrases[0], confidence: NaN }] }), /evidence/);
+  assert.throws(() => azure.settingsPatch({ azureSpeechRegion: 'host.invalid/path' }), /region/);
+  assert.throws(() => azure.settingsPatch({ azureSpeechLocales: ['en'] }), /locales/);
+  assert.throws(() => azure.settingsPatch({ sttFallbackProvider: 'openai' }), /backup/);
+  assert.deepEqual(azure.settingsPatch({ azureSpeechApiKey: '', sttProvider: 'azure' }), {});
+  assert.deepEqual(azure.settingsPatch({ azureSpeechApiKey: '••••' }), {});
+  assert.equal(azure.configuration({ azureSpeechApiKeyCleared: true }, { AZURE_SPEECH_KEY: 'offline-env' }).apiKey, '');
+  await assert.rejects(azure.transcribe(azureConfig, Buffer.from('audio'), 'fr', { fetchImpl: azureFetch }), /locale/);
+  for (const [label, additions, expectedText, expectedStatus] of [
+    ['primary success', { getSttBase: () => 'http://offline.invalid', fetch: async () => json({
+      text: 'Hello', language: 'en', segments: [{ text: 'Hello', no_speech_prob: 0.01, avg_logprob: -0.1 }] }) }, 'Hello', 200],
+    ['valid silence', { getSttBase: () => 'http://offline.invalid', fetch: async () => json({ text: '', segments: [] }) }, '', 200],
+    ['unsupported language', { getSttBase: () => 'http://offline.invalid', fetch: async () => json({
+      text: 'Bonjour', language: 'fr', segments: [{ text: 'Bonjour', no_speech_prob: 0.01, avg_logprob: -0.1 }] }) }, '', 200],
+    ['disabled backup', { readJSON: () => ({ integrations: { ...backupSettings, sttFallbackProvider: '' } }) }, undefined, 424],
+    ['invalid audio rejected upstream', { getSttBase: () => 'http://offline.invalid',
+      fetch: async () => new Response('invalid', { status: 400 }) }, undefined, 502],
+  ]) {
+    const before = azureCalls;
+    result = await invoke(route('post', '/api/ai/transcribe', { ...backupAdditions, ...additions }), recording);
+    assert.equal(result.statusCode, expectedStatus, label + ': ' + JSON.stringify(result.payload));
+    assert.equal(result.payload.text, expectedText, label);
+    assert.equal(azureCalls, before, label + ' must not replay audio');
+  }
+  result = await invoke(route('post', '/api/ai/transcribe', { ...backupAdditions,
+    azureSpeech: { ...azure, transcribe: async () => { throw new azure.AzureSpeechError('upstream_error', 'Azure Speech unavailable'); } },
+  }), recording);
+  assert.equal(result.statusCode, 502);
+  assert.equal(result.payload.reason, 'upstream_error');
+  assert.match(result.payload.error, /Azure Speech/);
+  const abortedAzure = new AbortController();
+  abortedAzure.abort();
+  const beforeAbort = azureCalls;
+  await assert.rejects(azure.transcribe(azureConfig, Buffer.from('audio'), 'en',
+    { signal: abortedAzure.signal, fetchImpl: azureFetch }), error => error.code === 'aborted');
+  assert.equal(azureCalls, beforeAbort);
+  const primaryDeadline = new AbortController();
+  const totalDeadline = new AbortController();
+  result = await invoke(route('post', '/api/ai/transcribe', {
+    ...backupAdditions, getSttBase: () => 'http://offline.invalid',
+    AbortSignal: { any: AbortSignal.any, timeout(ms) {
+      if (ms === 15000) return primaryDeadline.signal;
+      assert.equal(ms, 30000);
+      return totalDeadline.signal;
+    } },
+    fetch: async (_url, options) => new Promise((_resolve, reject) => {
+      options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true });
+      setImmediate(() => primaryDeadline.abort(new DOMException('Primary timed out', 'TimeoutError')));
+    }),
+  }), recording);
+  assert.equal(result.statusCode, 200, JSON.stringify(result.payload));
+  assert.equal(result.payload.fallback.reason, 'timeout');
+  assert.equal(totalDeadline.signal.aborted, false, 'Backup keeps the unspent overall deadline');
+  const beforeDisconnect = azureCalls;
+  result = await invoke(route('post', '/api/ai/transcribe', backupAdditions), recording,
+    req => { req.aborted = true; });
+  assert.equal(result.payload, null);
+  assert.equal(azureCalls, beforeDisconnect, 'Disconnect never replays to backup');
+  await assert.rejects(azure.transcribe(azureConfig, Buffer.from('audio'), 'en', {
+    fetchImpl: async () => new Response('x'.repeat(1024 * 1024 + 1), { headers: { 'Content-Type': 'application/json' } }),
+  }), error => error.code === 'response_too_large');
+  const azureDeadlineHold = setTimeout(() => {}, 200);
+  try {
+    await assert.rejects(azure.transcribe(azureConfig, Buffer.from('audio'), 'en', {
+      timeoutMs: 15, fetchImpl: async (_url, options) => new Response(new ReadableStream({
+        start(controller) {
+          options.signal.addEventListener('abort', () => controller.error(options.signal.reason), { once: true });
+        },
+      }), { headers: { 'Content-Type': 'application/json' } }),
+    }), error => error.code === 'timeout' && error.status === 504);
+  } finally { clearTimeout(azureDeadlineHold); }
+
   const voice = await speech.checkVoice(config, {
     fetchImpl: async (url, options) => {
       assert.equal(url, 'https://api.elevenlabs.io/v1/voices/offline-voice');
@@ -211,7 +323,7 @@ async function main() {
     },
   });
   assert.deepEqual(voice, { voiceAvailable: true, synthesisVerified: false, transcriptionVerified: false });
-  const maskedSettings = route('get', '/api/admin/integrations', {
+  const maskAdditions = {
     normalizeSettingsStore: settings => ({ settings, changed: false }),
     defaultIntegrations: () => ({}),
     getMicrosoftAuthConfig: () => ({}), getSavedRedisConfig: () => ({}),
@@ -221,10 +333,17 @@ async function main() {
     maskCopilotSecrets: require('../lib/copilotIntegrationSettings').maskCopilotSecrets,
     architecture: { loadConfiguration: async () => ({ endpoints: {}, instance: {} }), describeEndpoints: () => [] },
     MCP_UNSUPPORTED_PROVIDERS: {}, MCP_PROVIDERS: [], maskMcpServers: () => [],
-  });
+  };
+  const maskedSettings = route('get', '/api/admin/integrations', maskAdditions);
   result = await invoke(maskedSettings, {});
   assert.equal(result.payload.elevenlabsApiKey, '••••');
   assert.ok(!JSON.stringify(result.payload).includes('offline-key'), 'Admin responses never expose the API key');
+  result = await invoke(route('get', '/api/admin/integrations', {
+    ...maskAdditions,
+    readJSON: () => ({ integrations: backupSettings }),
+  }), {});
+  assert.equal(result.payload.azureSpeechApiKey, '••••');
+  assert.ok(!JSON.stringify(result.payload).includes('offline-azure-key'));
   for (const name of ['openTranscribeStreamProxy', 'openOpenclawRealtime']) {
     const start = server.indexOf(`  function ${name}(`);
     const end = server.indexOf('\n  }', start);
@@ -263,7 +382,18 @@ async function main() {
   fields.get('int-elevenlabs-clear-key').checked = true;
   payload = JSON.parse(JSON.stringify(context.collectElevenlabsSettings()));
   assert.equal(payload.elevenlabsApiKeyCleared, true);
-  console.log('ElevenLabs speech: real route wiring, fixed API contracts, unchanged selections, provider evidence, pins, errors and cancellation passed');
+  for (const [id, field] of [
+    ['int-stt-fallback', { value: 'azure' }], ['int-azure-speech-region', { value: 'westeurope' }],
+    ['int-azure-speech-locales', { value: 'en-US, nl-NL' }], ['int-azure-speech-key', { value: '' }],
+    ['int-azure-speech-clear-key', { checked: false }],
+  ]) fields.set(id, field);
+  payload = JSON.parse(JSON.stringify(context.collectAzureSpeechSettings()));
+  assert.deepEqual(payload.azureSpeechLocales, ['en-US', 'nl-NL']);
+  assert.equal(Object.hasOwn(payload, 'azureSpeechApiKey'), false);
+  assert.equal(Object.hasOwn(payload, 'sttProvider'), false);
+  fields.get('int-azure-speech-clear-key').checked = true;
+  assert.equal(context.collectAzureSpeechSettings().azureSpeechApiKeyCleared, true);
+  console.log('Cloud speech: real route wiring, Azure backup, encrypted/masked settings, provider evidence, errors and cancellation passed');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1008,6 +1008,37 @@
             <p class="form-hint">The check reads voice access only; it does not generate speech, transcribe audio or save changes. After saving, select ElevenLabs explicitly for TTS and/or STT. Text and recorded audio are sent to ElevenLabs under your account's billing and retention policy. Scribe uses completed recordings, not the local live-transcription connection. ElevenLabs playback uses normal speed; its model and account determine available languages.</p>
           </div>
 
+          <div class="content-block" id="int-section-azure-speech" data-integration-section="voice">
+            <h3>Azure Speech backup transcription</h3>
+            <p class="block-desc">Optional backup for microphone recordings when the primary transcription service is unavailable. Your primary STT, TTS, voice and reasoning model remain unchanged. Telephone calls use their separate OpenClaw realtime connection.</p>
+            <div class="form-group">
+              <label for="int-stt-fallback">Backup provider</label>
+              <select id="int-stt-fallback" class="input">
+                <option value="">Disabled</option>
+                <option value="azure">Azure Speech</option>
+              </select>
+            </div>
+            <div class="form-group">
+              <label for="int-azure-speech-key">Speech resource API key</label>
+              <div class="input-secret-wrap">
+                <input type="password" id="int-azure-speech-key" class="input" autocomplete="off" placeholder="(not set)" />
+                <button type="button" class="btn-reveal" data-target="int-azure-speech-key" title="Show/hide API key">Show</button>
+              </div>
+              <small class="form-hint">Encrypted in instance settings. Leave blank to preserve the saved key. Use a Speech resource key, not an Azure OpenAI key.</small>
+              <label><input type="checkbox" id="int-azure-speech-clear-key" /> Remove the saved key when saving (also disables environment-key fallback)</label>
+            </div>
+            <div class="form-group">
+              <label for="int-azure-speech-region">Speech resource region</label>
+              <input type="text" id="int-azure-speech-region" class="input" placeholder="westeurope" autocomplete="off" />
+            </div>
+            <div class="form-group">
+              <label for="int-azure-speech-locales">Recognition locales</label>
+              <input type="text" id="int-azure-speech-locales" class="input" placeholder="en-US, nl-NL" autocomplete="off" />
+              <small class="form-hint">Comma-separated Azure locales, up to 10. Explicit microphone language requests must match a configured locale. The existing allowed-language filter still applies.</small>
+            </div>
+            <p class="form-hint">Requires an existing Azure Speech S0 resource with Fast Transcription available in its region. Backup sends the same recording once to Azure under your account's billing and data-retention policy; it never retries valid silence or a rejected language. When enabled, the primary gets up to 15 seconds within the shared 30-second request deadline. Provider and backup usage are recorded in voice diagnostics. No raw audio is stored by Athena.</p>
+          </div>
+
           <!-- Independent OpenAI speech credentials -->
           <div class="content-block" id="int-section-openai" data-integration-section="voice">
             <h3>🟢 OpenAI speech credentials</h3>

@@ -98,6 +98,7 @@ const {
 } = require('./lib/writingAssistant');
 const { assessTranscription } = require('./lib/speechEvidence');
 const elevenlabsSpeech = require('./lib/elevenlabsSpeech');
+const azureSpeech = require('./lib/azureSpeech');
 const { transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage } = require('./lib/transcriptionLanguage');
 const { sanitiseAcoustics, sanitiseTurnSource } = require('./lib/turnAcoustics');
 const { previewText } = require('./lib/logPreview');
@@ -770,6 +771,10 @@ function defaultIntegrations(settings = {}) {
     elevenlabsVoiceId: '',
     elevenlabsTtsModel: 'eleven_multilingual_v2',
     elevenlabsSttModel: 'scribe_v2',
+    sttFallbackProvider: '',
+    azureSpeechApiKey: '',
+    azureSpeechRegion: '',
+    azureSpeechLocales: ['en-US'],
     anthropicApiKey: '',
     openaiModel: 'gpt-4o',
     anthropicModel: 'claude-sonnet-4-20250514',
@@ -6618,6 +6623,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   const masked = { ...integrations };
   const elevenlabsConfig = elevenlabsSpeech.configuration(integrations);
   masked.elevenlabsApiKey = elevenlabsConfig.apiKey ? '••••' : '';
+  masked.azureSpeechApiKey = azureSpeech.configuration(integrations).apiKey ? '••••' : '';
   masked.msClientId = microsoftAuth.clientId;
   masked.msAllowedEmail = microsoftAuth.allowedEmail;
   if (masked.writingApiKey) masked.writingApiKey = '••••';
@@ -6677,7 +6683,7 @@ app.put('/api/admin/integrations', requireAuth, verifyCsrf, async (req, res) => 
   const body = req.body;
 
   const updated = { ...current };
-  try { Object.assign(updated, elevenlabsSpeech.settingsPatch(body)); }
+  try { Object.assign(updated, elevenlabsSpeech.settingsPatch(body), azureSpeech.settingsPatch(body)); }
   catch (error) { return res.status(error.status || 400).json({ error: error.message }); }
 
   if ('writingUrl' in body) {
@@ -9745,20 +9751,30 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     // lib/ttsProvider.js. This used to be `getCloudProvider() === 'openai'`,
     // coupling STT to the chat provider exactly like the TTS bug above.
     const sttRoute = getSttRoute();
-    const allowedLanguages = allowedTranscriptionLanguages(readJSON('settings.json').integrations?.sttAllowedLanguages);
+    const integrations = readJSON('settings.json').integrations || {};
+    const allowedLanguages = allowedTranscriptionLanguages(integrations.sttAllowedLanguages);
     if (lang && allowedLanguages.length && !allowedLanguages.includes(lang)) {
       return res.status(400).json({ error: 'This speech language is not enabled in Admin.', requestId });
     }
 
     // Convert base64 audio to buffer
     const audioBuffer = Buffer.from(audio, 'base64');
+    if (!audioBuffer.length || audioBuffer.length > 20 * 1024 * 1024) {
+      return res.status(400).json({ error: 'Audio must contain 1 byte to 20 MiB', requestId });
+    }
+    const backupEnabled = integrations.sttFallbackProvider === 'azure';
+    const primaryAbort = new AbortController();
+    const primarySignal = backupEnabled
+      ? AbortSignal.any([transcriptionSignal, primaryAbort.signal, AbortSignal.timeout(15000)]) : transcriptionSignal;
+    let provider = sttRoute;
+    let fallbackReason = null;
     let data;
+    async function transcribePrimary() {
     if (sttRoute === 'elevenlabs') {
-      const settings = readJSON('settings.json');
       readingTranscription = true;
-      data = await elevenlabsSpeech.transcribe(elevenlabsSpeech.configuration(settings.integrations),
-        audioBuffer, lang, { signal: transcriptionSignal });
-      transcriptionSignal.throwIfAborted();
+      data = await elevenlabsSpeech.transcribe(elevenlabsSpeech.configuration(integrations),
+        audioBuffer, lang, { signal: primarySignal });
+      primarySignal.throwIfAborted();
       readingTranscription = false;
     } else {
 
@@ -9768,14 +9784,14 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     let targetUrl, modelName, authHeaders;
 
     if (sttRoute === 'openai') {
-      if (!getOpenAIKey()) return res.status(424).json({ error: 'OpenAI speech credentials are not configured', reason: 'not_configured', requestId });
+      if (!getOpenAIKey()) throw Object.assign(new Error('OpenAI speech credentials are not configured'), { code: 'not_configured', status: 424 });
       targetUrl = 'https://api.openai.com/v1/audio/transcriptions';
       modelName = 'whisper-1';
       authHeaders = { 'Authorization': `Bearer ${getOpenAIKey()}` };
     } else {
       // Local: Faster-Whisper at dedicated STT URL
       const STT_BASE = getSttBase();
-      if (!STT_BASE) return res.status(424).json({ error: 'Transcription service is not configured', reason: 'not_configured', requestId });
+      if (!STT_BASE) throw Object.assign(new Error('Transcription service is not configured'), { code: 'not_configured', status: 424 });
       targetUrl = STT_BASE + '/v1/audio/transcriptions';
       modelName = String(model || 'Systran/faster-whisper-large-v3').slice(0, 200);
       const LOCALAI_API_KEY = getLocalAIKey();
@@ -9819,23 +9835,46 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
         ...authHeaders,
       },
       body: body,
-      signal: transcriptionSignal,
+      signal: primarySignal,
+    }).catch(() => {
+      primarySignal.throwIfAborted();
+      throw Object.assign(new Error('Cannot reach STT service'), { code: 'transport_error', status: 502 });
     });
-    transcriptionSignal.throwIfAborted();
+    primarySignal.throwIfAborted();
 
     if (!aiRes.ok) {
       await aiRes.body?.cancel();
-      logger.info('voice', 'whisper-request', { requestId, outcome: 'error', status: 502,
-        reason: 'upstream_error', upstreamStatus: aiRes.status });
-      return res.status(502).json({ error: 'Transcription service returned an error', reason: 'upstream_error', requestId });
+      throw Object.assign(new Error('Transcription service returned an error'),
+        { code: 'upstream_error', status: 502, upstreamStatus: aiRes.status });
     }
     readingTranscription = true;
-    data = await aiRes.json();
-    transcriptionSignal.throwIfAborted();
+    data = await aiRes.json().catch(() => {
+      primarySignal.throwIfAborted();
+      throw Object.assign(new Error('Transcription service returned an invalid response'), { code: 'invalid_response', status: 502 });
+    });
+    primarySignal.throwIfAborted();
     if (!data || typeof data !== 'object' || Array.isArray(data) || typeof data.text !== 'string') {
-      throw new Error('Invalid transcription response');
+      throw Object.assign(new Error('Transcription service returned an invalid response'), { code: 'invalid_response', status: 502 });
     }
     readingTranscription = false;
+    }
+    }
+    try {
+      await transcribePrimary();
+    } catch (error) {
+      transcriptionSignal.throwIfAborted();
+      const failure = primarySignal.aborted
+        ? Object.assign(new Error('Primary transcription service timed out'), { code: 'timeout', status: 504 }) : error;
+      if (!backupEnabled || !azureSpeech.fallbackAllowed(failure)) throw failure;
+      fallbackReason = failure.code;
+      provider = 'azure';
+      readingTranscription = false;
+      logger.info('voice', 'stt-fallback', { requestId, primaryProvider: sttRoute, provider, reason: fallbackReason });
+      data = await azureSpeech.transcribe(azureSpeech.configuration(integrations), audioBuffer, lang,
+        { signal: transcriptionSignal });
+      transcriptionSignal.throwIfAborted();
+    } finally {
+      primaryAbort.abort();
     }
 
     // The silence gate lives HERE, on the server, and not in either client.
@@ -9851,7 +9890,7 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     // The server is the only place the acoustic evidence exists, and it is the
     // single point both clients pass through, so it is the only place the gate
     // can be complete. A third consumer added later inherits it for free.
-    const verdict = sttRoute === 'elevenlabs' ? data.verdict : assessTranscription(data);
+    const verdict = ['elevenlabs', 'azure'].includes(provider) ? data.verdict : assessTranscription(data);
     if (verdict.keep && !supportedTranscriptionLanguage(data, allowedLanguages)) {
       verdict.text = '';
       verdict.keep = false;
@@ -9892,6 +9931,8 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
 
     const turnRow = {
       requestId,
+      provider,
+      fallbackReason,
       source: turnSource,
       verdict: verdict.keep ? 'keep' : verdict.reason,
       chars: String(verdict.text || '').length,
@@ -9972,6 +10013,8 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
 
     res.json({
       requestId,
+      provider,
+      fallback: fallbackReason ? { from: sttRoute, reason: fallbackReason } : null,
       text: verdict.text,
       // Reported so a client can show why a turn produced nothing, and so this
       // is observable in the browser rather than only in a server log.
@@ -9980,15 +10023,17 @@ app.post('/api/ai/transcribe', transcribeLimiter, requireAuth, async (req, res) 
     });
   } catch (cause) {
     const abandoned = transcriptionAbort.signal.aborted;
+    const serviceFailure = cause instanceof elevenlabsSpeech.ElevenLabsError || cause instanceof azureSpeech.AzureSpeechError
+      || ['not_configured', 'upstream_error', 'transport_error', 'timeout', 'invalid_response'].includes(cause?.code);
     const reason = abandoned ? 'client_gone' : transcriptionSignal.aborted ? 'timeout'
-      : cause instanceof elevenlabsSpeech.ElevenLabsError ? cause.code
+      : serviceFailure ? cause.code
         : readingTranscription ? 'invalid_response' : 'exception';
     const status = abandoned ? 499 : reason === 'timeout' ? 504
-      : cause instanceof elevenlabsSpeech.ElevenLabsError ? cause.status : 502;
+      : serviceFailure ? cause.status || 502 : 502;
     logger.info('voice', 'whisper-request', { requestId, outcome: 'error', status, reason });
     if (abandoned) return;
     console.error('[AI] Whisper proxy error:', reason);
-    const error = cause instanceof elevenlabsSpeech.ElevenLabsError ? cause.message
+    const error = serviceFailure ? cause.message
       : reason === 'timeout' ? 'Transcription service timed out'
       : reason === 'invalid_response' ? 'Transcription service returned an invalid response'
         : 'Cannot reach STT service';

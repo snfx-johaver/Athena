@@ -380,6 +380,29 @@ async function main() {
   assert.strictEqual(removedRestart.read().integrations.ttsProvider, 'coqui');
   assert.strictEqual(removedRestart.read().integrations.sttProvider, 'local');
 
+  const azure = require('../lib/azureSpeech');
+  const azureSettings = removedRestart.read();
+  Object.assign(azureSettings.integrations, azure.settingsPatch({
+    azureSpeechApiKey: 'offline-azure-secret', azureSpeechRegion: 'westeurope', sttFallbackProvider: 'azure',
+  }));
+  await removedRestart.write(azureSettings);
+  assert.ok(!JSON.stringify(await voiceRepository.get('system', 'settings')).includes('offline-azure-secret'));
+  assert.ok((await voiceRepository.get('secrets', 'integrations')).azureSpeechApiKey.startsWith('enc:'));
+  const azureRestart = createInstanceSettingsPersistence({ repository: voiceRepository, crypto });
+  await azureRestart.initialize({ legacyPresent: false });
+  assert.strictEqual(azureRestart.read().integrations.azureSpeechApiKey, 'offline-azure-secret');
+  const azureBlank = azureRestart.read();
+  Object.assign(azureBlank.integrations, azure.settingsPatch({ azureSpeechApiKey: '' }));
+  await azureRestart.write(azureBlank);
+  assert.strictEqual(azureRestart.read().integrations.azureSpeechApiKey, 'offline-azure-secret');
+  const azureRemove = azureRestart.read();
+  Object.assign(azureRemove.integrations, azure.settingsPatch({ azureSpeechApiKeyCleared: true }));
+  await azureRestart.write(azureRemove);
+  assert.strictEqual((await voiceRepository.get('secrets', 'integrations')).azureSpeechApiKey, undefined);
+  assert.strictEqual(azure.configuration(azureRestart.read().integrations,
+    { AZURE_SPEECH_KEY: 'offline-env-secret' }).apiKey, '');
+  assert.strictEqual(azureRestart.read().integrations.sttProvider, 'local');
+
   console.log('instance settings persistence: PASS');
 }
 
