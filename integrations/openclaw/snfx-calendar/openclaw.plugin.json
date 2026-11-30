@@ -1,0 +1,9 @@
+{
+  "id": "snfx-calendar",
+  "name": "Frost Google Calendar reader",
+  "version": "1.0.0",
+  "enabledByDefault": false,
+  "activation": { "onStartup": true },
+  "categories": ["productivity"],
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": {} }
+}

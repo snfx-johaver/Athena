@@ -35,17 +35,29 @@ export function createCalendarWidget(options = {}) {
   const title = node('h2', 'frost-cc-title', 'Calendar');
   const body = node('div', 'frost-calendar-content');
   const toolbar = node('div', 'frost-native-toolbar');
-  const status = node('p', 'frost-native-message', 'Choose calendars in Settings.');
+  const status = node('p', 'frost-native-message', 'Choose calendars using the settings cogwheel.');
   status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
   const host = node('div', 'frost-calendar-host');
   const settings = node('form', 'frost-calendar-settings');
-  settings.hidden = true;
+  const settingsDialog = node('dialog', 'frost-calendar-settings-dialog');
+  settingsDialog.setAttribute('aria-label', 'Calendar settings');
+  const settingsHeading = node('div', 'frost-native-toolbar');
+  settingsHeading.append(node('strong', '', 'Calendar settings'),
+    widgetIconButton('Close calendar settings', 'close', () => settingsDialog.close(), doc));
+  const settingsStatus = node('p', 'frost-native-message');
+  settingsStatus.setAttribute('role', 'status');
+  settingsStatus.setAttribute('aria-live', 'polite');
+  settingsDialog.append(settingsHeading, settingsStatus, settings);
   const fields = new Map();
   let config = validate({}), calendars = [], frame = null, active = false, generation = 0, selected = null;
   let ready = false, discoveryPending = false, readsPending = 0, readFailures = [], discoveryFailures = [];
   let configurationId = 0, displayReady = false, queuedCommands = [];
   const controllers = new Set();
-  const notice = (text, error = false) => { status.textContent = text; status.dataset.state = error ? 'error' : 'ready'; };
+  const notice = (text, error = false) => {
+    for (const target of [status, settingsStatus]) {
+      target.textContent = text; target.dataset.state = error ? 'error' : 'ready';
+    }
+  };
   function post(type, payload = {}) { frame?.contentWindow?.postMessage({ channel: 'frost-calendar', type, ...payload }, win.location.origin); }
   function theme() {
     if (!frame) return;
@@ -92,14 +104,25 @@ export function createCalendarWidget(options = {}) {
     }
     notice('Prepared in Frost. Review and send.');
   }
+  const settingsButton = node('button', 'frost-native-icon-button', '\u2699');
+  settingsButton.type = 'button'; settingsButton.title = 'Calendar settings';
+  settingsButton.setAttribute('aria-label', 'Calendar settings');
+  settingsButton.addEventListener('click', () => {
+    renderSettings(); settingsDialog.showModal(); settingsButton.setAttribute('aria-expanded', 'true');
+  });
+  settingsButton.setAttribute('aria-haspopup', 'dialog');
+  settingsButton.setAttribute('aria-expanded', 'false');
+  settingsDialog.addEventListener('close', () => {
+    settingsButton.setAttribute('aria-expanded', 'false');
+    if (active) settingsButton.focus();
+  });
   toolbar.append(views,
     widgetIconButton('Refresh calendar', 'refresh', () => refresh(), doc),
-    widgetIconButton('Calendar settings', 'edit', () => { settings.hidden = !settings.hidden; if (!settings.hidden) renderSettings(); }, doc),
+    settingsButton,
     widgetIconButton('Add event through Frost', 'plus', () => draft('create'), doc),
     widgetIconButton('Edit selected event through Frost', 'calendar', () => draft('edit'), doc),
     widgetIconButton('Delete selected event through Frost', 'trash', () => draft('delete'), doc));
   const agent = node('input'); agent.maxLength = 100;
-  const googleAgent = node('input'); googleAgent.maxLength = 100;
   const googleAccount = node('input'); googleAccount.maxLength = 254; googleAccount.placeholder = 'Existing default account';
   const sourceChoices = new Map();
   for (const [key, label] of [['outlook', 'Outlook'], ['google', 'Google Calendar']]) {
@@ -111,10 +134,10 @@ export function createCalendarWidget(options = {}) {
   function field(label, input, parent = settings) {
     const wrapper = node('label', 'frost-native-field', label); wrapper.append(input); parent.append(wrapper); return input;
   }
-  field('Outlook agent', agent); field('Google agent', googleAgent); field('Google account or alias', googleAccount);
+  field('Outlook agent', agent); field('Google account or alias', googleAccount);
   const discover = node('button', '', 'Load calendars'); discover.type = 'button';
   discover.addEventListener('click', () => {
-    try { config = validate({ ...config, agentId: agent.value.trim(), googleAgentId: googleAgent.value.trim(),
+    try { config = validate({ ...config, agentId: agent.value.trim(),
       googleAccount: googleAccount.value.trim(), sources: [...sourceChoices].filter(([, input]) => input.checked).map(([key]) => key),
       entities: [] }); }
     catch (error) { notice(error.message, true); return; }
@@ -182,7 +205,7 @@ export function createCalendarWidget(options = {}) {
   const save = node('button', '', 'Apply settings'); save.type = 'submit'; settings.append(save);
   function renderSettings(value = config, updateJson = true) {
     agent.value = value.agentId;
-    googleAgent.value = value.googleAgentId; googleAccount.value = value.googleAccount;
+    googleAccount.value = value.googleAccount;
     for (const [key, input] of sourceChoices) input.checked = value.sources.includes(key);
     calendarChoices.replaceChildren();
     for (const calendar of calendars) {
@@ -216,7 +239,7 @@ export function createCalendarWidget(options = {}) {
     try {
       const next = JSON.parse(advanced.value);
       next.agentId = agent.value.trim();
-      next.googleAgentId = googleAgent.value.trim(); next.googleAccount = googleAccount.value.trim();
+      next.googleAccount = googleAccount.value.trim();
       next.sources = [...sourceChoices].filter(([, input]) => input.checked).map(([key]) => key);
       for (const [key, { input, type }] of fields) {
         if ((type === 'checkbox' ? String(input.checked) : input.value) === input.dataset.initialValue) continue;
@@ -248,12 +271,12 @@ export function createCalendarWidget(options = {}) {
         throw new Error('Load calendars after changing connections.');
       }
       config = validate(next); views.value = config.view; selected = null;
-      options.onConfig?.(config); settings.hidden = true; sendConfig();
+      options.onConfig?.(config); settingsDialog.close(); sendConfig();
       notice(config.entities.length ? 'Calendar settings updated.' : 'Choose at least one calendar.');
     } catch (error) { notice(error.message, true); }
   });
-  body.append(toolbar, status, settings, host);
-  panel.append(title, body);
+  body.append(toolbar, status, host);
+  panel.append(title, body, settingsDialog);
   async function request(input) {
     const token = generation, controller = new AbortController(); controllers.add(controller);
     const timer = setTimeout(() => controller.abort(), 30000);
@@ -290,9 +313,8 @@ export function createCalendarWidget(options = {}) {
       });
       discoveryFailures = failures;
       renderSettings(); sendConfig();
-      if (!config.entities.length) settings.hidden = false;
       if (failures.length) notice(failures.join(' '), true);
-      else if (!config.entities.length) notice('Choose your calendars.');
+      else if (!config.entities.length) notice('Choose calendars using the settings cogwheel.');
       else notice('Calendars loaded.');
     } catch (error) { if (active && token === generation) notice(error.message, true); }
     finally { if (token === generation) { discoveryPending = false; discover.disabled = false; } }
@@ -360,6 +382,7 @@ export function createCalendarWidget(options = {}) {
   themeObserver.observe(doc.documentElement, { attributes: true, attributeFilter: ['class', 'style', 'data-theme', 'data-color-mode'] });
   function stop() {
     active = false; generation++; ready = false; discoveryPending = false;
+    if (settingsDialog.open) settingsDialog.close();
     displayReady = false; queuedCommands = [];
     readsPending = 0; readFailures = []; discoveryFailures = [];
     for (const controller of controllers) controller.abort();
@@ -382,7 +405,7 @@ export function createCalendarWidget(options = {}) {
   }
   return { element: panel, start() {
     if (active) return; active = true; createFrame(); void discoverCalendars();
-  }, stop, clear() { stop(); config = validate({}); settings.hidden = true; renderSettings(); notice('Sign in to load your calendar.'); },
+  }, stop, clear() { stop(); config = validate({}); renderSettings(); notice('Sign in to load your calendar.'); },
   configure(value) {
     config = validate(value || {}); views.value = config.view; selected = null;
     if (active) { stop(); active = true; createFrame(); void discoverCalendars(); }

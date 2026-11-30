@@ -312,6 +312,24 @@ is not proof of audible playback: inspect the returned live transport status.
 Qualification must use offline command fixtures and read-only live checks;
 do not start playback, change volume or alter queues merely to test setup.
 
+## Google Calendar widget reader
+
+Install the complete `snfx-calendar/` package through the native plugin
+installer and enable it using OpenClaw's supported plugin lifecycle. The
+optional package requires OpenClaw 2026.11.11 or later and an already-authorized
+stock `gog` supporting `--readonly` and `--enable-commands-exact`. It is bundled
+but not automatically enabled by the source installer.
+
+`snfx.calendar.google.read` admits only current `operator.read` callers and
+closed calendar-list/event-list requests. It reuses native `GOG_*` configuration
+and `tools.exec.pathPrepend`; it neither stores credentials nor grants shell
+tools to agents. Calendar IDs are argv values, including IDs containing `#`.
+Only the two read commands are permitted, without a shell, with cancellation,
+a 15-second deadline, 2 MiB output cap and 100-item pages. Athena validates
+receipts, follows complete bounded pagination and projects calendar data.
+See [Calendar settings and authorization](../../docs/control-widgets.md#calendar)
+for widget setup and separate Microsoft recovery.
+
 ## Microsoft To Do widget and native AI control
 
 Install the complete `snfx-todo/` directory into the persistent native extensions
