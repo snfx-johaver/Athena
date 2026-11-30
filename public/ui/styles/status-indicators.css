@@ -47,7 +47,7 @@
   color: var(--status-unknown);
   background: color-mix(in srgb, currentColor 10%, transparent);
   box-shadow: 0 0 8px color-mix(in srgb, currentColor 20%, transparent);
-  font: 800 calc(10px * var(--site-font-scale, 1))/1 system-ui, sans-serif;
+  font: 800 max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1)))/1 system-ui, sans-serif;
   vertical-align: middle;
 }
 
@@ -106,7 +106,7 @@
 }
 :is([data-status-state="configured"], .is-configured)::before {
   content: 'C';
-  font-size: calc(8px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(8px * var(--site-font-scale, 1)));
 }
 
 :is(
@@ -157,7 +157,7 @@
   border-radius: 50%;
   background: color-mix(in srgb, currentColor 10%, transparent);
   box-shadow: 0 0 8px color-mix(in srgb, currentColor 20%, transparent);
-  font: 800 calc(10px * var(--site-font-scale, 1))/1 system-ui, sans-serif;
+  font: 800 max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1)))/1 system-ui, sans-serif;
 }
 .int-status-badge[data-status-state="live"] { color: var(--status-live); }
 .int-status-badge[data-status-state="live"]::before { content: '\2713'; }
@@ -170,7 +170,7 @@
 .int-status-badge[data-status-state="stale"]::before { content: '!'; }
 .int-status-badge[data-status-state="testing"]::before { content: '\2026'; }
 .int-status-badge[data-status-state="configured"] { color: var(--status-configured); }
-.int-status-badge[data-status-state="configured"]::before { content: 'C'; font-size: calc(8px * var(--site-font-scale, 1)); }
+.int-status-badge[data-status-state="configured"]::before { content: 'C'; font-size: max(var(--site-min-font-size), calc(8px * var(--site-font-scale, 1))); }
 .int-status-badge[data-status-state="standby"],
 .int-status-badge[data-status-state="disabled"] { color: var(--status-standby); }
 .int-status-badge[data-status-state="standby"]::before,

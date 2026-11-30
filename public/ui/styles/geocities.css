@@ -135,7 +135,7 @@ html[data-instance-theme="geocities"] .geocities-splash {
 }
 html:has(#jellyToggle:not(.active)) .geocities-jelly { visibility: hidden; }
 .geocities-badges { display: grid; justify-items: center; gap: 22px; }
-.geocities-netscape { width: 146px; color: var(--text); font: calc(14px * var(--site-font-scale, 1))/1.2 Arial, sans-serif; }
+.geocities-netscape { width: 146px; color: var(--text); font: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1)))/1.2 Arial, sans-serif; }
 .geocities-netscape > div {
   display: flex;
   align-items: center;
@@ -151,14 +151,14 @@ html:has(#jellyToggle:not(.active)) .geocities-jelly { visibility: hidden; }
   font: italic calc(44px * var(--site-font-scale, 1))/1 Georgia, serif;
   text-shadow: 2px 2px #000;
 }
-.geocities-netscape strong { flex: 1; font-size: calc(14px * var(--site-font-scale, 1)); }
+.geocities-netscape strong { flex: 1; font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))); }
 .geocities-netscape em { color: #c00; font-style: normal; }
 .geocities-web-badge {
   padding: 5px 10px;
   border: 3px outset #ddd;
   background: #aeeaff;
   color: #000055;
-  font: bold calc(13px * var(--site-font-scale, 1)) "Courier New", monospace;
+  font: bold max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))) "Courier New", monospace;
 }
 .geocities-year { background: #000; color: #00ff66; letter-spacing: 3px; }
 .geocities-webmaster { color: #ff99ff; text-decoration: underline; font: bold calc(16px * var(--site-font-scale, 1)) "Times New Roman", serif; }
@@ -182,7 +182,7 @@ html:has(#jellyToggle:not(.active)) .geocities-jelly { visibility: hidden; }
   color: #ff0;
   font: bold italic calc(22px * var(--site-font-scale, 1)) "Arial Black", sans-serif;
 }
-.geocities-construction span { display: block; margin-top: 6px; font-size: calc(12px * var(--site-font-scale, 1)); }
+.geocities-construction span { display: block; margin-top: 6px; font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
 html[data-instance-theme="geocities"] .scroll-indicator { display: none; }
 html[data-instance-theme="geocities"] :is(.section-title, .section-label) {
   font-family: "Courier New", monospace;
@@ -299,7 +299,7 @@ html[data-instance-theme="geocities"] :is(
   border-radius: 0;
   background: linear-gradient(90deg, #beb0d7, #e1d8f0);
   color: #000099;
-  font: bold calc(14px * var(--site-font-scale, 1))/1.4 "Courier New", monospace;
+  font: bold max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1)))/1.4 "Courier New", monospace;
 }
 html[data-instance-theme="geocities"] .frost-cc-widget-heading { padding-block: 5px; }
 html[data-instance-theme="geocities"] :is(.frost-cc-panel, .frost-panel, .home-theme-selector, .content-block) a {
@@ -386,7 +386,7 @@ html[data-instance-theme="geocities"][data-theme="light"] :is(.hero-main-title-c
   .geocities-wolf img { height: 320px; }
   .geocities-netscape { width: 116px; }
   .geocities-netscape b { width: 36px; }
-  .geocities-wolf figcaption { font-size: calc(12px * var(--site-font-scale, 1)); }
+  .geocities-wolf figcaption { font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
 }
 @media (prefers-reduced-motion: reduce) {
   .geocities-ticker span { animation: none; white-space: normal; }

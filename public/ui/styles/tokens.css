@@ -41,6 +41,8 @@
   --focus-ring: #8b83ff;
 
   /* ---- Typography ---- */
+  /* Match Media > Needs attention detail text: 12px plus the board's 2pt step. */
+  --site-min-font-size: calc((12px + 2pt) * var(--site-font-scale, 1));
   --font:      'Space Grotesk', 'Inter', -apple-system, sans-serif;
   --font-body: 'Inter', -apple-system, sans-serif;
 

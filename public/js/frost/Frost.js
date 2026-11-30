@@ -4,7 +4,7 @@ import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2'
 import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=17';
 import { createMediaWidget } from './mediaWidgets.js?v=6';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=5';
-import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=6';
+import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=7';
 import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=22';
 import { createCallsWidget } from './callsWidget.js?v=4';
 import { widgetIcon } from './widgetIcons.js?v=4';
@@ -27,7 +27,7 @@ import { VoiceController } from './VoiceController.js?v=113';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=16';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
-import { mountFrostHologram } from './hologram.js?v=20';
+import { mountFrostHologram } from './hologram.js?v=21';
 
 initializeVisualMode();
 
@@ -5488,7 +5488,7 @@ async function setupVoice() {
       'position:fixed', 'bottom:220px', 'left:28px', 'z-index:9001',
       'max-width:min(420px, calc(100vw - 56px))', 'box-sizing:border-box',
       'padding:6px 10px', 'border-radius:10px',
-      'font-size:calc(12px * var(--site-font-scale, 1))', 'line-height:1.35', 'letter-spacing:0.3px',
+      'font-size:var(--site-min-font-size)', 'line-height:1.35', 'letter-spacing:0.3px',
       'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis',
       'background:var(--surface-raised)', 'backdrop-filter:blur(16px)',
       '-webkit-backdrop-filter:blur(16px)',

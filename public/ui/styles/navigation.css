@@ -94,7 +94,7 @@
   padding: 10px 0;
   color: var(--text);
   font-family: var(--font);
-  font-size: calc(13px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1)));
   font-weight: 600;
   letter-spacing: 2px;
   text-decoration: none;
@@ -336,7 +336,7 @@
   padding: 10px 14px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.06);
   color: var(--muted);
-  font-size: calc(10px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1)));
   letter-spacing: 3px;
   text-transform: uppercase;
 }
@@ -360,7 +360,7 @@
   background: transparent;
   color: var(--text);
   font-family: var(--font);
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
   text-align: left;
   cursor: pointer;
   transition: background-color 200ms ease, color 200ms ease;
@@ -542,7 +542,7 @@
   background: var(--surface-hover);
   color: var(--text);
   font-family: var(--font);
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
   font-weight: 600;
   letter-spacing: 0.5px;
   line-height: 1.4;
@@ -553,5 +553,5 @@
 .snfx-update-badge:hover { background: var(--accent); color: #fff; }
 .snfx-update-badge:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (max-width: 640px) {
-  .snfx-update-badge { margin-left: 8px; padding: 3px 8px; font-size: calc(11px * var(--site-font-scale, 1)); }
+  .snfx-update-badge { margin-left: 8px; padding: 3px 8px; font-size: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1))); }
 }

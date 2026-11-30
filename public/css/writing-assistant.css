@@ -3,7 +3,7 @@
   display: flex;
   justify-content: flex-end;
   margin: 0 0 6px;
-  font: 500 calc(13px * var(--site-font-scale, 1))/1.4 Inter, system-ui, sans-serif;
+  font: 500 max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1)))/1.4 Inter, system-ui, sans-serif;
 }
 
 .writing-assistant-trigger,
@@ -51,7 +51,7 @@
 .writing-assistant-scope,
 .writing-assistant-status {
   color: var(--muted, #a6a9b8);
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
 }
 
 .writing-assistant-preset,

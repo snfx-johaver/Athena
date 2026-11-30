@@ -158,25 +158,35 @@ ok(
 // ---------------------------------------------------------------------------
 section('5. the client never reads a key the server does not send');
 
-// The real contract. app.js keeps its own pre-fetch literal, which is allowed
-// to differ, but any key it READS off featureDefaults must exist server-side or
-// it silently resolves to undefined -- which is how musicLoggedIn hid.
-const appJs = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
-const readKeys = [...appJs.matchAll(/featureDefaults\.(\w+)/g)].map((m) => m[1]);
-const uniqueReads = [...new Set(readKeys)];
+// Both the app and shared controls read resolved defaults. Every consumed key
+// must exist server-side or silently becomes undefined, as musicLoggedIn did.
+const clients = ['public/js/app.js', 'public/ui/animations.js'].map(file => ({
+  file, source: fs.readFileSync(path.join(ROOT, file), 'utf8'),
+}));
+function clientReadKeys(source) {
+  return [...new Set([...source.matchAll(/featureDefaults\.(\w+)/g)].map(match => match[1]))];
+}
+function undeclaredClientReads(source) {
+  return clientReadKeys(source).filter(key => !Object.hasOwn(FEATURE_DEFAULTS, key));
+}
+const uniqueReads = [...new Set(clients.flatMap(client => clientReadKeys(client.source)))];
 
 ok(
   'the scan found client reads to check',
   uniqueReads.length >= 3,
   `found ${uniqueReads.length} -- a scan matching nothing would pass the next assertion trivially`
 );
-for (const key of uniqueReads) {
+for (const { file, source } of clients) {
+  ok(`${file} has default reads to check`, clientReadKeys(source).length > 0);
   ok(
-    `app.js reads featureDefaults.${key} and the server declares it`,
-    key in FEATURE_DEFAULTS,
-    `the client would read undefined for "${key}"`
+    `${file} only reads defaults declared by the server`,
+    undeclaredClientReads(source).length === 0,
+    `undeclared: ${undeclaredClientReads(source).join(', ')}`
   );
 }
+ok('CONTROL: an undeclared default in the shared runtime is rejected',
+  undeclaredClientReads(clients[1].source + '\nfeatureDefaults.unregisteredDefault;')
+    .includes('unregisteredDefault'));
 
 ok('THEMES is the single list of valid themes', Array.isArray(THEMES) && THEMES.includes('dark'));
 ok(

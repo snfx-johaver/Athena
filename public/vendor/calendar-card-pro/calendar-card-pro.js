@@ -334,7 +334,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     margin-inline-start: 8px;
     padding: 0;
     color: var(--calendar-card-color-title, var(--primary-text-color));
-    font-size: var(--calendar-card-font-size-title, var(--ha-card-header-font-size, 24px));
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-title, var(--ha-card-header-font-size, 24px)));
     font-weight: var(--ha-font-weight-normal, 400);
     letter-spacing: -0.012em;
     line-height: 1.33;
@@ -345,14 +345,14 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     min-height: 1.2em;
     margin: 0;
     color: var(--secondary-text-color);
-    font-size: var(--ha-font-size-m, 14px);
+    font-size: max(var(--site-min-font-size), var(--ha-font-size-m, 14px));
     font-weight: var(--ha-font-weight-medium, 500);
     letter-spacing: normal;
     line-height: 1.2;
   }
   .toolbar-heading.no-month > .toolbar-identity > .card-header {
     color: var(--calendar-card-color-title, var(--primary-text-color));
-    font-size: var(--calendar-card-font-size-title, var(--ha-card-header-font-size, 24px));
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-title, var(--ha-card-header-font-size, 24px)));
     font-weight: var(--ha-font-weight-normal, 400);
     letter-spacing: -0.012em;
     line-height: 1.33;
@@ -418,7 +418,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     align-self: stretch;
     min-width: 0;
     color: var(--calendar-card-color-title, var(--primary-text-color));
-    font-size: var(--calendar-card-font-size-title, var(--ha-card-header-font-size, 24px));
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-title, var(--ha-card-header-font-size, 24px)));
     font-weight: var(--ha-font-weight-normal, 400);
     font-variant-numeric: tabular-nums;
     letter-spacing: -0.012em;
@@ -622,7 +622,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     border: none;
     color: var(--primary-text-color);
     font-family: inherit;
-    font-size: var(--ha-font-size-m, 14px);
+    font-size: max(var(--site-min-font-size), var(--ha-font-size-m, 14px));
     font-weight: var(--ha-font-weight-medium, 500);
     line-height: 1;
     white-space: nowrap;
@@ -648,7 +648,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     --icon-primary-color: currentColor;
     flex: none;
     margin: 0;
-    font-size: 20px;
+    font-size: max(var(--site-min-font-size), 20px);
   }
   .view-switcher {
     display: inline-flex;
@@ -940,7 +940,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     background: color-mix(in srgb, var(--calendar-card-legend-color) 24%, transparent);
     color: var(--primary-text-color);
     font-family: inherit;
-    font-size: var(--ha-font-size-m, 14px);
+    font-size: max(var(--site-min-font-size), var(--ha-font-size-m, 14px));
     font-weight: var(--ha-font-weight-medium, 500);
     line-height: 1;
     white-space: nowrap;
@@ -987,7 +987,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     color: var(--primary-text-color);
     box-shadow: 0 4px 16px rgba(0, 0, 0, 0.24);
     font-family: inherit;
-    font-size: var(--ha-font-size-m, 14px);
+    font-size: max(var(--site-min-font-size), var(--ha-font-size-m, 14px));
     font-weight: var(--ha-font-weight-normal, 400);
     line-height: 1.4;
   }
@@ -1222,7 +1222,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    font-size: var(--calendar-card-week-number-font-size);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-week-number-font-size));
     font-weight: 500;
     color: var(
       --calendar-card-week-number-color,
@@ -1282,7 +1282,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
   .month-separator-label {
     flex: 0 1 auto;
     min-width: 0;
-    font-size: var(--calendar-card-month-separator-label-font-size);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-month-separator-label-font-size));
     font-weight: 500;
     line-height: 1.25;
     overflow-wrap: anywhere;
@@ -1330,18 +1330,18 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     --calendar-card-today-indicator-shift: -50%;
   }
   .weekday {
-    font-size: var(--calendar-card-font-size-weekday);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-weekday));
     line-height: 1;
     color: var(--calendar-card-color-weekday, var(--primary-text-color));
   }
   .day {
-    font-size: var(--calendar-card-font-size-day);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-day));
     line-height: 1;
     font-weight: 500;
     color: var(--calendar-card-color-day, var(--primary-text-color));
   }
   .month {
-    font-size: var(--calendar-card-font-size-month);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-month));
     line-height: 1;
     text-transform: uppercase;
     color: var(--calendar-card-color-month, var(--primary-text-color));
@@ -1449,7 +1449,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     object-fit: contain;
   }
   span.today-indicator.emoji {
-    font-size: var(--calendar-card-today-indicator-size);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-today-indicator-size));
     line-height: 1;
   }
   ha-icon.today-indicator.pulse {
@@ -1500,7 +1500,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
   }
   .date-column .weather,
   .column-date-content .weather {
-    font-size: var(--calendar-card-weather-date-font-size, 12px);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-weather-date-font-size, 12px));
     color: var(--calendar-card-weather-date-color, var(--primary-text-color));
   }
   .date-column .weather {
@@ -1716,7 +1716,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     content: '';
     flex: none;
     height: var(--calendar-card-event-ink-shift);
-    font-size: var(--calendar-card-font-size-event);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-event));
   }
   .summary-row {
     display: flex;
@@ -1728,7 +1728,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     flex: 1;
     overflow: hidden;
     overflow-wrap: break-word;
-    font-size: var(--calendar-card-font-size-event);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-event));
     line-height: 1.2;
     padding-block: calc(0.2em + var(--calendar-card-summary-ink-room, 0px)) 0.2em;
     margin-top: calc(-1 * var(--calendar-card-summary-ink-room, 0px));
@@ -2012,7 +2012,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     color: var(--calendar-card-weather-event-color, var(--secondary-text-color));
   }
   :where(.summary-row) > .event-weather > .event-weather-text {
-    font-size: var(--calendar-card-weather-event-font-size, 12px);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-weather-event-font-size, 12px));
   }
   .time-location {
     display: flex;
@@ -2041,7 +2041,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     overflow-wrap: break-word;
   }
   .time {
-    font-size: var(--calendar-card-font-size-time);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-time));
     color: var(--calendar-card-color-time);
     display: flex;
     justify-content: space-between;
@@ -2110,11 +2110,11 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     text-align: end;
   }
   .location {
-    font-size: var(--calendar-card-font-size-location);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-location));
     color: var(--calendar-card-color-location);
   }
   .description {
-    font-size: var(--calendar-card-font-size-description);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-description));
     color: var(--calendar-card-color-description);
   }
   .time-beside-title > .summary-row {
@@ -2134,7 +2134,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     min-width: min-content;
   }
   :where(.title-aside) > .event-weather > .event-weather-text {
-    font-size: var(--calendar-card-weather-event-font-size, 12px);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-weather-event-font-size, 12px));
     align-self: baseline;
   }
   .time-beside-title .summary-row .title-aside > .event-weather {
@@ -2227,7 +2227,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     line-height: 1.2;
   }
   .time-beside-title > .summary-row.title-wrap > .title-aside > .title-strut {
-    font-size: var(--calendar-card-font-size-event);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-event));
   }
   .time-beside-title > .summary-row.title-wrap > .title-aside > .time {
     margin-inline-end: 0;
@@ -2354,7 +2354,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     box-shadow: inset 0 0 0 1px var(--badge-solid);
   }
   .allday-badge {
-    font-size: 0.85em;
+    font-size: max(var(--site-min-font-size), 0.85em);
     font-weight: 500;
     letter-spacing: 0.04em;
     text-transform: uppercase;
@@ -2364,7 +2364,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     margin-inline-end: 5px;
   }
   .allday-title-pill {
-    font-size: 0.95em;
+    font-size: max(var(--site-min-font-size), 0.95em);
     line-height: 1.16;
     padding-block: 0.21em;
     padding-inline: 0.55em;
@@ -2461,7 +2461,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     flex-wrap: nowrap;
     row-gap: 2px;
     align-items: var(--calendar-card-event-icon-vertical-alignment);
-    font-size: var(--calendar-card-weather-event-font-size, 12px);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-weather-event-font-size, 12px));
     line-height: 1.2;
     font-weight: normal;
     margin-top: 2px;
@@ -2561,7 +2561,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     width: var(--calendar-card-progress-bar-width, 80%);
     margin-inline-start: 0;
     margin-top: 2px;
-    font-size: var(--calendar-card-font-size-time);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-time));
   }
   .progress-bar-filled {
     height: 100%;
@@ -2608,7 +2608,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     margin: 8px 0 0;
     margin-inline-start: 8px;
     color: var(--error-color);
-    font-size: 12px;
+    font-size: max(var(--site-min-font-size), 12px);
     line-height: 16px;
   }
   .calendar-card-pro.column-view .fetch-error,
@@ -2990,7 +2990,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     pointer-events: none;
   }
   .column-date-content::before {
-    font-size: var(--calendar-card-date-text-strut-size);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-date-text-strut-size));
   }
   .column-date-content::after {
     content: none;
@@ -3002,7 +3002,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
   }
   .column-date-content.with-today-tile::after {
     content: var(--calendar-card-date-strut, none);
-    font-size: var(--calendar-card-date-day-strut-size);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-date-day-strut-size));
     display: flex;
     align-items: center;
     box-sizing: border-box;
@@ -3182,7 +3182,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
   }
   .grid-axis-sizer span {
     display: block;
-    font-size: var(--calendar-card-font-size-time);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-time));
     line-height: 1;
     white-space: nowrap;
   }
@@ -3190,7 +3190,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     position: absolute;
     top: clamp(0px, calc(var(--calendar-card-grid-axis-label-top) - 0.5em), calc(100% - 1em));
     inset-inline-end: 8px;
-    font-size: var(--calendar-card-font-size-time);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-time));
     line-height: 1;
     color: var(--secondary-text-color);
     white-space: nowrap;
@@ -3286,7 +3286,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     border-end-end-radius: 4px;
   }
   .grid-banner-title {
-    font-size: var(--calendar-card-font-size-event);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-event));
     font-weight: 500;
     line-height: 1.2;
     color: var(--calendar-card-color-event);
@@ -3316,7 +3316,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
   .grid-banner-timed {
     position: relative;
     container: calendar-card-grid-banner / inline-size;
-    font-size: var(--calendar-card-font-size-event);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-event));
   }
   .grid-banner-timed .grid-banner-title {
     font-size: inherit;
@@ -3360,7 +3360,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
   }
   .grid-banner-lasts {
     container: calendar-card-grid-banner / inline-size;
-    font-size: var(--calendar-card-font-size-event);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-event));
   }
   .grid-banner-lasts .grid-banner-title {
     font-size: inherit;
@@ -4137,7 +4137,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     color: var(--secondary-text-color);
   }
   .grid-event-overflow-label {
-    font-size: var(--calendar-card-font-size-time);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-time));
     white-space: nowrap;
   }
   .grid-now-line {
@@ -4238,31 +4238,31 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
   .month-probe[data-probe='date']::before {
     content: '';
     height: 1.2em;
-    font-size: var(--calendar-card-font-size-day);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-day));
   }
   .month-probe[data-probe='date']::after {
     content: '';
     height: 1em;
-    font-size: var(--calendar-card-font-size-month);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-month));
   }
   .month-probe[data-probe='date'][data-month='none']::after {
     content: none;
   }
   .month-probe[data-probe='title'] {
     height: calc(1.2em + 2px);
-    font-size: var(--calendar-card-font-size-event);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-event));
   }
   .month-probe[data-probe='time'] {
     height: calc(1.2em + 2px);
-    font-size: var(--calendar-card-font-size-time);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-time));
   }
   .month-probe[data-probe='scaled-title'] {
     height: calc(1.2em + 2px);
-    font-size: var(--calendar-card-font-size-event);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-event));
   }
   .month-probe[data-probe='scaled-time'] {
     height: calc(1.2em + 2px);
-    font-size: var(--calendar-card-font-size-time);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-time));
   }
   @supports not (color: color-mix(in srgb, red, blue)) {
     .month-container {
@@ -4279,7 +4279,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     min-width: 0;
     padding-inline: 9.5px;
     overflow: hidden;
-    font-size: var(--calendar-card-font-size-weekday);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-weekday));
     line-height: 1.2;
     color: var(--calendar-card-color-weekday, var(--primary-text-color));
     text-align: end;
@@ -4371,14 +4371,14 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
   .month-date::before {
     content: '';
     height: 1.2em;
-    font-size: var(--calendar-card-font-size-day);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-day));
   }
   .month-date > .day {
-    font-size: var(--calendar-card-font-size-day);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-day));
     font-weight: 400;
   }
   .month-date-month {
-    font-size: var(--calendar-card-font-size-month);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-month));
     color: var(--calendar-card-color-month, var(--primary-text-color));
     white-space: pre;
   }
@@ -4406,7 +4406,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     align-self: start;
     justify-self: start;
     padding: 5px 8.5px 0;
-    font-size: var(--calendar-card-week-number-font-size);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-week-number-font-size));
     line-height: 1.2;
     color: var(--calendar-card-week-number-color);
     opacity: 0.55;
@@ -4428,11 +4428,11 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
   }
   .month-bar.grid-banner-timed .grid-banner-title,
   .month-bar.grid-banner-lasts .grid-banner-title {
-    font-size: var(--calendar-card-font-size-event);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-event));
   }
   .month-bar .grid-banner-time,
   .month-bar .grid-banner-duration {
-    font-size: var(--calendar-card-font-size-time);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-time));
     color: var(--calendar-card-color-time);
   }
   .month-line {
@@ -4458,7 +4458,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     display: inline-flex;
     flex: none;
     align-items: center;
-    font-size: var(--calendar-card-font-size-event);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-event));
     --calendar-card-label-image-size: 1em;
   }
   .month-line-label > * {
@@ -4468,7 +4468,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     flex: 1 1 auto;
     min-width: 0;
     overflow: hidden;
-    font-size: var(--calendar-card-font-size-event);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-event));
     color: var(--calendar-card-color-event);
     text-overflow: ellipsis;
     padding-inline: var(--calendar-card-inline-room);
@@ -4477,7 +4477,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
   .month-line-time {
     flex: none;
     margin-inline-start: 4px;
-    font-size: var(--calendar-card-font-size-time);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-time));
     color: var(--calendar-card-color-time);
     font-variant-numeric: tabular-nums;
   }
@@ -4505,7 +4505,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     border-radius: 4px;
     background: none;
     font: inherit;
-    font-size: var(--calendar-card-font-size-event);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-event));
     line-height: 1.2;
     color: var(--secondary-text-color);
     text-align: start;
@@ -4670,7 +4670,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     border-radius: 6px;
   }
   .month-day-list-date {
-    font-size: var(--calendar-card-font-size-weekday);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-weekday));
     font-weight: 600;
     line-height: 1.2;
     color: var(--calendar-card-color-weekday, var(--primary-text-color));
@@ -4715,7 +4715,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
   }
   .month-day-list-empty {
     padding-block: 4px 8px;
-    font-size: var(--calendar-card-font-size-event);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-event));
     line-height: 1.2;
     color: var(--secondary-text-color);
   }
@@ -4754,7 +4754,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
       var(--calendar-card-background-color, var(--card-background-color));
     box-shadow: 0 2px 8px rgba(0, 0, 0, 0.24);
     font: inherit;
-    font-size: var(--calendar-card-font-size-time);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-time));
     font-weight: 500;
     line-height: 1.2;
     color: var(--secondary-text-color);
@@ -4792,7 +4792,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     border-radius: 6px;
     background: none;
     font: inherit;
-    font-size: var(--calendar-card-font-size-time);
+    font-size: max(var(--site-min-font-size), var(--calendar-card-font-size-time));
     font-weight: 500;
     line-height: 1.2;
     color: var(--secondary-text-color);
@@ -5661,7 +5661,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     box-shadow:
       inset 0 0 0 0.5px var(--pop-outline),
       0 18px 50px rgba(0, 0, 0, 0.35);
-    font-size: 15px;
+    font-size: max(var(--site-min-font-size), 15px);
     line-height: 1.35;
   }
   .sheet .panel {
@@ -5910,7 +5910,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
         flex: 1;
         min-width: 0;
         margin: 0;
-        font-size: 15px;
+        font-size: max(var(--site-min-font-size), 15px);
         font-weight: 600;
         line-height: 1.3;
         color: var(--text);
@@ -6268,7 +6268,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
       flex-shrink: 0;
     }
     .title {
-      font-size: 21px;
+      font-size: max(var(--site-min-font-size), 21px);
       font-weight: 500;
       padding: 12px 14px;
     }
@@ -6283,12 +6283,12 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
       padding: 1px 10px;
       border-radius: 10px;
       border: 1px solid var(--pop-edge);
-      font-size: 12px;
+      font-size: max(var(--site-min-font-size), 12px);
       color: var(--dim);
     }
     .when {
       font-weight: 600;
-      font-size: 16px;
+      font-size: max(var(--site-min-font-size), 16px);
       white-space: pre-wrap;
     }
     .sub {
@@ -6304,7 +6304,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
       grid-template-columns: 76px minmax(0, 1fr);
       align-items: center;
       gap: 8px;
-      font-size: 14px;
+      font-size: max(var(--site-min-font-size), 14px);
     }
     .key {
       color: var(--dim);
@@ -6326,7 +6326,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
       background: var(--button);
       color: var(--text);
       font: inherit;
-      font-size: 14px;
+      font-size: max(var(--site-min-font-size), 14px);
       font-variant-numeric: tabular-nums;
       min-width: 0;
     }
@@ -6385,7 +6385,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
       background: var(--button);
       color: var(--text);
       font: inherit;
-      font-size: 12px;
+      font-size: max(var(--site-min-font-size), 12px);
       cursor: pointer;
     }
     .day.on {
@@ -6398,7 +6398,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
       background: transparent;
       color: var(--accent);
       font: inherit;
-      font-size: 13px;
+      font-size: max(var(--site-min-font-size), 13px);
       cursor: pointer;
     }
     .with-pin {
@@ -6520,7 +6520,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
       bottom: 4px;
       padding: 0 4px;
       border-radius: 3px;
-      font-size: 9px;
+      font-size: max(var(--site-min-font-size), 9px);
       color: #333;
       background: rgba(255, 255, 255, 0.7);
     }
@@ -6530,7 +6530,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     .error {
       padding: 8px 12px;
       border-radius: 9px;
-      font-size: 13px;
+      font-size: max(var(--site-min-font-size), 13px);
       color: var(--danger);
       background: color-mix(in srgb, var(--danger) 12%, transparent);
     }
@@ -6548,7 +6548,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     }
     .ask b {
       margin-bottom: 4px;
-      font-size: 15px;
+      font-size: max(var(--site-min-font-size), 15px);
     }
     .foot {
       position: sticky;
@@ -6576,7 +6576,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
       background: var(--button);
       color: var(--text);
       font: inherit;
-      font-size: 14px;
+      font-size: max(var(--site-min-font-size), 14px);
       font-weight: 500;
       cursor: pointer;
     }
@@ -7072,7 +7072,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
       background: transparent;
       color: var(--text);
       font: inherit;
-      font-size: 16px;
+      font-size: max(var(--site-min-font-size), 16px);
       appearance: none;
     }
     .field-input:focus-visible {
@@ -7128,7 +7128,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     }
     .month-name {
       padding: 2px 4px 0;
-      font-size: 12px;
+      font-size: max(var(--site-min-font-size), 12px);
       font-weight: 600;
       color: var(--dim);
     }
@@ -7171,7 +7171,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
       fill: currentColor;
     }
     .result-detail {
-      font-size: 13px;
+      font-size: max(var(--site-min-font-size), 13px);
       color: var(--dim);
     }
     mark {
@@ -7181,7 +7181,7 @@ const e=globalThis,t=e.ShadowRoot&&(void 0===e.ShadyCSS||e.ShadyCSS.nativeShadow
     }
     .note {
       padding: 2px 4px;
-      font-size: 13px;
+      font-size: max(var(--site-min-font-size), 13px);
       color: var(--dim);
     }
     .note.error {

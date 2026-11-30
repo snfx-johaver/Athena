@@ -1,5 +1,10 @@
 THIRD-PARTY LICENSES AND ATTRIBUTIONS
 
+Local Athena modification: non-inherited CSS font sizes inside the card and
+its shadow-DOM dialogs use max(--site-min-font-size, original size), preserving
+larger type while sharing the site's readable minimum. Retain this typography
+patch when refreshing the vendored renderer.
+
 Calendar Card Pro is licensed under the MIT License (see LICENSE).
 
 It incorporates code and design elements from the following projects:

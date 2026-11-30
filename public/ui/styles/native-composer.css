@@ -54,7 +54,7 @@ body .frost-panel[data-native-composer] .frost-input {
   background: var(--surface-control);
   color: var(--text);
   font: inherit;
-  font-size: calc(11px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1)));
   cursor: pointer;
 }
 .frost-media-controls [aria-pressed="true"],
@@ -75,7 +75,7 @@ body .frost-panel[data-native-composer] .frost-input {
 }
 .frost-screen-picker::backdrop { background: #0009; }
 .frost-screen-picker p,
-.frost-camera-preview p { margin: 8px 0; font-size: calc(12px * var(--site-font-scale, 1)); overflow-wrap: anywhere; }
+.frost-camera-preview p { margin: 8px 0; font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); overflow-wrap: anywhere; }
 .frost-screen-picker button,
 .frost-camera-preview > button {
   margin: 4px;
@@ -104,12 +104,12 @@ body .frost-panel[data-native-composer] .frost-model-select {
   min-height: 44px;
   margin-right: auto;
   color: var(--text, #e2e0dd);
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
 }
 
 .frost-composer-runtime {
   color: var(--muted, #9da7bb);
-  font-size: calc(11px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1)));
 }
 
 .frost-thinking-select {
@@ -121,7 +121,7 @@ body .frost-panel[data-native-composer] .frost-model-select {
   border-radius: 10px;
   color: var(--text, #e2e0dd);
   background: var(--bg, #141827);
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
 }
 
 .frost-thinking-select:focus-visible {
@@ -179,7 +179,7 @@ body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-mic-btn {
 .frost-voice-label {
   display: block;
   color: var(--text);
-  font-size: calc(9px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(9px * var(--site-font-scale, 1)));
   line-height: 11px;
   letter-spacing: .03em;
   white-space: nowrap;
@@ -210,7 +210,7 @@ body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-mic-btn {
   padding-left: 10px;
   border: 1px solid var(--border, #7b8397);
   border-radius: 10px;
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
 }
 
 .frost-attachment > span {
@@ -233,7 +233,7 @@ body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-mic-btn {
 
 .frost-composer-status {
   color: var(--muted, #9da7bb);
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
   overflow-wrap: anywhere;
 }
 
@@ -262,5 +262,5 @@ body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-mic-btn {
   }
   .frost-composer-toolbar { gap: 4px; }
   .frost-media-controls button,
-  .frost-dictation-btn { padding: 6px; font-size: calc(10px * var(--site-font-scale, 1)); }
+  .frost-dictation-btn { padding: 6px; font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))); }
 }

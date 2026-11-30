@@ -383,7 +383,7 @@
 .frost-cc-visual-widget .kmt-movie-poster { height: 90px; object-fit: contain; }
 .frost-cc-visual-widget .kmt-movie-copy { overflow: visible; }
 .frost-cc-visual-body input { width: 100%; min-width: 0; min-height: 44px; }
-.frost-cc-visual-detail, .frost-cc-visual-note { font-size: .75rem; line-height: 1.5; }
+.frost-cc-visual-detail, .frost-cc-visual-note { font-size: max(var(--site-min-font-size), .75rem); line-height: 1.5; }
 .frost-cc-active .frost-request-flow {
   display: flex;
   flex-direction: column;
@@ -408,7 +408,7 @@
   min-width: 0;
   overflow: hidden;
   color: var(--text);
-  font-size: .78rem;
+  font-size: max(var(--site-min-font-size), .78rem);
   letter-spacing: .08em;
   text-overflow: ellipsis;
   text-transform: uppercase;
@@ -421,7 +421,7 @@
   border-radius: 999px;
   color: var(--accent2);
   background: color-mix(in srgb, var(--accent2) 9%, transparent);
-  font-size: .66rem;
+  font-size: max(var(--site-min-font-size), .66rem);
   font-weight: 700;
   letter-spacing: .06em;
 }
@@ -467,7 +467,7 @@
 .frost-cc-active .frost-request-flow-label {
   min-width: 0;
   overflow: hidden;
-  font-size: .7rem;
+  font-size: max(var(--site-min-font-size), .7rem);
   font-weight: 650;
   line-height: 1.2;
   text-overflow: ellipsis;
@@ -481,7 +481,7 @@
 .frost-cc-active .frost-request-flow-time {
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: .58rem;
+  font-size: max(var(--site-min-font-size), .58rem);
   line-height: 1;
   white-space: nowrap;
 }
@@ -507,7 +507,7 @@
   margin: 0;
   overflow: hidden;
   color: var(--muted);
-  font-size: .7rem;
+  font-size: max(var(--site-min-font-size), .7rem);
   line-height: 1.45;
   overflow-wrap: anywhere;
   -webkit-box-orient: vertical;
@@ -539,7 +539,7 @@
   -webkit-line-clamp: unset;
 }
 .frost-cc-active .frost-request-flow-handoffs {
-  font-size: .72rem;
+  font-size: max(var(--site-min-font-size), .72rem);
   overflow-wrap: anywhere;
 }
 .frost-cc-active .frost-request-flow[data-status="completed"] .frost-request-flow-status { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 45%, var(--border)); }
@@ -594,7 +594,7 @@
   content: 'Drop widget here';
   padding: 16px;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: max(var(--site-min-font-size), 0.75rem);
   text-align: center;
   pointer-events: none;
 }
@@ -726,7 +726,7 @@
 }
 
 .frost-cc-act-label {
-  font-size: 0.8rem;
+  font-size: max(var(--site-min-font-size), 0.8rem);
   color: var(--text);
   /* Model names and queries are both arbitrary length and neither is worth a
      second line in a rail. */
@@ -737,14 +737,14 @@
 
 .frost-cc-act-ms {
   font-family: var(--font-mono, monospace);
-  font-size: 0.7rem;
+  font-size: max(var(--site-min-font-size), 0.7rem);
   color: var(--muted);
   flex: none;
   font-variant-numeric: tabular-nums;
 }
 
 .frost-cc-act-detail {
-  font-size: 0.72rem;
+  font-size: max(var(--site-min-font-size), 0.72rem);
   color: var(--muted);
   margin-top: 2px;
   overflow: hidden;
@@ -755,12 +755,12 @@
 .frost-cc-widget-note {
   margin: 0 0 0.7rem;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: max(var(--site-min-font-size), 0.72rem);
 }
 
 .frost-cc-agent-status {
   color: var(--muted);
-  font-size: 0.62rem;
+  font-size: max(var(--site-min-font-size), 0.62rem);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -792,7 +792,7 @@
   gap: 6px;
   margin: 0.75rem 0 0.2rem;
   color: var(--muted);
-  font-size: 0.62rem;
+  font-size: max(var(--site-min-font-size), 0.62rem);
   font-weight: 700;
   letter-spacing: 0.1em;
   list-style: none;
@@ -870,7 +870,7 @@
   justify-content: space-between;
   gap: 6px;
   color: var(--muted);
-  font: 600 0.62rem var(--font-mono);
+  font: 600 max(var(--site-min-font-size), 0.62rem) var(--font-mono);
 }
 .frost-cc-task-flow-heading > :last-child { color: var(--accent); }
 .frost-cc-task-flow-list { display: grid; gap: 8px; }
@@ -905,11 +905,11 @@
   border-radius: 10px;
   background: color-mix(in srgb, var(--flow-color) 9%, var(--card-bg));
   box-shadow: 0 0 12px color-mix(in srgb, var(--flow-color) 12%, transparent);
-  font: 600 0.62rem var(--font-mono);
+  font: 600 max(var(--site-min-font-size), 0.62rem) var(--font-mono);
 }
 .frost-cc-task-flow-name {
   color: var(--text);
-  font-size: 0.69rem;
+  font-size: max(var(--site-min-font-size), 0.69rem);
   font-weight: 600;
   text-align: center;
   overflow-wrap: anywhere;
@@ -955,13 +955,13 @@
 .frost-cc-task-flow-state {
   grid-column: 1 / -1;
   padding-top: 5px;
-  font: 500 0.61rem var(--font-mono);
+  font: 500 max(var(--site-min-font-size), 0.61rem) var(--font-mono);
   text-align: center;
 }
 .frost-cc-task-flow-status {
   margin: 8px 0 0;
   color: var(--muted);
-  font-size: 0.61rem;
+  font-size: max(var(--site-min-font-size), 0.61rem);
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
@@ -998,7 +998,7 @@
 .frost-cc-task-approval {
   margin: 0.55rem 0 0;
   color: var(--text);
-  font-size: 0.72rem;
+  font-size: max(var(--site-min-font-size), 0.72rem);
   line-height: 1.4;
 }
 
@@ -1030,7 +1030,7 @@
   color: var(--text);
   cursor: pointer;
   font: inherit;
-  font-size: 0.72rem;
+  font-size: max(var(--site-min-font-size), 0.72rem);
   font-weight: 700;
 }
 
@@ -1129,7 +1129,7 @@
   background: color-mix(in srgb, var(--card-bg) 88%, transparent);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
   line-height: 1;
   cursor: pointer;
   touch-action: manipulation;
@@ -1216,7 +1216,7 @@
   align-self: center;
   text-align: center;
   max-width: 46ch;
-  font-size: calc(14px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1)));
   font-weight: 500;
   background: color-mix(in srgb, var(--card-bg) 78%, transparent);
   border-color: color-mix(in srgb, var(--accent) 24%, var(--border));
@@ -1225,7 +1225,7 @@
 
 .frost-cc-title {
   font-family: var(--font);
-  font-size: 0.75rem;
+  font-size: max(var(--site-min-font-size), 0.75rem);
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--muted);
@@ -1238,14 +1238,14 @@
   align-items: flex-start;
   gap: 6px;
 }
-.frost-cc-clock-phase { color: var(--accent); font-size: .75rem; margin-bottom: 8px; }
+.frost-cc-clock-phase { color: var(--accent); font-size: max(var(--site-min-font-size), .75rem); margin-bottom: 8px; }
 .frost-cc-clock-layout .frost-cc-clock-face.is-digital {
   width: auto;
   height: auto;
   flex: none;
   border-radius: 4px;
 }
-.frost-cc-clock-layout .frost-cc-clock-digital { font-size: clamp(1.7rem, 3vw, 2.8rem); }
+.frost-cc-clock-layout .frost-cc-clock-digital { font-size: max(var(--site-min-font-size), clamp(1.7rem, 3vw, 2.8rem)); }
 .frost-cc-clock-layout .frost-cc-kv { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
 .frost-cc-clock-layout .frost-cc-kv dt { display: none; }
 .frost-cc-clock-layout .frost-cc-kv dd { margin: 0; }
@@ -1372,7 +1372,7 @@
   max-width: 50%;
   overflow: hidden;
   color: var(--text);
-  font-size: 0.83rem;
+  font-size: max(var(--site-min-font-size), 0.83rem);
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1384,7 +1384,7 @@
   left: 25%;
   overflow: hidden;
   color: var(--muted);
-  font-size: 0.59rem;
+  font-size: max(var(--site-min-font-size), 0.59rem);
   text-align: center;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1392,7 +1392,7 @@
 .frost-cc-panel .frost-theme-section-title {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 0.64rem;
+  font-size: max(var(--site-min-font-size), 0.64rem);
   letter-spacing: 0.07em;
   text-transform: uppercase;
 }
@@ -1414,7 +1414,7 @@
   background: color-mix(in srgb, var(--accent) 3%, var(--card-bg));
   color: var(--muted);
   font: inherit;
-  font-size: 0.62rem;
+  font-size: max(var(--site-min-font-size), 0.62rem);
   cursor: pointer;
 }
 .frost-cc-panel .frost-theme-option svg { width: 14px; height: 14px; flex: 0 0 14px; }
@@ -1428,7 +1428,7 @@
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-.frost-cc-panel .frost-theme-status { min-height: 1em; margin: 0; color: var(--muted); font-size: 0.64rem; }
+.frost-cc-panel .frost-theme-status { min-height: 1em; margin: 0; color: var(--muted); font-size: max(var(--site-min-font-size), 0.64rem); }
 
 .frost-cc-clock-layout .frost-cc-kv {
   flex: 1;
@@ -1577,7 +1577,7 @@
   border-radius: 999px;
   color: color-mix(in srgb, var(--accent) 70%, var(--text));
   font-family: var(--font-mono);
-  font-size: 0.58rem;
+  font-size: max(var(--site-min-font-size), 0.58rem);
   letter-spacing: 0.06em;
   text-transform: uppercase;
 }
@@ -1590,7 +1590,7 @@
 .frost-cc-weather-location {
   margin-top: 5px;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: max(var(--site-min-font-size), 0.72rem);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1635,13 +1635,13 @@
 
 .frost-cc-weather-condition {
   margin-top: 4px;
-  font-size: 0.78rem;
+  font-size: max(var(--site-min-font-size), 0.78rem);
   color: var(--text);
 }
 
 .frost-cc-weather-feels {
   margin-top: 2px;
-  font-size: 0.65rem;
+  font-size: max(var(--site-min-font-size), 0.65rem);
   color: var(--muted);
 }
 
@@ -1653,7 +1653,7 @@
   border-top: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: max(var(--site-min-font-size), 0.68rem);
 }
 
 .frost-cc-weather-view {
@@ -1671,7 +1671,7 @@
   background: var(--card-bg);
   color: var(--muted);
   font: inherit;
-  font-size: 0.68rem;
+  font-size: max(var(--site-min-font-size), 0.68rem);
   cursor: pointer;
 }
 
@@ -1697,7 +1697,7 @@
 .frost-cc-weather-unavailable {
   grid-column: 1 / -1;
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: max(var(--site-min-font-size), 0.72rem);
 }
 
 .frost-cc-weather-forecast {
@@ -1729,7 +1729,7 @@
 .frost-cc-weather-day-temps,
 .frost-cc-weather-day-rain {
   font-family: var(--font-mono);
-  font-size: 0.57rem;
+  font-size: max(var(--site-min-font-size), 0.57rem);
   white-space: nowrap;
 }
 
@@ -1792,7 +1792,7 @@
   display: inline-flex;
   align-items: baseline;
   gap: 6px;
-  font-size: 0.75rem;
+  font-size: max(var(--site-min-font-size), 0.75rem);
 }
 
 /* A meter with no measurement does not render.
@@ -1807,7 +1807,7 @@
   color: var(--muted);
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  font-size: 0.68rem;
+  font-size: max(var(--site-min-font-size), 0.68rem);
 }
 
 .frost-cc-meter-v {
@@ -1825,7 +1825,7 @@
   grid-template-columns: auto 1fr;
   gap: 6px 12px;
   margin: 0;
-  font-size: 0.8rem;
+  font-size: max(var(--site-min-font-size), 0.8rem);
 }
 
 .frost-cc-kv dt {
@@ -1860,7 +1860,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 0.8rem;
+  font-size: max(var(--site-min-font-size), 0.8rem);
   color: var(--muted);
 }
 
@@ -2092,14 +2092,14 @@
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 10%, var(--card-bg));
 }
-.frost-cc-layout-choice strong { font-size: 0.82rem; }
-.frost-cc-layout-choice span { color: var(--muted); font-size: 0.7rem; }
+.frost-cc-layout-choice strong { font-size: max(var(--site-min-font-size), 0.82rem); }
+.frost-cc-layout-choice span { color: var(--muted); font-size: max(var(--site-min-font-size), 0.7rem); }
 .frost-cc-layout-delete { padding: 0 9px; color: var(--muted); }
 .frost-cc-layout-delete:hover { border-color: var(--accent); color: var(--accent); }
-.frost-cc-layout-status { min-height: 1em; margin: 0; color: var(--muted); font-size: 0.72rem; }
+.frost-cc-layout-status { min-height: 1em; margin: 0; color: var(--muted); font-size: max(var(--site-min-font-size), 0.72rem); }
 .frost-cc-layout-form { display: grid; gap: 8px; }
 .frost-cc-layout-form[hidden] { display: none; }
-.frost-cc-layout-form label { display: grid; gap: 4px; color: var(--muted); font-size: 0.72rem; }
+.frost-cc-layout-form label { display: grid; gap: 4px; color: var(--muted); font-size: max(var(--site-min-font-size), 0.72rem); }
 .frost-cc-layout-form input {
   width: 100%;
   min-height: 36px;
@@ -2173,7 +2173,7 @@
   flex: 1 1 100%;
   min-width: 0;
   gap: 6px;
-  font-size: 0.875rem;
+  font-size: max(var(--site-min-font-size), 0.875rem);
 }
 
 .frost-cc-catalog-search input {
@@ -2223,7 +2223,7 @@
 .frost-cc-catalog-group h3 {
   grid-column: 1 / -1;
   color: var(--muted);
-  font-size: 0.75rem;
+  font-size: max(var(--site-min-font-size), 0.75rem);
   letter-spacing: 0.08em;
   text-transform: uppercase;
 }
@@ -2252,7 +2252,7 @@
 .frost-cc-catalog-preview * { animation: none !important; transition: none !important; }
 .frost-cc-preview-label {
   position: absolute; bottom: 4px; right: 4px; padding: 3px 5px;
-  border-radius: 4px; color: var(--muted); background: var(--surface); font-size: calc(10px * var(--site-font-scale, 1));
+  border-radius: 4px; color: var(--muted); background: var(--surface); font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1)));
 }
 .frost-cc-preview-scene {
   height: 180px;
@@ -2273,7 +2273,7 @@
 .frost-cc-catalog-item p {
   margin: 4px 0 0;
   color: var(--muted);
-  font-size: 0.76rem;
+  font-size: max(var(--site-min-font-size), 0.76rem);
 }
 
 .frost-cc-infrastructure-grid {
@@ -2313,7 +2313,7 @@
 
 .frost-cc-system h3,
 .frost-cc-section-card > strong {
-  font-size: 0.8rem;
+  font-size: max(var(--site-min-font-size), 0.8rem);
 }
 
 .frost-cc-resource-list,
@@ -2348,7 +2348,7 @@
 .frost-cc-github-profile-link {
   min-width: 0;
   overflow: hidden;
-  font-size: 0.78rem;
+  font-size: max(var(--site-min-font-size), 0.78rem);
   font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2362,7 +2362,7 @@
 
 .frost-cc-github-social-link {
   color: var(--muted);
-  font-size: 0.62rem;
+  font-size: max(var(--site-min-font-size), 0.62rem);
 }
 
 .frost-cc-github-profile-link:hover,
@@ -2385,7 +2385,7 @@
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: 0.64rem;
+  font-size: max(var(--site-min-font-size), 0.64rem);
 }
 
 .frost-cc-github-repos {
@@ -2415,7 +2415,7 @@
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: max(var(--site-min-font-size), 0.68rem);
   font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -2438,19 +2438,19 @@
   border-radius: 7px;
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.64rem;
+  font-size: max(var(--site-min-font-size), 0.64rem);
 }
 
 .frost-cc-github-metric-icon {
   color: var(--accent);
-  font-size: 0.75rem;
+  font-size: max(var(--site-min-font-size), 0.75rem);
   line-height: 1;
 }
 
 .frost-cc-github-empty {
   padding: 8px;
   color: var(--muted);
-  font-size: 0.68rem;
+  font-size: max(var(--site-min-font-size), 0.68rem);
   text-align: center;
 }
 
@@ -2477,7 +2477,7 @@
 .frost-cc-section-card span {
   color: var(--muted);
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: max(var(--site-min-font-size), 0.68rem);
   overflow-wrap: anywhere;
 }
 
@@ -2527,14 +2527,14 @@
 .frost-cc-metric-value {
   color: var(--text) !important;
   font-family: var(--font-mono);
-  font-size: var(--widget-text-size, 0.68rem) !important;
+  font-size: max(var(--site-min-font-size), var(--widget-text-size, 0.68rem)) !important;
   font-weight: 500;
 }
 
 .frost-cc-metric-label {
   max-width: 100%;
   color: var(--muted);
-  font-size: var(--widget-secondary-size, 0.62rem) !important;
+  font-size: max(var(--site-min-font-size), var(--widget-secondary-size, 0.62rem)) !important;
   line-height: 1.5;
   text-align: center;
 }
@@ -2550,7 +2550,7 @@
   align-items: baseline;
   justify-content: space-between;
   gap: 10px;
-  font-size: 0.72rem;
+  font-size: max(var(--site-min-font-size), 0.72rem);
 }
 
 .frost-cc-resource-head span:first-child,
@@ -2614,7 +2614,7 @@
 .frost-cc-empty-state,
 .frost-cc-data-checked {
   color: var(--muted);
-  font-size: 0.72rem;
+  font-size: max(var(--site-min-font-size), 0.72rem);
 }
 
 .frost-cc-data-checked {
@@ -2703,16 +2703,16 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.7rem;
+  font-size: max(var(--site-min-font-size), 0.7rem);
   line-height: 1.25;
 }
 
 .frost-cc-ha-badge-name { color: var(--muted); }
 .frost-cc-ha-badge-value { font-variant-numeric: tabular-nums; }
-.frost-cc-ha-status { color: var(--muted); font-size: 0.7rem; white-space: nowrap; }
+.frost-cc-ha-status { color: var(--muted); font-size: max(var(--site-min-font-size), 0.7rem); white-space: nowrap; }
 .frost-cc-ha-status[data-state="live"] { color: var(--accent); }
-.frost-cc-ha-greeting { font-size: 0.8rem; margin: 0 0 8px; }
-.frost-cc-ha-sentence { font-size: 0.75rem; line-height: 1.5; margin: 6px 0 0; }
+.frost-cc-ha-greeting { font-size: max(var(--site-min-font-size), 0.8rem); margin: 0 0 8px; }
+.frost-cc-ha-sentence { font-size: max(var(--site-min-font-size), 0.75rem); line-height: 1.5; margin: 6px 0 0; }
 .frost-cc-ha-footer {
   display: flex;
   align-items: center;
@@ -2722,7 +2722,7 @@
   margin-top: 4px;
 }
 .frost-cc-ha-footer .frost-cc-ha-status { margin-right: auto; }
-.frost-cc-ha-footer .frost-cc-widget-link { margin-top: 0; font-size: 0.7rem; }
+.frost-cc-ha-footer .frost-cc-widget-link { margin-top: 0; font-size: max(var(--site-min-font-size), 0.7rem); }
 
 @media (prefers-reduced-motion: reduce) {
   .frost-cc-ha-badge { transition: none; }
@@ -3342,7 +3342,7 @@
 }
 
 .frost-cc-active .frost-cc-agent-metric-label {
-  font-size: 0.7rem;
+  font-size: max(var(--site-min-font-size), 0.7rem);
   align-self: center;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3352,7 +3352,7 @@
 
 .frost-cc-active .frost-cc-agent-metric-value {
   grid-column: 1 / -1;
-  font-size: 0.82rem;
+  font-size: max(var(--site-min-font-size), 0.82rem);
   font-variant-numeric: tabular-nums;
   line-height: 1.4;
   overflow-wrap: anywhere;
@@ -3398,7 +3398,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 0.65rem;
+  font-size: max(var(--site-min-font-size), 0.65rem);
   color: var(--muted);
 }
 
@@ -3463,7 +3463,7 @@
 
 .frost-cc-active .frost-cc-agent-product-title {
   margin: 0 0 5px;
-  font-size: 0.78rem;
+  font-size: max(var(--site-min-font-size), 0.78rem);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -3495,14 +3495,14 @@
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 4px 8px;
-  font-size: 0.68rem;
+  font-size: max(var(--site-min-font-size), 0.68rem);
 }
 
 .frost-cc-active .frost-cc-agent-report-state,
 .frost-cc-active .frost-cc-agent-report-date,
 .frost-cc-active .frost-cc-agent-note {
   color: var(--muted);
-  font-size: 0.68rem;
+  font-size: max(var(--site-min-font-size), 0.68rem);
   line-height: 1.4;
   overflow-wrap: anywhere;
 }
@@ -3513,7 +3513,7 @@
   -webkit-box-orient: vertical;
   overflow: hidden;
   margin: 5px 0;
-  font-size: 0.74rem;
+  font-size: max(var(--site-min-font-size), 0.74rem);
   line-height: 1.4;
 }
 
@@ -3530,12 +3530,12 @@
 }
 
 .frost-cc-active .frost-cc-agent-kpis dt {
-  font-size: 0.65rem;
+  font-size: max(var(--site-min-font-size), 0.65rem);
   color: var(--muted);
 }
 
 .frost-cc-active .frost-cc-agent-kpis dd {
-  font-size: 0.9rem;
+  font-size: max(var(--site-min-font-size), 0.9rem);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -3561,7 +3561,7 @@
 .frost-cc-active .frost-cc-agent-followup {
   margin-top: 6px;
   border-top: 1px solid var(--border);
-  font-size: 0.7rem;
+  font-size: max(var(--site-min-font-size), 0.7rem);
   overflow-wrap: anywhere;
 }
 
@@ -3595,7 +3595,7 @@
 
 .frost-cc-active .frost-cc-agent-technical {
   margin-top: 5px;
-  font-size: 0.68rem;
+  font-size: max(var(--site-min-font-size), 0.68rem);
 }
 
 .frost-cc-active .frost-cc-agent-technical[hidden] {
@@ -3634,12 +3634,12 @@
 .frost-cc-active .frost-cc-agent-footer .frost-cc-data-checked {
   margin: 0;
   margin-left: auto;
-  font-size: 0.65rem;
+  font-size: max(var(--site-min-font-size), 0.65rem);
 }
 
 .frost-cc-active .frost-cc-agent-card .frost-cc-empty-state {
   margin: 0;
-  font-size: 0.65rem;
+  font-size: max(var(--site-min-font-size), 0.65rem);
 }
 
 .frost-cc-active .frost-cc-agent-card .frost-cc-empty-state:empty {
@@ -3668,7 +3668,7 @@
   padding: 0 4px;
   border: 0;
   background: transparent;
-  font-size: 0.7rem;
+  font-size: max(var(--site-min-font-size), 0.7rem);
   white-space: normal;
   text-align: left;
 }
@@ -3689,7 +3689,7 @@
 @container (max-width: 320px) {
   .frost-cc-active .frost-cc-agent-card .frost-cc-title {
     gap: 4px;
-    font-size: 0.7rem;
+    font-size: max(var(--site-min-font-size), 0.7rem);
     letter-spacing: 0.08em;
   }
 
@@ -3704,7 +3704,7 @@
   }
 
   .frost-cc-active .frost-cc-agent-metric-value {
-    font-size: 0.76rem;
+    font-size: max(var(--site-min-font-size), 0.76rem);
     line-height: 1.3;
   }
 }

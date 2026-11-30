@@ -151,7 +151,7 @@ check(
   'the standalone page loads the Frost application and hides launcher chrome',
   /\/js\/app\.js\?v=[1-9]\d*/.test(frostPage)
     && /\/js\/frost\/Frost\.js\?v=[1-9]\d*/.test(frostPage)
-    && /\/frost\/page\.css\?v=6/.test(frostPage)
+    && /\/frost\/page\.css\?v=7/.test(frostPage)
     && /data-frost-standalone=['"]true['"][\s\S]*\.frost-orb/.test(frostPageCss)
     && /\.frost-mute-btn[\s\S]{0,80}?display:\s*none\s*!important/.test(frostPageCss)
     && /cursor:\s*default/.test(frostPageCss)

@@ -103,7 +103,7 @@ check('shared card chrome owns button geometry instead of inheriting native cont
     assert.match(chrome[1], new RegExp(`(?:^|[;\\s])${property}:\\s*var\\(--widget-control-size\\)`));
   }
   assert.match(chrome[1], /padding:\s*0/);
-  assert.match(chrome[1], /font:\s*calc\(12px \* var\(--site-font-scale, 1\)\)\/1 var\(--font-mono/);
+  assert.match(chrome[1], /font:\s*max\(var\(--site-min-font-size\), calc\(12px \* var\(--site-font-scale, 1\)\)\)\/1 var\(--font-mono/);
   assert.match(chrome[1], /border:\s*1px solid color-mix/);
   assert.match(chrome[1], /background:\s*color-mix/);
   assert.match(chrome[1], /color:\s*var\(--muted\)/);
@@ -167,7 +167,7 @@ check('Navigator centers unchanged-size icons inside compact buttons without pad
   assert.match(source,
     /@media \(pointer: coarse\), \(max-width: 900px\)\s*\{[^]*?--navigator-orb-size:\s*48px/);
   for (const entry of ['public/index.html', 'public/frost/index.html']) {
-    assert.match(read(entry), /frost-navigator\.css\?v=10/);
+    assert.match(read(entry), /frost-navigator\.css\?v=11/);
   }
 });
 
@@ -1098,7 +1098,7 @@ check('cache-busting versions advance for every changed frontend asset', () => {
 });
 
 check('Social titles share the Infrastructure subcard type size', () => {
-  assert.match(css, /\.frost-cc-system h3,\s*\.frost-cc-section-card > strong\s*\{\s*font-size:\s*0\.8rem;\s*\}/);
+  assert.match(css, /\.frost-cc-system h3,\s*\.frost-cc-section-card > strong\s*\{\s*font-size:\s*max\(var\(--site-min-font-size\), 0\.8rem\);\s*\}/);
 });
 
 function layoutHarness(saved = {}, preferences = { left: 1, right: 1 }, source = frost) {
