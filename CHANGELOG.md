@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.79.3](https://github.com/snfx-johaver/Athena/compare/v5.79.2...v5.79.3) (2026-11-30)
+
+
+### Fixed
+
+* **media:** honor reduced motion for active status icons ([#455](https://github.com/snfx-johaver/Athena/issues/455)) ([64113b6](https://github.com/snfx-johaver/Athena/commit/64113b6284b425a132cc2782438f6b6ecc714b70))
+
 ## [5.79.2](https://github.com/snfx-johaver/Athena/compare/v5.79.1...v5.79.2) (2026-11-30)
 
 
