@@ -507,12 +507,14 @@ async function main() {
   assert.ok(quiet[0].metadata.executive.kpis.every(kpi => kpi.value === '0'));
   assert.ok(quiet[2].metadata.executive.source_sections.every(section => section.state === 'available'));
   assert.doesNotMatch(quiet[2].summary, /Under construction/);
-  assert.equal(snapshots[2].metadata.executive.source_sections.filter(section => section.state === 'unavailable').length, 4,
-    'A connected home snapshot with no alert readings is not proof of clear sensors');
+  assert.equal(snapshots[2].agent_key, 'nexus');
+  assert.equal(snapshots[2].slug, 'openclaw-nexus-presentation-communication');
+  assert.deepEqual(snapshots[2].metadata.executive.source_sections.map(section => section.id), ['messaging']);
+  assert(!snapshots.some(board => board.agent_key === 'hearth'), 'Household readings live in Home, not a legacy board');
   const activeAlert = buildRuntimeBoards({ ...observed, home: { connected: true, alertSignals: [
     { id: 'binary_sensor.all_smoke_sensors', label: 'Smoke', state: 'on', href: '/household' },
   ] } }, at)[2];
-  assert.ok(activeAlert.metadata.executive.items.some(entry => entry.priority === 'critical' && /Smoke/.test(entry.title)));
+  assert.deepEqual(activeAlert, snapshots[2], 'Household alerts must not leak into NEXUS Communication');
   const downloadsOf = downloads => {
     const board = buildRuntimeBoards({ ...observed, downloads }, at)[0].metadata.executive;
     return { board, section: board.source_sections.find(entry => entry.id === 'downloads') };
@@ -945,9 +947,9 @@ async function main() {
     errors: [],
   }), 'channels.inspect', { statusChannels: ['signal', 'whatsapp'] }).status, 'failed');
   const statusAction = {
-    board_slug: 'openclaw-hearth-channels',
+    board_slug: 'openclaw-nexus-presentation-communication',
     item_label: 'Inspect private channel readiness',
-    agent_key: 'hearth',
+    agent_key: 'nexus',
     action_type: 'do_now',
     capability: 'investigation.run',
     authorization_mode: 'observe',
@@ -1007,11 +1009,11 @@ async function main() {
     if (String(url).endsWith('/claim')) {
       return { status: 200, ok: true, text: async () => JSON.stringify({ action: {
         id: '22345678-1234-4234-9234-123456789abc',
-        board_slug: 'openclaw-hearth-channels',
+        board_slug: 'openclaw-nexus-presentation-communication',
         board_checksum: 'a'.repeat(64),
-        item_id: 'hearth-channels-inspect',
+        item_id: 'nexus-channels-inspect',
         item_label: 'Check private messaging readiness',
-        agent_key: 'hearth',
+        agent_key: 'nexus',
         action_type: 'do_now',
         capability: 'investigation.run',
         action_payload: {
@@ -1037,7 +1039,7 @@ async function main() {
     workerId: 'openclaw:test:status',
     pollMs: 300000,
     spoolPath: statusSpoolPath,
-    agentIds: ['hearth'],
+    agentIds: ['nexus'],
     execute: async () => {
       statusExecuteCalls++;
       throw new Error('status must not invoke the mutation-capable agent');
@@ -1075,7 +1077,7 @@ async function main() {
   const { prepareActionRequest } = require('../lib/frostActions');
   const owners = {
     'openclaw-grid-runtime': 'grid', 'openclaw-curator-library': 'curator',
-    'openclaw-hearth-channels': 'hearth', 'openclaw-keeper-memory': 'keeper',
+    'openclaw-nexus-channels': 'nexus', 'openclaw-keeper-memory': 'keeper',
     'aureus-mandate': 'aureus', 'pulse-mandate': 'pulse', 'envoy-private-mandate': 'envoy',
   };
   let inspectionCase = 0;

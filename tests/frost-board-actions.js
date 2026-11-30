@@ -467,7 +467,7 @@ check('all bounded inspection actions use operation authority rather than button
   const { ACTIONS } = require('../lib/frostBoardActionCatalog');
   const owners = {
     'openclaw-grid-runtime': 'grid', 'openclaw-curator-library': 'curator',
-    'openclaw-hearth-channels': 'hearth', 'openclaw-keeper-memory': 'keeper',
+    'openclaw-nexus-channels': 'nexus', 'openclaw-keeper-memory': 'keeper',
     'aureus-mandate': 'aureus', 'pulse-mandate': 'pulse', 'envoy-private-mandate': 'envoy',
   };
   for (const [slug, entries] of Object.entries(ACTIONS)) {
@@ -490,16 +490,16 @@ check('all bounded inspection actions use operation authority rather than button
 check('an action cannot substitute another operation that shares its broad capability', () => {
   const actionItem = {
     ...catalogActionItems({
-      slug: 'openclaw-hearth-channels',
-      agent_key: 'hearth',
+      slug: 'openclaw-nexus-channels',
+      agent_key: 'nexus',
       metadata: { action_runtime: 'openclaw' },
     })[0],
     target: { type: 'agent-operation', operation: 'home.control' },
   };
   const prepared = actions.prepareActionRequest({
     board: board({
-      slug: 'openclaw-hearth-channels',
-      agent_key: 'hearth',
+      slug: 'openclaw-nexus-channels',
+      agent_key: 'nexus',
       metadata: { action_runtime: 'openclaw' },
     }),
     item: actionItem,
@@ -510,16 +510,35 @@ check('an action cannot substitute another operation that shares its broad capab
   assert.match(prepared.error, /not owned/);
 });
 
+check('retained HEARTH communication reports cannot regain action authority', () => {
+  const active = {
+    slug: 'openclaw-nexus-presentation-communication', agent_key: 'nexus', visibility: 'private',
+    metadata: { action_runtime: 'openclaw' },
+  };
+  const [inspection] = catalogActionItems(active);
+  assert(inspection);
+  for (const slug of ['openclaw-hearth-channels', 'openclaw-hearth-presentation-communication']) {
+    const retired = { ...active, slug, agent_key: 'hearth' };
+    assert.deepEqual(catalogActionItems(retired), []);
+    assert.match(actions.prepareActionRequest({
+      board: board(retired), item: inspection, actionType: 'do_now', owner: 'fixture-owner',
+      idempotencyKey: 'retired-communication-authority-12345678',
+    }).error, /not owned/);
+  }
+  assert.deepEqual(catalogActionItems({ ...active, agent_key: 'hearth' }), []);
+  assert.deepEqual(catalogActionItems({ ...active, visibility: 'public' }), []);
+});
+
 check('channel status remains an automatic observe-only action', () => {
   const prepared = actions.prepareActionRequest({
     board: board({
-      slug: 'openclaw-hearth-channels',
-      agent_key: 'hearth',
+      slug: 'openclaw-nexus-channels',
+      agent_key: 'nexus',
       metadata: { action_runtime: 'openclaw' },
     }),
     item: catalogActionItems({
-      slug: 'openclaw-hearth-channels',
-      agent_key: 'hearth',
+      slug: 'openclaw-nexus-channels',
+      agent_key: 'nexus',
       metadata: { action_runtime: 'openclaw' },
     })[0],
     actionType: 'do_now',
@@ -595,8 +614,8 @@ check('Do it now freezes exact scope and preserves the user comment', () => {
 check('editing a message creates a new frozen revision and invalidates prior approval', () => {
   const base = {
     board: board({
-      slug: 'openclaw-hearth-messages',
-      agent_key: 'hearth',
+      slug: 'openclaw-nexus-messages',
+      agent_key: 'nexus',
       metadata: { action_runtime: 'openclaw' },
     }),
     item: item({
@@ -645,8 +664,8 @@ check('editing a message creates a new frozen revision and invalidates prior app
 check('message.send refuses approval without exact target and content', () => {
   const prepared = actions.prepareActionRequest({
     board: board({
-      slug: 'openclaw-hearth-messages',
-      agent_key: 'hearth',
+      slug: 'openclaw-nexus-messages',
+      agent_key: 'nexus',
       metadata: { action_runtime: 'openclaw' },
     }),
     item: item({ capability: 'message.send', immediate: true }),
@@ -680,8 +699,8 @@ check('message.send rejects producer fields outside its exact schema', () => {
   check('message revision rejects scope changes and empty edited bodies', () => {
     const base = {
       board: board({
-        slug: 'openclaw-hearth-messages',
-        agent_key: 'hearth',
+        slug: 'openclaw-nexus-messages',
+        agent_key: 'nexus',
         metadata: { action_runtime: 'openclaw' },
       }),
       item: item({

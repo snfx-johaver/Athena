@@ -2879,8 +2879,9 @@
       if (!Array.isArray(actionsBody.actions)) throw new Error('Invalid board action state response.');
       frostState.actions = Array.isArray(actionsBody.actions) ? actionsBody.actions : [];
       const params = new URLSearchParams(window.location.search);
-      const requestedTab = params.get('frostTab');
-      const requestedBoard = params.get('frostBoard');
+      const requested = window.SNFXBoardProducts.resolveLink(params.get('frostTab'), params.get('frostBoard'));
+      const requestedTab = requested.role;
+      const requestedBoard = requested.slug;
       const requestedView = params.get('frostView');
       if (requestedTab && (data.tabs || []).some(tab => tab.key === requestedTab)) {
         frostState.activeTab = requestedTab;
@@ -2920,6 +2921,8 @@
 
   window.openFrostAgentBoard = async function (key, boardSlug, view = 'executive') {
     if (typeof key !== 'string' || !key) return { ok: false, error: 'An agent ID is required.' };
+    const resolved = window.SNFXBoardProducts.resolveLink(key, boardSlug);
+    key = resolved.role; boardSlug = resolved.slug;
     if (key === 'hearth' && boardSlug === 'openclaw-hearth-presentation-household-pulse') {
       return typeof window.openHeartSection === 'function' ? window.openHeartSection()
         : { ok: false, error: 'Home section is unavailable.' };

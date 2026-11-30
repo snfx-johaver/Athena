@@ -829,6 +829,27 @@ const snapshot = {
       Element.prototype.focus = oldFocus;
     }
   });
+  await check('Communication reports and permissions align with NEXUS while HEARTH keeps Home', async () => {
+    const communication = canonicalReport('nexus', 'communication');
+    const retired = { ...communication, agent_key: 'hearth', slug: 'openclaw-hearth-presentation-communication' };
+    const data = { boards: { boards: [communication, retired] } };
+    assert.equal(rows('nexus', data).Briefings, 1);
+    assert.equal(rows('hearth', data).Briefings, 0);
+    assert(agentBoardSummary('nexus', data).products.some(product => product.id === 'communication'
+      && product.reports[0]?.board === communication));
+    assert.equal(agentBoardSummary('hearth', data).products.length, 0);
+    assert.match(CATALOG.find(item => item.agentKey === 'nexus').description, /Signal\/WhatsApp Communication/);
+    assert.doesNotMatch(CATALOG.find(item => item.agentKey === 'hearth').description, /channel readiness/);
+    let opened;
+    const result = await openAgentDestination('command', 'hearth', {
+      boardSlug: retired.slug,
+      doc: { querySelector: () => ({ closest: () => ({ id: 'boards' }) }) },
+      win: { async openFrostAgentBoard(role, slug) { opened = [role, slug]; return { ok: true }; } },
+      leave() {},
+    });
+    assert.equal(result.ok, true);
+    assert.deepEqual(opened, ['nexus', communication.slug]);
+  });
   await check('persisted ungrouped boards do not poison grouped briefings, actions or source refresh', async () => {
     const grouped = canonicalReport('nexus', 'daily-brief');
     grouped.title = 'Measured fixture briefing';
@@ -1162,12 +1183,12 @@ const snapshot = {
     const section = { id: 'page-board-123', scrollIntoView() { events.push('scroll'); } };
     const host = { closest: () => section };
     const state = { loaded: false, employeeViews: {} };
-    const sandbox = { window: { location: { search: '?frostTab=keeper', hash: '#page-board-123' } },
+    const sandbox = { window: { SNFXBoardProducts: products, location: { search: '?frostTab=keeper', hash: '#page-board-123' } },
       document: { querySelectorAll: () => [host] }, URLSearchParams, encodeURIComponent, console,
       frostState: state, frostRenderCockpit() { events.push('render'); },
       frostScheduleActionRefresh() {}, frostScheduleBoardRefresh() {}, frostPaintArchitectureActions() {},
       fetch: async url => ({ ok: true, json: async () => url.endsWith('/boards')
-        ? { boards: [], tabs: [{ key: 'keeper' }] } : { actions: [] } }) };
+        ? { boards: [canonicalReport('nexus', 'communication')], tabs: [{ key: 'keeper' }, { key: 'nexus' }] } : { actions: [] } }) };
     vm.runInNewContext(loader, sandbox);
     await sandbox.window.loadFrostCommand(false);
     assert.deepEqual(events, ['render', 'scroll']);
@@ -1177,6 +1198,11 @@ const snapshot = {
     sandbox.window.location.hash = '#unrelated-section';
     await sandbox.window.loadFrostCommand(false);
     assert.deepEqual(events, ['render']);
+    state.loaded = false;
+    sandbox.window.location.search = '?frostBoard=openclaw-hearth-presentation-communication';
+    await sandbox.window.loadFrostCommand(false);
+    assert.equal(state.activeTab, 'nexus');
+    assert.equal(state.activeBoard, 'openclaw-nexus-presentation-communication');
   });
   await check('embedded action refresh preserves pending receipts on errors and resumes until real completion', async () => {
     const source = read('public/js/app.js');
@@ -1225,13 +1251,13 @@ const snapshot = {
       querySelectorAll: () => [member],
     };
     const state = { data: null };
-    const win = {};
+    const win = { SNFXBoardProducts: products };
     vm.runInNewContext(boardIdentity + bridge, {
       window: win, frostState: state, Array,
       document: { querySelector: () => host },
       async loadFrostCommand() { loaded++; state.data = {
-        tabs: [{ key: 'keeper', static: false }],
-        boards: [{ slug: 'openclaw-keeper-memory', agent_key: 'keeper' }],
+        tabs: [{ key: 'keeper', static: false }, { key: 'nexus', static: false }],
+        boards: [{ slug: 'openclaw-keeper-memory', agent_key: 'keeper' }, canonicalReport('nexus', 'communication')],
       }; },
       frostSetTab(key, slug) { selected = [key, slug]; },
     });
@@ -1247,6 +1273,10 @@ const snapshot = {
     assert.equal((await win.openFrostAgentBoard('invented')).ok, false);
     assert.equal(selected, null);
     assert.ok(loaded > 0);
+    for (const oldSlug of ['openclaw-hearth-presentation-communication', 'openclaw-hearth-channels']) {
+      assert.equal((await win.openFrostAgentBoard('hearth', oldSlug)).ok, true);
+      assert.deepEqual(selected, ['nexus', 'openclaw-nexus-presentation-communication']);
+    }
     const beforeHeart = loaded;
     assert.equal((await win.openFrostAgentBoard('hearth', 'openclaw-hearth-presentation-household-pulse')).ok, false);
     win.openHeartSection = () => ({ ok: false, error: 'Home is hidden' });
@@ -1286,7 +1316,7 @@ const snapshot = {
       const source = read('public/js/app.js');
       const bridge = source.slice(source.indexOf('  window.openFrostAgentBoard ='), source.indexOf('  // On logout the section may survive'));
       let finish, selected = false;
-      const sandbox = { window: {}, frostState: { data: null }, Array,
+      const sandbox = { window: { SNFXBoardProducts: products }, frostState: { data: null }, Array,
         loadFrostCommand: () => new Promise(resolve => { finish = resolve; }),
         frostSetTab() { selected = true; } };
       vm.runInNewContext(bridge, sandbox);

@@ -449,8 +449,8 @@ check('server receipt serialization promotes no objective, context, grants, or c
     ...task, repository_context: { execution: { ...execution, operation: 'message.send' } },
   }), /no longer allowed/);
   const channelTask = {
-    agent_id: 'hearth', runtime_id: 'openclaw', objective: 'Inspect channel readiness',
-    repository_context: { execution: normaliseExecutionRequest('hearth', 'openclaw', {
+    agent_id: 'nexus', runtime_id: 'openclaw', objective: 'Inspect channel readiness',
+    repository_context: { execution: normaliseExecutionRequest('nexus', 'openclaw', {
       operation: 'channels.inspect', approvalMode: 'observe', channels: ['signal'],
     }, 'Check Signal connection status only.').execution },
   };

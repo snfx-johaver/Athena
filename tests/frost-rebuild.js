@@ -11,7 +11,8 @@ const { createTarget } = require('../integrations/openclaw/frost-core/target.cjs
 const { AUTOMATIONS, buildNativeAutomation, NEXUS_SOURCE_GUIDANCE,
   gridActionsCronPatch, verifyGridActionsCronReadback } = require('../integrations/openclaw/frost-core/automations.cjs');
 const { buildNativeCandidate } = require('../integrations/openclaw/build-native-candidate.cjs');
-const { replaceExact, cronMessagePatch, verifyCronReadback } = require('../integrations/openclaw/guidance-sync.cjs');
+const { replaceExact, cronMessagePatch, verifyCronReadback, communicationCronPatch,
+  verifyCommunicationCronReadback } = require('../integrations/openclaw/guidance-sync.cjs');
 const { main } = require('../scripts/stage-frost-rebuild');
 const { configurePrivateMemory } = require('../integrations/openclaw/frost-core/memory.cjs');
 const FROST_GUIDANCE = fs.readFileSync(
@@ -161,10 +162,10 @@ check('Frost policy is goal-led and preserves the native authority boundary', ()
 check('native automation outputs follow the architecture without duplicate boards or private work reports', () => {
   assert.deepEqual(AUTOMATIONS.map(entry => entry.persona), PERSONAS.map(persona => persona.id));
   const expected = {
-    nexus: ['daily-brief'],
+    nexus: ['daily-brief', 'communication'],
     grid: ['actions'],
     sentinel: ['risk-assurance', 'boundary-watch'],
-    hearth: ['communication'],
+    hearth: [],
     forge: ['build-delivery', 'repository-status'],
     atlas: [],
     aureus: ['wealth-risk', 'ai-spend'],
@@ -243,6 +244,10 @@ check('automation preparation uses native scheduling with explicit cadence and n
   assert.match(job.nativeArguments.at(-1), /Publish each following durable board by calling tool_call with the exact discovered publisher ID and an object-shaped args value matching its schema; do not call presentation_publish_board directly/);
   assert.doesNotMatch(job.nativeArguments.at(-1), /Update each following durable board through the discovered presentation_publish_board tool/);
   assert.throws(() => buildNativeAutomation('curator', { cron: '0 8 * * *' }), /Media is maintained once/);
+  assert.throws(() => buildNativeAutomation('hearth', { cron: '0 8 * * *' }), /Home section; Communication is refreshed by NEXUS/);
+  assert.match(job.nativeArguments.at(-1), /persona=nexus; boardId=communication; title=Communication/);
+  assert.match(job.nativeArguments.at(-1), /messaging_readiness by exact name/);
+  assert.doesNotMatch(job.nativeArguments.at(-1), /persona=hearth;/);
   assert.throws(() => buildNativeAutomation('atlas', { cron: '0 8 * * *' }), /Work-only/);
   assert.match(job.nativeArguments.at(-1), /If a tool search returns no matches, do not repeat that query/);
   assert.match(job.nativeArguments.at(-1), /restricted to the current job or caller/);
@@ -316,6 +321,68 @@ check('installed Nexus evidence correction is an exact message-only revision-gua
   ]) assert.throws(() => verifyCronReadback(before, { ...after, ...changed }, message), /semantics/);
   assert.throws(() => replaceExact(`${anchor}\n${anchor}`, anchor, NEXUS_SOURCE_GUIDANCE), /ambiguous/);
   assert.throws(() => replaceExact('changed live prompt', anchor, NEXUS_SOURCE_GUIDANCE), /Missing/);
+});
+
+check('installed Communication jobs migrate without changing schedule, authority, local guidance or receipts', () => {
+  const now = Date.now();
+  const makeJob = role => ({ id: `native-${role}`, declarationKey: `frost-private-${role}-boards`,
+    name: `Operator label ${role}`, configRevision: 'opaque-before', updatedAtMs: now - 1000,
+    enabled: true, agentId: 'main', sessionTarget: 'isolated',
+    schedule: { kind: 'cron', expr: '17 6 * * 1-5', tz: 'Pacific/Auckland' },
+    delivery: { mode: 'none', channel: 'last' }, scheduledToolPolicy: { version: 1, mode: 'trusted' },
+    payload: { kind: 'agentTurn', toolsAllow: ['presentation_catalog', 'tool_search'],
+      message: role === 'nexus'
+        ? 'Preserve this locally reviewed guidance.\npersona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops'
+        : 'Old household and Communication refresh instructions.' },
+    state: { lastStatus: 'ok', nextRunAtMs: now + 60000 } });
+  for (const role of ['nexus', 'hearth']) {
+    for (const enabled of [true, false]) {
+      const before = { ...makeJob(role), enabled };
+      const original = structuredClone(before);
+      const plan = communicationCronPatch(before);
+      assert.equal(plan.status, 'update');
+      assert.equal(plan.request.id, before.id);
+      assert.equal(plan.request.expectedConfigRevision, before.configRevision);
+      assert.deepEqual(before, original, 'Planning is read-only');
+      const after = { ...before, ...plan.request.patch, configRevision: 'opaque-after',
+        payload: { ...before.payload, ...plan.request.patch.payload },
+        state: { lastStatus: 'ok', ...(role === 'nexus' && enabled ? { nextRunAtMs: now + 60000 } : {}) } };
+      assert(verifyCommunicationCronReadback(before, after, now));
+      assert.deepEqual(communicationCronPatch(after), { status: 'current', id: before.id });
+      assert.deepEqual(after.schedule, before.schedule);
+      assert.deepEqual(after.payload.toolsAllow, before.payload.toolsAllow);
+      if (role === 'nexus') {
+        assert.equal(after.enabled, enabled);
+        assert(after.payload.message.startsWith('Preserve this locally reviewed guidance.\n'));
+        assert.match(after.payload.message, /persona=nexus; boardId=communication; title=Communication/);
+        assert.match(after.payload.message, /messaging_readiness by exact name/);
+      } else {
+        assert.equal(after.enabled, false);
+        assert.match(after.payload.message, /refresh is retired/);
+        assert.doesNotMatch(after.payload.message, /persona=hearth;|presentation_publish_board/);
+      }
+      for (const change of [{ enabled: !after.enabled }, { agentId: 'worker' },
+        { configRevision: before.configRevision }, { delivery: { mode: 'announce' } },
+        { schedule: { ...after.schedule, expr: '0 * * * *' } },
+        { scheduledToolPolicy: { version: 1, mode: 'unreviewed' } },
+        { payload: { ...after.payload, toolsAllow: ['*'] } },
+        { state: { ...after.state, lastStatus: 'invented', runningAtMs: now } }]) {
+        assert.throws(() => verifyCommunicationCronReadback(before, { ...after, ...change }, now), /readback/);
+      }
+      if (after.enabled) assert.throws(() => verifyCommunicationCronReadback(before,
+        { ...after, state: { ...after.state, nextRunAtMs: now - 1 } }, now), /readback/);
+    }
+  }
+  const nexus = makeJob('nexus');
+  for (const change of [{ configRevision: '' }, { declarationKey: 'unrelated' }, { agentId: 'worker' },
+    { name: 'frost-private-hearth-boards' },
+    { delivery: { mode: 'announce' } }, { state: { runningAtMs: now } },
+    { schedule: { kind: 'every', everyMs: 86400000 } },
+    { payload: { ...nexus.payload, message: nexus.payload.message + '\n' + nexus.payload.message } },
+    { payload: { ...nexus.payload, message: nexus.payload.message
+      + '\npersona=nexus; boardId=communication; title=Unexpected target' } }]) {
+    assert.throws(() => communicationCronPatch({ ...nexus, ...change }), /Expected|ambiguous/);
+  }
 });
 check('Keeper delegates factual construction to source-backed native publication, not model reconstruction', () => {
   const job = buildNativeAutomation('keeper', { cron: '0 8 * * *' });

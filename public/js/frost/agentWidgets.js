@@ -179,7 +179,8 @@ export function agentRows(key, data) {
     );
   }
   const boards = boardRecords(data.boards?.boards)
-    ? data.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key) : null;
+    ? data.boards.boards.filter(board => canonicalAgentKey(board.agent_key) === key
+      && globalThis.SNFXBoardProducts.resolveLink(key, board.slug).role === key) : null;
   const publishedReports = boards?.filter(board => board.metadata?.profile_board !== true);
   const latest = publishedReports?.slice().sort((a, b) =>
     (Date.parse(b.published_at || b.updated_at) || 0) - (Date.parse(a.published_at || a.updated_at) || 0))[0];
@@ -433,6 +434,10 @@ export async function openAgentDestination(template, component, {
   boardView = 'actions',
   fetchImpl = globalThis.fetch,
 } = {}) {
+  if (template === 'command') {
+    const resolved = globalThis.SNFXBoardProducts.resolveLink(component, boardSlug);
+    component = resolved.role; boardSlug = resolved.slug;
+  }
   const gridActions = template === 'command' && component === 'grid';
   if (gridActions) { template = 'architecture'; component = null; }
   if (template === 'command' && component === 'hearth'

@@ -151,8 +151,8 @@ check('summary snapshot contains only bounded role categories', () => {
   );
   assert.strictEqual(summary, [
     '**NEXUS**',
-    '- Domain: Private and professional email, calendar, schedule, priorities, and commitments',
-    '- Capability classes: Commitment and task updates, Drafting, Messaging',
+    '- Domain: Private and professional email, calendar, schedule, priorities, commitments, and private Signal/WhatsApp communication',
+    '- Capability classes: Bounded investigation, Commitment and task updates, Drafting, Messaging',
     '- Integration classes: Private agent runtime, Work integration',
     '- Approval boundaries: Execution only with explicit approval, Observation and summarization, Preparation for owner review',
   ].join('\n'));

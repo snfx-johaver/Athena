@@ -106,8 +106,11 @@ async function main() {
     assert.equal((await get('grid', 'graphs-insights')).body.kpis[0].value, '0');
     const hearth = await get('hearth', 'household-pulse');
     assert.equal(hearth.status, 404, 'Home is a site section, not a canonical board evidence product');
-    const communication = await get('hearth', 'communication');
+    assert.equal((await get('hearth', 'communication')).status, 404);
+    const communication = await get('nexus', 'communication');
     assert.equal(communication.status, 200);
+    assert.match(communication.body.sections[0].detail, /NEXUS channels.inspect/);
+    assert.deepEqual(communication.body.kpis, []);
     executive(communication);
     const pulse = await get('pulse', 'wellbeing-trends');
     assert.deepEqual(homeOptions, { environmentOnly: true });

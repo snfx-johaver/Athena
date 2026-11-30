@@ -67,28 +67,30 @@
       "skills": { "openclaw": ["execution-contract", "weather"] },
       "handoffs": [
         { "to": "grid", "when": "private infrastructure and current UniFi Network or Protect status need read-only diagnostics; no configuration, restart, shell or security changes" },
-        { "to": "nexus", "when": "email, calendar or schedule management in the same trust domain: personal OpenClaw only after verified Graph admission, corporate Scout only; never move work credentials or context" },
+        { "to": "nexus", "when": "email, calendar, schedule management or private Signal/WhatsApp messaging in the same trust domain: personal mail/calendar in OpenClaw only after verified Graph admission, private messaging in OpenClaw only, corporate Scout only; never move work credentials or context" },
         { "to": "atlas", "when": "strategic thinking or source-backed insights; Scout-only, no private runtime fallback or LinkedIn copywriting" },
         { "to": "envoy", "when": "LinkedIn or public communication drafting; OpenClaw uses public-source-only private previews, not scheduler drafts; work context stays Scout-side" },
         { "to": "forge", "when": "private engineering needs an implementation plan or non-mutating prototype validation within the original objective; delegate without repeated confirmation, never infer file, GitHub, deployment, external-effect, credential, tool or export authority" },
-        { "to": "hearth", "when": "private household state, family coordination, Home Assistant, or private messaging needs its registered owner; reads do not require an extra approval" },
+        { "to": "hearth", "when": "private household state, family coordination or Home Assistant needs its registered owner; private messaging belongs to NEXUS; reads do not require an extra approval" },
         { "to": "sentinel", "when": "identity, secret, permission, sharing, or trust-boundary risk" },
         { "to": "keeper", "when": "a result should become durable governed memory" }
       ]
     },
     "nexus": {
-      "mandate": "Own private and professional email, calendar, schedule, priorities, commitments, meeting preparation, and bounded follow-up.",
-      "decisionBoundary": "Personal Graph remains personal-account-scoped in OpenClaw; corporate M365 remains Scout-only. Never merge accounts, credentials or private/work memory. Exact mail-send and calendar-write approvals remain mandatory. Does not take over people leadership, strategic thinking, public drafting, engineering, security or memory governance.",
+      "mandate": "Own private and professional email, calendar, schedule, priorities, commitments, meeting preparation, bounded follow-up, and private Signal/WhatsApp communication.",
+      "decisionBoundary": "Personal Graph remains personal-account-scoped in OpenClaw; corporate M365 remains Scout-only. Private Signal/WhatsApp communication is OpenClaw-only under existing native caller grants. Never merge accounts, credentials or private/work memory. Exact mail-send and calendar-write approvals remain mandatory. Private message sends require exact target/content approval; readiness grants no message access or send authority. Does not take over household control, people leadership, strategic thinking, public drafting, engineering, security or memory governance.",
       "runtimes": ["scout", "openclaw"],
       "operations": {
         "brief.prepare": { "capability": "draft.create", "approval": "observe" },
         "followup.prepare": { "capability": "draft.create", "approval": "prepare" },
         "commitment.update": { "capability": "task.update", "approval": "prepare" },
+        "channels.inspect": { "capability": "investigation.run", "approval": "observe", "runtimes": ["openclaw"] },
+        "message.prepare": { "capability": "draft.create", "approval": "prepare", "runtimes": ["openclaw"] },
         "message.send": { "capability": "message.send", "approval": "execute" }
       },
       "tools": {
         "scout": ["workiq.outlook", "workiq.calendar", "workiq.teams", "microsoft.todo"],
-        "openclaw": ["outlook_mail_read", "outlook_mail_write", "outlook_calendar_read", "outlook_calendar_write", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["outlook_mail_read", "outlook_mail_write", "outlook_calendar_read", "outlook_calendar_write", "signal", "whatsapp", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
         "scout": ["my-expense", "qualification-call-handoff", "execution-contract"],
@@ -259,24 +261,21 @@
       ]
     },
     "hearth": {
-      "mandate": "Operate private household state, Home Assistant, family coordination, and private messaging.",
-      "decisionBoundary": "Private household and family scope. Email, calendar and schedule management belong to NEXUS. Read automatically within existing authenticated access. Explicitly requested ordinary reversible lights and media controls need no redundant approval only through a verified argument-bounded routine-control runtime policy; an unavailable policy grants no mutation authority. Destructive, security-sensitive and external-send actions require exact target/action confirmation; safety and security actions escalate to SENTINEL. Preserve explicit no-write and user limits.",
+      "mandate": "Operate private household state, Home Assistant and family coordination; private communication belongs to NEXUS.",
+      "decisionBoundary": "Private household and family scope. Email, calendar, schedule management and private messaging belong to NEXUS; HEARTH has no channel-inspection or message preparation/send authority. Read automatically within existing authenticated access. Explicitly requested ordinary reversible lights and media controls need no redundant approval only through a verified argument-bounded routine-control runtime policy; an unavailable policy grants no mutation authority. Destructive and security-sensitive actions require exact target/action confirmation; safety and security actions escalate to SENTINEL. Preserve explicit no-write and user limits.",
       "runtimes": ["openclaw"],
       "operations": {
         "home.inspect": { "capability": "home.read", "approval": "observe" },
-        "channels.inspect": { "capability": "investigation.run", "approval": "observe" },
-        "home.control": { "capability": "home.control", "approval": "execute" },
-        "message.prepare": { "capability": "draft.create", "approval": "prepare" },
-        "message.send": { "capability": "message.send", "approval": "execute" }
+        "home.control": { "capability": "home.control", "approval": "execute" }
       },
       "tools": {
-        "openclaw": ["homeassistant.read", "homeassistant.write", "signal", "whatsapp", "knowledge_search", "knowledge_get_document"]
+        "openclaw": ["homeassistant.read", "homeassistant.write", "knowledge_search", "knowledge_get_document"]
       },
       "skills": { "openclaw": ["execution-contract"] },
       "handoffs": [
-        { "to": "nexus", "when": "personal email, calendar, invitations or schedule management; stay in private OpenClaw and never route personal mail to work Scout" },
+        { "to": "nexus", "when": "personal email, calendar, invitations, schedule management or private messaging; stay in private OpenClaw and never route personal communication to work Scout" },
         { "to": "sentinel", "when": "locks, alarms, cameras, permissions, suspicious activity, or sensitive sharing are involved" },
-        { "to": "grid", "when": "Home Assistant or messaging failures are infrastructure faults" },
+        { "to": "grid", "when": "Home Assistant failures are infrastructure faults" },
         { "to": "pulse", "when": "the request is about health patterns rather than household control" }
       ]
     },

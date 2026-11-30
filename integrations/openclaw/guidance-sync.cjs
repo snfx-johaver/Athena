@@ -171,6 +171,73 @@ function verifyCronReadback(before, after, message) {
   return true;
 }
 
+function communicationCronPatch(job) {
+  const { DOMAIN_SOURCE_GUIDANCE } = require('./frost-core/automations.cjs');
+  const declaration = job?.declarationKey || job?.name;
+  const role = declaration === 'frost-private-nexus-boards' ? 'nexus'
+    : declaration === 'frost-private-hearth-boards' ? 'hearth' : null;
+  if (!role || !job.id || !job.configRevision || job.agentId !== 'main'
+      || (job.declarationKey && /^frost-private-(hearth|nexus)-boards$/.test(job.name)
+        && job.name !== job.declarationKey)
+      || job.sessionTarget !== 'isolated' || job.delivery?.mode !== 'none'
+      || typeof job.enabled !== 'boolean' || job.payload?.kind !== 'agentTurn'
+      || typeof job.payload.message !== 'string' || !job.payload.message.trim()
+      || job.schedule?.kind !== 'cron' || typeof job.schedule.expr !== 'string' || !job.schedule.expr.trim()
+      || typeof job.schedule.tz !== 'string' || !job.schedule.tz
+      || job.state?.runningAtMs) {
+    throw new Error('Expected an idle revisioned private HEARTH/NEXUS board job with an explicit schedule and no delivery');
+  }
+  new Intl.DateTimeFormat('en', { timeZone: job.schedule.tz }).format();
+  let message;
+  if (role === 'hearth') {
+    message = 'This HEARTH board refresh is retired. Household readings live in the Home site section. '
+      + 'Communication is published only by the existing NEXUS refresh. '
+      + 'Do not read sources, publish boards, send messages, change grants or create schedules. Report this job as retired.';
+  } else {
+    const brief = 'persona=nexus; boardId=daily-brief; title=Daily Brief + Open Loops';
+    const communication = 'persona=nexus; boardId=communication; title=Communication';
+    message = job.payload.message;
+    const targets = message.split(/\r?\n/).filter(line => /^persona=/.test(line));
+    if (targets.filter(line => line === brief).length !== 1
+        || message.split(brief).length !== 2 || message.split(communication).length > 2
+        || targets.some(line => line !== brief && line !== communication)
+        || /persona=hearth;|boardId=household-pulse;/.test(message)) {
+      throw new Error('Missing or ambiguous installed NEXUS board targets; inspect the actual job before migration');
+    }
+    if (!message.includes(communication)) message = replaceExact(message, brief, `${brief}\n${communication}`);
+    if (!message.includes(DOMAIN_SOURCE_GUIDANCE.nexus)) {
+      message = replaceExact(message, brief, `${DOMAIN_SOURCE_GUIDANCE.nexus}\n${brief}`);
+    }
+  }
+  const enabled = role === 'hearth' ? false : job.enabled;
+  if (message === job.payload.message && enabled === job.enabled) return { status: 'current', id: job.id };
+  const request = message === job.payload.message
+    ? { id: job.id, expectedConfigRevision: job.configRevision, patch: {} }
+    : cronMessagePatch(job, message);
+  if (enabled !== job.enabled) request.patch.enabled = enabled;
+  return { status: 'update', request };
+}
+
+function verifyCommunicationCronReadback(before, after, now = Date.now()) {
+  const plan = communicationCronPatch(before);
+  if (plan.status !== 'update') throw new Error('No Communication automation update was planned');
+  const { patch } = plan.request;
+  const expected = { ...before, ...patch, payload: { ...before.payload, ...patch.payload } };
+  const definition = job => {
+    const { configRevision, updatedAtMs, state, ...rest } = job;
+    const { nextRunAtMs, ...receipts } = state || {};
+    return { ...rest, state: receipts };
+  };
+  if (!after?.configRevision || after.configRevision === before.configRevision
+      || after.state?.runningAtMs || !isDeepStrictEqual(definition(after), definition(expected))
+      || (expected.enabled && (!Number.isFinite(after.state?.nextRunAtMs) || after.state.nextRunAtMs <= now))
+      || (!expected.enabled && after.state?.nextRunAtMs !== undefined)
+      || communicationCronPatch(after).status !== 'current') {
+    throw new Error('Communication automation readback or preserved scheduling/authority failed');
+  }
+  return true;
+}
+
 function assertOwnerIdle(pages, status, expectedPid) {
   if (!pages.length || !Number.isInteger(expectedPid) || status.pid !== expectedPid) {
     throw new Error('Unknown or changed runtime identity');
@@ -233,6 +300,7 @@ async function applyFiles({ files, read, write, idle, backup, verifySources }) {
 
 module.exports = {
   digest, readSources, project, verifyProjection, replaceExact, appendNativeDeferredToolContract, patchRoutingGuidance,
-  refreshSnapshot, cronMessagePatch, verifyCronReadback, assertOwnerIdle, applyFiles,
+  refreshSnapshot, cronMessagePatch, verifyCronReadback, communicationCronPatch, verifyCommunicationCronReadback,
+  assertOwnerIdle, applyFiles,
   compactWorkingGuidance, workingGuidanceSelections, WORKING_GUIDANCE_INSTRUCTIONS,
 };

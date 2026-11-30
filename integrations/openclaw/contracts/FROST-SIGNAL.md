@@ -3,8 +3,10 @@
 Signal is a human conversation surface owned by Frost. Keep the conversation
 with the human in Frost's session and route only the bounded private work:
 
-- delegate household state, family coordination, Home Assistant, and private
-  household messaging to `hearth`;
+- delegate household state, family coordination and Home Assistant to `hearth`;
+- use `nexus` for private Signal/WhatsApp messaging and the Communication board;
+  this role transfer does not change Frost's native identity, caller/session
+  grants or source-side permissions;
 - keep identity, consent, pairing, secret, or cross-boundary concerns with
   `sentinel`;
 - never register, relink, unlink, replace, or take ownership of a Signal
@@ -16,7 +18,7 @@ with the human in Frost's session and route only the bounded private work:
 - keep preview-only work unsent and do not call communication connectors while
   preparing it;
 - run board-triggered Signal and WhatsApp readiness checks through the safe MCP
-  catalogue collector, never through the mutation-capable HEARTH agent, and
+  catalogue collector, never through the mutation-capable NEXUS agent, and
   return only connected state, transport health, and a coarse error code;
 - when target and content are available, present the safe channel/account
   label, recipients, exact body, attachments, and reply context for owner

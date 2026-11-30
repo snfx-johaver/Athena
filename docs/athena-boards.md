@@ -200,7 +200,7 @@ Attention and result lists use compact one- or two-line rows with inline status,
 source/action links and follow-up controls. Repeated title/description text is
 shown once; expanding a follow-up retains the complete context and reviewed prompt.
 
-Canonical GRID, HEARTH Communication, KEEPER Knowledge Source Browser, PULSE and
+Canonical GRID, NEXUS Communication, KEEPER Knowledge Source Browser, PULSE and
 ENVOY Social Engagement boards reuse only existing strict operational actions,
 with exact private visibility, role and OpenClaw runtime checks at catalogue and
 preparation boundaries, including previously stored action items. Owner feedback
@@ -262,7 +262,42 @@ standalone Frost. Saved `frostBoard=openclaw-hearth-presentation-household-pulse
 links open Home instead. If Home is missing, hidden or ambiguous, navigation
 reports that rather than guessing a destination. Household Pulse is no longer
 an automation output or a canonical board; retained board history is not deleted.
-HEARTH Communication remains a board.
+
+## NEXUS Communication
+
+Communication is a private **NEXUS** board alongside Daily Brief + Open Loops,
+with canonical identity `openclaw-nexus-presentation-communication`. NEXUS owns
+Signal/WhatsApp channel inspection and message preparation/send operations;
+HEARTH retains Home Assistant and household responsibilities, not messaging
+tools or operations. Agent widgets use the same catalogue and execution
+contracts, so Communication and its inspection action appear under NEXUS.
+Saved HEARTH Communication and legacy channel-board links resolve to the NEXUS
+product; old reports and receipts remain retained history, not active controls.
+
+This transfer does not expand native authority. Frost remains the native acting
+agent; personas are contextual lenses, not new identities. Existing exact
+caller/session grants, private/work isolation and target/content send approval
+remain mandatory. Cron readiness reads only the bounded connection flag and
+never gains private message-history or send permission.
+
+For an existing deployment, update the app and installed native publisher/core
+guidance together through their supported, separately owned update paths.
+Refreshing source defaults does not rewrite installed jobs: disable the retired
+HEARTH board job and revision-guard the existing NEXUS message using
+`communicationCronPatch` from `integrations/openclaw/guidance-sync.cjs`.
+It retires HEARTH's payload as well as disabling it, and adds the Communication
+target/readiness guidance to NEXUS without replacing local guidance.
+Apply only a returned `status: update` request through native `cron.update`;
+`status: current` is an explicitly verified no-op. Use
+`verifyCommunicationCronReadback` against the fresh native result.
+Preserve the actual cadence, time zone, NEXUS enabled state, agent identity,
+tool policy, delivery settings and existing run receipts. Inventory all native
+job pages first, including disabled jobs; detect duplicate declarations and
+inspect any additional job still referring to retired HEARTH products rather
+than treating a scoped list as complete. Wait for affected runs and global
+mutation lanes to drain before changing definitions. Read back the exact definition, publish and
+verify the new NEXUS target before considering the transfer live; do not delete
+history, recreate grants or run a real send to test it.
 
 ## Architecture products
 
@@ -271,9 +306,9 @@ HEARTH Communication remains a board.
 | SENTINEL | Risk & Assurance; Boundary Watch | Risk & Assurance; Boundary Watch |
 | CURATOR | - | Media Pulse (link to existing Media) |
 | GRID | - | Infra Pulse; Topology, trends & causal insights |
-| HEARTH | - | Home (site section); Communication (board) |
+| HEARTH | - | Home (site section) |
 | ATLAS | CTO Pulse; Learning & readiness | - |
-| NEXUS | Daily Brief + Open Loops | Daily Brief + Open Loops |
+| NEXUS | Daily Brief + Open Loops | Daily Brief + Open Loops; Communication |
 | HUB | Team Pulse; Hub Progress; Personal goals & insights | - |
 | FORGE | Repository status | Build & Delivery; Repository status |
 | KEEPER | Data, Models & Governance; Knowledge Source Browser | Data, Models & Governance; Knowledge Source Browser |

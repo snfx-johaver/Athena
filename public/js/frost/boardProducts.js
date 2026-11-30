@@ -4,9 +4,9 @@
     sentinel: [['risk-assurance', 'Risk & Assurance', 'private work', 'sentinel-status'], ['boundary-watch', 'Boundary Watch', 'private work', 'sentinel-boundary-watch']],
     curator: [['media-pulse', 'Media Pulse', 'private']],
     grid: [['actions', 'Infrastructure Actions', 'private']],
-    hearth: [['household-pulse', 'Home', 'private'], ['communication', 'Communication', 'private']],
+    hearth: [['household-pulse', 'Home', 'private']],
     atlas: [['cto-pulse', 'CTO Pulse', 'work', 'atlas-cto-radar'], ['learning-readiness', 'Learning & readiness', 'work', 'atlas-learning-readiness']],
-    nexus: [['daily-brief', 'Daily Brief + Open Loops', 'private work', 'nexus-daily-brief']],
+    nexus: [['daily-brief', 'Daily Brief + Open Loops', 'private work', 'nexus-daily-brief'], ['communication', 'Communication', 'private']],
     hub: [['team-pulse', 'Team Pulse', 'work', 'hub-one-on-one-prep'], ['hub-progress', 'Hub Progress', 'work', 'hub-progress'], ['personal-goals', 'Personal goals & insights', 'work']],
     forge: [['build-delivery', 'Build & Delivery', 'private'], ['repository-status', 'Repository status', 'private work']],
     keeper: [['source-coverage', 'Data, Models & Governance', 'private work'], ['knowledge-browser', 'Knowledge Source Browser', 'private work', 'keeper-reflection-digest']],
@@ -37,8 +37,13 @@
   function title(board) {
     return find(board)?.title || board.title || board.slug;
   }
+  function resolveLink(role, boardSlug) {
+    return ['openclaw-hearth-presentation-communication', 'openclaw-hearth-channels'].includes(boardSlug)
+      ? { role: 'nexus', slug: slug('nexus', 'communication', 'private') }
+      : { role, slug: boardSlug };
+  }
   const retiredRoles = Object.freeze(['governance', 'mcp']);
-  const api = Object.freeze({ definitions, retiredRoles, slug, find, title });
+  const api = Object.freeze({ definitions, retiredRoles, slug, find, title, resolveLink });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXBoardProducts = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);
