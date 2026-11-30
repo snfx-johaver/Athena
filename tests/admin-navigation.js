@@ -360,6 +360,106 @@ test('page controls live under Content and visual controls under Layout & Theme'
   assert.match(css, /\.admin-topnav > a\s*\{[^}]*flex-shrink: 0;[^}]*white-space: nowrap/);
 });
 
+test('menu images use safe defaults and preserve an explicit removal', () => {
+  const images = require('../public/utils/navigationImages');
+  for (const [template, name] of [
+    ['kometa', 'curator-tag.png'], ['architecture', 'grid-tag.png'],
+    ['heart', 'heart-tag.png'], ['social', 'envoy.png'],
+  ]) {
+    assert.equal(images.imageFor({ id: 'custom-id', template }), '/images/agents/' + name);
+    assert.equal(images.imageFor({ id: template, template: 'builtin' }), '/images/agents/' + name);
+    assert.equal(images.imageFor({ template, navImage: '' }), '');
+    assert.equal(images.imageFor({ template, navImage: '/images/agents/atlas.png' }), '/images/agents/atlas.png');
+  }
+  assert.equal(images.imageFor({ template: 'constructor', id: '__proto__' }), '');
+  assert.equal(images.imageFor({ template: 'social', navImage: 'https://other.invalid/image.png' }), '');
+  for (const source of [html, publicHtml]) {
+    assert(source.includes('/utils/navigationImages.js?v=1'));
+    assert(source.indexOf('/utils/navigationImages.js') < source.indexOf(source === html ? '/js/admin.js?' : '/js/app.js?'));
+  }
+});
+
+test('menu image buttons precede order and draft images survive row edits and saves', () => {
+  const lift = name => {
+    const source = js.match(new RegExp('^  function ' + name + '\\([^\\n]*\\) \\{[\\s\\S]*?^  }', 'm'));
+    assert(source, 'shipped ' + name + ' function is present');
+    return source[0];
+  };
+  const row = {
+    dataset: { pageId: 'example', pageTemplate: 'custom', pageImage: '/images/agents/envoy.png' },
+    querySelector(selector) {
+      return selector === '.page-label' ? { textContent: 'Example' } : { classList: { contains: () => true } };
+    },
+  };
+  const container = { innerHTML: '', querySelectorAll: () => [] };
+  const context = {
+    window: { SNFXNavigationImages: require('../public/utils/navigationImages') },
+    document: {
+      querySelectorAll: () => [row],
+      getElementById: id => id === 'page-manager' ? container : null,
+    },
+    pageDisplayLabel: label => label,
+    escapeHtml: text => String(text).replace(/"/g, '&quot;'),
+    pageIcons: {}, pageTemplateIcons: {}, pageTemplateName: name => name,
+    AUTH_LOCKED_TEMPLATES: new Set(), builtinPages: new Set(),
+    initPageDrag() {}, storedSections: {}, customEditors: {}, currentCustomPages: {},
+    sectionFields: () => ({ title: true, body: true }),
+  };
+  vm.createContext(context);
+  vm.runInContext(lift('getPageData') + '\n' + lift('renderPageManager') + '\n' + lift('buildSectionPayload')
+    + '\nthis.pages = getPageData(); renderPageManager(pages); this.saved = buildSectionPayload(pages[0], 0);', context);
+  assert.equal(context.saved.navImage, row.dataset.pageImage);
+  assert(container.innerHTML.indexOf('data-image-page="example"') < container.innerHTML.indexOf('title="Move up"'));
+  assert(container.innerHTML.includes('data-page-image="/images/agents/envoy.png"'));
+  row.dataset.pageImage = '';
+  vm.runInContext('this.saved = buildSectionPayload(getPageData()[0], 0)', context);
+  assert.equal(context.saved.navImage, '', 'removal reaches the shared per-section and whole-document payload builder');
+});
+
+test('desktop and mobile menu images precede labels without exposing private links', () => {
+  const app = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
+  const helper = app.match(/^  function prependNavigationImage\([^\n]*\) \{[\s\S]*?^  }/m)?.[0];
+  const start = app.indexOf('    const navLinks = document.querySelector');
+  const end = app.indexOf('    // Hero section', start);
+  assert(helper && start !== -1 && end > start, 'exercise actual public renderer and both navigation loops');
+  const makeNode = tag => ({
+    tag, children: [], dataset: {}, attributes: {}, classes: [],
+    classList: { add(...names) { this.owner.classes.push(...names); } },
+    setAttribute(name, value) { this.attributes[name] = value; },
+    addEventListener(name, callback) { this[name] = callback; },
+    prepend(child) { this.children.unshift(child); },
+    appendChild(child) { this.children.push(child); },
+    querySelectorAll() { return []; },
+    remove() { this.removed = true; },
+  });
+  const desktop = makeNode('nav');
+  const mobile = makeNode('div');
+  const context = {
+    window: { SNFXNavigationImages: require('../public/utils/navigationImages') }, console,
+    sections: [
+      { id: 'social', label: 'Social', visible: true },
+      { id: 'heart', label: 'Home', visible: true, authOnly: true },
+      { id: 'hidden', label: 'Hidden', visible: false },
+      { id: 'plain', label: 'Plain', visible: true, navImage: '' },
+    ],
+    sectionDisplayLabel: section => section.label,
+    document: {
+      querySelector: () => desktop, getElementById: () => mobile,
+      createElement(tag) { const node = makeNode(tag); node.classList.owner = node; return node; },
+    },
+  };
+  vm.runInNewContext(helper + '\n' + app.slice(start, end), context);
+  for (const [nav, privateClass] of [[desktop, 'nav-admin'], [mobile, 'mobile-admin']]) {
+    assert.deepEqual(nav.children.map(link => link.textContent), ['Social', 'Home', 'Plain']);
+    assert.equal(nav.children[0].children[0].src, '/images/agents/envoy.png');
+    assert.equal(nav.children[0].children[0].alt, '');
+    assert.equal(nav.children[0].children[0].attributes['aria-hidden'], 'true');
+    assert(nav.children[1].classes.includes(privateClass) && nav.children[1].classes.includes('hidden'));
+    assert.equal(nav.children[2].children.length, 0);
+  }
+  assert.match(navigationCss, /a:not\(\.hidden\):has\(\.nav-item-image\)/);
+});
+
 test('admin navigation assets are cache-busted together', () => {
   assert(Number(html.match(/\/css\/admin\.css\?v=(\d+)/)?.[1]) >= 40);
   assert(Number(html.match(/\/js\/admin\.js\?v=(\d+)/)?.[1]) >= 92);

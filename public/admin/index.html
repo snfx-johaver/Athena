@@ -20,9 +20,9 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=4" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=56" />
+  <link rel="stylesheet" href="/css/admin.css?v=57" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=3" />
-  <link rel="stylesheet" href="/ui/styles/navigation.css?v=6" />
+  <link rel="stylesheet" href="/ui/styles/navigation.css?v=7" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
   <link rel="stylesheet" href="/ui/styles/code-rain.css?v=1" />
   <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=2" />
@@ -505,7 +505,7 @@
         <h2>Pages &amp; Order</h2>
         <p class="panel-desc">Manage public-site layout, section visibility, access and page templates. Edit page text in Content.</p>
         <div class="content-block">
-          <p class="block-desc">Toggle visibility and drag to reorder sections. Hero is always shown first. Saving includes pending page-content edits.</p>
+          <p class="block-desc">Choose menu images, toggle visibility and drag to reorder sections. Images appear before the menu label on desktop and mobile. Hero is always shown first. Saving includes pending page-content edits.</p>
           <div id="page-manager" class="page-manager"></div>
           <button class="btn btn-secondary" id="add-page-btn">+ Add Page</button>
           <button class="btn btn-primary" id="save-layout-btn">Save Layout &amp; Content</button>
@@ -2501,6 +2501,7 @@
   <!-- Admin application -->
   <script src="/utils/linkedinFormatter.js?v=2"></script>
   <script src="/utils/linkUrl.js?v=1"></script>
+  <script src="/utils/navigationImages.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
   <script src="/utils/writingAssistant.js?v=3"></script>
@@ -2510,7 +2511,7 @@
   <script src="/utils/siteTime.js?v=1"></script>
   <script src="/js/frost/persona.js?v=6"></script>
   <script src="/js/account-security.js?v=3"></script>
-  <script src="/js/admin.js?v=148"></script>
+  <script src="/js/admin.js?v=149"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

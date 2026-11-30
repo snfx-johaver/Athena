@@ -1642,6 +1642,7 @@
       visible: s.visible,
       authOnly: s.authOnly || false,
       template: s.template,
+      navImage: window.SNFXNavigationImages.imageFor(s),
     }));
     renderPageManager(pageList);
 
@@ -1905,6 +1906,7 @@
           <span class="page-header-label">Section</span>
         </div>
         <div class="page-row-right">
+          <span class="page-header-col page-col-image">Image</span>
           <span class="page-header-col page-col-move">Order</span>
           <span class="page-header-col page-col-vis">Visible</span>
           <span class="page-header-col page-col-auth">Admin</span>
@@ -1912,14 +1914,21 @@
         </div>
       </div>
     ` + pages.map((p, i) => `
-      <div class="page-row${p.visible ? '' : ' page-hidden'}" data-page-id="${escapeHtml(p.id)}" data-page-template="${escapeHtml(p.template || '')}" data-page-authonly="${p.authOnly ? '1' : ''}" data-page-idx="${i}" draggable="true">
+      <div class="page-row${p.visible ? '' : ' page-hidden'}" data-page-id="${escapeHtml(p.id)}" data-page-template="${escapeHtml(p.template || '')}" data-page-authonly="${p.authOnly ? '1' : ''}" data-page-image="${escapeHtml(window.SNFXNavigationImages.imageFor(p))}" data-page-idx="${i}" draggable="true">
         <div class="page-row-left">
           <span class="page-drag-handle" title="Drag to reorder">⠿</span>
-          <span class="page-icon">${pageIcons[p.id] || pageTemplateIcons[p.template] || '📄'}</span>
+          <span class="page-icon">${window.SNFXNavigationImages.imageFor(p)
+            ? `<img src="${escapeHtml(window.SNFXNavigationImages.imageFor(p))}" alt="" width="24" height="24" />`
+            : pageIcons[p.id] || pageTemplateIcons[p.template] || '📄'}</span>
           <span class="page-label">${escapeHtml(p.label)}</span>
           ${p.template ? `<span class="page-template-badge">${escapeHtml(pageTemplateName(p.template))}</span>` : ''}
         </div>
         <div class="page-row-right">
+          <div class="page-col-image">
+            <button type="button" class="btn-icon page-image-button" data-image-page="${escapeHtml(p.id)}" title="Change menu image" aria-label="Change menu image for ${escapeHtml(p.label)}">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="8" r="1"/><path d="m3 17 6-6 4 4 3-3 5 5"/></svg>
+            </button>
+          </div>
           <div class="page-col-move">
             <button class="btn-icon" title="Move up" onclick="movePageUp(${i})"${i === 0 ? ' disabled' : ''}>▲</button>
             <button class="btn-icon" title="Move down" onclick="movePageDown(${i})"${i === pages.length - 1 ? ' disabled' : ''}>▼</button>
@@ -1947,6 +1956,9 @@
 
     // Wire up drag-and-drop
     initPageDrag(container, pages);
+    container.querySelectorAll('[data-image-page]').forEach(button => {
+      button.addEventListener('click', () => openPageImagePicker(button.dataset.imagePage));
+    });
 
     // Wire click-to-scroll on page labels
     container.querySelectorAll('.page-row[data-page-id] .page-row-left').forEach(left => {
@@ -2041,10 +2053,146 @@
         label: row.querySelector('.page-label').textContent,
         visible: row.querySelector('.btn-eye') ? row.querySelector('.btn-eye').classList.contains('active') : true,
         authOnly: row.querySelector('.btn-lock') ? row.querySelector('.btn-lock').classList.contains('active') : false,
+        navImage: row.dataset.pageImage || '',
       };
       if (row.dataset.pageTemplate) data.template = row.dataset.pageTemplate;
       return data;
     });
+  }
+
+  async function openPageImagePicker(pageId) {
+    const page = getPageData().find(item => item.id === pageId);
+    if (!page) return;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'page-image-dialog';
+    dialog.setAttribute('aria-labelledby', 'page-image-title');
+    dialog.innerHTML = `
+      <h3 id="page-image-title"></h3>
+      <p class="form-hint">Choose from the shared agent image library, upload a PNG, JPEG or WebP (up to 5 MB), or remove the image. Save Layout &amp; Content to publish.</p>
+      <div class="page-image-options" role="group" aria-label="Menu images"></div>
+      <p class="status-msg" role="status"></p>
+      <div class="page-image-actions">
+        <button type="button" class="btn btn-secondary" data-upload>Upload image</button>
+        <input type="file" accept="image/png,image/jpeg,image/webp" hidden />
+        <button type="button" class="btn btn-secondary" data-cancel>Cancel</button>
+        <button type="button" class="btn btn-primary" data-apply>Use image</button>
+      </div>`;
+    dialog.querySelector('h3').textContent = 'Menu image - ' + page.label;
+    const options = dialog.querySelector('.page-image-options');
+    const status = dialog.querySelector('[role="status"]');
+    const upload = dialog.querySelector('[data-upload]');
+    const input = dialog.querySelector('input');
+    const apply = dialog.querySelector('[data-apply]');
+    let selected = page.navImage;
+    let uploading = false;
+    function message(text, error = false) {
+      status.textContent = text;
+      status.className = 'status-msg' + (error ? ' error' : '');
+    }
+    function addOption(url, name) {
+      if (Array.from(options.children).some(option => option.dataset.image === url)) return;
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'page-image-option';
+      button.dataset.image = url;
+      button.setAttribute('aria-pressed', String(url === selected));
+      if (url) {
+        const image = document.createElement('img');
+        image.src = url;
+        image.alt = '';
+        image.width = 48;
+        image.height = 48;
+        image.addEventListener('error', () => {
+          button.disabled = true;
+          if (selected === url) apply.disabled = true;
+          message('Could not load ' + name + '. Choose another image or upload a replacement.', true);
+        });
+        button.appendChild(image);
+      }
+      const label = document.createElement('span');
+      label.textContent = name;
+      button.appendChild(label);
+      button.addEventListener('click', () => {
+        selected = url;
+        apply.disabled = uploading;
+        options.querySelectorAll('button').forEach(item =>
+          item.setAttribute('aria-pressed', String(item === button)));
+      });
+      options.appendChild(button);
+    }
+    addOption('', 'No image');
+    if (selected) addOption(selected, selected.split('/').pop());
+    apply.addEventListener('click', () => {
+      const pages = getPageData();
+      const current = pages.find(item => item.id === pageId);
+      if (!current) { message('This page was removed. Close the picker and reload the layout.', true); return; }
+      current.navImage = selected;
+      renderPageManager(pages);
+      const layoutStatus = document.getElementById('layout-status');
+      layoutStatus.className = 'status-msg';
+      layoutStatus.textContent = 'Menu image updated. Save Layout & Content to publish the change.';
+      dialog.close();
+    });
+    dialog.querySelector('[data-cancel]').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => {
+      dialog.remove();
+      document.querySelectorAll('[data-image-page]').forEach(button => {
+        if (button.dataset.imagePage === pageId) button.focus();
+      });
+    }, { once: true });
+    upload.addEventListener('click', () => input.click());
+    input.addEventListener('change', async () => {
+      const file = input.files[0];
+      if (!file) return;
+      uploading = true;
+      upload.disabled = true;
+      apply.disabled = true;
+      try {
+        if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('Choose a PNG, JPEG or WebP image.');
+        if (file.size > 5 * 1024 * 1024) throw new Error('Image must be no larger than 5 MB.');
+        message('Uploading image...');
+        if (!csrfToken) await fetchCsrf();
+        const response = await fetch('/api/instance/admin/navigation/images/uploads', {
+          method: 'POST',
+          headers: { ...headers(), 'Content-Type': 'application/octet-stream',
+            'X-Upload-Mime': file.type, 'X-Upload-Name': encodeURIComponent(file.name) },
+          body: file,
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || 'Image upload failed.');
+        if (!window.SNFXNavigationImages.valid(result.asset?.url) || !result.asset?.url) {
+          throw new Error('Upload did not return a valid image-library URL.');
+        }
+        selected = result.asset.url;
+        options.querySelectorAll('button').forEach(button => button.setAttribute('aria-pressed', 'false'));
+        addOption(selected, file.name);
+        message('Image uploaded. Choose Use image, then save the layout to publish.');
+      } catch (error) {
+        message(error.message || 'Image upload failed.', true);
+      } finally {
+        uploading = false;
+        upload.disabled = false;
+        apply.disabled = Array.from(options.children).some(option =>
+          option.dataset.image === selected && option.disabled);
+        input.value = '';
+      }
+    });
+    document.body.appendChild(dialog);
+    dialog.showModal();
+    message('Loading image library...');
+    try {
+      const response = await fetch('/api/instance/admin/navigation/images', { cache: 'no-store' });
+      const result = await response.json();
+      if (!response.ok || !Array.isArray(result.images)) throw new Error(result.error || 'Image library unavailable.');
+      if (!dialog.isConnected) return;
+      result.images.forEach(image => {
+        if (image.url && window.SNFXNavigationImages.valid(image.url)) addOption(image.url, image.name);
+      });
+      if (selected && !result.images.some(image => image.url === selected)) addOption(selected, 'Current image');
+      if (status.textContent === 'Loading image library...') message('');
+    } catch (error) {
+      if (dialog.isConnected) message(error.message || 'Image library unavailable.', true);
+    }
   }
 
   window.movePageUp = function(idx) {
@@ -2706,6 +2854,7 @@
       authOnly: page.authOnly || false,
       sortOrder: i,
       template: page.template || (builtinPages.has(page.id) ? 'builtin' : 'text'),
+      navImage: page.navImage,
       title: '',
       body: '',
     };

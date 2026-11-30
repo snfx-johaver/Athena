@@ -72,6 +72,19 @@ async function testBuiltInAssetAliases() {
     }
     assert.equal((await fetch(base + '/images/fox-head-3d-4.png')).status, 404);
     assert.equal((await fetch(base + '/images/fox-head-3d-2.png/extra')).status, 404);
+    for (const [alias, canonical] of [
+      ['/images/agents/curator-tag.png', '/images/agents/curator.png'],
+      ['/images/agents/grid-tag.png', '/images/agents/grid.png'],
+      ['/images/agents/heart-tag.png', '/images/agents/hearth.png'],
+    ]) {
+      const response = await fetch(base + alias);
+      assert.equal(response.status, 200);
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), fs.readFileSync(path.join(publicDir, canonical)));
+      const files = fs.readdirSync(path.join(publicDir, 'images', 'agents'));
+      assert(includeAssetAliases(files, 'images/agents').includes(path.posix.basename(alias)));
+    }
+    assert(!includeAssetAliases(['curator.png'], 'images').includes('curator-tag.png'),
+      'nested agent aliases must not leak into the root texture catalogue');
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
@@ -776,6 +789,8 @@ async function invokeRoute(handlers, req) {
   return new Promise((resolve, reject) => {
     const res = {
       statusCode: 200,
+      headers: {},
+      setHeader(name, value) { this.headers[name] = value; },
       status(code) { this.statusCode = code; return this; },
       json(body) { this.body = body; resolve(this); return this; },
     };
@@ -1314,6 +1329,25 @@ async function testFrostAccentOverride() {
     const media = require('../lib/instanceMedia');
     const modelBytes = fs.readFileSync(path.join(__dirname, '..', 'public', 'models', 'digital_tree_3d.glb'));
     const textureBytes = fs.readFileSync(path.join(__dirname, '..', 'public', 'images', 'theme-space-matcap.png'));
+    const navigationUpload = await invokeRoute(fake.routes.get('POST /admin/navigation/images/uploads'), {
+      body: textureBytes, headers: { 'x-upload-name': 'menu.png', 'x-upload-mime': 'image/png' },
+      session: { username: 'admin' },
+    });
+    assert.equal(navigationUpload.statusCode, 201);
+    assert.match(navigationUpload.body.asset.url, /^\/images\/agents\/instance-[a-f0-9-]+\.png$/);
+    const navName = navigationUpload.body.asset.name;
+    assert.deepEqual(fs.readFileSync(path.join(uploadsDir, 'agents', navName)), textureBytes);
+    assert(media.listUploadedAssets(uploadsDir, 'navigation').includes(navName));
+    const navigationCatalogue = await invokeRoute(fake.routes.get('GET /admin/navigation/images'), {});
+    assert.equal(navigationCatalogue.statusCode, 200);
+    for (const name of [navName, 'curator-tag.png', 'grid-tag.png', 'heart-tag.png', 'envoy.png']) {
+      assert(navigationCatalogue.body.images.some(image => image.url === '/images/agents/' + name));
+    }
+    assert.throws(() => media.persistUpload({
+      uploadsDir, kind: 'navigation', buffer: textureBytes, mimeType: 'image/png',
+      mountCheck: () => ({ ok: false }),
+    }), /durable storage/);
+    assert.throws(() => media.validateUpload(Buffer.from('not an image'), 'navigation', 'image/png'), /content/);
     const previousDesign = structuredClone(await repository.get('system', 'design'));
     for (const [kind, body, filename, mimeType] of [
       ['model', modelBytes, 'custom.glb', ''],

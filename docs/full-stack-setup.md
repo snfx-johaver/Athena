@@ -59,6 +59,15 @@ plugin code, an enabled widget, or a configured URL does not provision its
 service or authorize an account. Do not start schedules, imports, playback,
 publishing, device actions or media processing merely to demonstrate setup.
 
+In **Site Content > Pages & Order**, each row's picture button (before Order)
+selects, uploads or removes the image shown before its desktop/mobile menu label.
+Save **Layout & Content** to publish. The shared library is `/images/agents/`;
+built-ins are shipped there and new images use the existing durable uploads
+mount's `agents/` directory, served under the same public path. PNG, JPEG and
+WebP uploads are limited to 5 MB. No image is written into the disposable app
+container. Media, Grid, Home and Social default to Curator, Grid, Hearth and
+Envoy respectively; an explicitly removed image stays removed.
+
 ## 2. Host and storage prerequisites
 
 Use Linux, **Node.js >=24.20.0**, Docker Engine and **Docker Compose v2**.
