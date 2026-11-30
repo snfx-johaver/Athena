@@ -1311,14 +1311,14 @@
     var(--card-bg);
 }
 .frost-cc-panel.frost-theme-selector .frost-cc-title { margin-bottom: 0; }
-.frost-theme-overview { position: relative; padding-bottom: 36px; }
-.frost-theme-font-control { position: absolute; right: 0; bottom: 0; text-align: right; }
-.frost-theme-font-buttons { display: flex; align-items: baseline; justify-content: flex-end; gap: 2px; }
-.frost-theme-font-button svg { width: 10px; height: 10px; color: var(--accent); }
-.frost-theme-font-up { transform: rotate(180deg); }
-.frost-theme-font-sample { font-family: var(--font-body); line-height: 1; }
-.frost-theme-font-sample.is-large { font-size: 1.65rem; }
-.frost-theme-font-sample.is-small { font-size: 1.15rem; }
+.frost-cc-panel .frost-theme-overview { position: relative; padding-bottom: 36px; }
+.frost-cc-panel .frost-theme-font-control { position: absolute; right: 0; bottom: 0; text-align: right; }
+.frost-cc-panel .frost-theme-font-buttons { display: flex; align-items: baseline; justify-content: flex-end; gap: 2px; }
+.frost-cc-panel .frost-theme-font-button svg { width: 10px; height: 10px; color: var(--accent); }
+.frost-cc-panel .frost-theme-font-up { transform: rotate(180deg); }
+.frost-cc-panel .frost-theme-font-sample { font-family: var(--font-body); line-height: 1; }
+.frost-cc-panel .frost-theme-font-sample.is-large { font-size: 1.65rem; }
+.frost-cc-panel .frost-theme-font-sample.is-small { font-size: 1.15rem; }
 .frost-cc-panel .frost-theme-dial {
   position: relative;
   display: grid;
