@@ -71,6 +71,9 @@ renderer, with Frost colors, icons and shared widget controls:
 Visual settings preserve unchanged advanced options, including repeated calendar
 entries. Account layouts retain these settings across devices; event data stays
 in the iframe's memory rather than persistent browser storage.
+Only `/ui/calendar.html` allows same-origin framing in the server's CSP;
+other pages retain `frame-ancestors 'none'`. Keep that exception and
+`X-Frame-Options: SAMEORIGIN` intact in any reverse-proxy header overrides.
 Calendar uses the standard Frost header, drag grip and minimize, detach,
 resize and remove controls. Use Detach and resize for a larger calendar;
 there is no second card header or separate fullscreen button.
