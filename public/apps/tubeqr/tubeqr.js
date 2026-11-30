@@ -79,11 +79,11 @@
       return `
         <div class="sl-row${link.enabled ? '' : ' sl-row--disabled'}" data-id="${escapeHtml(String(link.id))}">
           <div class="sl-row-main">
+            <span class="sl-name" title="${escapeHtml(link.note || link.slug)}">${escapeHtml(link.note || link.slug)}</span>
             <a class="sl-short" href="/${slug}" target="_blank" rel="noopener noreferrer">${escapeHtml(shortUrl)}</a>
             <span class="sl-arrow">&rarr;</span>
             <span class="sl-target" title="${escapeHtml(link.target_url)}">${escapeHtml(link.target_url)}</span>
           </div>
-          ${link.note ? `<div class="sl-note">${escapeHtml(link.note)}</div>` : ''}
           <div class="sl-meta">
             <span>Hits: <strong>${slFormatHits(link.hit_count)}</strong></span>
             <span>Last used: ${slFormatLastUsed(link.last_used_at)}</span>
