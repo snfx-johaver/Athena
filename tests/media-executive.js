@@ -227,7 +227,7 @@ async function main() {
         document: { querySelectorAll: () => [root] }, kometaState: state,
         kometaRenderPanel: () => '<section>Original panel</section>', frostCsrfToken: () => '',
         window: { SNFXCuratorPulse: { mount: () => { mounts++; } },
-          SNFXMediaExecutive: { enhance: () => { enhancements++; } } },
+          SNFXMediaExecutive: { enhanceStatuses() {}, enhance: () => { enhancements++; } } },
       });
       if (['galaxy', 'people', 'separators'].includes(tab)) {
         assert.equal(panel.innerHTML, '<section>Original panel</section>');
@@ -236,11 +236,22 @@ async function main() {
       else { assert.match(panel.innerHTML, /media-executive me-workspace/); assert.equal(enhancements, 1); }
     }
     const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'media-executive.css'), 'utf8');
-    const selectors = css.replace(/@media[^{]*\{/g, '').match(/[^{}]+(?=\{)/g);
+    const selectors = css.replace(/@keyframes\s+me-status-\w+\s*\{(?:[^{}]*\{[^{}]*\})*\s*\}/g, '')
+      .replace(/@media[^{]*\{/g, '').match(/[^{}]+(?=\{)/g);
     assert(selectors.length > 50);
-    for (const selector of selectors) for (const part of selector.split(',')) assert(part.trim().startsWith('.media-executive'), part);
+    for (const selector of selectors) for (const part of selector.split(',')) {
+      assert(part.trim().startsWith('.media-executive') || part.trim().startsWith('.custom-body--kometa .me-status'), part);
+    }
     assert.doesNotMatch(css, /:root|!important|kmt-galaxy|kmt-poster|kmt-person/);
     assert.doesNotMatch(css, /(?:^|[;{])\s*--(?:muted|text|bg)\s*:/, 'Media must not shadow shared theme tokens');
+    assert.match(css, /prefers-reduced-motion: reduce/);
+    assert.match(css, /\.me-status-icon \{ animation: none;/);
+    for (const [state, kind] of [['running', 'active'], ['accepted', 'complete'], ['failed', 'warning'], ['review', 'waiting']]) {
+      const markup = view.status(state, '<' + state + '>');
+      assert.match(markup, new RegExp('data-status="' + kind + '"'));
+      assert.match(markup, /aria-hidden="true"/);
+      assert(markup.includes('&lt;' + state + '&gt;'));
+    }
     let click;
     let jobsRead = 0;
     const state = { tab: 'overview', jobs: null };

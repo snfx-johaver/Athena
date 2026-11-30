@@ -229,6 +229,20 @@ measured savings.
   Changed evidence refuses removal; an unknown or partial response requires
   inspection, never an automatic retry. Disabled-but-installed Media retains
   history cleanup without admitting new processing.
+  **Clear finished** also asks **Yes / No** whether to purge eligible original
+  backups first; Cancel makes no changes. **Purge all**, beside it, selects
+  eligible originals across every page and filter, including ownership retained
+  after history removal. Neither choice deletes protected backups. Long-running
+  legacy verification leaves history untouched until the operator inspects it.
+  **Remove stale** only removes settled history whose referenced media/output/
+  backup files are all absent, with configured roots still accessible and
+  nonempty (an unavailable/empty mount cannot prove deletion). It is
+  not a filesystem scan or a file-deletion action.
+  **Overwrite clean** requires an explicit warning that backup removal could
+  not be verified. It removes only an otherwise-settled history card, leaving
+  every remaining file and the uncertain backup ownership/facts unchanged in
+  Backups. It cannot bypass active work, held review, unconfirmed acceptance,
+  retained processors or unresolved batch dependencies.
 - **Backups** is shared by Media Manager, Subtitle Manager and Index. Each
   accepted output and batch reports measured original-backup size, location and
   current protection. Backups arise on acceptance, not on encoding completion;
@@ -242,16 +256,27 @@ measured savings.
   manageable in Backups; confirmed-purged metadata is pruned only after both
   receipt and batch references disappear and no backup contents remain.
   Purge acknowledges durable **checking**, not deletion. It reserves existing
-  worker admission while bounded Python checks rehash original/current files,
-  pin directories and verify durable receipt/batch/ownership dependencies.
+  worker admission while bounded Python checks pin directories and verify
+  durable receipt/batch/ownership dependencies.
+  New acceptance verifies and returns exact post-installation original/current
+  identities with their hashes; only unchanged, durably captured verified stamps
+  permit metadata-only purge, avoiding movie-sized reads. Older ownership
+  records without that proof still require hashing; near-instant completion
+  cannot be promised for those or for slow filesystem durability operations.
   Linux `renameat2(RENAME_NOREPLACE)` exclusively quarantines the exact original
-  before rechecking and unlinking only that file. Unsupported exclusive rename,
-  symlinks, unexpected contents, retained processor containers, changed files
+  before rechecking and unlinking only that file. When NFS rejects that flag
+  (`EINVAL`, `ENOSYS` or `EOPNOTSUPP`), an exclusively created private directory
+  and pinned directory handle provide an empty quarantine destination for
+  ordinary rename; no competing destination is overwritten. Symlinks,
+  unexpected contents, retained processor containers, changed files
   and unresolved processing/review/acceptance protect backups. Competing files
   are preserved on refusal. Restart or unconfirmed persistence leaves a visible
   unconfirmed state; nothing is replayed. Batch purge stops at the first uncertain
   item. Remaining unattempted backups stay retained. Queued work waits for the
   reservation instead of starting or being falsely marked failed.
+  Card-level purge controls, cleanup toolbars and status rendering are shared by
+  Index, Media Manager and Subtitle Manager. Status icons accompany readable
+  labels, animate by state and remain static under reduced-motion preferences.
 - Admin's database-backed batch policy defaults to automatic scheduling off,
   one processor, no daily cap, no fixed runtime deadline and a 60-minute
   no-progress watchdog. Daily allowance and runtime are operating preferences,

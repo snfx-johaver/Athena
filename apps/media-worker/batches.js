@@ -392,7 +392,10 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
       if (await refreshReceipts()) await save();
       const batch = state.batches.find(value => value.id === input?.id);
       if (input?.action === 'purge-batch' && !batch) throw reject('Batch not found', 404);
-      const ids = input?.action === 'purge-batch' ? batch.items.filter(item => item.jobId).map(item => item.jobId) : [input?.id];
+      let ids;
+      if (input?.action === 'purge-all') {
+        ({ ids } = await worker.backupSelection(owner));
+      } else ids = input?.action === 'purge-batch' ? batch.items.filter(item => item.jobId).map(item => item.jobId) : [input?.id];
       return worker.purgeBackups(input, owner, ids, async () => {
         const bytes = await fs.readFile(file);
         if (JSON.stringify(JSON.parse(bytes)) !== JSON.stringify(state)) throw reject('Batch dependency evidence changed', 409);

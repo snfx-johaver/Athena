@@ -52,8 +52,8 @@
   function queueView(data) {
     return (data.batches || []).map(batch => `<details class="mb-batch" data-mb-batch="${escape(batch.id)}" open>
       <summary><strong>${escape(labels[batch.operation] || batch.operation)}</strong>
-        <span>${batch.items.length} files / ${escape(batch.paused ? 'paused' : batch.mode)}</span>
-        <span>${escape(Object.entries(batch.counts).map(([status, count]) => `${count} ${status}`).join(' / '))}</span></summary>
+        <span>${batch.items.length} files / ${executive.status(batch.paused ? 'paused' : 'queued', batch.paused ? 'paused' : batch.mode)}</span>
+        <span>${Object.entries(batch.counts).map(([status, count]) => executive.status(status, `${count} ${status}`)).join(' / ')}</span></summary>
       <div class="mp-controls">${control(batch.paused ? (batch.mode === 'scheduled' ? 'Arm scheduled batch' : 'Start batch') : 'Pause before next item',
         batch.paused ? 'play' : 'pause', `data-mb-action="${batch.paused ? 'resume' : 'pause'}" data-mb-id="${batch.id}"${!batch.items.some(item => item.status === 'queued') ? ' disabled' : ''}`,
         batch.paused ? (batch.mode === 'scheduled' ? 'Arm scheduled batch' : 'Start batch') : 'Pause before next item')}
@@ -64,23 +64,23 @@
         Pause stops admission before the next item, not the current processor. Cancel removes only unstarted queue items.</p>
       <p class="me-note">${escape(batch.message || 'Outputs are held for separate review. Starting a batch never accepts them.')}</p>
       ${batch.backupSummary ? `<p class="me-note">Original backups are created after acceptance, not encoding:
-        ${escape(Object.entries(batch.backupSummary.states).filter(([, count]) => count)
-          .map(([status, count]) => `${count} ${status.replace(/-/g, ' ')}`).join(' / '))}.
+        ${Object.entries(batch.backupSummary.states).filter(([, count]) => count)
+          .map(([status, count]) => executive.status(status, `${count} ${status.replace(/-/g, ' ')}`)).join(' / ')}.
         ${escape(batch.backupSummary.eligible)} eligible for manual purge.
         Known measured size: ${escape(processing.formatBytes(batch.backupSummary.bytes))}${batch.backupSummary.unknown
           ? '; ' + escape(batch.backupSummary.unknown) + ' sizes unavailable' : ''}.</p>
         ${processing.backupControl({ id: batch.id, revision: batch.backupRevision,
           eligible: batch.backupSummary.eligible > 0 }, 'purge-batch')}` : ''}
       ${batch.items.map(item => `<div class="mb-queue-row"><span title="${escape(item.title)}">${escape(item.title)}</span>
-        <strong>${escape(item.status)}</strong>${item.historyRemoved ? '<small>Job receipt no longer available; batch summary retained.</small>' : item.jobId ? `<div class="mp-controls"><code>${escape(item.jobId.slice(0, 8))}</code>
+        <strong>${executive.status(item.status)}</strong>${item.historyRemoved ? '<small>Job receipt no longer available; batch summary retained.</small>' : item.jobId ? `<div class="mp-controls"><code>${escape(item.jobId.slice(0, 8))}</code>
           ${item.status === 'running' ? control('Stop current processor', 'stop', `data-mp-action="cancel" data-mp-id="${escape(item.jobId)}"`, 'Stop current processor') : ''}
-          ${control('Inspect job receipt and retained output', 'info', `data-mb-inspect="${escape(item.jobId)}"`, 'Inspect job')}</div>` : '<span></span>'}
+          ${control('Inspect job receipt and retained output', 'info', `data-mb-inspect="${escape(item.jobId)}"`, 'Inspect job')}${processing.backupControl(item.backup, 'purge', item.title)}</div>` : '<span></span>'}
         ${item.historyRemoved ? '' : item.jobId ? item.receipt?.id === item.jobId
           ? processing.renderProgress({ ...item.receipt, status: item.status, title: item.title })
           : '<small class="me-note">Current job progress unavailable; inspect the exact receipt.</small>'
           : processing.renderProgress({ status: item.status })}
-        ${item.receipt && item.receipt.status !== item.status ? `<small class="me-note">Batch state: ${escape(item.status)};
-          current receipt: ${escape(item.receipt.status)}. Inspect execution before any retry.</small>` : ''}
+        ${item.receipt && item.receipt.status !== item.status ? `<small class="me-note">Batch state: ${executive.status(item.status)};
+          current receipt: ${executive.status(item.receipt.status)}. Inspect execution before any retry.</small>` : ''}
         ${processing.renderBackup(item.backup, item.title)}
         ${item.message ? `<small>${escape(item.message)}</small>` : ''}</div>`).join('')}</details>`).join('')
       || '<p class="me-empty">No batches. Select files, preview, then queue them paused.</p>';
@@ -92,12 +92,10 @@
         'review', 'accepted', 'declined', 'failed', 'canceled', 'interrupted', 'running',
       ].map(value => `<option value="${value}"${data.query?.status === value ? ' selected' : ''}>${value}</option>`).join('')}</select></label>
       <button type="submit" class="me-icon" title="Filter history" aria-label="Filter history">${executive.icon('search')}<span>Filter history</span></button>
-    </form>${/^[a-f0-9]{64}$/.test(data.historyRevision || '') ? `<button type="button" class="me-icon"
-      data-mp-history="clear-finished" data-mp-revision="${escape(data.historyRevision)}"
-      ${data.removableCount > 0 ? '' : 'disabled'} aria-label="Clear finished job history" title="Clear finished job history">${executive.icon('trash')}<span>Clear finished</span></button>
-      <p class="me-note">History only. Movies, subtitles, backups and retained files are never removed.</p>` : ''}
+    </form>${processing.cleanupControls(data.historyRevision, data.removableCount)}
+      <p class="me-note">History cleanup preserves files. Backup purge is a separately confirmed, irreversible choice.</p>
     ${(data.jobs || []).map(job => `<div class="mb-queue-row"><span title="${escape(job.title)}">${escape(job.title)}</span>
-      <strong>${escape(job.status)}</strong><small>${escape(labels[job.operation] || job.operation)}</small>
+      <strong>${executive.status(job.status)}</strong><small>${escape(labels[job.operation] || job.operation)}</small>
       ${job.status === 'review' && job.result ? `<div class="mp-controls"><a class="me-icon" target="_blank" rel="noopener"
         title="Download output for review" aria-label="Download output for review" href="/api/curator/processing/${escape(job.id)}/preview">${executive.icon('download')}<span>Download output</span></a>
         ${['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr', 'remux', 'remuxclean', 'dv7-to-p8'].includes(job.operation)
@@ -105,14 +103,15 @@
             aria-label="VLC review playlist: scoped link expires in 15 minutes" title="VLC review playlist: scoped link expires in 15 minutes">VLC</a>` : ''}
         ${control('Accept exact reviewed output', 'test', `data-mp-action="accept" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(job.result.outputSha256)}"`, 'Accept exact reviewed output')}
         ${control('Decline held output', 'trash', `data-mp-action="decline" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(job.result.outputSha256)}"`, 'Decline held output')}</div>` : ''}
-      ${processing.historyControls(job)}
+      <div class="mp-controls">${processing.backupControl(job.backup, 'purge', job.title)}${processing.historyControls(job)}</div>
       ${processing.renderBackup(job.backup, job.title)}
       ${job.message ? `<small>${escape(job.message)}</small>` : ''}</div>`).join('') || '<p class="me-empty">No matching receipts.</p>'}`;
   }
   function backupsView(data) {
     return `<p class="me-note">Retained originals remain manageable here after processing history is removed.
       Only manually confirmed, unchanged acceptance-owned originals can be purged. Current files and held outputs stay untouched; empty backup directories remain.</p>
-      ${(data.backups || []).map(backup => `<article class="mp-job">${processing.renderBackup(backup)}</article>`).join('')
+      ${(data.backups || []).map(backup => `<article class="mp-job"><header><strong>${executive.status(backup.state, 'Original backup')}</strong>
+        <div class="mp-controls">${processing.backupControl(backup)}</div></header>${processing.renderBackup(backup)}</article>`).join('')
         || '<p class="me-empty">No registered original backups. Outputs awaiting review have not created acceptance backups.</p>'}`;
   }
   function policyView(data) {
@@ -127,11 +126,12 @@
         : policy.maxRuntimeHours ? escape(policy.maxRuntimeHours) + 'h' : 'no fixed deadline'}</span>
       <span>No progress: ${policy.stallMinutes === undefined ? 'not configured' : escape(policy.stallMinutes) + ' min'}</span>
       <span>FFmpeg input ceiling: ${escape(policy.inputReadRate ?? 2)}x / future jobs only</span>
-      <span>Automatic: ${policy.automatic ? 'enabled' : 'off'}</span>
+      <span>${executive.status(policy.automatic ? 'enabled' : 'disabled', 'Automatic: ' + (policy.automatic ? 'enabled' : 'off'))}</span>
       <span>Weekdays ${escape(siteTime.clockInput(policy.weekdays.start))}-${escape(siteTime.clockInput(policy.weekdays.end))}</span>
       <span>Weekends ${escape(siteTime.clockInput(policy.weekend.start))}-${escape(siteTime.clockInput(policy.weekend.end))}</span>
-      <span>Window: ${data.inWindow ? 'open' : 'closed'}</span>
-      <span>Override: ${data.overrideUntil > Date.now() ? escape(siteTime.dateTime(data.overrideUntil)) : 'off'}</span>
+      <span>${executive.status(data.inWindow ? 'available' : 'paused', 'Window: ' + (data.inWindow ? 'open' : 'closed'))}</span>
+      <span>${executive.status(data.overrideUntil > Date.now() ? 'enabled' : 'disabled',
+        'Override: ' + (data.overrideUntil > Date.now() ? siteTime.dateTime(data.overrideUntil) : 'off'))}</span>
       <a href="/admin/#integrations/media">Edit in Admin</a>
       ${control('Apply saved Admin policy', 'settings', 'data-mb-action="apply-policy"', 'Apply saved Admin policy')}
       ${control('Open a two-hour processing window', 'play', 'data-mb-action="override" data-mb-hours="2"', 'Open a two-hour processing window')}

@@ -3208,7 +3208,7 @@
       '<section class="kmt-config-section"><header><div><h4>Live Kometa configuration</h4>' +
         '<p>Read-only summary; credentials and raw YAML never reach the browser.</p></div></header>' +
         '<dl class="kmt-summary kmt-summary--wide">' +
-          '<div><dt>Config syntax</dt><dd>' +
+          '<div><dt>Config syntax</dt><dd data-media-state="' + (config.available ? (config.valid ? 'complete' : 'failed') : 'unavailable') + '">' +
             (config.available ? (config.valid ? 'Valid' : 'Invalid') : 'Unavailable') + '</dd></div>' +
           '<div><dt>Libraries</dt><dd>' + kometaDisplay(config.libraryCount) + '</dd></div>' +
           '<div><dt>Playlist sources</dt><dd>' +
@@ -3368,8 +3368,11 @@
           return '<li class="kmt-film"><span><strong>' + escapeHtml(film.title) + '</strong><small>' +
             escapeHtml([film.year, film.role].filter(Boolean).join(' · ')) +
             '</small></span><span class="kmt-film-status">' +
-            '<em class="' + (film.owned === true ? 'is-owned' : '') + '">' + escapeHtml(owned) + '</em>' +
-            '<em>' + escapeHtml(radarr) + '</em><em>' + escapeHtml(request) + '</em></span></li>';
+            '<em data-media-state="' + (film.owned === true ? 'present' : film.owned === false ? 'missing' : 'unknown') +
+              '" class="' + (film.owned === true ? 'is-owned' : '') + '">' + escapeHtml(owned) + '</em>' +
+            '<em data-media-state="' + (film.radarr?.hasFile ? 'present' : film.radarr === null ? 'unknown' : 'missing') + '">' +
+              escapeHtml(radarr) + '</em><em data-media-state="' + ({ 1: 'pending', 2: 'queued', 3: 'declined', 4: 'failed', 5: 'completed' }[film.requestStatus] || 'unknown') + '">' +
+              escapeHtml(request) + '</em></span></li>';
         }).join('');
         return '<section class="kmt-config-section"><header><div><h4>' +
             escapeHtml(kometaState.tmdbPerson ? kometaState.tmdbPerson.name : 'Selected person') +
@@ -3550,7 +3553,7 @@
               ? '<img src="/api/kometa/separators/' + encodeURIComponent(asset.filename) +
                   '?sha=' + encodeURIComponent(asset.sha256) + '" alt="' +
                   escapeHtml(asset.filename.replace(/\.png$/i, '')) + ' separator poster" loading="lazy">'
-              : '<div class="kmt-poster-invalid">Invalid PNG</div>') +
+              : '<div class="kmt-poster-invalid" data-media-state="invalid">Invalid PNG</div>') +
           '</div><div class="kmt-poster-copy"><strong>' +
             escapeHtml(asset.filename.replace(/\.png$/i, '')) + '</strong><small>' +
             (valid ? escapeHtml(asset.width + ' × ' + asset.height + ' · ' +
@@ -4086,7 +4089,7 @@
       ['Warnings while running', String(col.warnings)],
     ].map(pair =>
       '<div class="kmt-galaxy-kv"><dt>' + escapeHtml(pair[0]) + '</dt>' +
-      '<dd>' + escapeHtml(pair[1]) + '</dd></div>').join('');
+      '<dd' + (pair[0] === 'Status' ? ' data-media-state="' + escapeHtml(col.status) + '"' : '') + '>' + escapeHtml(pair[1]) + '</dd></div>').join('');
 
     return '<div class="kmt-galaxy-detail">' +
       '<h4 class="kmt-galaxy-detail-title">' + escapeHtml(col.name) + '</h4>' +
@@ -4697,6 +4700,7 @@
         const markup = kometaRenderPanel();
         panel.innerHTML = protectedTab || executive || workbench ? markup
           : '<div class="media-executive me-workspace">' + markup + '</div>';
+        window.SNFXMediaExecutive.enhanceStatuses(panel);
         if (protectedTab) return;
         if (workbench) {
           kometaState.workbenchController ||= window.SNFXMediaWorkbench.createController();

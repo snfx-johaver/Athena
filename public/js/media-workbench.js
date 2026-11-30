@@ -118,7 +118,9 @@
         <div class="mw-format" data-label="Format"><strong>${escape(row.codec || 'Unknown')}</strong><small>${escape(row.resolution || 'Resolution unknown')}</small></div>
         <div class="mw-size" data-label="Size"><strong>${escape(size(row.sizeBytes))}</strong></div>
         <div class="mw-status" data-label="${tab === 'optimize' ? 'Review' : 'Subtitles'}" data-coverage="${escape(row.subtitles.state)}">
-          <strong>${escape(tab === 'optimize' ? advice : tab === 'subtitles' ? route : labels[row.subtitles.state])}</strong>
+          <strong>${shared.status(row.missing ? 'missing' : tab === 'optimize'
+            ? row.advice.operation === 'none' ? 'complete' : row.advice.operation === 'inspect' ? 'unknown' : 'review' : row.subtitles.state,
+            tab === 'optimize' ? advice : tab === 'subtitles' ? route : labels[row.subtitles.state])}</strong>
           <small>${escape(tab === 'optimize' ? row.dynamicRange || 'Dynamic range unknown'
             : tab === 'subtitles' ? labels[row.subtitles.state] : row.subtitles.tracks
               ? row.subtitles.tracks.length + (row.subtitles.tracks.length === 1 ? ' track' : ' tracks') : 'Tracks unknown')}</small></div>
@@ -144,7 +146,7 @@
           ${row.fps ? `<span class="me-badge">${escape(row.fps)} fps</span>` : ''}
           ${row.dolbyVisionProfile !== null && row.dolbyVisionProfile !== undefined ? `<span class="me-badge">DV profile ${escape(row.dolbyVisionProfile)}</span>` : ''}</div>
         ${(row.devicePredictions || []).map(prediction => `<div class="mw-file-facts"><strong>${escape(prediction.name)}</strong>
-          <span class="me-badge" title="${escape([...prediction.reasons, ...prediction.conditions].join(' / '))}">${escape(playbackLabels[prediction.verdict])}</span>
+          <span class="me-badge" title="${escape([...prediction.reasons, ...prediction.conditions].join(' / '))}">${shared.status(prediction.verdict, playbackLabels[prediction.verdict])}</span>
           ${prediction.reasons.length ? `<small>${escape(prediction.reasons.join(' / '))}</small>` : ''}
           ${prediction.conditions.length ? `<small>${escape(prediction.conditions.join(' / '))}</small>` : ''}</div>`).join('')}
         <div class="mw-tracks">${subtitleTags(row)}</div>
@@ -183,7 +185,8 @@
       ${data.query.kind === 'episode' ? `<div>${button('Back to series', '&#8592;', 'data-mw-back')}</div>` : ''}
       ${filters(data, tab)}
       ${disk ? `<section class="me-card mw-scan" aria-label="Read-only filesystem inventory">
-        <div class="mp-controls"><strong>${escape(data.requiresScan ? 'Not scanned' : data.scan?.status || 'Unknown scan state')}</strong>
+        <div class="mp-controls"><strong>${shared.status(data.scan?.running ? 'running' : data.scan?.status,
+          data.requiresScan ? 'Not scanned' : data.scan?.status || 'Unknown scan state')}</strong>
           ${data.scan?.running ? button('Stop scan (read-only filesystem inventory)', 'stop', 'data-mw-catalogue="stop"', 'Stop scan')
             : `${button('Incremental read-only scan', 'refresh', 'data-mw-catalogue="scan" data-mw-full="false"', 'Incremental read-only scan')}
                ${button('Full read-only probe scan', 'search', 'data-mw-catalogue="scan" data-mw-full="true"', 'Full read-only probe scan')}

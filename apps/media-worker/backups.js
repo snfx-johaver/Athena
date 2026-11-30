@@ -91,8 +91,15 @@ function createBackups(config, { write, sync }) {
     const backup = await stat(location.backup, 'directory');
     const original = backup ? await stat(location.original, 'file') : null;
     const target = await stat(location.target, 'file');
-    const quarantine = backup && record.quarantineName
-      ? await stat(path.join(location.backup, record.quarantineName), 'file') : null;
+    let quarantine = null;
+    if (backup && record.quarantineName) {
+      const name = path.join(location.backup, record.quarantineName);
+      let info;
+      try { info = await fs.lstat(name, { bigint: true }); }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+      quarantine = info?.isDirectory() && !info.isSymbolicLink()
+        ? await stat(path.join(name, 'original'), 'file') : info ? await stat(name, 'file') : null;
+    }
     const names = backup ? (await fs.readdir(location.backup)).sort() : [];
     return { parent: directoryStamp(parent), backup: directoryStamp(backup),
       original: stamp(original), target: stamp(target), quarantine: stamp(quarantine), names };
@@ -145,7 +152,7 @@ function createBackups(config, { write, sync }) {
       revision: digest({ record, actual, dependencies: context.revision }) };
     return { public: publicRecord, record, actual };
   }
-  async function capture(job, state = 'retained') {
+  async function capture(job, state = 'retained', verifiedStamps) {
     const existing = await read(job.id);
     if (existing) return existing;
     const record = fromJob(job);
@@ -153,6 +160,10 @@ function createBackups(config, { write, sync }) {
     const actual = await physical(record);
     const owned = { ...record, state, stamps: { parent: actual.parent, backup: actual.backup,
       original: actual.original, target: actual.target }, originalBytes: actual.original ? Number(actual.original.size) : null };
+    if (verifiedStamps && Object.keys(owned.stamps).every(key => {
+      const expected = verifiedStamps[key], actual = owned.stamps[key];
+      return expected && actual && Object.keys(actual).every(field => expected[field] === actual[field]);
+    })) owned.verifiedStamps = owned.stamps;
     await write(file(job.id), owned);
     return owned;
   }

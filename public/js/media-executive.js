@@ -31,6 +31,16 @@
   function icon(name) {
     return `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="${paths[name] || paths.info}"/></svg>`;
   }
+  function status(state, label = state || 'Unknown') {
+    const value = String(state || 'unknown').toLowerCase();
+    const kind = /^(running|starting|accepting|checking|scanning|submitting|downloading|processing|inprogress)$/.test(value) ? 'active'
+      : /^(accepted|completed|complete|finished|valid|available|present|purged|done|direct-play|compatible)$/.test(value) ? 'complete'
+        : /fail|error|invalid|unavailable|missing|blocked|changed|interrupted|unconfirmed|degraded/.test(value) ? 'warning'
+          : /queued|pending|paused|review|retained|waiting/.test(value) ? 'waiting' : 'neutral';
+    const glyph = /^(canceled|cancelled|stopped)$/.test(value) ? 'stop' : value === 'declined' ? 'clear'
+      : { active: 'refresh', complete: 'test', warning: 'info', waiting: 'pause', neutral: 'info' }[kind];
+    return `<span class="me-status" data-status="${kind}"><span class="me-status-icon" aria-hidden="true">${icon(glyph)}</span><span>${escape(label)}</span></span>`;
+  }
   function replacePanel(panel, html, configure) {
     const active = root.document?.activeElement;
     const focused = active && panel.contains?.(active) ? active : null;
@@ -71,7 +81,7 @@
     } catch { return ''; }
   }
   const empty = detail => `<p class="me-empty">${escape(detail)}</p>`;
-  const note = detail => `<p class="me-note">${escape(detail)}</p>`;
+  const note = (detail, state) => `<p class="me-note">${state ? status(state, detail) : escape(detail)}</p>`;
   const card = (title, body, detail = '') => `<article class="me-card"><h4>${escape(title)}</h4>${body}${detail ? note(detail) : ''}</article>`;
   function metric(label, value, detail) {
     return `<article class="me-kpi"><span>${escape(label)}</span><strong>${number(value)}</strong><small>${escape(detail)}</small></article>`;
@@ -79,8 +89,8 @@
   function rows(items) {
     return `<ul class="me-list">${items.join('')}</ul>`;
   }
-  function row(title, detail, action = '') {
-    return `<li><div><strong>${escape(title)}</strong><small>${escape(detail)}</small></div>${action}</li>`;
+  function row(title, detail, action = '', state) {
+    return `<li><div><strong>${escape(title)}</strong><small>${state ? status(state, detail) : escape(detail)}</small></div>${action}</li>`;
   }
   function detailList(title, items, fallback) {
     return `<details class="me-details"><summary>${escape(title)}</summary>${items.length ? rows(items) : empty(fallback)}</details>`;
@@ -124,7 +134,7 @@
     return `<nav class="me-services" aria-label="Media service evidence">${Object.entries(services).map(([id, label]) => {
       const service = data[id];
       const state = service?.state || 'unknown';
-      return `<div data-me-service="${id}" data-state="${escape(state)}"><span class="me-dot" aria-hidden="true"></span><strong>${label}</strong><small>${escape({
+      return `<div data-me-service="${id}" data-state="${escape(state)}"><strong>${label}</strong><small>${status(state, {
         available: 'Evidence available', degraded: 'Partial evidence', unavailable: 'Unavailable',
         unconfigured: 'Not configured', idle: 'No run observed',
       }[state] || 'Unknown')}</small>${id === 'kometa'
@@ -139,11 +149,11 @@
     for (const id of ['radarr', 'sonarr']) {
       const queue = pulse?.[id]?.queue;
       for (const item of queue?.items.filter(item => item.blocked) || []) {
-        items.push(row(item.title, `${services[id]}: ${item.detail || item.state}`, link(data[id], 'Review blocked import', '/activity/queue')));
+        items.push(row(item.title, `${services[id]}: ${item.detail || item.state}`, link(data[id], 'Review blocked import', '/activity/queue'), 'blocked'));
       }
     }
     for (const item of data.sabnzbd?.history?.items.filter(item => item.state === 'Failed') || []) {
-      items.push(row(item.title, `SABnzbd: ${item.detail || 'Failed download; inspect before retrying.'}`, link(data.sabnzbd, 'Review download history')));
+      items.push(row(item.title, `SABnzbd: ${item.detail || 'Failed download; inspect before retrying.'}`, link(data.sabnzbd, 'Review download history'), 'failed'));
     }
     const gaps = Object.entries(services).filter(([id]) => !['available', 'idle'].includes(data[id]?.state));
     return `<section class="me-card me-attention"><header><h4>Needs attention</h4><span class="me-badge">${items.length} observed exceptions</span></header>
@@ -178,7 +188,7 @@
         <div><dt>Movies missing subtitles</dt><dd>${number(data.bazarr?.movies?.total)}</dd></div>
         <div><dt>Episodes missing subtitles</dt><dd>${number(data.bazarr?.episodes?.total)}</dd></div></dl>`,
       'Radarr / Sonarr / Bazarr snapshots. Episodes may include unaired items. Subtitle requirements depend on Bazarr profiles. Unknown is not zero.')}
-      ${card('Kometa / Curation', `<dl class="me-facts"><div><dt>Latest observed run</dt><dd>${escape(data.kometa?.latestRun?.status || 'Unknown')}</dd></div>
+      ${card('Kometa / Curation', `<dl class="me-facts"><div><dt>Latest observed run</dt><dd>${status(data.kometa?.latestRun?.status)}</dd></div>
         <div><dt>Last activity</dt><dd>${escape(data.kometa?.latestRun?.lastActivity || 'Unknown')}</dd></div>
         <div><dt>Configured libraries</dt><dd>${number(data.kometa?.config?.libraryCount)}</dd></div>
         <div><dt>Definitions / valid / invalid</dt><dd>${number(data.kometa?.definitions?.count)} / ${number(data.kometa?.definitions?.valid)} / ${number(data.kometa?.definitions?.invalid)}</dd></div></dl>
@@ -195,7 +205,7 @@
   }
   function assessment(data) {
     const report = data.assessment;
-    if (!report || report.state !== 'available') return report ? note(report.detail) : '';
+    if (!report || report.state !== 'available') return report ? note(report.detail, report.state) : '';
     const executive = report.executive;
     const items = (executive?.items || []).filter(item => !['done', 'dismissed'].includes(item.status)).slice(0, 4);
     if (!items.length) return '';
@@ -214,9 +224,9 @@
     const queueRows = (queue?.items || []).map(item => row(item.title, item.state,
       `<div class="me-row-controls">${typeof item.progress === 'number' ? `<progress max="100" value="${item.progress}" aria-label="${escape(item.title)} downloaded">${item.progress}%</progress><small>${item.progress}% downloaded</small>` : '<small>Progress unknown</small>'}
       ${['Paused', 'Queued', 'Downloading'].includes(item.state) ? action('sabnzbd', item.state === 'Paused' ? 'resume-download' : 'pause-download',
-        item.id, `${item.state === 'Paused' ? 'Resume' : 'Pause'} ${item.title}`, item.state === 'Paused' ? 'play' : 'pause') : ''}</div>`));
+        item.id, `${item.state === 'Paused' ? 'Resume' : 'Pause'} ${item.title}`, item.state === 'Paused' ? 'play' : 'pause') : ''}</div>`, item.state));
     return card('SABnzbd / Downloads', `<header class="me-provider-head"><span class="me-badge">${number(queue?.total)} queued</span>${link(sab, 'Open SABnzbd')}</header>
-      ${queue ? `<dl class="me-facts"><div><dt>Queue state</dt><dd>${escape(queue.state)}${queue.paused ? ' / globally paused' : ''}</dd></div>
+      ${queue ? `<dl class="me-facts"><div><dt>Queue state</dt><dd>${status(queue.state)}${queue.paused ? ' / globally paused' : ''}</dd></div>
         <div><dt>Speed</dt><dd>${typeof queue.kibPerSecond === 'number' ? escape(queue.kibPerSecond.toLocaleString()) + ' KiB/s' : '\u2014'}</dd></div>
         <div><dt>Remaining</dt><dd>${typeof queue.remainingMiB === 'number' ? escape(queue.remainingMiB.toLocaleString()) + ' MiB' : '\u2014'}</dd></div>
         <div><dt>Provider ETA</dt><dd>${escape(queue.timeLeft || 'Unknown')}</dd></div></dl>
@@ -228,7 +238,7 @@
         { label: 'Other states', value: sab.history.items.filter(item => !['Completed', 'Failed'].includes(item.state)).length },
       ] : [], 'Returned SABnzbd history sample only; not lifetime failure rate or queue totals.')}
       ${detailList(`Download history / ${sab.history ? `${sab.history.failedSample} failed in latest ${sab.history.sampled}` : 'unavailable'}`,
-        (sab.history?.items || []).map(item => row(item.title, `${item.state} / ${date(item.completedAt)}${item.detail ? ' / ' + item.detail : ''}`)),
+        (sab.history?.items || []).map(item => row(item.title, `${item.state} / ${date(item.completedAt)}${item.detail ? ' / ' + item.detail : ''}`, '', item.state)),
         sab.history ? 'No history records returned.' : 'Download history unavailable.')}`,
     `SABnzbd snapshot ${date(sab.checkedAt)}. ${queue?.sampled ?? '\u2014'} queue items shown of ${number(queue?.total)}. Executor overlaps acquisition queues; do not sum them. Pause/resume affects only the selected download; never global pause, retry or deletion.`);
   }
@@ -246,11 +256,11 @@
     return card('Profilarr / Profile definitions', `<header class="me-provider-head"><span class="me-badge">${number(databases?.total)} databases</span>${link(profilarr, 'Open Profilarr')}</header>
       ${databases?.items.length ? rows(databases.items.map(item => row(item.name,
         `${item.enabled ? 'Enabled' : 'Disabled'} / last sync ${date(item.lastSyncedAt)} / auto-pull ${item.autoPull === null ? 'unknown' : item.autoPull ? 'on' : 'off'}`,
-        item.enabled ? action('profilarr', 'sync-database', item.id, `Sync profile database ${item.name}`, 'sync') : '')))
+        item.enabled ? action('profilarr', 'sync-database', item.id, `Sync profile database ${item.name}`, 'sync') : '', item.enabled ? 'enabled' : 'disabled')))
         : empty(databases?.total === 0 ? 'No databases configured.' : 'Profile database evidence unavailable.')}
       ${fallbackFeedback('profilarr')}
       ${detailList(`Linked applications / ${number(profilarr.applications?.total)}`, (profilarr.applications?.items || []).map(item =>
-        row(item.name, `${item.type} / ${item.enabled ? 'enabled' : 'disabled'} / ${item.version || 'version unknown'} / detected ${date(item.detectedAt)}`)),
+        row(item.name, `${item.type} / ${item.enabled ? 'enabled' : 'disabled'} / ${item.version || 'version unknown'} / detected ${date(item.detectedAt)}`, '', item.enabled ? 'enabled' : 'disabled')),
       profilarr.applications?.total === 0 ? 'No linked applications.' : 'Application evidence unavailable.')}`,
     `Profilarr snapshot ${date(profilarr.checkedAt)}. Up to 8 per list. Sync queues one enabled database, not completed downstream compliance. No global apply.`);
   }
@@ -265,7 +275,7 @@
         `${item.enabled ? 'Enabled' : 'Disabled'} / ${!item.failureEvidenceKnown ? 'failure evidence unavailable'
           : item.disabledUntil && Date.parse(item.disabledUntil) > Date.now() ? 'backoff until ' + date(item.disabledUntil)
             : item.lastFailureAt ? 'last failure ' + date(item.lastFailureAt) : 'no recorded failure in returned status'}`,
-        item.enabled ? action('prowlarr', 'test-indexer', item.id, `Test indexer ${item.name}`, 'test') : '')))
+        item.enabled ? action('prowlarr', 'test-indexer', item.id, `Test indexer ${item.name}`, 'test') : '', item.enabled ? 'enabled' : 'disabled')))
         : empty(indexers?.total === 0 ? 'No indexers configured.' : 'Indexer evidence unavailable.')}
       ${fallbackFeedback('prowlarr')}`,
     `Prowlarr snapshot ${date(prowlarr.checkedAt)}. Up to 8 shown of ${number(indexers?.total)}. Explicit per-indexer diagnostic only; no grab, search or sync-all.`);
@@ -280,12 +290,12 @@
           <div><dt>Monitored</dt><dd>${number(service.inventory?.monitored)}</dd></div>
           <div><dt>${id === 'radarr' ? 'Monitored without files' : 'Missing episodes'}</dt><dd>${number(id === 'radarr' ? service.inventory?.missing : service.inventory?.missingEpisodes)}</dd></div></dl>
         ${queue?.items.length ? rows(queue.items.slice(0, 6).map(item => row(item.title, `${item.state}${item.detail ? ' / ' + item.detail : ''}`,
-          typeof item.progress === 'number' ? `<div class="me-row-controls"><progress max="100" value="${item.progress}" aria-label="${escape(item.title)} downloaded">${item.progress}%</progress><small>${item.progress}% downloaded</small></div>` : '<small>Progress unknown</small>')))
+          typeof item.progress === 'number' ? `<div class="me-row-controls"><progress max="100" value="${item.progress}" aria-label="${escape(item.title)} downloaded">${item.progress}%</progress><small>${item.progress}% downloaded</small></div>` : '<small>Progress unknown</small>', item.state)))
           : empty(queue?.total === 0 ? 'Measured empty queue.' : 'Queue evidence unavailable or no sampled items.')}
         ${detailList('Recent imports', (recent || []).map(item => row(item.title, date(item.date))),
           recent ? 'No recent imports returned.' : 'Recent imports unavailable.')}
         ${detailList(`Import lists / ${number(service.importLists?.count)}`, (service.importLists?.items || []).map(item =>
-          row(item.name, `${item.implementation || 'Type unknown'} / ${item.enabled === true ? 'Enabled' : item.enabled === false ? 'Paused' : 'Enablement unknown'}`)),
+          row(item.name, `${item.implementation || 'Type unknown'} / ${item.enabled === true ? 'Enabled' : item.enabled === false ? 'Paused' : 'Enablement unknown'}`, '', item.enabled === true ? 'enabled' : item.enabled === false ? 'paused' : 'unknown')),
           service.importLists ? 'No import lists returned.' : 'Import-list evidence unavailable.')}`,
       `${services[id]} current snapshot: ${queue?.sampled ?? '\u2014'} queue items read of ${number(queue?.total)}; first 6 shown. Up to 8 recent imports. Imported/file present does not guarantee playback. Mutations stay in the provider.`);
     }).join('');
@@ -296,7 +306,9 @@
       ${card('Seerr / Recent requests', `<header class="me-provider-head"><span>Request front door</span>${link(data.seerr, 'Request in Seerr')}</header>
         ${requests?.length ? rows(requests.map(item => row(item.title, `${item.mediaType} / ${{
           1: 'Pending approval', 2: 'Approved', 3: 'Declined', 4: 'Failed', 5: 'Completed',
-        }[item.status] || 'Unknown state'} / ${date(item.updatedAt)}`))) : empty(requests ? 'No recent requests returned.' : 'Recent requests unavailable.')}`,
+        }[item.status] || 'Unknown state'} / ${date(item.updatedAt)}`, '', {
+          1: 'pending', 2: 'queued', 3: 'declined', 4: 'failed', 5: 'completed',
+        }[item.status] || 'unknown'))) : empty(requests ? 'No recent requests returned.' : 'Recent requests unavailable.')}`,
       'Latest returned Seerr sample, not all requests. New requests and approvals remain in Seerr.')}
       </div>`;
   }
@@ -304,10 +316,18 @@
     if (!data || !Number.isFinite(Date.parse(data.pulse?.checkedAt))) throw new Error('Current media evidence was not returned.');
     return `<div class="media-executive">${header(data, tab)}${tab === 'operations' ? operations(data) : overview(data)}
       <details class="me-details"><summary>Evidence &amp; unavailable sources</summary>${Object.entries(services).map(([id, label]) =>
-        note(`${label}: ${data[id]?.state || 'unknown'}. Observed ${date(data[id]?.checkedAt || data.checkedAt)}.${data[id]?.version ? ' Version ' + data[id].version + '.' : ''} ${(data[id]?.gaps || []).join(' ')}${data[id]?.missing?.length ? ' Missing settings: ' + data[id].missing.join(', ') : ''}`)).join('')}
-        ${['radarr', 'sonarr'].map(id => note(`${services[id]} pipeline: ${(data.pulse[id]?.gaps || []).join(' ') || data.pulse[id]?.state || 'unknown'}`)).join('')}
+        note(`${label}: ${data[id]?.state || 'unknown'}. Observed ${date(data[id]?.checkedAt || data.checkedAt)}.${data[id]?.version ? ' Version ' + data[id].version + '.' : ''} ${(data[id]?.gaps || []).join(' ')}${data[id]?.missing?.length ? ' Missing settings: ' + data[id].missing.join(', ') : ''}`, data[id]?.state || 'unknown')).join('')}
+        ${['radarr', 'sonarr'].map(id => note(`${services[id]} pipeline: ${(data.pulse[id]?.gaps || []).join(' ') || data.pulse[id]?.state || 'unknown'}`, data.pulse[id]?.state || 'unknown')).join('')}
         ${note('No invented trends. Refresh uses bounded same-origin reads; it never runs actions. Unknown, stale and partial readings are not zero or proof of health.')}
       </details><p data-cp-message role="status" aria-live="polite"></p></div>`;
+  }
+  function enhanceStatuses(element) {
+    for (const indicator of element.querySelectorAll('[data-media-state], .kmt-import-state, .kmt-definition-state, .kmt-stat-num')) {
+      if (indicator.classList.contains('kmt-stat-num')
+          && indicator.parentElement.querySelector('.kmt-stat-label')?.textContent !== 'Last run') continue;
+      const label = indicator.textContent.trim();
+      indicator.innerHTML = status(indicator.dataset.mediaState || label, label);
+    }
   }
   function enhance(element) {
     if (!element?.classList.contains('media-executive')) return;
@@ -323,7 +343,7 @@
       control.innerHTML = icon(name);
     }
   }
-  const api = { render, chart, enhance, icon, replacePanel };
+  const api = { render, chart, enhance, enhanceStatuses, icon, status, replacePanel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXMediaExecutive = api;
 })(typeof window !== 'undefined' ? window : globalThis);
