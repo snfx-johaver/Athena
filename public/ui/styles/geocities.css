@@ -1,5 +1,4 @@
 .geocities-only { display: none; }
-#themeSelectorToggle[hidden] { display: none !important; }
 
 .home-theme-selector {
   position: fixed;

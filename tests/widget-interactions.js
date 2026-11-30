@@ -137,16 +137,10 @@ test('theme dial supports touch dragging and tapping, commits only the final the
 
 test('homepage theme popover lazily mounts one shared widget and refreshes it when reopened', () => {
   const dom = fixtureDom();
-  dom.globals.window.SNFXAuthenticated = true;
-  const authListeners = new Map();
-  dom.document.addEventListener = (name, callback) => authListeners.set(name, callback);
   dom.document.getElementById = () => null;
   const { mountHomeThemeSelector } = dom.load('homeThemeSelector.js', ['mountHomeThemeSelector']);
   const button = dom.document.createElement('button');
   const popover = dom.document.createElement('div');
-  let open = false;
-  popover.matches = selector => selector === ':popover-open' && open;
-  popover.hidePopover = () => { open = false; };
   const positions = {};
   popover.style = { setProperty(key, value) { positions[key] = value; } };
   dom.globals.window.innerHeight = 812;
@@ -175,37 +169,31 @@ test('homepage theme popover lazily mounts one shared widget and refreshes it wh
   assert.equal(created, 1);
   assert.equal(refreshed, 1);
   assert.equal(content.children.length, 1, 'Closing/reopening must not duplicate widget listeners');
-  open = true;
-  authListeners.get('snfx-auth')({ detail: { authenticated: false } });
-  assert.equal(open, false, 'Logging out closes the site-wide settings');
-  assert.equal(button.hidden, true);
-  assert.equal(button.classList.contains('hidden'), true);
-  let blocked = false;
-  popover.fire('beforetoggle', { newState: 'open', preventDefault() { blocked = true; } });
-  assert.equal(blocked, true, 'An anonymous caller cannot reopen the widget');
-  authListeners.get('snfx-auth')({ detail: { authenticated: true } });
-  assert.equal(button.hidden, false);
-  assert.equal(button.classList.contains('hidden'), false);
   const html = read('public/index.html');
   assert.match(html, /id="themeSelectorToggle"[^>]+popovertarget="homeThemeSelector"/);
-  assert.match(html, /id="themeSelectorToggle"[^>]+class="[^"]*\bhidden\b[^"]*"[^>]+ hidden>/);
+  const toggleMarkup = html.match(/<button id="themeSelectorToggle"[^>]*>/)[0];
+  assert.doesNotMatch(toggleMarkup, /\bhidden\b/);
   assert.match(html, /id="homeThemeSelector"[^>]+popover/);
   assert.ok(html.indexOf('id="themeSelectorToggle"') < html.indexOf('id="jellyToggle"'));
 });
 
-test('homepage theme control starts hidden before auth is known and does not mount for guests', () => {
+test('homepage theme popover is available before authentication is known and for signed-out visitors', () => {
   const dom = fixtureDom();
   dom.document.getElementById = () => null;
-  dom.document.addEventListener = () => {};
   const { mountHomeThemeSelector } = dom.load('homeThemeSelector.js', ['mountHomeThemeSelector']);
   const button = dom.document.createElement('button');
+  button.getBoundingClientRect = () => ({ top: 600 });
+  dom.globals.window.innerHeight = 812;
   const popover = dom.document.createElement('div');
+  popover.style = { setProperty() {} };
+  let created = 0;
   mountHomeThemeSelector({ button, popover, content: dom.document.createElement('div'),
-    createWidget() { throw new Error('Guests must never initialize the site-wide editor'); } });
-  assert.equal(button.hidden, true);
+    createWidget() { created++; return { element: dom.document.createElement('section'), load() {} }; } });
+  assert.notEqual(button.hidden, true);
   let prevented = false;
   popover.fire('beforetoggle', { newState: 'open', preventDefault() { prevented = true; } });
-  assert.equal(prevented, true);
+  assert.equal(prevented, false);
+  assert.equal(created, 1);
 });
 
 test('shared theme widgets save exact font percentages, synchronize, enforce bounds and report rejected writes', async () => {
