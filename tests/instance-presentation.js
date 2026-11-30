@@ -393,7 +393,7 @@ function testTreeOrientationAndSpineVisibility() {
   assert.match(preview, /design\.spineModelOverride !== 'none'/);
   assert.match(preview, /design\.modelTextureOverride === 'none' \? ''/);
   assert.match(preview, /design\.glowingEyes && !isTreeModel\(filename\)/);
-  for (const themeId of ['frost', 'space', 'gaia', 'technology']) {
+  for (const themeId of ['frost', 'space', 'gaia', 'technology', 'geocities']) {
     assert.equal(effectiveModels({}, { themeId, modelTextureOverride: 'none' }).modelTexture, '');
   }
 }
@@ -434,6 +434,11 @@ function testThemeAssets() {
       assert.equal(image.height, 1024);
       assert.ok(image.data.some((value, i) => i % 4 === 3 && value === 0));
       assert.ok(image.data.some((value, i) => i % 4 === 3 && value > 120));
+    } else if (theme.id === 'geocities') {
+      assert.equal(resolved.mainModel, 'fox.glb');
+      assert.equal(resolved.modelTexture, 'fox.webp');
+      const design = normalizeDesign({ themeId: theme.id });
+      assert.equal(switchDesign({}, DEFAULT_INSTANCE_SETTINGS.design, design).design.themeId, 'geocities');
     } else {
       assert.equal(resolved.modelTexture, `theme-${theme.id}-matcap.png`);
       const bytes = fs.readFileSync(path.join(publicDir, 'images', resolved.modelTexture));
@@ -1346,14 +1351,14 @@ async function testFrostAccentOverride() {
     });
     assert.equal(customSpace.statusCode, 200);
     assert.equal(persistence.read().defaults.theme, 'light');
-    for (const themeId of ['gaia', 'technology']) {
+    for (const themeId of ['gaia', 'technology', 'geocities']) {
       const result = await saveTheme({ themeId });
       assert.equal(result.statusCode, 200);
       assert.equal(result.body.design.modelOverride, '');
       assert.equal(persistence.read().defaults.coderain, themeId === 'technology');
-      assert.equal(persistence.read().defaults.jellyfish, themeId === 'gaia');
+      assert.equal(persistence.read().defaults.jellyfish, themeId !== 'technology');
       assert.equal(effectiveModels(persistence.read(), result.body.design).mainModel,
-        themeId === 'gaia' ? 'tree.glb' : 'scifi_drone2.glb');
+        { gaia: 'tree.glb', technology: 'scifi_drone2.glb', geocities: 'fox.glb' }[themeId]);
       assert.equal(persistence.read().defaults.music, 'off');
       assert.equal(persistence.read().defaults.musicLoggedIn, true);
       assert.equal(persistence.read().defaults.frostMicEnabled, false);

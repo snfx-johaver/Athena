@@ -14,6 +14,20 @@ as 4.24.0 did, and [Staying off](#staying-off) explains how that is enforced.
 > everything under `frost-cc-` specifically so the two cannot restyle each
 > other by accident.
 
+## Themes
+
+The shared **Theme & Visuals** dial discovers all installed themes, including
+the fifth built-in theme, **GeoCities**. Its 1998 skin uses a starfield, rainbow
+rules and lavender beveled panels without replacing widgets, runtime state or
+saved layouts. The homepage has the same dial behind the circular control
+immediately left of Jellyfish; click again, click outside or press Escape to
+close it. Theme changes retain the existing sign-in requirement and apply
+site-wide; color mode and visual quality remain browser preferences.
+The Netscape/800x600 badge is decorative nostalgia, not a browser or viewport
+requirement. The homepage fox is a deliberately low-color, pixelated animated
+GIF. Reduced motion and Eco visuals show its still frame and stop the
+decorative marquee.
+
 ## Chat, Agent and Code experiences
 
 The primary selector chooses an experience, not another agent or runtime.
