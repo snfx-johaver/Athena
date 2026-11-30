@@ -1,10 +1,11 @@
+import { assistantText } from './identity.js?v=2';
 import { createNavigatorVisuals } from './navigatorVisuals.js?v=4';
 
 let loader = null;
 let loadedKey = '';
 export async function createNavigatorMap(host, configuration, { onSelect, onView, onVisualStatus = () => {}, quality = 2 } = {}) {
   if (!configuration?.configured || !configuration.browserKey) throw new Error('Restricted browser mapping key is not configured.');
-  if (loadedKey && loadedKey !== configuration.browserKey) throw new Error('Mapping configuration changed. Reload Frost.');
+  if (loadedKey && loadedKey !== configuration.browserKey) throw new Error(assistantText('Mapping configuration changed. Reload Frost.'));
   if (!loader) {
     loadedKey = configuration.browserKey;
     loader = new Promise((resolve, reject) => {

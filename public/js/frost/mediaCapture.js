@@ -27,6 +27,7 @@
   }
   function mount(panel, { report, ensureVisionModel, registerWidget, win = window } = {}) {
     const doc = panel.ownerDocument;
+    const assistantText = text => win.FrostPersona?.displayText(text) ?? text;
     const screens = [];
     let camera = null;
     let cameraWidget = null;
@@ -40,16 +41,16 @@
     let permissionPending = false;
     const controls = doc.createElement('div');
     controls.className = 'frost-media-controls';
-    const screenButton = button('SCREEN', 'Share screens with Frost', 'M3 4h18v12H3zM8 20h8M12 16v4');
+    const screenButton = button('SCREEN', assistantText('Share screens with Frost'), 'M3 4h18v12H3zM8 20h8M12 16v4');
     const cameraButton = button('CAM', 'Start camera vision', 'M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0');
     controls.append(screenButton, cameraButton);
     const dialog = doc.createElement('dialog');
     dialog.className = 'frost-screen-picker';
-    dialog.setAttribute('aria-label', 'Share screens with Frost');
+    dialog.setAttribute('aria-label', assistantText('Share screens with Frost'));
     const heading = doc.createElement('h2');
     heading.textContent = 'Share screens';
     const explanation = doc.createElement('p');
-    explanation.textContent = 'Pick a screen or window in your browser. Add another to share up to four. Frost receives a snapshot of each only when you ask a question.';
+    explanation.textContent = assistantText('Pick a screen or window in your browser. Add another to share up to four. Frost receives a snapshot of each only when you ask a question.');
     const rows = doc.createElement('div');
     rows.className = 'frost-screen-previews';
     const add = button('Add screen', 'Choose another screen or window');
@@ -170,7 +171,7 @@
           title.className = 'frost-cc-title';
           title.textContent = 'Camera vision';
           const notice = doc.createElement('p');
-          notice.textContent = 'Local live preview. Frost receives a snapshot only when you ask. Closing this widget stops the camera.';
+          notice.textContent = assistantText('Local live preview. Frost receives a snapshot only when you ask. Closing this widget stops the camera.');
           const off = button('Stop camera', 'Stop camera vision');
           off.addEventListener('click', () => { stopCamera(); report('Camera stopped.'); });
           cameraVideo = preview(stream, true);
@@ -212,7 +213,7 @@
       let stream;
       try {
         const response = await win.fetch('/api/auth/check', { credentials: 'same-origin', cache: 'no-store' });
-        if (!response.ok) throw new Error('Sign in before granting Frost camera access.');
+        if (!response.ok) throw new Error(assistantText('Sign in before granting Frost camera access.'));
         if ((await response.json()).authenticated !== true || version !== generation || disposed) return;
         const permissions = win.navigator.permissions;
         const state = async name => {

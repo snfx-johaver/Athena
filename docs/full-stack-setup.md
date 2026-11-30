@@ -265,7 +265,13 @@ delete the sample Getting started section. Existing content, including an
 intentionally empty section list, is never replaced on startup or update.
 
 Administration > Identity owns the instance name, assistant name, display name
-and greetings. Layout & Theme owns the initial Frost/dark design; music starts
+and greetings. New installations default to **Athena** / **Frost**; updates keep
+existing saved identities. Interface labels and transcript-name detection follow
+the assistant display name. The trained `frost.onnx` wake model, installed voices
+and native telephone-call identity remain Frost; renaming is not a native
+identity migration. See the [identity alignment report](identity-alignment-report.md)
+for retained compatibility references and follow-up decisions.
+Layout & Theme owns the initial Frost/dark design; music starts
 off. Site Content separately owns hero/About copy, SEO and the public site URL.
 Changing the product name does not rewrite that content or your configured
 domain. Optional services and modules still require explicit configuration;

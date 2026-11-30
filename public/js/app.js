@@ -3,6 +3,7 @@
 // ============================================
 
 (function() {
+  const assistantText = text => window.FrostPersona?.displayText(text) ?? text;
   const { gsap, ScrollTrigger } = window;
   const frostStandalonePage = document.body?.dataset.frostStandalone === 'true';
   if (frostStandalonePage
@@ -8519,10 +8520,10 @@
       var startupConfig;
       try {
         var configResponse = await fetch('/api/ai/config', { cache: 'no-store' });
-        if (!configResponse.ok) throw new Error('Frost configuration could not be loaded.');
+        if (!configResponse.ok) throw new Error(assistantText('Frost configuration could not be loaded.'));
         startupConfig = await configResponse.json();
         if (!startupConfig || typeof startupConfig.nativeAgentModeEnabled !== 'boolean') {
-          throw new Error('Frost configuration is invalid.');
+          throw new Error(assistantText('Frost configuration is invalid.'));
         }
       } catch (error) {
         if (buildGeneration !== frostBuildGeneration) return;
@@ -8542,7 +8543,7 @@
       // Identity and operating boundaries stay in the private vault; the
       // conversational contract is shared with voice through one browser asset.
       var systemPrompt = window.FrostPersona && window.FrostPersona.written();
-      if (!systemPrompt) throw new Error('Frost persona failed to load');
+      if (!systemPrompt) throw new Error(assistantText('Frost persona failed to load'));
 
       var chatHistory = [{ role: 'system', content: systemPrompt }];
       // Empty until /api/ai/config resolves. The server owns the provider
@@ -8908,6 +8909,8 @@
       });
 
       // Build DOM
+      var wakeNameMarkup = startupConfig.voiceTriggerMode === 'wake-word-model'
+        ? 'Frost' : '<span data-assistant-name>Frost</span>';
       var frostAvatarMarkup = '<canvas class="frost-avatar-canvas" width="312" height="312" aria-hidden="true"></canvas>' +
         '<span class="frost-avatar-icon" aria-hidden="true">❄️</span>';
       var orb = document.createElement('div');
@@ -8915,16 +8918,16 @@
       orb.innerHTML = '<div class="frost-orb-cloud frost-avatar">' +
         frostAvatarMarkup +
         '</div>' +
-        '<div class="frost-orb-label"><i>\'Hey Frost\'</i></div>';
+        '<div class="frost-orb-label"><i>\'Hey ' + wakeNameMarkup + '\'</i></div>';
 
       var panel = document.createElement('div');
       panel.className = 'frost-panel frost-widget-avatar';
       panel.innerHTML =
-        '<button class="frost-close-btn" type="button" aria-label="Close Frost" title="Close">✕</button>' +
+        '<button class="frost-close-btn" type="button" data-assistant-aria-label="Close {assistant}" aria-label="Close Frost" title="Close">✕</button>' +
         '<div class="frost-panel-top">' +
           '<div class="frost-panel-orb frost-avatar">' +
             frostAvatarMarkup +
-            '<button class="frost-mute-btn frost-speaker-mute frost-voice-speaker-mute" type="button" title="Mute Frost audio" aria-label="Mute Frost audio" aria-pressed="false"></button>' +
+            '<button class="frost-mute-btn frost-speaker-mute frost-voice-speaker-mute" type="button" data-assistant-title="Mute {assistant} audio" data-assistant-aria-label="Mute {assistant} audio" title="Mute Frost audio" aria-label="Mute Frost audio" aria-pressed="false"></button>' +
             '<button class="frost-mute-btn frost-mic-mute frost-voice-mute muted" type="button" title="Microphone off" aria-label="Enable microphone" aria-pressed="true">🚫</button>' +
           '</div>' +
         '</div>' +
@@ -8946,7 +8949,7 @@
           '<div class="frost-header-status">Ollama models</div>' +
           '<div class="frost-messages">' +
             '<div class="frost-msg frost-msg-assistant" data-frost-greeting><span data-site-greeting>' +
-              escapeHtml(window.FrostPersona.greeting()) + '</span><span data-frost-wake-promise> Say <strong>"Hey Frost"</strong> to wake me.</span></div>' +
+              escapeHtml(window.FrostPersona.greeting()) + '</span><span data-frost-wake-promise> Say <strong>"Hey ' + wakeNameMarkup + '"</strong> to wake me.</span></div>' +
           '</div>' +
         '</div>' +
         '<div class="frost-panel-bottom">' +
@@ -9008,7 +9011,7 @@
               '<button class="frost-stop-response" type="button" title="Stop response" aria-label="Stop response" hidden>Stop</button>' +
             '</div>' +
             '<div class="frost-input-box">' +
-              '<textarea class="frost-input" placeholder="Ask Frost..." aria-label="Message to Frost" rows="1"></textarea>' +
+              '<textarea class="frost-input" data-assistant-placeholder="Ask {assistant}..." data-assistant-aria-label="Message to {assistant}" placeholder="Ask Frost..." aria-label="Message to Frost" rows="1"></textarea>' +
               '<button class="frost-send-btn" type="button" title="Send" aria-label="Send message">▶</button>' +
             '</div>' +
           '</div>' +
@@ -9024,6 +9027,9 @@
             '</select>' +
           '</div>' +
         '</div>';
+
+      window.FrostPersona.applyDisplayNames(orb);
+      window.FrostPersona.applyDisplayNames(panel);
 
       // Mute button next to the orb
       // A saved browser choice overrides the Admin microphone default.
@@ -9047,10 +9053,10 @@
       if (startMuted) {
         muteBtn.classList.add('muted');
         muteBtn.innerHTML = '🚫';
-        muteBtn.title = 'Frost microphone is off — click to enable';
+        muteBtn.title = assistantText('Frost microphone is off — click to enable');
       } else {
         muteBtn.innerHTML = '🎙️';
-        muteBtn.title = 'Mute Frost microphone';
+        muteBtn.title = assistantText('Mute Frost microphone');
       }
       var voiceMuteBtn = panel.querySelector('.frost-voice-mute');
       var FROST_AUDIO_MUTE_KEY = 'frost:audio-muted';
@@ -9079,8 +9085,10 @@
           button.innerHTML = frostSpeakerIcon(muted);
           button.classList.toggle('muted', muted);
           button.setAttribute('aria-pressed', String(muted));
-          button.setAttribute('aria-label', muted ? 'Unmute Frost audio' : 'Mute Frost audio');
-          button.title = muted ? 'Frost audio is muted — click to unmute' : 'Mute Frost audio';
+          button.setAttribute('data-assistant-aria-label', muted ? 'Unmute {assistant} audio' : 'Mute {assistant} audio');
+          button.setAttribute('data-assistant-title', muted ? '{assistant} audio is muted — click to unmute' : 'Mute {assistant} audio');
+          button.setAttribute('aria-label', muted ? assistantText('Unmute Frost audio') : assistantText('Mute Frost audio'));
+          button.title = muted ? assistantText('Frost audio is muted — click to unmute') : assistantText('Mute Frost audio');
         });
         var frost = window.Frost;
         if (frost && frost.voiceController
@@ -9137,7 +9145,7 @@
           // that is the ordinary path rather than an edge case.
           muteBtn.classList.remove('muted');
           muteBtn.innerHTML = '🎙️';
-          muteBtn.title = 'Mute Frost microphone';
+          muteBtn.title = assistantText('Mute Frost microphone');
           frostWriteMuted(false);
           vc.muted = false;
           var arm = typeof frost.armVoice === 'function' ? frost.armVoice : frost.startVoice;
@@ -9148,7 +9156,7 @@
               // rather than showing a live mic that is not actually listening.
               muteBtn.classList.add('muted');
               muteBtn.innerHTML = '🚫';
-              muteBtn.title = 'Frost microphone is off — click to enable';
+              muteBtn.title = assistantText('Frost microphone is off — click to enable');
               frostWriteMuted(true);
               vc.muted = true;
               syncVoiceMuteControl();
@@ -9163,7 +9171,7 @@
           // policy comment in Frost.js.
           muteBtn.classList.add('muted');
           muteBtn.innerHTML = '🚫';
-          muteBtn.title = 'Frost microphone is off — click to enable';
+          muteBtn.title = assistantText('Frost microphone is off — click to enable');
           frostWriteMuted(true);
           if (typeof frost.muteVoice === 'function') {
             nativeComposer?.cancelDictation();
@@ -9286,7 +9294,7 @@
       var nativeComposer = window.SNFXNativeComposer.mount(panel, window, {
         ensureVisionModel: ensureVisionModel,
         registerCameraWidget: function(element) {
-          if (!window.Frost?.registerCameraWidget) throw new Error('Frost widgets are still loading. Retry CAM.');
+          if (!window.Frost?.registerCameraWidget) throw new Error(assistantText('Frost widgets are still loading. Retry CAM.'));
           return window.Frost.registerCameraWidget(element);
         },
         requestCameraAtLoad: true,
@@ -9298,7 +9306,7 @@
       });
       nativeComposer.setNative(window.SNFXNativeAgentModeEnabled === true);
       async function ensureVisionModel() {
-        if (window.SNFXNativeAgentModeEnabled !== true) throw new Error('Vision requires native Frost.');
+        if (window.SNFXNativeAgentModeEnabled !== true) throw new Error(assistantText('Vision requires native Frost.'));
         if (chatInFlight) throw new Error('Wait for the current turn before changing vision input.');
         var scope = mcpAccountScope;
         var modelExperience = experience;
@@ -9358,7 +9366,7 @@
       var nativeConversationMode = window.SNFXNativeAgentModeEnabled === true;
       var experienceSelector = document.createElement('nav');
       experienceSelector.className = 'frost-experience-selector';
-      experienceSelector.setAttribute('aria-label', 'Frost experience');
+      experienceSelector.setAttribute('aria-label', assistantText('Frost experience'));
       var experienceButtons = {};
       ['chat', 'agent', 'code'].forEach(function(name) {
         var button = document.createElement('button');
@@ -9492,7 +9500,7 @@
           var id = experienceStore.session(name);
           if (id) await openConversation(id);
           else {
-            nativeConversationLabel.textContent = 'Frost';
+            nativeConversationLabel.textContent = assistantText('Frost');
             if (name === 'code') codeWorkspace.show('');
           }
           inputEl.focus();
@@ -9546,7 +9554,7 @@
         historyList.before(nativeFilter);
         nativeConversationLabel = document.createElement('p');
         nativeConversationLabel.className = 'frost-native-conversation-label';
-        nativeConversationLabel.textContent = 'Frost';
+        nativeConversationLabel.textContent = assistantText('Frost');
         messagesEl.before(nativeConversationLabel);
         backgroundCheckbox.addEventListener('change', function() {
           nativeIncludeBackground = backgroundCheckbox.checked;
@@ -9598,7 +9606,7 @@
         currentProvider = 'openclaw';
         chatHistory = [{ role: 'system', content: systemPrompt }];
         renderInteractionMode();
-        nativeConversationLabel.textContent = 'Frost';
+        nativeConversationLabel.textContent = assistantText('Frost');
         renderEmptyConversation();
         return ensureConversation('').then(function(id) {
           if (!id || id !== currentConversationId) throw new Error('Native conversation creation was interrupted.');
@@ -9670,7 +9678,7 @@
           ? codeModelSelection || codeAutoModel : experienceStore.model(experience);
         nativeLoadedMessages = [];
         activeConversationStore.clear();
-        nativeConversationLabel.textContent = 'Frost';
+        nativeConversationLabel.textContent = assistantText('Frost');
         if (experience === 'code' && codeWorkspace) codeWorkspace.show('');
         chatHistory = [{ role: 'system', content: systemPrompt }];
         renderEmptyConversation();
@@ -10036,7 +10044,7 @@
           currentConversationTitle = conversation.title;
           if (nativeConversationMode) {
             var conversationAgent = nativeAgents.find(function(agent) { return agent.id === conversation.agentId; });
-            nativeConversationLabel.textContent = 'Frost · ' + conversation.title;
+            nativeConversationLabel.textContent = assistantText('Frost · ') + conversation.title;
           }
           activeConversationStore.write(currentConversationId);
           var resumed = window.SNFXChatHistoryState.resume(systemPrompt, conversation);
@@ -10064,7 +10072,7 @@
           }
           if (!resumed.messages.length) {
             renderEmptyConversation(nativeConversationMode
-              ? 'No messages yet. Send a message to begin.' : 'No messages yet. Past Agent tasks remain available in Frost.');
+              ? 'No messages yet. Send a message to begin.' : assistantText('No messages yet. Past Agent tasks remain available in Frost.'));
           }
           Array.prototype.forEach.call(historyList.querySelectorAll('.frost-history-item'), function(item) {
             item.setAttribute(nativeConversationMode ? 'aria-current' : 'aria-selected',
@@ -10581,7 +10589,7 @@
             throw new Error('Finish the current draft or turn before preparing this follow-up.');
           }
           if (window.SNFXNativeAgentModeEnabled !== true) {
-            throw new Error('Native Frost is unavailable. Copy the reviewed prompt from the board instead.');
+            throw new Error(assistantText('Native Frost is unavailable. Copy the reviewed prompt from the board instead.'));
           }
           await startNativeConversation(nativeFrostAgentId);
           inputEl.value = window.SNFXExecutiveBoards.followupPrompt(board, item);
@@ -11002,7 +11010,7 @@
       function resolveAgentTaskOwner(text, runtimeId) {
         var explicitId = explicitAgentTaskId(text);
         var taskRuntime = runtimeId || currentProvider;
-        if (explicitId === 'main') return { id: 'main', name: 'Frost' };
+        if (explicitId === 'main') return { id: 'main', name: assistantText('Frost') };
         var tabs = frostAgentTabs((frostState && frostState.data) || { tabs: [] });
         var compatible = tabs.filter(function(tab) {
           var runtimes = Array.isArray(tab.runtimes) ? tab.runtimes : [];
@@ -11015,7 +11023,7 @@
         if (matched) return { id: frostRoleOf(matched), name: matched.name || frostRoleOf(matched) };
         return {
           id: taskRuntime === 'openclaw' ? 'main' : 'copilot',
-          name: taskRuntime === 'openclaw' ? 'Frost' : 'Copilot',
+          name: taskRuntime === 'openclaw' ? assistantText('Frost') : 'Copilot',
         };
       }
 
@@ -11420,7 +11428,7 @@
         browserTaskImage.hidden = true;
         var empty = document.createElement('p');
         empty.className = 'frost-browser-console-empty';
-        empty.textContent = 'Ask Frost to browse a website, or use “browser:” followed by a task.';
+        empty.textContent = assistantText('Ask Frost to browse a website, or use “browser:” followed by a task.');
         viewport.append(browserTaskImage, empty);
 
         browserTaskApproval = document.createElement('div');
@@ -12045,10 +12053,10 @@
         if (signal && signal.aborted) return Promise.resolve(null);
         if (typeof isCurrent === 'function' && !isCurrent()) return Promise.resolve(null);
         if (nativeBrowserOpening) return Promise.reject(new Error('A native browser operation is already pending.'));
-        var hostDetail = { error: 'The Frost Browser widget is unavailable.' };
+        var hostDetail = { error: assistantText('The Frost Browser widget is unavailable.') };
         window.dispatchEvent(new CustomEvent('frost:native-browser-host', { detail: hostDetail }));
         if (!hostDetail.available || hostDetail.error) {
-          return Promise.reject(new Error(hostDetail.error || 'The Frost Browser widget is unavailable.'));
+          return Promise.reject(new Error(hostDetail.error || assistantText('The Frost Browser widget is unavailable.')));
         }
         if (!nativeBrowserView) {
           nativeBrowserView = window.SNFXNativeBrowser.mount({ accountScope: mcpAccountScope });
@@ -12649,7 +12657,7 @@
             + '. Effects already executed may not be reversible.');
         }
         var requestedAgent = nativeTurn ? { id: currentNativeAgentId,
-          name: (nativeAgents.find(function(agent) { return agent.id === currentNativeAgentId; }) || {}).name || 'Frost' }
+          name: (nativeAgents.find(function(agent) { return agent.id === currentNativeAgentId; }) || {}).name || assistantText('Frost') }
           : resolveAgentTaskOwner(objective, taskRuntime);
         var taskExecution = agentTaskVisibility({
           agent_id: requestedAgent.id, runtime_id: taskRuntime,
@@ -12791,7 +12799,7 @@
           var nativeDecisionInFlight = false;
           var nativeDecisionNeedsRefresh = false;
           var waitingForNativeContinuation = false;
-          var nativeContinuationNotice = 'The native turn ended, but its delegated reply has not been verified. Frost will keep checking without resending the request.';
+          var nativeContinuationNotice = assistantText('The native turn ended, but its delegated reply has not been verified. Frost will keep checking without resending the request.');
           function renderNativeProgress(latest, progress) {
             if (nativeAnswerText && !waitingForNativeContinuation) {
               renderNativeAnswerPreview();
@@ -12808,7 +12816,7 @@
               text = (latest.result_summary ? latest.result_summary + '\n\n' : '')
                 + 'Checking unfinished work; no action has been resent.';
             } else if (metadata && ['tool_failed', 'tool_unavailable'].includes(metadata.code)) {
-              text = 'A tool could not complete its request. Frost is checking the next step.';
+              text = assistantText('A tool could not complete its request. Frost is checking the next step.');
             }
             taskMessage.innerHTML = formatMarkdown(text, 'assistant');
             if (nativeActivity) taskMessage.appendChild(nativeActivity);
@@ -13484,7 +13492,7 @@
 
       function executionReasonLabel(reason) {
         return {
-          'explicit-provider': 'Selected in Frost',
+          'explicit-provider': assistantText('Selected in Frost'),
           'admin-default': 'Admin default',
           'voice-route': 'Voice route',
           'live-clock': 'Live site data',
@@ -13513,7 +13521,7 @@
         var id = String(metadata.agentId || '').trim()
           .replace(/^agent-/i, '')
           .replace(/-life$/i, '').toLowerCase();
-        if (id === 'main' || id === 'frost') return 'Frost';
+        if (id === 'main' || id === 'frost') return assistantText('Frost');
         if (id === 'heart') id = 'hearth';
         return id ? id.charAt(0).toUpperCase() + id.slice(1) : '';
       }
@@ -13601,7 +13609,7 @@
       // two agree on the wire even though they cannot share a definition --
       // see searchJsonWithDeadline below for why.
       function searchTimeoutError(url, timeoutMs) {
-        var err = new Error('Frost deadline of ' + timeoutMs + 'ms expired: ' + url);
+        var err = new Error('Request deadline of ' + timeoutMs + 'ms expired: ' + url);
         err.name = 'FrostTimeoutError';
         err.url = url;
         err.timeoutMs = timeoutMs;

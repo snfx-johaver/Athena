@@ -314,6 +314,7 @@ function main() {
       G: ['01110','10001','10000','10111','10001','10001','01110'],
       T: ['11111','00100','00100','00100','00100','00100','00100'],
       A: ['01110','10001','10001','11111','10001','10001','10001'],
+      B: ['11110','10001','10001','11110','10001','10001','11110'],
       L: ['10000','10000','10000','10000','10000','10000','11111'],
       E: ['11111','10000','10000','11110','10000','10000','11111'],
       R: ['11110','10001','10001','11110','10100','10010','10001'],
@@ -328,7 +329,7 @@ function main() {
       K: ['10001','10010','10100','11000','10100','10010','10001'],
     };
     const g = glyphs[ch];
-    if (!g) return;
+    if (!g) throw new Error(`Missing poster glyph: ${ch}`);
     for (let gy = 0; gy < 7; gy += 1) {
       const row = g[gy];
       for (let gx = 0; gx < 5; gx += 1) {
@@ -360,9 +361,9 @@ function main() {
     }
   }
 
-  drawWord(130, 170, 'SNFX.NL', text, 11, 3);
-  drawWord(132, 305, 'DIGITAL EXPERIMENTS', blend(text, accent2, 0.35), 4, 2);
-  drawWord(132, 345, 'TECH WRITING SYSTEMS', blend(text, accent, 0.25), 4, 2);
+  drawWord(130, 170, 'ATHENA', text, 11, 3);
+  drawWord(132, 305, 'AI TOOL ENABLED', blend(text, accent2, 0.35), 4, 2);
+  drawWord(132, 345, 'NETWORK ARCHITECTURE', blend(text, accent, 0.25), 4, 2);
   posterizeRgb(rgb, 4);
 
   const png = encodePngRgb(W, H, rgb);

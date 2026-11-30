@@ -30,11 +30,12 @@
     if (!identity) return;
     if (window.FrostPersona?.configure) {
       window.FrostPersona.configure(identity);
+      window.FrostPersona.applyDisplayNames(document);
       document.querySelectorAll('[data-site-greeting]').forEach(node => {
         node.textContent = window.FrostPersona.greeting();
       });
     }
-    const name = String(identity.systemName || 'ATHENA OS');
+    const name = String(identity.systemName || 'Athena');
     const subtitle = String(identity.subtitle || '');
     const iconUrl = effectiveIconUrl(identity);
     document.querySelectorAll('.snfx-nav-brand-text, [data-instance-name]').forEach(node => { node.textContent = name; });
@@ -72,7 +73,7 @@
     const adminBrand = document.getElementById('admin-brand-menu-button');
     if (adminBrand) adminBrand.setAttribute('aria-label', `Open ${name} account menu`);
     if (document.body.dataset.frostStandalone === 'true') {
-      document.title = `${name}${subtitle ? ` — ${subtitle}` : ''}`;
+      document.title = `${identity.assistantName || 'Frost'} — ${name}${subtitle ? ` — ${subtitle}` : ''}`;
     } else if (document.body.dataset.instanceTitle) {
       document.title = document.body.dataset.instanceTitle.replace('{name}', () => name);
     }

@@ -359,6 +359,7 @@ async function browserState() {
   const doc = { createElement: tag => new Element(tag) };
   const c = {
     console, Promise, Set, Error, String, encodeURIComponent, document: doc, localStorage: storage,
+    assistantText: require('../public/js/frost/persona').displayText,
     window: { SNFXChatHistoryState: require('../public/js/chat-history-state'), SNFXAccountScope: 'a'.repeat(64) },
     nativeConversationMode: true, nativeIncludeBackground: false, nativeHistoryLoadError: false,
     visionPreviousModel: null,

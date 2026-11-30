@@ -52,7 +52,7 @@ function node() {
 
 function metadataContract(source = metadata) {
   const generic = source.renderSiteIndex(read('public/index.html'), {});
-  assert.match(generic, /<title>ATHENA OS<\/title>/);
+  assert.match(generic, /<title>Athena<\/title>/);
   assert.doesNotMatch(generic, /snfx\.nl|haverkort|licdn\.com|>CTO<|>DAD<|>NERD<|role-company[^>]*>Microsoft/i);
   assert.throws(() => source.renderSiteIndex('<title>No slot</title>', {}), /exactly one/);
   const saved = source.sanitizeSiteMetadata({
@@ -368,8 +368,8 @@ async function main() {
   assert.notEqual(mutatedDal, read('migrate/dal.js'));
   await assert.rejects(dalContract(mutatedDal), /Fresh checkout/);
   assert.throws(() => metadataContract({
-    ...metadata, renderSiteIndex: (...args) => metadata.renderSiteIndex(...args).replace('ATHENA OS', 'www.snfx.nl'),
-  }), /ATHENA OS/);
+    ...metadata, renderSiteIndex: (...args) => metadata.renderSiteIndex(...args).replace('Athena', 'www.snfx.nl'),
+  }), /Athena/);
   const app = read('public/js/app.js');
   const mutation = app.replace("container.style.display = container.hidden ? 'none' : '';", 'container.style.display = "";');
   assert.notEqual(mutation, app);

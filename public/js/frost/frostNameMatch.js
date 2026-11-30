@@ -119,7 +119,7 @@ function tokenise(text) {
     // Everything that is not a letter becomes a separator. This covers
     // punctuation, digits, emoji and the non-breaking spaces Whisper
     // occasionally emits, without enumerating any of them.
-    .replace(/[^a-z]+/g, ' ')
+    .replace(/[^\p{L}]+/gu, ' ')
     .trim()
     .split(/\s+/)
     .filter(Boolean);
@@ -144,7 +144,7 @@ function tokenise(text) {
  * a measurement that came back empty are different facts, and collapsing them
  * is how a healthy-looking zero gets painted over an absence.
  */
-function matchFrostName(text) {
+function matchFrostName(text, assistantName = 'Frost') {
   // Absent input. Not a failed match -- no match was ever attempted.
   if (typeof text !== 'string' || text.trim() === '') {
     return { matched: false, reason: 'not-measured', tokens: [] };
@@ -158,9 +158,18 @@ function matchFrostName(text) {
     return { matched: false, reason: 'no-match', tokens };
   }
 
-  for (const token of tokens) {
-    if (NAME_TOKENS.includes(token)) {
-      return { matched: true, reason: 'name', token, tokens };
+  const name = tokenise(assistantName);
+  if (name.length === 1 && name[0] === 'frost') {
+    for (const token of tokens) {
+      if (NAME_TOKENS.includes(token)) {
+        return { matched: true, reason: 'name', token, tokens };
+      }
+    }
+  } else if (name.length) {
+    for (let index = 0; index <= tokens.length - name.length; index++) {
+      if (name.every((token, offset) => tokens[index + offset] === token)) {
+        return { matched: true, reason: 'name', token: name.join(' '), tokens };
+      }
     }
   }
 

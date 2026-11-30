@@ -1981,7 +1981,7 @@ async function main() {
         updated_by TEXT, PRIMARY KEY(scope,setting_key));
         INSERT INTO instance_settings(scope,setting_key,value) VALUES
         ('system','settings','{}'),('system','design','{}'),('system','music','{}'),
-        ('system','identity','{"systemName":"ATHENA OS","assistantName":"ATHENA","userDisplayName":""}');`);
+        ('system','identity','{"systemName":"Athena","assistantName":"Frost","userDisplayName":""}');`);
       const digest = await probe(true);
       assert.match(digest, /^[a-f0-9]{64}$/);
       assert.equal(await probe(), digest);

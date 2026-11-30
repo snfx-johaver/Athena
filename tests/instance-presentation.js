@@ -899,6 +899,13 @@ async function testFrostAccentOverride() {
   const properties = new Map();
   const brand = {};
   const login = {};
+  const assistantLabel = {};
+  const assistantHint = { dataset: { assistantTemplate: 'Loading {assistant}...' } };
+  const assistantInput = {
+    attributes: { 'data-assistant-placeholder': 'Ask {assistant}...' },
+    getAttribute(name) { return this.attributes[name]; },
+    setAttribute(name, value) { this.attributes[name] = value; },
+  };
   const root = {
     dataset: {},
     style: {
@@ -911,13 +918,18 @@ async function testFrostAccentOverride() {
     title: 'SNFX',
     head: { appendChild() {} },
     querySelectorAll(selector) {
-      return selector === '.snfx-nav-brand-text, [data-instance-name]' ? [brand, login] : [];
+      if (selector === '.snfx-nav-brand-text, [data-instance-name]') return [brand, login];
+      if (selector === '[data-assistant-name]') return [assistantLabel];
+      if (selector === '[data-assistant-template]') return [assistantHint];
+      if (selector === '[data-assistant-placeholder]') return [assistantInput];
+      return [];
     },
     getElementById() { return null; },
     querySelector() { return null; },
     createElement() { return { isConnected: false }; },
   };
   const window = {
+    FrostPersona: require('../public/js/frost/persona'),
     addEventListener(name, callback) { events.set(name, callback); },
     matchMedia() { return { matches: true }; },
     SNFXTheme: { resolvePreference(_saved, fallback) { return fallback; } },
@@ -963,8 +975,8 @@ async function testFrostAccentOverride() {
     },
   });
   assert.equal(properties.get('--instance-theme-accent'), '#123abc');
-  assert.equal(brand.textContent, 'ATHENA OS');
-  assert.equal(login.textContent, 'ATHENA OS', 'Login branding does not depend on an Admin sidebar');
+  assert.equal(brand.textContent, 'Athena');
+  assert.equal(login.textContent, 'Athena', 'Login branding does not depend on an Admin sidebar');
   assert.equal(document.title, 'SNFX', 'Public SEO is instance content, not a product-name replacement target');
   for (const page of ['admin', 'apps/tubeqr']) {
     const template = fs.readFileSync(path.join(__dirname, '..', 'public', page, 'index.html'), 'utf8');
@@ -1023,14 +1035,70 @@ async function testFrostAccentOverride() {
   events.get('snfx-theme-change')({ detail: 'dark' });
   assert.equal(root.dataset.theme, 'dark');
   assert.equal(properties.get('--text'), require('../lib/instanceThemes').getTheme('space').colors.dark.text);
+  document.body.dataset.frostStandalone = 'true';
+  for (const assistantName of ['Nova <img src=x onerror=alert(1)> $&', 'Frost']) {
+    events.get('snfx:instance-identity')({
+      detail: { ...DEFAULT_INSTANCE_SETTINGS.identity, systemName: 'SNFX', assistantName },
+    });
+    assert.equal(assistantLabel.textContent, assistantName);
+    assert.equal(assistantHint.textContent, `Loading ${assistantName}...`);
+    assert.equal(assistantInput.attributes.placeholder, `Ask ${assistantName}...`);
+    assert.equal(document.title, `${assistantName} — SNFX — ${DEFAULT_INSTANCE_SETTINGS.identity.subtitle}`);
+    assert.equal(window.FrostPersona.assistantName(), assistantName);
+  }
+  window.FrostPersona.configure(DEFAULT_INSTANCE_SETTINGS.identity);
+}
+
+function testAssistantLabels() {
+  const persona = require('../public/js/frost/persona');
+  const { publicCatalog } = require('../lib/widgetCatalog');
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'identity.js'), 'utf8');
+  const assistantText = new Function('globalThis', source.replace(/^export /gm, '')
+    + '\nreturn assistantText;')({ FrostPersona: persona });
+  const initialCatalog = publicCatalog();
+  const widgetSource = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'widgetContext.js'), 'utf8');
+  const widgetCommands = new Function('globalThis', widgetSource.replace(/^export /gm, '')
+    + '\nreturn { parseWidgetCommand, contextualWidgetIds, sitePresentationIntent, activityPresentationIntent };')({ FrostPersona: persona });
+  for (const assistantName of ['Nova <name> $&', 'Frost']) {
+    persona.configure({ ...DEFAULT_INSTANCE_SETTINGS.identity, systemName: 'SNFX', assistantName });
+    assert.equal(assistantText('Ask Frost. Frost is ready.'), `Ask ${assistantName}. ${assistantName} is ready.`);
+    assert.equal(persona.systemName(), 'SNFX');
+    const catalog = publicCatalog(undefined, persona.displayText);
+    assert.equal(catalog.find(item => item.id === 'frost-awareness').title, `${assistantName} Awareness`);
+    assert.equal(catalog.find(item => item.id === 'calls').description,
+      `Reviewed outbound telephone calls, live transcripts and confirmed outcomes through ${assistantName}.`);
+    assert.deepEqual(catalog.map(item => item.id), initialCatalog.map(item => item.id),
+      'Display renaming must not change widget IDs or saved layout bindings');
+    assert.equal(publicCatalog().find(item => item.id === 'frost-awareness').title, 'Frost Awareness',
+      'The standalone native catalog remains canonical without any app/persona dependency');
+    assert.deepEqual(widgetCommands.parseWidgetCommand(`Open ${assistantName} Awareness widget`),
+      { action: 'open', ids: ['frost-awareness'] });
+    assert.ok(widgetCommands.contextualWidgetIds(`Show ${assistantName} activity`).includes('activity'));
+    assert.equal(widgetCommands.activityPresentationIntent(`Show ${assistantName} activity`), true);
+    assert.match(persona.written(), new RegExp('^I am ' + assistantName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
+  }
+  persona.configure({ ...DEFAULT_INSTANCE_SETTINGS.identity, systemName: 'My $& System' });
+  assert.equal(widgetCommands.sitePresentationIntent('Show My $& System status'), true);
+  assert.ok(widgetCommands.contextualWidgetIds('Show Athena status').includes('pulse'));
+  assert.equal(widgetCommands.parseWidgetCommand('Do not open Frost Awareness widget'), null);
+  const { fixtureDom } = require('./helpers/native-widget-dom.cjs');
+  const dom = fixtureDom();
+  const { createCallsWidget } = dom.load('callsWidget.js', ['createCallsWidget']);
+  persona.configure({ ...DEFAULT_INSTANCE_SETTINGS.identity, assistantName: 'Nova <name> $&' });
+  const calls = createCallsWidget({ document: dom.document, window: dom.globals.window });
+  assert.ok(calls.element.textContent.includes('Ask Nova <name> $& to make a call'),
+    'An actual widget must use the current identity even when its module loaded before configuration');
+  calls.stop();
+  persona.configure(DEFAULT_INSTANCE_SETTINGS.identity);
 }
 
 (async () => {
+  testAssistantLabels();
   const fresh = memoryRepository();
   const freshSettings = await initializeInstanceSettings(fresh, { legacyInstance: false });
   assert.deepEqual(freshSettings.identity, DEFAULT_INSTANCE_SETTINGS.identity);
-  assert.equal(freshSettings.identity.systemName, 'ATHENA OS');
-  assert.equal(freshSettings.identity.assistantName, 'ATHENA');
+  assert.equal(freshSettings.identity.systemName, 'Athena');
+  assert.equal(freshSettings.identity.assistantName, 'Frost');
   assert.equal(freshSettings.identity.userDisplayName, 'Operator');
 
   const upgraded = buildLegacyInstanceSettings({

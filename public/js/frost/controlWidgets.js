@@ -1,6 +1,7 @@
 import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=4';
 import { getVisualMode } from './visualMode.js?v=1';
 import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=4';
+import { assistantText } from './identity.js?v=2';
 
 export const CONTROL_WIDGET_IDS = Object.freeze(['frost-awareness', 'autonomous-actions', 'ai-cost-usage', 'network', 'audi']);
 const titles = { 'frost-awareness': 'Frost Awareness', 'autonomous-actions': 'Autonomous Actions',
@@ -55,7 +56,7 @@ function rows(container, entries) {
 export async function mountControlWidget(host, signal, id) {
   const root = node('section', 'frost-control-widget frost-native-widget');
   root.dataset.kind = id;
-  root.setAttribute('aria-label', titles[id]);
+  root.setAttribute('aria-label', assistantText(titles[id]));
   const toolbar = node('div', 'frost-control-toolbar');
   const freshness = node('span', 'frost-control-freshness', 'Loading confirmed state...');
   const motionStatus = node('span', 'frost-control-motion', 'Loading visual...');
@@ -174,7 +175,7 @@ export async function mountControlWidget(host, signal, id) {
       metric(metrics, 'Reverted', String(actions.filter(item => item.status === 'reverted').length));
       metric(metrics, 'Failed / approval', `${actions.filter(item => item.status === 'failed').length} / ${actions.filter(item => item.requiresApproval).length}`);
       metric(metrics, 'Irreversible', String(actions.filter(item => item.reversible === false).length));
-      if (!actions.length) status.textContent = 'Receipt coverage is limited; this is not proof that Frost was inactive.';
+      if (!actions.length) status.textContent = assistantText('Receipt coverage is limited; this is not proof that Frost was inactive.');
     } else if (id === 'ai-cost-usage') {
       primary.textContent = money(data.totals?.cost) + (data.partial ? ' (partial)' : '');
       metric(metrics, 'Tokens', value(data.totals?.tokens));

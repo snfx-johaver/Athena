@@ -24,7 +24,7 @@ const WIDGET_CONTEXT_PATTERNS = [
   ['agent-tasks', /\b(agent tasks?|agent jobs?|delegated tasks?|openclaw tasks?|copilot tasks?)\b/i],
   ['curator-galaxy', /\b(curator galaxy|movie galaxy|plex galaxy|movie librar|filmcollectie|film galaxy)\b/i],
   ['infrastructure', /\b(infrastructure|cpu|gpu|disk|storage|nas|unraid|synology|host uptime)\b/i],
-  ['pulse', /\b(stack pulse|host load|system load|speech queue|agent services?|service status|runtime status|openclaw status|hermes status|site status|website status|website availability|snfx status|public site)\b/i],
+  ['pulse', /\b(stack pulse|host load|system load|speech queue|agent services?|service status|runtime status|openclaw status|hermes status|site status|website status|website availability|athena status|snfx status|public site)\b/i],
   ['activity', /\b(frost activity|recent activity|model activity|recent actions?)\b/i],
   ['section-metrics', /\b(social(?: widget|metrics|stats|scheduler)?|website sections?|website actions?|section metrics|blog metrics|site sections?)\b/i],
   ['github', /\b(github|repository activity|repo activity)\b/i],
@@ -98,11 +98,24 @@ for (const [id, title, aliases] of WIDGET_COMMAND_TARGETS) {
 
 export function contextualWidgetIds(text) {
   if (typeof text !== 'string') return [];
-  const input = text.slice(0, 10000);
+  const input = canonicalWidgetText(text.slice(0, 10000));
   return WIDGET_CONTEXT_PATTERNS
     .filter(([, pattern]) => pattern.test(input))
     .map(([id]) => id)
     .slice(0, 3);
+}
+
+function canonicalWidgetText(text) {
+  const persona = globalThis.FrostPersona;
+  for (const [name, suffix, canonical] of [
+    [persona?.assistantName(), '(?:awareness|activity)', 'Frost'],
+    [persona?.systemName(), 'status', 'Athena'],
+  ]) {
+    if (!name) continue;
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    text = text.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?=\\s+${suffix}\\b)`, 'giu'), () => canonical);
+  }
+  return text;
 }
 
 function withoutQuotedExamples(text) {
@@ -320,11 +333,11 @@ export function servicePresentationIntent(text) {
 
 export function sitePresentationIntent(text) {
   if (typeof text !== 'string') return false;
-  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+  const input = withoutQuotedExamples(canonicalWidgetText(text.trim().slice(0, 10000)))
     .replace(/\s+/g, ' ')
     .trim();
   if (!input) return false;
-  const target = '(?:site\\s+status|website\\s+status|website\\s+availability|snfx\\s+status|public\\s+site)';
+  const target = '(?:site\\s+status|website\\s+status|website\\s+availability|athena\\s+status|snfx\\s+status|public\\s+site)';
   const negated = new RegExp(
     `\\b(?:do\\s+not|don['’]?t|dont|never|avoid|no\\s+need\\s+to)\\b[^.!?]{0,70}\\b(?:open|show|display|reveal|check|inspect)?[^.!?]{0,30}${target}\\b`,
     'i'
@@ -354,7 +367,7 @@ export function pulsePresentationIntent(text) {
 
 export function activityPresentationIntent(text) {
   if (typeof text !== 'string') return false;
-  const input = withoutQuotedExamples(text.trim().slice(0, 10000))
+  const input = withoutQuotedExamples(canonicalWidgetText(text.trim().slice(0, 10000)))
     .replace(/\s+/g, ' ')
     .trim();
   if (!input) return false;
@@ -433,6 +446,7 @@ export function agentCardPresentationIntent(text, agentKey) {
 }
 
 function parseExplicitWidgetSyntax(input) {
+  input = canonicalWidgetText(input);
   const politePrefix = '(?:please\\s+)?(?:(?:can|could|would)\\s+you\\s+)?';
   const keepOpen = '(?:\\s+and\\s+(?:keep|leave)\\s+it\\s+open)?';
   const actions = [

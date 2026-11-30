@@ -222,6 +222,7 @@ async function main() {
     }
   }
   const widgetContext = vm.createContext({
+    assistantText: require('../public/js/frost/persona').displayText,
     document: { hidden: false, createElement: () => new WidgetNode(), createElementNS: () => new WidgetNode(),
       createTextNode: text => Object.assign(new WidgetNode(), { textContent: text }) },
     window: { matchMedia: () => ({ matches: true }), SNFXTime: require('../public/utils/siteTime') },
@@ -232,7 +233,7 @@ async function main() {
   for (const file of ['frost/boardProducts.js', 'executive-boards.js']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', file), 'utf8'), widgetContext);
   }
-  vm.runInContext(agentSource.replace(/^export /gm, ''), widgetContext);
+  vm.runInContext(agentSource.replace(/^import .*;\r?$/gm, '').replace(/^export /gm, ''), widgetContext);
   const widgetReads = [];
   let sourceFails = false;
   let retireRead = false;

@@ -203,7 +203,7 @@ async function main() {
   vm.runInContext(shippedFunction(server, 'initData'), initContext);
   await initContext.initData();
   assert.deepEqual(writes, ['content.json']);
-  assert.match(content.hero.mainTitle, /ATHENA OS/);
+  assert.match(content.hero.mainTitle, /Athena/);
   assert.deepEqual(sanitizeContent(content).errors, []);
   assert.deepEqual(sanitizeContent(content).content, content, 'The real editor schema must retain every starter field');
   assert.deepEqual(content.sections.filter(section => section.visible).map(section => section.template),

@@ -5,14 +5,16 @@
 }(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
 
-  let identity = { assistantName: 'ATHENA', userDisplayName: 'Operator', greetings: ['Hello, {name}.'] };
+  let identity = { systemName: 'Athena', assistantName: 'Frost', userDisplayName: 'Operator', greetings: ['Hello, {name}.'] };
 
   function configure(value = {}) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return;
     identity = {
+      systemName: typeof value.systemName === 'string' && value.systemName.trim()
+        ? value.systemName.trim() : 'Athena',
       assistantName: typeof value.assistantName === 'string' && value.assistantName.trim()
         ? value.assistantName.trim()
-        : 'ATHENA',
+        : 'Frost',
       userDisplayName: typeof value.userDisplayName === 'string' && value.userDisplayName.trim()
         ? value.userDisplayName.trim() : 'Operator',
       greetings: Array.isArray(value.greetings) && value.greetings.length
@@ -26,6 +28,29 @@
 
   function assistantName() {
     return identity.assistantName;
+  }
+
+  function systemName() {
+    return identity.systemName;
+  }
+
+  // Only for authored interface copy, never user content, native names or identifiers.
+  function displayText(text) {
+    return text.replace(/\bFrost\b/g, () => assistantName());
+  }
+
+  function applyDisplayNames(root) {
+    root.querySelectorAll('[data-assistant-name]').forEach(node => { node.textContent = assistantName(); });
+    root.querySelectorAll('[data-assistant-template]').forEach(node => {
+      node.textContent = node.dataset.assistantTemplate.replace(/\{assistant\}/g, () => assistantName());
+    });
+    for (const attribute of ['aria-label', 'title', 'placeholder']) {
+      root.querySelectorAll(`[data-assistant-${attribute}]`).forEach(node => {
+        node.setAttribute(attribute, node.getAttribute(`data-assistant-${attribute}`)
+          .replace(/\{assistant\}/g, () => assistantName()));
+      });
+    }
+    root.querySelectorAll('template').forEach(template => applyDisplayNames(template.content));
   }
 
   function userName() {
@@ -125,7 +150,7 @@
     return null;
   }
 
-  const api = { configure, greeting, written, voice, simpleCommandKind, simpleReply };
+  const api = { configure, greeting, assistantName, systemName, displayText, applyDisplayNames, written, voice, simpleCommandKind, simpleReply };
   Object.defineProperty(api, 'core', { enumerable: true, get: core });
   return Object.freeze(api);
 }));

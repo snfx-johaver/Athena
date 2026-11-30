@@ -54,7 +54,8 @@
   }
   function mount(panel, options) {
     var doc = options.document || document;
-    if (typeof options.registerWidget !== 'function') throw new Error('The Frost widget surface is unavailable.');
+    var assistantText = text => doc.defaultView?.FrostPersona?.displayText(text) ?? text;
+    if (typeof options.registerWidget !== 'function') throw new Error(assistantText('The Frost widget surface is unavailable.'));
     var workspace = doc.createElement('section');
     workspace.className = 'frost-cc-panel frost-code-workspace';
     workspace.hidden = true;
@@ -244,7 +245,7 @@
           });
         }
         status.textContent = draft ? 'Unsaved draft restored. Save checks the original file version.'
-          : 'File loaded. Build and test by asking Frost in the composer.';
+          : assistantText('File loaded. Build and test by asking Frost in the composer.');
       } catch (error) {
         if (current === generation && revision === fileRevision) status.textContent = error.message;
       }
@@ -284,7 +285,7 @@
           fileList.appendChild(more);
         }
         status.textContent = data.entries.length ? 'Project files · native workspace'
-          : 'No files yet. Ask Frost to create or build your project.';
+          : assistantText('No files yet. Ask Frost to create or build your project.');
       } catch (error) {
         if (current === generation && revision === requestRevision) status.textContent = error.message;
       }
@@ -304,7 +305,7 @@
           return;
         }
         if (name === 'preview') {
-          if (typeof data.content !== 'string') throw new Error('No native HTML preview is available. Ask Frost to build or inspect the project.');
+          if (typeof data.content !== 'string') throw new Error(assistantText('No native HTML preview is available. Ask Frost to build or inspect the project.'));
           preview.srcdoc = previewDocument(data.content);
           preview.hidden = false;
           status.textContent = 'Isolated preview · local scripts only; no application access, forms or network requests.';
@@ -346,7 +347,7 @@
         content = data.content;
         hash = data.hash;
         drafts.delete(projectId + ':' + path);
-        status.textContent = 'Saved. Ask Frost to build or test the updated project.';
+        status.textContent = assistantText('Saved. Ask Frost to build or test the updated project.');
       } catch (error) {
         if (current === generation && revision === selectedRevision) status.textContent = error.message;
       } finally {

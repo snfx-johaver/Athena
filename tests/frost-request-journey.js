@@ -33,7 +33,8 @@ const listeners = new Map();
 const window = { addEventListener: (name, fn) => listeners.set(name, fn) };
 const replies = new Map(), requests = [];
 let hold = null;
-const context = { document, window, console: { warn() {} }, fetch: async url => {
+const context = { document, window, assistantText: require('../public/js/frost/persona').displayText,
+  console: { warn() {} }, fetch: async url => {
   requests.push(url);
   if (hold) await hold;
   const value = replies.get(url);
@@ -146,7 +147,7 @@ assert.throws(() => assert.match(legacyRows.textContent, /Reply received/),
 
 const oldGraph = source.replace('presentation.modern ? [] : [...(turn?.children || [])]', '[...(turn?.children || [])]');
 assert.notEqual(oldGraph, source, 'CONTROL: the child-certification mutation must apply');
-const graphControl = { nativeTaskPresentation: context.nativeTaskPresentation };
+const graphControl = { nativeTaskPresentation: context.nativeTaskPresentation, assistantText: context.assistantText };
 vm.runInNewContext(oldGraph.replace(/^import .*;$/gm, '').replace(/^export /gm, '')
   + '\nglobalThis.journey = nativeRequestJourney;', graphControl);
 assert.throws(() => assert.equal(graphControl.journey({ ...modern,

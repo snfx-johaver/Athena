@@ -1,3 +1,4 @@
+import { assistantText } from './identity.js?v=2';
 const EXAMPLES = [
   'Call a restaurant in Hilversum and reserve a table for four tomorrow at 19:00.',
   'Call the garage and ask for the earliest appointment next week.',
@@ -5,7 +6,8 @@ const EXAMPLES = [
 ];
 const LABELS = {
   prepared: 'Ready for your review', initiated: 'Connecting', ringing: 'Ringing', answered: 'Connected',
-  active: 'Waiting', speaking: 'Speaking', listening: 'Listening', consulting: 'Frost is checking your preferences...',
+  active: 'Waiting', speaking: 'Speaking', listening: 'Listening',
+  get consulting() { return assistantText('Frost is checking your preferences...'); },
   unknown: 'Connection status unknown', reconciled: 'Initiation reconciled by operator', completed: 'Call ended', 'hangup-bot': 'Call ended',
   'hangup-user': 'Call ended', timeout: 'Call timed out', error: 'Connection error', failed: 'Call failed',
   'no-answer': 'No answer', busy: 'Destination busy', voicemail: 'Voicemail', ending: 'Ending call...',
@@ -68,7 +70,7 @@ export function createCallsWidget(options = {}) {
   handset.append(path); orb.append(handset);
   const waves = node('div', 'frost-calls-waves');
   for (let i = 0; i < 9; i++) { const bar = node('i'); bar.style.setProperty('--bar', String(i)); waves.append(bar); }
-  hero.append(orb, waves, node('strong', '', 'Ask Frost to make a call'));
+  hero.append(orb, waves, node('strong', '', assistantText('Ask Frost to make a call')));
   const readiness = node('div', 'frost-calls-readiness');
   const readyText = node('span', '', 'Checking call connection...');
   const refreshButton = widgetIconButton('Refresh calls', 'refresh', () => void refresh(), doc);
@@ -80,16 +82,16 @@ export function createCallsWidget(options = {}) {
   const checkList = node('div'); const checkNote = node('small'); checks.append(checkList, checkNote);
   const form = node('form', 'frost-calls-ask');
   const input = node('textarea');
-  input.rows = 2; input.maxLength = 2000; input.placeholder = 'Who should Frost call, and what should it achieve?';
+  input.rows = 2; input.maxLength = 2000; input.placeholder = assistantText('Who should Frost call, and what should it achieve?');
   input.setAttribute('aria-label', 'Call request');
-  const ask = node('button', 'is-primary', 'Ask Frost'); ask.type = 'submit';
+  const ask = node('button', 'is-primary', assistantText('Ask Frost')); ask.type = 'submit';
   form.append(input, ask);
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (!input.value.trim()) return;
-    if (!options.propose) return tell('The Frost composer is unavailable.', true);
+    if (!options.propose) return tell(assistantText('The Frost composer is unavailable.'), true);
     options.propose(`Prepare a telephone call in the Calls widget. Do not dial yet. ${input.value.trim()}`);
-    tell('Request drafted in Frost. Send it to resolve the destination and prepare the call brief.');
+    tell(assistantText('Request drafted in Frost. Send it to resolve the destination and prepare the call brief.'));
   });
   const examples = node('details', 'frost-calls-examples');
   examples.append(node('summary', '', 'Try a request'));
@@ -251,7 +253,7 @@ export function createCallsWidget(options = {}) {
       } else if (call.terminal) {
         card.append(node('strong', 'frost-calls-result', (call.fallbackOutcome || 'follow-up-needed').replace(/-/g, ' ')));
         card.append(node('p', '', call.reportStatus === 'processing'
-        ? 'Frost is preparing the call outcome. If interrupted, inspect the native report.'
+        ? assistantText('Frost is preparing the call outcome. If interrupted, inspect the native report.')
         : call.reportStatus === 'unavailable' ? 'Structured outcome unavailable. Review the native transcript; no booking is assumed.'
           : 'Call ended. Waiting for the stock call report; no reservation is assumed confirmed.'));
       }
@@ -268,7 +270,7 @@ export function createCallsWidget(options = {}) {
         if (ready?.capabilities?.steer) {
           const guidance = node('input'); guidance.maxLength = 500;
           guidance.value = guidanceValue;
-          guidance.setAttribute('aria-label', 'Guidance for this call'); guidance.placeholder = 'Give Frost a concise instruction';
+          guidance.setAttribute('aria-label', 'Guidance for this call'); guidance.placeholder = assistantText('Give Frost a concise instruction');
           card.append(guidance, button('Send guidance', () => {
             if (guidance.value.trim()) void mutate('steer', { id: call.id, message: guidance.value.trim() });
           }));
@@ -312,7 +314,7 @@ export function createCallsWidget(options = {}) {
     const nextSignature = JSON.stringify(calls.map(call => [call.id, call.state, call.report, call.durationSeconds]));
     if (history.dataset.signature === nextSignature) return;
     history.dataset.signature = nextSignature; history.replaceChildren();
-    if (!calls.length) history.append(node('p', 'frost-native-message', 'No calls in this Frost conversation.'));
+    if (!calls.length) history.append(node('p', 'frost-native-message', assistantText('No calls in this Frost conversation.')));
     for (const call of calls) {
       const row = button(call.request.destinationName, () => {
         selectedId = call.id; transcript = null; signature = ''; renderCurrent();
@@ -335,8 +337,8 @@ export function createCallsWidget(options = {}) {
     editor.append(node('h3', '', 'Call brief'));
     const fields = [
       ['destinationName', 'Destination', 'text'], ['telephoneNumber', 'Telephone number (international)', 'tel'],
-      ['objective', 'Purpose', 'textarea'], ['openingMessage', 'First spoken line (identify Frost and the purpose)', 'textarea'],
-      ['representedPerson', 'Authorized person Frost represents', 'text'], ['preferredDate', 'Preferred local date', 'date'],
+      ['objective', 'Purpose', 'textarea'], ['openingMessage', 'First spoken line (identify Frost and the purpose; native call identity)', 'textarea'],
+      ['representedPerson', assistantText('Authorized person Frost represents'), 'text'], ['preferredDate', 'Preferred local date', 'date'],
       ['preferredTime', 'Preferred local time', 'time'], ['earliest', 'Earliest acceptable time', 'time'],
       ['latest', 'Latest acceptable time', 'time'], ['partySize', 'Party size', 'number'],
       ['reservationName', 'Approved reservation name', 'text'], ['callbackNumber', 'Approved callback number', 'tel'],
@@ -345,8 +347,8 @@ export function createCallsWidget(options = {}) {
       ['specialRequests', 'Special requests (one per line)', 'textarea'],
       ['dietaryRequirements', 'Dietary requirements (one per line)', 'textarea'],
       ['accessibilityRequirements', 'Accessibility requirements (one per line)', 'textarea'],
-      ['factsMayDisclose', 'Facts Frost may disclose (one per line)', 'textarea'],
-      ['factsMustNotDisclose', 'Facts Frost must not disclose (one per line)', 'textarea'],
+      ['factsMayDisclose', assistantText('Facts Frost may disclose (one per line)'), 'textarea'],
+      ['factsMustNotDisclose', assistantText('Facts Frost must not disclose (one per line)'), 'textarea'],
       ['approvalRequirements', 'Additional approval requirements (one per line)', 'textarea'],
       ['preparationNotes', 'Preparation notes', 'textarea'],
     ];
@@ -408,7 +410,7 @@ export function createCallsWidget(options = {}) {
         if (!selectedId || !calls.some(call => call.id === selectedId)) selectedId = calls[0]?.id || '';
         renderCurrent(); renderHistory();
         if (transcriptOpen && selectedId) await loadTranscript(selectedId);
-      } else tell('Select and start a native Frost Agent conversation to prepare calls.');
+      } else tell(assistantText('Select and start a native Frost Agent conversation to prepare calls.'));
     } catch (error) {
       if (active && currentGeneration === generation) {
         ready = null; readyText.textContent = 'Call connection unavailable';

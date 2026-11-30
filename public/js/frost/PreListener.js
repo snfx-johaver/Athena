@@ -689,7 +689,7 @@ export class PreListener {
         return;
       }
 
-      const verdict = matcher.matchFrostName(data.text || '');
+      const verdict = matcher.matchFrostName(data.text || '', window.FrostPersona?.assistantName() || 'Frost');
       this._report({
         ok: true,
         filtered: null,

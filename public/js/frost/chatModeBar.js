@@ -1,3 +1,4 @@
+import { assistantText } from './identity.js?v=2';
 const mounted = new WeakMap();
 
 export function mountChatModeBar(panel) {
@@ -12,7 +13,7 @@ export function mountChatModeBar(panel) {
   const toolbar = doc.createElement('div');
   toolbar.className = 'frost-chat-toolbar';
   toolbar.setAttribute('role', 'toolbar');
-  toolbar.setAttribute('aria-label', 'Frost conversation controls');
+  toolbar.setAttribute('aria-label', assistantText('Frost conversation controls'));
   const toolbarStart = doc.createElement('div');
   toolbarStart.className = 'frost-chat-toolbar-start';
   const bar = doc.createElement('div');

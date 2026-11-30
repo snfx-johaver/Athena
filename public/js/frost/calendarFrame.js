@@ -83,7 +83,7 @@ function configure(data) {
         entity_id: calendar.entityId, options: { calendar: { color: calendar.color || 'var(--primary-color)' } },
       }));
       if (message.type === 'config/entity_registry/get') return { entity_id: message.entity_id, platform: 'frost-m365' };
-      throw new Error('Use Frost for calendar changes and native approvals.');
+      throw new Error('Use the assistant for calendar changes and native approvals.');
     },
     hassUrl: () => location.origin,
   };

@@ -308,6 +308,18 @@ check('a match reports which token fired',
 check('combining marks are folded, so accented renderings still match',
   m('fr\u00f6st').matched === true && m('fro\u0301st').matched === true);
 
+check('custom names match whole sequences, not the retired default or a partial name',
+  matcher.matchFrostName('Hey Nova Ray, please open', 'Nova Ray').matched === true
+  && matcher.matchFrostName('Hey Nova', 'Nova Ray').matched === false
+  && matcher.matchFrostName('Hey Frost', 'Nova Ray').matched === false
+  && matcher.matchFrostName('Hey supernova', 'Nova').matched === false);
+
+check('custom names support accents, non-Latin letters and regex punctuation literally',
+  matcher.matchFrostName('Hey \u00c9toile', '\u00c9toile').matched === true
+  && matcher.matchFrostName('\u4f60\u597d \u5c0f\u96ea', '\u5c0f\u96ea').matched === true
+  && matcher.matchFrostName('Hey Nova', 'N.va').matched === false
+  && matcher.matchFrostName('anything', '.*').matched === false);
+
 check('CONTROL: the matcher module actually exported something',
   typeof matcher.matchFrostName === 'function'
   && Array.isArray(matcher.NAME_TOKENS)
