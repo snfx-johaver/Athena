@@ -3,7 +3,7 @@ import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2'
 import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=14';
 import { createMediaWidget } from './mediaWidgets.js?v=6';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=5';
-import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=2';
+import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=3';
 import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=19';
 import { createCallsWidget } from './callsWidget.js?v=1';
 import { widgetIcon } from './widgetIcons.js?v=4';
@@ -26,7 +26,7 @@ import { VoiceController } from './VoiceController.js?v=110';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=16';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
-import { mountFrostHologram } from './hologram.js?v=16';
+import { mountFrostHologram } from './hologram.js?v=17';
 
 initializeVisualMode();
 
