@@ -208,9 +208,28 @@ detached.step(100);
 assert.equal(detached.removals, 1);
 assert.equal(detached.frames.size, 0);
 
+const sharedControls = read('public/ui/animations.js');
+function renderControls(runtime) {
+  const host = { innerHTML: '' };
+  vm.runInNewContext(runtime, {
+    window: {},
+    document: {
+      currentScript: { closest: () => host },
+      body: { insertAdjacentHTML() {} },
+    },
+  });
+  return host.innerHTML;
+}
+const rainToggle = /id="codeRainToggle"[^>]*aria-pressed="false"/;
+assert.match(renderControls(sharedControls), rainToggle);
+const missingToggle = sharedControls.replace('id="codeRainToggle"', 'id="removedCodeRainToggle"');
+assert.notEqual(missingToggle, sharedControls, 'CONTROL: missing-toggle mutation matches the shared renderer');
+const missingControls = renderControls(missingToggle);
+assert.throws(() => assert.match(missingControls, rainToggle), { code: 'ERR_ASSERTION' },
+  'CONTROL: losing the rendered accessible Code Rain toggle is rejected');
 for (const file of ['public/index.html', 'public/admin/index.html']) {
   const html = read(file);
-  assert.match(html, /id="codeRainToggle"[^>]*aria-pressed="false"/);
+  assert.match(html, /<script src="\/ui\/animations\.js\?v=\d+"/);
   assert.match(html, /\/ui\/codeRain\.js\?v=2/);
   assert.match(html, /\/ui\/styles\/code-rain\.css\?v=1/);
 }
@@ -223,7 +242,7 @@ for (const value of ['on', 'off']) {
 }
 assert.match(read('public/admin/index.html'), /label for="set-default-coderain"/);
 assert.match(admin, /getElementById\('set-default-coderain'\)\.value = defaults\.coderain/);
-assert.match(read('public/js/app.js'), /defaultEnabled: featureDefaults\.coderain === true/);
+assert.match(sharedControls, /defaultEnabled: featureDefaults\.coderain === true/);
 assert.doesNotMatch(source, /setInterval|setTimeout|innerHTML|eval\(/);
 assert.match(read('public/ui/styles/code-rain.css'), /zoom: 1\.25/, 'fixed surface cancels the shared shell zoom');
 assert.match(read('public/ui/styles/code-rain.css'), /z-index: 0/, 'background stays behind the content stacking context');
