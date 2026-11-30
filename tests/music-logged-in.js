@@ -27,7 +27,7 @@
 //      That is asserted here by running the shipped closure, not assumed.
 //
 // Like tests/kometa-sort.js, these assertions execute the SHIPPED source --
-// lifted out of server.js / navigation.js / instance-admin.js by pattern and evaluated in a vm
+// lifted out of server.js / animations.js / instance-admin.js by pattern and evaluated in a vm
 // sandbox -- rather than a re-implementation, which would pass forever while the
 // real code was broken.
 //
@@ -48,7 +48,7 @@ function ok(cond, name, detail) {
 console.log('\nlogged-in music setting\n' + '\u2500'.repeat(52));
 
 const SERVER_JS = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-const NAVIGATION_JS = fs.readFileSync(path.join(ROOT, 'public/ui/navigation.js'), 'utf8')
+const NAVIGATION_JS = fs.readFileSync(path.join(ROOT, 'public/ui/animations.js'), 'utf8')
   .replace(/^  /gm, '');
 const INSTANCE_ADMIN_JS = fs.readFileSync(path.join(ROOT, 'public/js/instance-admin.js'), 'utf8');
 const ADMIN_HTML = fs.readFileSync(path.join(ROOT, 'public/admin/index.html'), 'utf8');
@@ -148,7 +148,7 @@ ok(resolveDefaults({ theme: 'dark' }).musicLoggedIn === false,
 // ---------------------------------------------------------------------------
 // B. The login decision -- the repeated-event trap
 // ---------------------------------------------------------------------------
-console.log('\n  the snfx-auth decision (navigation.js)');
+console.log('\n  the snfx-auth decision (animations.js)');
 
 // Declared at four spaces inside the music block of the page closure.
 function extractFn(src, name) {
@@ -159,7 +159,7 @@ function extractFn(src, name) {
 
 const DECISION_SRC = extractFn(NAVIGATION_JS, 'musicAuthDecision');
 ok(typeof DECISION_SRC === 'string' && DECISION_SRC.length > 40,
-  'musicAuthDecision was lifted out of navigation.js',
+  'musicAuthDecision was lifted out of animations.js',
   'the function was renamed, reindented or removed -- the table below would be vacuous');
 
 let decide = null;
@@ -227,13 +227,13 @@ if (LISTENER_SRC) {
 // ---------------------------------------------------------------------------
 // C. The configured default starts music without bypassing auth suppression
 // ---------------------------------------------------------------------------
-console.log('\n  configured default music startup (navigation.js)');
+console.log('\n  configured default music startup (animations.js)');
 
 const START_SRC = extractFn(NAVIGATION_JS, 'startMusic');
 const UNLOCK_SRC = extractFn(NAVIGATION_JS, 'registerMusicUnlock');
-ok(typeof START_SRC === 'string' && START_SRC.length > 40, 'startMusic was lifted out of navigation.js');
+ok(typeof START_SRC === 'string' && START_SRC.length > 40, 'startMusic was lifted out of animations.js');
 ok(typeof UNLOCK_SRC === 'string' && UNLOCK_SRC.length > 40,
-  'the browser autoplay fallback was lifted out of navigation.js');
+  'the browser autoplay fallback was lifted out of animations.js');
 ok(/startMusic\('default'\)/.test(NAVIGATION_JS),
   'the configured default is attempted after the song source is ready');
 ok(/<audio id="bgMusic" preload="none"><\/audio>/.test(NAVIGATION_JS),
@@ -312,7 +312,7 @@ ok(/if \(!musicDefaultEnabled \|\| musicAuthSuppressed \|\| !songSourceReady\) r
 // So this section runs the real listener against stubs and drives the full
 // sequence, rather than asserting on its text.
 // ---------------------------------------------------------------------------
-console.log('\n  the snfx-auth listener, executed (navigation.js)');
+console.log('\n  the snfx-auth listener, executed (animations.js)');
 
 if (LISTENER_SRC && DECISION_SRC) {
   // `defaultsReady` is a synchronous thenable so the body runs inline and this

@@ -612,14 +612,14 @@ test('brand button uses the blue asset and owns site and logout actions', () => 
 });
 
 test('public and Admin headers use one shared navigation contract', () => {
-  const navigation = fs.readFileSync(path.join(root, 'public', 'ui', 'navigation.js'), 'utf8');
+  const navigation = fs.readFileSync(path.join(root, 'public', 'ui', 'animations.js'), 'utf8');
   const rendered = [];
   for (const source of [publicHtml, html]) {
     assert.match(source, /class="[^"]*snfx-nav-shell/);
     assert.match(source, /class="[^"]*snfx-nav-brand/);
     assert.match(source, /class="[^"]*snfx-nav-links/);
     assert.match(source, /class="[^"]*snfx-nav-controls/);
-    assert.match(source, /class="nav-controls snfx-nav-controls">\s*<script src="\/ui\/navigation\.js\?v=1"><\/script>/);
+    assert.match(source, /class="nav-controls snfx-nav-controls">\s*<script src="\/ui\/animations\.js\?v=4"><\/script>/);
     assert.match(source, /src="\/js\/frost\/homeThemeSelector\.js\?v=3"/);
     const host = {};
     let auxiliary;
@@ -922,7 +922,7 @@ async function checkDatabaseSettingsRetention() {
   console.log('  ✓ reorganized settings retain all stored fields, masked secrets, independent report access and unsaved values; failed reads cannot overwrite them');
 }
 async function checkSharedNavigationRuntime() {
-  const source = fs.readFileSync(path.join(root, 'public', 'ui', 'navigation.js'), 'utf8');
+  const source = fs.readFileSync(path.join(root, 'public', 'ui', 'animations.js'), 'utf8');
   const events = {};
   const emitted = [];
   const storage = new Map([['snfx-jelly', 'false']]);

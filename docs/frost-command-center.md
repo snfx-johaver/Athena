@@ -22,7 +22,7 @@ rules and lavender beveled panels without replacing widgets, runtime state or
 saved layouts. The homepage and Admin have the same dial behind the circular control
 immediately left of Jellyfish; click again, click outside or press Escape to
 close it. The homepage control remains available while signed out.
-Both headers load `/ui/navigation.js` for the same button markup, music player,
+Both headers load `/ui/animations.js` for the same button markup, music player,
 theme manager and visual effects, styled by `/ui/styles/navigation.css`.
 Dark, Light and Auto live inside the dial's widget, not in a separate header button.
 Theme changes retain the existing sign-in requirement and apply

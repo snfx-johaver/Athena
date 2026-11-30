@@ -22,7 +22,8 @@
  * this string". It is the rule that was actually broken: a page that loads
  * animations.js must also call SNFXEffects.init. That stays true if the file
  * is ever legitimately reintroduced, and fails if it is added back as dead
- * weight.
+ * weight. The remaining animations.js entry now owns the front-page effects
+ * and shared navigation runtime; both pages load and initialize it.
  */
 
 const fs = require('fs');
@@ -76,7 +77,7 @@ ok(
 // public/ui/theme.js is the LIVE design-system file. Only the public/js/theme.js
 // shim was removed, and confusing the two would delete a served asset.
 ok('public/ui/theme.js still exists (the live one)', exists('public/ui/theme.js'));
-ok('the shared navigation runtime exists', exists('public/ui/navigation.js'));
+ok('the shared navigation runtime exists', exists('public/ui/animations.js'));
 ok('public/js/scene.js still exists', exists('public/js/scene.js'));
 
 // ---------------------------------------------------------------------------
@@ -139,7 +140,7 @@ for (const rel of DELETED) {
 }
 
 // ---------------------------------------------------------------------------
-section('3. a page that loads animations.js must actually initialise it');
+section('3. both pages initialize the shared animations.js control runtime');
 
 // This is the rule that was broken. Loading a library and never calling its
 // only entry point is a silent no-op: the bytes ship, nothing happens, and
@@ -149,27 +150,27 @@ for (const page of PAGES) {
   const loadsAnimations = scripts.includes('/ui/animations.js');
   const callsInit = scripts.some((src) => {
     const rel = `public${src}`;
-    return exists(rel) && /SNFXEffects\s*\.\s*init\s*\(/.test(read(rel));
+    return exists(rel) && /SNFXNavigation\s*\.\s*init\s*\(/.test(read(rel));
   });
   ok(
-    `${page}: loads animations.js (${loadsAnimations}) matches calls SNFXEffects.init (${callsInit})`,
+    `${page}: loads animations.js (${loadsAnimations}) matches calls SNFXNavigation.init (${callsInit})`,
     loadsAnimations === callsInit,
     loadsAnimations
       ? 'this page ships ~20KB of animation code and never starts it'
-      : 'this page calls SNFXEffects.init but never loads the file that defines it'
+      : 'this page calls SNFXNavigation.init but never loads the file that defines it'
   );
 }
 
 // State the current expected answer explicitly too, so a change of intent has
 // to be deliberate rather than accidental.
 ok(
-  'the main page does not load /ui/animations.js',
-  !localScripts(pageHtml['public/index.html']).includes('/ui/animations.js'),
+  'the main page loads /ui/animations.js',
+  localScripts(pageHtml['public/index.html']).includes('/ui/animations.js'),
   'its effects come from the shared navigation runtime'
 );
 ok(
-  'the admin page does not load /ui/animations.js',
-  !localScripts(pageHtml['public/admin/index.html']).includes('/ui/animations.js'),
+  'the admin page loads /ui/animations.js',
+  localScripts(pageHtml['public/admin/index.html']).includes('/ui/animations.js'),
   'Admin must use the front-page effects, not a parallel implementation'
 );
 
@@ -187,7 +188,7 @@ section('4. both pages use the front-page effects in the shared runtime');
 // match the exact statements rather than the bare name: a substring test
 // passes against 'jellyfish-canvas-x' and would assert almost nothing.
 const appJs = read('public/js/app.js');
-const navigationJs = read('public/ui/navigation.js');
+const navigationJs = read('public/ui/animations.js');
 ok(
   'the shared runtime creates the effects canvas',
   /canvas\.id\s*=\s*['"]jellyfish-canvas['"]/.test(navigationJs),
@@ -227,7 +228,7 @@ ok(
 
 const adminJs = read('public/js/admin.js');
 for (const [page, source] of [['public/index.html', appJs], ['public/admin/index.html', adminJs]]) {
-  ok(`${page} loads the shared runtime`, localScripts(pageHtml[page]).includes('/ui/navigation.js'));
+  ok(`${page} loads the shared runtime`, localScripts(pageHtml[page]).includes('/ui/animations.js'));
   ok(`${page} initializes the shared runtime`, /SNFXNavigation\.init\(/.test(source));
   ok(`${page} has no parallel effects`, !/SNFXEffects\.init\(|class (SoapBubble|Snowflake)/.test(source));
 }

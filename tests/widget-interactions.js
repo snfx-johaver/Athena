@@ -169,7 +169,7 @@ test('homepage theme popover lazily mounts one shared widget and refreshes it wh
   assert.equal(created, 1);
   assert.equal(refreshed, 1);
   assert.equal(content.children.length, 1, 'Closing/reopening must not duplicate widget listeners');
-  const html = read('public/ui/navigation.js');
+  const html = read('public/ui/animations.js');
   assert.match(html, /id="themeSelectorToggle"[^>]+popovertarget="homeThemeSelector"/);
   const toggleMarkup = html.match(/<button id="themeSelectorToggle"[^>]*>/)[0];
   assert.doesNotMatch(toggleMarkup, /\bhidden\b/);
