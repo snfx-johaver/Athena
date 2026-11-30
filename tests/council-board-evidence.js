@@ -105,10 +105,10 @@ async function main() {
     inventoryCount = 0;
     assert.equal((await get('grid', 'graphs-insights')).body.kpis[0].value, '0');
     const hearth = await get('hearth', 'household-pulse');
-    assert.deepEqual(homeOptions, { environmentOnly: false });
-    assert.deepEqual(hearth.body.sections.map(source => source.id), ['mapped-home-observations', 'domain-coverage']);
-    assert.equal(hearth.body.kpis[0].value, '0');
-    executive(hearth);
+    assert.equal(hearth.status, 404, 'Heart is a site section, not a canonical board evidence product');
+    const communication = await get('hearth', 'communication');
+    assert.equal(communication.status, 200);
+    executive(communication);
     const pulse = await get('pulse', 'wellbeing-trends');
     assert.deepEqual(homeOptions, { environmentOnly: true });
     assert.equal(pulse.body.kpis[0].value, '0');

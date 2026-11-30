@@ -1028,7 +1028,7 @@ const snapshot = {
     assert.match(universe, /<h3>Grid universe<\/h3>/);
     assert.match(universe, /aria-label="Grid star map\./);
     assert.match(admin, /title: '<p>Architecture<\/p>'/);
-    assert.match(admin, /const pageTemplateNames = \{ architecture: 'Architecture', kometa: 'Media' \}/);
+    assert.match(admin, /const pageTemplateNames = \{ architecture: 'Architecture', kometa: 'Media', heart: 'Heart' \}/);
     assert.match(admin, /page\.label = pageDisplayLabel\(page\.label, page\.template\)/);
     assert.match(admin, /custom-block-header h3'\)\.textContent/);
     assert.match(admin, /pageTemplateName\(template\)/);
@@ -1073,6 +1073,17 @@ const snapshot = {
       assert.equal(assigned, null);
     }
   });
+  await check('Heart is a private self-rendering Site Content template with normal section ordering', () => {
+    const admin = read('public/js/admin.js');
+    const app = read('public/js/app.js');
+    assert.match(read('public/admin/index.html'), /data-template="heart"/);
+    for (const source of [admin, app]) {
+      assert.match(source, /SELF_RENDERING_TEMPLATES = new Set\(\[[^\]]*'heart'/);
+      assert.match(source, /if \([^)]*template === 'heart'\) return 'Heart'/);
+    }
+    assert.match(admin, /AUTH_LOCKED_TEMPLATES = new Set\(\[[^\]]*'heart'/);
+    assert.match(read('public/index.html'), /type="module" src="\/js\/heart\.js\?v=\d+"/);
+  });
   await check('report previews preserve executive navigation while Media opens its existing section', async () => {
     let selected, assigned;
     const section = { id: 'boards', scrollIntoView() {} };
@@ -1088,6 +1099,39 @@ const snapshot = {
       fetchImpl: async () => ({ ok: true, json: async () => ({ sections: [{ id: 'media-only', template: 'kometa', visible: true }] }) }),
     })).ok, true);
     assert.equal(assigned, '/#media-only');
+  });
+  await check('Household Pulse destinations open the visible Heart section, not Boards', async () => {
+    const slug = 'openclaw-hearth-presentation-household-pulse';
+    const section = { id: 'my-household', style: {}, scrollIntoView() { this.scrolled = true; } };
+    const host = { closest: () => section };
+    const doc = { querySelectorAll: () => [host] };
+    let left = 0;
+    const win = { location: {}, openFrostAgentBoard() { assert.fail('Household Pulse must not open Boards'); } };
+    const options = { doc, win, boardSlug: slug, leave() { left++; } };
+    assert.equal((await openAgentDestination('command', 'hearth', options)).ok, true);
+    assert.equal(win.location.hash, 'my-household');
+    assert.equal(section.scrolled, true);
+    assert.equal(left, 1);
+    for (const hidden of [true, false]) {
+      section.hidden = hidden;
+      section.style.display = hidden ? '' : 'none';
+      assert.equal((await openAgentDestination('command', 'hearth', options)).ok, false);
+    }
+    let assigned;
+    const standalone = { body: { dataset: { frostStandalone: 'true' } }, querySelectorAll: () => [] };
+    const remoteOptions = { ...options, doc: standalone,
+      win: { location: { assign(url) { assigned = url; } } },
+      fetchImpl: async () => ({ ok: true, json: async () => ({ sections: [
+        { id: 'my-household', template: 'heart', visible: true },
+      ] }) }) };
+    assert.equal((await openAgentDestination('command', 'hearth', remoteOptions)).ok, true);
+    assert.equal(assigned, '/#my-household');
+    assigned = null;
+    remoteOptions.fetchImpl = async () => ({ ok: true, json: async () => ({ sections: [
+      { id: 'my-household', template: 'heart', visible: false },
+    ] }) });
+    assert.equal((await openAgentDestination('command', 'hearth', remoteOptions)).ok, false);
+    assert.equal(assigned, null);
   });
   await check('cross-page Grid focus applies once and exposes a failed component instead of claiming success', async () => {
     const source = read('public/apps/architecture/architecture.js');
@@ -1203,6 +1247,13 @@ const snapshot = {
     assert.equal((await win.openFrostAgentBoard('invented')).ok, false);
     assert.equal(selected, null);
     assert.ok(loaded > 0);
+    const beforeHeart = loaded;
+    assert.equal((await win.openFrostAgentBoard('hearth', 'openclaw-hearth-presentation-household-pulse')).ok, false);
+    win.openHeartSection = () => ({ ok: false, error: 'Heart is hidden' });
+    assert.equal((await win.openFrostAgentBoard('hearth', 'openclaw-hearth-presentation-household-pulse')).error, 'Heart is hidden');
+    win.openHeartSection = () => ({ ok: true });
+    assert.equal((await win.openFrostAgentBoard('hearth', 'openclaw-hearth-presentation-household-pulse')).ok, true);
+    assert.equal(loaded, beforeHeart, 'A retired Household Pulse link must not load a board');
 
     let passed, passedSlug;
     const result = await openAgentDestination('command', 'keeper', {

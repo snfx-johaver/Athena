@@ -1744,8 +1744,8 @@
   // the template is the only stable thing about such a section. Architecture is
   // one of those, and a map of one is still the honest place to put it rather
   // than an id that will never match.
-  const pageTemplateIcons = { architecture: '🏗️' };
-  const pageTemplateNames = { architecture: 'Architecture', kometa: 'Media' };
+  const pageTemplateIcons = { architecture: '🏗️', heart: '\u2665' };
+  const pageTemplateNames = { architecture: 'Architecture', kometa: 'Media', heart: 'Heart' };
 
   function pageTemplateName(template) {
     return pageTemplateNames[template] || template;
@@ -1755,6 +1755,7 @@
     if (template === 'command') return 'Boards';
     if (template === 'architecture') return 'Architecture';
     if (template === 'kometa') return 'Media';
+    if (template === 'heart') return 'Heart';
     const value = String(label || '').trim();
     return value;
   }
@@ -1791,7 +1792,7 @@
   // their template cards carry no data-builtin-id, so they are created with a
   // generated `page-<timestamp>` id and template is the only way to spot them.
   // architecture is the same shape: its body is served from /api/architecture.
-  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture']);
+  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart']);
 
   // Templates that may never be made public from this editor.
   //
@@ -1805,7 +1806,7 @@
   // authOnly to true for this template on the way in. What happens here is only
   // that the editor stops offering a switch it would refuse to honour anyway;
   // a disabled button on its own protects nothing.
-  const AUTH_LOCKED_TEMPLATES = new Set(['architecture']);
+  const AUTH_LOCKED_TEMPLATES = new Set(['architecture', 'heart']);
 
   function sectionFields(id, template) {
     if (SELF_RENDERING_TEMPLATES.has(template)) return { title: false, body: false };
@@ -1871,6 +1872,10 @@
       title: '<p>Media</p>',
       body: '<p>This section renders the Media workspace — this body is not displayed.</p>',
     },
+    heart: {
+      title: '<p>Heart</p>',
+      body: '',
+    },
     architecture: {
       title: '<p>Architecture</p>',
       body: '<p>This section renders the Grid from /api/architecture — this body is not displayed. Its content is served to signed-in callers only.</p>',
@@ -1927,7 +1932,7 @@
             </button>
           </div>
           <div class="page-col-auth">
-            <button class="btn-icon-toggle btn-lock${p.authOnly ? ' active' : ''}" title="${AUTH_LOCKED_TEMPLATES.has(p.template) ? 'Admin only — this template exposes internal topology and cannot be made public' : (p.authOnly ? 'Admin only — click to make public' : 'Public — click to restrict to admin')}" onclick="togglePageAuthOnly(${i})"${AUTH_LOCKED_TEMPLATES.has(p.template) ? ' disabled' : ''}>
+            <button class="btn-icon-toggle btn-lock${p.authOnly ? ' active' : ''}" title="${AUTH_LOCKED_TEMPLATES.has(p.template) ? 'Admin only — this template exposes private operational data and cannot be made public' : (p.authOnly ? 'Admin only — click to make public' : 'Public — click to restrict to admin')}" onclick="togglePageAuthOnly(${i})"${AUTH_LOCKED_TEMPLATES.has(p.template) ? ' disabled' : ''}>
               ${p.authOnly
                 ? '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg>'
                 : '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 019.9-1"/></svg>'}
@@ -2133,7 +2138,7 @@
       // log, so a section created here without authOnly would be served to
       // anonymous visitors by publicContentView() until someone noticed.
       // Architecture goes further than a default: see AUTH_LOCKED_TEMPLATES.
-      const authOnlyTemplates = new Set([...builtinTemplates, 'command', 'kometa', 'architecture']);
+      const authOnlyTemplates = new Set([...builtinTemplates, 'command', 'kometa', 'architecture', 'heart']);
 
       let id, name;
       if (builtinId) {

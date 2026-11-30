@@ -164,7 +164,7 @@ check('native automation outputs follow the architecture without duplicate board
     nexus: ['daily-brief'],
     grid: ['actions'],
     sentinel: ['risk-assurance', 'boundary-watch'],
-    hearth: ['household-pulse', 'communication'],
+    hearth: ['communication'],
     forge: ['build-delivery', 'repository-status'],
     atlas: [],
     aureus: ['wealth-risk', 'ai-spend'],

@@ -162,8 +162,9 @@ upstream freshness; the stored board and its history are not rewritten.
 
 GRID reuses the configured Architecture service's bounded cached inventory,
 health and telemetry observations, preserving their original observation times
-and stale/error states. HEARTH Household Pulse reuses only explicitly mapped
-Home Assistant widget observations. PULSE receives the configured room
+and stale/error states. Household readings live in the private **Heart** site
+section, not a HEARTH board; it reuses only explicitly mapped Home Assistant
+widget observations from `/api/frost/widgets/home-assistant`. PULSE receives the configured room
 temperature, with units and source-update/read times, as environment context,
 not wearable health or a trend. ENVOY Draft Queue reads at most 100 current,
 unscheduled LinkedIn drafts linked to completed private OpenClaw ENVOY actions
@@ -247,6 +248,22 @@ on OpenClaw. Use the
 and [payload fixture](../tests/fixtures/athena-board-publication.json) as templates.
 The fixture is explicitly illustrative, not a live health report.
 
+## Heart site section
+
+Add **Heart** from **Site Content > Pages & Order** using the Heart template.
+Its visibility and order use the same controls as other site sections; it is
+always authentication-only. Configure its existing Home Assistant entity mapping
+in Admin. Heart shows the mapped badges, household alerts, security state and
+configured temperature/energy readings, with explicit unavailable states.
+It adds no device controls or OpenClaw permissions.
+
+HEARTH's **Open Heart** link resolves the saved section ID, including from
+standalone Frost. Saved `frostBoard=openclaw-hearth-presentation-household-pulse`
+links open Heart instead. If Heart is missing, hidden or ambiguous, navigation
+reports that rather than guessing a destination. Household Pulse is no longer
+an automation output or a canonical board; retained board history is not deleted.
+HEARTH Communication remains a board.
+
 ## Architecture products
 
 | Role | Work / Scout | Private / OpenClaw |
@@ -254,7 +271,7 @@ The fixture is explicitly illustrative, not a live health report.
 | SENTINEL | Risk & Assurance; Boundary Watch | Risk & Assurance; Boundary Watch |
 | CURATOR | - | Media Pulse (link to existing Media) |
 | GRID | - | Infra Pulse; Topology, trends & causal insights |
-| HEARTH | - | Household Pulse; Communication |
+| HEARTH | - | Heart (site section); Communication (board) |
 | ATLAS | CTO Pulse; Learning & readiness | - |
 | NEXUS | Daily Brief + Open Loops | Daily Brief + Open Loops |
 | HUB | Team Pulse; Hub Progress; Personal goals & insights | - |

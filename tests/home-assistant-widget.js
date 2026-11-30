@@ -45,6 +45,111 @@ function fixture() {
 }
 const badge = (snapshot, id) => snapshot.badges.find(item => item.id === id);
 
+async function heartSectionContract() {
+  class Element {
+    constructor(tag) {
+      this.tagName = tag;
+      this.children = [];
+      this.dataset = {};
+      this.style = {};
+      this.classList = { toggle() {} };
+    }
+    append(...nodes) { this.children.push(...nodes); }
+    replaceChildren(...nodes) { this.children = nodes; }
+    setAttribute() {}
+    removeAttribute() {}
+    scrollIntoView() { this.scrolled = true; }
+    querySelector(selector) {
+      return this.children.find(node => selector === node.tagName
+        || selector === '.' + node.className) || null;
+    }
+    focus() { this.focused = true; }
+  }
+  const doc = { createElement: tag => new Element(tag), hidden: false };
+  let widget;
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'heart.js'), 'utf8');
+  const declarations = source.slice(0, source.indexOf('const heart = createHeartSections();'))
+    .replace(/^import .*;\r?\n/m, '').replace(/\bexport /g, '');
+  const { createHeartSection, createHeartSections } = new Function('document', 'createHomeAssistantWidget',
+    declarations + '\nreturn { createHeartSection, createHeartSections };')(doc, () => {
+    widget = { element: new Element('section'), start() {}, stop() {} };
+    return widget;
+  });
+  const view = createHeartSection();
+  widget.onSnapshot(buildHomeSnapshot(fixture(), options));
+  const signals = view.element.querySelector('.heart-signals');
+  const values = () => signals.children.map(row => row.children.map(cell => cell.textContent));
+  assert.ok(values().some(([name, value]) => name === 'Door' && value === 'Active'));
+  assert.ok(values().some(([name, value]) => name === 'Configured room temperature' && value === '21.5 °C'));
+  assert.ok(values().some(([name, value]) => name === 'Security' && value === 'armed home'));
+  widget.onSnapshot({ connected: true, alertSignals: [{ label: '<script>private</script>', state: null }] });
+  assert.deepEqual(values(), [['Security', 'Unavailable or not mapped'], ['<script>private</script>', 'Unavailable']]);
+  widget.onSnapshot({ connected: false });
+  assert.deepEqual(values(), [['Security', 'Unavailable or not mapped']], 'Disconnected state must clear private signals');
+
+  const section = new Element('section');
+  section.id = 'operator-selected-heart';
+  const host = new Element('div');
+  host.closest = () => section;
+  host.querySelector = () => null;
+  let selected = [host], started = 0, stopped = 0, created = 0, replaced;
+  doc.querySelectorAll = () => selected;
+  doc.querySelector = () => null;
+  const win = {
+    SNFXAuthenticated: true, navigator: { onLine: true },
+    location: { href: 'https://athena.example.test/?frostTab=hearth&frostBoard=openclaw-hearth-presentation-household-pulse#old-boards',
+      search: '?frostTab=hearth&frostBoard=openclaw-hearth-presentation-household-pulse' },
+    history: { replaceState(_state, _title, url) { replaced = new URL(url); } },
+  };
+  const controller = createHeartSections({ doc, win, create() {
+    created++;
+    return { element: new Element('div'), start() { started++; }, stop() { stopped++; } };
+  } });
+  controller.load();
+  assert.equal(replaced.hash, '#operator-selected-heart');
+  assert.equal(replaced.search, '');
+  assert.equal(section.scrolled, true);
+  assert.equal(created, 1, 'Repeated section sync reuses the mounted view');
+  doc.hidden = true;
+  controller.sync();
+  assert.equal(stopped, 1);
+  doc.hidden = false;
+  win.navigator.onLine = false;
+  controller.sync();
+  assert.equal(stopped, 2);
+  win.navigator.onLine = true;
+  controller.sync();
+  assert.ok(started >= 2);
+  win.SNFXAuthenticated = false;
+  controller.sync();
+  assert.equal(host.children.length, 0, 'Logout removes the private household DOM');
+  assert.equal(controller.open().ok, false);
+  win.SNFXAuthenticated = true;
+  section.style.display = 'none';
+  assert.equal(controller.open().ok, false, 'Hidden Heart must not be a navigation destination');
+  section.style.display = '';
+  selected = [host, host];
+  assert.equal(controller.open().ok, false, 'Ambiguous Heart sections must not be guessed');
+  selected = [];
+  assert.equal(controller.open().ok, false);
+
+  let resolveRead, aborted = false, snapshots = 0;
+  const client = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'homeAssistantWidget.js'), 'utf8');
+  const realWidget = new Function('document', 'window', 'fetch', client.replace('export function', 'function')
+    + '\nreturn createHomeAssistantWidget();')(doc, {}, (_url, init) => {
+    init.signal.addEventListener('abort', () => { aborted = true; });
+    return new Promise(resolve => { resolveRead = resolve; });
+  });
+  realWidget.onSnapshot = () => { snapshots++; };
+  realWidget.start();
+  realWidget.stop();
+  assert.equal(aborted, true);
+  const before = snapshots;
+  resolveRead({ ok: true, json: async () => ({ connected: true, summary: 'PRIVATE LATE READING' }) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(snapshots, before, 'A response arriving after section stop must not repaint private data');
+}
+
 function clientLifecycleContract() {
   const read = file => fs.readFileSync(path.join(__dirname, '..', ...file.split('/')), 'utf8');
   const client = read('public/js/frost/homeAssistantWidget.js');
@@ -120,6 +225,7 @@ async function unconfiguredContract(load = loadHomeAssistantSnapshot) {
 
 async function main() {
   clientLifecycleContract();
+  await heartSectionContract();
   await unconfiguredContract();
   const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const homeReader = serverSource.match(/function homeAssistantWidgetSnapshot\([^]*?\n\}/);

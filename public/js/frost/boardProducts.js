@@ -4,7 +4,7 @@
     sentinel: [['risk-assurance', 'Risk & Assurance', 'private work', 'sentinel-status'], ['boundary-watch', 'Boundary Watch', 'private work', 'sentinel-boundary-watch']],
     curator: [['media-pulse', 'Media Pulse', 'private']],
     grid: [['actions', 'Infrastructure Actions', 'private']],
-    hearth: [['household-pulse', 'Household Pulse', 'private'], ['communication', 'Communication', 'private']],
+    hearth: [['household-pulse', 'Heart', 'private'], ['communication', 'Communication', 'private']],
     atlas: [['cto-pulse', 'CTO Pulse', 'work', 'atlas-cto-radar'], ['learning-readiness', 'Learning & readiness', 'work', 'atlas-learning-readiness']],
     nexus: [['daily-brief', 'Daily Brief + Open Loops', 'private work', 'nexus-daily-brief']],
     hub: [['team-pulse', 'Team Pulse', 'work', 'hub-one-on-one-prep'], ['hub-progress', 'Hub Progress', 'work', 'hub-progress'], ['personal-goals', 'Personal goals & insights', 'work']],
@@ -17,7 +17,7 @@
   const definitions = Object.freeze(Object.fromEntries(Object.entries(rows).map(([role, entries]) => [
     role, Object.freeze(entries.map(([id, title, scopes, workSlug]) => Object.freeze({
       id, title, domains: Object.freeze(scopes.split(' ')), workSlug,
-      destination: role === 'curator' ? 'media' : '',
+      destination: role === 'curator' ? 'media' : role === 'hearth' && id === 'household-pulse' ? 'heart' : '',
     }))),
   ])));
   function slug(role, id, domain) {

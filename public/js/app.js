@@ -5,6 +5,11 @@
 (function() {
   const { gsap, ScrollTrigger } = window;
   const frostStandalonePage = document.body?.dataset.frostStandalone === 'true';
+  if (frostStandalonePage
+      && new URLSearchParams(window.location.search).get('frostBoard') === 'openclaw-hearth-presentation-household-pulse') {
+    window.location.replace('/?heartView=overview');
+    return;
+  }
   if (gsap && ScrollTrigger && window.ScrollToPlugin) {
     gsap.registerPlugin(ScrollTrigger, window.ScrollToPlugin);
   }
@@ -439,7 +444,7 @@
   // Templates whose body is produced by a loader from an API rather than stored
   // in content.json. renderSections must not paint their stored (empty) body
   // over the rendered UI. See the "Fill custom page content" pass below.
-  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture']);
+  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart']);
 
   // `command` is a stable stored template key used by existing sections,
   // routes and saved navigation. Display names do not change those keys.
@@ -448,6 +453,7 @@
     if (section.template === 'command') return 'Boards';
     if (section.template === 'architecture') return 'Architecture';
     if (section.template === 'kometa') return 'Media';
+    if (section.template === 'heart') return 'Heart';
     return section.label;
   }
 
@@ -511,6 +517,7 @@
   }
 
   function renderSections(content) {
+    if (typeof window.resetHeart === 'function') window.resetHeart();
     window.SNFXProductModules = content.productModules || {};
     socialInitialized = false;
     if (!window.SNFXProductModules.social?.enabled) window.SNFXSocialInsights?.stop();
@@ -754,6 +761,7 @@
       }
       contactEl.innerHTML = html;
     }
+    if (content.authenticated && typeof window.loadHeart === 'function') window.loadHeart();
   }
 
   function renderPosts(posts) {
@@ -2019,15 +2027,19 @@
         '<a class="eb-button" href="/?mediaView=overview">Open Media overview</a> ' +
         '<a class="eb-button" href="/?mediaView=operations">Open Media operations</a></div>';
     }
+    const heartLink = key === 'hearth'
+      ? '<div class="fcc-empty"><h3>Heart</h3><p>Household readings and alerts live in the Heart site section.</p>' +
+        '<a class="eb-button" href="/?heartView=overview">Open Heart</a></div>'
+      : '';
     const boards = frostBoardsFor(key, data);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
     const runtimes = [...new Set([...frostAgentRuntimes(tab), ...boards.map(frostBoardRuntime)])];
     if (runtimes.includes('scout') && runtimes.includes('openclaw')) {
-      return frostRenderRoleIndex(key, tab, data);
+      return heartLink + frostRenderRoleIndex(key, tab, data);
     }
 
     if (!boards.length) {
-      return '<div class="fcc-empty">' +
+      return heartLink + '<div class="fcc-empty">' +
         '<h3>' + escapeHtml(tab.name) + '</h3>' +
         '<p><strong>Under construction</strong></p><p>No boards published here yet.</p>' +
         (data.ingestConfigured
@@ -2044,7 +2056,7 @@
           escapeHtml(tab.name) + ' boards\u2026" aria-label="Filter boards" />'
       : '';
 
-    return '<div class="fcc-index">' +
+    return heartLink + '<div class="fcc-index">' +
       '<header class="fcc-index-head">' +
         '<div>' +
           '<h3 class="fcc-index-title">' + escapeHtml(tab.name) + '</h3>' +
@@ -2873,7 +2885,8 @@
       if (requestedTab && (data.tabs || []).some(tab => tab.key === requestedTab)) {
         frostState.activeTab = requestedTab;
       }
-      if (requestedBoard && (data.boards || []).some(board => board.slug === requestedBoard)) {
+      if (requestedBoard && requestedBoard !== 'openclaw-hearth-presentation-household-pulse'
+          && (data.boards || []).some(board => board.slug === requestedBoard)) {
         frostState.activeBoard = requestedBoard;
         frostState.activeView = ['executive', 'markdown', 'history'].includes(requestedView)
           ? requestedView : 'executive';
@@ -2907,6 +2920,10 @@
 
   window.openFrostAgentBoard = async function (key, boardSlug, view = 'executive') {
     if (typeof key !== 'string' || !key) return { ok: false, error: 'An agent ID is required.' };
+    if (key === 'hearth' && boardSlug === 'openclaw-hearth-presentation-household-pulse') {
+      return typeof window.openHeartSection === 'function' ? window.openHeartSection()
+        : { ok: false, error: 'Heart section is unavailable.' };
+    }
     if (key === 'grid' && window.openArchitectureActions) return window.openArchitectureActions(view);
     const current = frostState;
     await loadFrostCommand(false);
@@ -7028,6 +7045,7 @@
           if (typeof window.loadFrostCommand === 'function') window.loadFrostCommand();
           if (typeof window.loadKometa === 'function') window.loadKometa();
           if (typeof window.loadArchitecture === 'function') window.loadArchitecture();
+          if (typeof window.loadHeart === 'function') window.loadHeart();
         } else {
           // Drop private content so board bodies and the Kometa lists do not
           // linger in the DOM after logout.
@@ -7039,6 +7057,7 @@
           // torn out of the DOM here, because logging out does not reload the
           // page.
           if (typeof window.resetArchitecture === 'function') window.resetArchitecture();
+          if (typeof window.resetHeart === 'function') window.resetHeart();
         }
       };
       if (authed !== renderedAuthState) {
