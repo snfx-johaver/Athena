@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.79.2](https://github.com/snfx-johaver/Athena/compare/v5.79.1...v5.79.2) (2026-11-30)
+
+
+### Fixed
+
+* **admin:** group layout and theme under content ([0c337cc](https://github.com/snfx-johaver/Athena/commit/0c337ccff99778680b11d926ee60f6ff804135e3))
+
 ## [5.79.1](https://github.com/snfx-johaver/Athena/compare/v5.79.0...v5.79.1) (2026-11-30)
 
 
