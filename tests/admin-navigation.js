@@ -6,7 +6,8 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const html = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8');
+const html = fs.readFileSync(path.join(root, 'public', 'admin', 'index.html'), 'utf8')
+  .replace(/<span data-assistant-name>([^<]*)<\/span>/g, '$1');
 const publicHtml = fs.readFileSync(path.join(root, 'public', 'index.html'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'public', 'css', 'admin.css'), 'utf8');
 const publicCss = fs.readFileSync(path.join(root, 'public', 'css', 'style.css'), 'utf8');
@@ -245,6 +246,7 @@ test('all integration tabs preserve field values and legacy links resolve to the
   const panels = [...nodes].filter(([id]) => id.startsWith('panel-')).map(([, value]) => value);
   let hash = '#database';
   const context = {
+    assistantText: require('../public/js/frost/persona').displayText,
     document: {
       getElementById: id => nodes.get(id),
       querySelectorAll: selector => selector.includes('[data-integration-group]') ? links

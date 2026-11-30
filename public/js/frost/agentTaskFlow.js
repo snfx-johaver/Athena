@@ -1,3 +1,5 @@
+import { assistantText } from './identity.js?v=4';
+
 const flowStates = {
   queued: ['requested', 'Requested'],
   dispatching: ['requested', 'Dispatching'],
@@ -12,7 +14,7 @@ const flowStates = {
 
 function agentName(id) {
   const key = String(id || '').toLowerCase().replace(/^agent-/, '').replace(/-life$/, '');
-  if (key === 'main' || key === 'frost') return 'Frost';
+  if (key === 'main' || key === 'frost') return assistantText('Frost');
   if (key === 'heart') return 'Hearth';
   if (key === 'copilot' || key === 'scout') return 'Copilot';
   return key ? key.charAt(0).toUpperCase() + key.slice(1) : '';

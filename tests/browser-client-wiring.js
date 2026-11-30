@@ -625,6 +625,7 @@ check('agent tasks retain canonical specialist ownership and named completion re
   const resolve = app.match(/function resolveAgentTaskOwner\(text, runtimeId\) \{[\s\S]*?\n      \}/);
   assert.ok(resolve, 'canonical task owner resolver must exist');
   const context = {
+    assistantText: require('../public/js/frost/persona').displayText,
     currentProvider: 'openclaw',
     frostState: {
       data: {

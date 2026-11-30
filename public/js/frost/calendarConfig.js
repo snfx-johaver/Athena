@@ -66,7 +66,7 @@
       }
       for (const key of ['weather', 'weather_entity', 'tap_action', 'hold_action', 'day_tap_action',
         'event_tap_action', 'event_hold_action', 'open_links', 'allow_event_edit', 'allow_event_delete']) {
-        if (Object.hasOwn(value, key)) throw new Error('Weather, Home Assistant actions and direct edits are not available. Use Frost for changes.');
+        if (Object.hasOwn(value, key)) throw new Error('Weather, Home Assistant actions and direct edits are not available. Use the assistant for changes.');
       }
     }
     if (!Number.isFinite(config.refresh_interval) || config.refresh_interval < 1 || config.refresh_interval > 1440) {

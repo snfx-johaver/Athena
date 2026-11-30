@@ -1354,6 +1354,7 @@ function appHarness(source, cancellationFails = false, nativePlayback = false) {
     },
   });
   const sandbox = {
+    assistantText: require('../public/js/frost/persona').displayText,
     console, AbortController, AbortSignal, Headers, Intl, performance,
     setInterval: () => 1, clearInterval() {}, setTimeout() {},
     window: {

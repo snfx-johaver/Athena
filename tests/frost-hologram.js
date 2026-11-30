@@ -69,6 +69,7 @@ function fixture(threeFactory) {
         toggle(value, on) { if (on) classes.add(value); else classes.delete(value); },
       },
       setAttribute(key, value) { this.attributes[key] = value; },
+      getAttribute(key) { return this.attributes[key] ?? null; },
       addEventListener() {},
       removeEventListener() {},
       appendChild(child) {
@@ -366,7 +367,7 @@ check('idle invitation requires an available microphone and yields to real activ
   }
   assert.equal(f.invitationAvailable({ inviting: false }, 0), false);
   assert.equal(f.invitationAvailable(idle, .2), true, 'Ambient microphone level is not detected speech');
-  assert.match(css, /content: 'Hey Frost\.\.\.'/);
+  assert.match(css, /content: attr\(data-wake-invitation\)/);
   assert.match(css, /font-style: italic/);
   const coordinates = source.slice(source.indexOf('  vec2 p = (vUv-.5)'), source.indexOf('  vec3 ice ='));
   assert.match(coordinates, /invitationPulse/);
@@ -404,8 +405,12 @@ check('idle invitation resumes after conversation activity and uses speech captu
   const bridge = frost.match(/const readHologramState = \(\) => \(\{([\s\S]*?)\n  \}\);/);
   assert.ok(bridge, 'Read the actual voice-to-avatar state bridge');
   const voiceController = { isListening: true, conversationActive: true, preListenerState: 'listening' };
-  const context = { window: {}, voiceController, visualResponseControl: { hidden: true }, statusClaimUntil: 0, Date };
+  const context = { window: {}, voiceController, visualResponseControl: { hidden: true }, statusClaimUntil: 0, Date,
+    VOICE_CONFIG: { voiceTriggerMode: 'name-in-transcript' }, assistantText: () => 'Nova' };
   const readState = vm.runInNewContext('() => ({' + bridge[1] + '})', context);
+  assert.equal(readState().wakeName, 'Nova');
+  context.VOICE_CONFIG.voiceTriggerMode = 'wake-word-model';
+  assert.equal(readState().wakeName, 'Frost', 'Renaming must not claim to retrain the fixed wake model');
   assert.equal(readState().inviting, true, 'A completed conversation must not permanently suppress the prompt');
   voiceController.preListenerState = 'capturing';
   assert.equal(readState().inviting, false);

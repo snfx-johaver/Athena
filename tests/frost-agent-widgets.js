@@ -6,6 +6,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const { CATALOG, publicCatalog } = require('../lib/widgetCatalog');
 const { validateWidgetLayout } = require('../lib/widgetLayout');
+const { displayText: assistantText } = require('../public/js/frost/persona');
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 let checks = 0;
@@ -48,6 +49,7 @@ const document = { createElement: tag => new Element(tag), createElementNS: (_ns
 const intervals = new Map();
 let intervalId = 0;
 const context = vm.createContext({
+  assistantText,
   document, navigator: { onLine: true }, SNFXTime: require('../public/utils/siteTime'),
   window: { matchMedia: () => ({ matches: false }), SNFXTime: require('../public/utils/siteTime') },
   Date, Number, Set, Map, Promise, AbortController, URL, URLSearchParams, setTimeout, clearTimeout,
@@ -56,7 +58,7 @@ const context = vm.createContext({
 });
 vm.runInContext(read('public/js/frost/boardProducts.js'), context);
 vm.runInContext(read('public/js/executive-boards.js'), context);
-vm.runInContext(read('public/js/frost/agentWidgets.js').replace(/^export /gm, ''), context);
+vm.runInContext(read('public/js/frost/agentWidgets.js').replace(/^import .*;\r?$/gm, '').replace(/^export /gm, ''), context);
 const { agentRows, agentBoardSummary, systemMapSummary, createAgentWidgets, openAgentDestination, metricPresentation, agentImage, statusTone } = context;
 const rows = (key, data) => Object.fromEntries(agentRows(key, data));
 const now = Date.now();
@@ -82,6 +84,7 @@ function taskWidgetHarness(source, storage = new Map()) {
   const widgetClears = [];
   const dataWidget = name => ({ clear() { widgetClears.push(name); } });
   const sandbox = {
+    assistantText,
     document: { createElement: tag => new TaskElement(tag),
       createElementNS: (_ns, tag) => new TaskElement(tag) },
     agentTasksList: new TaskElement('ol'), agentTasksSummary: new TaskElement('p'),
@@ -117,7 +120,7 @@ function taskWidgetHarness(source, storage = new Map()) {
   assert(start >= 0 && end > start && refresh && reset && dataWidgets, 'actual task widget functions and data widgets must be extracted');
   vm.createContext(sandbox);
   vm.runInContext(read('public/js/frost/nativeActivity.js').replace(/^export /gm, ''), sandbox);
-  vm.runInContext(read('public/js/frost/agentTaskFlow.js').replace(/^export /gm, ''), sandbox);
+  vm.runInContext(read('public/js/frost/agentTaskFlow.js').replace(/^import .*;\r?$/gm, '').replace(/^export /gm, ''), sandbox);
   sandbox.agentTaskFlow = sandbox.createAgentTaskFlow({ document: sandbox.document });
   vm.runInContext(dataWidgets[0] + source.slice(start, end) + (render ? render[0] : '') + refresh[0] + reset[0], sandbox);
   return sandbox;
@@ -162,6 +165,7 @@ function requestViewHarness(native) {
         addEventListener(name, callback) { listeners.set(name, callback); },
       };
       const sandbox = vm.createContext({
+        assistantText,
         document: { createElement: tag => new RequestElement(tag) }, window,
       });
       vm.runInContext(read('public/js/frost/nativeActivity.js').replace(/^export /gm, ''), sandbox);
@@ -289,10 +293,11 @@ function flowControls(source) {
   }
   let stale;
   const flowContext = vm.createContext({
+    assistantText,
     document: { createElement: tag => new FlowElement(tag) },
     setTimeout(fn) { stale = fn; return 1; }, clearTimeout() { stale = null; },
   });
-  vm.runInContext(source.replace(/^export /gm, ''), flowContext);
+  vm.runInContext(source.replace(/^import .*;\r?$/gm, '').replace(/^export /gm, ''), flowContext);
   const parent = { id: 'parent', agent_id: 'main', owner: 'owner', children: [] };
   const child = { id: 'child', parent_task_id: 'parent', agent_id: 'keeper', owner: 'owner',
     status: 'running', updated_at: '2026-10-11T21:00:00Z' };

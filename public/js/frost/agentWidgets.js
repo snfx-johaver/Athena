@@ -1,3 +1,4 @@
+import { assistantText } from './identity.js?v=4';
 const SOURCES = {
   boards: '/api/frost/boards',
   tasks: '/api/frost/tasks?limit=100',
@@ -752,7 +753,7 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
           });
           context.append(prompt, copy);
           if (privateRuntime) {
-            const review = text('a', 'frost-cc-widget-link', 'Review in Frost');
+            const review = text('a', 'frost-cc-widget-link', assistantText('Review in Frost'));
             review.href = `/frost?boardFollowup=${encodeURIComponent(sourceBoard.slug)}&boardItem=${encodeURIComponent(item.id)}`;
             review.title = 'Re-read the current private item and prepare a draft. You review and send it; existing approvals still apply.';
             context.append(review);

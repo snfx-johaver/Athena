@@ -416,7 +416,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   host.appendChild(fallback);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/ui/styles/frost-hologram.css?v=11';
+  stylesheet.href = '/ui/styles/frost-hologram.css?v=14';
   stylesheet.onerror = () => dispose();
   document.head.appendChild(stylesheet);
   orb.appendChild(host);
@@ -560,6 +560,8 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     const speaking = (audio ? audio.speaking : state.speaking) ? 1 : 0;
     const processing = !speaking && (state.processing || mode.processing) ? 1 : 0;
     const inviting = invitationAvailable(state) && !speaking && !processing && now-errorAt > 900;
+    const invitation = `Hey ${state.wakeName || 'Frost'}...`;
+    if (status.getAttribute('data-wake-invitation') !== invitation) status.setAttribute('data-wake-invitation', invitation);
     status.classList.toggle('frost-hologram-invitation', inviting);
     uniforms.uInvite.value = smoothState(uniforms.uInvite.value, inviting ? 1 : 0, seconds);
     uniforms.uSpeaking.value = smoothState(uniforms.uSpeaking.value, speaking, seconds);

@@ -1,3 +1,4 @@
+import { assistantText } from './identity.js?v=4';
 import { nativeTaskPresentation } from './nativeActivity.js?v=2';
 
 const ICONS = Object.freeze({
@@ -70,7 +71,7 @@ export function nativeRequestJourney(task, events) {
     if (event.event_type === 'task.started') add('dispatch', 'Native dispatch', event.safe_summary, at);
     if (metadata.runtimeRunId === binding.runId) {
       add('openclaw', 'OpenClaw Gateway', 'Native run accepted', at);
-      add('agent-main', 'Frost (main)', 'Native main agent', at);
+      add('agent-main', assistantText('Frost (main)'), 'Native main agent', at);
     }
     if (event.event_type === 'task.progress') {
       if (metadata.model) model = String(metadata.model);
@@ -82,7 +83,7 @@ export function nativeRequestJourney(task, events) {
       if (ids?.runId === binding.runId && ids.sessionKey === binding.sessionKey && ids.agentId === 'main') {
         audit = metadata.toolAudit;
         add('openclaw', 'OpenClaw Gateway', 'Native run observed', at);
-        add('agent-main', 'Frost (main)', 'Native main agent', at);
+        add('agent-main', assistantText('Frost (main)'), 'Native main agent', at);
         if (metadata.model) model = String(metadata.model);
       }
     }

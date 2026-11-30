@@ -3,6 +3,7 @@
 // ============================================
 
 (function() {
+  const assistantText = text => window.FrostPersona?.displayText(text) ?? text;
   let csrfToken = '';
   let aboutEditor = null;
   let postEditor = null;
@@ -822,7 +823,7 @@
         || ['social', 'media'].includes(group) && !moduleInstalled(group);
     });
     const summary = document.getElementById('integration-group-summary');
-    if (summary) summary.textContent = integrationGroupCopy[group];
+    if (summary) summary.textContent = assistantText(integrationGroupCopy[group]);
     document.getElementById('integration-save-actions').hidden = ['database', 'social'].includes(group);
     document.getElementById('database-save-actions').hidden = !['assistant', 'database', 'social'].includes(group);
     if (updateLocation && document.getElementById('panel-integrations')?.classList.contains('active')) {
@@ -1867,7 +1868,7 @@
     },
     command: {
       title: '<p>Boards</p>',
-      body: '<p>Content for this section is pushed in by Frost and rendered live — this body is not displayed.</p>',
+      body: '<p>Content for this section is pushed by the assistant and rendered live — this body is not displayed.</p>',
     },
     kometa: {
       title: '<p>Media</p>',
@@ -6791,7 +6792,8 @@
       (!agent || b.agent_key === agent) && (!visibility || b.visibility === visibility));
 
     if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">No boards yet — waiting for a push from Frost</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;color:var(--text-muted)">' +
+        escapeHtml(assistantText('No boards yet — waiting for a push from Frost')) + '</td></tr>';
       return;
     }
 
@@ -6867,7 +6869,7 @@
 
     if (del) {
       const slug = del.dataset.commandDelete;
-      if (!confirm(`Delete board "${slug}"? The next push from Frost would recreate it.`)) return;
+      if (!confirm(`Delete board "${slug}"? ` + assistantText('The next push from Frost would recreate it.'))) return;
       del.disabled = true;
       try {
         const res = await fetch('/api/admin/frost/boards/' + encodeURIComponent(slug), {

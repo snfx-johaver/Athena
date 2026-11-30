@@ -280,7 +280,7 @@ check('CONTROL: the configurable greeting and wake promise are present',
   greetingMarkup.includes('data-site-greeting') && greetingMarkup.includes('data-frost-wake-promise'));
 
 check('the attribute wraps the wake-word clause specifically',
-  /<span data-frost-wake-promise>[^<]*<strong>"Hey Frost"<\/strong>[^<]*<\/span>/.test(greetingMarkup));
+  /<span data-frost-wake-promise>[^<]*<strong>"Hey ' \+ wakeNameMarkup \+ '"<\/strong>[^<]*<\/span>/.test(greetingMarkup));
 
 check('retraction preserves the separate configurable greeting',
   /<span data-site-greeting>[\s\S]*?<\/span><span data-frost-wake-promise>/.test(greetingMarkup));

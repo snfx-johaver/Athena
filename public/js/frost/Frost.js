@@ -1,11 +1,12 @@
+import { assistantText } from './identity.js?v=4';
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=5';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
-import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=14';
+import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=17';
 import { createMediaWidget } from './mediaWidgets.js?v=6';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=5';
-import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=3';
-import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=19';
-import { createCallsWidget } from './callsWidget.js?v=1';
+import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=6';
+import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=22';
+import { createCallsWidget } from './callsWidget.js?v=4';
 import { widgetIcon } from './widgetIcons.js?v=4';
 import { solarPhase } from './solarPhase.js?v=1';
 import { resizeIcon } from './resizeIcon.js?v=2';
@@ -14,19 +15,19 @@ import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=6';
 import { initializeVisualMode } from './visualMode.js?v=1';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=7';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=7';
-import { createVisualWidgets } from './visualWidgets.js?v=17';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=43';
+import { createVisualWidgets } from './visualWidgets.js?v=20';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=46';
 import './widgetCoordinator.js?v=35';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
-import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=23';
-import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
+import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=26';
+import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
-import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=8';
-import { VoiceController } from './VoiceController.js?v=110';
+import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=11';
+import { VoiceController } from './VoiceController.js?v=113';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=16';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
-import { mountFrostHologram } from './hologram.js?v=17';
+import { mountFrostHologram } from './hologram.js?v=20';
 
 initializeVisualMode();
 
@@ -355,7 +356,7 @@ async function setupVoice() {
     const surface = document.createElement('div');
     surface.className = 'frost-cc-surface';
     surface.setAttribute('role', 'region');
-    surface.setAttribute('aria-label', 'Frost command centre');
+    surface.setAttribute('aria-label', assistantText('Frost command centre'));
     // Hidden from assistive tech until it is actually the active mode. The CSS
     // uses visibility, which already removes it from the accessibility tree,
     // but aria-hidden is what a screen reader honours if the stylesheet fails
@@ -2886,7 +2887,7 @@ async function setupVoice() {
     window.addEventListener('frost:native-browser-host', event => {
       if (!event.detail || window.SNFXNativeAgentModeEnabled !== true) return;
       if (modes.mode !== 'command-center') {
-        event.detail.error = 'Open Frost before opening its Browser widget.';
+        event.detail.error = assistantText('Open Frost before opening its Browser widget.');
         return;
       }
       if (!widgetPreferencesReady || !catalogLoaded || catalogError) {
@@ -3491,10 +3492,10 @@ async function setupVoice() {
         if (activityPresentationIntent(text)) {
           const result = presentActivity('explicit_activity_request');
           if (!remainingIds.length) {
-            if (result.ok) return { handled: true, message: 'Opened Frost Activity.' };
+            if (result.ok) return { handled: true, message: assistantText('Opened Frost Activity.') };
             const message = result.error?.code === 'disabled_widget'
-              ? 'Frost Activity is disabled by the site configuration.'
-              : 'Frost Activity is unavailable.';
+              ? assistantText('Frost Activity is disabled by the site configuration.')
+              : assistantText('Frost Activity is unavailable.');
             return { handled: true, message };
           }
         } else if (!remainingIds.length) return null;
@@ -5658,7 +5659,7 @@ async function setupVoice() {
         if (window._frostSetSpeaking) window._frostSetSpeaking(false);
         resetAssistantDelta(); // New turn — next response gets fresh message
       } else if (visualState === 'arming') {
-        setStatus('⏳ Waiting for Frost...');
+        setStatus(assistantText('⏳ Waiting for Frost...'));
         if (mic) mic.classList.add('active');
       } else if (visualState === 'degraded') {
         setStatus('Microphone unavailable');
@@ -5872,6 +5873,7 @@ async function setupVoice() {
 
   const visualResponseControl = panel.querySelector('.frost-stop-response');
   const readHologramState = () => ({
+    wakeName: VOICE_CONFIG.voiceTriggerMode === 'wake-word-model' ? 'Frost' : assistantText('Frost'),
     name: window._frostGetVisualState ? window._frostGetVisualState() : 'idle',
     muted: voiceController.muted,
     listening: voiceController.isListening || voiceController.isRecording,

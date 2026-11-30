@@ -143,7 +143,7 @@ const {
 } = require('./lib/weather');
 const { buildClockContext, currentTimeAnswer } = require('./lib/frostClock');
 const siteTime = require('./public/utils/siteTime');
-const { configure: configureFrostPersona, simpleCommandKind, simpleReply } = require('./public/js/frost/persona');
+const { configure: configureFrostPersona, simpleCommandKind, simpleReply, displayText: assistantDisplayText } = require('./public/js/frost/persona');
 const { getGatewayStatus: getOpenclawStatus, resetGatewayCache } = require('./lib/openclawGateway');
 const { runOpenclawAgentTurn, runOpenclawTalkTurn } = require('./lib/openclawAgent');
 const { loadOpenclawModels, modelRoute: openclawModelRoute, validateModelCatalogue } = require('./lib/openclawModels');
@@ -2812,7 +2812,7 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
   res.json({
-    catalog: publicWidgetCatalog(enabled).filter(item => productModules.widgetEnabled(item.id)),
+    catalog: publicWidgetCatalog(enabled, assistantDisplayText).filter(item => productModules.widgetEnabled(item.id)),
     enabled,
     presentation: {
       type: WIDGET_PRESENTATION_TYPE,

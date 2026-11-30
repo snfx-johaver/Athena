@@ -80,7 +80,7 @@ async function settingsProbe(seed) {
       const initial = (await pool.query(query)).rows;
       const identity = initial.find(row => row.scope === 'system' && row.setting_key === 'identity')?.value;
       if (initial.filter(row => row.scope === 'system').length !== 4
-          || identity?.systemName !== 'ATHENA OS' || identity?.assistantName !== 'ATHENA'
+          || identity?.systemName !== 'Athena' || identity?.assistantName !== 'Frost'
           || identity?.userDisplayName !== '') throw new Error('Fresh PG settings/identity defaults missing');
       await pool.query(`UPDATE instance_settings SET value=value || $1::jsonb
         WHERE scope='system' AND setting_key='settings'`,

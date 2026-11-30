@@ -1,5 +1,6 @@
+import { assistantText } from './identity.js?v=4';
 import { widgetIconButton } from './widgetIcons.js?v=4';
-import './calendarConfig.js?v=1';
+import './calendarConfig.js?v=4';
 
 export function calendarPresentationIntent(text) {
   const value = typeof text === 'string' ? text.replace(/"[^"]*"|`[^`]*`/g, ' ').slice(0, 10000) : '';
@@ -100,9 +101,9 @@ export function createCalendarWidget(options = {}) {
     if (options.propose?.(instruction + context
         + ` Available calendar sources: ${config.sources.join(', ')}. Use the existing authorized OpenClaw calendar tools: Microsoft Graph for Outlook, stock gog for Google. Keep native approvals. `
         + 'Clarify recurrence scope; do not claim a write without its native receipt.') !== true) {
-      notice('Clear or send your current Frost draft first.', true); return;
+      notice(assistantText('Clear or send your current Frost draft first.'), true); return;
     }
-    notice('Prepared in Frost. Review and send.');
+    notice(assistantText('Prepared in Frost. Review and send.'));
   }
   const settingsButton = node('button', 'frost-native-icon-button', '\u2699');
   settingsButton.type = 'button'; settingsButton.title = 'Calendar settings';
@@ -119,9 +120,9 @@ export function createCalendarWidget(options = {}) {
   toolbar.append(views,
     widgetIconButton('Refresh calendar', 'refresh', () => refresh(), doc),
     settingsButton,
-    widgetIconButton('Add event through Frost', 'plus', () => draft('create'), doc),
-    widgetIconButton('Edit selected event through Frost', 'calendar', () => draft('edit'), doc),
-    widgetIconButton('Delete selected event through Frost', 'trash', () => draft('delete'), doc));
+    widgetIconButton(assistantText('Add event through Frost'), 'plus', () => draft('create'), doc),
+    widgetIconButton(assistantText('Edit selected event through Frost'), 'calendar', () => draft('edit'), doc),
+    widgetIconButton(assistantText('Delete selected event through Frost'), 'trash', () => draft('delete'), doc));
   const agent = node('input'); agent.maxLength = 100;
   const googleAccount = node('input'); googleAccount.maxLength = 254; googleAccount.placeholder = 'Existing default account';
   const sourceChoices = new Map();
@@ -321,7 +322,7 @@ export function createCalendarWidget(options = {}) {
   }
   function createFrame() {
     frame = node('iframe', 'frost-calendar-frame');
-    frame.title = 'Calendar'; frame.src = '/ui/calendar.html?v=2';
+    frame.title = 'Calendar'; frame.src = '/ui/calendar.html?v=5';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     frame.setAttribute('allow', 'fullscreen'); frame.referrerPolicy = 'no-referrer';
     host.append(frame);
@@ -341,7 +342,7 @@ export function createCalendarWidget(options = {}) {
       const known = calendars.some(calendar => calendar.entityId === data.calendarId);
       if (known && typeof data.eventId === 'string' && data.eventId.length <= 512) {
         selected = { calendarId: data.calendarId, eventId: data.eventId, conversationId: options.conversation?.() || '' };
-        notice('Event selected. Edit or delete through Frost.');
+        notice(assistantText('Event selected. Edit or delete through Frost.'));
       }
       return;
     }

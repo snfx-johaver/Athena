@@ -7,6 +7,7 @@
   function mount(panel, win = window, { onThinkingChange, ensureVisionModel,
     registerCameraWidget, requestCameraAtLoad = false } = {}) {
     const doc = panel.ownerDocument;
+    const assistantText = text => win.FrostPersona?.displayText(text) ?? text;
     const box = panel.querySelector('.frost-input-box');
     const input = panel.querySelector('.frost-input');
     const modelRow = panel.querySelector('.frost-model-row');
@@ -138,7 +139,7 @@
         enabled = value;
         panel.toggleAttribute('data-native-composer', enabled);
         if (enabled) {
-          input.placeholder = 'Message Frost';
+          input.placeholder = assistantText('Message Frost');
           panel.querySelector('.frost-model-select').setAttribute('aria-label', 'Conversation model');
           box.append(chips, status, picker, toolbar);
           toolbar.append(modelRow, thinking, micRow, send, stop);

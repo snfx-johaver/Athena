@@ -96,7 +96,7 @@ body[data-frost-standalone="true"] .frost-panel.frost-hologram-mounted .frost-pa
 }
 
 .frost-hologram-invitation::after {
-  content: 'Hey Frost...';
+  content: attr(data-wake-invitation);
   display: inline-block;
   vertical-align: top;
   color: #a3eaff;

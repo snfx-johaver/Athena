@@ -2,7 +2,7 @@
 'use strict';
 
 /**
- * SNFX Data Migration CLI
+ * Athena Data Migration CLI
  * 
  * Migrates legacy JSON data to PostgreSQL.
  * Idempotent and incremental; legacy source JSON may no longer be present.
@@ -551,7 +551,7 @@ async function main() {
   }
   const startTime = Date.now();
   info('╔═══════════════════════════════════════════════════════╗');
-  info('║   SNFX Data Migration                                ║');
+  info('║   Athena Data Migration                              ║');
   info(`║   Mode: ${DRY_RUN ? 'DRY RUN' : VERIFY_ONLY ? 'VERIFY' : 'EXECUTE'}${PHASE_FILTER ? ` (Phase ${PHASE_FILTER} only)` : ''}                           ║`);
   info(`║   Target: ${POOL_CONFIG.host}:${POOL_CONFIG.port}/${POOL_CONFIG.database}     ║`);
   info('╚═══════════════════════════════════════════════════════╝');

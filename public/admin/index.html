@@ -9,15 +9,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#0a0a12" />
   <meta name="robots" content="noindex, nofollow, noarchive, nosnippet" />
-  <title>My Space — ATHENA OS Admin</title>
+  <title>My Space — Athena Admin</title>
   <link rel="icon" type="image/svg+xml" href="/images/favicon.svg?v=2" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet" />
   <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
   <!-- Athena Design System -->
-  <link rel="stylesheet" href="/ui/styles/tokens.css?v=6" />
-  <link rel="stylesheet" href="/ui/styles/base.css?v=4" />
+  <link rel="stylesheet" href="/ui/styles/tokens.css?v=9" />
+  <link rel="stylesheet" href="/ui/styles/base.css?v=7" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
   <link rel="stylesheet" href="/css/admin.css?v=57" />
@@ -44,7 +44,7 @@
   <div id="login-screen">
     <div class="login-container">
       <a href="/" class="login-back" title="Back to site">← Back to site</a>
-      <div class="login-logo"><span class="fox-emoji">🦊</span> <span data-instance-name>ATHENA OS</span></div>
+      <div class="login-logo"><span class="fox-emoji">🦊</span> <span data-instance-name>Athena</span></div>
       <h1>My Space</h1>
       <p class="login-sub">Secure admin area</p>
       <form id="login-form">
@@ -100,9 +100,9 @@
   <!-- Admin Dashboard -->
   <div id="admin-dashboard" class="hidden">
     <header class="admin-topbar snfx-nav-shell">
-      <button type="button" class="admin-topbar-brand snfx-nav-brand" id="admin-brand-menu-button" aria-label="Open ATHENA OS account menu" aria-expanded="false" aria-controls="admin-brand-menu">
+      <button type="button" class="admin-topbar-brand snfx-nav-brand" id="admin-brand-menu-button" aria-label="Open Athena account menu" aria-expanded="false" aria-controls="admin-brand-menu">
         <img class="admin-brand-mark snfx-nav-brand-mark" src="/images/favicon.svg?v=2" width="24" height="24" alt="" />
-        <span class="snfx-nav-brand-text">ATHENA OS</span>
+        <span class="snfx-nav-brand-text">Athena</span>
       </button>
       <div class="admin-brand-menu hidden" id="admin-brand-menu">
         <div class="admin-brand-menu-status">Signed in as <strong>admin</strong></div>
@@ -112,7 +112,7 @@
       <nav class="admin-topnav snfx-nav-links" aria-label="Admin sections">
         <a href="#dashboard" class="admin-primary-link active" data-admin-group="overview" data-default-panel="dashboard">Overview</a>
         <a href="#content" class="admin-primary-link" data-admin-group="content" data-default-panel="content">Content &amp; Layout</a>
-        <a href="#command" class="admin-primary-link" data-admin-group="frost" data-default-panel="command">Frost</a>
+        <a href="#command" class="admin-primary-link" data-admin-group="frost" data-default-panel="command"><span data-assistant-name>Frost</span></a>
         <a href="#integrations" class="admin-primary-link" data-admin-group="connections" data-default-panel="integrations">Integrations</a>
         <a href="#logs" class="admin-primary-link" data-admin-group="operations" data-default-panel="logs">Operations</a>
         <a href="#users" class="admin-primary-link" data-admin-group="administration" data-default-panel="users">Administration</a>
@@ -215,7 +215,7 @@
     <!-- Sidebar -->
     <aside class="sidebar" id="admin-sidebar" role="navigation" aria-label="Admin navigation">
       <div class="sidebar-logo">
-        <span class="fox-emoji">🦊</span> ATHENA OS
+        <span class="fox-emoji">🦊</span> Athena
       </div>
       <nav class="sidebar-nav" aria-label="Admin sections">
         <div class="sidebar-group">
@@ -236,7 +236,7 @@
         <a href="#design" class="sidebar-link" data-panel="design">Layout &amp; Theme</a>
         </div>
         <div class="sidebar-group">
-          <div class="sidebar-group-label">Frost</div>
+          <div class="sidebar-group-label"><span data-assistant-name>Frost</span></div>
         <a href="#" class="sidebar-link" data-panel="command">
           <span class="icon" aria-hidden="true">❄️</span> Boards
         </a>
@@ -734,7 +734,7 @@
 
         <div class="content-block">
           <h3>Ingest Log</h3>
-          <p class="block-desc">Every push from Frost is recorded here.</p>
+          <p class="block-desc">Every push from <span data-assistant-name>Frost</span> is recorded here.</p>
           <div class="logs-table-wrap">
             <table class="logs-table logs-table--compact" id="command-log-table">
               <thead>
@@ -783,8 +783,8 @@
 
         <div class="settings-sections integrations-grouped">
           <div class="content-block" id="int-native-architecture" data-integration-section="assistant">
-            <h3>Frost native Gateway</h3>
-            <p class="block-desc">Connect Frost to your stock OpenClaw runtime. Manage models, tools and skills in OpenClaw; manage connection settings and speech here.</p>
+            <h3><span data-assistant-name>Frost</span> native Gateway</h3>
+            <p class="block-desc">Connect <span data-assistant-name>Frost</span> to your stock OpenClaw runtime. Manage models, tools and skills in OpenClaw; manage connection settings and speech here.</p>
             <dl class="integration-summary">
               <div><dt>OpenClaw</dt><dd>Reasoning, sessions, tools and approvals</dd></div>
               <div><dt>Athena</dt><dd>Sign-in, settings, voice and presentation</dd></div>
@@ -851,18 +851,18 @@
           <!-- Turn-taking — how long Frost waits before deciding you are done -->
           <div class="content-block" data-integration-section="voice">
             <h3>⏳ Turn-Taking</h3>
-            <p class="block-desc">How Frost decides you have finished speaking. Affects <strong>spoken</strong> turns only.</p>
+            <p class="block-desc">How <span data-assistant-name>Frost</span> decides you have finished speaking. Affects <strong>spoken</strong> turns only.</p>
             <div class="form-group">
               <label for="int-voice-silence-after-speech">Wait after you stop talking (ms)</label>
               <input type="number" id="int-voice-silence-after-speech" class="input" placeholder="1500" min="500" max="5000" step="100" />
-              <small class="form-hint">How long Frost waits after you stop talking before deciding you are finished. <strong>Leave empty for the default of 1500 ms.</strong> Raise it if Frost cuts you off while you are still thinking mid-sentence; lower it if Frost feels slow to reply. Normal speech pauses run about 200 ms between words and 500 ms between clauses, so anything near the 500 ms minimum will chop sentences in half. Allowed range is <strong>500–5000 ms</strong> and a value outside it is refused rather than quietly adjusted — 5000 is the ceiling because a recording is force-stopped at 10 seconds regardless, and the wait has to be able to finish first.</small>
+              <small class="form-hint">How long <span data-assistant-name>Frost</span> waits after you stop talking before deciding you are finished. <strong>Leave empty for the default of 1500 ms.</strong> Raise it if <span data-assistant-name>Frost</span> cuts you off while you are still thinking mid-sentence; lower it if <span data-assistant-name>Frost</span> feels slow to reply. Normal speech pauses run about 200 ms between words and 500 ms between clauses, so anything near the 500 ms minimum will chop sentences in half. Allowed range is <strong>500–5000 ms</strong> and a value outside it is refused rather than quietly adjusted — 5000 is the ceiling because a recording is force-stopped at 10 seconds regardless, and the wait has to be able to finish first.</small>
             </div>
           </div>
 
           <!-- Wake trigger — what opens the panel when it is closed -->
           <div class="content-block" data-integration-section="voice">
             <h3>👂 Wake Trigger</h3>
-            <p class="block-desc">What makes Frost open the command centre while the panel is closed.</p>
+            <p class="block-desc">What makes <span data-assistant-name>Frost</span> open the command centre while the panel is closed.</p>
             <div class="form-group">
               <label for="int-voice-trigger-mode">Trigger</label>
               <select id="int-voice-trigger-mode" class="input">
@@ -871,7 +871,7 @@
                 <option value="wake-word-model">Wake word model (frost.onnx)</option>
                 <option value="off">Off — nothing opens the panel by itself</option>
               </select>
-              <small class="form-hint"><strong>Speech, then confirm</strong> records detected speech and opens the panel only when the selected transcription provider hears Frost's name. Cloud providers receive each recorded utterance and may charge for it. <strong>Wake word model</strong> runs locally but can trigger on background noise; speech-then-confirm is recommended. <strong>Off</strong> leaves manual opening only.</small>
+              <small class="form-hint"><strong>Speech, then confirm</strong> records detected speech and opens the panel only when the selected transcription provider hears <span data-assistant-name>Frost</span>'s name. Cloud providers receive each recorded utterance and may charge for it. <strong>Wake word model</strong> runs locally but can trigger on background noise; speech-then-confirm is recommended. <strong>Off</strong> leaves manual opening only.</small>
             </div>
             <div class="form-group">
               <label for="int-prelistener-silence">Pre-listener endpoint (ms)</label>
@@ -886,7 +886,7 @@
             <div class="form-group">
               <label for="int-writing-url">Writing service URL</label>
               <input type="url" id="int-writing-url" class="input" placeholder="http://model-server:8000" />
-              <small class="form-hint">Use the service origin without <code>/v1</code>. This connection is independent of speech and Frost's agent configuration.</small>
+              <small class="form-hint">Use the service origin without <code>/v1</code>. This connection is independent of speech and <span data-assistant-name>Frost</span>'s agent configuration.</small>
             </div>
             <div class="form-group">
               <label for="int-writing-model">Served model identifier</label>
@@ -927,7 +927,7 @@
             <div class="form-group">
               <label for="int-coqui-tts-url">TTS Base URL (Coqui XTTS)</label>
               <input type="text" id="int-coqui-tts-url" class="input" placeholder="http://server-host:10024" />
-              <small class="form-hint">Coqui XTTS server for the Frost custom voice.</small>
+              <small class="form-hint">Coqui XTTS server for the <span data-assistant-name>Frost</span> custom voice.</small>
             </div>
             <button class="btn btn-secondary" id="test-localai-btn">🔍 Test Local Service Connection</button>
 
@@ -1040,7 +1040,7 @@
           <!-- Independent OpenAI speech credentials -->
           <div class="content-block" id="int-section-openai" data-integration-section="voice">
             <h3>🟢 OpenAI speech credentials</h3>
-            <p class="block-desc">Used by OpenAI TTS or Whisper when selected above. Native Frost reasoning uses OpenClaw's provider account, not this API key.</p>
+            <p class="block-desc">Used by OpenAI TTS or Whisper when selected above. Native <span data-assistant-name>Frost</span> reasoning uses OpenClaw's provider account, not this API key.</p>
             <div class="form-group">
               <label for="int-openai-key">API Key</label>
               <div class="input-secret-wrap">
@@ -1131,7 +1131,7 @@
                 <input id="int-media-worker-token" type="password" class="input" autocomplete="off" placeholder="(unchanged)" />
               </div>
             </div>
-            <small class="form-hint">Processing starts only from a confirmed Media action, one job at a time. No idle scans, GPU/model reservations or Frost fallback. CPU subtitle models stay on disk; the processing container exits after each job. Original files remain unchanged until reviewed acceptance. Worker root mappings and scratch/model storage belong in its private deployment configuration.</small>
+            <small class="form-hint">Processing starts only from a confirmed Media action, one job at a time. No idle scans, GPU/model reservations or <span data-assistant-name>Frost</span> fallback. CPU subtitle models stay on disk; the processing container exits after each job. Original files remain unchanged until reviewed acceptance. Worker root mappings and scratch/model storage belong in its private deployment configuration.</small>
             <div class="curator-service-row curator-settings-grid">
               <h4>Media batch policy</h4>
               <div class="form-group curator-settings-wide">
@@ -1333,7 +1333,7 @@
             <div class="integration-status" id="int-arch-status"></div>
             <dl class="arch-endpoint-evidence" id="int-arch-effective"></dl>
             <h4>SearXNG reachability probe</h4>
-            <p class="block-desc">Optional HTTP probe of the search service, not a requirement for monitoring other services. Frost web search and its provider are managed in OpenClaw; this endpoint does not configure native search. The retained non-native website search route also uses this address.</p>
+            <p class="block-desc">Optional HTTP probe of the search service, not a requirement for monitoring other services. <span data-assistant-name>Frost</span> web search and its provider are managed in OpenClaw; this endpoint does not configure native search. The retained non-native website search route also uses this address.</p>
             <p class="block-desc">Portainer can report container state and UniFi network reachability when authorized sources are connected. Loki and Alloy provide log observations. None of these alone proves that SearXNG can return search results; this probe establishes HTTP reachability only.</p>
             <div class="integration-status" id="int-searxng-status"></div>
             <div class="form-group">
@@ -1586,7 +1586,7 @@
           <!-- pgvector -->
           <div class="content-block" data-integration-section="assistant">
             <h3>🧠 pgvector (AI Memory)</h3>
-            <p class="block-desc">Opt-in retrieval for Frost across blog posts, site sections, Curator content, Frost boards, Grid documentation, and approved Markdown files. Enabling or changing the model validates LocalAI first, then rebuilds the permission-aware site index automatically.</p>
+            <p class="block-desc">Opt-in retrieval for <span data-assistant-name>Frost</span> across blog posts, site sections, Curator content, <span data-assistant-name>Frost</span> boards, Grid documentation, and approved Markdown files. Enabling or changing the model validates LocalAI first, then rebuilds the permission-aware site index automatically.</p>
             <div class="integration-status" id="db-emb-status"></div>
             <div class="form-group">
               <label class="toggle-row">
@@ -1713,8 +1713,8 @@
         </div>
         <div class="settings-sections">
           <div class="content-block">
-            <h3>Frost widget catalogue</h3>
-            <details class="report-field-help"><summary aria-label="Help: Widget catalogue">?</summary><div>Disabled widgets are removed from the user catalogue. Data loads only while Frost is visible. Personal placement, order, minimized state and removal stay in each browser.</div></details>
+            <h3><span data-assistant-name>Frost</span> widget catalogue</h3>
+            <details class="report-field-help"><summary aria-label="Help: Widget catalogue">?</summary><div>Disabled widgets are removed from the user catalogue. Data loads only while <span data-assistant-name>Frost</span> is visible. Personal placement, order, minimized state and removal stay in each browser.</div></details>
             <div id="widgets-list" class="settings-sections" aria-live="polite">
               <p class="block-desc">Loading widget catalogue…</p>
             </div>
@@ -1733,13 +1733,13 @@
               <p class="block-desc">Only explicitly autonomous stored action receipts with trigger and evidence are shown. Operator-triggered tasks and mere completion events are not autonomous outcomes. Reversal controls are not inferred. Coverage gaps remain visible.</p>
             </template>
             <template id="widget-ai-cost-usage-settings-template">
-              <p class="block-desc">Uses native sessions.usage under existing authenticated gateway authority. Requires that method to be available and allowed. Cost is estimated native model cost in USD, not billed spend. Missing dimensions, local/cloud classification and individual request receipts remain unavailable. Shared budgets and defaults are configured under Frost Awareness.</p>
+              <p class="block-desc">Uses native sessions.usage under existing authenticated gateway authority. Requires that method to be available and allowed. Cost is estimated native model cost in USD, not billed spend. Missing dimensions, local/cloud classification and individual request receipts remain unavailable. Shared budgets and defaults are configured under <span data-assistant-name>Frost</span> Awareness.</p>
             </template>
             <template id="widget-network-settings-template">
-              <p class="block-desc">Uses native snfx-unifi health, devices, clients and networks reads with existing direct-operator grants. Configure UniFi through its existing native inventory settings, not this widget. The current native projection omits throughput, WAN latency, DNS and connection history; no traffic particles are fabricated. Shared rendering settings are under Frost Awareness.</p>
+              <p class="block-desc">Uses native snfx-unifi health, devices, clients and networks reads with existing direct-operator grants. Configure UniFi through its existing native inventory settings, not this widget. The current native projection omits throughput, WAN latency, DNS and connection history; no traffic particles are fabricated. Shared rendering settings are under <span data-assistant-name>Frost</span> Awareness.</p>
             </template>
             <template id="widget-audi-settings-template">
-              <p class="block-desc">Configure explicit vehicleMapping entities under Frost Awareness and the existing Home Assistant MCP endpoint under Home Assistant. Uses a generic electric SUV silhouette, not licensed Audi geometry. Read-only state does not grant vehicle command authority; controls stay disabled until a verified command integration exists. Exact location is excluded.</p>
+              <p class="block-desc">Configure explicit vehicleMapping entities under <span data-assistant-name>Frost</span> Awareness and the existing Home Assistant MCP endpoint under Home Assistant. Uses a generic electric SUV silhouette, not licensed Audi geometry. Read-only state does not grant vehicle command authority; controls stay disabled until a verified command integration exists. Exact location is excluded.</p>
             </template>
             <template id="widget-weather-settings-template">
               <div class="widget-admin-settings">
@@ -1790,14 +1790,14 @@
             </template>
             <template id="widget-unifi-cameras-settings-template">
               <div class="widget-admin-settings">
-                <p class="block-desc">Uses the native snfx-unifi plugin's configured Protect read account, console URL and TLS trust/pin. No camera credentials or stream URLs are sent to the browser. Enable the optional unifi_camera_widget tool for Frost to control views and display privacy by voice.</p>
+                <p class="block-desc">Uses the native snfx-unifi plugin's configured Protect read account, console URL and TLS trust/pin. No camera credentials or stream URLs are sent to the browser. Enable the optional unifi_camera_widget tool for <span data-assistant-name>Frost</span> to control views and display privacy by voice.</p>
                 <p class="block-desc">Opens floating by default; dock, undock and resize with the standard widget controls. Switch individual cameras or display all cameras in the grid. Opening starts muted live HLS video, using the streaming format supported by the standard Home Assistant camera card. The Cameras shortcut beside Widgets restores a previously closed card.</p>
                 <p class="block-desc">Explicit display privacy stays locked on across reopening and gateway restart until turned off. Viewing expires after ten minutes; hiding, minimizing, closing or signing out stops local streams. Display privacy does not change recording or device privacy. The native viewing mode and privacy are shared by authenticated operators; stream URLs are browser-session scoped. Requires native snfx-unifi 1.4.0, a trusted console certificate pin and already-enabled Protect RTSP channels. No audio or camera-configuration changes.</p>
               </div>
             </template>
             <template id="widget-navigator-settings-template">
               <div class="widget-admin-settings" data-navigator-admin>
-                <p class="block-desc">Navigator runs inside Frost using the existing OpenClaw Gateway. Install and enable snfx-navigator and authorize frost_navigator first. Setup saves separately from widget visibility into OpenClaw's private local credential store; keys are never returned by status or stored in source. Existing native Google Maps configuration is imported when no Admin override exists.</p>
+                <p class="block-desc">Navigator runs inside <span data-assistant-name>Frost</span> using the existing OpenClaw Gateway. Install and enable snfx-navigator and authorize frost_navigator first. Setup saves separately from widget visibility into OpenClaw's private local credential store; keys are never returned by status or stored in source. Existing native Google Maps configuration is imported when no Admin override exists.</p>
                 <p class="block-desc">In your <a href="https://console.cloud.google.com/google/maps-apis" target="_blank" rel="noopener noreferrer">Google Cloud project</a>, enable billing and Maps JavaScript API, Routes API and Places API (New). Create separate keys: restrict the server key to Routes/Places and your server IP, and the browser key to Maps JavaScript and the exact HTTPS origins. A Google search/model key is not automatically authorized for Maps.</p>
                 <div class="form-group">
                   <label for="widget-navigator-server-key">Server-restricted Routes / Places key</label>
@@ -1827,7 +1827,7 @@
             </template>
             <template id="widget-microsoft-todo-settings-template">
               <div class="widget-admin-settings" data-todo-admin>
-                <p class="block-desc">Direct Microsoft Graph integration through native OpenClaw. Register a Microsoft Entra public-client app with delegated Tasks.ReadWrite and offline_access, and enable public client flows. Supports personal or work/school accounts permitted by your app and tenant. No client secret or Microsoft password is required here. Tokens stay in OpenClaw's private local credential store, never in the browser or repository. Install and enable snfx-todo first; grant its microsoft_todo tool to Frost for chat and voice.</p>
+                <p class="block-desc">Direct Microsoft Graph integration through native OpenClaw. Register a Microsoft Entra public-client app with delegated Tasks.ReadWrite and offline_access, and enable public client flows. Supports personal or work/school accounts permitted by your app and tenant. No client secret or Microsoft password is required here. Tokens stay in OpenClaw's private local credential store, never in the browser or repository. Install and enable snfx-todo first; grant its microsoft_todo tool to <span data-assistant-name>Frost</span> for chat and voice.</p>
                 <div class="form-group">
                   <label for="widget-todo-client-id">Application (client) ID</label>
                   <input id="widget-todo-client-id" name="clientId" type="text" class="input" maxlength="36" autocomplete="off" />
@@ -1841,7 +1841,7 @@
                 <div class="form-group">
                   <label for="widget-todo-list">Default list ID (optional)</label>
                   <input id="widget-todo-list" name="defaultListId" type="text" class="input" maxlength="2048" autocomplete="off" />
-                  <small class="form-hint">Leave blank until connected; this is a To Do list ID, never a client secret or Secret ID. Blank selects the first available list. The widget lets you switch lists; ask Frost to list your Microsoft To Do list IDs.</small>
+                  <small class="form-hint">Leave blank until connected; this is a To Do list ID, never a client secret or Secret ID. Blank selects the first available list. The widget lets you switch lists; ask <span data-assistant-name>Frost</span> to list your Microsoft To Do list IDs.</small>
                 </div>
                 <div class="btn-group">
                   <button type="button" class="btn btn-secondary" data-todo-action="get">Load status</button>
@@ -1851,7 +1851,7 @@
                 </div>
                 <p data-todo-signin hidden><a data-todo-link target="_blank" rel="noopener noreferrer">Open Microsoft sign-in</a> and enter <strong data-todo-code></strong>.</p>
                 <p class="status-msg" role="status" aria-live="polite">Load native connection status.</p>
-                <small class="form-hint">Connection setup saves separately from the widget enable checkbox. This is one instance-owned Microsoft account, visible to authenticated Frost operators; do not connect an account you do not want them to manage. Changing the client or tenant disconnects the previous account.</small>
+                <small class="form-hint">Connection setup saves separately from the widget enable checkbox. This is one instance-owned Microsoft account, visible to authenticated <span data-assistant-name>Frost</span> operators; do not connect an account you do not want them to manage. Changing the client or tenant disconnects the previous account.</small>
               </div>
             </template>
             <template id="widget-home-assistant-settings-template">
@@ -1892,7 +1892,7 @@
       </div>
 
       <section class="panel" id="panel-updates" aria-labelledby="updates-heading">
-        <h2 id="updates-heading">ATHENA OS Updates</h2>
+        <h2 id="updates-heading"><span data-instance-name>Athena</span> Updates</h2>
         <p class="panel-desc">Platform releases preserve instance configuration, content, assets and secrets. Updates run on the configured host, not in this web application.</p>
         <p class="form-hint">Host setup is required: pin the signed release source, public key and image repository through local <code>ATHENA_RELEASE_*</code> configuration, and mount the private updater request/status directories for the host executor. They are not editable web settings. “Unavailable” below means setup or executor health is missing, not that an update succeeded. Keep checkpoints and signing credentials outside the repository.</p>
         <div class="content-block">
@@ -1986,7 +1986,7 @@
               </select>
             </div>
             <div class="form-group">
-              <label for="set-default-frost-mic">Frost microphone on by default</label>
+              <label for="set-default-frost-mic"><span data-assistant-name>Frost</span> microphone on by default</label>
               <select id="set-default-frost-mic" class="input" title="Controls the initial microphone state when no browser preference has been saved">
                 <option value="off">Off</option>
                 <option value="on">On (default; requires microphone permission)</option>
@@ -2031,7 +2031,7 @@
               <label for="instance-user-display-name">User display name</label>
               <input type="text" id="instance-user-display-name" class="input" maxlength="64" required />
             </div>
-            <p class="block-desc">These values change human-facing conversation context only; they do not change account permissions.</p>
+            <p class="block-desc">New installations start with system name Athena and assistant display name Frost. Display names change site labels and conversational context, not account permissions, native agent IDs, voice IDs or telephone self-identification. Speech-then-confirm listens for the assistant display name; the optional trained wake-word model still listens for "Frost".</p>
           </div>
           <div class="content-block">
             <h3>Site-wide Greetings</h3>
@@ -2488,7 +2488,7 @@
   </script>
 
   <!-- WebGL 3D Scene (shared with main site) -->
-  <script type="module" src="/js/scene.js?v=49"></script>
+  <script type="module" src="/js/scene.js?v=51"></script>
 
   <!-- Athena Design System modules -->
   <script src="/ui/theme.js?v=4"></script>
@@ -2496,7 +2496,7 @@
   <script src="/ui/musicTracks.js?v=1"></script>
   <script src="/ui/audio.js?v=3"></script>
   <!-- Admin application -->
-  <script src="/utils/linkedinFormatter.js?v=2"></script>
+  <script src="/utils/linkedinFormatter.js?v=4"></script>
   <script src="/utils/linkUrl.js?v=1"></script>
   <script src="/utils/navigationImages.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
@@ -2506,14 +2506,14 @@
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=2"></script>
   <script src="/utils/siteTime.js?v=1"></script>
-  <script src="/js/frost/persona.js?v=6"></script>
+  <script src="/js/frost/persona.js?v=9"></script>
   <script src="/js/account-security.js?v=3"></script>
-  <script src="/js/admin.js?v=151"></script>
+  <script src="/js/admin.js?v=152"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
-  <script src="/js/instance-admin.js?v=7"></script>
-  <script src="/js/instance-presentation.js?v=6"></script>
+  <script src="/js/instance-admin.js?v=10"></script>
+  <script src="/js/instance-presentation.js?v=9"></script>
 
   <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
   <div id="template-modal" class="modal-overlay hidden">
@@ -2666,7 +2666,7 @@
             <div class="tp-card"></div>
           </div>
           <span class="template-name">Architecture</span>
-          <span class="template-desc">Live Frost topology — admin only</span>
+          <span class="template-desc">Live <span data-assistant-name>Frost</span> topology — admin only</span>
         </div>
       </div>
     </div>

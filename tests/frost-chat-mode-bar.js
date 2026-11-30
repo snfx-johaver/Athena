@@ -46,7 +46,9 @@ class Element extends EventTarget {
 
 async function main() {
   const source = read('public/js/frost/chatModeBar.js');
-  const { mountChatModeBar } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  const identityUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/identity.js')).toString('base64');
+  const executable = source.replace(/from '\.\/identity\.js\?v=\d+'/g, `from '${identityUrl}'`);
+  const { mountChatModeBar } = await import('data:text/javascript;base64,' + Buffer.from(executable).toString('base64'));
   const media = Object.assign(new EventTarget(), { matches: false });
   const win = Object.assign(new EventTarget(), { Event, matchMedia: () => media,
     SNFXNativeAgentModeEnabled: false });

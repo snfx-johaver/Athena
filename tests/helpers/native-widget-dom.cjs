@@ -14,6 +14,7 @@ class Element {
     this.text = '';
     this.hidden = false;
     this.disabled = false;
+    this.style = { setProperty(name, value) { this[name] = value; } };
     this.classList = {
       contains: name => this.className.split(' ').includes(name),
       add: name => { this.className = [...new Set([...this.className.split(' '), name])].join(' ').trim(); },
@@ -85,7 +86,8 @@ function fixtureDom() {
       (windowListeners.get(name) || []).filter(listener => listener !== callback)),
   };
   let seq = 0;
-  const globals = { document, window, getVisualMode: () => visualMode,
+  const globals = { document, window, assistantText: text => window.FrostPersona.displayText(text),
+    getVisualMode: () => visualMode,
     setTimeout: (callback, delay) => { timers.set(++seq, { callback, delay }); return seq; },
     clearTimeout: id => timers.delete(id) };
   const read = file => fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'js', 'frost', file), 'utf8');

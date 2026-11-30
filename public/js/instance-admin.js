@@ -271,6 +271,8 @@
     });
     const saved = data.identity;
     if (!saved || saved.userDisplayName !== payload.userDisplayName.trim()
+      || saved.systemName !== payload.systemName.trim()
+      || saved.assistantName !== payload.assistantName.trim()
       || !Array.isArray(saved.greetings) || saved.greetings.length !== payload.greetings.length
       || saved.greetings.some((value, index) => value !== payload.greetings[index].trim())) {
       throw new Error('Saved identity and greetings were not confirmed');

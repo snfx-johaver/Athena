@@ -452,6 +452,7 @@ async function main() {
       const requests = [];
       let resolveHistory;
       const context = {
+        assistantText: require('../public/js/frost/persona').displayText,
         historyClearGeneration: 0,
         browserConversationGeneration: 0,
         currentConversationId: switchAt === 'blank-history' ? '' : 'original-thread',

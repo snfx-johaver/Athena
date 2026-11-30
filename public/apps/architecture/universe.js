@@ -62,7 +62,8 @@
   function mount(host, options) {
     host.innerHTML = '<section class="arch-universe" aria-label="Interactive Grid universe">'
       + '<div class="au-stage">'
-      + '<header class="au-header"><div><span class="au-eyebrow">ATHENA / SYSTEM NAVIGATION</span>'
+      + '<header class="au-header"><div><span class="au-eyebrow">'
+      + escape(root.FrostPersona?.systemName() || 'Athena') + ' / SYSTEM NAVIGATION</span>'
       + '<h3>Grid universe</h3></div><div class="au-search"><label>'
       + '<span class="au-sr">Search Grid components</span><input type="search" placeholder="Find a component…" '
       + 'aria-label="Search Grid components" autocomplete="off"></label>'

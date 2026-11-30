@@ -1,6 +1,8 @@
+import { assistantText } from './identity.js?v=4';
+
 const AGENT_VISUALS = Object.freeze({
-  main: { image: 'frost.png', label: 'Frost' },
-  fast: { image: 'frost.png', label: 'Frost Fast' },
+  main: { image: 'frost.png', get label() { return assistantText('Frost'); } },
+  fast: { image: 'frost.png', get label() { return assistantText('Frost Fast'); } },
   nexus: { image: 'nexus.png', label: 'Nexus' },
   hub: { image: 'hub.png', label: 'Hub' },
   atlas: { image: 'atlas.png', label: 'Atlas' },
