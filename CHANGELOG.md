@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.75.0](https://github.com/snfx-johaver/Athena/compare/v5.74.0...v5.75.0) (2026-11-30)
+
+
+### Added
+
+* **frost:** add reviewed outbound calls and Azure Speech backup ([#435](https://github.com/snfx-johaver/Athena/issues/435)) ([1ddb6ca](https://github.com/snfx-johaver/Athena/commit/1ddb6ca33c8e76f042be60005f01afadac998e90))
+
+
+### Fixed
+
+* **frost:** complete Calls regression and guidance wiring ([#437](https://github.com/snfx-johaver/Athena/issues/437)) ([3af9011](https://github.com/snfx-johaver/Athena/commit/3af9011712f9dd89fce9219fcf74c2afc45bb631))
+
 ## [5.74.0](https://github.com/snfx-johaver/Athena/compare/v5.73.0...v5.74.0) (2026-11-30)
 
 
