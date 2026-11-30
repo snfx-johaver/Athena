@@ -6,7 +6,7 @@
     grid: [['actions', 'Infrastructure Actions', 'private']],
     hearth: [['household-pulse', 'Home', 'private']],
     atlas: [['cto-pulse', 'CTO Pulse', 'work', 'atlas-cto-radar'], ['learning-readiness', 'Learning & readiness', 'work', 'atlas-learning-readiness']],
-    nexus: [['daily-brief', 'Daily Brief + Open Loops', 'private work', 'nexus-daily-brief'], ['communication', 'Communication', 'private']],
+    nexus: [['daily-brief', 'Daily Brief + Open Loops', 'private'], ['communication', 'Communication', 'private']],
     hub: [['team-pulse', 'Team Pulse', 'work', 'hub-one-on-one-prep'], ['hub-progress', 'Hub Progress', 'work', 'hub-progress'], ['personal-goals', 'Personal goals & insights', 'work']],
     forge: [['build-delivery', 'Build & Delivery', 'private'], ['repository-status', 'Repository status', 'private work']],
     keeper: [['source-coverage', 'Data, Models & Governance', 'private work'], ['knowledge-browser', 'Knowledge Source Browser', 'private work', 'keeper-reflection-digest']],

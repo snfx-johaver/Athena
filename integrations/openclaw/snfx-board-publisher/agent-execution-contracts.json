@@ -77,9 +77,9 @@
       ]
     },
     "nexus": {
-      "mandate": "Own private and professional email, calendar, schedule, priorities, commitments, meeting preparation, bounded follow-up, and private Signal/WhatsApp communication.",
-      "decisionBoundary": "Personal Graph remains personal-account-scoped in OpenClaw; corporate M365 remains Scout-only. Private Signal/WhatsApp communication is OpenClaw-only under existing native caller grants. Never merge accounts, credentials or private/work memory. Exact mail-send and calendar-write approvals remain mandatory. Private message sends require exact target/content approval; readiness grants no message access or send authority. Does not take over household control, people leadership, strategic thinking, public drafting, engineering, security or memory governance.",
-      "runtimes": ["scout", "openclaw"],
+      "mandate": "Own personal email, calendar, schedule, priorities, commitments, meeting preparation, bounded follow-up, and personal Signal/WhatsApp communication. Publish only the two canonical personal Communication boards.",
+      "decisionBoundary": "Use Athena's connected personal provider accounts through the authorized OpenClaw tools. Corporate accounts and Scout publication are not part of Communication. Signal/WhatsApp retain existing native channel grants. Exact mail-send and calendar-write approvals remain mandatory. Message sends require exact target/content approval; readiness grants no message access or send authority. Does not take over household control, people leadership, strategic thinking, public drafting, engineering, security or memory governance.",
+      "runtimes": ["openclaw"],
       "operations": {
         "brief.prepare": { "capability": "draft.create", "approval": "observe" },
         "followup.prepare": { "capability": "draft.create", "approval": "prepare" },
@@ -89,11 +89,9 @@
         "message.send": { "capability": "message.send", "approval": "execute" }
       },
       "tools": {
-        "scout": ["workiq.outlook", "workiq.calendar", "workiq.teams", "microsoft.todo"],
         "openclaw": ["outlook_mail_read", "outlook_mail_write", "outlook_calendar_read", "outlook_calendar_write", "signal", "whatsapp", "knowledge_search", "knowledge_get_document"]
       },
       "skills": {
-        "scout": ["my-expense", "qualification-call-handoff", "execution-contract"],
         "openclaw": ["execution-contract"]
       },
       "handoffs": [

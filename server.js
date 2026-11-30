@@ -23,6 +23,7 @@ const getTubeqrRouter = () => tubeqrRouter || (tubeqrRouter = require('./apps/tu
 const social = require('./social');
 const { createProductModuleLifecycle } = require('./lib/productModuleLifecycle');
 const { createProductModuleAdmission } = require('./lib/productModuleRoutes');
+const communicationModule = require('./lib/communicationModule');
 const { requestModuleDeployment, moduleDeploymentReady } = require('./lib/productModuleDeployment');
 const { createSabCollector, createConnectionCollector } = require('./lib/serviceCollectors');
 const { applyCollectorSettings, connectionCollectorConfig } = require('./lib/serviceCollectorSettings');
@@ -40,7 +41,8 @@ const logger = require('./lib/logger');
 const sessionGuard = require('./lib/sessionGuard');
 const { credentialError, createAccountSessionGate } = require('./lib/adminAccounts');
 const { createAccountSecurity } = require('./lib/accountSecurity');
-const { createAccountSecurityRouter, createPasskeyLoginRouter } = require('./lib/accountSecurityRouter');
+const { createAccountSecurityRouter, createPasskeyLoginRouter, establishAccountSession } = require('./lib/accountSecurityRouter');
+const appleAuthentication = require('./lib/appleAuth');
 const { createUpdatesRouter, createUpdateService, updateMaintenance, createAdministratorGuard } = require('./lib/platformUpdates');
 const { product: platformProduct } = require('./lib/platformRelease');
 const { platformSchema } = require('./lib/platformSchema');
@@ -1157,6 +1159,7 @@ app.use(session({
 }));
 
 app.use(createAccountSessionGate(dal.users));
+app.use(appleAuthentication.createAppleSessionGate({ getSettings: () => readJSON('settings.json') }));
 
 function ensureSessionState(req) {
   if (!req.session.csrfToken) {
@@ -1458,6 +1461,17 @@ app.use('/api/admin/security', createAccountSecurityRouter({
 app.use('/api/auth/passkey', createPasskeyLoginRouter({
   security: accountSecurity, verifyCsrf, limiter: authLimiter,
   audit: (...args) => dal.audit.log(...args), logger,
+}));
+app.use('/api/auth/apple', appleAuthentication.createAppleAuthRouter({
+  getSettings: () => readJSON('settings.json'), users: dal.users, verifyCsrf, limiter: authLimiter,
+  establishSession: establishAccountSession,
+  reauthenticate: req => accountSecurity.reauthenticate(req),
+  saveLink: async binding => {
+    const current = readJSON('settings.json');
+    await writeJSON('settings.json', { ...current,
+      integrations: appleAuthentication.linkAppleIdentity(current.integrations, binding) }, binding.username);
+  },
+  onError: details => logger.warn('app', 'Apple website authentication failed', details),
 }));
 
 const platformUpdateService = createUpdateService({
@@ -2037,6 +2051,11 @@ function normaliseFrostBoard(raw, knownTabKeys) {
     }
   }
   let product;
+  if (agentKey === 'nexus' && (!frostBoardProducts.find({ agent_key: agentKey, slug,
+    metadata: { ...metadata, trust_domain: metadata.trust_domain || 'private' } })
+      || raw.public === true || raw.visibility === 'public')) {
+    return { error: 'Communication accepts only its two canonical personal boards. Corporate Nexus publication is retired.' };
+  }
   if (['openclaw', 'scout'].includes(metadata.producer)
       && (Object.hasOwn(frostBoardProducts.definitions, agentKey) || frostBoardProducts.retiredRoles.includes(agentKey))) {
     product = frostBoardProducts.find({ slug, agent_key: agentKey, metadata });
@@ -2139,6 +2158,8 @@ app.use('/api/boards', require('./lib/boardFrameworkRouter').createBoardFramewor
   writeLimiter: frostIngestLimiter,
   normaliseBoard: normaliseFrostBoard,
   indexBoard: syncFrostBoardEmbedding,
+  boardEnabled: board => !communicationModule.isNexus(board)
+    || productModules.isEnabled('communication') && communicationModule.isPersonalBoard(board),
   audit: (...args) => dal.audit.log(...args),
   logger,
 }));
@@ -2166,6 +2187,10 @@ app.post('/api/frost/boards', frostIngestLimiter, requireFrostToken, async (req,
     for (const raw of incoming) {
       const { board, error } = normaliseFrostBoard(raw, knownTabKeys);
       if (error) { errors.push({ slug: raw && raw.slug, error }); continue; }
+      if (communicationModule.isNexus(board) && !productModules.isEnabled('communication')) {
+        errors.push({ slug: raw.slug, error: 'Enable Communication before publishing its personal reports.' });
+        continue;
+      }
       const saved = await dal.frost.upsertBoard(board);
       try {
         await syncFrostBoardEmbedding(saved.slug);
@@ -2392,7 +2417,8 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
     ]);
     const agents = registeredAgents.filter(agent => agent.visible === true);
     const personaTabs = presentationBoardTabs(registeredAgents, occupiedKeys);
-    const cataloguedBoards = boards.map(withCatalogActionItems);
+    const cataloguedBoards = boards.filter(board => !communicationModule.isNexus(board)
+      || productModules.isEnabled('communication') && communicationModule.isPersonalBoard(board)).map(withCatalogActionItems);
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
     // EMPTY STATIC TABS ARE NOT OFFERED.
@@ -2416,14 +2442,15 @@ app.get('/api/frost/boards', requireAuth, async (req, res) => {
     // about the query than about the data, and the tab strip would change
     // shape depending on which tab you were looking at.
     const filtered = !!req.query.agent;
-    const occupied = new Set(boards.map(b => b.agent_key));
+    const occupied = new Set(cataloguedBoards.map(b => b.agent_key));
     const staticTabs = FROST_STATIC_TABS
       .filter(t => t.key !== 'overview')
       .filter(t => filtered || occupied.has(t.key));
     res.json({
       tabs: [
         { key: 'overview', name: 'Overview', accent_color: '#6c63ff', image_url: '', static: true },
-        ...agents.map(a => ({ ...a, static: false })),
+        ...agents.filter(a => !['nexus', 'nexus-life'].includes(a.key) || productModules.isEnabled('communication'))
+          .map(a => ({ ...a, static: false })),
         ...personaTabs,
         ...staticTabs,
       ],
@@ -2482,7 +2509,9 @@ app.get('/api/frost/actions', requireAuth, async (req, res) => {
     });
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
-    res.json({ actions: rows.map(frostActions.publicAction) });
+    res.json({ actions: rows.filter(row => !['nexus', 'nexus-life'].includes(row.agent_key)
+      || productModules.isEnabled('communication') && communicationModule.personalBoards.includes(row.board_slug))
+      .map(frostActions.publicAction) });
   } catch (err) {
     logger.error('app', 'Frost actions read failed', { message: err.message }, req.ip);
     res.status(500).json({ error: 'Failed to load board actions' });
@@ -2494,7 +2523,8 @@ app.post('/api/frost/actions', requireAuth, verifyCsrf, async (req, res) => {
     const boardSlug = frostSlug(req.body && req.body.board_slug);
     const itemId = String(req.body && req.body.item_id || '').trim();
     const board = withCatalogActionItems(await dal.frost.getBoard(boardSlug));
-    if (!board || board.visibility !== 'private') {
+    if (!board || board.visibility !== 'private' || communicationModule.isNexus(board)
+        && (!productModules.isEnabled('communication') || !communicationModule.isPersonalBoard(board))) {
       return res.status(404).json({ error: 'Private board not found' });
     }
     const normalized = frostActions.normaliseActionItems(
@@ -3342,10 +3372,38 @@ app.post('/api/frost/browser/tasks/:id/stop', requireAuth, verifyCsrf, async (re
 // note at the top of lib/architecture/topology.js for why this content is
 // served from an API rather than shipped as a static page.
 const instanceSettingsRepository = createInstanceSettingsRepository(dal.getPool());
+const communicationAccounts = require('./lib/communicationAccounts').createCommunicationAccounts({
+  repository: instanceSettingsRepository, crypto: { encrypt, decrypt, isEncrypted },
+  getSettings: () => settings,
+  getReusableApplications: async provider => {
+    if (provider !== 'microsoft' || process.env.SNFX_NATIVE_AGENT_MODE_ENABLED !== 'true') return [];
+    const gateway = await connectGateway({
+      env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+      scopes: ['operator.read', 'operator.write', 'operator.admin'], clientDisplayName: 'Athena Communication application discovery',
+    });
+    try {
+      if (!gateway.methods.includes('snfx.todo.get')) return [];
+      const current = require('./lib/microsoftTodo').projectSettings(await gateway.request('snfx.todo.get', {}, 15000), 'get');
+      if (!current.configured) return [];
+      return [{ sourceId: 'native-ms-todo', source: 'OpenClaw snfx.todo.get',
+        label: 'Existing native Microsoft To Do application', clientId: current.values.clientId, flow: 'device-code',
+        prerequisites: ['Existing registration must support personal accounts and public-client/device-code flow.'] }];
+    } finally { gateway.stop(); }
+  },
+  canonicalOrigin: process.env.AUTH_ORIGIN || require('./lib/canonicalHost').CANONICAL_ORIGIN,
+});
+const communicationBridge = require('./lib/communicationBridge').createCommunicationBridge({
+  repository: instanceSettingsRepository,
+});
 const productModules = createProductModuleLifecycle({
   repository: instanceSettingsRepository,
   hooks: {
     'home-automation': { stop: () => cameraLiveStreams.close() },
+    communication: { install: async () => {
+      const current = readJSON('content.json');
+      const next = communicationModule.addCommunicationSections(current);
+      if (JSON.stringify(next) !== JSON.stringify(current)) writeJSON('content.json', next);
+    } },
     tubeqr: { start: () => getTubeqrRouter().start(), stop: () => tubeqrRouter?.stop() },
     social: { install: () => social.install(), start: () => social.init(moduleServer, moduleSessionParser), stop: () => social.stop() },
     media: {
@@ -3370,6 +3428,101 @@ const productModules = createProductModuleLifecycle({
 });
 let moduleServer = null;
 let moduleSessionParser = null;
+const communicationError = details => logger.warn('app', 'Communication operation failed', details);
+const communicationGateway = () => connectGateway({
+  env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+  scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena Communication',
+});
+const communicationAdministratorGateway = () => connectGateway({
+  env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+  scopes: ['operator.read', 'operator.write', 'operator.admin'], clientDisplayName: 'Athena Communication administration',
+});
+app.use('/api/admin/communication/accounts', requireAuth, require('./lib/communicationAccounts').createAccountsRouter({
+  accounts: communicationAccounts, requireAdmin: moduleAdministrator, verifyCsrf, limiter: authLimiter, onError: communicationError,
+}));
+app.use('/api/admin/communication/apple-auth', appleAuthentication.createAppleAuthAdminRouter({
+  getSettings: () => readJSON('settings.json'),
+  saveSettings: (settings, req) => writeJSON('settings.json', settings, req.session.username),
+  requireAdmin: (req, res, next) => requireAuth(req, res, () => moduleAdministrator(req, res, next)),
+  verifyCsrf, limiter: authLimiter,
+}));
+app.use('/api/admin/communication/bridge', requireAuth, moduleAdministrator, verifyCsrfUnsafe, communicationBridge.admin);
+app.use('/api/admin/communication/messaging', requireAuth, moduleAdministrator, verifyCsrfUnsafe,
+  require('./lib/communicationMessaging').createCommunicationMessagingAdminRouter({
+    connect: communicationAdministratorGateway,
+    enabled: () => productModules.isEnabled('communication') && process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+    onError: communicationError,
+  }));
+app.use('/api/admin/communication', requireAuth, moduleAdministrator, verifyCsrfUnsafe,
+  communicationModule.createCommunicationMaintenanceRouter({
+    pool: dal.getPool(), audit: (...args) => dal.audit.log(...args), onError: communicationError,
+  }));
+app.get('/api/communication/accounts', requireAuth, async (req, res) => {
+  res.set({ 'Cache-Control': 'no-store, private', Vary: 'Cookie' });
+  try { res.json({ accounts: await communicationAccounts.list() }); }
+  catch { communicationError({ code: 'account-list-unavailable' }); res.status(503).json({ error: 'Connected accounts could not be loaded.' }); }
+});
+const communicationCalendarService = require('./lib/communicationCalendar').createCommunicationCalendarService({
+  accounts: communicationAccounts,
+  apple: require('./lib/communicationAppleCalendar').createAppleCalendarAdapter({ accounts: communicationAccounts }),
+});
+const communicationTodoService = require('./lib/communicationTodo').createCommunicationTodoService({ accounts: communicationAccounts });
+const communicationContactsService = require('./lib/communicationContacts').createContactsService({
+  accounts: communicationAccounts,
+  journal: require('./lib/communicationContacts').createContactsJournal(path.join(DATA_DIR, 'communication-contacts')),
+});
+const communicationRouters = {
+  accounts: express.Router().post('/', async (req, res) => {
+    if (req.body?.operation !== 'list' || Object.keys(req.body).length !== 1) {
+      return res.status(400).json({ error: 'Choose the connected account list operation.' });
+    }
+    try { res.json({ accounts: await communicationAccounts.list() }); }
+    catch { communicationError({ code: 'account-list-unavailable' }); res.status(503).json({ error: 'Connected accounts could not be loaded.' }); }
+  }),
+  calendar: require('./lib/communicationCalendar').createCommunicationCalendarRouter({
+    service: communicationCalendarService, onError: communicationError,
+  }),
+  todo: require('./lib/communicationTodo').createCommunicationTodoRouter({
+    service: communicationTodoService, onError: communicationError,
+  }),
+  mail: require('./lib/communicationMail').createMailRouter({
+    accounts: communicationAccounts, onError: communicationError,
+    owner: req => req.communicationActor === 'openclaw' ? 'native:communication'
+      : req.session?.authenticated ? req.session.username : null,
+  }),
+  contacts: require('./lib/communicationContacts').createContactsRouter({
+    service: communicationContactsService, onError: communicationError,
+    resolveAuthority: req => {
+      const current = () => productModules.isEnabled('communication') && !req.aborted && !req.socket.destroyed
+        && (req.communicationActor === 'openclaw' ? req.communicationAuthority?.() === true
+          : sessionGuard.evaluateSession(req) === sessionGuard.SESSION_OK);
+      if (!current()) return null;
+      return { ownerId: req.communicationActor === 'openclaw' ? 'native:communication' : req.session.userId || req.session.username,
+        assertCurrent: current };
+    },
+  }),
+};
+for (const [service, router] of Object.entries(communicationRouters)) {
+  app.use('/api/communication/' + service, requireAuth, verifyCsrfUnsafe, router);
+  app.use('/api/communication/native/' + service, communicationBridge.authorize, router);
+}
+app.use('/api/frost/communication', requireAuth, verifyCsrfUnsafe,
+  require('./lib/communicationBridge').createFrostCommunicationRouter({
+    connect: communicationGateway, onError: communicationError,
+  }));
+app.use('/api/communication/messaging', requireAuth, verifyCsrfUnsafe,
+  require('./lib/communicationMessaging').createCommunicationMessagingRouter({
+    enabled: () => productModules.isEnabled('communication') && process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+    connect: communicationGateway,
+    readConversation: (owner, id) => createChatHistoryRepository(dal.getPool()).getMetadata(owner, id),
+    onError: communicationError,
+  }));
+app.use('/api/communication/calls/history', requireAuth, moduleAdministrator, verifyCsrfUnsafe,
+  require('./lib/frostCalls').createCommunicationCallsHistoryRouter({
+    enabled: () => productModules.isEnabled('communication') && process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+    connect: communicationAdministratorGateway,
+    onError: communicationError,
+  }));
 social.configureActivity(() => productModules.isEnabled('social'));
 
 const connectionMonitoringEnabled = () => mediaProcessingIntegrations().connectionMonitoring?.enabled === true;
@@ -6663,6 +6816,7 @@ app.get('/api/admin/integrations', requireAuth, async (req, res) => {
   masked.azureSpeechApiKey = azureSpeech.configuration(integrations).apiKey ? '••••' : '';
   masked.msClientId = microsoftAuth.clientId;
   masked.msAllowedEmail = microsoftAuth.allowedEmail;
+  delete masked.applePrivateKey;
   if (masked.writingApiKey) masked.writingApiKey = '••••';
   if (masked.localaiKey) {
     masked.localaiKey = masked.localaiKey.length > 4

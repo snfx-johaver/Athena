@@ -1,0 +1,21 @@
+{
+  "id": "snfx-communication",
+  "name": "Athena Communication bridge",
+  "version": "1.0.0",
+  "enabledByDefault": false,
+  "activation": { "onStartup": true },
+  "categories": ["productivity"],
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["origin", "token"],
+    "properties": {
+      "origin": { "type": "string" },
+      "token": { "type": "string" }
+    }
+  },
+  "uiHints": {
+    "origin": { "label": "Athena HTTPS origin" },
+    "token": { "label": "Communication bridge credential", "sensitive": true }
+  }
+}

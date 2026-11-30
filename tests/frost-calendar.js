@@ -285,7 +285,9 @@ async function main() {
     let conversation = 'first', proposed = '';
     const widget = createCalendarWidget({ document: doc, window: win,
       conversation: () => conversation, propose: value => { proposed = value; return true; },
-      fetch: async () => ({ ok: true, json: async () => ({
+      fetch: async url => url === '/api/communication/accounts'
+        ? { ok: true, json: async () => ({ accounts: [] }) }
+        : ({ ok: true, json: async () => ({
         source: 'openclaw-m365', operation: 'calendars', complete: true, checkedAt: new Date().toISOString(),
         defaultEntityId: calendarEntityId('me'), calendars: [
           { id: 'me', entityId: calendarEntityId('me'), name: 'Fixture calendar' },
@@ -326,12 +328,12 @@ async function main() {
     assert.equal(widget.context(), null);
     send({ type: 'selected', calendarId: calendarEntityId('me'), eventId: 'event' });
     assert.equal(widget.context().eventId, 'event');
-    dom.button(widget.element, 'Edit selected event through Frost').fire('click');
+    dom.button(widget.element, 'Edit selected event').fire('click');
     assert.match(proposed, /Re-read this exact event/);
     assert.match(proposed, /"eventId":"event"/);
     proposed = ''; conversation = 'second';
     assert.equal(widget.context(), null);
-    dom.button(widget.element, 'Edit selected event through Frost').fire('click');
+    dom.button(widget.element, 'Edit selected event').fire('click');
     assert.equal(proposed, '');
     send({ type: 'selected', calendarId: 'unknown', eventId: 'event' });
     assert.equal(widget.context(), null);

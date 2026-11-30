@@ -91,7 +91,7 @@ function buildNormalise(mutate) {
   // eslint-disable-next-line no-new-func
   return new Function(
     'frostSynopsis', 'frostMarkdown', 'frostActions', 'catalogActionItems',
-    'frostExecutiveMetadata', 'frostBoardProducts', src
+    'frostExecutiveMetadata', 'frostBoardProducts', 'communicationModule', src
   )(
     require('../lib/frostSynopsis'),
     require('../lib/frostMarkdown'),
@@ -99,6 +99,7 @@ function buildNormalise(mutate) {
     require('../lib/frostBoardActionCatalog').catalogActionItems,
     require('../lib/frostExecutiveMetadata'),
     require('../public/js/frost/boardProducts'),
+    require('../lib/communicationModule'),
   );
 }
 
@@ -132,7 +133,7 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
   // eslint-disable-next-line no-new-func
   const fn = new Function(
     'incoming', 'knownTabKeys', 'normaliseFrostBoard', 'dal', 'logger', 'res', 'req',
-    'syncFrostBoardEmbedding',
+    'syncFrostBoardEmbedding', 'communicationModule', 'productModules',
     `return (async () => {\n${src}\n})();`,
   );
   return fn(
@@ -143,7 +144,9 @@ function runIngest(incoming, knownTabKeys, opts = {}) {
     logger,
     res,
     req,
-    async () => {}
+    async () => {},
+    require('../lib/communicationModule'),
+    { isEnabled: () => opts.communicationEnabled !== false },
   )
     .then(() => ({ body, securityCalls, auditCalls }));
 }
@@ -223,7 +226,6 @@ check('MUST-FAIL CONTROL: an orphan key is actually detected', () => {
 // ---------------------------------------------------------------------------
 
 const CURRENT_SLUGS = [
-  'nexus-daily-brief',
   'hub-one-on-one-prep',
   'hub-progress',
   'scout-hub-personal-goals',
@@ -280,15 +282,15 @@ function norm(raw) {
 }
 
 check('every contract field is STORED, not just tolerated', () => {
-  const b = norm(fixtureBoard('nexus-daily-brief'));
-  assert.strictEqual(b.slug, 'nexus-daily-brief');
-  assert.strictEqual(b.agentKey, 'nexus');
+  const b = norm(fixtureBoard('atlas-cto-radar'));
+  assert.strictEqual(b.slug, 'atlas-cto-radar');
+  assert.strictEqual(b.agentKey, 'atlas');
   assert.strictEqual(b.category, 'Operations');
-  assert.strictEqual(b.title, 'Daily Brief + Open Loops');
-  assert.strictEqual(b.metadata.product_id, 'daily-brief');
-  assert.strictEqual(b.summary, 'Summary for nexus-daily-brief');
+  assert.strictEqual(b.title, 'CTO Pulse');
+  assert.strictEqual(b.metadata.product_id, 'cto-pulse');
+  assert.strictEqual(b.summary, 'Summary for atlas-cto-radar');
   assert.ok(b.bodyMd.includes('first point'), 'body_md was not stored');
-  assert.strictEqual(b.sourcePath, '_meta/frost/dashboards/nexus-daily-brief.md');
+  assert.strictEqual(b.sourcePath, '_meta/frost/dashboards/atlas-cto-radar.md');
   assert.strictEqual(b.checksum, 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678');
   assert.strictEqual(b.synopsis.headline, 'All clear');
 });
@@ -479,7 +481,7 @@ check('MUST-FAIL CONTROL: acceptance is really being measured', () => {
   // checks would have noticed.
   const rejectAll = buildNormalise(s =>
     s.replace('if (!slug) return { error:', 'if (true) return { error:'));
-  const { board, error } = rejectAll(fixtureBoard('nexus-daily-brief'), knownTabKeys);
+  const { board, error } = rejectAll(fixtureBoard('atlas-cto-radar'), knownTabKeys);
   assert.ok(!board && error, 'the mutant normaliser still accepted a board, so ' +
     'the acceptance checks above cannot distinguish accept from reject');
 });
@@ -489,7 +491,7 @@ check('MUST-FAIL CONTROL: acceptance is really being measured', () => {
 // ---------------------------------------------------------------------------
 
 check('a board with no visibility field is PRIVATE', () => {
-  assert.strictEqual(norm(fixtureBoard('nexus-daily-brief')).visibility, 'private');
+  assert.strictEqual(norm(fixtureBoard('atlas-cto-radar')).visibility, 'private');
 });
 
 check('ingest passes effective publication visibility into canonical operational catalogue', () => {
@@ -579,8 +581,23 @@ check('MUST-FAIL CONTROL: a swallowed error would be caught', async () => {
 
 const { normaliseSynopsis, MAX_ITEMS } = require('../lib/frostSynopsis');
 
+check('Communication preserves canonical personal contents, rejects corporate Nexus and blocks disabled-module publication', async () => {
+  const personal = { slug: 'openclaw-nexus-presentation-daily-brief', agent_key: 'nexus',
+    body_md: '# Exact personal Markdown\n\nRetained content.', metadata: { producer: 'openclaw' } };
+  const normalized = normaliseFrostBoard(personal, knownTabKeys);
+  assert.ifError(normalized.error);
+  assert.strictEqual(normalized.board.bodyMd, personal.body_md);
+  assert.ok(normaliseFrostBoard({ ...personal, metadata: { producer: 'scout' } }, knownTabKeys).error);
+  assert.ok(normaliseFrostBoard({ ...personal, slug: 'nexus-work' }, knownTabKeys).error);
+  const disabled = await runIngest([personal], knownTabKeys, { communicationEnabled: false });
+  assert.strictEqual(disabled.body.accepted, 0);
+  assert.strictEqual(disabled.body.rejected, 1);
+  const enabled = await runIngest([personal], knownTabKeys);
+  assert.strictEqual(enabled.body.accepted, 1);
+});
+
 check('synopsis absent: the board is still accepted', () => {
-  const b = norm({ slug: 'plain', agent_key: 'nexus', body_md: 'Just prose, no list.' });
+  const b = norm({ slug: 'plain', agent_key: 'atlas', body_md: 'Just prose, no list.' });
   assert.deepStrictEqual(b.synopsis, {},
     'a board with nothing to summarise no longer yields an empty synopsis');
 });
@@ -692,7 +709,7 @@ check('the ingest audit log carries no board content', async () => {
   const CANARY_META = 'CANARY-META-deadbeef';
   const CANARY_SUMMARY = 'CANARY-SUMMARY-facade';
   const boards = [{
-    slug: 'nexus-daily-brief', agent_key: 'nexus',
+    slug: 'atlas-cto-radar', agent_key: 'atlas',
     summary: CANARY_SUMMARY,
     body_md: `- ${CANARY_BODY}\n- customer pipeline figures\n`,
     metadata: { token: CANARY_META },
@@ -708,14 +725,14 @@ check('the ingest audit log carries no board content', async () => {
       `and the file fallback: ${logged.slice(0, 400)}`);
   });
   // The slug and the action ARE logged, deliberately -- that is the audit trail.
-  assert.ok(logged.includes('nexus-daily-brief:created:private'),
+  assert.ok(logged.includes('atlas-cto-radar:created:private'),
     'the audit trail no longer records what was written, which is the point of it');
 });
 
 check('MUST-FAIL CONTROL: the canary scan can actually see a leak', async () => {
   const CANARY_BODY = 'CANARY-BODY-c0ffee';
   const leaky = await runIngest(
-    [{ slug: 'nexus-daily-brief', agent_key: 'nexus', body_md: CANARY_BODY }],
+    [{ slug: 'atlas-cto-radar', agent_key: 'atlas', body_md: CANARY_BODY }],
     knownTabKeys,
     { mutate: s => s.replace('      ip: req.ip,', '      ip: req.ip,\n      bodies: incoming,') },
   );

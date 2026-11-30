@@ -1,0 +1,76 @@
+.communication-contacts {
+  --contacts-line: var(--border, var(--border-color, #687080));
+  --contacts-surface: var(--card-bg, var(--panel-bg, #18212e));
+  color: inherit;
+  min-width: 0;
+}
+.communication-contacts__toolbar,
+.communication-contacts__footer,
+.communication-contacts__tabs,
+.communication-contacts__repeated {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: .65rem;
+  margin-block: .75rem;
+}
+.communication-contacts label { display: grid; gap: .3rem; min-width: 0; }
+.communication-contacts input,
+.communication-contacts textarea,
+.communication-contacts select,
+.communication-contacts button {
+  font: inherit;
+  color: inherit;
+  background: var(--contacts-surface);
+  border: 1px solid var(--contacts-line);
+  border-radius: .35rem;
+  padding: .5rem .65rem;
+  max-width: 100%;
+}
+.communication-contacts button { cursor: pointer; min-height: 2.5rem; }
+.communication-contacts button:disabled { opacity: .6; cursor: default; }
+.communication-contacts :focus-visible { outline: 2px solid var(--native-accent, var(--accent-color, #8cbcff)); outline-offset: 3px; }
+.communication-contacts__tabs [aria-pressed="true"] { border-color: var(--native-accent, var(--accent-color, #8cbcff)); font-weight: 700; }
+.communication-contacts > div:not(.communication-contacts__overlay) { overflow-x: auto; }
+.communication-contacts__table { width: 100%; border-collapse: collapse; }
+.communication-contacts__table th,
+.communication-contacts__table td {
+  text-align: start;
+  vertical-align: top;
+  padding: .6rem;
+  border-bottom: 1px solid var(--contacts-line);
+  overflow-wrap: anywhere;
+}
+.communication-contacts__table td:last-child { min-width: 12rem; }
+.communication-contacts__table td button { margin: .15rem; }
+.communication-contacts__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: grid;
+  place-items: center;
+  padding: 1rem;
+  background: rgb(0 0 0 / 65%);
+}
+.communication-contacts__dialog {
+  width: min(58rem, 100%);
+  max-height: 90dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--contacts-surface);
+  border: 1px solid var(--contacts-line);
+  border-radius: .8rem;
+  padding: 1.25rem;
+  box-shadow: 0 1rem 4rem rgb(0 0 0 / 35%);
+}
+.communication-contacts__fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: .75rem; }
+.communication-contacts__fields fieldset,
+.communication-contacts__fields label:has(textarea) { grid-column: 1 / -1; }
+.communication-contacts fieldset { border: 1px solid var(--contacts-line); border-radius: .4rem; min-width: 0; }
+.communication-contacts__repeated > label { flex: 1 1 10rem; }
+.communication-contacts pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
+@media (max-width: 40rem) {
+  .communication-contacts__toolbar > label { flex: 1 1 100%; }
+  .communication-contacts__overlay { padding: .4rem; }
+  .communication-contacts__dialog { padding: .75rem; max-height: 96dvh; }
+}

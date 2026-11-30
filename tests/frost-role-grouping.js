@@ -97,6 +97,7 @@ const F = new Function('document', 'window',
 )(fakeDocument(), {
   SNFXExecutiveBoards: require('../public/js/executive-boards'),
   SNFXBoardProducts: boardProducts,
+  SNFXCommunication: require('../public/js/communication/config'),
   SNFXTime: require('../public/utils/siteTime'),
 });
 
@@ -168,11 +169,12 @@ const tileKeys = html =>
 
 console.log('\nfrost canonical agent grouping\n');
 
-check('the canonical roster renders one tile per agent', () => {
+check('general Boards navigation moves Nexus into Communication without changing agent identities', () => {
   const html = F.frostRenderOverview(data);
   const keys = tileKeys(html);
-  assert.strictEqual(keys.length, 12);
-  assert.deepStrictEqual(keys, ['sentinel', 'curator', 'grid', 'hearth', 'atlas', 'nexus',
+  assert.strictEqual(keys.length, 11);
+  assert(!keys.includes('nexus'));
+  assert.deepStrictEqual(keys, ['sentinel', 'curator', 'grid', 'hearth', 'atlas',
     'hub', 'forge', 'keeper', 'aureus', 'pulse', 'envoy']);
   assert.ok(!keys.some(key => key.endsWith('-life')));
 });
@@ -201,9 +203,9 @@ check('desktop Council cards form two rows of six', () => {
   );
 });
 
-check('the Council count measures canonical agents', () => {
+check('the general Boards count excludes the relocated Communication role', () => {
   const html = F.frostRenderOverview(data);
-  assert.match(html, /<span class="fcc-stat-num">12<\/span><span class="fcc-stat-label">Council/);
+  assert.match(html, /<span class="fcc-stat-num">11<\/span><span class="fcc-stat-label">Council/);
 });
 
 check('one canonical tile aggregates work and private boards and status', () => {

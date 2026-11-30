@@ -275,14 +275,20 @@ export function createNavigatorWidget(options = {}) {
     widgetIconButton('Avoid tolls', 'toll', () => void mutate({ operation: 'calculate-route', avoidTolls: true }), doc),
     widgetIconButton('Save journey for 24 hours', 'save', () => void mutate({ operation: 'create-journey', persistent: true }), doc),
     widgetIconButton('Clear journey', 'trash', () => { destroyMap(); void mutate({ operation: 'clear' }); }, doc));
+  const calendarButtons = [
+    widgetIconButton(assistantText("Build today's Day Path through Frost"), 'calendar', () => proposeNative('day'), doc),
+    widgetIconButton('Review calendar travel block', 'calendar', () => proposeNative('travel-block'), doc),
+  ];
   contexts.append(widgetIconButton('Open Weather widget', 'weather', () => options.openWidget?.('weather'), doc),
     widgetIconButton('Open Home Assistant widget', 'home', () => options.openWidget?.('home-assistant'), doc),
     widgetIconButton('Open Audi widget', 'driving', () => options.openWidget?.('audi'), doc),
-    widgetIconButton(assistantText("Build today's Day Path through Frost"), 'calendar', () => proposeNative('day'), doc),
-    widgetIconButton('Review calendar travel block', 'calendar', () => proposeNative('travel-block'), doc),
+    ...calendarButtons,
     widgetIconButton(assistantText('Prepare Audi through Frost'), 'prepare', () => proposeNative('audi'), doc),
     widgetIconButton(assistantText('Ask Frost to monitor'), 'monitor', () => proposeNative('monitor'), doc));
   function proposeNative(action) {
+    if (['day', 'travel-block'].includes(action) && options.calendarAvailable?.() === false) {
+      notice('Calendar is unavailable while the Communication module is disabled.', true); return;
+    }
     if (!active || busy || !state || conversation().id !== conversationId) {
       notice('Wait for the current conversation journey to synchronize before preparing a request.', true); return;
     }
@@ -297,12 +303,13 @@ export function createNavigatorWidget(options = {}) {
           : 'Choose a journey before requesting monitoring.', true); return;
     }
     const requests = {
-      day: "Build today's Day Path through the existing authorized native M365 calendar integration, using its configured timezone. "
+      day: "Build today's Day Path through the existing authorized native Calendar capability and its selected account, using its configured timezone. "
+        + 'Use the shared Athena account bridge when configured; honor enabled Google, Microsoft or Apple services without inferring an account. '
         + 'Discover and describe the current read capability, use bounded dates, and report any paging or coverage limit. '
         + 'Preserve stable IDs, actual attendance, privacy, cancellation, online/all-day and out-of-office flags. '
         + 'Route only accepted physical commitments. Do not send private event content or meeting subjects to mapping, or modify the calendar.',
       'travel-block': 'Prepare a calendar travel-block proposal for this journey, not a calendar write. '
-        + 'Snapshot the actual leave-by calculation, resolve the source calendar/event through the existing authorized native M365 capability, '
+        + 'Snapshot the actual leave-by calculation, resolve the source calendar/event through the existing authorized native Calendar capability and its selected account, '
         + 'and show the proposed interval and target. Do not infer the account, calendar, event or approval. '
         + 'Any later write must use the existing native calendar capability and its exact approval policy.',
       audi: 'Prepare the Audi for this journey through the existing Home Assistant integration. '
@@ -527,7 +534,9 @@ export function createNavigatorWidget(options = {}) {
     safeNotice.hidden = !drivingSafe;
     for (const element of [form, searchForm, qualityLabel, routeList, places, path, calculation, day, timeline]) element.hidden = drivingSafe;
     for (const element of controls.children) element.hidden = drivingSafe && element !== handoff && element !== handoffReview;
-    for (const element of contexts.children) if (element.matches('button')) element.hidden = drivingSafe;
+    for (const element of contexts.children) if (element.matches('button')) {
+      element.hidden = drivingSafe || calendarButtons.includes(element) && options.calendarAvailable?.() === false;
+    }
     updateQuality();
     map?.drivingSafe(drivingSafe, visualQuality);
     const route = journey?.routeOptions.find(row => row.id === journey.selectedRouteId);

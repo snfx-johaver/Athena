@@ -44,6 +44,23 @@ export function calendarFile(call) {
     parts.push(part); return parts;
   }).join('\r\n');
 }
+export function callStatistics(calls) {
+  const outcomes = {}, days = {};
+  let seconds = 0, timedCalls = 0;
+  for (const call of calls) {
+    const outcome = call.report?.outcome || (call.terminal ? call.fallbackOutcome || 'outcome pending' : call.state);
+    outcomes[outcome] = (outcomes[outcome] || 0) + 1;
+    if (Number.isFinite(call.createdAt)) {
+      const day = new Date(call.createdAt).toISOString().slice(0, 10);
+      days[day] = (days[day] || 0) + 1;
+    }
+    if (Number.isFinite(call.durationSeconds) && call.durationSeconds >= 0) { seconds += call.durationSeconds; timedCalls++; }
+  }
+  return { count: calls.length, outcomes, days, seconds, timedCalls };
+}
+export function removableCall(call) {
+  return call.state !== 'unknown' && (call.phase === 'prepared' && !call.callId || call.phase === 'started' && call.terminal);
+}
 export function createCallsWidget(options = {}) {
   const doc = options.document || document;
   const win = options.window || window;
@@ -57,6 +74,9 @@ export function createCallsWidget(options = {}) {
     item.addEventListener('click', action); return item;
   };
   const panel = node('section', 'frost-cc-panel frost-native-widget frost-calls-widget');
+  const page = options.surface === 'page';
+  if (page) { panel.classList.add('communication-dashboard'); panel.classList.add('communication-calls'); }
+  panel.dataset.surface = page ? 'page' : 'widget';
   panel.append(node('h2', 'frost-cc-title', 'Calls'));
   const body = node('div', 'frost-calls-body');
   const hero = node('div', 'frost-calls-hero');
@@ -101,7 +121,63 @@ export function createCallsWidget(options = {}) {
   const editor = node('form', 'frost-calls-editor');
   editor.hidden = true;
   const history = node('div', 'frost-calls-history');
+  const reports = node('section', 'communication-reports');
+  const search = node('input'); search.type = 'search'; search.placeholder = 'Search calls and reports';
+  search.setAttribute('aria-label', 'Search calls and reports');
+  const outcome = node('select'); outcome.setAttribute('aria-label', 'Filter call outcome');
+  for (const value of ['', 'completed', 'unavailable', 'follow-up-needed', 'failed', 'cancelled', 'active', 'unknown', 'prepared']) {
+    const option = node('option', '', value ? value.replace(/-/g, ' ') : 'All outcomes'); option.value = value; outcome.append(option);
+  }
+  const filters = node('div', 'communication-toolbar');
+  const removeAll = button('Clear eligible local records', () => void removeRecords(calls.filter(eligible)));
+  filters.append(search, outcome, removeAll);
+  search.addEventListener('input', () => { if (!administratorHistory()) { history.dataset.signature = ''; renderHistory(); } });
+  outcome.addEventListener('change', () => { if (!administratorHistory()) { history.dataset.signature = ''; renderHistory(); } });
+  const scopeSelect = node('select'); scopeSelect.setAttribute('aria-label', 'Call history scope');
+  for (const [value, label] of [['conversation', 'Selected conversation · latest 20'],
+    ...(page && options.historyEndpoint ? [['deployment', 'Administrator · retained deployment history']] : [])]) {
+    const option = node('option', '', label); option.value = value; scopeSelect.append(option);
+  }
+  const adminFilters = node('div', 'communication-toolbar'); adminFilters.hidden = true;
+  const after = node('input'); after.type = 'date'; after.setAttribute('aria-label', 'Calls created on or after (UTC)');
+  const before = node('input'); before.type = 'date'; before.setAttribute('aria-label', 'Calls created before (UTC, exclusive)');
+  const stateFilter = node('select'); stateFilter.setAttribute('aria-label', 'Retained call transport state');
+  for (const value of ['', 'prepared', 'unknown', 'reconciled', 'completed', 'hangup-user', 'hangup-bot', 'timeout', 'error', 'failed', 'no-answer', 'busy', 'voicemail']) {
+    const option = node('option', '', value ? `State: ${value}` : 'All retained transport states'); option.value = value; stateFilter.append(option);
+  }
+  const pageSize = node('select'); pageSize.setAttribute('aria-label', 'Retained calls per page');
+  for (const value of [25, 10, 50]) { const option = node('option', '', `${value} per page`); option.value = String(value); pageSize.append(option); }
+  adminFilters.append(after, before, stateFilter, pageSize, button('Apply retained history filters', () => {
+    historyFilters = collectHistoryFilters(); historyCursors = []; historyCursor = null; void refresh();
+  }));
+  const pagination = node('div', 'communication-toolbar'); pagination.hidden = true;
+  const previous = button('Previous retained calls page', () => {
+    historyCursor = historyCursors.pop() ?? null; void refresh();
+  });
+  const next = button('Next retained calls page', () => {
+    if (!historyPage?.nextCursor) return;
+    historyCursors.push(historyCursor); historyCursor = historyPage.nextCursor; void refresh();
+  });
+  const pageInfo = node('span', 'communication-coverage');
+  pagination.append(previous, pageInfo, next);
+  const scopeNote = node('p', 'communication-coverage',
+    'Latest 20 retained calls in the selected native conversation only. Charts cover loaded records, not account-wide carrier history.');
+  scopeSelect.addEventListener('change', () => {
+    reset(conversation().id); historyCursor = null; historyCursors = []; historyPage = null;
+    search.value = ''; outcome.value = ''; historyFilters = collectHistoryFilters(); updateScope();
+    if (active) void refresh();
+  });
   body.append(hero, readiness, notice, checks, form, examples, manual, editor, current, node('h3', '', 'Recent calls'), history);
+  if (page) {
+    hero.replaceChildren(orb, node('strong', '', 'Calls & outcomes'));
+    reports.append(node('h3', '', 'Reports from loaded records'));
+    body.insertBefore(reports, current);
+    body.insertBefore(scopeSelect, history);
+    body.insertBefore(filters, history);
+    body.insertBefore(adminFilters, history);
+    body.append(pagination);
+  }
+  body.append(scopeNote);
   panel.append(body);
   let active = false, generation = 0, pending = false, busy = false, timer = null, clockTimer = null;
   let ready = null, calls = [], selectedId = '', signature = '', editorDraft = null;
@@ -109,7 +185,28 @@ export function createCallsWidget(options = {}) {
   let durationNode = null, durationBase = null;
   let transcriptOpen = false;
   let transcript = null;
+  let historyPage = null, historyCursor = null, historyCursors = [], historyFilters = {};
   const controllers = new Set();
+  function administratorHistory() { return page && Boolean(options.historyEndpoint) && scopeSelect.value === 'deployment'; }
+  function eligible(call) { return removableCall(call) && (!administratorHistory() || call.phase === 'started' && call.terminal); }
+  function collectHistoryFilters() {
+    return { limit: Number(pageSize.value || 25),
+      ...(search.value.trim() ? { search: search.value.trim() } : {}),
+      ...(outcome.value && !['active', 'unknown', 'prepared'].includes(outcome.value) ? { outcome: outcome.value } : {}),
+      ...(stateFilter.value ? { state: stateFilter.value } : {}),
+      ...(after.value ? { after: `${after.value}T00:00:00.000Z` } : {}),
+      ...(before.value ? { before: `${before.value}T00:00:00.000Z` } : {}) };
+  }
+  function updateScope() {
+    const admin = administratorHistory();
+    form.hidden = admin; examples.hidden = admin; manual.hidden = admin; checks.hidden = admin;
+    adminFilters.hidden = !admin; pagination.hidden = !admin;
+    for (const option of outcome.children) option.hidden = admin && ['active', 'unknown', 'prepared'].includes(option.value);
+    scopeNote.textContent = admin
+      ? 'Administrator scope: local retained records across the configured owning agent’s deployment conversations, including retained older generations. List states/outcomes are cached, not a live-call inventory. Charts cover this returned page only. Bulk removal is limited to 20 confirmed-terminal local records per confirmation. Provider-wide Twilio logs are unavailable; carrier records and native transcripts are never deleted.'
+      : 'Latest 20 retained calls in the selected native conversation only. Charts cover loaded records, not account-wide carrier history. Local removal never deletes carrier records or native transcripts. Active and uncertain calls are retained. Apple/iCloud and personal Teams have no supported call-history lane here.';
+  }
+  updateScope();
   function tell(text, error = false) { notice.textContent = text; notice.dataset.state = error ? 'error' : 'ready'; }
   function disable() {
     panel.setAttribute('aria-busy', String(busy || pending));
@@ -119,31 +216,38 @@ export function createCallsWidget(options = {}) {
     manual.disabled = busy || !conversation().id;
     const start = current.querySelector('[data-call-start]');
     if (start) start.disabled = busy || pending || !ready?.ready;
+    removeAll.disabled = busy || pending || !calls.some(eligible);
+    scopeSelect.disabled = busy || pending;
+    previous.disabled = busy || pending || !historyCursors.length;
+    next.disabled = busy || pending || !historyPage?.nextCursor;
   }
-  async function request(operation, extra = {}) {
+  async function request(operation, extra = {}, retained = false) {
     const controller = new AbortController(); controllers.add(controller);
     const deadline = setTimeout(() => controller.abort(), 95000);
     try {
-      const response = await fetcher('/api/frost/calls', { method: 'POST', cache: 'no-store',
+      const response = await fetcher(retained ? options.historyEndpoint : options.endpoint || '/api/frost/calls', { method: 'POST', cache: 'no-store',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ operation, ...(operation === 'readiness' ? {} : { conversationId: conversation().id }), ...extra }),
+        body: JSON.stringify({ operation, ...(retained || operation === 'readiness' ? {} : { conversationId: conversation().id }), ...extra }),
         signal: controller.signal });
       const data = await response.json();
       if (!response.ok) throw new Error(data.message || 'The call request could not be confirmed.');
-      if (data.source !== 'frost-calls') throw new Error('Invalid native call response.');
+      if (data.source !== (retained ? 'frost-calls-history' : 'frost-calls')) throw new Error('Invalid native call response.');
       return data;
     } finally { clearTimeout(deadline); controllers.delete(controller); }
   }
   async function mutate(operation, extra) {
     if (busy || !active) return;
+    if (administratorHistory() && operation !== 'remove-local') return tell('Administrator history cannot authorize live call actions. Select the exact current conversation.', true);
     busy = true; clearTimeout(timer); disable();
     const currentGeneration = generation;
     if (operation === 'end') { orb.dataset.state = 'ending'; tell(LABELS.ending); }
     try {
-      const data = await request(operation, extra);
+      const data = await request(operation, extra, administratorHistory());
       if (currentGeneration !== generation) return;
       if (operation === 'prepare') { selectedId = data.id; editor.hidden = true; editorDraft = null; }
-      tell(operation === 'start' ? data.state === 'unknown' ? 'Initiation remains unconfirmed. Do not redial.'
+      if (operation === 'remove-local' && administratorHistory()) { historyCursor = null; historyCursors = []; }
+      tell(operation === 'remove-local' ? `${data.removed.length} local Athena record(s) removed. Provider records and native transcripts are unchanged.`
+        : operation === 'start' ? data.state === 'unknown' ? 'Initiation remains unconfirmed. Do not redial.'
         : 'Call initiated through OpenClaw.' : operation === 'steer' ? 'Guidance delivered to the call.' : 'Call updated.',
       data.state === 'unknown');
     } catch (error) {
@@ -153,6 +257,17 @@ export function createCallsWidget(options = {}) {
       busy = false; disable();
       if (active) await refresh();
     }
+  }
+  async function removeRecords(records) {
+    records = records.filter(eligible).slice(0, 20);
+    if (!records.length || busy || pending || !active) return;
+    const id = conversation().id;
+    const approved = await (options.confirm || (text => win.confirm(text)))(
+      `Remove ${records.length} local Athena call record(s) from ${administratorHistory() ? 'the administrator retained history page' : 'this conversation'}?\n\n`
+      + records.map(row => `${row.request.destinationName} · ${new Date(row.createdAt).toLocaleString()}`).join('\n')
+      + '\n\nThis cannot be undone. Carrier records and native transcripts will NOT be deleted. Active or uncertain records are never removed.');
+    if (!approved || !active || conversation().id !== id) return;
+    await mutate('remove-local', { records: records.map(({ id, revision }) => ({ id, revision })), confirmLocalRemoval: true });
   }
   function brief(call) {
     const details = node('details', 'frost-calls-brief');
@@ -182,7 +297,8 @@ export function createCallsWidget(options = {}) {
     return details;
   }
   function renderCurrent() {
-    const call = calls.find(row => row.id === selectedId);
+    const admin = administratorHistory();
+    const call = admin && transcript?.id === selectedId ? transcript : calls.find(row => row.id === selectedId);
     const nextSignature = JSON.stringify([call && { ...call, durationSeconds: undefined }, transcript, transcriptOpen]);
     if (signature === nextSignature) return;
     const previousId = current.dataset.callId;
@@ -198,11 +314,15 @@ export function createCallsWidget(options = {}) {
     const card = node('section', 'frost-calls-card');
     card.dataset.state = call.report?.outcome || call.state;
     card.append(node('h3', '', call.request.destinationName), node('p', 'frost-calls-number', call.request.telephoneNumber));
+    if (admin) {
+      card.append(node('small', 'communication-coverage', `Administrator historical record · ${call.origin?.agentId || ''} · ${call.origin?.sessionKey || ''}`),
+        node('p', 'communication-coverage', 'Read-only historical detail. Starting, ending, steering or reconciling requires the separately selected exact current conversation.'));
+    }
     const state = node('p', 'frost-calls-state', LABELS[call.state] || call.state);
     state.setAttribute('role', 'status');
     durationNode = node('time', 'frost-calls-duration');
     card.append(state, durationNode);
-    durationBase = { seconds: call.durationSeconds, at: Date.now(), live: !!call.startedAt && !call.terminal && call.state !== 'unknown' };
+    durationBase = { seconds: call.durationSeconds, at: Date.now(), live: !admin && !!call.startedAt && !call.terminal && call.state !== 'unknown' };
     updateDuration();
     orb.dataset.state = call.state;
     waves.dataset.state = call.state;
@@ -211,15 +331,17 @@ export function createCallsWidget(options = {}) {
     if (call.phase === 'prepared') {
       details.open = true;
       card.append(node('p', '', call.request.objective), details);
-      const controls = node('div', 'frost-native-toolbar');
-      controls.append(button('Edit brief', () => edit(call.request)));
-      const start = button('Start call', () => void mutate('start', { id: call.id, revision: call.revision }), 'is-primary');
-      start.setAttribute('data-call-start', 'true');
-      controls.append(start); card.append(controls);
-      card.append(node('small', '', 'Start authorizes this external telephone call and its normal provider charges.'));
+      if (!admin) {
+        const controls = node('div', 'frost-native-toolbar');
+        controls.append(button('Edit brief', () => edit(call.request)));
+        const start = button('Start call', () => void mutate('start', { id: call.id, revision: call.revision }), 'is-primary');
+        start.setAttribute('data-call-start', 'true');
+        controls.append(start); card.append(controls);
+        card.append(node('small', '', 'Start authorizes this external telephone call and its normal provider charges.'));
+      }
     } else {
       if (call.error) card.append(node('p', 'frost-calls-error', call.error));
-      if (call.phase === 'dispatching') {
+      if (call.phase === 'dispatching' && !admin) {
         card.append(node('p', 'frost-calls-error', 'Initiation was not confirmed. Do not retry. Inspect and end any call in OpenClaw and Twilio first.'));
         const verified = node('input'); verified.type = 'checkbox';
         const label = node('label', 'frost-native-field', 'I verified in Twilio that no carrier call remains.');
@@ -258,7 +380,7 @@ export function createCallsWidget(options = {}) {
           : 'Call ended. Waiting for the stock call report; no reservation is assumed confirmed.'));
       }
       card.append(details);
-      if (!call.terminal && call.callId && call.state !== 'unknown') {
+      if (!admin && !call.terminal && call.callId && call.state !== 'unknown') {
         const preview = node('div', 'frost-calls-live-transcript');
         preview.setAttribute('aria-label', 'Latest call transcript');
         for (const line of (call.transcript || []).slice(-4)) preview.append(node('p', '', line));
@@ -296,17 +418,19 @@ export function createCallsWidget(options = {}) {
         if (!transcript.transcript?.length) transcriptDetails.append(node('p', '', 'No delivered transcript lines yet.'));
       }
       card.append(transcriptDetails);
-      if (call.terminal || call.phase === 'reconciled') card.append(button('Prepare follow-up call', () => edit(call.request)));
+      if (!admin && (call.terminal || call.phase === 'reconciled')) card.append(button('Prepare follow-up call', () => edit(call.request)));
     }
     current.append(card); disable();
   }
   async function loadTranscript(id) {
     const currentGeneration = generation;
     try {
-      const data = await request('detail', { id });
+      const retained = administratorHistory();
+      const receipt = await request('detail', { id }, retained);
+      const data = retained ? receipt.call : receipt;
       if (!active || generation !== currentGeneration || selectedId !== id) return;
       transcript = data;
-      calls = calls.map(row => row.id === id ? data : row);
+      if (!retained) calls = calls.map(row => row.id === id ? data : row);
       renderCurrent();
     } catch (error) { if (generation === currentGeneration) tell(error.message, true); }
   }
@@ -314,8 +438,15 @@ export function createCallsWidget(options = {}) {
     const nextSignature = JSON.stringify(calls.map(call => [call.id, call.state, call.report, call.durationSeconds]));
     if (history.dataset.signature === nextSignature) return;
     history.dataset.signature = nextSignature; history.replaceChildren();
-    if (!calls.length) history.append(node('p', 'frost-native-message', assistantText('No calls in this Frost conversation.')));
-    for (const call of calls) {
+    if (!calls.length) history.append(node('p', 'frost-native-message', administratorHistory()
+      ? 'No retained local calls on this filtered page. This is not an empty carrier-history claim.'
+      : assistantText('No calls in this Frost conversation.')));
+    const needle = search.value?.trim().toLowerCase() || '';
+    const filtered = administratorHistory() ? calls : calls.filter(call => (!needle || callSummary(call).toLowerCase().includes(needle))
+      && (!outcome.value || (call.report?.outcome || call.state) === outcome.value
+        || outcome.value === 'active' && !call.terminal && call.phase === 'started' && call.state !== 'unknown'));
+    if (calls.length && !filtered.length) history.append(node('p', '', 'No loaded calls match these filters.'));
+    for (const call of filtered) {
       const row = button(call.request.destinationName, () => {
         selectedId = call.id; transcript = null; signature = ''; renderCurrent();
       }, 'frost-calls-history-row');
@@ -323,8 +454,29 @@ export function createCallsWidget(options = {}) {
         node('span', '', call.report?.outcome.replace(/-/g, ' ') || LABELS[call.state] || call.state),
         node('time', '', new Date(call.createdAt).toLocaleString()));
       if (call.durationSeconds !== null) row.append(node('small', '', `${call.durationSeconds}s`));
-      history.append(row);
+      const item = node('div', 'communication-history-item'); item.append(row);
+      if (page && eligible(call)) item.append(button('Remove local record', () => void removeRecords([call]), 'communication-remove'));
+      history.append(item);
     }
+    if (page) renderReports();
+  }
+  function renderReports() {
+    const stats = callStatistics(calls);
+    reports.replaceChildren(node('h3', '', administratorHistory() ? 'Reports from this retained page only' : 'Reports from loaded records'));
+    reports.append(node('p', '', `${stats.count} loaded records · ${stats.seconds}s observed across ${stats.timedCalls} timed calls`));
+    for (const [title, values] of [['Recorded outcomes / states', stats.outcomes], ['Calls by date (UTC)', stats.days]]) {
+      const chart = node('figure', 'communication-chart'); chart.append(node('figcaption', '', title));
+      const max = Math.max(1, ...Object.values(values));
+      for (const [label, count] of Object.entries(values).sort(([a], [b]) => a.localeCompare(b))) {
+        const row = node('div', 'communication-chart-row');
+        const bar = node('meter'); bar.min = 0; bar.max = max; bar.value = count;
+        bar.setAttribute('aria-label', `${label}: ${count}`);
+        row.append(node('span', '', label.replace(/-/g, ' ')), bar, node('strong', '', String(count))); chart.append(row);
+      }
+      if (!stats.count) chart.append(node('p', '', 'No loaded call records.'));
+      reports.append(chart);
+    }
+    removeAll.disabled = busy || pending || !calls.some(eligible);
   }
   function updateDuration() {
     if (!durationNode || durationBase?.seconds === null) return;
@@ -390,6 +542,7 @@ export function createCallsWidget(options = {}) {
   });
   async function refresh() {
     if (!active || pending || busy) return;
+    if (administratorHistory()) { await refreshRetainedHistory(); return; }
     const id = conversation().id;
     if (boundConversation !== id) reset(id);
     pending = true; disable(); clearTimeout(timer);
@@ -421,11 +574,35 @@ export function createCallsWidget(options = {}) {
       if (active) timer = setTimeout(() => void refresh(), currentGeneration === generation ? 5000 : 0);
     }
   }
+  async function refreshRetainedHistory() {
+    pending = true; clearTimeout(timer); disable();
+    const currentGeneration = generation;
+    try {
+      const data = await request('list', { ...historyFilters, ...(historyCursor ? { cursor: historyCursor } : {}) }, true);
+      if (!active || generation !== currentGeneration || !administratorHistory()) return;
+      calls = data.calls; historyPage = data.page;
+      readyText.textContent = 'Administrator · retained local history';
+      readiness.dataset.state = 'ready';
+      pageInfo.textContent = `${data.page.returned} returned on this page · ${data.page.matching} matching retained records · charts cover this page only`;
+      if (!selectedId || !calls.some(call => call.id === selectedId)) { selectedId = calls[0]?.id || ''; transcript = null; }
+      signature = ''; history.dataset.signature = ''; renderCurrent(); renderHistory();
+      tell(data.provider.reason);
+    } catch (error) {
+      if (active && generation === currentGeneration) {
+        calls = []; historyPage = null; transcript = null; selectedId = ''; signature = '';
+        current.replaceChildren(); history.replaceChildren(); renderReports();
+        pageInfo.textContent = ''; readyText.textContent = 'Administrator history unavailable';
+        readiness.dataset.state = 'blocked'; tell(error.message, true);
+      }
+    } finally { if (generation === currentGeneration) { pending = false; disable(); } }
+  }
   function reset(id = '') {
     generation++; boundConversation = id; calls = []; selectedId = ''; signature = '';
     transcript = null; transcriptOpen = false; current.replaceChildren(); history.replaceChildren();
     editor.hidden = true; editorDraft = null; orb.dataset.state = 'idle'; waves.dataset.state = 'idle';
     history.dataset.signature = ''; durationNode = null; durationBase = null;
+    historyPage = null; pageInfo.textContent = '';
+    if (page) renderReports();
   }
   return { element: panel,
     start() { if (active) return; active = true; void refresh(); clock(); },

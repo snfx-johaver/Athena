@@ -1,12 +1,12 @@
 import { assistantText } from './identity.js?v=4';
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=5';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
-import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=17';
+import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=18';
 import { createMediaWidget } from './mediaWidgets.js?v=6';
-import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=5';
+import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=6';
 import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=7';
-import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=22';
-import { createCallsWidget } from './callsWidget.js?v=4';
+import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=23';
+import { createCallsWidget } from './callsWidget.js?v=5';
 import { widgetIcon } from './widgetIcons.js?v=4';
 import { solarPhase } from './solarPhase.js?v=1';
 import { resizeIcon } from './resizeIcon.js?v=2';
@@ -19,7 +19,7 @@ import { createVisualWidgets } from './visualWidgets.js?v=21';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=47';
 import './widgetCoordinator.js?v=35';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
-import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=26';
+import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=27';
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=11';
@@ -1791,13 +1791,20 @@ async function setupVoice() {
     const homeAssistantPanel = homeAssistantWidget.element;
     const markdownWorkspaceWidget = createMarkdownWorkspaceWidget();
     const mediaWidgets = [createMediaWidget('spotify')];
-    const microsoftTodoWidget = createMicrosoftTodoWidget();
+    const pendingCommunicationPreferences = new Set();
+    const microsoftTodoWidget = createMicrosoftTodoWidget({ onConfig: config => {
+      if (!widgetPreferencesReady) return;
+      savedWidgetLayout['microsoft-todo'] = { ...savedWidgetLayout['microsoft-todo'], todo: config };
+      pendingCommunicationPreferences.add('microsoft-todo');
+      persistWidgetLayout();
+    } });
     const calendarWidget = createCalendarWidget({
       conversation: () => window._frostNavigatorConversation?.()?.id || '',
       propose: text => draftNavigatorRequest(panel.querySelector('.frost-input'), text),
       onConfig: config => {
         if (!widgetPreferencesReady) return;
         savedWidgetLayout.calendar = { ...savedWidgetLayout.calendar, calendar: config };
+        pendingCommunicationPreferences.add('calendar');
         persistWidgetLayout();
       },
     });
@@ -1808,6 +1815,7 @@ async function setupVoice() {
     const themeSelectorWidget = createThemeSelectorWidget();
     const navigatorWidget = createNavigatorWidget({
       conversation: () => window._frostNavigatorConversation?.() || { id: '' },
+      calendarAvailable: () => catalog.some(item => item.id === 'calendar'),
       openWidget: id => {
         const result = applyTargetedWidgetCommand({ action: 'open', ids: [id] }, `Open ${id} widget`);
         if (result?.message) contextNotice.textContent = result.message;
@@ -2468,6 +2476,7 @@ async function setupVoice() {
           ...(panel.dataset.widgetDetachable === 'true' && persisted.floating
             ? { floating: floatingWidgets.contains(panel) ? floatingWidgets.geometry(panel) : persisted.floating } : {}),
           ...(id === 'calendar' ? { calendar: calendarWidget.config() } : {}),
+          ...(id === 'microsoft-todo' ? { todo: microsoftTodoWidget.getConfig() } : {}),
         };
       }
       // Keep slots for detached cards so removal cannot give two cards the
@@ -4559,6 +4568,9 @@ async function setupVoice() {
       columnPreferences.right = layout.columns.right;
       savedWidgetLayout = activityWidgetLayout(pulseWidgetLayout(layout.widgets), nativeActivityEnabled);
       calendarWidget.configure(savedWidgetLayout.calendar?.calendar);
+      if (!microsoftTodoWidget.configure(savedWidgetLayout['microsoft-todo']?.todo || { accountId: '' })) {
+        columnStatus.textContent = 'To Do account restoration was declined or a change is still running. Your current draft was retained.';
+      }
       savedLayouts = Array.isArray(layout.savedLayouts) ? layout.savedLayouts : [];
       activeLayoutId = layout.activeLayoutId || 'preset:balanced';
       if (!Object.hasOwn(savedWidgetLayout, 'unifi-cameras')) {
@@ -4597,9 +4609,14 @@ async function setupVoice() {
 
     function queueWidgetPreferences() {
       if (!widgetPreferencesReady) return;
+      const notifications = [...pendingCommunicationPreferences];
       layoutStore.save({ columns: { ...columnPreferences }, widgets: savedWidgetLayout,
         savedLayouts, activeLayoutId }).then(saved => {
         if (!saved) return;
+        for (const widgetId of notifications) {
+          pendingCommunicationPreferences.delete(widgetId);
+          window.dispatchEvent(new CustomEvent('snfx:communication-config', { detail: { widgetId, source: 'frost' } }));
+        }
         try {
           localStorage.removeItem(WIDGET_LAYOUT_KEY);
           localStorage.removeItem(WIDGET_COLUMNS_KEY);
@@ -4839,6 +4856,15 @@ async function setupVoice() {
     }
 
     layoutRetry.addEventListener('click', () => restoreWidgetPreferences());
+    window.addEventListener('snfx:communication-config', event => {
+      if (event.detail?.source === 'frost') return;
+      if (layoutStore.dirty) {
+        columnStatus.textContent = 'Communication preferences changed. Finish saving this widget layout, then reload to reconcile.';
+        layoutRetry.hidden = false;
+        return;
+      }
+      void restoreWidgetPreferences();
+    });
     layoutReload.addEventListener('click', () => restoreWidgetPreferences(true));
     document.addEventListener('snfx-auth', event => {
       const detail = event.detail || {};

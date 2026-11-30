@@ -1,6 +1,6 @@
 import { assistantText } from './identity.js?v=4';
 import { widgetIconButton } from './widgetIcons.js?v=4';
-import './calendarConfig.js?v=4';
+import './calendarConfig.js?v=5';
 
 export function calendarPresentationIntent(text) {
   const value = typeof text === 'string' ? text.replace(/"[^"]*"|`[^`]*`/g, ' ').slice(0, 10000) : '';
@@ -54,6 +54,7 @@ export function createCalendarWidget(options = {}) {
   let ready = false, discoveryPending = false, readsPending = 0, readFailures = [], discoveryFailures = [];
   let configurationId = 0, displayReady = false, queuedCommands = [];
   const controllers = new Set();
+  const eventDialogs = new Set();
   const notice = (text, error = false) => {
     for (const target of [status, settingsStatus]) {
       target.textContent = text; target.dataset.state = error ? 'error' : 'ready';
@@ -89,6 +90,7 @@ export function createCalendarWidget(options = {}) {
   views.addEventListener('change', () => changeView(views.value));
   function draft(action) {
     if (!active) return;
+    if (config.accountIds.length) { void editEvent(action); return; }
     if (selected && selected.conversationId !== (options.conversation?.() || '')) selected = null;
     if (action !== 'create' && !selected) { notice('Select an event first.'); return; }
     const target = selected ? calendars.find(calendar => calendar.entityId === selected.calendarId) : null;
@@ -120,12 +122,34 @@ export function createCalendarWidget(options = {}) {
   toolbar.append(views,
     widgetIconButton('Refresh calendar', 'refresh', () => refresh(), doc),
     settingsButton,
-    widgetIconButton(assistantText('Add event through Frost'), 'plus', () => draft('create'), doc),
-    widgetIconButton(assistantText('Edit selected event through Frost'), 'calendar', () => draft('edit'), doc),
-    widgetIconButton(assistantText('Delete selected event through Frost'), 'trash', () => draft('delete'), doc));
+    widgetIconButton('Add event', 'plus', () => draft('create'), doc),
+    widgetIconButton('Edit selected event', 'calendar', () => draft('edit'), doc),
+    widgetIconButton('Delete selected event', 'trash', () => draft('delete'), doc));
   const agent = node('input'); agent.maxLength = 100;
   const googleAccount = node('input'); googleAccount.maxLength = 254; googleAccount.placeholder = 'Existing default account';
   const sourceChoices = new Map();
+  const accountChoice = node('select'); accountChoice.multiple = true; accountChoice.size = 3;
+  field('Connected personal accounts (shared with Communication)', accountChoice);
+  const accountIds = () => [...accountChoice.options].filter(option => option.selected).map(option => option.value);
+  async function loadAccounts() {
+    const token = generation, controller = new AbortController(); controllers.add(controller);
+    try {
+      const response = await fetcher('/api/communication/accounts', { cache: 'no-store', signal: controller.signal });
+      const data = await response.json();
+      if (!response.ok || !Array.isArray(data.accounts)) throw new Error(data.error || 'Connected accounts could not be loaded.');
+      if (!active || token !== generation) return;
+      accountChoice.replaceChildren();
+      for (const account of data.accounts.filter(account => account.capabilities.includes('calendar'))) {
+        const option = node('option', '', account.label); option.value = account.id;
+        option.selected = config.accountIds.includes(account.id); accountChoice.append(option);
+      }
+    } catch (error) {
+      if (active && token === generation) {
+        console.warn('[Calendar] Account choices unavailable:', error);
+        if (options.surface === 'page' || config.accountIds.length) notice(error.message, true);
+      }
+    } finally { controllers.delete(controller); }
+  }
   for (const [key, label] of [['outlook', 'Outlook'], ['google', 'Google Calendar']]) {
     const toggle = node('input'); toggle.type = 'checkbox'; sourceChoices.set(key, toggle); field(label, toggle);
   }
@@ -138,7 +162,7 @@ export function createCalendarWidget(options = {}) {
   field('Outlook agent', agent); field('Google account or alias', googleAccount);
   const discover = node('button', '', 'Load calendars'); discover.type = 'button';
   discover.addEventListener('click', () => {
-    try { config = validate({ ...config, agentId: agent.value.trim(),
+    try { config = validate({ ...config, agentId: agent.value.trim(), accountIds: accountIds(),
       googleAccount: googleAccount.value.trim(), sources: [...sourceChoices].filter(([, input]) => input.checked).map(([key]) => key),
       entities: [] }); }
     catch (error) { notice(error.message, true); return; }
@@ -207,6 +231,7 @@ export function createCalendarWidget(options = {}) {
   function renderSettings(value = config, updateJson = true) {
     agent.value = value.agentId;
     googleAccount.value = value.googleAccount;
+    for (const option of accountChoice.options) option.selected = value.accountIds.includes(option.value);
     for (const [key, input] of sourceChoices) input.checked = value.sources.includes(key);
     calendarChoices.replaceChildren();
     for (const calendar of calendars) {
@@ -214,7 +239,7 @@ export function createCalendarWidget(options = {}) {
       const row = node('div', 'frost-calendar-choice');
       const toggle = node('input'); toggle.type = 'checkbox'; toggle.checked = Boolean(existing);
       toggle.dataset.calendarEntity = calendar.entityId;
-      field(`${calendar.name} · ${calendar.provider === 'google' ? 'Google' : 'Outlook'}`, toggle, row);
+      field(`${calendar.name} · ${{ google: 'Google', microsoft: 'Microsoft', outlook: 'Outlook', apple: 'Apple' }[calendar.provider] || calendar.provider}`, toggle, row);
       const label = node('input'); label.placeholder = 'Label'; label.value = typeof existing?.label === 'string' ? existing.label : '';
       label.setAttribute('aria-label', `${calendar.name} label`); label.dataset.calendarLabel = calendar.entityId;
       const color = node('input'); color.type = 'color';
@@ -241,6 +266,7 @@ export function createCalendarWidget(options = {}) {
       const next = JSON.parse(advanced.value);
       next.agentId = agent.value.trim();
       next.googleAccount = googleAccount.value.trim();
+      next.accountIds = accountIds();
       next.sources = [...sourceChoices].filter(([, input]) => input.checked).map(([key]) => key);
       for (const [key, { input, type }] of fields) {
         if ((type === 'checkbox' ? String(input.checked) : input.value) === input.dataset.initialValue) continue;
@@ -268,7 +294,8 @@ export function createCalendarWidget(options = {}) {
           ...(color.value !== color.dataset.initialValue ? { color: color.value } : {}) };
       });
       if (next.agentId !== config.agentId || next.googleAgentId !== config.googleAgentId
-          || next.googleAccount !== config.googleAccount || JSON.stringify(next.sources) !== JSON.stringify(config.sources)) {
+          || next.googleAccount !== config.googleAccount || JSON.stringify(next.sources) !== JSON.stringify(config.sources)
+          || JSON.stringify(next.accountIds) !== JSON.stringify(config.accountIds)) {
         throw new Error('Load calendars after changing connections.');
       }
       config = validate(next); views.value = config.view; selected = null;
@@ -282,12 +309,14 @@ export function createCalendarWidget(options = {}) {
     const token = generation, controller = new AbortController(); controllers.add(controller);
     const timer = setTimeout(() => controller.abort(), 30000);
     try {
-      const response = await fetcher('/api/frost/calendar', { method: 'POST', cache: 'no-store',
+      const endpoint = input.accountId ? options.surface === 'page' ? '/api/communication/calendar' : '/api/frost/communication/calendar'
+        : options.endpoint || '/api/frost/calendar';
+      const response = await fetcher(endpoint, { method: 'POST', cache: 'no-store',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: controller.signal });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.message || 'Calendar read failed.');
+      if (!response.ok) throw new Error(result.error || result.message || 'Calendar operation failed.');
       if (!active || token !== generation) throw new Error('Calendar view changed.');
-      if (result.source !== (input.provider === 'google' ? 'openclaw-google' : 'openclaw-m365') || result.operation !== input.operation || result.complete !== true
+      if (result.source !== (input.accountId ? 'athena-communication-calendar' : input.provider === 'google' ? 'openclaw-google' : 'openclaw-m365') || result.operation !== input.operation || result.complete !== true
           || !Number.isFinite(Date.parse(result.checkedAt))) throw new Error('Calendar response was not verified.');
       return result;
     } finally { clearTimeout(timer); controllers.delete(controller); }
@@ -298,17 +327,18 @@ export function createCalendarWidget(options = {}) {
     const token = generation;
     notice('Loading calendars...');
     try {
-      const results = await Promise.allSettled(config.sources.map(provider => request({ operation: 'calendars', provider,
-        agentId: provider === 'google' ? config.googleAgentId : config.agentId,
-        ...(provider === 'google' ? { account: config.googleAccount } : {}) })));
+      const connections = config.accountIds.length ? config.accountIds.map(accountId => ({ accountId }))
+        : config.sources.map(provider => ({ provider, agentId: provider === 'google' ? config.googleAgentId : config.agentId,
+          ...(provider === 'google' ? { account: config.googleAccount } : {}) }));
+      const results = await Promise.allSettled(connections.map(connection => request({ operation: 'calendars', ...connection })));
       if (!active || token !== generation) return;
       const failures = [];
       calendars = results.flatMap((result, index) => {
         if (result.status === 'rejected') { failures.push(result.reason.message); return []; }
-        const provider = config.sources[index], data = result.value;
+        const connection = connections[index], data = result.value, provider = data.provider || connection.provider;
         return [...(provider === 'outlook' && data.calendars.length ? [{ id: 'me', entityId: data.defaultEntityId,
           name: 'Default calendar', color: null }] : []), ...data.calendars].map(calendar => ({
-          ...calendar, provider, agentId: provider === 'google' ? config.googleAgentId : config.agentId,
+          ...calendar, provider, ...connection, agentId: provider === 'google' ? config.googleAgentId : config.agentId,
           ...(provider === 'google' ? { account: config.googleAccount } : {}),
         }));
       });
@@ -319,6 +349,77 @@ export function createCalendarWidget(options = {}) {
       else notice('Calendars loaded.');
     } catch (error) { if (active && token === generation) notice(error.message, true); }
     finally { if (token === generation) { discoveryPending = false; discover.disabled = false; } }
+  }
+  async function editEvent(action) {
+    const token = generation;
+    const target = selected && calendars.find(calendar => calendar.entityId === selected.calendarId);
+    if (action !== 'create' && !target?.accountId) { notice('Select an event from a connected account first.'); return; }
+    const writable = calendars.filter(calendar => calendar.accountId && calendar.canEdit);
+    if (action === 'create' && !writable.length) { notice('Load and choose a writable connected calendar in Settings.'); return; }
+    const calendar = target || writable[0];
+    let existing;
+    try {
+      if (action !== 'create') existing = (await request({ operation: 'event', accountId: calendar.accountId,
+        calendarId: calendar.id, eventId: selected.eventId })).event;
+      if (!active || token !== generation) return;
+      if (action !== 'create') {
+        if (!existing || existing.id !== selected.eventId) throw new Error('The selected event could not be loaded. Refresh before editing.');
+        if (!calendar.canEdit || existing.canEdit === false) {
+          notice('This event is read-only. Its provider does not allow a verified change.', true); return;
+        }
+      }
+      const dialog = node('dialog', 'frost-calendar-settings-dialog');
+      dialog.setAttribute('aria-label', action === 'delete' ? 'Review event deletion' : 'Event editor');
+      const form = node('form');
+      const heading = node('div', 'frost-native-toolbar');
+      heading.append(node('h3', '', action === 'delete' ? 'Delete event' : action === 'create' ? 'New event' : 'Edit event'),
+        widgetIconButton('Close event editor', 'close', () => dialog.close(), doc));
+      const choice = node('select');
+      for (const entry of action === 'create' ? writable : [calendar]) {
+        const option = node('option', '', entry.name); option.value = entry.entityId; choice.append(option);
+      }
+      field('Calendar', choice, form);
+      const summary = field('Title', node('input'), form); summary.required = true; summary.maxLength = 1000;
+      summary.value = existing?.summary || '';
+      const allDay = field('All day', node('input'), form); allDay.type = 'checkbox'; allDay.checked = Boolean(existing?.start?.date);
+      const start = field('Start', node('input'), form), end = field('End (exclusive for all-day events)', node('input'), form);
+      start.required = true; end.required = true;
+      function populateDates() {
+        const dateValue = value => {
+          if (!value) return '';
+          if (allDay.checked) return (value.date || value.dateTime).slice(0, 10);
+          const date = new Date(value.dateTime || value.date + 'T09:00:00');
+          return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+        };
+        start.type = end.type = allDay.checked ? 'date' : 'datetime-local';
+        start.value = dateValue(existing?.start); end.value = dateValue(existing?.end);
+      }
+      populateDates(); allDay.addEventListener('change', populateDates);
+      const location = field('Location', node('input'), form); location.maxLength = 2000; location.value = existing?.location || '';
+      const description = field('Notes', node('textarea'), form); description.maxLength = 16000; description.value = existing?.description || '';
+      if (action === 'delete') for (const input of [choice, summary, allDay, start, end, location, description]) input.disabled = true;
+      const message = node('p', '', 'Review the account, calendar and exact event details before applying this change.');
+      message.setAttribute('role', 'status');
+      const submit = node('button', '', action === 'delete' ? 'Confirm deletion' : 'Save event'); submit.type = 'submit';
+      form.append(message, submit); dialog.append(heading, form); panel.append(dialog);
+      eventDialogs.add(dialog);
+      dialog.addEventListener('close', () => { eventDialogs.delete(dialog); dialog.remove(); });
+      form.addEventListener('submit', async event => {
+        event.preventDefault(); submit.disabled = true;
+        try {
+          const destination = calendars.find(entry => entry.entityId === choice.value);
+          const instant = value => allDay.checked ? { date: value } : { dateTime: new Date(value).toISOString() };
+          const result = await request({ operation: action === 'edit' ? 'update' : action,
+            accountId: destination.accountId, calendarId: destination.id, confirmed: true,
+            ...(existing ? { eventId: existing.id, revision: existing.revision } : {}),
+            ...(action === 'delete' ? {} : { event: { summary: summary.value, location: location.value,
+              description: description.value, start: instant(start.value), end: instant(end.value) } }) });
+          if (!result.verified) throw new Error('The provider change was not verified. Inspect the calendar before repeating it.');
+          dialog.close(); selected = null; post('refresh'); notice('Calendar change confirmed.');
+        } catch (failure) { message.textContent = failure.message + ' Close and reload before another attempt. No automatic retry was made.'; }
+      });
+      dialog.showModal();
+    } catch (failure) { if (active && token === generation) notice(failure.message, true); }
   }
   function createFrame() {
     frame = node('iframe', 'frost-calendar-frame');
@@ -342,7 +443,8 @@ export function createCalendarWidget(options = {}) {
       const known = calendars.some(calendar => calendar.entityId === data.calendarId);
       if (known && typeof data.eventId === 'string' && data.eventId.length <= 512) {
         selected = { calendarId: data.calendarId, eventId: data.eventId, conversationId: options.conversation?.() || '' };
-        notice(assistantText('Event selected. Edit or delete through Frost.'));
+        notice(config.accountIds.length ? 'Event selected. Use Edit or Delete to review a change.'
+          : assistantText('Event selected. Edit or delete through Frost.'));
       }
       return;
     }
@@ -358,6 +460,7 @@ export function createCalendarWidget(options = {}) {
         throw new Error('Select this calendar in Settings first.');
       }
       const result = await request({ operation: 'events', provider: calendar.provider, agentId: calendar.agentId,
+        ...(calendar.accountId ? { accountId: calendar.accountId } : {}),
         ...(calendar.provider === 'google' ? { account: calendar.account } : {}), calendarId: calendar.id,
         start: data.start, end: data.end });
       if (token !== generation) return;
@@ -384,6 +487,7 @@ export function createCalendarWidget(options = {}) {
   function stop() {
     active = false; generation++; ready = false; discoveryPending = false;
     if (settingsDialog.open) settingsDialog.close();
+    for (const dialog of eventDialogs) dialog.close();
     displayReady = false; queuedCommands = [];
     readsPending = 0; readFailures = []; discoveryFailures = [];
     for (const controller of controllers) controller.abort();
@@ -405,12 +509,21 @@ export function createCalendarWidget(options = {}) {
       : value.action === 'refresh' ? 'Refreshing calendar.' : 'Changing calendar page.' };
   }
   return { element: panel, start() {
-    if (active) return; active = true; createFrame(); void discoverCalendars();
+    if (active) return; active = true; createFrame(); void loadAccounts();
+    if (options.surface === 'page' && !config.accountIds.length) notice('Choose a connected personal account in Settings.');
+    else void discoverCalendars();
   }, stop, clear() { stop(); config = validate({}); renderSettings(); notice('Sign in to load your calendar.'); },
+  destroy() { stop(); themeObserver.disconnect(); win.removeEventListener('message', message); win.removeEventListener('snfx:time-settings', sendConfig); },
   configure(value) {
+    if (settingsDialog.open || [...eventDialogs].some(dialog => dialog.open)) return false;
     config = validate(value || {}); views.value = config.view; selected = null;
-    if (active) { stop(); active = true; createFrame(); void discoverCalendars(); }
+    if (active) {
+      stop(); active = true; createFrame(); void loadAccounts();
+      if (options.surface !== 'page' || config.accountIds.length) void discoverCalendars();
+      else notice('Choose a connected personal account in Settings.');
+    }
     else sendConfig();
+    return true;
   },
   config: () => config, command,
   context() {

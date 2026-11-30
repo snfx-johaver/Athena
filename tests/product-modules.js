@@ -7,7 +7,7 @@ const os = require('node:os');
 const vm = require('node:vm');
 const { EventEmitter } = require('node:events');
 const { createRequire } = require('node:module');
-const { normalizeSelection, migrateSelection, seedModuleSelection } = require('../lib/productModules');
+const { DEFINITIONS, normalizeSelection, migrateSelection, seedModuleSelection } = require('../lib/productModules');
 const { applyCollectorSettings, connectionCollectorConfig } = require('../lib/serviceCollectorSettings');
 const { createProductModuleLifecycle } = require('../lib/productModuleLifecycle');
 const { routeRequirement, createProductModuleAdmission } = require('../lib/productModuleRoutes');
@@ -96,6 +96,7 @@ async function lifecycleCases() {
     ['media', ['curator-galaxy', 'agent-curator']],
     ['architecture', ['routing-flow', 'infrastructure']],
     ['home-automation', ['audi', 'home-assistant', 'unifi-cameras', 'system-security']],
+    ['communication', ['calendar', 'microsoft-todo', 'calls', 'agent-nexus']],
   ]) {
     await lifecycle.transition(moduleId, 'install');
     await lifecycle.transition(moduleId, 'enable');
@@ -607,10 +608,10 @@ async function moduleUiCases() {
   const button = action => descendants(node('modules-list').children[0])
     .find(child => child.getAttribute('aria-label') === `${action} TinyTubeQR`);
   await context.loadProductModules();
-  assert.equal(node('modules-list').children.length, 5);
+  assert.equal(node('modules-list').children.length, DEFINITIONS.length);
   assert(node('modules-list').children.every(card => card.tagName === 'article'));
   assert.equal(new Set(node('modules-list').children.map(card =>
-    descendants(card).find(child => child.tagName === 'img').src)).size, 5, 'each module has distinct dimensional artwork');
+    descendants(card).find(child => child.tagName === 'img').src)).size, DEFINITIONS.length, 'each module has distinct dimensional artwork');
   assert.equal(button('Install').children[0].tagName, 'svg', 'lifecycle buttons are graphical with accessible names');
   await button('Install').listeners.click();
   assert.equal(lifecycle.isEnabled('tubeqr'), false, 'install is not implicit enable');

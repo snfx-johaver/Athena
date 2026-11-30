@@ -1,0 +1,10 @@
+.communication-surface{width:100%;min-width:0;container-type:inline-size}
+.communication-surface>.frost-cc-panel,.communication-surface>section>.frost-cc-panel{width:100%;max-width:none;min-height:32rem}
+.communication-surface .frost-calendar-host,.communication-surface .frost-calendar-frame{height:min(78vh,64rem);min-height:32rem}
+.communication-surface .frost-native-toolbar{flex-wrap:wrap;gap:.5rem}
+.communication-surface :is(input,textarea,select){max-width:100%;font:inherit}
+.communication-surface :is(button,input,textarea,select):focus-visible{outline:2px solid var(--focus-ring,var(--accent));outline-offset:3px}
+.communication-board-tabs{display:flex;flex-wrap:wrap;gap:.5rem}
+.communication-board-tabs [role=tab]{flex:1;min-width:12rem}
+.communication-surface dialog{width:min(56rem,calc(100vw - 2rem));max-height:90dvh;overflow:auto}
+@media(max-width:600px){.communication-surface .frost-calendar-frame{min-height:28rem}.communication-surface>section{padding-inline:.5rem}}

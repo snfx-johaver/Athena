@@ -1,0 +1,437 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
+const express = require('express');
+const { createMailService, createMailRouter, validateMailRequest, validateDraft, MAX_ATTACHMENT } = require('../lib/communicationMail');
+const { createMailProviders, plain, PERSONAL_TENANT, CAPABILITIES } = require('../lib/communicationMailProviders');
+const { createAppleMailProvider } = require('../lib/communicationMailApple');
+const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
+const account = { id: '00000000-0000-4000-8000-000000000001', provider: 'microsoft', label: 'Synthetic personal account',
+  accessToken: 'synthetic-only-token', accountType: 'personal', tenantId: PERSONAL_TENANT, capabilities: ['mail'] };
+const context = { owner: 'synthetic-owner', assertCurrent() {} };
+const draft = () => ({ mode: 'new', to: ['recipient@example.test'], cc: [], bcc: ['private@example.test'],
+  subject: 'Exact synthetic subject', text: 'Exact synthetic body', attachments: [] });
+const mailInput = (operation, rest = {}) => ({ operation, accountId: account.id, ...rest });
+function fakeAccounts(value = account) {
+  return { list: async () => [{ id: value.id, provider: value.provider, label: value.label, capabilities: ['mail'] }],
+    withAccount: async (id, capability, work) => {
+      assert.equal(id, value.id); assert.equal(capability, 'mail'); return work(structuredClone(value));
+    } };
+}
+function fixtureProvider(execute) {
+  return { microsoft: { capabilities: CAPABILITIES,
+    execute: async (input, value, ctx) => input.operation === 'identity' ? { address: 'sender@example.test' } : execute(input, value, ctx) } };
+}
+
+test('bounded mail validation rejects header injection, arbitrary fields, attachment overflow and unknown operations', () => {
+  assert.equal(validateDraft(draft()).subject, 'Exact synthetic subject');
+  for (const invalid of [
+    { ...draft(), to: ['valid@example.test\r\nBcc: other@example.test'] },
+    { ...draft(), subject: 'hello\r\nX-Header: injected' },
+    { ...draft(), text: '💌'.repeat(100000) },
+    { ...draft(), mode: 'reply', messageId: undefined },
+    { ...draft(), attachments: [{ name: '..\\outside', contentType: 'text/plain', content: 'YQ==' }] },
+    { ...draft(), attachments: [{ name: 'large.bin', contentType: 'application/octet-stream',
+      content: Buffer.alloc(MAX_ATTACHMENT + 1).toString('base64') }] },
+  ]) assert.throws(() => validateDraft(invalid));
+  assert.throws(() => validateMailRequest(mailInput('send', { reviewId: '00000000-0000-4000-8000-000000000002', draft: draft() })));
+  assert.throws(() => validateMailRequest(mailInput('deleteEverything')));
+  assert.throws(() => validateMailRequest(mailInput('read', { messageId: 'id', url: 'https://other.invalid' })));
+});
+
+test('review is exact, owner/account bound, expiring, and consumed once even when dispatch times out', async () => {
+  let now = 1000000, dispatches = 0, forwarded;
+  const service = createMailService({ accounts: fakeAccounts(), now: () => now,
+    providers: fixtureProvider(async input => { dispatches++; forwarded = input; throw new Error('synthetic timeout'); }) });
+  const input = draft();
+  const review = await service.execute(mailInput('review', { draft: input }), context);
+  assert.deepEqual(review.draft, input);
+  assert.equal(review.from, 'sender@example.test');
+  input.text = 'Changed locally after review';
+  await assert.rejects(service.execute(mailInput('send', { reviewId: review.reviewId }), { ...context, owner: 'another-owner' }),
+    { code: 'mail-review-expired' });
+  assert.equal(dispatches, 0);
+  await assert.rejects(service.execute(mailInput('send', { reviewId: review.reviewId }), context),
+    { code: 'mail-write-unconfirmed-do-not-retry' });
+  assert.equal(forwarded.draft.text, 'Exact synthetic body');
+  await assert.rejects(service.execute(mailInput('send', { reviewId: review.reviewId }), context), { code: 'mail-review-expired' });
+  assert.equal(dispatches, 1);
+  const expired = await service.execute(mailInput('review', { draft: draft() }), context);
+  now += 300001;
+  await assert.rejects(service.execute(mailInput('send', { reviewId: expired.reviewId }), context), { code: 'mail-review-expired' });
+});
+
+test('concurrent sends admit only one reviewed dispatch and changed credentials invalidate approval', async () => {
+  const value = structuredClone(account);
+  let sent = 0;
+  const service = createMailService({ accounts: fakeAccounts(value), providers: fixtureProvider(async () => {
+    sent++; await new Promise(resolve => setTimeout(resolve, 5)); return { accepted: true };
+  }) });
+  const first = await service.execute(mailInput('review', { draft: draft() }), context);
+  value.accessToken = 'synthetic-refreshed-token';
+  await assert.rejects(service.execute(mailInput('send', { reviewId: first.reviewId }), context), { code: 'mail-review-expired' });
+  const second = await service.execute(mailInput('review', { draft: draft() }), context);
+  const results = await Promise.allSettled([service.execute(mailInput('send', { reviewId: second.reviewId }), context),
+    service.execute(mailInput('send', { reviewId: second.reviewId }), context)]);
+  assert.equal(results.filter(row => row.status === 'fulfilled').length, 1);
+  assert.equal(sent, 1);
+});
+
+test('Microsoft requires verified personal tenant before any network call', async () => {
+  let requests = 0;
+  const providers = createMailProviders({ fetchImpl: async () => { requests++; throw new Error('must not fetch'); } });
+  await assert.rejects(providers.microsoft.execute({ operation: 'folders' }, { ...account, tenantId: 'corporate-tenant' }, context),
+    { code: 'mail-personal-microsoft-required' });
+  await assert.rejects(providers.microsoft.execute({ operation: 'folders' }, { ...account, accountType: undefined }, context),
+    { code: 'mail-personal-microsoft-required' });
+  assert.equal(requests, 0);
+});
+
+test('Graph paged folder/messages reads bind continuations to exact account, filter and route', async () => {
+  const requests = [];
+  const providers = createMailProviders({ fetchImpl: async (url, init) => {
+    requests.push({ url, init });
+    assert.equal(init.redirect, 'error');
+    assert.equal(init.headers.Authorization, 'Bearer synthetic-only-token');
+    return json({ value: [{ id: 'm1', subject: 'Untrusted subject', from: { emailAddress: { address: 'sender@example.test' } },
+      receivedDateTime: '2026-01-01T10:00:00Z', isRead: false }],
+    '@odata.nextLink': 'https://graph.microsoft.com/v1.0/me/mailFolders/inbox/messages?$skiptoken=opaque' });
+  } });
+  const input = mailInput('list', { folderId: 'inbox', query: '', unread: false, sort: 'newest' });
+  const first = await providers.microsoft.execute(input, account, context);
+  assert.equal(first.messages[0].unread, true);
+  await providers.microsoft.execute({ ...input, cursor: first.nextCursor }, account, context);
+  assert.match(requests[1].url, /\$skiptoken=opaque/);
+  await assert.rejects(providers.microsoft.execute({ ...input, query: 'changed', cursor: first.nextCursor }, account, context),
+    { code: 'invalid-mail-cursor' });
+  await assert.rejects(providers.microsoft.execute({ ...input, cursor: first.nextCursor + 'bad' }, account, context));
+  assert.equal(requests.length, 2);
+});
+
+test('Graph sends exactly reviewed recipient/body/attachment JSON once and never follows attachment redirects', async () => {
+  const requests = [];
+  const providers = createMailProviders({ fetchImpl: async (url, init) => {
+    requests.push({ url, init });
+    if (url.endsWith('/sendMail')) return new Response(null, { status: 202 });
+    if (url.includes('/attachments/')) return json({ '@odata.type': '#microsoft.graph.referenceAttachment',
+      sourceUrl: 'https://outside.invalid/secret', size: 12 });
+    throw new Error('unexpected request');
+  } });
+  const value = draft(); value.attachments.push({ name: 'note.txt', contentType: 'text/plain', content: 'bm90ZQ==' });
+  await providers.microsoft.execute({ operation: 'send', draft: value }, account, context);
+  const sent = JSON.parse(requests[0].init.body);
+  assert.equal(sent.message.body.content, value.text);
+  assert.equal(sent.message.bccRecipients[0].emailAddress.address, 'private@example.test');
+  assert.equal(sent.message.attachments[0].contentBytes, 'bm90ZQ==');
+  await assert.rejects(providers.microsoft.execute({ operation: 'attachment', messageId: '../m', attachmentId: 'external' }, account, context),
+    { code: 'mail-attachment-unavailable' });
+  assert.equal(requests.length, 2);
+  assert.ok(requests.every(row => row.url.startsWith('https://graph.microsoft.com/v1.0/me/')));
+});
+
+test('Gmail search/labels are provider backed, header/body decode is bounded and remote HTML is rendered only as text', async () => {
+  const requests = [], googleAccount = { ...account, provider: 'google' };
+  const providers = createMailProviders({ fetchImpl: async (url, init) => {
+    requests.push({ url, init });
+    if (url.includes('/messages?')) return json({ messages: [{ id: 'google-m1' }], nextPageToken: 'opaque-token' });
+    if (url.includes('/messages/google-m1')) return json({ id: 'google-m1', internalDate: '1700000000000', labelIds: ['UNREAD'],
+      payload: { mimeType: 'text/html', headers: [{ name: 'Subject', value: '=?UTF-8?B?SGVsbG8=?=' },
+        { name: 'From', value: 'Synthetic <sender@example.test>' }],
+      body: { data: Buffer.from('<p>Safe text</p><img src="https://tracking.invalid/pixel"><script>steal()</script><form>hidden</form>').toString('base64url') } } });
+    throw new Error('unexpected request');
+  } });
+  const result = await providers.google.execute(mailInput('list', { folderId: 'INBOX', query: 'project', unread: true, sort: 'newest' }), googleAccount, context);
+  assert.equal(result.messages[0].subject, 'Hello');
+  assert.equal(result.messages[0].text.trim(), 'Safe text');
+  const url = new URL(requests[0].url);
+  assert.equal(url.searchParams.get('labelIds'), 'INBOX');
+  assert.equal(url.searchParams.get('q'), 'project is:unread');
+  assert.equal(requests.length, 2);
+  assert.ok(result.nextCursor);
+  assert.doesNotMatch(plain('<iframe src="https://outside.invalid"></iframe><p>Visible &amp; text</p>'), /iframe|outside/);
+  assert.match(plain('<p>Visible &amp; text</p>'), /Visible & text/);
+});
+
+test('Gmail MIME send preserves exact text, Bcc, safe binary attachment and never resolves local paths/URLs', async () => {
+  const requests = [];
+  const providers = createMailProviders({ fetchImpl: async (url, init) => {
+    requests.push({ url, init });
+    if (url.endsWith('/profile')) return json({ emailAddress: 'owner@example.test' });
+    if (url.endsWith('/messages/send')) return json({ id: 'accepted-google-message' });
+    throw new Error('unexpected request');
+  } });
+  const value = draft();
+  value.attachments.push({ name: 'receipt.txt', contentType: 'text/plain', content: 'b25seSB0ZXh0' });
+  await providers.google.execute({ operation: 'send', draft: value }, { ...account, provider: 'google' }, context);
+  const raw = Buffer.from(JSON.parse(requests[1].init.body).raw, 'base64url');
+  const parsed = await require('mailparser').simpleParser(raw);
+  assert.equal(parsed.from.value[0].address, 'owner@example.test');
+  assert.equal(parsed.bcc.value[0].address, 'private@example.test');
+  assert.equal(parsed.subject, value.subject);
+  assert.equal(parsed.text.trim(), value.text);
+  assert.equal(parsed.attachments[0].content.toString(), 'only text');
+  assert.equal(requests.length, 2);
+});
+
+test('Gmail save/update drafts, mark-read and archive verify provider receipts rather than treating null as success', async () => {
+  const requests = [];
+  let badReceipt = false;
+  const providers = createMailProviders({ fetchImpl: async (url, init) => {
+    requests.push({ url, init });
+    if (url.endsWith('/profile')) return json({ emailAddress: 'owner@example.test' });
+    if (url.includes('/drafts')) return json({ id: 'draft-1' });
+    if (url.endsWith('/modify')) return json(badReceipt ? {} : { id: 'm1', labelIds: ['SENT'] });
+    throw new Error('unexpected request');
+  } });
+  const value = { ...account, provider: 'google' };
+  const created = await providers.google.execute({ operation: 'saveDraft', draft: draft() }, value, context);
+  assert.equal(created.draftId, 'draft-1');
+  await providers.google.execute({ operation: 'saveDraft', draft: { ...draft(), draftId: 'draft-1' } }, value, context);
+  assert.equal(requests.find(row => row.url.endsWith('/drafts/draft-1')).init.method, 'PUT');
+  await providers.google.execute({ operation: 'mark', messageId: 'm1', unread: false }, value, context);
+  await providers.google.execute({ operation: 'move', messageId: 'm1', destination: 'ARCHIVE' }, value, context);
+  badReceipt = true;
+  await assert.rejects(providers.google.execute({ operation: 'mark', messageId: 'm1', unread: false }, value, context),
+    { code: 'mail-write-not-confirmed' });
+});
+
+test('Graph forward removes unreviewed original attachments and patches exact text before sending', async () => {
+  const requests = [], value = { ...draft(), mode: 'forward', messageId: 'original-1' };
+  const providers = createMailProviders({ fetchImpl: async (url, init) => {
+    requests.push({ url, init });
+    if (url.endsWith('/createForward')) return json({ id: 'new-draft' }, 201);
+    if (url.endsWith('/attachments?$top=30&$select=id')) return json({ value: [{ id: 'original-file' }] });
+    if (init.method === 'PATCH') return json({ id: 'new-draft', ...JSON.parse(init.body) });
+    if (init.method === 'DELETE') return new Response(null, { status: 204 });
+    if (url.endsWith('/send')) return new Response(null, { status: 202 });
+    throw new Error('unexpected request');
+  } });
+  await providers.microsoft.execute({ operation: 'send', draft: value }, account, context);
+  assert.deepEqual(requests.map(row => row.init.method), ['POST', 'GET', 'PATCH', 'DELETE', 'POST']);
+  const changed = JSON.parse(requests[2].init.body);
+  assert.equal(changed.body.content, value.text);
+  assert.equal(changed.subject, value.subject);
+  assert.equal(requests[4].url, 'https://graph.microsoft.com/v1.0/me/messages/new-draft/send');
+});
+
+test('iCloud uses only fixed TLS endpoints, UID-validity message IDs and explicit flag writes', async () => {
+  const calls = [];
+  class ImapFlow {
+    constructor(config) {
+      calls.push(['imap', config]); this.mailbox = { uidValidity: 42n, exists: 1 };
+    }
+    async connect() {}
+    async list() { return [{ path: 'INBOX', name: 'Inbox', flags: new Set(), specialUse: '\\Inbox' }]; }
+    async getMailboxLock() { return { release() {} }; }
+    async fetchOne(_uid, query) {
+      return query.size ? { size: 200 } : { source: Buffer.from('synthetic raw'),
+        flags: new Set(), internalDate: new Date('2026-01-01T00:00:00Z') };
+    }
+    async messageFlagsAdd(uid, flags, options) { calls.push(['flags', uid, flags, options]); return true; }
+    async logout() {}
+    close() {}
+  }
+  const provider = createAppleMailProvider({ ImapFlow, nodemailer: {}, simpleParser: async () => ({
+    subject: 'Synthetic Apple email', text: 'Text only', from: { value: [{ address: 'sender@example.test' }] }, attachments: [],
+  }) });
+  const value = { ...account, provider: 'apple', apple: { username: 'owner@icloud.com', password: 'synthetic-app-password' } };
+  const read = await provider.execute({ operation: 'read', messageId: '42:7', folderId: 'INBOX' }, value, context);
+  assert.equal(read.message.id, '42:7');
+  assert.equal(read.message.unread, true);
+  await provider.execute({ operation: 'mark', messageId: '42:7', folderId: 'INBOX', unread: false }, value, context);
+  assert.deepEqual(calls.find(row => row[0] === 'flags').slice(1), [7, ['\\Seen'], { uid: true }]);
+  assert.equal(calls[0][1].host, 'imap.mail.me.com');
+  assert.equal(calls[0][1].secure, true);
+  assert.equal(calls[0][1].tls.rejectUnauthorized, true);
+  await assert.rejects(provider.execute({ operation: 'read', messageId: '41:7', folderId: 'INBOX' }, value, context),
+    { code: 'mail-message-changed' });
+});
+
+test('iCloud SMTP requires STARTTLS and full recipient acceptance and reports Sent-copy failure without another send', async () => {
+  const calls = [];
+  class ImapFlow {
+    constructor() { this.mailbox = { uidValidity: 42n, exists: 0 }; }
+    async connect() {}
+    async list() { return [{ path: 'INBOX', specialUse: '\\Inbox', flags: new Set() },
+      { path: 'Sent Messages', specialUse: '\\Sent', flags: new Set() }]; }
+    async getMailboxLock() { return { release() {} }; }
+    async append() { calls.push(['append']); throw new Error('synthetic sent-copy timeout'); }
+    async logout() {}
+    close() {}
+  }
+  const nodemailer = { createTransport(config) {
+    calls.push(['smtp', config]);
+    return { async sendMail(mail) {
+      calls.push(['send', mail]);
+      return { accepted: ['recipient@example.test', 'private@example.test'], rejected: [],
+        messageId: '<synthetic-message@example.test>' };
+    }, close() {} };
+  } };
+  const provider = createAppleMailProvider({ ImapFlow, nodemailer, simpleParser: async () => ({}) });
+  const value = { ...account, provider: 'apple', apple: { username: 'owner@icloud.com', password: 'synthetic-only' } };
+  const result = await provider.execute({ operation: 'send', draft: draft() }, value, context);
+  const smtp = calls.find(row => row[0] === 'smtp')[1];
+  assert.equal(smtp.host, 'smtp.mail.me.com'); assert.equal(smtp.requireTLS, true);
+  assert.equal(smtp.port, 587); assert.equal(smtp.tls.rejectUnauthorized, true);
+  assert.equal(calls.filter(row => row[0] === 'send').length, 1);
+  assert.equal(result.accepted, true); assert.equal(result.sentCopySaved, false);
+  assert.match(result.note, /Do not resend/);
+});
+
+test('iCloud saved reply replacement keeps the exact reference and locks the saved draft mailbox, not Inbox', async () => {
+  const calls = [];
+  class ImapFlow {
+    constructor() { this.mailbox = { uidValidity: 42n, exists: 1 }; }
+    async connect() {}
+    async list() { return [{ path: 'INBOX', specialUse: '\\Inbox', flags: new Set() },
+      { path: 'Drafts', specialUse: '\\Drafts', flags: new Set() }, { path: 'Trash', specialUse: '\\Trash', flags: new Set() }]; }
+    async getMailboxLock(folder) { calls.push(['lock', folder]); this.mailbox.uidValidity = folder === 'Drafts' ? 99n : 42n; return { release() {} }; }
+    async append(folder, source) { calls.push(['append', folder, source]); return { uid: 2, uidValidity: 99n }; }
+    async messageMove(uid, target) { calls.push(['move', uid, target]); return true; }
+    async logout() {}
+    close() {}
+  }
+  const provider = createAppleMailProvider({ ImapFlow, nodemailer: {}, simpleParser: async () => { throw new Error('must not refetch original in wrong folder'); } });
+  const value = { ...account, provider: 'apple', apple: { username: 'owner@icloud.com', password: 'synthetic-only' } };
+  const saved = await provider.execute({ operation: 'saveDraft', draft: { ...draft(), mode: 'reply',
+    messageId: '42:7', draftId: '99:1', folderId: 'Drafts', inReplyTo: '<original@example.test>' } }, value, context);
+  assert.equal(saved.draftId, '99:2'); assert.equal(saved.folderId, 'Drafts');
+  assert.deepEqual(calls.find(row => row[0] === 'lock'), ['lock', 'Drafts']);
+  assert.deepEqual(calls.find(row => row[0] === 'move'), ['move', 1, 'Trash']);
+  const parsed = await require('mailparser').simpleParser(calls.find(row => row[0] === 'append')[2]);
+  assert.equal(parsed.inReplyTo, '<original@example.test>');
+  assert.equal(parsed.bcc.value[0].address, 'private@example.test');
+});
+
+test('Email router enforces Athena sessions and projects only safe errors without credentials', async () => {
+  let calls = 0;
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => {
+    if (req.headers['x-synthetic-auth'] === 'yes') req.session = { authenticated: true, username: 'owner', createdAt: Date.now() };
+    if (req.headers['x-synthetic-native'] === 'yes') req.communicationActor = 'openclaw';
+    next();
+  });
+  app.use('/mail', createMailRouter({ service: { async execute(input, ctx) {
+    calls++; assert.equal(ctx.owner, 'owner');
+    if (input.operation === 'accounts') return { source: 'communication-mail', operation: 'accounts', accounts: [] };
+    throw new Error('secret synthetic credential must not leak');
+  } } }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/mail`;
+  try {
+    const denied = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"operation":"accounts"}' });
+    assert.equal(denied.status, 401); assert.equal(calls, 0);
+    const nativeDenied = await fetch(url, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-synthetic-native': 'yes' }, body: '{"operation":"accounts"}' });
+    assert.equal(nativeDenied.status, 401); assert.equal(calls, 0);
+    const allowed = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-synthetic-auth': 'yes' },
+      body: '{"operation":"accounts"}' });
+    assert.equal(allowed.status, 200); assert.equal(allowed.headers.get('cache-control'), 'no-store, private');
+    const failure = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-synthetic-auth': 'yes' },
+      body: '{"operation":"read"}' });
+    assert.equal(failure.status, 502); assert.doesNotMatch(await failure.text(), /credential|secret/);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+test('explicit Email owner resolver admits authenticated native actors without creating browser sessions and fails closed otherwise', async () => {
+  const owners = [], resolved = [];
+  const app = express(); app.use(express.json());
+  app.use((req, _res, next) => {
+    if (req.headers['x-synthetic-auth'] === 'yes') req.session = { authenticated: true, username: 'browser-owner' };
+    if (req.headers['x-synthetic-native'] === 'yes') req.communicationActor = 'openclaw';
+    next();
+  });
+  app.use('/mail', createMailRouter({
+    owner(req) {
+      resolved.push(req);
+      if (req.communicationActor === 'openclaw') return 'native:communication';
+      if (req.headers['x-synthetic-invalid-owner'] === 'blank') return '   ';
+      return req.session?.authenticated ? req.session.username : null;
+    },
+    service: { async execute(input, ctx) {
+      owners.push(ctx.owner);
+      return { source: 'communication-mail', operation: input.operation, accounts: [] };
+    } },
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  const url = `http://127.0.0.1:${server.address().port}/mail`;
+  const post = headers => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+    body: '{"operation":"accounts","communicationActor":"openclaw"}' });
+  try {
+    const denied = await post({});
+    assert.equal(denied.status, 401); assert.equal(owners.length, 0);
+    const native = await post({ 'x-synthetic-native': 'yes' });
+    assert.equal(native.status, 200);
+    assert.equal(resolved[1].session, undefined);
+    assert.deepEqual(owners, ['native:communication']);
+    const browser = await post({ 'x-synthetic-auth': 'yes' });
+    assert.equal(browser.status, 200);
+    assert.deepEqual(owners, ['native:communication', 'browser-owner']);
+    const invalid = await post({ 'x-synthetic-invalid-owner': 'blank' });
+    assert.equal(invalid.status, 401); assert.equal(owners.length, 2);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+
+function mailDom() {
+  const dom = fixtureDom();
+  const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const source = (read('public/js/frost/widgetIcons.js') + '\n' + read('public/js/communication/mail.js'))
+    .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+  const exports = new Function(...Object.keys(dom.globals), source + '\nreturn { createMailView, replyMailDraft };')(...Object.values(dom.globals));
+  return { ...dom, ...exports };
+}
+
+test('shared Email UI uses injected transport, plain text, reply-all recipients and exact review before single send', async () => {
+  const dom = mailDom(), calls = [];
+  const message = { id: 'm1', subject: '<img src=x onerror=alert(1)>', from: [{ address: 'sender@example.test' }],
+    to: [{ address: 'owner@example.test' }, { address: 'other@example.test' }], cc: [{ address: 'copy@example.test' }],
+    date: '2026-01-01T00:00:00Z', text: '<script>untrusted text</script>', unread: true, attachments: [] };
+  const view = dom.createMailView({ document: dom.document, request: async input => {
+    calls.push(structuredClone(input));
+    const response = { source: 'communication-mail', operation: input.operation };
+    if (input.operation === 'accounts') return { ...response, accounts: [{ id: account.id, provider: 'microsoft',
+      address: 'owner@example.test', label: 'Personal', capabilities: CAPABILITIES }] };
+    if (input.operation === 'folders') return { ...response, folders: [{ id: 'inbox', name: 'Inbox' }], nextCursor: null };
+    if (input.operation === 'list') return { ...response, messages: [message], nextCursor: null };
+    if (input.operation === 'read') return { ...response, message };
+    if (input.operation === 'review') return { ...response, from: 'owner@example.test', reviewId: 'review-once', draft: structuredClone(input.draft) };
+    if (input.operation === 'send') throw new Error('synthetic ambiguous network failure');
+    throw new Error('unexpected operation');
+  } });
+  dom.document.body.append(view.element); view.start(); await settle();
+  assert.equal(calls[0].operation, 'accounts');
+  dom.button(view.element, message.subject).fire('click'); await settle();
+  assert.match(view.element.textContent, /<script>untrusted text<\/script>/);
+  assert.equal(view.element.querySelectorAll('iframe,img,script').length, 0);
+  dom.button(view.element, 'Reply all').fire('click');
+  assert.equal(dom.button(view.element, 'Send this exact email'), null);
+  assert.equal(view.element.querySelector('[aria-label="To"]').value, 'sender@example.test, other@example.test');
+  dom.button(view.element, 'Review before sending').fire('click'); await settle();
+  assert.deepEqual(calls.find(row => row.operation === 'review').draft.to, ['sender@example.test', 'other@example.test']);
+  const send = dom.button(view.element, 'Send this exact email');
+  send.fire('click'); await settle(); send.fire('click'); await settle();
+  assert.equal(calls.filter(row => row.operation === 'send').length, 1);
+  assert.match(view.element.textContent, /Do not resend/);
+  view.stop();
+  assert.doesNotMatch(view.element.textContent, /untrusted text/);
+});
+
+test('stopped shared Email view rejects late provider data and never starts another request', async () => {
+  const dom = mailDom();
+  let complete, calls = 0;
+  const view = dom.createMailView({ document: dom.document, request: async () => {
+    calls++;
+    return new Promise(resolve => { complete = resolve; });
+  } });
+  dom.document.body.append(view.element); view.start(); view.stop();
+  complete({ source: 'communication-mail', operation: 'accounts', accounts: [{ id: account.id, provider: 'microsoft',
+    label: 'Must not appear', capabilities: CAPABILITIES }] });
+  await settle();
+  assert.equal(calls, 1); assert.doesNotMatch(view.element.textContent, /Must not appear/);
+});

@@ -672,7 +672,8 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
         preview.dataset.state = report.state;
         const heading = document.createElement('div');
         heading.className = 'frost-cc-agent-report-heading';
-        heading.append(text('strong', '', report.domain), text('span', 'frost-cc-agent-report-state',
+        if (key !== 'nexus') heading.append(text('strong', '', report.domain));
+        heading.append(text('span', 'frost-cc-agent-report-state',
           { unverified: 'Unverified', stale: 'Stale assessment', partial: 'Source gaps', current: 'Dated assessment' }[report.state]));
         preview.append(heading, text('p', 'frost-cc-agent-headline', report.headline));
         if (report.kpis.length) {

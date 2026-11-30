@@ -1,0 +1,124 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { createCommunicationCalendarService, validateEvent } = require('../lib/communicationCalendar');
+let passed = 0;
+const check = async (name, run) => { await run(); console.log('  passed: ' + name); passed++; };
+const change = { summary: 'Personal appointment', description: 'Reviewed notes', location: 'Home',
+  start: { dateTime: '2026-07-01T10:00:00Z' }, end: { dateTime: '2026-07-01T11:00:00Z' } };
+const googleEvent = (overrides = {}) => ({ id: 'event-1', status: 'confirmed', etag: '"revision-1"', ...change, ...overrides });
+const graphEvent = (overrides = {}) => ({ id: 'event-1', '@odata.etag': 'W/"revision-1"',
+  subject: change.summary, body: { contentType: 'text', content: change.description },
+  location: { displayName: change.location }, isAllDay: false, isCancelled: false,
+  start: { dateTime: '2026-07-01T10:00:00', timeZone: 'UTC' },
+  end: { dateTime: '2026-07-01T11:00:00', timeZone: 'UTC' }, ...overrides });
+const reply = (value, status = 200) => new Response(status === 204 ? null : JSON.stringify(value), {
+  status, headers: { 'Content-Type': 'application/json' },
+});
+function fixture(provider, respond) {
+  const requests = [];
+  const accounts = { list: async () => [{ id: 'personal', provider, capabilities: ['calendar'] }],
+    withAccount: async (id, capability, callback) => {
+      assert.equal(id, 'personal'); assert.equal(capability, 'calendar');
+      return callback({ id, provider, accessToken: 'synthetic-access' });
+    } };
+  const service = createCommunicationCalendarService({ accounts, fetchImpl: async (url, init) => {
+    requests.push({ url: new URL(url), ...init });
+    return respond(new URL(url), init, requests.length);
+  } });
+  return { requests, execute: input => service.execute({ accountId: 'personal', calendarId: 'primary', ...input }) };
+}
+
+async function main() {
+  await check('Calendar validation rejects impossible dates, mixed types and backwards intervals before provider access', async () => {
+    for (const event of [{ ...change, summary: '' }, { ...change, start: { date: '2026-02-31' }, end: { date: '2026-03-05' } },
+      { ...change, start: { dateTime: '2026-02-31T10:00:00Z' } },
+      { ...change, start: { dateTime: '2026-07-01T24:00:00Z' }, end: { dateTime: '2026-07-03T00:00:00Z' } },
+      { ...change, end: change.start }, { ...change, end: { date: '2026-07-02' } },
+      { ...change, attendees: [] }]) assert.throws(() => validateEvent(event));
+    validateEvent({ ...change, start: { date: '2028-02-29' }, end: { date: '2028-03-01' } });
+    const f = fixture('google', () => { throw new Error('unexpected provider call'); });
+    await assert.rejects(f.execute({ operation: 'create', event: change }), /confirm/);
+    await assert.rejects(f.execute({ operation: 'events', start: '2026-01-01', end: '2026-12-01' }), /93/);
+    assert.equal(f.requests.length, 0);
+  });
+  await check('calendar discovery follows real pages and scopes identical calendar IDs to each connected account', async () => {
+    const f = fixture('google', (_url, _init, number) => reply({ items: [{
+      id: number === 1 ? 'primary' : 'secondary', summary: 'Personal', accessRole: 'owner',
+    }], ...(number === 1 ? { nextPageToken: 'next-page' } : {}) }));
+    const result = await f.execute({ operation: 'calendars' });
+    assert.equal(result.calendars.length, 2);
+    assert.equal(result.calendars[0].accountId, 'personal');
+    assert.equal(result.calendars[0].canEdit, true);
+    assert.equal(f.requests[1].url.pathname, '/calendar/v3/users/me/calendarList');
+    assert.equal(f.requests[1].url.searchParams.get('pageToken'), 'next-page');
+    assert.equal(result.complete, true);
+  });
+  await check('foreign continuations and exhausted pages fail rather than returning success-shaped partial results', async () => {
+    const foreign = fixture('microsoft', () => reply({ value: [], '@odata.nextLink': 'https://elsewhere.invalid/v1.0/me/calendars' }));
+    await assert.rejects(foreign.execute({ operation: 'calendars' }), /continuation/);
+    assert.equal(foreign.requests.length, 1);
+    const endless = fixture('google', (_url, _init, number) => reply({ items: [], nextPageToken: String(number) }));
+    await assert.rejects(endless.execute({ operation: 'calendars' }), /bounded/);
+    assert.equal(endless.requests.length, 10);
+  });
+  await check('Google creation and revision-conditional update verify every intended field through a separate read', async () => {
+    for (const operation of ['create', 'update']) {
+      const f = fixture('google', () => reply(googleEvent()));
+      const result = await f.execute({ operation, confirmed: true, event: change,
+        ...(operation === 'update' ? { eventId: 'event-1', revision: '"revision-1"' } : {}) });
+      assert.equal(result.verified, true);
+      assert.equal(result.event.canEdit, true);
+      const write = f.requests.find(request => request.method !== 'GET');
+      assert.equal(write.method, operation === 'create' ? 'POST' : 'PATCH');
+      assert.deepEqual(JSON.parse(write.body), change);
+      assert.equal(write.headers['If-Match'], operation === 'update' ? '"revision-1"' : undefined);
+      assert.equal(f.requests.at(-1).method, 'GET');
+    }
+  });
+  await check('description mismatch and uncertain provider acceptance never claim a confirmed change or retry it', async () => {
+    const mismatch = fixture('google', (_url, _init, number) => reply(googleEvent(number > 1 ? { description: 'Different notes' } : {})));
+    await assert.rejects(mismatch.execute({ operation: 'create', confirmed: true, event: change }), /readback/);
+    assert.equal(mismatch.requests.filter(request => request.method === 'POST').length, 1);
+    const uncertain = fixture('google', () => { throw new Error('connection lost after dispatch'); });
+    await assert.rejects(uncertain.execute({ operation: 'create', confirmed: true, event: change }), /connection lost/);
+    assert.equal(uncertain.requests.length, 1);
+  });
+  await check('Graph changes retain UTC instants and require real conditional revisions, not a local content digest', async () => {
+    const f = fixture('microsoft', () => reply(graphEvent()));
+    const result = await f.execute({ operation: 'update', eventId: 'event-1', revision: 'W/"revision-1"',
+      confirmed: true, event: change });
+    assert.equal(result.verified, true);
+    const write = f.requests.find(request => request.method === 'PATCH');
+    assert.equal(write.headers['If-Match'], 'W/"revision-1"');
+    assert.deepEqual(JSON.parse(write.body).start, { dateTime: '2026-07-01T10:00:00.000', timeZone: 'UTC' });
+    const missing = fixture('microsoft', () => reply(graphEvent({ '@odata.etag': undefined })));
+    const current = await missing.execute({ operation: 'event', eventId: 'event-1' });
+    assert.equal(current.event.canEdit, false, 'a content digest cannot advertise conditional-write support');
+    await assert.rejects(missing.execute({ operation: 'delete', eventId: 'event-1', revision: current.event.revision,
+      confirmed: true }), /conditional event revision/);
+    assert.equal(missing.requests.every(request => request.method === 'GET'), true);
+  });
+  await check('changed revisions and provider precondition failures cannot delete or overwrite a concurrent event', async () => {
+    const changed = fixture('google', () => reply(googleEvent()));
+    await assert.rejects(changed.execute({ operation: 'delete', eventId: 'event-1', revision: '"obsolete"', confirmed: true }), /changed/);
+    assert.equal(changed.requests.length, 1);
+    const conflict = fixture('google', (_url, init) => reply(googleEvent(), init.method === 'PATCH' ? 412 : 200));
+    await assert.rejects(conflict.execute({ operation: 'update', eventId: 'event-1', revision: '"revision-1"',
+      confirmed: true, event: change }), /changed at the provider/);
+    assert.equal(conflict.requests.length, 2);
+  });
+  await check('deletion requires independent missing/tombstone readback and never retries a mismatched deletion', async () => {
+    for (const survives of [false, true]) {
+      const f = fixture('google', (_url, init, number) => init.method === 'DELETE' ? reply(null, 204)
+        : reply(googleEvent(), number === 3 && !survives ? 404 : 200));
+      const operation = f.execute({ operation: 'delete', eventId: 'event-1', revision: '"revision-1"', confirmed: true });
+      if (survives) await assert.rejects(operation, /readback/);
+      else assert.equal((await operation).verified, true);
+      assert.equal(f.requests.filter(request => request.method === 'DELETE').length, 1);
+      assert.equal(f.requests.at(-1).method, 'GET');
+    }
+  });
+  console.log(`\n${passed} Communication Calendar checks passed.`);
+}
+main().catch(error => { console.error(error); process.exitCode = 1; });

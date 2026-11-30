@@ -885,6 +885,9 @@ const snapshot = {
       assert.match(panel.text, /Inspect fixture detail/);
       assert.doesNotMatch(panel.text, /Preserved ungrouped history/);
       assert.doesNotMatch(panel.text, /Unattributed fixture action/);
+      const descendants = element => [element, ...element.children.flatMap(descendants)];
+      assert.equal(descendants(panel).filter(element => element.className === 'frost-cc-agent-report-heading')
+        .some(heading => /\b(?:Private|Work)\b/.test(heading.text)), false);
       assert.equal((await widgets.refreshWidget('agent-nexus')).status, 'rendered');
       for (const invalid of [null, {}, { agent_key: '' }, { agent_key: 0 }, { agent_key: [] }]) {
         boards = [grouped, invalid];
@@ -1054,7 +1057,7 @@ const snapshot = {
     assert.match(universe, /<h3>Grid universe<\/h3>/);
     assert.match(universe, /aria-label="Grid star map\./);
     assert.match(admin, /title: '<p>Architecture<\/p>'/);
-    assert.match(admin, /const pageTemplateNames = \{ architecture: 'Architecture', kometa: 'Media', heart: 'Home' \}/);
+    assert.match(admin, /const pageTemplateNames = \{ architecture: 'Architecture', kometa: 'Media', heart: 'Home'(?:,|\s*\})/);
     assert.match(admin, /page\.label = pageDisplayLabel\(page\.label, page\.template\)/);
     assert.match(admin, /custom-block-header h3'\)\.textContent/);
     assert.match(admin, /pageTemplateName\(template\)/);
@@ -1190,7 +1193,7 @@ const snapshot = {
     const host = { closest: () => section };
     const state = { loaded: false, employeeViews: {} };
     const sandbox = { window: { SNFXBoardProducts: products, location: { search: '?frostTab=keeper', hash: '#page-board-123' } },
-      document: { querySelectorAll: () => [host] }, URLSearchParams, encodeURIComponent, console,
+      document: { querySelectorAll: selector => selector === '.custom-body--command' ? [host] : [] }, URLSearchParams, encodeURIComponent, console,
       frostState: state, frostRenderCockpit() { events.push('render'); },
       frostScheduleActionRefresh() {}, frostScheduleBoardRefresh() {}, frostPaintArchitectureActions() {},
       fetch: async url => ({ ok: true, json: async () => url.endsWith('/boards')

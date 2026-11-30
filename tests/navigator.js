@@ -1294,8 +1294,9 @@ test('native request controls preserve composer drafts, bind current journey ide
   const composer = dom.document.createElement('input');
   dom.document.body.append(composer);
   const f = fixture();
-  let id = 'native-request-conversation', requests = 0, proposals = 0, pause = false, release;
+  let id = 'native-request-conversation', requests = 0, proposals = 0, pause = false, release, calendarAvailable = false;
   const widget = createNavigatorWidget({ document: dom.document, conversation: () => ({ id }),
+    calendarAvailable: () => calendarAvailable,
     propose(text) { proposals++; return draftNavigatorRequest(composer, text); },
     fetch: async (_url, init) => {
       requests++;
@@ -1310,11 +1311,17 @@ test('native request controls preserve composer drafts, bind current journey ide
   widget.start(); await settle();
   click('Ask Frost to monitor');
   assert.equal(proposals, 0, 'monitoring requires a journey');
+  assert.equal(dom.button(widget.element, "Build today's Day Path through Frost").hidden, true);
+  click("Build today's Day Path through Frost");
+  assert.equal(proposals, 0, 'a disabled module cannot prepare calendar requests');
+  calendarAvailable = true;
+  await widget.refresh();
   click("Build today's Day Path through Frost");
   assert.equal(proposals, 1, 'source retrieval can be requested before there is a journey');
-  assert.match(composer.value, /existing authorized native M365/);
+  assert.match(composer.value, /existing authorized native Calendar/);
+  assert.match(composer.value, /Google, Microsoft or Apple/);
   assert.equal(reference().journeyId, null);
-  assert.equal(requests, 1, 'a draft must not fetch calendar data or execute a tool');
+  assert.equal(requests, 2, 'a draft must not fetch calendar data or execute a tool');
   const saved = composer.value;
   click("Build today's Day Path through Frost");
   assert.equal(composer.value, saved, 'the existing user draft must survive a second request');
