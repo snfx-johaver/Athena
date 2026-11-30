@@ -152,7 +152,7 @@ check('metric helpers preserve unavailable values rather than inventing zero', (
 });
 
 check('widget routes are authenticated and widget writes are CSRF protected', () => {
-  assert.match(server, /app\.get\('\/api\/frost\/widgets', requireAuth,/);
+  assert.match(server, /app\.get\(\['\/api\/frost\/widgets', '\/api\/admin\/frost\/widgets'\], requireAuth,/);
   assert.match(server, /app\.get\('\/api\/frost\/widgets\/data', requireAuth,/);
   assert.match(server, /app\.get\('\/api\/frost\/widgets\/market', requireAuth,/);
   assert.match(server, /app\.put\('\/api\/admin\/frost\/widgets', requireAuth, verifyCsrf,/);
@@ -193,7 +193,7 @@ check('Home Assistant coordinator activation is an independent default-off serve
   assert.strictEqual(resolveHomeAssistantEnabled(undefined), false);
   assert.strictEqual(resolveHomeAssistantEnabled('true'), true);
   assert.strictEqual(resolveHomeAssistantEnabled('false', 'true'), false);
-  assert.match(server, /homeAssistantEnabled:\s*resolveHomeAssistantCoordinatorEnabled\(\s*process\.env\.FROST_HOME_ASSISTANT_COORDINATOR_ENABLED/);
+  assert.match(server, /homeAssistantEnabled:\s*productModules\.isEnabled\('home-automation'\) && resolveHomeAssistantCoordinatorEnabled\(\s*process\.env\.FROST_HOME_ASSISTANT_COORDINATOR_ENABLED/);
 });
 
 check('Browser Tasks coordinator activation is an independent default-off server flag', () => {
@@ -220,7 +220,7 @@ check('System Security coordinator activation is an independent default-off serv
   assert.strictEqual(resolveSystemSecurityEnabled(undefined), false);
   assert.strictEqual(resolveSystemSecurityEnabled('true'), true);
   assert.strictEqual(resolveSystemSecurityEnabled('false', 'true'), false);
-  assert.match(server, /systemSecurityEnabled:\s*resolveSystemSecurityCoordinatorEnabled\(\s*process\.env\.FROST_SYSTEM_SECURITY_COORDINATOR_ENABLED/);
+  assert.match(server, /systemSecurityEnabled:\s*productModules\.isEnabled\('home-automation'\) && resolveSystemSecurityCoordinatorEnabled\(\s*process\.env\.FROST_SYSTEM_SECURITY_COORDINATOR_ENABLED/);
 });
 
 check('System Routing coordinator activation is an independent default-off server flag', () => {
@@ -968,6 +968,15 @@ check('browser task creation rejects invalid initial URLs before ownership looku
   };
   const first = await isolated.exports.buildWidgetData(options);
   const second = await isolated.exports.buildWidgetData(options);
+  const disabledHome = await isolated.exports.buildWidgetData({
+    ...options, includeHomeAutomation: false,
+    homeAssistant: { ...options.homeAssistant, listTools: () => assert.fail('disabled household source was read') },
+  });
+  check('disabling Home Automation skips household reads without losing infrastructure or GitHub', () => {
+    assert.strictEqual(disabledHome.homeAssistant.status, 'Disabled');
+    assert.strictEqual(disabledHome.infrastructure.synology.cpuPercent, 9);
+    assert.strictEqual(disabledHome.github.openPullRequests, 123);
+  });
   check('repeated aggregate polls preserve external NAS values when MCP has no metrics', () => {
     assert.deepStrictEqual(first.infrastructure.synology, second.infrastructure.synology);
     assert.strictEqual(second.infrastructure.synology.cpuPercent, 9);

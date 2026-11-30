@@ -1633,7 +1633,12 @@ app.use('/api/frost/calls', requireAuth, verifyCsrfUnsafe, createAdministratorGu
   }),
   onError: details => logger.warn('app', 'Frost Calls operation failed', details),
 }));
+const cameraLiveStreams = require('./lib/cameraLiveStreams').createCameraLiveStreams({
+  onError: details => logger.warn('app', 'Camera stream operation failed', details),
+});
 app.use('/api/frost/cameras', requireAuth, verifyCsrfUnsafe, createUnifiCameraRouter({
+  streams: cameraLiveStreams,
+  enabled: () => productModules.isEnabled('home-automation'),
   connect: () => connectGateway({
     env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
     scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena native UniFi camera viewer',
@@ -2791,10 +2796,12 @@ function frostEnabledWidgetIds(settings = normalizeSettingsStore(readJSON('setti
   return resolveWeatherConfig(integrations).enabled ? enabled : enabled.filter(id => id !== 'weather');
 }
 
-app.get('/api/frost/widgets', requireAuth, (req, res) => {
+app.get(['/api/frost/widgets', '/api/admin/frost/widgets'], requireAuth, (req, res) => {
   const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
   const enabled = frostEnabledWidgetIds(settings);
   const widgetSettings = settings.frostWidgets || {};
+  const configurationView = req.path === '/api/admin/frost/widgets';
+  const catalogEnabled = configurationView ? normalizeWidgetIds(widgetSettings.enabled) : enabled;
   const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
   const weather = resolveWeatherConfig(integrations);
   const storedGithubToken = decrypt(String(widgetSettings.githubTokenEncrypted || ''));
@@ -2812,8 +2819,10 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
   res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
   res.set('Vary', 'Cookie');
   res.json({
-    catalog: publicWidgetCatalog(enabled, assistantDisplayText).filter(item => productModules.widgetEnabled(item.id)),
-    enabled,
+    catalog: publicWidgetCatalog(catalogEnabled, assistantDisplayText).filter(item => configurationView
+      ? productModules.widgetInstalled(item.id) : productModules.widgetEnabled(item.id)),
+    enabled: catalogEnabled,
+    modules: productModules.snapshot().modules,
     presentation: {
       type: WIDGET_PRESENTATION_TYPE,
       version: WIDGET_PRESENTATION_VERSION,
@@ -2826,7 +2835,7 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       weatherEnabled: resolveWeatherCoordinatorEnabled(
         process.env.FROST_WEATHER_COORDINATOR_ENABLED
       ),
-      homeAssistantEnabled: resolveHomeAssistantCoordinatorEnabled(
+      homeAssistantEnabled: productModules.isEnabled('home-automation') && resolveHomeAssistantCoordinatorEnabled(
         process.env.FROST_HOME_ASSISTANT_COORDINATOR_ENABLED
       ),
       browserTasksEnabled: resolveBrowserTasksCoordinatorEnabled(
@@ -2835,7 +2844,7 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       aiRequestFlowEnabled: resolveAiRequestFlowCoordinatorEnabled(
         process.env.FROST_AI_REQUEST_FLOW_COORDINATOR_ENABLED
       ),
-      systemSecurityEnabled: resolveSystemSecurityCoordinatorEnabled(
+      systemSecurityEnabled: productModules.isEnabled('home-automation') && resolveSystemSecurityCoordinatorEnabled(
         process.env.FROST_SYSTEM_SECURITY_COORDINATOR_ENABLED
       ),
       routingFlowEnabled: resolveRoutingFlowCoordinatorEnabled(
@@ -2912,7 +2921,7 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       browserWorkerEnabled: resolveBrowserLifecycleEnabled(
         process.env.FROST_BROWSER_LIFECYCLE_PROJECTION_ENABLED
       ),
-      homeAssistantEnabled: resolveHomeAssistantLifecycleEnabled(
+      homeAssistantEnabled: productModules.isEnabled('home-automation') && resolveHomeAssistantLifecycleEnabled(
         process.env.FROST_HOME_ASSISTANT_LIFECYCLE_PROJECTION_ENABLED
       ),
     },
@@ -2923,7 +2932,7 @@ app.get('/api/frost/widgets', requireAuth, (req, res) => {
       browserWorkerEnabled: resolveBrowserLifecycleEnabled(
         process.env.FROST_BROWSER_LIFECYCLE_PROJECTION_ENABLED
       ),
-      homeAssistantEnabled: resolveHomeAssistantLifecycleEnabled(
+      homeAssistantEnabled: productModules.isEnabled('home-automation') && resolveHomeAssistantLifecycleEnabled(
         process.env.FROST_HOME_ASSISTANT_LIFECYCLE_PROJECTION_ENABLED
       ),
     },
@@ -2967,11 +2976,25 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
     return res.status(400).json({ error: `Unknown widget id: ${unknown[0]}` });
   }
   const normalized = normalizeSettingsStore(readJSON('settings.json'));
-  const enabled = normalizeWidgetIds(req.body.enabled);
   const currentWidgetSettings = normalized.settings.frostWidgets || {};
+  const scope = req.body.scope;
+  if (scope !== undefined && !['widgets', 'home-automation'].includes(scope)) {
+    return res.status(400).json({ error: 'Unknown widget settings scope' });
+  }
+  const inScope = id => scope === undefined
+    || (scope === 'home-automation') === (productModules.widgetModule(id) === 'home-automation');
+  if (req.body.enabled.some(id => !inScope(id))) {
+    return res.status(400).json({ error: 'Widget does not belong to this settings group' });
+  }
+  const enabled = normalizeWidgetIds([...req.body.enabled,
+    ...normalizeWidgetIds(currentWidgetSettings.enabled).filter(id => !inScope(id) || !productModules.widgetInstalled(id))]);
   let controlWidgets;
   try {
-    controlWidgets = controlWidgetSettings(req.body.controlWidgets ?? currentWidgetSettings.controlWidgets ?? {});
+    if (req.body.controlWidgets != null) controlWidgetSettings(req.body.controlWidgets);
+    controlWidgets = controlWidgetSettings({
+      ...(currentWidgetSettings.controlWidgets || {}), ...(req.body.controlWidgets || {}),
+      ...(scope === 'widgets' ? { vehicleMapping: currentWidgetSettings.controlWidgets?.vehicleMapping || {} } : {}),
+    });
   } catch (error) {
     return res.status(400).json({ error: error.message });
   }
@@ -3104,6 +3127,11 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
 });
 
 function homeAssistantWidgetSnapshot({ environmentOnly = false } = {}) {
+  if (!productModules.isEnabled('home-automation')) return Promise.resolve({
+    status: 'Disabled', connected: false, checkedAt: null, badges: [], alertSignals: [],
+    summary: 'Home Automation is disabled. Household sources were not read.',
+    url: null, security: null, windowsOpen: null, measurements: [],
+  });
   const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
   const homeAssistant = resolveHomeAssistantTelemetryConfig({
     settings,
@@ -3133,6 +3161,7 @@ app.get('/api/frost/widgets/home-assistant', requireAuth, async (req, res) => {
 
 const controlWidgets = createControlWidgets({
   dataDir: DATA_DIR,
+  homeAutomationEnabled: () => productModules.isEnabled('home-automation'),
   settings: () => normalizeSettingsStore(readJSON('settings.json')).settings.frostWidgets || {},
   actions: owner => dal.frostActions.listForOwner(owner, { limit: 200 }),
   home: () => homeAssistantWidgetSnapshot(),
@@ -3189,6 +3218,7 @@ app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {
       username: req.session.username,
       dal,
       includeSocial: productModules.isEnabled('social'),
+      includeHomeAutomation: productModules.isEnabled('home-automation'),
       homeAssistant: {
         ...homeAssistant,
         listTools: listMcpToolsCached,
@@ -3315,6 +3345,7 @@ const instanceSettingsRepository = createInstanceSettingsRepository(dal.getPool(
 const productModules = createProductModuleLifecycle({
   repository: instanceSettingsRepository,
   hooks: {
+    'home-automation': { stop: () => cameraLiveStreams.close() },
     tubeqr: { start: () => getTubeqrRouter().start(), stop: () => tubeqrRouter?.stop() },
     social: { install: () => social.install(), start: () => social.init(moduleServer, moduleSessionParser), stop: () => social.stop() },
     media: {
@@ -3366,6 +3397,8 @@ async function syncServiceCollectors() {
 
 async function moduleReadiness(id) {
   if (id === 'tubeqr') return getTubeqrRouter().readiness();
+  if (id === 'home-automation') return { status: 'unverified',
+    description: 'Home Assistant mappings and native Protect access are configured separately. No household read or camera stream is started by this check.' };
   const integrations = mediaProcessingIntegrations();
   if (id === 'social') {
     const settings = loadSocialSettings();
@@ -3423,10 +3456,13 @@ const architecture = architectureService.createArchitectureService({
   readPortainerInventory: nativeInventory.readPortainerInventory,
   readUnifiHealth: nativeInventory.readUnifiHealth,
   readProtectHealth: nativeInventory.readProtectHealth,
-  readHomeAssistantHealth: ({ signal }) => require('./lib/architecture/health').homeAssistantHealth({
-    settings: readJSON('settings.json'), env: process.env, decrypt, resolveMcpServers,
-    listTools: listMcpToolsCached, callTool: callMcpTool, signal,
-  }),
+  readHomeAssistantHealth: ({ signal }) => {
+    if (!productModules.isEnabled('home-automation')) throw new Error('home-automation-disabled');
+    return require('./lib/architecture/health').homeAssistantHealth({
+      settings: readJSON('settings.json'), env: process.env, decrypt, resolveMcpServers,
+      listTools: listMcpToolsCached, callTool: callMcpTool, signal,
+    });
+  },
   configuration: architectureConfiguration,
   runtime: { appVersion: pkg.version, nodeVersion: process.version },
   resolveMcpServers,

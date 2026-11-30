@@ -52,7 +52,7 @@ const WIDGET_COMMAND_TARGETS = [
   ['calendar', 'Calendar', ['outlook calendar', 'agenda', 'kalender', 'appointments', 'afspraken']],
   ['calls', 'Calls', ['phone calls', 'telephone calls', 'calls widget']],
   ['microsoft-todo', 'Microsoft To Do', ['todo', 'to do', 'to-do', 'todo list', 'task list', 'tasks', 'takenlijst']],
-  ['unifi-cameras', 'UniFi cameras', ['cameras', 'camera', 'home cameras', 'protect cameras', 'camerabeelden']],
+  ['unifi-cameras', 'Cameras', ['cameras', 'camera', 'home cameras', 'protect cameras', 'unifi cameras', 'unify cameras', 'camerabeelden']],
   ['spotify', 'Spotify', ['spotify control', 'spotify music', 'sonos', 'sonos control', 'sonos music']],
   ['markdown-workspace', 'OpenClaw Markdown', ['markdown workspace', 'markdown files', 'md files']],
   ['code-project', 'Code project', ['code workspace', 'code widget', 'code editor']],

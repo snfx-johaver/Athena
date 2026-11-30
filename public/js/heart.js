@@ -55,7 +55,7 @@ export function createHeartSections({ doc = document, win = window, create = cre
     mounted.clear();
   }
   function sync() {
-    if (win.SNFXAuthenticated !== true) { reset(); return; }
+    if (win.SNFXAuthenticated !== true || win.SNFXProductModules?.['home-automation']?.enabled === false) { reset(); return; }
     const selected = hosts();
     for (const [host, view] of mounted) {
       if (!selected.includes(host)) {
@@ -77,6 +77,9 @@ export function createHeartSections({ doc = document, win = window, create = cre
   }
   function open() {
     if (win.SNFXAuthenticated !== true) return { ok: false, error: 'Sign in to open Home.' };
+    if (win.SNFXProductModules?.['home-automation']?.enabled === false) {
+      return { ok: false, error: 'Home Automation is disabled. Enable it in Admin Modules to open Home.' };
+    }
     const selected = hosts();
     if (selected.length !== 1) {
       return { ok: false, error: 'Home section is unavailable or ambiguous. Add one visible Home template in Site Content > Pages & Order.' };

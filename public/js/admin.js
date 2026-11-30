@@ -98,7 +98,7 @@
       image.alt = '';
       image.width = 160;
       image.height = 160;
-      image.src = '/images/modules/' + (['tubeqr', 'social', 'media', 'architecture'].includes(module.id) ? module.id : 'architecture') + '.svg';
+      image.src = '/images/modules/' + (['tubeqr', 'social', 'media', 'architecture', 'home-automation'].includes(module.id) ? module.id : 'architecture') + '.svg';
       artwork.appendChild(image);
       const title = document.createElement('h3');
       title.id = `module-title-${module.id}`;
@@ -179,6 +179,7 @@
             if (!res.ok) throw new Error(value.error || 'Module action not confirmed');
             await loadProductModules();
             await loadContent();
+            await loadWidgets();
             status.textContent = `${module.name}: ${action} confirmed; data preserved.`;
           } catch (error) {
             status.textContent = error.message;
@@ -199,7 +200,7 @@
       list.appendChild(card);
     }
     document.querySelectorAll('.integration-section-nav [data-integration-group]').forEach(link => {
-      if (['social', 'media'].includes(link.dataset.integrationGroup)) link.hidden = !moduleInstalled(link.dataset.integrationGroup);
+      if (['social', 'media', 'home-automation'].includes(link.dataset.integrationGroup)) link.hidden = !moduleInstalled(link.dataset.integrationGroup);
     });
     document.querySelectorAll('.template-card').forEach(card => {
       const owner = productModuleDefinitions.find(module => module.siteTemplates.includes(card.dataset.template));
@@ -801,6 +802,7 @@
     assistant: 'Native AI Gateway, provider accounts, writing assistance and site knowledge. Service settings and database-backed knowledge use their existing separate save controls.',
     voice: 'Speech providers, local synthesis/transcription endpoints, turn-taking and wake detection.',
     media: 'Plex-backed Curator connections with TMDb people and validated Radarr import-list management.',
+    'home-automation': 'Home, household mappings, vehicle telemetry and camera viewing. Module availability is managed in Modules; saved configuration is retained while disabled.',
     tools: 'Architecture discovery, service probes, and observability sources. Frost tools and web search are managed in OpenClaw.',
     social: 'LinkedIn and Instagram publishing credentials and account connections. Analytics permission saves separately from OAuth credentials.',
     analytics: 'Google Analytics tracking and read-only report access. The measurement ID and report credentials retain their separate save controls.',
@@ -820,11 +822,11 @@
     });
     document.querySelectorAll('[data-integration-section]').forEach(section => {
       section.hidden = section.dataset.integrationSection !== group
-        || ['social', 'media'].includes(group) && !moduleInstalled(group);
+        || ['social', 'media', 'home-automation'].includes(group) && !moduleInstalled(group);
     });
     const summary = document.getElementById('integration-group-summary');
     if (summary) summary.textContent = assistantText(integrationGroupCopy[group]);
-    document.getElementById('integration-save-actions').hidden = ['database', 'social'].includes(group);
+    document.getElementById('integration-save-actions').hidden = ['database', 'social', 'home-automation'].includes(group);
     document.getElementById('database-save-actions').hidden = !['assistant', 'database', 'social'].includes(group);
     if (updateLocation && document.getElementById('panel-integrations')?.classList.contains('active')) {
       window.history.replaceState(null, '', `#integrations/${group}`);
@@ -3736,12 +3738,14 @@
   let widgetsLoaded = false;
   async function loadWidgets() {
     const list = document.getElementById('widgets-list');
+    const homeList = document.getElementById('home-automation-widgets-list');
     if (!list) return;
     const saveButton = document.getElementById('save-widgets-btn');
     widgetsLoaded = false;
     saveButton.disabled = true;
+    document.getElementById('save-home-automation-btn').disabled = true;
     try {
-      const response = await fetch('/api/frost/widgets', {
+      const response = await fetch('/api/admin/frost/widgets', {
         cache: 'no-store',
         credentials: 'same-origin',
         headers: headers(),
@@ -3757,6 +3761,7 @@
       const enabled = new Set(Array.isArray(data.enabled) ? data.enabled : []);
       const catalog = Array.isArray(data.catalog) ? data.catalog : [];
       list.replaceChildren();
+      homeList.replaceChildren();
       const table = document.createElement('table');
       table.className = 'widget-admin-table';
       const caption = document.createElement('caption');
@@ -3766,6 +3771,11 @@
       const tableBody = document.createElement('tbody');
       table.append(caption, tableHead, tableBody);
       list.append(table);
+      const homeTable = table.cloneNode(true);
+      homeTable.querySelector('caption').textContent = 'Home Automation widgets and connections';
+      const homeTableBody = homeTable.querySelector('tbody');
+      homeList.append(homeTable);
+      const homeWidgets = productModuleDefinitions.find(module => module.id === 'home-automation')?.widgets || [];
       for (const item of catalog) {
         const row = document.createElement('tr');
         const enabledCell = document.createElement('td');
@@ -3804,12 +3814,13 @@
           configuration.setAttribute('aria-label', 'No setup required');
         }
         row.append(enabledCell, copy, configuration);
-        tableBody.appendChild(row);
+        (homeWidgets.includes(item.id) ? homeTableBody : tableBody).appendChild(row);
       }
       if (!catalog.length) {
         list.innerHTML = '<p class="block-desc">No widgets are registered.</p>';
       }
       initAdminHelp(list);
+      initAdminHelp(homeList);
       const settings = data.settings || {};
       const { mountMicrosoftTodoAdmin } = await import('/js/frost/microsoftTodoAdmin.js?v=2');
       mountMicrosoftTodoAdmin(list, async refresh => {
@@ -3828,7 +3839,9 @@
       setValue('widget-home-assistant-url',
         typeof settings.homeAssistantUrl === 'string' ? settings.homeAssistantUrl : '');
       setValue('widget-home-assistant-mapping', JSON.stringify(settings.homeAssistantMapping || {}, null, 2));
-      setValue('widget-control-settings', JSON.stringify(settings.controlWidgets || {}, null, 2));
+      const { vehicleMapping = {}, ...sharedControlSettings } = settings.controlWidgets || {};
+      setValue('widget-control-settings', JSON.stringify(sharedControlSettings, null, 2));
+      setValue('widget-vehicle-mapping', JSON.stringify(vehicleMapping, null, 2));
       setValue('widget-home-assistant-mcp-url', '');
       setValue('widget-home-assistant-mcp-token', '');
       setValue('widget-github-repository',
@@ -3860,62 +3873,59 @@
       if (clearHomeAssistantMcpToken) clearHomeAssistantMcpToken.checked = false;
       widgetsLoaded = true;
       saveButton.disabled = false;
+      document.getElementById('save-home-automation-btn').disabled = !moduleInstalled('home-automation');
     } catch (error) {
       list.innerHTML = '<p class="status-msg error">Unable to load the widget catalogue.</p>';
+      homeList.textContent = 'Unable to load Home Automation settings: ' + error.message;
     }
   }
 
-  document.getElementById('save-widgets-btn').addEventListener('click', async () => {
-    const statusEl = document.getElementById('widgets-status');
-    const button = document.getElementById('save-widgets-btn');
+  async function saveWidgets(event) {
+    const button = event.currentTarget;
+    const home = button.id === 'save-home-automation-btn';
+    const statusEl = document.getElementById(home
+      ? 'home-automation-widgets-status' : 'widgets-status');
     if (!widgetsLoaded) {
       statusEl.textContent = 'Load the widget catalogue before saving. Reopen Widgets to retry.';
       statusEl.className = 'status-msg error';
       return;
     }
-    const enabled = Array.from(document.querySelectorAll('#widgets-list [data-widget-id]:checked'))
+    const enabled = Array.from(document.querySelectorAll(
+      `${home ? '#home-automation-widgets-list' : '#widgets-list'} [data-widget-id]:checked`))
       .map(input => input.dataset.widgetId);
-    const homeAssistantUrl = document.getElementById('widget-home-assistant-url').value.trim();
-    const homeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url').value.trim();
-    const homeAssistantMcpToken = document.getElementById('widget-home-assistant-mcp-token').value.trim();
-    const clearHomeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url-clear').checked;
-    const clearHomeAssistantMcpToken = document.getElementById('widget-home-assistant-mcp-token-clear').checked;
-    const githubRepository = document.getElementById('widget-github-repository').value.trim();
-    const githubToken = document.getElementById('widget-github-token').value.trim();
-    const clearGithubToken = document.getElementById('widget-github-token-clear').checked;
-    const weatherLocation = document.getElementById('widget-weather-location').value.trim();
-    const weatherLatitude = document.getElementById('widget-weather-latitude').value.trim();
-    const weatherLongitude = document.getElementById('widget-weather-longitude').value.trim();
-    const weatherTimezone = document.getElementById('widget-weather-timezone').value.trim();
-    const weatherRefreshMinutes = document.getElementById('widget-weather-refresh').value.trim();
     button.disabled = true;
     statusEl.textContent = 'Saving…';
     statusEl.className = 'status-msg';
     try {
-      const homeAssistantMapping = JSON.parse(document.getElementById('widget-home-assistant-mapping').value || '{}');
-      const controlWidgets = JSON.parse(document.getElementById('widget-control-settings').value || '{}');
+      const body = { enabled, scope: home ? 'home-automation' : 'widgets' };
+      if (home) {
+        Object.assign(body, {
+          homeAssistantUrl: document.getElementById('widget-home-assistant-url').value.trim(),
+          homeAssistantMapping: JSON.parse(document.getElementById('widget-home-assistant-mapping').value || '{}'),
+          homeAssistantMcpUrl: document.getElementById('widget-home-assistant-mcp-url').value.trim(),
+          homeAssistantMcpToken: document.getElementById('widget-home-assistant-mcp-token').value.trim(),
+          clearHomeAssistantMcpUrl: document.getElementById('widget-home-assistant-mcp-url-clear').checked,
+          clearHomeAssistantMcpToken: document.getElementById('widget-home-assistant-mcp-token-clear').checked,
+          controlWidgets: { vehicleMapping: JSON.parse(document.getElementById('widget-vehicle-mapping').value || '{}') },
+        });
+      } else {
+        Object.assign(body, {
+          controlWidgets: JSON.parse(document.getElementById('widget-control-settings').value || '{}'),
+          githubRepository: document.getElementById('widget-github-repository').value.trim(),
+          githubToken: document.getElementById('widget-github-token').value.trim(),
+          clearGithubToken: document.getElementById('widget-github-token-clear').checked,
+          weatherLocation: document.getElementById('widget-weather-location').value.trim(),
+          weatherLatitude: document.getElementById('widget-weather-latitude').value.trim(),
+          weatherLongitude: document.getElementById('widget-weather-longitude').value.trim(),
+          weatherTimezone: document.getElementById('widget-weather-timezone').value.trim(),
+          weatherRefreshMinutes: document.getElementById('widget-weather-refresh').value.trim(),
+        });
+      }
       const response = await fetch('/api/admin/frost/widgets', {
         method: 'PUT',
         credentials: 'same-origin',
         headers: headers(),
-        body: JSON.stringify({
-          enabled,
-          homeAssistantUrl,
-          homeAssistantMapping,
-          controlWidgets,
-          homeAssistantMcpUrl,
-          homeAssistantMcpToken,
-          clearHomeAssistantMcpUrl,
-          clearHomeAssistantMcpToken,
-          githubRepository,
-          githubToken,
-          clearGithubToken,
-          weatherLocation,
-          weatherLatitude,
-          weatherLongitude,
-          weatherTimezone,
-          weatherRefreshMinutes,
-        }),
+        body: JSON.stringify(body),
       });
       if (!response.ok) {
         const failure = await response.json().catch(() => ({}));
@@ -3931,7 +3941,9 @@
       button.disabled = !widgetsLoaded;
       setTimeout(() => { statusEl.textContent = ''; }, 4000);
     }
-  });
+  }
+  document.getElementById('save-widgets-btn').addEventListener('click', saveWidgets);
+  document.getElementById('save-home-automation-btn').addEventListener('click', saveWidgets);
 
   document.querySelectorAll('.sidebar-link[data-panel="widgets"]').forEach(link => {
     link.addEventListener('click', loadWidgets);

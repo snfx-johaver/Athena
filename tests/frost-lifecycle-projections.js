@@ -186,7 +186,7 @@ check('authenticated widget config exposes source flags without presentation cou
   assert.match(server, /process\.env\.FROST_BROWSER_LIFECYCLE_PROJECTION_ENABLED/);
   assert.match(server, /process\.env\.FROST_HOME_ASSISTANT_LIFECYCLE_PROJECTION_ENABLED/);
   const route = server.slice(
-    server.indexOf("app.get('/api/frost/widgets'"),
+    server.indexOf("app.get(['/api/frost/widgets'"),
     server.indexOf("app.put('/api/admin/frost/widgets'"),
   );
   assert.match(route, /requireAuth/);

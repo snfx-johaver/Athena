@@ -865,7 +865,7 @@ check('Cameras shortcut reuses the targeted reopen path and waits for account la
     const widgetPreferencesReady = isReady();
     ${frost.slice(start, end)}
   `)({ createElement: () => button }, { parentElement: { appendChild(element) { assert.equal(element, button); } } },
-    notice, () => ready, command => { calls.push(command); return { message: 'Opened UniFi cameras.' }; });
+    notice, () => ready, command => { calls.push(command); return { message: 'Opened Cameras.' }; });
   click();
   assert.equal(calls.length, 0);
   assert.match(notice.textContent, /Wait/);
@@ -874,10 +874,10 @@ check('Cameras shortcut reuses the targeted reopen path and waits for account la
     const widgetPreferencesReady = true;
     ${frost.slice(start, end)}
   `)({ createElement: () => button }, { parentElement: { appendChild() {} } }, notice,
-    command => { calls.push(command); return { message: 'Opened UniFi cameras.' }; });
+    command => { calls.push(command); return { message: 'Opened Cameras.' }; });
   click();
   assert.deepEqual(calls, [{ action: 'open', ids: ['unifi-cameras'] }]);
-  assert.equal(notice.textContent, 'Opened UniFi cameras.');
+  assert.equal(notice.textContent, 'Opened Cameras.');
   assert.match(frost, /cameraLauncher\.hidden = !enabledWidgetIds\.has\('unifi-cameras'\)/);
 });
 
@@ -1035,7 +1035,7 @@ check('admin Widgets navigation round-trips the exact backend contract', () => {
   assert.match(adminHtml, /data-panel="widgets"/);
   assert.match(adminHtml, /id="panel-widgets"/);
   assert.match(adminHtml, /id="save-widgets-btn"/);
-  assert.match(adminJs, /fetch\('\/api\/frost\/widgets'/);
+  assert.match(adminJs, /fetch\('\/api\/admin\/frost\/widgets'/);
   assert.match(adminJs, /fetch\('\/api\/admin\/frost\/widgets', \{/);
   assert.match(adminJs, /method: 'PUT'/);
   assert.match(adminJs, /githubRepository/);
@@ -1647,6 +1647,8 @@ check('two-column cards pack between ordinary cards without a separate top dock'
   const elements = {
     'widgets-list': {},
     'widgets-status': {},
+    'home-automation-widgets-list': {},
+    'save-home-automation-btn': { addEventListener() {} },
     'save-widgets-btn': { addEventListener(_name, handler) { save = handler; } },
     'widget-home-assistant-url': { value: '' },
   };
@@ -1659,7 +1661,7 @@ check('two-column cards pack between ordinary cards without a separate top dock'
     () => ({})
   );
   await load();
-  await save();
+  await save({ currentTarget: { id: 'save-widgets-btn' } });
   check('actual failed admin load cannot save an empty availability list', () => {
     assert.strictEqual(elements['save-widgets-btn'].disabled, true);
     assert.match(elements['widgets-list'].innerHTML, /Unable to load/);

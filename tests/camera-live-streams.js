@@ -8,7 +8,7 @@ const { createCameraLiveStreams } = require('../lib/cameraLiveStreams');
 const { createUnifiCameraRouter } = require('../lib/unifiCameraWidget');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const cameraId = 'a'.repeat(24), revision = 'fixture-revision';
-function managerFixture() {
+function managerFixture(options = {}) {
   const calls = [], errors = [];
   const manager = createCameraLiveStreams({ tunnel: async () => ({ url: 'rtsp://127.0.0.1:12345/private-alias', close: async () => {} }),
     onError: error => errors.push(error),
@@ -19,7 +19,7 @@ function managerFixture() {
       child.stderr = { resume() {} };
       child.kill = signal => { child.signalCode = signal; queueMicrotask(() => child.emit('close')); };
       return child;
-    } });
+    }, ...options });
   const start = () => manager.start({ owner: 'owner-a', cameraId, revision,
     expiresAt: Date.now() + 600000, source: { url: 'rtsps://console.invalid/private-alias' } });
   return { manager, start, calls, errors };
@@ -56,6 +56,30 @@ test('bounded owner-scoped HLS sessions use verified TLS, no audio, private temp
     await f.manager.stop(stream);
   } finally { await f.manager.close(); }
 });
+test('module shutdown invalidates pending camera starts without preventing a later re-enable', async () => {
+  let started, release, closed = 0;
+  const starting = new Promise(resolve => { started = resolve; });
+  const blocked = new Promise(resolve => { release = resolve; });
+  const f = managerFixture({ tunnel: async () => {
+    started();
+    await blocked;
+    return { url: 'rtsp://127.0.0.1:12345/private-alias', close: async () => { closed++; } };
+  } });
+  try {
+    const pending = f.start();
+    await starting;
+    await f.manager.close();
+    release();
+    await assert.rejects(pending, /closed during stream startup/);
+    assert.equal(f.calls.length, 0, 'Shutdown must not start a late FFmpeg process');
+    assert.equal(closed, 1, 'The late TLS tunnel must be closed');
+    const restored = await f.start();
+    assert.equal(f.manager.get(restored.id, 'owner-a'), restored);
+    await f.manager.close();
+    assert.equal(f.manager.get(restored.id, 'owner-a'), null);
+    await assert.rejects(fs.stat(restored.directory), { code: 'ENOENT' });
+  } finally { release(); await f.manager.close(); }
+});
 test('six-stream account limit and process failure cannot turn into a live success response', async () => {
   const f = managerFixture();
   try {
@@ -70,16 +94,17 @@ test('live HTTP routes isolate owners and revoke media when native privacy chang
   const express = require('express');
   const app = express(); app.use(express.json());
   const f = managerFixture();
-  let allowed = true, revokeDuringRead = false;
+  let allowed = true, revokeDuringRead = false, moduleEnabled = true, disableDuringNative = false;
   app.use((req, _res, next) => { req.sessionID = req.headers['x-owner']; next(); });
   const media = { ...f.manager, async read(stream, filename, signal) {
     const bytes = await f.manager.read(stream, filename, signal);
     if (revokeDuringRead) allowed = false;
     return bytes;
   } };
-  app.use('/api/frost/cameras', createUnifiCameraRouter({ streams: media, onError() {},
+  app.use('/api/frost/cameras', createUnifiCameraRouter({ streams: media, enabled: () => moduleEnabled, onError() {},
     connect: async () => ({ methods: ['snfx.cameras.execute'], stop() {}, async request(_method, input) {
       if (!allowed) throw new Error('privacy');
+      if (disableDuringNative) moduleEnabled = false;
       return { source: 'unifi-protect-widget', operation: input.operation, cameraId,
         state: { privacy: false, revision, expiresAt: Date.now() + 600000 },
         stream: { url: 'rtsps://console.invalid/private-alias' } };
@@ -105,6 +130,14 @@ test('live HTTP routes isolate owners and revoke media when native privacy chang
     revokeDuringRead = true;
     assert.equal((await fetch(base + result.url, { headers: { 'X-Owner': 'owner-a' } })).status, 502);
     assert.equal(f.manager.get(result.id, 'owner-a'), null);
+    allowed = true;
+    disableDuringNative = true;
+    const processCount = f.calls.length;
+    assert.equal((await post('/api/frost/cameras/live', { cameraId, expectedRevision: revision })).status, 502);
+    assert.equal(f.calls.length, processCount, 'An in-flight native receipt must not start playback after module disable');
+    moduleEnabled = true;
+    disableDuringNative = false;
+    assert.equal((await post('/api/frost/cameras/live', { cameraId, expectedRevision: revision })).status, 200);
   } finally {
     await f.manager.close();
     server.closeAllConnections();

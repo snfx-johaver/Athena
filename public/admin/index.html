@@ -141,6 +141,7 @@
         <a href="#integrations/assistant" class="sidebar-link active" data-integration-group="assistant" aria-current="page">AI &amp; Knowledge</a>
         <a href="#integrations/voice" class="sidebar-link" data-integration-group="voice">Voice &amp; Listening</a>
         <a href="#integrations/media" class="sidebar-link" data-integration-group="media">Media</a>
+        <a href="#integrations/home-automation" class="sidebar-link" data-integration-group="home-automation">Home Automation</a>
         <a href="#integrations/tools" class="sidebar-link" data-integration-group="tools">Tools &amp; Network</a>
         <a href="#integrations/social" class="sidebar-link" data-integration-group="social">Social Accounts</a>
         <a href="#integrations/analytics" class="sidebar-link" data-integration-group="analytics">Analytics</a>
@@ -727,6 +728,14 @@
         <p class="integration-group-summary" id="integration-group-summary" aria-live="polite"></p>
 
         <div class="settings-sections integrations-grouped">
+          <section class="content-block" data-integration-section="home-automation" hidden aria-labelledby="home-automation-settings-title">
+            <h3 id="home-automation-settings-title">Home Automation</h3>
+            <p class="block-desc">Home, Car, Home Assistant, Cameras and household security share this module. Enable or disable it in <a href="#modules">Modules</a>. Connections, mappings and personal layouts are preserved while disabled. Awareness, Navigator and other shared features continue with their independent sources.</p>
+            <p class="block-desc">Home uses the household mapping below. Cameras uses the shared native UniFi Protect account and trust settings in Tools &amp; Network; disabling Home Automation does not disable Network.</p>
+            <div id="home-automation-widgets-list" aria-live="polite"></div>
+            <div id="home-automation-widgets-status" class="status-msg" role="status" aria-live="polite"></div>
+            <button type="button" class="btn btn-primary" id="save-home-automation-btn" disabled>Save Home Automation</button>
+          </section>
           <div class="content-block" id="int-native-architecture" data-integration-section="assistant">
             <h3><span data-assistant-name>Frost</span> native Gateway</h3>
             <p class="block-desc">Connect <span data-assistant-name>Frost</span> to your stock OpenClaw runtime. Manage models, tools and skills in OpenClaw; manage connection settings and speech here.</p>
@@ -1670,7 +1679,7 @@
                   <label for="widget-control-settings">Control widget settings (JSON)</label>
                   <textarea id="widget-control-settings" class="input" rows="12" spellcheck="false"></textarea>
                   <small class="form-hint">quality: eco, balanced or cinematic; period: today, week or month (UTC); staleSeconds: 60–86400; currency: budget currency; budgets: positive amounts by period. Native model costs are estimated USD, not billing. Different-currency budgets are not compared or converted. Personal quality and period choices override defaults.</small>
-                  <p class="block-desc">vehicleMapping maps explicit Home Assistant entity IDs to batterySoc (%), estimatedRangeKm (km), chargingPowerKw (kW), cabinTemperature/climateTarget (°C), pluggedIn/charging/doors/windows/chargePort (on/off), estimatedFullAt (ISO timestamp), lockState (locked/unlocked) and climateState (off/heat/cool/auto/heat_cool). Blank mapping means unavailable. No exact location or credentials belong in this JSON. Vehicle commands are unavailable with the current read-only integration.</p>
+                  <p class="block-desc">Household and vehicle mappings are managed under Integrations &gt; Home Automation. Awareness keeps its independent network evidence when that module is disabled.</p>
                 </div>
               </div>
             </template>
@@ -1684,7 +1693,10 @@
               <p class="block-desc">Uses native snfx-unifi health, devices, clients and networks reads with existing direct-operator grants. Configure UniFi through its existing native inventory settings, not this widget. The current native projection omits throughput, WAN latency, DNS and connection history; no traffic particles are fabricated. Shared rendering settings are under <span data-assistant-name>Frost</span> Awareness.</p>
             </template>
             <template id="widget-audi-settings-template">
-              <p class="block-desc">Configure explicit vehicleMapping entities under <span data-assistant-name>Frost</span> Awareness and the existing Home Assistant MCP endpoint under Home Assistant. Uses a generic electric SUV silhouette, not licensed Audi geometry. Read-only state does not grant vehicle command authority; controls stay disabled until a verified command integration exists. Exact location is excluded.</p>
+              <p class="block-desc">Uses the Home Assistant connection below and a generic electric SUV silhouette. Read-only state does not grant vehicle command authority. Navigator continues without vehicle context when Home Automation is disabled.</p>
+              <label for="widget-vehicle-mapping">Vehicle entity mapping (JSON)</label>
+              <textarea id="widget-vehicle-mapping" class="input" rows="10" spellcheck="false"></textarea>
+              <p class="block-desc">Map explicit entity IDs to batterySoc (%), estimatedRangeKm (km), chargingPowerKw (kW), cabinTemperature/climateTarget (degrees C), pluggedIn/charging/doors/windows/chargePort (on/off), estimatedFullAt (ISO timestamp), lockState (locked/unlocked) and climateState (off/heat/cool/auto/heat_cool). Blank means unavailable. Do not include exact location or credentials.</p>
             </template>
             <template id="widget-weather-settings-template">
               <div class="widget-admin-settings">

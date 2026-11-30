@@ -7,7 +7,7 @@ const crypto = require('node:crypto');
 const SOURCE = path.resolve(__dirname, '..');
 const ICON_SOURCE = 'public/images/athena-fox.png';
 const ICON_SHA256 = '291cf84c1ab32a0625af9c9da61e524dedad0e4f5058101781382908e4326e89';
-const MODULES = ['tubeqr', 'social', 'media', 'architecture'];
+const MODULES = ['tubeqr', 'social', 'media', 'architecture', 'home-automation'];
 // Only upstream products with an existing Athena integration are provisionable.
 const PROVIDERS = Object.freeze({
   radarr: { repository: 'lscr.io/linuxserver/radarr', port: 7878 },

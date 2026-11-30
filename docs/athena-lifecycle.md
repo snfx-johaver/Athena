@@ -48,6 +48,24 @@ module-state store. `deployment/manifest.json` is a sanitized derived inventory;
 the single DB `modules/selection` row remains authoritative. Config/state/roots
 and dependency data are retained on disable/uninstall, without volume deletion.
 
+Home Automation (`home-automation`) owns the Home (`heart`) template, Car, Home
+Assistant, Cameras (the stable `unifi-cameras` widget ID) and household System
+security. It defaults on, including when upgrading an existing selection that
+predates this module; an explicit disabled/uninstalled state is never reset.
+Admin > Integrations > Home Automation groups its connections, household mapping,
+vehicle mapping and widget availability. Settings remain editable while disabled.
+Uninstall retains them and the Site Editor composition, but withdraws its features.
+
+Disabling withdraws household/camera/vehicle routes and widget presentation without
+deleting personal layouts. Shared Awareness excludes household evidence from both
+memory and persisted caches; Navigator continues without vehicle context; Pulse
+reports unavailable environment context; infrastructure and GitHub retain their
+independent sources. The shared Network connection and native OpenClaw authorities
+remain operator-owned, not disabled by removing this presentation module. Active
+Frost views refresh availability during their normal data polling; camera requests
+are denied immediately, active streams are stopped and pending stream starts are
+invalidated. Local playback clears at the next viewer poll.
+
 Every provisioned service/one-shot belongs to `athena-<instance>` and has the
 same verified local fox icon. The root source context is allowlisted and excludes
 private runtime state, appdata, credentials and signing material recursively.

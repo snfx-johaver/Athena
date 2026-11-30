@@ -33,7 +33,7 @@ async function main() {
   assert.deepEqual(Array.from(effectiveWidgets()), ['clock', 'weather']);
   settings.frostWidgets.enabled = ['clock'];
   assert.deepEqual(Array.from(effectiveWidgets()), ['clock']);
-  const widgetRouteStart = source.indexOf("app.get('/api/frost/widgets',");
+  const widgetRouteStart = source.indexOf("app.get(['/api/frost/widgets',");
   assert.ok(widgetRouteStart > 0);
   assert.match(source.slice(widgetRouteStart, widgetRouteStart + 400), /const enabled = frostEnabledWidgetIds\(settings\)/);
 
@@ -612,7 +612,7 @@ async function main() {
       'A caller or user identity is not a valid Council board selector');
   }
   for (const [widgetId, title] of [
-    ['microsoft-todo', 'Microsoft To Do'], ['unifi-cameras', 'UniFi cameras'],
+    ['microsoft-todo', 'Microsoft To Do'], ['unifi-cameras', 'Cameras'],
     ['section-metrics', 'Social'], ['clock', 'Clock'],
   ]) {
     assert.equal(validatePresentation({ widgetId, behavior: ['open'] }), true);
