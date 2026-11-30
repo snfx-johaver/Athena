@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.77.1](https://github.com/snfx-johaver/Athena/compare/v5.77.0...v5.77.1) (2026-11-30)
+
+
+### Fixed
+
+* **calls:** explain Twilio compliance refusals safely ([c71a145](https://github.com/snfx-johaver/Athena/commit/c71a145d3b7ac64d4ca68da667a23c12b1a4a36b))
+
 ## [5.77.0](https://github.com/snfx-johaver/Athena/compare/v5.76.2...v5.77.0) (2026-11-30)
 
 
