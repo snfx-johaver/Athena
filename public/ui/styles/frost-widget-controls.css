@@ -188,7 +188,7 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
 .frost-cc-widget.frost-theme-selector button.frost-theme-font-button,
 .frost-cc-widget.frost-theme-selector button.frost-theme-font-button:hover:not(:disabled) {
   display: flex;
-  align-items: flex-start;
+  align-items: baseline;
   justify-content: center;
   gap: 1px;
   min-width: 32px;
