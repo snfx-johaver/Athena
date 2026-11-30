@@ -412,6 +412,7 @@ async function testVoiceAgentLifetime(app) {
     const node = () => ({ appendChild() {}, replaceChildren() {}, append() {},
       innerHTML: '', textContent: '' });
     const context = {
+      assistantText: require('../public/js/frost/persona').displayText,
       Promise, JSON, Error, AbortSignal, encodeURIComponent, fetch, EventSource: function() {},
       historyClearGeneration: 0, browserConversationGeneration: 0,
       currentConversationId: 'conversation', currentProvider: 'openclaw',

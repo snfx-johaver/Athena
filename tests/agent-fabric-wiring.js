@@ -130,6 +130,7 @@ check('native approval snapshots preserve disabled in-flight controls and dedupl
   const message = element();
   message.replaceChildren = () => { renders++; message.children = []; };
   const context = { document: { createElement: element, createTextNode: text => ({ text }) },
+    assistantText: require('../public/js/frost/persona').displayText,
     window: { SNFXTime: { dateTime: value => String(value) } },
     taskMessage: message, taskExecution: {}, cancelControl: {}, nativeActivity: null, appendExecutionVisibility() {},
     decideVisibleApproval() { requests++; return { then() { return this; }, catch() { return this; },
@@ -175,6 +176,7 @@ check('native failed decisions require an explicit authoritative same-pending ch
     const message = element();
     message.replaceChildren = () => { renders++; message.children = []; };
     const context = { document: { createElement: element, createTextNode: text => ({ text }) },
+      assistantText: require('../public/js/frost/persona').displayText,
       window: { SNFXTime: { dateTime: value => String(value) } },
       taskMessage: message, task: { id: 'task-one' }, taskExecution: {}, cancelControl: {}, nativeActivity: null,
       appendExecutionVisibility() {},
@@ -420,7 +422,8 @@ function attributionControls(app, frost) {
     }
   }
   const document = { createElement: () => new Element() };
-  const context = { document, window: {}, voiceHistoryClearGeneration: 0 };
+  const context = { document, window: {}, voiceHistoryClearGeneration: 0,
+    assistantText: require('../public/js/frost/persona').displayText };
   const helpers = ['readExecutionVisibility', 'executionReasonLabel', 'agentPortraitUrl',
     'delegatedAgentLabel', 'agentTaskVisibility', 'appendExecutionVisibility'].map(name => {
     const fn = app.match(new RegExp(`      function ${name}\\([^)]*\\) \\{[\\s\\S]*?\\n      \\}`));
@@ -525,10 +528,10 @@ check('explicit delegation retains intent before model routing and respects runt
   const agents = ['nexus', 'hub', 'atlas', 'sentinel', 'forge', 'keeper', 'curator',
     'grid', 'hearth', 'aureus', 'pulse', 'envoy'];
   const owner = Function('text', 'explicitAgentTaskId', 'currentProvider', 'runtimeId', 'frostState',
-    'frostAgentTabs', 'frostRoleOf', ownerSource);
+    'frostAgentTabs', 'frostRoleOf', 'assistantText', ownerSource);
   const resolveOwner = text => owner(text, explicitAgentTaskId, 'openclaw', 'openclaw',
     { data: { tabs: agents.map(id => ({ key: id, name: id, runtimes: ['openclaw'] })) } },
-    data => data.tabs, tab => tab.key);
+    data => data.tabs, tab => tab.key, require('../public/js/frost/persona').displayText);
   const resolveRoute = Function('text', 'interactionMode', 'isExplicitAgentDelegation', 'window',
     extract('resolveMcpTurnRoute'));
   const personaWindow = { FrostPersona: require('../public/js/frost/persona'),

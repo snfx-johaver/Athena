@@ -54,6 +54,7 @@ async function dispatch(secureCrypto, surface, native = true, source = app, reje
     } : {}),
   };
   const context = {
+    assistantText: require('../public/js/frost/persona').displayText,
     historyClearGeneration: 0, browserConversationGeneration: 0, clientTurnGeneration: 0,
     currentConversationId: crypto.randomUUID(), currentProvider: 'openclaw', interactionMode: 'agent',
     selectedOpenclawModel: '', openclawConfigured: true, chatInFlight: false, isStreaming: false,

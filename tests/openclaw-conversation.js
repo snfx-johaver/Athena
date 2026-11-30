@@ -457,6 +457,7 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
     const activity = { open: true };
     const message = { innerHTML: '', appendChild(node) { children.push(node); } };
     const context = vm.createContext({ taskMessage: message, cancelControl: {}, nativeActivity: activity,
+      assistantText: require('../public/js/frost/persona').displayText,
       formatMarkdown: value => value });
     vm.runInContext(source.slice(start, end), context);
     context.renderNativeProgress({ current_activity: 'Native conversation is working',
