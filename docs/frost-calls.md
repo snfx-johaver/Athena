@@ -20,6 +20,8 @@ OpenClaw. Do not force-install an incompatible plugin or fork core.
 1. In your existing Twilio account, complete any trial verification and acquire
    a **voice-capable** number under Phone Numbers. Trial accounts restrict
    destinations; review caller ID, geographic permissions and call pricing.
+   Complete the account's required **Primary Compliance Profile** in Trust Hub
+   and wait for approval before expecting outbound access.
    Do not use the console password as a programmable API credential.
 2. Obtain the account SID and API auth token from the Twilio Console. Put
    `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER` in the
@@ -137,6 +139,16 @@ conversation-mode test (`--mode conversation`) with the documented smoke
 options, check actual two-way speech, interruption, a substantive Frost consult,
 clean hang-up and delivered transcript/report. Do not place both tests without
 authorization. No implementation or automated regression test calls a carrier.
+
+Twilio [error 20003](https://www.twilio.com/docs/api/errors/20003) means permission
+denied, not necessarily an incorrect token. If its message says the primary
+compliance profile is not approved, complete the account's KYC process in
+[Trust Hub](https://www.twilio.com/docs/trust-hub); do not rotate otherwise valid
+credentials or repeatedly initiate calls. Successful account/call-list reads
+and valid webhook signatures do not establish permission to create calls.
+Frost preserves the specific compliance refusal without exposing raw provider
+messages, credentials or telephone numbers. Verify stock and carrier call state
+before releasing an unconfirmed initiation, even when a refusal appears definite.
 
 ## Use and boundaries
 
