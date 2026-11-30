@@ -61,7 +61,7 @@
   border-bottom: 1px solid var(--border, #27374b);
 }
 .frost-code-editor-heading span {
-  font-size: 12px;
+  font-size: calc(12px * var(--site-font-scale, 1));
   overflow-wrap: anywhere;
   min-width: 0;
 }
@@ -90,7 +90,7 @@
 }
 .frost-code-status {
   padding: 0 10px;
-  font-size: 12px;
+  font-size: calc(12px * var(--site-font-scale, 1));
   color: var(--muted, #a8bed5);
 }
 .frost-code-view {
@@ -140,7 +140,7 @@
   resize: none;
   border: 0;
   padding: 10px;
-  font: 13px/1.6 monospace;
+  font: calc(13px * var(--site-font-scale, 1))/1.6 monospace;
 }
 .frost-code-view pre {
   padding: 10px;

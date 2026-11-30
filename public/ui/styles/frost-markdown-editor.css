@@ -47,6 +47,6 @@
   background: var(--bg);
   color: var(--text);
   padding: .75rem;
-  font: 14px/1.5 ui-monospace, Consolas, monospace;
+  font: calc(14px * var(--site-font-scale, 1))/1.5 ui-monospace, Consolas, monospace;
   tab-size: 2;
 }

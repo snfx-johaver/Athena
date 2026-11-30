@@ -55,13 +55,13 @@ ok(typeof MOBILE_BLOCK === 'string' && MOBILE_BLOCK.includes('.blog-reader-title
 // Everything outside that block, for reading the desktop declarations.
 const DESKTOP_CSS = MOBILE_BLOCK ? CSS.replace(MOBILE_BLOCK, '') : CSS;
 
-// Returns the font-size declared for `selector` within `css`, in px.
+// Measure baseline pixels at 100%; the shared scale applies equally at both breakpoints.
 function fontSize(css, selector) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   // The selector, then anything up to the first `}` -- i.e. its own block.
   const rule = new RegExp('(^|[,}\\s])' + escaped + '\\s*(,[^{]*)?\\{([^}]*)\\}', 'm').exec(css);
   if (!rule) return null;
-  const size = /font-size:\s*(\d+(?:\.\d+)?)px/.exec(rule[3]);
+  const size = /font-size:\s*calc\((\d+(?:\.\d+)?)px \* var\(--site-font-scale, 1\)\)/.exec(rule[3]);
   return size ? Number(size[1]) : null;
 }
 

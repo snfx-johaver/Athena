@@ -929,6 +929,24 @@ async function testFrostAccentOverride() {
     },
   });
   assert.equal(properties.get('--accent'), '#123abc');
+  assert.equal(properties.get('--site-font-scale'), '1');
+  events.get('snfx:instance-presentation')({
+    detail: {
+      identity: DEFAULT_INSTANCE_SETTINGS.identity,
+      design: { themeId: 'frost', colorMode: 'dark', fontSizePercent: 101 },
+      theme: require('../lib/instanceThemes').getTheme('frost'),
+      accentColor: '#123abc',
+    },
+  });
+  assert.equal(properties.get('--site-font-scale'), '1.01', 'Apply the saved percentage, not a local browser preference');
+  events.get('snfx:instance-presentation')({
+    detail: {
+      identity: DEFAULT_INSTANCE_SETTINGS.identity,
+      design: { themeId: 'frost', colorMode: 'dark' },
+      theme: require('../lib/instanceThemes').getTheme('frost'),
+      accentColor: '#123abc',
+    },
+  });
   assert.equal(properties.get('--instance-theme-accent'), '#123abc');
   assert.equal(brand.textContent, 'ATHENA OS');
   assert.equal(login.textContent, 'ATHENA OS', 'Login branding does not depend on an Admin sidebar');
@@ -1075,6 +1093,17 @@ async function testFrostAccentOverride() {
   await upgradeRepository.set('system', 'identity', greetingIdentity);
   assert.deepEqual((await initializeInstanceSettings(upgradeRepository)).identity, greetingIdentity);
   assert.throws(() => normalizeDesign({ themeId: 'unknown' }), SettingsValidationError);
+  for (const fontSizePercent of [74, 151, 100.5, '101', null]) {
+    assert.throws(() => normalizeDesign({ fontSizePercent }), SettingsValidationError);
+  }
+  for (const fontSizePercent of [75, 101, 150]) {
+    assert.equal(normalizeDesign({ fontSizePercent }).fontSizePercent, fontSizePercent);
+  }
+  assert.equal(normalizeDesign({ themeId: 'frost' }, { themeId: 'frost', colorMode: 'dark' }).fontSizePercent, 100);
+  const enlarged = switchDesign({}, DEFAULT_INSTANCE_SETTINGS.design, { fontSizePercent: 125 });
+  const otherTheme = switchDesign(enlarged.settings, enlarged.design, { themeId: 'geocities' });
+  assert.equal(otherTheme.design.fontSizePercent, 125, 'Text size is site-wide, not a theme preset');
+  assert.equal(switchDesign(otherTheme.settings, otherTheme.design, { themeId: 'frost' }).design.fontSizePercent, 125);
   assert.throws(() => normalizeDesign({ modelOverride: '../fox.glb' }), SettingsValidationError);
   assert.throws(() => normalizeMusic({ mode: 'loop' }), SettingsValidationError);
   for (const removedPlatformTracks of [['../track.mp3'], ['folder\\track.mp3'], ['track.wav'], 'track.mp3']) {
@@ -1200,6 +1229,18 @@ async function testFrostAccentOverride() {
     assert.equal(design.statusCode, 200);
     assert.equal((await repository.get('system', 'design')).themeId, 'space');
     assert.equal(persistence.read().theme, 'light');
+    const sized = await invokeRoute(fake.routes.get('PUT /admin/design'), {
+      body: { fontSizePercent: 101 }, session: { username: 'admin' },
+    });
+    assert.equal(sized.statusCode, 200);
+    assert.equal((await repository.get('system', 'design')).fontSizePercent, 101);
+    const sizedPublic = await invokeRoute(fake.routes.get('GET /presentation'), {});
+    assert.equal(sizedPublic.body.design.fontSizePercent, 101);
+    const invalidSize = await invokeRoute(fake.routes.get('PUT /admin/design'), {
+      body: { fontSizePercent: 151 }, session: { username: 'admin' },
+    });
+    assert.equal(invalidSize.statusCode, 400);
+    assert.equal((await repository.get('system', 'design')).fontSizePercent, 101);
 
     const music = await invokeRoute(fake.routes.get('PUT /admin/music'), {
       body: { mode: 'specific', defaultTrackId: 'platform:welcome.mp3', playWhenLoggedIn: true },

@@ -10,7 +10,7 @@
 }
 
 html {
-  font-size: 16px;
+  font-size: calc(16px * var(--site-font-scale, 1));
   color-scheme: dark;
   overflow-x: hidden;
   /* Match the calmer information density of 80% browser zoom site-wide while
@@ -96,7 +96,7 @@ option {
   padding: 12px 24px;
   background: var(--accent);
   color: #fff;
-  font-size: 14px;
+  font-size: calc(14px * var(--site-font-scale, 1));
   font-weight: 600;
   border-radius: 0 0 8px 8px;
   text-decoration: none;

@@ -416,7 +416,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   host.appendChild(fallback);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/ui/styles/frost-hologram.css?v=10';
+  stylesheet.href = '/ui/styles/frost-hologram.css?v=11';
   stylesheet.onerror = () => dispose();
   document.head.appendChild(stylesheet);
   orb.appendChild(host);

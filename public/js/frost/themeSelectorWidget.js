@@ -32,7 +32,30 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
   const activeTheme = node('strong', 'frost-theme-active');
   const activeDescription = node('span', 'frost-theme-active-description', 'Choose a visual theme');
   dial.append(orbit, activeTheme, activeDescription);
-  panel.appendChild(dial);
+  const overview = node('div', 'frost-theme-overview');
+  overview.appendChild(dial);
+  const fontControl = node('div', 'frost-theme-font-control');
+  const fontButtons = node('div', 'frost-theme-font-buttons');
+  fontButtons.setAttribute('role', 'group');
+  fontButtons.setAttribute('aria-label', 'Site-wide font size');
+  const fontDecrease = node('button', 'frost-theme-font-button');
+  const fontIncrease = node('button', 'frost-theme-font-button');
+  for (const [button, label, direction, size] of [
+    [fontIncrease, 'Increase font size by 1 percent', 'up', 'large'],
+    [fontDecrease, 'Decrease font size by 1 percent', 'down', 'small'],
+  ]) {
+    button.type = 'button';
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    const arrow = widgetIcon('down', doc);
+    if (direction === 'up') arrow.classList.add('frost-theme-font-up');
+    button.append(node('span', `frost-theme-font-sample is-${size}`, 'A'), arrow);
+    fontButtons.appendChild(button);
+  }
+  const fontLabel = node('p', 'frost-theme-section-title frost-theme-font-label', 'Font size 100%');
+  fontControl.append(fontButtons, fontLabel);
+  overview.appendChild(fontControl);
+  panel.appendChild(overview);
 
   const colorHeading = node('p', 'frost-theme-section-title', 'Color mode');
   const colorModes = node('div', 'frost-theme-options');
@@ -85,7 +108,16 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
 
   let themes = [];
   let selectedTheme = '';
+  let fontSizePercent = 100;
+  let loaded = false;
   let applying = false;
+  function updateFontControls() {
+    fontLabel.textContent = `Font size ${fontSizePercent}%`;
+    fontDecrease.disabled = !loaded || applying || fontSizePercent <= 75;
+    fontIncrease.disabled = !loaded || applying || fontSizePercent >= 150;
+  }
+  fontDecrease.addEventListener('click', () => { void changeFontSize(-1); });
+  fontIncrease.addEventListener('click', () => { void changeFontSize(1); });
   let drag = null;
   let suppressClick = false;
   let lastTick = 0;
@@ -250,6 +282,9 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
       themes = loadedThemes;
       selectedTheme = themes.some(theme => theme.id === presentation?.design?.themeId)
         ? presentation.design.themeId : themes[0].id;
+      fontSizePercent = presentation.design.fontSizePercent ?? 100;
+      loaded = true;
+      updateFontControls();
       renderDial();
       updateColorButtons();
       updateQualityButtons();
@@ -277,29 +312,14 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
     const target = themes.find(theme => theme.id === themeId);
     if (!target || themeId === selectedTheme || applying) return;
     applying = true;
+    updateFontControls();
     dial.setAttribute('aria-busy', 'true');
     const previous = selectedTheme;
     selectedTheme = themeId;
     renderDial();
     status.textContent = `Applying ${target.name} theme…`;
     try {
-      const token = await csrfToken();
-      const response = await fetcher('/api/instance/admin/design', {
-        method: 'PUT',
-        credentials: 'same-origin',
-        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
-        body: JSON.stringify({ themeId }),
-      });
-      const result = await response.json();
-      if (response.status === 401) throw new Error('Sign in to change the site-wide theme.');
-      if (!response.ok) throw new Error(result.error || `Theme update HTTP ${response.status}`);
-      const presentationResponse = await fetcher('/api/instance/presentation', {
-        cache: 'no-store', credentials: 'same-origin',
-      });
-      if (!presentationResponse.ok) throw new Error(`Theme confirmation HTTP ${presentationResponse.status}`);
-      const presentation = await presentationResponse.json();
-      if (presentation?.design?.themeId !== themeId) throw new Error('The saved theme did not match the selection.');
-      window.dispatchEvent(new CustomEvent('snfx:instance-presentation', { detail: presentation }));
+      await saveDesign({ themeId });
       status.textContent = `${target.name} theme applied site-wide.`;
     } catch (error) {
       selectedTheme = previous;
@@ -307,21 +327,66 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
       status.textContent = `Theme could not be changed: ${error.message}`;
     } finally {
       applying = false;
+      updateFontControls();
       dial.setAttribute('aria-busy', 'false');
+    }
+  }
+
+  async function saveDesign(change) {
+    const token = await csrfToken();
+    const response = await fetcher('/api/instance/admin/design', {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+      body: JSON.stringify(change),
+    });
+    const result = await response.json();
+    if (response.status === 401) throw new Error('Sign in to change the site-wide presentation.');
+    if (!response.ok) throw new Error(result.error || `Design update HTTP ${response.status}`);
+    const confirmation = await fetcher('/api/instance/presentation', {
+      cache: 'no-store', credentials: 'same-origin',
+    });
+    if (!confirmation.ok) throw new Error(`Design confirmation HTTP ${confirmation.status}`);
+    const presentation = await confirmation.json();
+    if (Object.entries(change).some(([key, value]) => presentation?.design?.[key] !== value)) {
+      throw new Error('The saved presentation did not match the selection.');
+    }
+    fontSizePercent = presentation.design.fontSizePercent ?? 100;
+    window.dispatchEvent(new CustomEvent('snfx:instance-presentation', { detail: presentation }));
+  }
+
+  async function changeFontSize(delta) {
+    const next = fontSizePercent + delta;
+    if (!loaded || applying || next < 75 || next > 150) return;
+    applying = true;
+    updateFontControls();
+    status.textContent = `Saving site-wide font size ${next}%…`;
+    try {
+      await saveDesign({ fontSizePercent: next });
+      status.textContent = `Font size ${next}% applied site-wide.`;
+    } catch (error) {
+      status.textContent = `Font size could not be changed: ${error.message}`;
+    } finally {
+      applying = false;
+      updateFontControls();
     }
   }
 
   window.addEventListener('snfx-theme-change', updateColorButtons);
   window.addEventListener('snfx-visual-mode-change', updateQualityButtons);
   window.addEventListener('snfx:instance-presentation', event => {
+    if (applying) return;
+    fontSizePercent = event.detail?.design?.fontSizePercent ?? fontSizePercent;
+    updateFontControls();
     const themeId = event.detail?.design?.themeId;
-    if (applying || !themes.some(theme => theme.id === themeId)) return;
+    if (!themes.some(theme => theme.id === themeId)) return;
     selectedTheme = themeId;
     renderDial();
     status.textContent = '';
   });
   updateColorButtons();
   updateQualityButtons();
+  updateFontControls();
   void load();
 
   return { element: panel, load };

@@ -80,6 +80,10 @@
 
   function applyPresentation(data, resolvedMode) {
     if (!data || !data.design || !data.theme) return;
+    const fontSizePercent = data.design.fontSizePercent ?? 100;
+    if (Number.isInteger(fontSizePercent) && fontSizePercent >= 75 && fontSizePercent <= 150) {
+      document.documentElement.style.setProperty('--site-font-scale', String(fontSizePercent / 100));
+    }
     if (document.body.dataset.instanceIdentityOnly === 'true') {
       current = data;
       applyIdentity(data.identity);

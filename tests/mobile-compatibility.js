@@ -35,7 +35,7 @@ check('all site pages share 80% density at desktop and mobile widths', () => {
   assert.match(base, /html\s*\{[^}]*zoom:\s*0\.8/);
   assert.doesNotMatch(base, /@media [^{]+\{[^]*?zoom:\s*0\.8/);
   for (const page of [index, adminIndex, tubeqrIndex]) {
-    assert.match(page, /\/ui\/styles\/base\.css\?v=3/);
+    assert.match(page, /\/ui\/styles\/base\.css\?v=4/);
   }
 });
 
@@ -88,9 +88,9 @@ check('scene viewport, October atmosphere, and infrastructure carousel remain mo
 
 check('top navigation and hero scroll hint retain readable type at 80% density', () => {
   const navigation = read('public/ui/styles/navigation.css');
-  assert.match(navigation, /\.snfx-nav-links > a\s*\{[^}]*font-size:\s*13px/);
+  assert.match(navigation, /\.snfx-nav-links > a\s*\{[^}]*font-size:\s*calc\(13px \* var\(--site-font-scale, 1\)\)/);
   assert.match(navigation, /@media \(min-width: 1181px\)[^]*?#nav \.snfx-nav-links\s*\{[^}]*left:\s*50%[^}]*transform:\s*translateX\(-50%\)/);
-  assert.match(site, /\.scroll-indicator span\s*\{[^}]*font-size:\s*10px/);
+  assert.match(site, /\.scroll-indicator span\s*\{[^}]*font-size:\s*calc\(10px \* var\(--site-font-scale, 1\)\)/);
 });
 
 check('mobile sections use the dynamic viewport and safe areas', () => {

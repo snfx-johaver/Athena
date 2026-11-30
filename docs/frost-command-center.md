@@ -21,8 +21,13 @@ the fifth built-in theme, **GeoCities**. Its 1998 skin uses a starfield, rainbow
 rules and lavender beveled panels without replacing widgets, runtime state or
 saved layouts. The homepage has the same dial behind the circular control
 immediately left of Jellyfish; click again, click outside or press Escape to
-close it. Theme changes retain the existing sign-in requirement and apply
-site-wide; color mode and visual quality remain browser preferences.
+close it. The homepage control remains available while signed out.
+Theme changes retain the existing sign-in requirement and apply
+site-wide; color mode and visual quality remain browser preferences. Both
+surfaces share the font-size controls: each click changes the saved site-wide
+text scale by one percentage point, from 75% to 150% (100% by default).
+Text size is preserved when switching themes, without changing browser zoom
+or the saved widget layout.
 The Netscape/800x600 badge is decorative nostalgia, not a browser or viewport
 requirement. The homepage fox is a deliberately low-color, pixelated animated
 GIF. Reduced motion and Eco visuals show its still frame and stop the

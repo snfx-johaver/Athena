@@ -185,6 +185,19 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
   min-height: 44px;
   padding: 5px 4px;
 }
+.frost-cc-widget.frost-theme-selector button.frost-theme-font-button,
+.frost-cc-widget.frost-theme-selector button.frost-theme-font-button:hover:not(:disabled) {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 1px;
+  min-width: 32px;
+  min-height: 36px;
+  padding: 2px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+}
 .frost-cc-widget.frost-theme-selector button.frost-theme-choice {
   width: 44px;
   height: 44px;
@@ -209,7 +222,7 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
   background: color-mix(in srgb, var(--card-bg) 88%, transparent);
   color: var(--muted);
   box-shadow: none;
-  font: 12px/1 var(--font-mono, ui-monospace, monospace);
+  font: calc(12px * var(--site-font-scale, 1))/1 var(--font-mono, ui-monospace, monospace);
 }
 .frost-cc-widget > .frost-cc-widget-controls { gap: 4px; }
 .frost-cc-widget > .frost-cc-widget-controls > .frost-cc-widget-control:is(:hover, :focus-visible) {
@@ -324,7 +337,7 @@ html[data-visual-mode="eco"] .frost-cc-clock-colon { animation: none; }
   .frost-cc-clock-colon { animation: none; }
 }
 .frost-request-evidence { position: relative; margin-left: auto; flex-shrink: 0; }
-.frost-request-evidence summary { cursor: pointer; list-style: none; font-size: 18px; color: var(--text-muted); }
+.frost-request-evidence summary { cursor: pointer; list-style: none; font-size: calc(18px * var(--site-font-scale, 1)); color: var(--text-muted); }
 .frost-request-evidence summary::-webkit-details-marker { display: none; }
 .frost-cc-active .frost-request-flow[data-native="true"] .frost-request-evidence:not([open]) > p { display: none; }
 .frost-request-evidence > p {
@@ -419,7 +432,7 @@ html[data-visual-mode="eco"] .frost-cc-clock-colon { animation: none; }
     --widget-control-size: 44px;
     --widget-field-size: 44px;
     --widget-icon-size: 20px;
-    --widget-field-font-size: 16px;
+    --widget-field-font-size: calc(16px * var(--site-font-scale, 1));
   }
   .frost-cc-widget.frost-media-float > button.frost-widget-resize-handle {
     width: 44px;
