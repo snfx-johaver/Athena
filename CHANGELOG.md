@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.77.0](https://github.com/snfx-johaver/Athena/compare/v5.76.2...v5.77.0) (2026-11-30)
+
+
+### Added
+
+* **home:** add Home section and move Communication to NEXUS ([89b2ca0](https://github.com/snfx-johaver/Athena/commit/89b2ca0bf9ed440d1d42d75b763a4896f0d164d8))
+
 ## [5.76.2](https://github.com/snfx-johaver/Athena/compare/v5.76.1...v5.76.2) (2026-11-30)
 
 ## [5.76.1](https://github.com/snfx-johaver/Athena/compare/v5.76.0...v5.76.1) (2026-11-30)
