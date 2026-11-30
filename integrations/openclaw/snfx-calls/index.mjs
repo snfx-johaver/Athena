@@ -23,9 +23,14 @@ export default definePluginEntry({
     const voiceConfig = () => cfg().plugins?.entries?.['voice-call']?.config || {};
     const rpc = async (method, params) => {
       const response = await dispatchGatewayMethod(method, params, { timeoutMs: 60000 });
-      if (response?.ok !== true) throw Object.assign(new Error('Native call operation was not confirmed.'), {
-        code: 'native-call-unconfirmed', status: 502,
-      });
+      if (response?.ok !== true) {
+        const message = typeof response?.error?.message === 'string' ? response.error.message : '';
+        const twilio = /\bTwilio API error: [45]\d{2}\b[\s\S]*\(Twilio error (\d{4,6})(?=[:)])/.exec(message);
+        const compliance = twilio?.[1] === '20003' && message.includes('Primary compliance profile is not approved');
+        throw Object.assign(new Error('Native call operation was not confirmed.'), {
+          code: compliance ? 'twilio-compliance-required' : twilio ? `twilio-${twilio[1]}` : 'native-call-unconfirmed', status: 502,
+        });
+      }
       return response.payload;
     };
     async function readiness(call = rpc) {

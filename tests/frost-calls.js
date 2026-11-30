@@ -8,7 +8,7 @@ const path = require('node:path');
 const { validateRequest, toBrief, allowDestination } = require('../integrations/openclaw/snfx-calls/request.cjs');
 const { createCallEngine, deliveredMessages, projectReport } = require('../integrations/openclaw/snfx-calls/engine.cjs');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
-const { projectCallReceipt } = require('../lib/frostCalls');
+const { createFrostCallsRouter, projectCallReceipt } = require('../lib/frostCalls');
 
 const identity = { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: 'fixture-session' };
 const request = { objective: 'Ask about appointment availability', destinationName: 'Fixture garage',
@@ -174,6 +174,71 @@ test('authenticated browser receipts reject extra secret fields at every provide
   assert.throws(() => projectCallReceipt('prepare', { ...receipt, request: { ...request, apiKey: 'tripwire' } }), /Invalid call brief fields/);
   assert.throws(() => projectCallReceipt('prepare', { ...receipt,
     report: { outcome: 'completed', summary: 'Booked', authToken: 'tripwire' } }), /could not be verified/);
+});
+test('native RPC failures retain only a stock Twilio error code, not private provider details', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
+    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(');
+  for (const [message, expected] of [
+    ['Twilio API error: 400 Account not allowed to call +15550001234 provider-private-detail '
+      + '(Twilio error 21215: https://www.twilio.com/docs/api/errors/21215)', 'twilio-21215'],
+    ['Twilio API error: 401 Primary compliance profile is not approved. '
+      + 'Please refer to documentation and complete the KYC process in Trust Hub to gain access. '
+      + '(Twilio error 20003: https://www.twilio.com/docs/api/errors/20003)', 'twilio-compliance-required'],
+    ['Twilio API error: 401 Authenticate (Twilio error 20003)', 'twilio-20003'],
+    ['Upstream failure +15550001234 provider-private-detail', 'native-call-unconfirmed'],
+  ]) {
+    let execute, reply;
+    const warnings = [];
+    const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
+      'isBlockedHostnameOrIp', 'requests', 'engines', source)(value => value,
+      async () => ({ ok: false, error: { code: 'UNAVAILABLE', message } }),
+      async () => ({ provider: {} }), () => false,
+      require('../integrations/openclaw/snfx-calls/request.cjs'), { createCallEngine });
+    plugin.register({
+      pluginConfig: {}, logger: { warn: value => warnings.push(value) }, on() {}, registerTool() {},
+      registerGatewayMethod(name, handler) { if (name === 'snfx.calls.execute') execute = handler; },
+      runtime: { config: { current: () => ({ plugins: { entries: { 'voice-call': {
+        config: { agentId: identity.agentId },
+      } } } }) } },
+    });
+    await execute({
+      params: { operation: 'snapshot', identity },
+      client: { connect: { role: 'operator', scopes: ['operator.write'] } },
+      hasCurrentClientAuthority: () => true,
+      respond(ok, _payload, error) { reply = { ok, error }; },
+    });
+    assert.equal(reply.ok, false);
+    assert.equal(reply.error.message, expected);
+    assert.ok(warnings.some(value => value.endsWith(expected)));
+    assert.doesNotMatch(JSON.stringify({ reply, warnings }), /15550001234|provider-private-detail/);
+  }
+});
+test('the actual Calls route explains a stock compliance refusal without exposing upstream details', async () => {
+  const logged = [];
+  const router = createFrostCallsRouter({
+    enabled: () => true,
+    connect: async () => ({
+      methods: ['snfx.calls.readiness'],
+      async request() { throw new Error('twilio-compliance-required provider-private-detail'); },
+      async stop() {},
+    }),
+    onError: error => logged.push(error),
+  });
+  const result = await new Promise((resolve, reject) => {
+    const res = {
+      statusCode: 200,
+      set() { return this; },
+      status(code) { this.statusCode = code; return this; },
+      json(body) { resolve({ status: this.statusCode, ...body }); },
+    };
+    router.handle({ method: 'POST', url: '/', body: { operation: 'readiness' } }, res,
+      error => reject(error || new Error('The Calls route did not respond')));
+  });
+  assert.equal(result.status, 502);
+  assert.equal(result.code, 'twilio-compliance-required');
+  assert.match(result.message, /Trust Hub/);
+  assert.match(result.message, /never automatically redial/);
+  assert.doesNotMatch(JSON.stringify({ result, logged }), /provider-private-detail/);
 });
 test('native tool uses stock invocation-bound Gateway API rather than authenticated RPC-only dispatch', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
