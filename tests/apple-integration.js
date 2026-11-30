@@ -61,6 +61,21 @@ const appleInput = { label: 'Fixture iCloud', capabilities: ['calendar', 'contac
 const appleConfig = { enabled: true, clientId: 'example.athena.web', teamId: 'ABCDEFGHIJ', keyId: 'KLMNOPQRST',
   privateKey: ec.privateKey.export({ type: 'pkcs8', format: 'pem' }), redirectUri: 'https://athena.example/api/auth/apple/callback' };
 
+test('missing or unsuitable OAuth origins preserve non-OAuth accounts and reject browser consent before network access', async () => {
+  for (const canonicalOrigin of [undefined, '', 'not-an-origin', 'http://athena.example', 'https://athena.example/path']) {
+    const { hub } = fixtureHub(undefined, { canonicalOrigin });
+    const status = await hub.status();
+    assert.equal(status.providers.google.oauthOriginConfigured, false);
+    assert.equal(status.providers.google.redirectUri, '');
+    assert.match(status.providers.google.oauthOriginError, /Browser OAuth requires/);
+    await hub.saveApple(appleInput);
+    assert.equal((await hub.list()).length, 1);
+    await hub.configure('google', { clientId: 'fixture.apps.googleusercontent.com', clientSecret: 'fixture-secret' });
+    await assert.rejects(hub.beginOAuth('google', { capabilities: ['calendar'] }),
+      { code: 'provider-oauth-origin-not-configured' });
+  }
+});
+
 test('Apple client secret is ES256 P-256, short-lived, and bound to Services ID and Apple', () => {
   const token = createAppleClientSecret(appleConfig, NOW);
   const [head, body, signature] = token.split('.');
@@ -191,8 +206,9 @@ test('Microsoft reused public app device consent handles pending/slowdown and ve
       scope: 'Mail.ReadWrite Mail.Send', expires_in: 3600, token_type: 'Bearer',
       id_token: jwt(claims({ iss: `https://login.microsoftonline.com/${CONSUMER_TENANT}/v2.0`,
         aud: clientId, tid: CONSUMER_TENANT, sub: 'fixture-personal-subject', nonce: undefined })) });
-  }, { getSettings: () => ({ integrations: { msClientId: currentClientId } }) });
+  }, { canonicalOrigin: '', getSettings: () => ({ integrations: { msClientId: currentClientId } }) });
   const { hub } = fixture;
+  assert.equal((await hub.status()).providers.microsoft.oauthOriginConfigured, false);
   await hub.configure('microsoft', { sourceId: 'athena-microsoft-signin' });
   const started = await hub.beginOAuth('microsoft', { capabilities: ['mail'] });
   assert.equal(started.url, undefined);

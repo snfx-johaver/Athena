@@ -187,7 +187,8 @@ export async function mountAccountsAdmin(host, options = {}) {
         flow.addEventListener('change', showSecret);
         showSecret();
       }
-      node('p', 'Register this exact redirect URI: ' + settings.redirectUri, form);
+      node('p', settings.redirectUri ? 'Register this exact redirect URI: ' + settings.redirectUri
+        : settings.oauthOriginError, form);
       node('p', provider === 'microsoft'
         ? 'Prefer the existing registration. Device-code needs personal-account support and public-client flows enabled, but no client secret or new redirect. Confidential web flow needs the displayed redirect URI and the existing app secret. Organization accounts are rejected.'
         : 'Prefer an existing Google web OAuth client and secret. Add the displayed redirect URI and enable Calendar, People and Gmail APIs for selected services if missing. Workspace accounts are not accepted; sensitive/restricted scopes may require Google verification.', form);
@@ -200,7 +201,8 @@ export async function mountAccountsAdmin(host, options = {}) {
         status.textContent = 'Application settings saved. Connect or reconnect to grant service consent.';
       });
       const capabilities = capabilityInputs(form, provider);
-      button(form, 'Connect ' + LABELS[provider], () => begin(provider, capabilities()));
+      const connect = button(form, 'Connect ' + LABELS[provider], () => begin(provider, capabilities()));
+      connect.disabled = settings.flow !== 'device-code' && !settings.redirectUri;
     }
     const appleSection = node('section', '', content);
     node('h4', LABELS.apple, appleSection);
@@ -214,7 +216,11 @@ export async function mountAccountsAdmin(host, options = {}) {
       node('p', (account.enabled ? 'Enabled' : 'Disabled') + ' · '
         + account.capabilities.map(value => SERVICES[value]).join(', ') + ' · Saved configuration, not a live health check', row);
       if (account.provider === 'apple') appleForm(row, account);
-      else button(row, 'Reconnect (same account)', () => begin(account.provider, account.capabilities, account.id));
+      else {
+        const settings = state.providers[account.provider];
+        const reconnect = button(row, 'Reconnect (same account)', () => begin(account.provider, account.capabilities, account.id));
+        reconnect.disabled = settings.flow !== 'device-code' && !settings.redirectUri;
+      }
       button(row, account.enabled ? 'Disable' : 'Enable', async () => {
         await api('/' + encodeURIComponent(account.id), 'PATCH', { enabled: !account.enabled });
         await refresh();

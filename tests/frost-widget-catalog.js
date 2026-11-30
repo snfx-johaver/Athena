@@ -719,6 +719,7 @@ check('catalogue widget syntax resolves locally without broadening task requests
     assert.equal(module.exports.isExplicitWidgetCommand(text, item.id), true, text);
   }
   for (const [text, id] of [
+    ['Show the Nexus widget.', 'agent-nexus'],
     ['Show the Social widget.', 'section-metrics'],
     ['Show the Grid widget and keep it open.', 'agent-grid'],
     ['show grid widget!', 'agent-grid'],
@@ -737,6 +738,8 @@ check('catalogue widget syntax resolves locally without broadening task requests
     );
     assert.equal(module.exports.isExplicitWidgetCommand(text, id), true, text);
   }
+  assert.deepStrictEqual(module.exports.contextualWidgetIds('Show the Communication widget.'), ['agent-nexus']);
+  assert.deepStrictEqual(module.exports.contextualWidgetIds('Improve my communication skills.'), []);
   for (const text of ['show Social', 'open the Social widget', 'show website sections', 'show website actions']) {
     assert.deepStrictEqual(module.exports.parseWidgetCommand(text), { action: 'open', ids: ['section-metrics'] }, text);
     assert.equal(module.exports.sectionMetricsPresentationIntent(text), true, text);

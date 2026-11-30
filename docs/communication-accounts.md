@@ -15,6 +15,12 @@ Grant the selected services to the existing registration through Athena consent;
 this is not a request to create another application/API key. No setup operation
 sends mail or changes calendar/contact/task data.
 
+Browser OAuth requires an exact trusted HTTPS `AUTH_ORIGIN` or
+`CANONICAL_ORIGIN` (HTTP localhost is allowed for development). Without it,
+Admin explains the missing prerequisite and browser consent is unavailable;
+the application, Microsoft device consent and iCloud connections still work.
+Request headers are never used to invent a callback origin.
+
 ## Module, pages and shared widgets
 
 Install/enable **Communication** in Admin's Modules panel. Its authenticated
