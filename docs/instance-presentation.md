@@ -114,6 +114,10 @@ saved selections and content consumers have been checked and migrated.
 In Admin, **Content & Layout > Pages & Order** owns page ordering and visibility.
 **Layout & Theme** is a peer subsection alongside **Site Content**,
 **Pages & Order** and **Blog Posts**, not a separate primary section.
+Integrations uses the same top submenu bar as the other Admin sections for its
+seven connection categories. Submenus scroll horizontally on narrow screens,
+and their font family, weight and scaled size match the primary menu. Public
+Boards, Architecture and Media menus use the same primary-menu typography.
 **Content & Layout > Site Content** shows the social preview image beside its URL and
 accepts PNG, JPEG, GIF or WebP uploads up to 5 MiB through the existing
 authenticated, CSRF-protected durable media endpoint. Uploading fills the URL

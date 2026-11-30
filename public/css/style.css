@@ -5965,7 +5965,7 @@ body.blog-reader-open .blog-card {
   background: transparent;
   color: var(--muted);
   font-family: var(--font);
-  font-size: calc(0.72rem + var(--fcc-font-step, 0pt));
+  font-size: calc(13px * var(--site-font-scale, 1));
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -7462,7 +7462,7 @@ a.fcc-exec-metric:focus-visible {
 @media (max-width: 768px) {
   .section-custom--command .section-content { height: calc(100dvh - 160px); }
   .fcc-tabstrip { gap: 6px; padding: 8px; }
-  .fcc-tab { padding: 8px 12px; font-size: calc(0.7rem + var(--fcc-font-step, 0pt)); }
+  .fcc-tab { padding: 8px 12px; }
   .fcc-tab-img { width: 38px; height: 38px; }
   .fcc-board { padding: 16px 18px; }
   .fcc-agent-grid { grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); }
@@ -7550,7 +7550,7 @@ a.fcc-exec-metric:focus-visible {
   background: transparent;
   color: var(--muted);
   font-family: var(--font);
-  font-size: 0.72rem;
+  font-size: calc(13px * var(--site-font-scale, 1));
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -8576,8 +8576,6 @@ button.kmt-stat:focus-visible { outline: 2px solid var(--kmt-accent); outline-of
 
 /* The global 80% density is right for the site shell, but these data-heavy
    workspaces need one larger text step to remain comfortably readable. */
-.fcc-tab { font-size: calc(0.76rem + var(--fcc-font-step, 0pt)); }
-.kmt-tab { font-size: 0.76rem; }
 .fcc-board-title { font-size: calc(1.03rem + var(--fcc-font-step, 0pt)); }
 .fcc-board-summary,
 .fcc-board-body { font-size: calc(0.85rem + var(--fcc-font-step, 0pt)); }
@@ -8662,7 +8660,7 @@ button.kmt-stat:focus-visible { outline: 2px solid var(--kmt-accent); outline-of
     overflow-x: auto;
     scrollbar-width: thin;
   }
-  .kmt-tab { min-height: 44px; padding: 8px 12px; font-size: 0.7rem; }
+  .kmt-tab { min-height: 44px; padding: 8px 12px; }
   .kmt-btn { min-height: 44px; }
   .kmt-workflow {
     grid-template-columns: 1fr;

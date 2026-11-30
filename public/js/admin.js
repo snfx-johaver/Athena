@@ -742,7 +742,7 @@
       tablist.hidden = tablist.dataset.adminTabs !== activeGroup;
     });
     const sectionTabs = document.querySelector('.admin-section-tabs');
-    const hasSectionTabs = activeGroup !== 'overview' && activeGroup !== 'connections';
+    const hasSectionTabs = activeGroup !== 'overview';
     sectionTabs?.classList.toggle('is-empty', !hasSectionTabs);
     document.getElementById('admin-dashboard')?.classList.toggle('has-section-tabs', hasSectionTabs);
 

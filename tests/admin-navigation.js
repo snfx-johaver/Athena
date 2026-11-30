@@ -157,7 +157,7 @@ test('public-style primary navigation delegates child pages to tabs', () => {
     'top navigation and tabs must expose every admin panel'
   );
   assert(js.includes("tablist.hidden = tablist.dataset.adminTabs !== activeGroup"));
-  assert(js.includes("activeGroup !== 'overview' && activeGroup !== 'connections'"));
+  assert(js.includes("const hasSectionTabs = activeGroup !== 'overview';"));
   assert(js.includes("classList.toggle('has-section-tabs', hasSectionTabs)"));
 });
 
@@ -175,6 +175,43 @@ test('Content and Layout includes page order and theme as peer subsections', () 
   assert.match(contentMenu, /data-panel="layout"/);
   assert.match(contentMenu, /data-panel="design">Layout &amp; Theme/);
 });
+
+test('all Admin submenus use primary menu typography and remain scrollable on phones', () => {
+  const primary = navigationCss.match(/\.snfx-nav-links > a\s*\{([^}]+)\}/)?.[1];
+  const submenu = css.match(/\.admin-section-tablist \.sidebar-link\s*\{([^}]+)\}/)?.[1];
+  assert(primary && submenu, 'actual primary and submenu typography rules exist');
+  for (const property of ['font-family', 'font-size', 'font-weight']) {
+    const value = body => body.match(new RegExp(`(?:^|;)\\s*${property}:\\s*([^;]+);`))?.[1];
+    assert(value(primary), `primary menu declares ${property}`);
+    assert.strictEqual(value(submenu), value(primary), `submenu matches primary ${property}`);
+  }
+  assert.match(css, /\.admin-section-tablist\s*\{[^}]*max-width:\s*100%[^}]*overflow-x:\s*auto/);
+  assert.match(css, /\.admin-section-tablist \.sidebar-link\s*\{[^}]*flex:\s*0 0 auto[^}]*white-space:\s*nowrap/);
+  assert.match(css, /\.admin-section-tablist \.sidebar-link\[hidden\]\s*\{[^}]*display:\s*none/);
+  const mobile = css.slice(css.indexOf('@media (max-width: 768px) {', css.indexOf('.admin-section-tabs {')));
+  assert.doesNotMatch(mobile, /\.admin-section-tabs\s*\{[^}]*display:\s*none/);
+  assert.match(mobile, /\.admin-section-tablist \.sidebar-link\s*\{[^}]*min-height:\s*44px/);
+  assert.match(mobile, /#admin-dashboard\.has-section-tabs \.admin-main\s*\{[^}]*padding-top:[^;]*var\(--admin-section-tabs-height\)/);
+});
+
+test('Boards, Architecture and Media menus match primary navigation typography at every width', () => {
+  const primary = navigationCss.match(/\.snfx-nav-links > a\s*\{([^}]+)\}/)[1];
+  const declaration = (body, property) => body.match(new RegExp(`(?:^|;)\\s*${property}:\\s*([^;]+);`))?.[1];
+  for (const [source, selector] of [[publicCss, 'fcc-tab'], [publicCss, 'kmt-tab'], [architectureCss, 'arch-tab']]) {
+    const rules = [...source.matchAll(new RegExp(`\\.${selector}\\s*\\{([^}]+)\\}`, 'g'))];
+    assert(rules.length > 0, `${selector} has a typography rule`);
+    for (const property of ['font-family', 'font-size', 'font-weight']) {
+      assert.strictEqual(declaration(rules[0][1], property), declaration(primary, property),
+        `${selector} matches primary navigation ${property}`);
+      for (const rule of rules.slice(1)) {
+        const override = declaration(rule[1], property);
+        if (override !== undefined) assert.strictEqual(override, declaration(primary, property),
+          `${selector} keeps primary navigation ${property} on mobile and at different densities`);
+      }
+    }
+  }
+});
+
 test('integrations use seven complete categories without a redundant Connections layer', () => {
   for (const group of ['assistant', 'voice', 'media', 'tools', 'social', 'analytics', 'database']) {
     assert(html.includes(`data-integration-group="${group}"`), `missing ${group} integration tab`);
@@ -185,7 +222,13 @@ test('integrations use seven complete categories without a redundant Connections
   const blocks = Array.from(integrationPanel[1].matchAll(/<(?:div|section) class="content-block"([^>]*)>/g));
   assert.strictEqual(blocks.length, 25, 'service/database, native Gateway, ElevenLabs and Azure Speech cards remain present');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
-  assert.doesNotMatch(html, /id="panel-database"|data-admin-tabs="connections"/);
+  assert.doesNotMatch(html, /id="panel-database"/);
+  const tabs = html.match(/<nav class="admin-section-tabs"[\s\S]*?<\/nav>/)?.[0];
+  const integrations = tabs?.match(/<div class="admin-section-tablist integration-section-nav"[^>]*data-admin-tabs="connections"[^>]*>([\s\S]*?)<\/div>/)?.[1];
+  assert(integrations, 'Integration categories use the shared top submenu bar');
+  assert.deepStrictEqual([...integrations.matchAll(/data-integration-group="([^"]+)"/g)].map(match => match[1]),
+    ['assistant', 'voice', 'media', 'tools', 'social', 'analytics', 'database']);
+  assert.doesNotMatch(integrationPanel[1], /class="integration-section-nav"/);
   for (const [id, group] of [['int-tts-provider', 'voice'], ['int-elevenlabs-key', 'voice'],
     ['int-elevenlabs-check', 'voice'], ['int-stt-fallback', 'voice'], ['int-azure-speech-key', 'voice'],
     ['int-azure-speech-region', 'voice'], ['int-azure-speech-locales', 'voice'], ['int-writing-url', 'assistant'],
@@ -243,6 +286,8 @@ test('all integration tabs preserve field values and legacy links resolve to the
   const groups = ['assistant', 'voice', 'media', 'tools', 'social', 'analytics', 'database'];
   const links = groups.map(group => node({ integrationGroup: group }));
   const cards = groups.map(group => node({ integrationSection: group }));
+  const tablists = ['content', 'connections', 'operations'].map(adminTabs => node({ adminTabs }));
+  const primaryLinks = ['content', 'connections', 'operations'].map(adminGroup => node({ adminGroup }));
   const panels = [...nodes].filter(([id]) => id.startsWith('panel-')).map(([, value]) => value);
   let hash = '#database';
   const context = {
@@ -250,7 +295,8 @@ test('all integration tabs preserve field values and legacy links resolve to the
     document: {
       getElementById: id => nodes.get(id),
       querySelectorAll: selector => selector.includes('[data-integration-group]') ? links
-        : selector === '[data-integration-section]' ? cards : selector === '.panel' ? panels : [],
+        : selector === '[data-integration-section]' ? cards : selector === '.panel' ? panels
+        : selector === '[data-admin-tabs]' ? tablists : selector === '.admin-primary-link' ? primaryLinks : [],
       querySelector: selector => selector === '.integration-section-nav .active'
         ? links.find(link => link.classList.contains('active')) : node(),
     },
@@ -279,9 +325,16 @@ test('all integration tabs preserve field values and legacy links resolve to the
     context.navigateAdminHash();
     assert.strictEqual(hash, '#integrations/' + group);
     assert.strictEqual(nodes.get('panel-integrations').classList.contains('active'), true);
-    assert.strictEqual(nodes.get('admin-dashboard').classList.contains('has-section-tabs'), false);
+    assert.strictEqual(nodes.get('admin-dashboard').classList.contains('has-section-tabs'), true);
+    assert.deepStrictEqual(tablists.filter(tablist => !tablist.hidden).map(tablist => tablist.dataset.adminTabs), ['connections']);
+    assert.deepStrictEqual(primaryLinks.filter(link => link.classList.contains('active')).map(link => link.dataset.adminGroup), ['connections']);
     assert.deepStrictEqual(cards.map(card => card.hidden), groups.map(name => name !== group));
     assert.deepStrictEqual(fields.map(field => [field.value, field.checked]), before);
+    context.activateAdminPanel('logs');
+    assert.deepStrictEqual(tablists.filter(tablist => !tablist.hidden).map(tablist => tablist.dataset.adminTabs), ['operations']);
+    context.activateAdminPanel('dashboard');
+    assert(tablists.every(tablist => tablist.hidden));
+    assert.strictEqual(nodes.get('admin-dashboard').classList.contains('has-section-tabs'), false);
     assert.strictEqual(nodes.get('database-save-actions').hidden, !['assistant', 'social', 'database'].includes(group));
     assert.strictEqual(nodes.get('integration-save-actions').hidden, ['social', 'database'].includes(group));
   }

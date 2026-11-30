@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=7" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=58" />
+  <link rel="stylesheet" href="/css/admin.css?v=60" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=3" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=8" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
@@ -136,6 +136,15 @@
       <div class="admin-section-tablist" data-admin-tabs="frost" hidden>
         <a href="#command" class="sidebar-link" data-panel="command">Boards</a>
         <a href="#widgets" class="sidebar-link" data-panel="widgets">Widgets</a>
+      </div>
+      <div class="admin-section-tablist integration-section-nav" data-admin-tabs="connections" role="group" aria-label="Integration categories" hidden>
+        <a href="#integrations/assistant" class="sidebar-link active" data-integration-group="assistant" aria-current="page">AI &amp; Knowledge</a>
+        <a href="#integrations/voice" class="sidebar-link" data-integration-group="voice">Voice &amp; Listening</a>
+        <a href="#integrations/media" class="sidebar-link" data-integration-group="media">Media</a>
+        <a href="#integrations/tools" class="sidebar-link" data-integration-group="tools">Tools &amp; Network</a>
+        <a href="#integrations/social" class="sidebar-link" data-integration-group="social">Social Accounts</a>
+        <a href="#integrations/analytics" class="sidebar-link" data-integration-group="analytics">Analytics</a>
+        <a href="#integrations/database" class="sidebar-link" data-integration-group="database">Database &amp; Services</a>
       </div>
       <div class="admin-section-tablist" data-admin-tabs="operations" hidden>
         <a href="#logs" class="sidebar-link" data-panel="logs">Logs</a>
@@ -715,15 +724,6 @@
           </div>
         </div>
 
-        <nav class="integration-section-nav" aria-label="Integration categories">
-          <a href="#integrations/assistant" class="active" data-integration-group="assistant" aria-current="page">AI &amp; Knowledge</a>
-          <a href="#integrations/voice" data-integration-group="voice">Voice &amp; Listening</a>
-          <a href="#integrations/media" data-integration-group="media">Media</a>
-          <a href="#integrations/tools" data-integration-group="tools">Tools &amp; Network</a>
-          <a href="#integrations/social" data-integration-group="social">Social Accounts</a>
-          <a href="#integrations/analytics" data-integration-group="analytics">Analytics</a>
-          <a href="#integrations/database" data-integration-group="database">Database &amp; Services</a>
-        </nav>
         <p class="integration-group-summary" id="integration-group-summary" aria-live="polite"></p>
 
         <div class="settings-sections integrations-grouped">
@@ -2422,7 +2422,7 @@
   <script src="/utils/siteTime.js?v=1"></script>
   <script src="/js/frost/persona.js?v=9"></script>
   <script src="/js/account-security.js?v=3"></script>
-  <script src="/js/admin.js?v=154"></script>
+  <script src="/js/admin.js?v=155"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=3"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=1"></script>
