@@ -22,7 +22,7 @@
   outline: 2px solid var(--communication-accent); outline-offset: 3px;
 }
 .communication-dashboard :is(.communication-coverage,small,time,.communication-channel-status) {
-  font-size: .79rem; line-height: 1.6; color: var(--text-muted, var(--text)); overflow-wrap: anywhere;
+  font-size: max(var(--site-min-font-size), .79rem); line-height: 1.6; color: var(--text-muted, var(--text)); overflow-wrap: anywhere;
 }
 .communication-messaging { display: flex; flex-direction: column; gap: 18px; padding: 18px; }
 .communication-messaging-split { display: grid; grid-template-columns: minmax(0,1fr); gap: 18px; }
@@ -40,17 +40,17 @@
 .communication-message-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .communication-draft-form { border-top: 1px solid var(--border, #363647); padding-top: 14px; }
 .communication-draft-form[hidden] { display: none; }
-.communication-draft-form label { display: flex; flex-direction: column; gap: 6px; font-size: .85rem; }
+.communication-draft-form label { display: flex; flex-direction: column; gap: 6px; font-size: max(var(--site-min-font-size), .85rem); }
 .communication-draft-form textarea { resize: vertical; }
 .communication-chart { background: transparent; gap: 9px; }
-.communication-chart figcaption { font-size: .82rem; font-weight: 600; }
-.communication-chart-row { display: grid; grid-template-columns: minmax(90px,1fr) minmax(60px,2fr) auto; gap: 10px; align-items: center; font-size: .8rem; }
+.communication-chart figcaption { font-size: max(var(--site-min-font-size), .82rem); font-weight: 600; }
+.communication-chart-row { display: grid; grid-template-columns: minmax(90px,1fr) minmax(60px,2fr) auto; gap: 10px; align-items: center; font-size: max(var(--site-min-font-size), .8rem); }
 .communication-chart-row meter { width: 100%; height: 16px; accent-color: var(--communication-accent); }
 .communication-calls .frost-calls-body { display: flex; flex-direction: column; gap: 16px; }
 .communication-calls .frost-calls-current { min-width: 0; }
 .communication-history-item { display: flex; align-items: center; gap: 10px; min-width: 0; border-bottom: 1px solid var(--border, #363647); padding-block: 8px; }
 .communication-history-item .frost-calls-history-row { flex: 1; min-width: 0; display: grid; text-align: left; justify-content: start; gap: 4px; overflow-wrap: anywhere; }
-.communication-remove { font-size: .75rem; }
+.communication-remove { font-size: max(var(--site-min-font-size), .75rem); }
 .communication-dashboard .frost-native-message[data-state="error"] { color: var(--danger, #f29595); }
 .communication-providers-admin { display: grid; gap: 12px; min-width: 0; }
 .communication-providers-admin details { border: 1px solid var(--border, #363647); border-radius: 10px; padding: 14px; min-width: 0; }

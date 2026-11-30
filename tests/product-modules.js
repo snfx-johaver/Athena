@@ -632,12 +632,13 @@ async function moduleUiCases() {
   viewModules = (await lifecycle.list()).map((module, index) => ({ ...module, installed: true, enabled: true,
     health: [{ status: 'ready' }, { status: 'unverified', description: 'Account access has not been verified.' },
       { status: 'degraded', error: 'Worker not confirmed' },
-      { status: 'down' }, { status: 'unverified' }][index] }));
+      { status: 'down' }][index] || { status: 'unverified' } }));
   await context.loadProductModules();
   const indicators = node('modules-list').children.map(card =>
     descendants(card).find(child => child.className === 'snfx-status-indicator module-health-icon'));
-  assert.deepEqual(indicators.map(icon => icon.dataset.statusState), ['live', 'unknown', 'degraded', 'down', 'unknown']);
-  assert.deepEqual(indicators.map(icon => icon.dataset.statusAnimated), ['true', 'false', 'false', 'false', 'false'],
+  assert.deepEqual(indicators.map(icon => icon.dataset.statusState),
+    ['live', 'unknown', 'degraded', 'down', ...DEFINITIONS.slice(4).map(() => 'unknown')]);
+  assert.deepEqual(indicators.map(icon => icon.dataset.statusAnimated), DEFINITIONS.map((_, index) => String(index === 0)),
     'unknown or unverified health must not animate as a verified live check');
   assert.equal(descendants(node('modules-list').children[1])
     .find(child => child.className === 'module-health-description').textContent, 'Account access has not been verified.',

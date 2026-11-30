@@ -624,7 +624,7 @@ test('template defaults and badges do not override saved section names or stored
     ['kometa', 'Curator', 'Curator'],
     ['heart', 'Household', 'Household'],
     ['builtin', 'Blog', 'Blog'],
-    ...communication.sections.map(section => [section.template, 'Previous label', section.label]),
+    ...communication.sections.map(section => [section.template, `Saved ${section.label}`, `Saved ${section.label}`]),
   ]) {
     assert.strictEqual(context.sectionDisplayLabel({ template, label: oldLabel }), expected);
     assert.strictEqual(context.pageDisplayLabel(oldLabel, template), expected);
