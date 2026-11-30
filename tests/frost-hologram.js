@@ -636,10 +636,11 @@ check('both placements mount the original chat hologram with shared audio and li
 });
 check('themes change only center icon and colors while retaining shared animation and measured audio', () => {
   const { listThemes } = require('../lib/instanceThemes');
+  const expectedIcons = { frost: 0, space: 1, gaia: 2, technology: 3, geocities: 0 };
   assert.equal(f.avatarStyle().icon, 0);
-  for (const [index, theme] of listThemes().entries()) {
+  for (const theme of listThemes()) {
     const style = f.avatarStyle({ theme });
-    assert.equal(style.icon, index);
+    assert.equal(style.icon, expectedIcons[theme.id], theme.id);
     if (theme.id !== 'frost') assert.equal(style.idle, theme.colors.dark.accent);
   }
   assert.match(source, /window\.addEventListener\?\.\('snfx:instance-presentation', syncAvatarStyle\)/);
