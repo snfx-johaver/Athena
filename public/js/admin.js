@@ -685,7 +685,7 @@
     audit: 'operations',
     users: 'administration',
     identity: 'administration',
-    design: 'appearance',
+    design: 'content',
     music: 'administration',
     settings: 'administration',
     updates: 'administration',
@@ -704,7 +704,7 @@
     audit: 'Audit Trail',
     users: 'Users',
     identity: 'Identity',
-    design: 'Theme',
+    design: 'Layout & Theme',
     layout: 'Pages & Order',
     music: 'Music',
     settings: 'Settings',
@@ -741,7 +741,7 @@
       tablist.hidden = tablist.dataset.adminTabs !== activeGroup;
     });
     const sectionTabs = document.querySelector('.admin-section-tabs');
-    const hasSectionTabs = activeGroup !== 'overview' && activeGroup !== 'appearance' && activeGroup !== 'connections';
+    const hasSectionTabs = activeGroup !== 'overview' && activeGroup !== 'connections';
     sectionTabs?.classList.toggle('is-empty', !hasSectionTabs);
     document.getElementById('admin-dashboard')?.classList.toggle('has-section-tabs', hasSectionTabs);
 

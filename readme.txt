@@ -32,8 +32,9 @@ own lifecycle and source/version ownership (docs/full-stack-setup.md).
 Frost shows an in-chat warning when a message cannot be saved. Keep a copy
 before leaving that chat; failed saves are not automatically replayed.
 
-Admin's Layout & Theme section groups page order/visibility, theme selection,
-colors, visual feature defaults, and 3D models/textures. Playback and microphone defaults stay in
+Admin's Content & Layout section groups Site Content, Pages & Order, Blog Posts
+and Layout & Theme. Layout & Theme owns theme selection, colors, visual feature
+defaults, and 3D models/textures. Playback and microphone defaults stay in
 Administration > Settings; editing them does not overwrite visual defaults.
 Each visual theme restores its own saved models, accent and visual defaults.
 An unused theme starts with its catalogue preset. Switching does not change

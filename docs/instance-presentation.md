@@ -111,9 +111,10 @@ design overrides. Preserve every unrelated value; URL-valued content references
 use the full-path mapping above. Do not retire compatibility aliases until all
 saved selections and content consumers have been checked and migrated.
 
-In Admin, **Content > Pages & Order** owns page ordering and visibility.
-**Layout & Theme** opens the theme page directly, without a redundant Theme tab.
-**Content > Site Content** shows the social preview image beside its URL and
+In Admin, **Content & Layout > Pages & Order** owns page ordering and visibility.
+**Layout & Theme** is a peer subsection alongside **Site Content**,
+**Pages & Order** and **Blog Posts**, not a separate primary section.
+**Content & Layout > Site Content** shows the social preview image beside its URL and
 accepts PNG, JPEG, GIF or WebP uploads up to 5 MiB through the existing
 authenticated, CSRF-protected durable media endpoint. Uploading fills the URL
 and preview; **Save All Content** publishes the metadata change.
