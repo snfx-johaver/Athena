@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.73.0](https://github.com/snfx-johaver/Athena/compare/v5.72.0...v5.73.0) (2026-11-30)
+
+
+### Added
+
+* **media:** add shared cleanup controls and harden processing ([330c900](https://github.com/snfx-johaver/Athena/commit/330c900c3e226210ac7a6384519e1724f1c655e0))
+
 ## [5.72.0](https://github.com/snfx-johaver/Athena/compare/v5.71.0...v5.72.0) (2026-11-29)
 
 
