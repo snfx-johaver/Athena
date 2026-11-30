@@ -211,13 +211,21 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     if (!OWNER.test(owner || '')) throw reject('Authenticated operator required', 403);
     if (Object.keys(query).some(key => key !== 'page') || !/^[1-9]\d{0,2}$/.test(query.page || '1')
         || Number(query.page || 1) > 667) throw reject('Choose a valid backup page', 400);
+    const { ids, inventory } = await backupSelection(owner);
+    const page = Number(query.page || 1);
+    const snapshot = await backupSnapshot(ids, inventory);
+    const selected = snapshot.entries.slice((page - 1) * 30, page * 30);
+    return { backups: selected.map(entry => entry.public), revision: backups.revision(selected),
+      allRevision: snapshot.revision, eligibleCount: snapshot.entries.filter(entry => entry.public.eligible).length,
+      total: ids.length, page, pageSize: 30 };
+  }
+  async function backupSelection(owner) {
+    if (!OWNER.test(owner || '')) throw reject('Authenticated operator required', 403);
     const inventory = await receiptInventory();
     const ids = [...new Set([...await backups.names(), ...inventory.entries.filter(entry => entry.job.backup)
       .map(entry => entry.job.id)])].sort().reverse();
     if (ids.length > 20000) throw reject('Backup ownership inventory exceeds its supported bound');
-    const page = Number(query.page || 1);
-    return { ...await backupStatuses(ids.slice((page - 1) * 30, page * 30), inventory),
-      total: ids.length, page, pageSize: 30 };
+    return { ids, inventory };
   }
   async function processorContainers() {
     try {
@@ -236,8 +244,9 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
   async function purgeBackups(input, owner, ids, dependencyGuard) {
     if (!OWNER.test(owner || '')) throw reject('Authenticated operator required', 403);
     if (!input || input.confirm !== true || Object.keys(input).some(key => !['action', 'id', 'revision', 'confirm'].includes(key))
-        || !['purge', 'purge-batch'].includes(input.action) || !ID.test(input.id || '')
-        || !/^[a-f0-9]{64}$/.test(input.revision || '') || !Array.isArray(ids) || ids.length > 500
+        || !['purge', 'purge-batch', 'purge-all'].includes(input.action)
+        || (input.action === 'purge-all' ? input.id !== undefined : !ID.test(input.id || ''))
+        || !/^[a-f0-9]{64}$/.test(input.revision || '') || !Array.isArray(ids) || ids.length > 20000
         || ids.some(id => !ID.test(id))) throw reject('Confirm exact backups and their current revision', 400);
     ids = [...new Set(ids)];
     if (input.action === 'purge' && (ids.length !== 1 || ids[0] !== input.id)) throw reject('Select the exact original backup', 400);
@@ -396,19 +405,41 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     return { jobs: await decorate(selected.slice((page - 1) * 30, page * 30)), total: selected.length, page, pageSize: 30,
       historyRevision: inventory.revision, removableCount: jobs.filter(job => job.history.removable).length };
   }
-  async function backupHistoryReason(job) {
+  async function backupHistoryReason(job, overwriteClean = false) {
     if (!job.backup) return null;
     try {
       const ownership = await backups.read(job.id, job);
+      if (overwriteClean && ownership?.state === 'unconfirmed' && ID.test(ownership.operationId || '')) return null;
       return ['pending', 'checking', 'unconfirmed'].includes(ownership?.state)
         ? 'Backup or acceptance completion is unconfirmed; preserve its receipt until inspected.' : null;
     } catch (error) { if (error.status) return error.message; throw error; }
   }
+  async function staleHistory(job) {
+    const files = [job.source?.local, job.subtitle?.local, job.target, job.backup,
+      job.directory && job.result?.output ? path.join(job.directory, job.result.output) : null].filter(Boolean);
+    if (!files.length) return false;
+    for (const file of files) {
+      if (!path.isAbsolute(file) || ![config.scratch, ...config.roots.map(root => root.local)]
+        .some(root => inside(root, file))) return false;
+      try { await fs.lstat(file); return false; }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    // An unavailable mount is not evidence that the referenced files were removed.
+    for (const root of config.roots.filter(root => files.some(file => inside(root.local, file)))) {
+      if (await fs.realpath(root.local) !== root.local || !(await fs.stat(root.local)).isDirectory()
+          || !(await fs.readdir(root.local)).length) return false;
+    }
+    if (job.backup) {
+      try { if ((await fs.readdir(path.dirname(job.backup))).length) return false; }
+      catch (error) { if (error.code !== 'ENOENT') throw error; }
+    }
+    return true;
+  }
   async function removeHistory(input, owner, verifyDependencies) {
     if (!/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Authenticated operator required', 403);
     if (!input || input.confirm !== true || Object.keys(input).some(key => !['action', 'id', 'revision', 'confirm'].includes(key))
-        || !['remove', 'clear-finished'].includes(input.action) || !/^[a-f0-9]{64}$/.test(input.revision || '')
-        || (input.action === 'remove' ? !ID.test(input.id || '') : input.id !== undefined)) {
+        || !['remove', 'overwrite-clean', 'clear-finished', 'clear-stale'].includes(input.action) || !/^[a-f0-9]{64}$/.test(input.revision || '')
+        || (['remove', 'overwrite-clean'].includes(input.action) ? !ID.test(input.id || '') : input.id !== undefined)) {
       throw reject('Confirm an exact history removal and its current revision');
     }
     if (active || catalogue.running()) throw reject('A media operation, inspection or cleanup is still active. No history removed.', 409);
@@ -418,13 +449,14 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     try {
       if (await fs.realpath(config.state) !== config.state) throw reject('Private receipt directory identity changed', 409);
       const before = await receiptInventory();
-      const selected = input.action === 'remove' ? before.entries.filter(entry => entry.job.id === input.id) : before.entries;
-      if (!selected.length && input.action === 'remove') throw reject('Job history record not found; refresh history', 409);
-      if ((input.action === 'remove' ? selected[0].revision : before.revision) !== input.revision) {
+      const single = ['remove', 'overwrite-clean'].includes(input.action);
+      const selected = single ? before.entries.filter(entry => entry.job.id === input.id) : before.entries;
+      if (!selected.length && single) throw reject('Job history record not found; refresh history', 409);
+      if ((single ? selected[0].revision : before.revision) !== input.revision) {
         throw reject('History changed after confirmation. Refresh before removing records.', 409);
       }
       const candidates = selected.filter(entry => !historyReason(entry.job, lock));
-      if (input.action === 'remove' && !candidates.length) throw reject(historyReason(selected[0].job, lock), 409);
+      if (single && !candidates.length) throw reject(historyReason(selected[0].job, lock), 409);
       let protectedCount = selected.length - candidates.length;
       if (candidates.length) {
         // Read-only container evidence: history cleanup never stops a process or clears a lock.
@@ -434,12 +466,15 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         await verifyDependencies();
         for (const entry of candidates) {
           const job = entry.job;
-          const reason = historyReason(job, lock) || await backupHistoryReason(job) || (containers.some(row =>
+          const reason = historyReason(job, lock)
+            || await backupHistoryReason(job, input.action === 'overwrite-clean')
+            || (input.action === 'clear-stale' && !await staleHistory(job) ? 'Referenced files are not confirmed gone.' : null)
+            || (containers.some(row =>
             row.Names.split(',').includes(containerName(job.id))
             || row.Labels.split(',').includes('athena.media.job=' + job.id))
             ? 'A processor container is still retained for this job. Inspect and settle it separately.' : null);
           if (reason) {
-            if (input.action === 'remove') throw reject(reason, 409);
+            if (single) throw reject(reason, 409);
             protectedCount++; continue;
           }
           await verifyDependencies();
@@ -450,6 +485,9 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
           }
           lock.abort.signal.throwIfAborted();
           await backups.capture(job);
+          if (input.action === 'clear-stale' && !await staleHistory(job)) {
+            protectedCount++; continue;
+          }
           const retained = await receipt(job.id);
           if (retained.revision !== entry.revision || JSON.stringify(retained.stamp) !== JSON.stringify(entry.stamp)) {
             throw reject('History changed while preserving backup ownership; nothing further removed.');
@@ -954,12 +992,13 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
         target: path.basename(job.target), output, backup,
         sourceSha256: job.result.sourceSha256, outputSha256: expectedSha256, targetSha256: expected,
       })], { timeout: 3600000, maxBuffer: 4096, signal: lock.abort.signal });
-      if (JSON.parse(committed.stdout).applied !== true) throw reject('Acceptance not confirmed', 409);
+      const applied = JSON.parse(committed.stdout);
+      if (applied.applied !== true) throw reject('Acceptance not confirmed', 409);
       job.status = 'accepted';
       job.phase = 'accepted';
       job.percent = 100;
       job.finishedAt = now();
-      await backups.capture(job, 'pending');
+      await backups.capture(job, 'pending', applied.verifiedStamps);
       job.message = existing ? 'Reviewed output applied. Previous file retained beside it as a private backup.'
         : 'Reviewed subtitle sidecar saved. Original video unchanged.';
       await save(job);
@@ -1030,7 +1069,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     catalogue.close();
   }
   return { init, start, list, read, cancel, review, preview, gpu, dockerArgs, resolveSource, capabilities, removeHistory,
-    listBackups, backupStatuses, purgeBackups, pruneBackups,
+    listBackups, backupSelection, backupStatuses, purgeBackups, pruneBackups,
     setBackupGuard: (guard, references, revision) => {
       backupGuard = guard; backupReferences = references; backupGuardRevision = revision;
     },

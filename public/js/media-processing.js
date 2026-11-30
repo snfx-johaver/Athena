@@ -19,6 +19,8 @@
     cancel: 'Stop only this media job? Its original remains unchanged.',
     remove: 'Permanently remove only this settled processing history record? Movies, subtitles, backups and all retained files stay unchanged. This cannot be undone.',
     'clear-finished': 'Permanently clear all removable finished processing history, across every page and filter? Running jobs, pending reviews and unresolved work stay protected. Movies, subtitles, backups and all retained files stay unchanged. This cannot be undone.',
+    'clear-stale': 'Remove only finished history records whose referenced files are already gone? Existing files and backup ownership records remain untouched. Unresolved jobs and unavailable mounts stay protected.',
+    'overwrite-clean': 'WARNING: Backup removal could not be verified. Remove this settled history card anyway? This removes history ONLY: remaining files are left untouched, backup deletion is NOT marked successful, and backup ownership remains available for inspection. This cannot be undone.',
   };
   const bytes = value => {
     if (!Number.isSafeInteger(value) || value < 0) return 'Unknown';
@@ -34,7 +36,17 @@
     return job.history.removable === true
       ? `<button type="button" class="me-icon" data-mp-history="remove" data-mp-id="${escape(job.id)}"
           data-mp-revision="${escape(job.history.revision)}" aria-label="Remove history: ${escape(job.title)}" title="Remove history: ${escape(job.title)}">${shared.icon('trash')}<span>Remove</span></button>`
-      : `<small class="me-note">History protected: ${escape(job.history.reason || 'Current settlement evidence unavailable.')}</small>`;
+      : `<small class="me-note">History protected: ${escape(job.history.reason || 'Current settlement evidence unavailable.')}</small>
+        ${['accepted', 'declined', 'failed', 'canceled'].includes(job.status) && job.backup?.state === 'unconfirmed'
+          ? button('Overwrite clean: ' + job.title, 'trash', `data-mp-history="overwrite-clean" data-mp-id="${escape(job.id)}" data-mp-revision="${escape(job.history.revision)}"`, 'Overwrite clean') : ''}`;
+  }
+  function cleanupControls(revision, removableCount) {
+    if (!/^[a-f0-9]{64}$/.test(revision || '')) return '';
+    return `<div class="mp-controls mp-cleanup" aria-label="Media cleanup">
+      ${button('Clear finished job history', 'trash', `data-mp-history="clear-finished" data-mp-revision="${escape(revision)}"${removableCount > 0 ? '' : ' disabled'}`, 'Clear finished')}
+      ${button('Purge all eligible original backups', 'trash', 'data-mp-backup="purge-all"', 'Purge all')}
+      ${button('Remove stale finished history', 'clear', `data-mp-history="clear-stale" data-mp-revision="${escape(revision)}"`, 'Remove stale')}
+      </div>`;
   }
   function backupControl(backup, action = 'purge', title = '') {
     if (!backup || !/^[a-f0-9]{64}$/.test(backup.revision || '')) return '';
@@ -42,14 +54,14 @@
     return button(label + (title ? ': ' + title : ''), 'trash',
       `data-mp-backup="${action}" data-mp-id="${escape(backup.id)}" data-mp-revision="${escape(backup.revision)}"${backup.eligible ? '' : ' disabled'}`, label);
   }
-  function renderBackup(backup, title = '') {
+  function renderBackup(backup) {
     if (!backup) return '';
-    return `<div class="mp-backup"><strong>Original backup: ${escape(backup.state.replace(/-/g, ' '))}</strong>
+    return `<div class="mp-backup"><strong>${shared.status(backup.state, 'Original backup: ' + backup.state.replace(/-/g, ' '))}</strong>
       ${backup.location ? `<span>${backup.bytes === null ? 'Size unavailable' : escape(bytes(backup.bytes)) + ' measured'}</span>
         <details class="me-details"><summary>Backup location</summary><code class="mp-hash">${escape(backup.location)}</code></details>` : ''}
       ${backup.reason ? `<small class="me-note">${escape(backup.reason)}</small>` : ''}
       ${backup.state === 'checking' ? '<progress aria-label="Checking original backup; purge not yet confirmed"></progress>' : ''}
-      ${backupControl(backup, 'purge', title)}</div>`;
+      </div>`;
   }
   function controls(row, tab) {
     if (row.missing || !Number.isSafeInteger(row.libraryId) || (row.kind === 'file'
@@ -102,7 +114,7 @@
           ${button('Accept exact reviewed output', 'test', `data-mp-action="accept" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(result.outputSha256)}"`, 'Accept exact reviewed output')}
           ${button('Decline held output', 'trash', `data-mp-action="decline" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(result.outputSha256)}"`, 'Decline held output')}` : '';
       return `<article class="mp-job"><header><div><h4>${escape(job.title)}</h4><small>${escape(labels[job.operation] || job.operation)}
-        / ${escape(job.profile)} / ${escape(job.status)}</small></div><div class="mp-controls">${actions}${historyControls(job)}</div></header>
+        / ${escape(job.profile)} / ${shared.status(job.status)}</small></div><div class="mp-controls">${actions}${backupControl(job.backup, 'purge', job.title)}${historyControls(job)}</div></header>
         ${renderProgress(job)}
         ${renderBackup(job.backup, job.title)}
         ${result ? `<div class="mp-measured">${video ? `<span>${escape(bytes(result.sourceBytes))}</span><b aria-hidden="true">&rarr;</b>` : ''}
@@ -121,7 +133,19 @@
           : 'Waiting for current job evidence.'))}</p></article>`;
     }).join('') : '<p class="me-empty">No media jobs. Nothing starts automatically.</p>';
   }
-  function createController({ fetchImpl = root.fetch.bind(root), confirmImpl = message => root.confirm(message) } = {}) {
+  function choosePurge() {
+    return new Promise(resolve => {
+      const dialog = root.document.createElement('dialog');
+      dialog.className = 'media-executive mp-cleanup-dialog';
+      dialog.setAttribute('aria-label', 'Also purge original backups?');
+      dialog.innerHTML = '<form method="dialog"><h3>Also purge original backups?</h3><p>Yes permanently deletes eligible original backups first. Rollback will be lost. No clears only removable history and preserves every file.</p><button value="yes">Yes, purge backups</button> <button value="no" autofocus>No, keep backups</button> <button value="cancel">Cancel</button></form>';
+      dialog.addEventListener('close', () => { const answer = dialog.returnValue; dialog.remove(); resolve(answer); }, { once: true });
+      root.document.body.append(dialog);
+      dialog.showModal();
+    });
+  }
+  function createController({ fetchImpl = root.fetch.bind(root), confirmImpl = message => root.confirm(message),
+    choosePurgeImpl = choosePurge } = {}) {
     let dispose;
     return {
       async mount(element, { configured, actionScope, csrfToken }) {
@@ -137,14 +161,12 @@
             <p class="me-note">${available ? escape(state.capabilities.profile === 'cpu' ? 'CPU-only worker' : 'Shared NVENC: SDR up to 1080p. CPU-only Dolby Vision remux and subtitles.')
               : configured ? 'Worker evidence unavailable' : 'Configure the private worker in Admin / Integrations / Media'}</p></div>
             <div class="mp-controls">${configured ? button('Refresh processing jobs', 'refresh', 'data-mp-refresh') : `<a class="me-icon" href="/admin/#integrations/media" aria-label="Configure Media worker">${shared.icon('settings')}</a>`}
-            ${available && /^[a-f0-9]{64}$/.test(state.historyRevision || '') ? `<button type="button" class="me-icon"
-              data-mp-history="clear-finished" data-mp-revision="${escape(state.historyRevision)}"
-              ${state.removableCount > 0 ? '' : 'disabled'} aria-label="Clear finished job history" title="Clear finished job history">${shared.icon('trash')}<span>Clear finished</span></button>` : ''}</div></header>
-            <p class="me-note">${state.activity?.kind === 'backup-purge' ? 'Manual backup purge is checking exact files. Deletion is not yet confirmed.'
+            ${available ? cleanupControls(state.historyRevision, state.removableCount) : ''}</div></header>
+            <p class="me-note">${shared.status(state.activity?.busy ? 'running' : available ? 'idle' : 'unknown', state.activity?.kind === 'backup-purge' ? 'Manual backup purge is checking exact files. Deletion is not yet confirmed.'
               : state.jobs.some(active) ? 'Active processing: worker resources are in use. Frost stays unchanged.'
                 : state.activity?.busy ? 'Active Media operation: worker resources are in use. Frost stays unchanged.'
               : available ? 'No active processing jobs in the returned receipts. Frost stays unchanged.'
-                : 'Current activity could not be established. Frost stays unchanged.'}</p>
+                : 'Current activity could not be established. Frost stays unchanged.')}</p>
             <p class="me-note">CPU / 4K60. HEVC HDR retains HDR10/HLG or single-layer DV5/8.1 metadata. HDR to SDR explicitly removes HDR. DV7 to P8.1 drops the enhancement layer; full P4/P7 encoding is unavailable. No HDR GPU.</p>
             <p class="me-note">Remux keeps all coded tracks without re-encoding. HEVC/H.264 video conversion is lossy; audio stays unchanged, so it does not resolve unsupported audio formats. Player assumptions belong in Admin, not a guaranteed compression preset.</p>
             <p class="me-feedback" role="status" aria-live="polite">${escape(state.message)}</p>
@@ -208,6 +230,33 @@
           }
           paint();
         }
+        async function submitPurge(input, token) {
+          if (input.action === 'purge-all') {
+            const response = await fetchImpl('/api/curator/processing/backups', { credentials: 'same-origin',
+              cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(25000) });
+            const evidence = await response.json();
+            if (!response.ok || !/^[a-f0-9]{64}$/.test(evidence.allRevision || '')
+                || !Number.isSafeInteger(evidence.eligibleCount) || evidence.eligibleCount < 0) {
+              throw new Error(evidence.error || 'Complete backup selection was not confirmed; no purge submitted.');
+            }
+            if (!evidence.eligibleCount) return { selected: 0 };
+            input = { action: 'purge-all', revision: evidence.allRevision, confirm: true };
+          }
+          const response = await fetchImpl('/api/curator/processing/backups', { method: 'POST',
+            credentials: 'same-origin', redirect: 'error',
+            headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+            body: JSON.stringify(input), signal: AbortSignal.timeout(30000) });
+          const receipt = await response.json();
+          if (!response.ok && [400, 401, 403, 409].includes(response.status)) {
+            throw Object.assign(new Error(receipt.error || 'Backup purge refused.'), { refused: true });
+          }
+          if (!response.ok || receipt.state !== 'checking' || !/^[a-f0-9]{32}$/.test(receipt.operationId || '')
+              || !Number.isSafeInteger(receipt.selected) || receipt.selected < 1
+              || receipt.currentFilesPreserved !== true || receipt.heldOutputsPreserved !== true) {
+            throw new Error(receipt.error || 'No valid backup purge acknowledgement returned.');
+          }
+          return receipt;
+        }
         async function click(event) {
           if (event.target.closest('[data-mp-refresh]')) { await refresh(); return; }
           const start = event.target.closest('[data-mp-start]');
@@ -216,9 +265,10 @@
           const backup = event.target.closest('[data-mp-backup]');
           if (backup) {
             if (backup.disabled || state.pending || state.backupUnknown) return;
-            const input = { action: backup.dataset.mpBackup, id: backup.dataset.mpId,
-              revision: backup.dataset.mpRevision, confirm: true };
-            if (!confirmImpl('Permanently purge ' + (input.action === 'purge-batch' ? "this batch's currently eligible original backups" : 'this exact original backup')
+            const input = { action: backup.dataset.mpBackup, ...(backup.dataset.mpId ? { id: backup.dataset.mpId } : {}),
+              ...(backup.dataset.mpRevision ? { revision: backup.dataset.mpRevision } : {}), confirm: true };
+            if (!confirmImpl('Permanently purge ' + (input.action === 'purge-all' ? 'all currently eligible original backups, across every page and filter'
+              : input.action === 'purge-batch' ? "this batch's currently eligible original backups" : 'this exact original backup')
               + '? This is irreversible: previous-file rollback will be lost. Current movies/subtitles and held review outputs stay untouched. Empty private backup directories remain. Protected or changed backups are not deleted.')) return;
             state.pending = true; paint();
             let submitted = false;
@@ -226,23 +276,12 @@
               const token = await csrfToken?.();
               if (!token) throw new Error('CSRF authorization unavailable; nothing submitted.');
               submitted = true;
-              const response = await fetchImpl('/api/curator/processing/backups', { method: 'POST',
-                credentials: 'same-origin', redirect: 'error',
-                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
-                body: JSON.stringify(input), signal: AbortSignal.timeout(30000) });
-              const receipt = await response.json();
-              if (!response.ok && [400, 401, 403, 409].includes(response.status)) {
-                state.message = (receipt.error || 'Backup purge refused.') + ' Refresh backup evidence before another decision.';
-                return;
-              }
-              if (!response.ok || receipt.state !== 'checking' || !/^[a-f0-9]{32}$/.test(receipt.operationId || '')
-                  || !Number.isSafeInteger(receipt.selected) || receipt.selected < 1
-                  || receipt.currentFilesPreserved !== true || receipt.heldOutputsPreserved !== true) {
-                throw new Error(receipt.error || 'No valid backup purge acknowledgement returned.');
-              }
-              state.message = `${receipt.selected} original backups reserved for verification. Purge is not yet confirmed; follow their measured states.`;
+              const receipt = await submitPurge(input, token);
+              state.message = receipt.selected
+                ? `${receipt.selected} original backups reserved for verification. Purge is not yet confirmed; follow their measured states.`
+                : 'No eligible original backups. Nothing deleted; protected backups remain unchanged.';
             } catch (error) {
-              state.backupUnknown = submitted;
+              state.backupUnknown = submitted && !error.refused;
               state.message = error.message + ' No automatic retry. Inspect backups; reload before another purge if the outcome is unknown.';
             } finally {
               state.pending = false;
@@ -257,9 +296,29 @@
               ...(history.dataset.mpId ? { id: history.dataset.mpId } : {}), confirm: true };
             if (!confirmImpl(confirmations[input.action])) return;
             state.pending = true; paint();
+            let purgeChoice = 'no', historySubmitted = false;
             try {
+              purgeChoice = input.action === 'clear-finished' ? await choosePurgeImpl() : 'no';
+              if (!['yes', 'no'].includes(purgeChoice)) return;
               const token = await csrfToken?.();
               if (!token) throw new Error('CSRF authorization unavailable; nothing was submitted.');
+              if (purgeChoice === 'yes') {
+                if (state.backupUnknown) throw new Error('Previous backup purge outcome is unknown. No history removed.');
+                try { await submitPurge({ action: 'purge-all' }, token); }
+                catch (error) { state.backupUnknown = !error.refused; throw error; }
+                for (let attempt = 0; attempt < 15; attempt++) {
+                  await refresh();
+                  if (!available) throw new Error('Purge settlement evidence unavailable. No history removed.');
+                  if (typeof state.activity?.busy !== 'boolean') throw new Error('Current worker activity was not confirmed. No history removed.');
+                  if (!state.activity?.busy) break;
+                  await new Promise(resolve => setTimeout(resolve, 2000));
+                }
+                if (state.activity?.busy) {
+                  state.message = 'Backup purge is still running; no history removed. Inspect backup states before clearing finished again.';
+                  return;
+                }
+              }
+              historySubmitted = true;
               const response = await fetchImpl('/api/curator/processing/history/action', {
                 method: 'POST', credentials: 'same-origin', redirect: 'error',
                 headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
@@ -275,17 +334,20 @@
               }
               if (!Number.isSafeInteger(receipt.removed) || receipt.removed < 0
                   || !Number.isSafeInteger(receipt.protected) || receipt.protected < 0 || receipt.filesPreserved !== true
-                  || input.action === 'remove' && (receipt.removed !== 1 || receipt.protected !== 0)) {
+                  || ['remove', 'overwrite-clean'].includes(input.action) && (receipt.removed !== 1 || receipt.protected !== 0)) {
                 throw new Error('No valid history removal receipt was returned.');
               }
-              state.message = `${receipt.removed} history records permanently removed; ${receipt.protected} protected. All files preserved.`;
+              state.message = `${receipt.removed} history records permanently removed; ${receipt.protected} protected. `
+                + (purgeChoice === 'yes' ? 'Eligible backups were submitted for purge first; inspect backup states for confirmed deletion. History cleanup preserved remaining files.'
+                  : 'All files preserved.');
             } catch (error) {
-              state.historyUnknown = true;
+              state.historyUnknown = historySubmitted;
               state.message = error.message + ' No automatic retry. Refresh and inspect history; reload the page before another cleanup.';
             } finally {
               state.pending = false;
               await refresh();
               element.dispatchEvent?.(new Event('media-history-changed'));
+              if (purgeChoice === 'yes') element.dispatchEvent?.(new Event('media-backups-changed'));
               history.closest?.('[data-mb-panel], [data-mp-panel]')
                 ?.querySelector('[data-mp-refresh], [data-mb-refresh]')?.focus({ preventScroll: true });
             }
@@ -349,7 +411,7 @@
       },
     };
   }
-  const api = { controls, historyControls, backupControl, renderBackup, formatBytes: bytes, renderJobs, renderProgress, createController };
+  const api = { controls, cleanupControls, historyControls, backupControl, renderBackup, formatBytes: bytes, renderJobs, renderProgress, createController };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXMediaProcessing = api;
 })(typeof window !== 'undefined' ? window : globalThis);

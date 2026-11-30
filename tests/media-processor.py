@@ -1,5 +1,7 @@
 """Offline processor controls: standard library only, no models, containers or media."""
 import importlib.util
+import copy
+import errno
 import hashlib
 import io
 import os
@@ -26,6 +28,31 @@ with patch.dict(sys.modules, {"accept": acceptance}):
 
 
 class BackupPurge(unittest.TestCase):
+    @unittest.skipUnless(sys.platform.startswith("linux"), "Requires actual Linux directory handles")
+    def test_native_acceptance_produces_the_exact_proof_for_metadata_only_purge(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            target, output = root / "movie.mkv", root / "review.mkv"
+            target.write_bytes(b"previous movie")
+            output.write_bytes(b"reviewed movie")
+            backup = target.name + ".athena-" + "c" * 32 + ".original"
+            original_hash = hashlib.sha256(target.read_bytes()).hexdigest()
+            output_hash = hashlib.sha256(output.read_bytes()).hexdigest()
+            receipt = acceptance.commit({"directory": str(root), "source": target.name, "target": target.name,
+                "backup": backup, "output": str(output), "sourceSha256": original_hash,
+                "targetSha256": original_hash, "outputSha256": output_hash})
+            self.assertTrue(receipt["applied"])
+            proof = receipt["verifiedStamps"]
+            value = {"directory": str(root), "backupName": backup, "targetName": target.name,
+                     "quarantineName": ".purge-" + "d" * 32, "originalSha256": original_hash,
+                     "targetSha256": output_hash, "guards": [], "stamps": proof, "verifiedStamps": proof}
+            with patch.object(purger, "checksum", side_effect=AssertionError("Purge must not read verified movie bytes")), \
+                 patch.object(purger, "rename_exclusive", side_effect=OSError(errno.EINVAL, "NFS flag unsupported")):
+                self.assertTrue(purger.purge(value)["purged"])
+            self.assertEqual(target.read_bytes(), b"reviewed movie")
+            self.assertEqual(output.read_bytes(), b"reviewed movie")
+            self.assertEqual(list((root / backup).iterdir()), [])
+
     @unittest.skipUnless(sys.platform.startswith("linux"), "Requires actual Linux directory handles and renameat2")
     def test_linux_native_purge_and_exclusive_rename_preserve_competing_files(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -71,7 +98,7 @@ class BackupPurge(unittest.TestCase):
             original.write_bytes(b"original movie")
             held.write_bytes(b"held review")
             dependency.write_bytes(b"settled dependencies")
-            native = {key: getattr(os, key) for key in ("open", "close", "fstat", "stat", "listdir", "unlink")}
+            native = {key: getattr(os, key) for key in ("open", "close", "fstat", "stat", "listdir", "unlink", "mkdir", "rename", "rmdir")}
             directories = {100001: root, 100002: backup}
             descriptors = {}
             value = {"directory": str(root), "backupName": backup.name, "targetName": target.name,
@@ -84,8 +111,12 @@ class BackupPurge(unittest.TestCase):
                 return directories[descriptor] / name if descriptor in directories else Path(name)
             def opened(name, flags, mode=0o777, *, dir_fd=None):
                 if flags & 0x40000000:
-                    self.assertEqual(resolve(name, dir_fd), backup)
-                    return 100002
+                    directory = resolve(name, dir_fd)
+                    if directory == backup:
+                        return 100002
+                    self.assertEqual(directory.parent, backup)
+                    directories[100003] = directory
+                    return 100003
                 descriptor = native["open"](resolve(name, dir_fd), flags, mode)
                 descriptors[descriptor] = resolve(name, dir_fd)
                 return descriptor
@@ -117,6 +148,10 @@ class BackupPurge(unittest.TestCase):
                              native["stat"](resolve(name, dir_fd), follow_symlinks=follow_symlinks)),
                 patch.object(os, "listdir", side_effect=lambda fd: native["listdir"](directories[fd] if fd in directories else fd)),
                 patch.object(os, "unlink", side_effect=lambda name, *, dir_fd=None: native["unlink"](resolve(name, dir_fd))),
+                patch.object(os, "mkdir", side_effect=lambda name, mode=0o777, *, dir_fd=None: native["mkdir"](resolve(name, dir_fd), mode)),
+                patch.object(os, "rename", side_effect=lambda source, target, *, src_dir_fd=None, dst_dir_fd=None:
+                             native["rename"](resolve(source, src_dir_fd), resolve(target, dst_dir_fd))),
+                patch.object(os, "rmdir", side_effect=lambda name, *, dir_fd=None: native["rmdir"](resolve(name, dir_fd))),
                 patch.object(os, "fsync"),
             ]:
                 stack.enter_context(mock)
@@ -130,6 +165,46 @@ class BackupPurge(unittest.TestCase):
             self.assertEqual(list(backup.iterdir()), [])
             self.assertEqual((root / "movie.mkv").read_bytes(), b"accepted movie")
             self.assertEqual((root / "held.mkv").read_bytes(), b"held review")
+
+    def test_verified_acceptance_identities_need_no_media_reads_but_changed_files_fail(self):
+        for changed in (False, True):
+            with self.fixture() as (value, root, backup):
+                value["verifiedStamps"] = copy.deepcopy(value["stamps"])
+                if changed:
+                    (root / "movie.mkv").write_bytes(b"concurrent movie")
+                native = purger.checksum
+                reads = []
+                def metadata_only(directory, name):
+                    reads.append(name)
+                    self.assertEqual(name, "batches.json", "Verified media purge must not re-read movie bytes")
+                    return native(directory, name)
+                with patch.object(purger, "checksum", side_effect=metadata_only):
+                    if changed:
+                        with self.assertRaisesRegex(ValueError, "identity changed"):
+                            purger.purge(value)
+                        self.assertTrue((backup / "original").exists())
+                    else:
+                        self.assertTrue(purger.purge(value)["purged"])
+                        self.assertFalse((backup / "original").exists())
+                self.assertTrue(reads, "Dependency content must still be checked")
+
+    def test_nfs_unsupported_exclusive_rename_uses_private_directory_without_overwrite(self):
+        for competing in (False, True):
+            with self.fixture() as (value, root, backup):
+                quarantine = backup / value["quarantineName"]
+                if competing:
+                    quarantine.mkdir()
+                    (quarantine / "original").write_bytes(b"competitor")
+                with patch.object(purger, "rename_exclusive", side_effect=OSError(errno.EINVAL, "NFS flag unsupported")):
+                    if competing:
+                        with self.assertRaises(ValueError):
+                            purger.purge(value)
+                        self.assertEqual((backup / "original").read_bytes(), b"original movie")
+                        self.assertEqual((quarantine / "original").read_bytes(), b"competitor")
+                    else:
+                        self.assertTrue(purger.purge(value)["purged"])
+                        self.assertEqual(list(backup.iterdir()), [])
+                self.assertEqual((root / "movie.mkv").read_bytes(), b"accepted movie")
 
     def test_changed_hash_unexpected_contents_and_stale_metadata_never_delete(self):
         for mutation in ("hash", "contents", "stamp"):
@@ -228,7 +303,8 @@ class AcceptanceIO(unittest.TestCase):
             patch.object(acceptance.os, "open", side_effect=[10, 20]),
             patch.object(acceptance.os, "close"),
             patch.object(acceptance.os, "dup", return_value=11),
-            patch.object(acceptance.os, "fstat", return_value=SimpleNamespace(st_mode=0o100600)),
+            patch.object(acceptance.os, "fstat", return_value=SimpleNamespace(st_mode=0o100600,
+                st_dev=1, st_ino=2, st_uid=0, st_gid=0, st_size=total, st_mtime_ns=1, st_ctime_ns=1, st_nlink=1)),
             patch.object(acceptance.os, "fdopen", side_effect=lambda descriptor, *_args, **_kwargs: Stream(descriptor != 20)),
             patch.object(acceptance.os, "fsync", side_effect=sync),
             patch.object(acceptance.os, "POSIX_FADV_DONTNEED", 4, create=True),

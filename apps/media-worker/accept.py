@@ -10,6 +10,15 @@ CHUNK_BYTES = 1024 * 1024
 IO_WINDOW_BYTES = 16 * CHUNK_BYTES
 
 
+def stamp(info, directory=False):
+    values = {"dev": info.st_dev, "ino": info.st_ino, "mode": info.st_mode,
+              "uid": info.st_uid, "gid": info.st_gid}
+    if not directory:
+        values.update(size=info.st_size, mtimeNs=info.st_mtime_ns, ctimeNs=info.st_ctime_ns,
+                      nlink=info.st_nlink)
+    return {key: str(value) for key, value in values.items()}
+
+
 def release_pages(descriptor, offset, length):
     os.posix_fadvise(descriptor, offset, length, os.POSIX_FADV_DONTNEED)
 
@@ -32,6 +41,8 @@ def checksum(directory, name):
                     pending = 0
             if pending:
                 release_pages(descriptor, offset, pending)
+        if stamp(info) != stamp(os.fstat(descriptor)):
+            raise ValueError("File changed during checksum")
         return result.hexdigest(), info
     finally:
         os.close(descriptor)
@@ -132,7 +143,8 @@ def commit(value):
             # rename preserves whichever file is actually at this name, even if a writer raced.
             os.rename(value["target"], "original", src_dir_fd=parent, dst_dir_fd=backup)
             moved = True
-            if checksum(backup, "original")[0] != value["targetSha256"]:
+            original_hash, original_info = checksum(backup, "original")
+            if original_hash != value["targetSha256"]:
                 raise ValueError("Destination changed during acceptance")
         verify_directory(directory, parent)
         # link is exclusive: a new concurrent destination is never overwritten.
@@ -140,7 +152,17 @@ def commit(value):
         os.unlink("output", dir_fd=backup)
         os.fsync(backup)
         os.fsync(parent)
-        return {"applied": True, "backup": value["backup"] if target_info else None}
+        installed_hash, installed_info = checksum(parent, value["target"])
+        if installed_hash != value["outputSha256"]:
+            raise ValueError("Installed output changed during acceptance")
+        verified = None
+        if target_info:
+            if stamp(os.stat("original", dir_fd=backup, follow_symlinks=False)) != stamp(original_info):
+                raise ValueError("Original backup changed during acceptance")
+            verified = {"parent": stamp(os.fstat(parent), True), "backup": stamp(os.fstat(backup), True),
+                        "original": stamp(original_info), "target": stamp(installed_info)}
+        return {"applied": True, "backup": value["backup"] if target_info else None,
+                "verifiedStamps": verified}
     except Exception:
         if moved:
             try:
