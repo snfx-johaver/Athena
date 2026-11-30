@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { readCalendarCollection, projectEvent, validateCalendarRequest, validateCalendarConfig,
-  calendarEntityId, createCalendarRouter, projectGoogleEvent, googleReadCommand } = require('../lib/frostCalendar');
+  calendarEntityId, createCalendarRouter, projectGoogleEvent } = require('../lib/frostCalendar');
+const googleClient = require('../integrations/openclaw/snfx-calendar/client.cjs');
+const GOOGLE_READ_METHOD = 'snfx.calendar.google.read';
 const { validateWidgetLayout, createWidgetLayoutRepository } = require('../lib/widgetLayout');
 const express = require('express');
 const event = { id: 'event-1', subject: 'Synthetic appointment', isAllDay: false, isCancelled: false,
@@ -52,6 +54,20 @@ async function main() {
     await assert.rejects(readCalendarCollection({ request: async () => { throw Error('Denied'); } }, input), /Denied/);
     assert.equal((await readCalendarCollection({ request: async () => receipt('list_events', []) }, input)).events.length, 0);
   });
+  await check('calendar failures distinguish Microsoft recovery and consent from unavailable Google execution', async () => {
+    for (const [code, expected] of [['credential_reauthorization_required', 'microsoft-calendar-recovery-required'],
+      ['credential_scope_missing', 'microsoft-calendar-consent-required']]) {
+      for (const output of [{ structuredContent: { ok: false, code } },
+        { content: [{ type: 'text', text: JSON.stringify({ ok: false, code }) }] }]) {
+        await assert.rejects(readCalendarCollection({ request: async () => ({
+          ok: true, source: 'plugin', toolName: 'outlook_calendar_read', output,
+        }) }, input), { code: expected });
+      }
+    }
+    await assert.rejects(readCalendarCollection({ request: async () => ({
+      ok: false, toolName: 'exec', error: { code: 'not_found', message: 'PRIVATE_ERROR' },
+    }) }, { ...input, provider: 'google' }), { code: 'google-calendar-tool-unavailable' });
+  });
   await check('all-day dates preserve their original Windows timezone and exclusive end across DST', () => {
     const value = projectEvent({ ...event, isAllDay: true,
       originalStartTimeZone: 'W. Europe Standard Time', originalEndTimeZone: 'W. Europe Standard Time',
@@ -64,35 +80,133 @@ async function main() {
     assert.throws(() => projectEvent({ ...event, end: event.start }));
     assert.throws(() => projectEvent({ ...event, body: { content: '<script>bad</script>', contentType: 'html' } }));
   });
-  await check('Google reads use only stock gog, exact account/calendar routing and native completed exits', async () => {
-    const google = { ...input, provider: 'google', account: 'fixture-account', calendarId: 'fixture@group.calendar.google.com' };
+  await check('Google reads use the bounded native reader and preserve hash calendar IDs without shell transport', async () => {
+    const google = { ...input, provider: 'google', account: 'fixture-account', calendarId: 'en.fixture#holiday@group.v.calendar.google.com' };
     const raw = { id: 'google-event', summary: 'Google fixture', status: 'confirmed',
       start: { dateTime: '2026-11-29T10:00:00+01:00' }, end: { dateTime: '2026-11-29T11:00:00+01:00' } };
     const calls = [];
-    const completed = value => ({ ok: true, toolName: 'exec', source: 'core',
-      output: { details: { status: 'completed', exitCode: 0, aggregated: JSON.stringify(value) } } });
-    const result = await readCalendarCollection({ request: async (method, params) => {
-      calls.push(params); return completed({ events: [raw], nextPageToken: '' });
+    const client = googleClient.createGoogleCalendarClient({ run: async args => {
+      assert.deepEqual(args.slice(0, 5), ['--readonly', '--no-input', '--json', '--color', 'never']);
+      assert(args.includes('--enable-commands-exact=calendar.calendars,calendar.events'));
+      assert(args.includes('--account=fixture-account'));
+      assert.deepEqual(args.slice(-2), ['--', google.calendarId]);
+      return JSON.stringify({ events: [raw], nextPageToken: '' });
+    } });
+    validateCalendarRequest(google);
+    const result = await readCalendarCollection({ methods: [GOOGLE_READ_METHOD], request: async (method, params) => {
+      calls.push({ method, params }); return client.read(params, undefined, () => {});
     } }, google);
     assert.equal(result.source, 'openclaw-google'); assert.equal(result.events[0].start.dateTime, event.start.dateTime.slice(0, 19) + '.000Z');
-    assert.equal(calls[0].name, 'exec'); assert.equal(calls[0].confirm, undefined);
-    assert.equal(calls[0].args.security, undefined);
-    assert.match(calls[0].args.command, /'gog' '--readonly' '--no-input' '--json'/);
-    assert.match(calls[0].args.command, /'--account' 'fixture-account'/);
-    assert.match(calls[0].args.command, /'--' 'fixture@group.calendar.google.com'$/);
-    assert.doesNotMatch(calls[0].args.command, /--cal'|--all|--force|--access-token/);
-    assert.match(googleReadCommand({ ...google, calendarId: "fixture'quoted" }), /fixture'\\''quoted/);
+    assert.equal(calls[0].method, GOOGLE_READ_METHOD);
+    assert.deepEqual(calls[0].params, { operation: 'events', account: 'fixture-account',
+      calendarId: google.calendarId, start: input.start, end: input.end });
+    let pages = 0;
+    const calendars = await readCalendarCollection({ methods: [GOOGLE_READ_METHOD], request: async (method, params) => {
+      assert.equal(params.continuation, pages ? '--opaque=second' : undefined);
+      return { source: 'google-calendar', operation: 'calendars', items: [{ id: pages++ ? 'primary' : google.calendarId,
+        summary: 'Synthetic calendar', accessRole: 'reader' }], truncated: pages === 1,
+      ...(pages === 1 ? { continuation: '--opaque=second' } : {}) };
+    } }, { operation: 'calendars', agentId: 'nexus', provider: 'google' });
+    assert.equal(calendars.calendars.length, 2);
+    assert.equal(calendars.calendars[0].id, google.calendarId);
+    assert(googleClient.readArguments({ operation: 'calendars', continuation: '--opaque=second' }).includes('--page=--opaque=second'));
     const allDay = projectGoogleEvent({ ...raw, start: { date: '2026-10-25' }, end: { date: '2026-10-26' } });
     assert.equal(allDay.start.date, '2026-10-25');
     assert.notEqual(calendarEntityId('same', 'google', 'first'), calendarEntityId('same', 'google', 'second'));
     assert.notEqual(calendarEntityId('same', 'google'), calendarEntityId('same'));
-    for (const receipt of [{ ok: false, requiresApproval: true },
-      { ...completed({ events: [], nextPageToken: '' }), source: 'plugin' },
-      { ...completed({ events: [] }), output: { details: { status: 'running', exitCode: 0 } } },
-      { ...completed({ events: [] }), output: { details: { status: 'completed', exitCode: 1, aggregated: '{}' } } },
-      completed({ events: [], nextPageTokens: [] }), completed({ events: [] })]) {
-      await assert.rejects(readCalendarCollection({ request: async () => receipt }, google));
+    const complete = { source: 'google-calendar', operation: 'events', items: [], truncated: false };
+    for (const value of [{ ok: false, requiresApproval: true }, { ...complete, source: 'core' },
+      { ...complete, operation: 'calendars' }, { ...complete, truncated: true }, { ...complete, items: null },
+      { ...complete, items: [raw, raw] }, { ...complete, continuation: 'unexpected' }]) {
+      await assert.rejects(readCalendarCollection({ methods: [GOOGLE_READ_METHOD], request: async () => value }, google));
     }
+  });
+  await check('native Google input, output, subprocess failures and revoked authority fail closed', async () => {
+    const nativeInput = { operation: 'events', calendarId: "fixture'#calendar", start: input.start, end: input.end };
+    for (const value of [{ ...nativeInput, command: 'write' }, { operation: 'delete' },
+      { operation: 'calendars', account: '--access-token=tripwire' }, { operation: 'calendars', start: input.start },
+      { ...nativeInput, calendarId: 'bad\nid' }, { ...nativeInput, end: '2027-11-29T00:00:00.000Z' },
+      { operation: 'calendars', continuation: '\u0000' }]) assert.throws(() => googleClient.readArguments(value));
+    let calls = 0;
+    for (const output of ['{', '{}', JSON.stringify({ events: null, nextPageToken: '' }),
+      JSON.stringify({ events: Array(101).fill({}), nextPageToken: '' }),
+      JSON.stringify({ events: [], nextPageToken: '', error: 'PRIVATE' }),
+      JSON.stringify({ events: [], nextPageTokens: [] }), ' '.repeat(2 * 1024 * 1024 + 1)]) {
+      const client = googleClient.createGoogleCalendarClient({ run: async () => output });
+      await assert.rejects(client.read(nativeInput, undefined, () => {}), /invalid-google-calendar-response/);
+    }
+    const client = googleClient.createGoogleCalendarClient({ run: async () => {
+      calls++; return '{"events":[],"nextPageToken":""}';
+    } });
+    await assert.rejects(client.read(nativeInput, undefined, () => { throw Error('revoked'); }), /revoked/);
+    assert.equal(calls, 0);
+    const controller = new AbortController(); controller.abort();
+    await assert.rejects(client.read(nativeInput, controller.signal, () => {}));
+    assert.equal(calls, 0);
+    let assertions = 0;
+    await assert.rejects(client.read(nativeInput, undefined, () => {
+      if (++assertions === 2) throw Error('revoked after read');
+    }), /revoked after read/);
+    assert.equal(calls, 1);
+    const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calendar/client.cjs'), 'utf8');
+    for (const code of [1, 'ENOENT', 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER', 'ABORT_ERR']) {
+      const module = { exports: {} };
+      new Function('require', 'module', source)(name => name === 'node:child_process' ? {
+        execFile: (binary, args, options, done) => {
+          assert.equal(binary, 'gog'); assert.equal(options.shell, undefined);
+          assert.equal(options.timeout, 15000); assert.equal(options.maxBuffer, 2 * 1024 * 1024);
+          done(Object.assign(Error('PRIVATE_STDERR'), { code }), '{"events":[],"nextPageToken":""}');
+        },
+      } : require(name), module);
+      await assert.rejects(module.exports.createGoogleCalendarClient().read(nativeInput, undefined, () => {}), error => {
+        assert.equal(error.code, code === 'ENOENT' ? 'google-calendar-cli-unavailable' : 'google-calendar-command-failed');
+        assert.doesNotMatch(error.message, /PRIVATE/); return true;
+      });
+    }
+    const empty = googleClient.createGoogleCalendarClient({ run: async () => '{"calendars":null,"nextPageToken":""}' });
+    assert.deepEqual((await empty.read({ operation: 'calendars' }, undefined, () => {})).items, []);
+    const env = googleClient.nativeEnvironment({ env: { vars: { GOG_ACCOUNT: 'fixture-account', GOG_HOME: 'fixture-home',
+      UNRELATED: 'do-not-copy' } }, tools: { exec: { pathPrepend: ['fixture-bin'] } } }, { PATH: 'base-path' });
+    assert.equal(env.GOG_ACCOUNT, 'fixture-account'); assert.equal(env.GOG_HOME, 'fixture-home');
+    assert.equal(env.UNRELATED, undefined); assert.equal(env.PATH, ['fixture-bin', 'base-path'].join(path.delimiter));
+  });
+  await check('native Google gateway method requires current operator read authority before and after the read', async () => {
+    const { pathToFileURL } = require('node:url');
+    const folder = path.join(__dirname, '../integrations/openclaw/snfx-calendar');
+    const source = fs.readFileSync(path.join(folder, 'index.mjs'), 'utf8')
+      .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';", 'const definePluginEntry = value => value;')
+      .replace("'./client.cjs'", JSON.stringify(pathToFileURL(path.join(folder, 'client.cjs')).href));
+    const plugin = (await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))).default;
+    const original = googleClient.createGoogleCalendarClient;
+    let handler, scope, calls = 0, revoke = false, current = true;
+    const warnings = [];
+    googleClient.createGoogleCalendarClient = () => ({ read: async () => {
+      calls++; if (revoke) current = false; return { source: 'google-calendar' };
+    } });
+    try {
+      plugin.register({ config: {}, logger: { warn: value => warnings.push(value) },
+        registerGatewayMethod: (method, callback, options) => {
+          assert.equal(method, GOOGLE_READ_METHOD); handler = callback; scope = options.scope;
+        } });
+    } finally { googleClient.createGoogleCalendarClient = original; }
+    assert.equal(scope, 'operator.read');
+    const invoke = async (connect, authority = () => current) => {
+      let response;
+      await handler({ params: { operation: 'calendars' }, client: { connect },
+        hasCurrentClientAuthority: authority, respond: (...args) => { response = args; } });
+      return response;
+    };
+    for (const connect of [{ role: 'agent', scopes: ['operator.read'] }, { role: 'operator', scopes: [] }]) {
+      assert.equal((await invoke(connect))[0], false);
+    }
+    const operator = { role: 'operator', scopes: ['operator.read'] };
+    assert.equal((await invoke(operator, null))[0], false);
+    assert.equal((await invoke(operator, () => false))[0], false);
+    assert.equal(calls, 0);
+    assert.equal((await invoke(operator))[0], true); assert.equal(calls, 1);
+    revoke = true;
+    assert.equal((await invoke(operator))[0], false); assert.equal(calls, 2);
+    assert(warnings.every(value => value.endsWith('google-calendar-authority-required')));
   });
   await check('read bounds reject dates, action injection and arbitrary IDs before invoking OpenClaw', () => {
     validateCalendarRequest(input);
@@ -160,6 +274,11 @@ async function main() {
     doc.createElement = tag => {
       const element = create(tag);
       if (tag === 'iframe') element.contentWindow = { postMessage: message => posts.push(message) };
+      if (tag === 'dialog') {
+        element.open = false;
+        element.showModal = () => { element.open = true; };
+        element.close = () => { element.open = false; element.fire('close'); };
+      }
       return element;
     };
     const { createCalendarWidget } = dom.load('calendarWidget.js', ['createCalendarWidget']);
@@ -172,8 +291,25 @@ async function main() {
           { id: 'me', entityId: calendarEntityId('me'), name: 'Fixture calendar' },
         ],
       }) }) });
-    widget.configure({ entities: [calendarEntityId('me')] }); doc.body.append(widget.element);
-    widget.start(); widget.command({ action: 'next' }); await settle();
+    doc.body.append(widget.element);
+    widget.start(); await settle();
+    const dialog = widget.element.querySelector('dialog'), form = dialog.querySelector('form');
+    const settingsButton = dom.button(widget.element, 'Calendar settings');
+    assert.equal(dialog.open, false, 'discovery without a selection must not open settings');
+    assert.equal(widget.element.querySelector('.frost-calendar-content').contains(form), false);
+    assert.equal(settingsButton.getAttribute('aria-haspopup'), 'dialog');
+    settingsButton.fire('click');
+    assert.equal(dialog.open, true); assert.equal(settingsButton.getAttribute('aria-expanded'), 'true');
+    assert.equal(form.querySelector('input').type, 'checkbox');
+    dom.button(widget.element, 'Close calendar settings').fire('click');
+    assert.equal(dialog.open, false); assert.equal(settingsButton.getAttribute('aria-expanded'), 'false');
+    assert.equal(doc.activeElement, settingsButton);
+    widget.configure({ entities: [calendarEntityId('me')] });
+    await settle(); settingsButton.fire('click');
+    form.fire('submit');
+    assert.equal(dialog.open, false, 'applying settings closes the dialog');
+    assert.equal(settingsButton.getAttribute('aria-expanded'), 'false');
+    widget.command({ action: 'next' }); await settle();
     const frame = widget.element.querySelector('iframe');
     const send = data => listeners.message({ source: frame.contentWindow, origin: win.location.origin,
       data: { channel: 'frost-calendar', ...data } });
@@ -199,17 +335,20 @@ async function main() {
     assert.equal(proposed, '');
     send({ type: 'selected', calendarId: 'unknown', eventId: 'event' });
     assert.equal(widget.context(), null);
+    settingsButton.fire('click'); assert.equal(dialog.open, true);
     widget.stop(); assert.equal(widget.element.querySelector('iframe'), null);
+    assert.equal(dialog.open, false, 'stopping the widget dismisses settings');
     assert.equal(dom.timers.size, 0);
   });
   await check('router logs native denial, enforces enabled state and closes the Gateway', async () => {
     const serverSource = fs.readFileSync(path.join(__dirname, '../server.js'), 'utf8');
     assert.match(serverSource, /app\.use\('\/api\/frost\/calendar', requireAuth, verifyCsrfUnsafe, createCalendarRouter/);
-    let stopped = 0, failures = 0, enabled = true;
+    let stopped = 0, failures = 0, enabled = true, methods = ['tools.invoke'];
+    let nativeReceipt = { ok: false, error: { message: 'SENSITIVE_PROVIDER_ERROR' } };
     const app = express(); app.use(express.json());
     app.use('/calendar', createCalendarRouter({ enabled: () => enabled,
-      connect: async () => ({ methods: ['tools.invoke'], stop: () => stopped++,
-        request: async () => ({ ok: false, error: { message: 'SENSITIVE_PROVIDER_ERROR' } }) }),
+      connect: async () => ({ methods, stop: () => stopped++,
+        request: async () => nativeReceipt }),
       onError: () => failures++ }));
     const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
     const base = 'http://127.0.0.1:' + server.address().port;
@@ -219,7 +358,23 @@ async function main() {
       const response = await send(input);
       assert.equal(response.status, 503); assert.doesNotMatch(await response.text(), /SENSITIVE_PROVIDER_ERROR/);
       assert.equal(stopped, 1); assert.equal(failures, 1);
-      enabled = false; assert.equal((await send(input)).status, 403); assert.equal(stopped, 1);
+      nativeReceipt = receipt('list_events', [], { ok: false, code: 'credential_reauthorization_required' });
+      const recovery = await send(input), recoveryBody = await recovery.json();
+      assert.equal(recovery.status, 503); assert.equal(recoveryBody.code, 'microsoft-calendar-recovery-required');
+      assert.match(recoveryBody.message, /Recover Microsoft access/);
+      nativeReceipt = { ok: false, toolName: 'exec', error: { code: 'not_found', message: 'SENSITIVE_PROVIDER_ERROR' } };
+      const google = await send({ ...input, provider: 'google' }), googleBody = await google.json();
+      assert.equal(google.status, 503); assert.equal(googleBody.code, 'google-calendar-tool-unavailable');
+      assert.doesNotMatch(googleBody.message, /SENSITIVE_PROVIDER_ERROR/);
+      assert.match(googleBody.message, /Install and enable the native snfx-calendar plugin/);
+      methods = [GOOGLE_READ_METHOD];
+      nativeReceipt = { source: 'google-calendar', operation: 'events', items: [], truncated: false };
+      const connected = await send({ ...input, provider: 'google', calendarId: 'fixture#calendar' });
+      assert.equal(connected.status, 200);
+      const connectedBody = await connected.json();
+      assert.equal(connectedBody.source, 'openclaw-google'); assert.equal(connectedBody.complete, true);
+      assert.deepEqual(connectedBody.events, []);
+      enabled = false; assert.equal((await send(input)).status, 403); assert.equal(stopped, 4);
     } finally { await new Promise(resolve => server.close(resolve)); }
   });
   console.log(`Calendar: ${checks} focused checks passed.`);

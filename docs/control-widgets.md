@@ -51,9 +51,11 @@ non-USD budgets are not compared without conversion evidence.
 
 ### Calendar
 
-Enable **Calendar** in Admin > Frost > Widgets, then open its **Settings**.
+Enable **Calendar** in Admin > Frost > Widgets, then open its **Settings cogwheel**.
+Connection and display configuration lives in a separate dialog, never opens
+automatically, and stays out of the calendar view. Close it with **Close** or Escape.
 Select **Outlook**, **Google Calendar**, or both. Choose the existing OpenClaw
-agent for each connection, press **Load calendars**, select calendars, and
+agent for Outlook, press **Load calendars**, select calendars, and
 apply. Google can use its existing default account or an existing account alias.
 No OAuth credentials are stored in widget settings.
 
@@ -77,15 +79,30 @@ Outlook reads use the existing `outlook_calendar_read` plugin with UTC ranges
 and complete pagination. **Default calendar** uses the plugin's default `me`
 resource. All-day dates are reconstructed in the event's original timezone
 using Unicode CLDR Windows-zone mappings, including DST boundaries.
+If the native credential is blocked, use **Plugins > Connect Microsoft 365 to
+OpenClaw > Accounts > Recover Microsoft access** in the administrator Control UI.
+Use **Renew Microsoft permissions** for missing consent instead. The calendar
+does not reuse or reset the separate Microsoft To Do connection.
 
-Google reads reuse stock **gog** through native `tools.invoke` → `exec`, running
-only `gog --readonly --no-input --json` calendar-list/event-list commands.
-Account, range, calendar and page tokens are quoted, not inserted as shell
-syntax. Existing OpenClaw tool/exec policy still applies; Athena does not enable
-exec, override its execution host or security settings, approve commands, or
-change Google authentication. The configured execution environment must already
-provide gog and Calendar authorization. An approval-required, denied, running,
-failed, timed-out or truncated read is not shown as an empty calendar.
+Google reads use the optional native **snfx-calendar** plugin (OpenClaw
+2026.11.11 or later), through `snfx.calendar.google.read` with current
+`operator.read` authority. Install the packaged `integrations/openclaw/snfx-calendar`
+directory using OpenClaw's plugin installer and enable it through the native
+plugin lifecycle. This is a separate operator-owned native change, not an
+automatic Athena app update.
+
+The reader reuses stock **gog**, its existing Calendar authorization and the
+native `GOG_*` environment/account selection. Native `tools.exec.pathPrepend`
+is honored for the installed binary. No credentials enter widget settings;
+the legacy `googleAgentId` layout field does not govern this operator-only
+reader. Reads are fixed, read-only calendar/event argv commands with an exact
+command allowlist, no shell, a 15-second deadline, 2 MiB output limit and at
+most 100 items per page. Provider IDs, including calendars containing `#`,
+are passed unchanged after the argv separator. Athena follows at most ten
+complete pages and never presents failed, timed-out or incomplete reads as
+an empty calendar. It does not expose general shell execution, override
+native tool policy or change Google authentication. A missing reader is
+reported as unavailable native support, not an expired Google login.
 
 Say **“Show my calendar”**, **“Show calendar in month view”**,
 **“Refresh calendar”**, or **“Show next week in calendar”**.

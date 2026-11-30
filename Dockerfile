@@ -53,6 +53,7 @@ COPY integrations/openclaw/frost-core/ ./integrations/openclaw/frost-core/
 COPY integrations/openclaw/native-guidance/ ./integrations/openclaw/native-guidance/
 COPY integrations/openclaw/snfx-media/ ./integrations/openclaw/snfx-media/
 COPY integrations/openclaw/snfx-todo/ ./integrations/openclaw/snfx-todo/
+COPY integrations/openclaw/snfx-calendar/ ./integrations/openclaw/snfx-calendar/
 COPY integrations/openclaw/snfx-navigator/ ./integrations/openclaw/snfx-navigator/
 COPY integrations/openclaw/snfx-calls/ ./integrations/openclaw/snfx-calls/
 COPY integrations/openclaw/snfx-unifi/ ./integrations/openclaw/snfx-unifi/
