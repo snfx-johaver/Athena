@@ -186,7 +186,6 @@
         <a href="#content" class="sidebar-link" data-panel="content">Site Content</a>
         <a href="#layout" class="sidebar-link" data-panel="layout">Pages &amp; Order</a>
         <a href="#blog" class="sidebar-link" data-panel="blog">Blog Posts</a>
-        <a href="#shortlinks" class="sidebar-link" data-panel="shortlinks">Short Links</a>
       </div>
       <div class="admin-section-tablist" data-admin-tabs="frost" hidden>
         <a href="#command" class="sidebar-link" data-panel="command">Boards</a>
@@ -232,9 +231,6 @@
         <a href="#layout" class="sidebar-link" data-panel="layout">Pages &amp; Order</a>
         <a href="#" class="sidebar-link" data-panel="blog">
           <span class="icon" aria-hidden="true">📰</span> Blog Posts
-        </a>
-        <a href="#" class="sidebar-link" data-panel="shortlinks">
-          <span class="icon" aria-hidden="true">🔗</span> Short Links
         </a>
         </div>
         <div class="sidebar-group">
@@ -2296,48 +2292,6 @@
       </div>
 
       <!-- Users Panel -->
-      <!-- SHORT LINKS: admin-only management for this instance's /<slug> redirects.
-           There is deliberately no public listing anywhere on the site; this
-           panel is the whole inventory surface. -->
-      <div class="panel" id="panel-shortlinks">
-        <h2>Short Links</h2>
-        <p class="panel-desc">Create and manage <code>/&lt;slug&gt;</code> redirects on this installation.</p>
-
-        <div class="settings-sections">
-          <div class="content-block">
-            <h3>➕ New Short Link</h3>
-            <p class="block-desc">The slug is the part after the slash. Reserved site paths cannot be used.</p>
-            <div class="form-group">
-              <label for="sl-slug">Slug</label>
-              <div class="form-group--row">
-                <input type="text" id="sl-slug" class="input" placeholder="my-link" autocomplete="off" spellcheck="false" />
-                <button type="button" class="btn" id="sl-generate-btn" title="Fill a random slug you can still edit">🎲 Generate</button>
-              </div>
-            </div>
-            <div class="form-group">
-              <label for="sl-target">Destination URL</label>
-              <input type="url" id="sl-target" class="input" placeholder="https://example.com/some/long/path" autocomplete="off" />
-            </div>
-            <div class="form-group">
-              <label for="sl-note">Note (optional)</label>
-              <input type="text" id="sl-note" class="input" placeholder="What this link is for" autocomplete="off" />
-            </div>
-            <button class="btn btn-primary" id="sl-create-btn">Create Short Link</button>
-            <div id="sl-create-status" class="status-msg"></div>
-          </div>
-
-          <div class="content-block">
-            <h3>🔗 Existing Links</h3>
-            <p class="block-desc">Hit counts are real and incremented on every redirect that actually happened.</p>
-            <div class="shortlinks-list" id="sl-list">
-              <!-- Populated dynamically. Never pre-filled with a zero state:
-                   see the empty/unreachable handling in admin.js. -->
-            </div>
-            <div id="sl-list-status" class="status-msg"></div>
-          </div>
-        </div>
-      </div>
-
       <div class="panel" id="panel-users">
         <h2>User Management</h2>
         <p class="panel-desc">Manage admin access and security credentials.</p>
@@ -2524,7 +2478,7 @@
   <script src="/utils/siteTime.js?v=1"></script>
   <script src="/js/frost/persona.js?v=6"></script>
   <script src="/js/account-security.js?v=3"></script>
-  <script src="/js/admin.js?v=144"></script>
+  <script src="/js/admin.js?v=145"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
@@ -2629,8 +2583,8 @@
             <div class="tp-line tp-line--title"></div>
             <div class="tp-thumb tp-thumb--wide"></div>
           </div>
-          <span class="template-name">TubeQR</span>
-          <span class="template-desc">YouTube downloader & QR</span>
+          <span class="template-name">TinyTubeQR</span>
+          <span class="template-desc">Video, QR &amp; short links</span>
         </div>
         <div class="template-card" data-template="infra" data-builtin-id="infra">
           <div class="template-preview template-preview--cards">

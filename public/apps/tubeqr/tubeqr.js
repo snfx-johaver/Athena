@@ -1,5 +1,5 @@
 // ============================================
-// TubeQR — Frontend Logic (ES module-style IIFE)
+// TinyTubeQR — Frontend Logic (ES module-style IIFE)
 // ============================================
 
 (function () {
@@ -33,7 +33,207 @@
       document.querySelectorAll('.tubeqr-panel').forEach(p => p.classList.remove('active'));
       tab.classList.add('active');
       document.getElementById(`panel-${tab.dataset.tab}`).classList.add('active');
+      if (tab.dataset.tab === 'shortlinks') loadShortLinks();
     });
+  });
+
+  // Short-link inventory is fetched only on demand; the API remains authenticated.
+  const slList = document.getElementById('sl-list');
+  const slListStatus = document.getElementById('sl-list-status');
+  const slCreateStatus = document.getElementById('sl-create-status');
+  let slLoadVersion = 0;
+
+  function escapeHtml(value) {
+    return String(value).replace(/[&<>"']/g, character => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+    })[character]);
+  }
+
+  function slSetStatus(el, message, kind) {
+    el.textContent = message || '';
+    el.className = 'tubeqr-status' + (kind ? ' ' + kind : '');
+  }
+
+  function slFormatLastUsed(value) {
+    if (!value) return '<span class="sl-never">never used</span>';
+    const d = new Date(value);
+    if (Number.isNaN(d.getTime())) return '<span class="sl-never">unreadable timestamp</span>';
+    return escapeHtml(window.SNFXTime.dateTime(d));
+  }
+
+  function slFormatHits(value) {
+    if (value === null || value === undefined) return '<span class="sl-never">not recorded</span>';
+    const n = Number(value);
+    if (!Number.isFinite(n)) return '<span class="sl-never">not recorded</span>';
+    return String(n);
+  }
+
+  function slRenderLinks(links) {
+    if (!links.length) {
+      slList.innerHTML = '<p class="sl-empty">No short links yet.</p>';
+      return;
+    }
+    slList.innerHTML = links.map(link => {
+      const slug = escapeHtml(link.slug);
+      const shortUrl = window.location.origin + '/' + link.slug;
+      return `
+        <div class="sl-row${link.enabled ? '' : ' sl-row--disabled'}" data-id="${escapeHtml(String(link.id))}">
+          <div class="sl-row-main">
+            <a class="sl-short" href="/${slug}" target="_blank" rel="noopener noreferrer">${escapeHtml(shortUrl)}</a>
+            <span class="sl-arrow">&rarr;</span>
+            <span class="sl-target" title="${escapeHtml(link.target_url)}">${escapeHtml(link.target_url)}</span>
+          </div>
+          ${link.note ? `<div class="sl-note">${escapeHtml(link.note)}</div>` : ''}
+          <div class="sl-meta">
+            <span>Hits: <strong>${slFormatHits(link.hit_count)}</strong></span>
+            <span>Last used: ${slFormatLastUsed(link.last_used_at)}</span>
+            ${link.enabled ? '' : '<span class="sl-disabled-tag">disabled</span>'}
+          </div>
+          <div class="sl-actions">
+            <button type="button" class="tubeqr-format-btn" data-sl-action="copy" data-sl-url="${escapeHtml(shortUrl)}">Copy</button>
+            <button type="button" class="tubeqr-format-btn" data-sl-action="toggle">${link.enabled ? 'Disable' : 'Enable'}</button>
+            <button type="button" class="tubeqr-format-btn" data-sl-action="edit">Edit</button>
+            <button type="button" class="tubeqr-format-btn sl-delete" data-sl-action="delete">Delete</button>
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  async function loadShortLinks() {
+    const version = ++slLoadVersion;
+    slList.innerHTML = '';
+    slSetStatus(slListStatus, 'Loading links...');
+    try {
+      await window.SNFXTime.ready;
+      if (version !== slLoadVersion) return;
+      const res = await fetch('/api/admin/shortlinks', { cache: 'no-store', credentials: 'same-origin' });
+      if (version !== slLoadVersion) return;
+      if (!res.ok) {
+        slList.innerHTML = '';
+        const detail = res.status === 503
+          ? 'The link store is unreachable, so your links could not be read. They have not been lost.'
+          : res.status === 401
+            ? 'Sign in to create and manage short links.'
+            : `Could not load short links (HTTP ${res.status}).`;
+        slSetStatus(slListStatus, detail, 'error');
+        return;
+      }
+      const data = await res.json();
+      if (version !== slLoadVersion) return;
+      if (!Array.isArray(data.links)) throw new Error('The server returned an invalid short-link inventory.');
+      slRenderLinks(data.links);
+      slSetStatus(slListStatus, '');
+    } catch (err) {
+      if (version !== slLoadVersion) return;
+      slList.innerHTML = '';
+      slSetStatus(slListStatus, `Could not load short links: ${err.message}`, 'error');
+    }
+  }
+
+  document.getElementById('sl-form').addEventListener('submit', async event => {
+    event.preventDefault();
+    const slugEl = document.getElementById('sl-slug');
+    const targetEl = document.getElementById('sl-target');
+    const noteEl = document.getElementById('sl-note');
+    const btn = document.getElementById('sl-create-btn');
+    btn.disabled = true;
+    slSetStatus(slCreateStatus, 'Creating...');
+    try {
+      const res = await fetch('/api/admin/shortlinks', {
+        method: 'POST',
+        headers: await jsonHeaders(),
+        credentials: 'same-origin',
+        body: JSON.stringify({ slug: slugEl.value, targetUrl: targetEl.value, note: noteEl.value }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || `Create failed (HTTP ${res.status}).`);
+      document.getElementById('sl-form').reset();
+      slSetStatus(slCreateStatus, `Created ${window.location.host}/${data.slug}`, 'success');
+      await loadShortLinks();
+    } catch (err) {
+      slSetStatus(slCreateStatus, err.message || 'Could not reach the server.', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.getElementById('sl-generate-btn').addEventListener('click', async () => {
+    try {
+      const res = await fetch('/api/admin/shortlinks/suggest', { cache: 'no-store', credentials: 'same-origin' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Could not generate a slug.');
+      const slugEl = document.getElementById('sl-slug');
+      slugEl.value = data.slug;
+      slugEl.focus();
+      slSetStatus(slCreateStatus, '');
+    } catch (err) {
+      slSetStatus(slCreateStatus, err.message || 'Could not reach the server.', 'error');
+    }
+  });
+
+  async function updateShortLink(id, patch) {
+    const res = await fetch(`/api/admin/shortlinks/${id}`, {
+      method: 'PUT',
+      headers: await jsonHeaders(),
+      credentials: 'same-origin',
+      body: JSON.stringify(patch),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || `Update failed (HTTP ${res.status}).`);
+  }
+
+  slList.addEventListener('click', async event => {
+    const btn = event.target.closest('[data-sl-action]');
+    if (!btn) return;
+    const row = btn.closest('.sl-row');
+    const id = row.dataset.id;
+    const action = btn.dataset.slAction;
+    if (action === 'copy') {
+      const url = btn.dataset.slUrl;
+      try {
+        await navigator.clipboard.writeText(url);
+        slSetStatus(slListStatus, `Copied ${url}`, 'success');
+      } catch {
+        slSetStatus(slListStatus, `Could not copy automatically. The link is ${url}`, 'error');
+      }
+      return;
+    }
+    btn.disabled = true;
+    try {
+      if (action === 'toggle') {
+        await updateShortLink(id, { enabled: btn.textContent.trim() === 'Enable' });
+      } else if (action === 'edit') {
+        const current = row.querySelector('.sl-target').title;
+        const next = prompt('New destination URL:', current);
+        if (next === null || next.trim() === current) return;
+        await updateShortLink(id, { targetUrl: next });
+      } else if (action === 'delete') {
+        const label = row.querySelector('.sl-short').textContent;
+        if (!confirm(`Delete ${label}? Anyone who already has it will get a 404.`)) return;
+        const res = await fetch(`/api/admin/shortlinks/${id}`, {
+          method: 'DELETE', headers: await jsonHeaders(), credentials: 'same-origin',
+        });
+        if (!res.ok) {
+          const data = await res.json();
+          throw new Error(data.error || `Delete failed (HTTP ${res.status}).`);
+        }
+      }
+      await loadShortLinks();
+    } catch (err) {
+      slSetStatus(slListStatus, err.message || 'Could not reach the server.', 'error');
+    } finally {
+      btn.disabled = false;
+    }
+  });
+
+  document.addEventListener('snfx-auth', event => {
+    ++slLoadVersion;
+    slList.innerHTML = '';
+    slSetStatus(slCreateStatus, '');
+    slSetStatus(slListStatus, '');
+    if (event.detail.authenticated && document.getElementById('panel-shortlinks').classList.contains('active')) {
+      loadShortLinks();
+    }
   });
 
   // ─── Video Downloader ─────────────────────────────────────────────────────────

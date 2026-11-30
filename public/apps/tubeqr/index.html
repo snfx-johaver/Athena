@@ -7,25 +7,25 @@
   </script>
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#e7ebf2" />
-  <title>TubeQR — ATHENA OS</title>
+  <title>TinyTubeQR — ATHENA OS</title>
   <link rel="icon" type="image/svg+xml" href="/images/favicon.svg?v=2" />
   <link rel="stylesheet" href="/ui/styles/tokens.css?v=6" />
   <link rel="stylesheet" href="/ui/styles/base.css?v=3" />
   <link rel="stylesheet" href="/css/style.css?v=103" />
-  <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=4" />
+  <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=5" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Space+Grotesk:wght@400;500;700&display=swap" rel="stylesheet" />
 </head>
-<body data-instance-title="TubeQR — {name}" data-instance-identity-only="true">
+<body data-instance-title="TinyTubeQR — {name}" data-instance-identity-only="true">
   <div class="tubeqr-app">
     <!-- Header with back link -->
     <header class="tubeqr-header">
       <a href="/" class="tubeqr-back">&larr; <span data-instance-name>ATHENA OS</span></a>
       <h1 class="tubeqr-logo">
-        <span class="tubeqr-logo-icon">&#9655;</span> TubeQR
+        <span class="tubeqr-logo-icon">&#9655;</span> TinyTubeQR
       </h1>
-      <p class="tubeqr-subtitle">YouTube Downloader & QR Code Generator</p>
+      <p class="tubeqr-subtitle">Video downloads, QR codes &amp; short links</p>
     </header>
 
     <!-- Tabs -->
@@ -49,6 +49,10 @@
           <rect x="19" y="19" width="2" height="2"/>
         </svg>
         QR Generator
+      </button>
+      <button class="tubeqr-tab" data-tab="shortlinks">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-2 2M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l2-2"/></svg>
+        Tiny URL
       </button>
     </nav>
 
@@ -182,13 +186,45 @@
         <div id="qr-error" class="tubeqr-error-msg hidden"></div>
       </div>
     </section>
+    <section class="tubeqr-panel" id="panel-shortlinks">
+      <div class="tubeqr-card">
+        <h3>New Short Link</h3>
+        <p class="tubeqr-help">Create a redirect on this installation. Reserved site paths cannot be used.</p>
+        <form id="sl-form" class="tubeqr-shortlink-form">
+          <div class="tubeqr-input-group vertical">
+            <label for="sl-slug">Slug</label>
+            <div class="tubeqr-input-group">
+              <input type="text" id="sl-slug" placeholder="my-link" autocomplete="off" spellcheck="false" required />
+              <button type="button" class="tubeqr-format-btn" id="sl-generate-btn">Generate</button>
+            </div>
+          </div>
+          <div class="tubeqr-input-group vertical">
+            <label for="sl-target">Destination URL</label>
+            <input type="url" id="sl-target" placeholder="https://example.com/some/long/path" autocomplete="off" required />
+          </div>
+          <div class="tubeqr-input-group vertical">
+            <label for="sl-note">Note (optional)</label>
+            <input type="text" id="sl-note" placeholder="What this link is for" maxlength="500" />
+          </div>
+          <button type="submit" class="tubeqr-btn-primary" id="sl-create-btn">Create Short Link</button>
+        </form>
+        <div id="sl-create-status" class="tubeqr-status" role="status" aria-live="polite"></div>
+      </div>
+      <div class="tubeqr-card">
+        <h3>Existing Links</h3>
+        <p class="tubeqr-help">Manage your links and see how often they have been followed. Sign-in required.</p>
+        <div id="sl-list"></div>
+        <div id="sl-list-status" class="tubeqr-status" role="status" aria-live="polite"></div>
+      </div>
+    </section>
   </div>
 
+  <script src="/utils/siteTime.js?v=1"></script>
   <script src="/ui/theme.js?v=4"></script>
   <script src="/js/instance-presentation.js?v=5"></script>
   <script>
     window.SNFXTheme && SNFXTheme.init({ storageKey: 'snfx-theme', attribute: 'data-theme', defaultTheme: 'auto' });
   </script>
-  <script src="/apps/tubeqr/tubeqr.js?v=2"></script>
+  <script src="/apps/tubeqr/tubeqr.js?v=3"></script>
 </body>
 </html>

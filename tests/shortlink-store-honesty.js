@@ -4,7 +4,7 @@
  * SHORT LINK STORE HONESTY.
  *
  * The same commitment as tests/frost-telemetry-honesty.js and
- * tests/frost-error-honesty.js, applied to the short-link admin panel, and
+ * tests/frost-error-honesty.js, applied to the TinyTubeQR short-link panel, and
  * written to the standard those files set rather than a new one:
  *
  *   - extract the REAL function from the shipped source by brace-matching and
@@ -37,7 +37,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.join(__dirname, '..');
-const adminSrc = fs.readFileSync(path.join(ROOT, 'public/js/admin.js'), 'utf8');
+const adminSrc = fs.readFileSync(path.join(ROOT, 'public/apps/tubeqr/tubeqr.js'), 'utf8');
 const schemaSrc = fs.readFileSync(path.join(ROOT, 'migrate/schema.sql'), 'utf8');
 const dalSrc = fs.readFileSync(path.join(ROOT, 'migrate/dal.js'), 'utf8');
 
@@ -77,9 +77,9 @@ const adminCode = stripComments(adminSrc);
 console.log('\nshortlink-store-honesty');
 console.log('  --- controls: the extractor finds real code, not nothing ---');
 
-check('CONTROL: stripping comments left admin.js intact', function () {
+check('CONTROL: stripping comments left the TinyTubeQR client intact', function () {
   assert.ok(
-    adminCode.includes('slFormatLastUsed') && adminCode.length > 50000,
+    adminCode.includes('slFormatLastUsed') && adminCode.includes('/api/admin/shortlinks'),
     `stripped source is ${adminCode.length} bytes -- an over-eager strip would ` +
     'make every extraction below run against nothing'
   );
@@ -91,10 +91,10 @@ const renderSrc = extract(adminCode, 'slRenderLinks');
 const loadSrc = extract(adminCode, 'loadShortLinks');
 
 check('CONTROL: all four real functions were extracted', function () {
-  assert.ok(lastUsedSrc, 'slFormatLastUsed not found in admin.js');
-  assert.ok(hitsSrc, 'slFormatHits not found in admin.js');
-  assert.ok(renderSrc, 'slRenderLinks not found in admin.js');
-  assert.ok(loadSrc, 'loadShortLinks not found in admin.js');
+  assert.ok(lastUsedSrc, 'slFormatLastUsed not found in tubeqr.js');
+  assert.ok(hitsSrc, 'slFormatHits not found in tubeqr.js');
+  assert.ok(renderSrc, 'slRenderLinks not found in tubeqr.js');
+  assert.ok(loadSrc, 'loadShortLinks not found in tubeqr.js');
   // Guard against a brace-match that terminated a character in.
   assert.ok(lastUsedSrc.length > 80, `slFormatLastUsed extracted only ${lastUsedSrc.length} bytes`);
   assert.ok(renderSrc.length > 400, `slRenderLinks extracted only ${renderSrc.length} bytes`);
@@ -259,4 +259,118 @@ check('CONTROL: the genuine empty state DOES exist on the success path', functio
     'there is no true empty state -- a real zero-link account would show nothing at all');
 });
 
-console.log(`\n  ${checks} checks passed\n`);
+async function checkTinyTubeQR() {
+  const vm = require('node:vm');
+  const standalone = fs.readFileSync(path.join(ROOT, 'public/apps/tubeqr/index.html'), 'utf8');
+  const embedded = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
+  const admin = fs.readFileSync(path.join(ROOT, 'public/admin/index.html'), 'utf8');
+  assert.doesNotMatch(admin, /data-panel="shortlinks"|id="sl-list"/);
+  for (const html of [standalone, embedded]) {
+    assert.deepStrictEqual([...html.matchAll(/class="tubeqr-tab[^"]*" data-tab="([^"]+)"/g)]
+      .map(match => match[1]), ['downloader', 'qrcode', 'shortlinks']);
+    assert.match(html, /id="panel-shortlinks"/);
+    assert.match(html, /TinyTubeQR/);
+    assert.match(html, /src="\/utils\/siteTime\.js/);
+    assert.match(html, /id="sl-form"/);
+  }
+  const nodes = new Map();
+  for (const [, id] of standalone.matchAll(/id="([^"]+)"/g)) {
+    const classes = new Set(id === 'panel-downloader' ? ['active'] : []);
+    nodes.set(id, {
+      value: '', innerHTML: '', textContent: '', disabled: false, handlers: {},
+      classList: { add: name => classes.add(name), remove: name => classes.delete(name), contains: name => classes.has(name) },
+      addEventListener(type, handler) { this.handlers[type] = handler; },
+      reset() { for (const id of ['sl-slug', 'sl-target', 'sl-note']) nodes.get(id).value = ''; },
+      focus() {},
+    });
+  }
+  const tabs = ['downloader', 'qrcode', 'shortlinks'].map(tab => ({
+    dataset: { tab }, classList: { add() {}, remove() {} },
+    addEventListener(_type, handler) { this.click = handler; },
+  }));
+  const requests = [];
+  const events = {};
+  let reply = { ok: true, json: async () => ({ links: [] }) };
+  const nextTarget = 'https://example.com/edited';
+  const context = {
+    document: {
+      getElementById: id => nodes.get(id),
+      querySelectorAll: selector => selector === '.tubeqr-tab' ? tabs
+        : selector === '.tubeqr-panel' ? ['downloader', 'qrcode', 'shortlinks'].map(id => nodes.get('panel-' + id)) : [],
+      addEventListener: (type, handler) => { events[type] = handler; },
+    },
+    window: { SNFXTime: { ready: Promise.resolve(), dateTime: value => value.toISOString() },
+      snfxCsrfToken: () => 'live-token', location: { origin: 'https://example.com', host: 'example.com' } },
+    fetch: async (url, init) => { requests.push({ url, ...init }); return reply; },
+    navigator: { clipboard: { writeText: async () => {} } },
+    prompt: () => nextTarget, confirm: () => true,
+  };
+  vm.runInNewContext(adminSrc, context);
+  assert.strictEqual(requests.length, 0, 'loading either page must not fetch private inventory');
+  tabs[2].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert(nodes.get('panel-shortlinks').classList.contains('active'));
+  assert(!nodes.get('panel-downloader').classList.contains('active'));
+  assert.match(nodes.get('sl-list').innerHTML, /No short links yet/);
+  assert.strictEqual(requests[0].credentials, 'same-origin');
+
+  reply = { ok: false, status: 401 };
+  tabs[2].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(nodes.get('sl-list').innerHTML, '');
+  assert.match(nodes.get('sl-list-status').textContent, /Sign in/);
+  reply = { ok: true, json: async () => ({}) };
+  tabs[2].click();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(nodes.get('sl-list').innerHTML, '');
+  assert.match(nodes.get('sl-list-status').textContent, /invalid short-link inventory/);
+
+  reply = { ok: true, json: async () => ({ slug: 'fixture', links: [] }) };
+  nodes.get('sl-slug').value = 'fixture';
+  nodes.get('sl-target').value = 'https://example.com/long';
+  await nodes.get('sl-form').handlers.submit({ preventDefault() {} });
+  const created = requests.find(request => request.method === 'POST');
+  assert.strictEqual(created.headers['X-CSRF-Token'], 'live-token');
+  assert.strictEqual(JSON.parse(created.body).slug, 'fixture');
+  assert.strictEqual(nodes.get('sl-create-btn').disabled, false);
+  assert.match(nodes.get('sl-create-status').textContent, /Created example.com\/fixture/);
+  await nodes.get('sl-generate-btn').handlers.click();
+  assert.strictEqual(nodes.get('sl-slug').value, 'fixture');
+
+  const row = { dataset: { id: '7' }, querySelector: selector =>
+    selector === '.sl-target' ? { title: 'https://example.com/long' } : { textContent: 'example.com/fixture' } };
+  const btn = { dataset: {}, textContent: 'Enable', closest: () => row, disabled: false };
+  const clickAction = action => {
+    btn.dataset.slAction = action;
+    return nodes.get('sl-list').handlers.click({ target: { closest: () => btn } });
+  };
+  await clickAction('toggle');
+  await clickAction('edit');
+  await clickAction('delete');
+  assert(requests.some(request => request.method === 'PUT' && JSON.parse(request.body).enabled === true));
+  assert(requests.some(request => request.method === 'PUT' && JSON.parse(request.body).targetUrl === nextTarget));
+  assert(requests.some(request => request.method === 'DELETE' && request.url.endsWith('/7')));
+  for (const request of requests.filter(request => ['PUT', 'DELETE'].includes(request.method))) {
+    assert.strictEqual(request.headers['X-CSRF-Token'], 'live-token');
+  }
+  context.fetch = async () => { throw new Error('Offline'); };
+  await clickAction('toggle');
+  assert.strictEqual(btn.disabled, false);
+  assert.match(nodes.get('sl-list-status').textContent, /Offline/);
+
+  let resolveRead;
+  context.fetch = () => new Promise(resolve => { resolveRead = resolve; });
+  tabs[2].click();
+  await new Promise(resolve => setImmediate(resolve));
+  events['snfx-auth']({ detail: { authenticated: false } });
+  resolveRead({ ok: true, json: async () => ({ links: [{ slug: 'private' }] }) });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(nodes.get('sl-list').innerHTML, '', 'an in-flight read must not restore private rows after logout');
+  console.log('  ok  TinyTubeQR tab placement, authenticated CRUD, errors and logout race');
+  console.log(`\n  ${checks + 1} checks passed\n`);
+}
+
+checkTinyTubeQR().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

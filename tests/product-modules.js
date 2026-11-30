@@ -577,7 +577,7 @@ async function moduleUiCases() {
     ${healthHelper}\n${iconHelper}\n${body}`, context);
   const descendants = element => element.children.flatMap(child => [child, ...descendants(child)]);
   const button = action => descendants(node('modules-list').children[0])
-    .find(child => child.getAttribute('aria-label') === `${action} TubeQR`);
+    .find(child => child.getAttribute('aria-label') === `${action} TinyTubeQR`);
   await context.loadProductModules();
   assert.equal(node('modules-list').children.length, 4);
   assert(node('modules-list').children.every(card => card.tagName === 'article'));

@@ -955,7 +955,7 @@ async function testFrostAccentOverride() {
     },
   });
   events.get('snfx-theme-change')({ detail: 'light' });
-  assert.equal(document.title, 'TubeQR — My TubeQR instance');
+  assert.equal(document.title, 'TinyTubeQR — My TubeQR instance');
   assert.equal(brand.textContent, 'My TubeQR instance');
   assert.deepEqual(properties, beforeColors, 'Adding instance branding must not replace TubeQR colors');
   assert.deepEqual(root.dataset, beforeTheme, 'TubeQR keeps its existing theme controller');

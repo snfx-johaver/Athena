@@ -123,7 +123,7 @@ function pageRoutesUnderApps(src) {
 //     public/404.html               <title>404 — Page not found | SNFX</title>
 //
 // Keep the generic homepage title distinct from the TubeQR and 404 documents.
-const TUBEQR_MARKER = '<title>TubeQR';
+const TUBEQR_MARKER = '<title>TinyTubeQR';
 const HOME_MARKER = '<title>ATHENA OS</title>';
 
 // One server for the whole live arm. An earlier draft opened and closed a

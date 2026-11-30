@@ -160,6 +160,11 @@ function bind(sections, elements) {
 }
 
 if (BIND_SRC && HAS_RICH_TEXT_SRC) {
+  const tubeqr = makeSection('tubeqr', { label: 'TubeQR' });
+  bind([{ id: 'tubeqr', label: 'TubeQR', template: 'builtin' }], { tubeqr });
+  ok(tubeqr.labelNode.textContent === 'TinyTubeQR',
+    'existing TubeQR sections use the TinyTubeQR display name without changing their stored ID');
+
   // The headline case: blog ships an empty title and a hardcoded heading.
   const blog = makeSection('blog', { label: 'Blog', title: 'Thoughts & Insights' });
   bind([{ id: 'blog', label: 'Blog', title: STORED_TITLES.blog }], { blog });
