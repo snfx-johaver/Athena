@@ -29,7 +29,7 @@ class CalendarIcon extends HTMLElement {
 customElements.define('ha-icon', CalendarIcon);
 customElements.define('ha-ripple', class extends HTMLElement {});
 customElements.define('ha-card', class extends HTMLElement {});
-await import('/vendor/calendar-card-pro/calendar-card-pro.js?v=6.1.1');
+await import('/vendor/calendar-card-pro/calendar-card-pro.js?v=7');
 
 const host = document.getElementById('calendar');
 let card = null, hass = null, sequence = 0;

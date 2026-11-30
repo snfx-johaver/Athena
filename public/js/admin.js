@@ -1001,6 +1001,7 @@
   let contentChart = null;
   const chartMotionAllowed = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const themeMutedColor = () => getComputedStyle(document.documentElement).getPropertyValue('--muted').trim() || '#666';
+  const chartFontSize = () => (44 / 3) * Number(getComputedStyle(document.documentElement).getPropertyValue('--site-font-scale').trim() || 1);
   const snfxChartGlow = {
     id: 'snfxChartGlow',
     beforeDatasetDraw(chart, args) {
@@ -1099,10 +1100,11 @@
             responsive: true,
             maintainAspectRatio: false,
             cutout: '65%',
+            font: { size: chartFontSize() },
             plugins: {
               legend: {
                 position: 'bottom',
-                labels: { color: themeMutedColor(), font: { family: "'Space Grotesk', sans-serif", size: 11 }, padding: 16, usePointStyle: true, pointStyleWidth: 8 },
+                labels: { color: themeMutedColor(), font: { family: "'Space Grotesk', sans-serif", size: chartFontSize() }, padding: 16, usePointStyle: true, pointStyleWidth: 8 },
               },
             },
             animation: chartMotionAllowed
@@ -6211,10 +6213,11 @@
             responsive: true,
             maintainAspectRatio: false,
             cutout: '60%',
+            font: { size: chartFontSize() },
             plugins: {
               legend: {
                 position: 'bottom',
-                labels: { color: themeMutedColor(), font: { family: "'Space Grotesk', sans-serif", size: 10 }, padding: 12, usePointStyle: true, pointStyleWidth: 8 },
+                labels: { color: themeMutedColor(), font: { family: "'Space Grotesk', sans-serif", size: chartFontSize() }, padding: 12, usePointStyle: true, pointStyleWidth: 8 },
               },
               tooltip: {
                 callbacks: { label: (ctx) => `${ctx.label}: ${formatBytes(ctx.raw)}` }

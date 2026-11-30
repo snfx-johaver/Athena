@@ -96,7 +96,7 @@
 }
 .arch-root .arch-ollama-heading h2,
 .arch-root .arch-ollama-section-heading h3 { margin: 0; color: var(--f-ink); }
-.arch-root .arch-ollama-connection { color: var(--f-dim); font-size: calc(13px * var(--site-font-scale, 1)); overflow-wrap: anywhere; }
+.arch-root .arch-ollama-connection { color: var(--f-dim); font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); overflow-wrap: anywhere; }
 .arch-root .arch-ollama-kpis,
 .arch-root .arch-ollama-metrics {
   display: grid;
@@ -114,7 +114,7 @@
 }
 .arch-root .arch-ollama-kpi { padding: 14px 12px; display: grid; grid-template-columns: 20px 1fr; gap: 2px 8px; align-items: center; }
 .arch-root .arch-ollama-kpi > span { grid-row: span 2; color: var(--f-cyan); font-size: calc(24px * var(--site-font-scale, 1)); }
-.arch-root .arch-ollama-kpi strong { font-size: calc(clamp(17px, 2.4vw, 22px) * var(--site-font-scale, 1)); color: var(--f-ink); line-height: 1.2; }
+.arch-root .arch-ollama-kpi strong { font-size: max(var(--site-min-font-size), calc(clamp(17px, 2.4vw, 22px) * var(--site-font-scale, 1))); color: var(--f-ink); line-height: 1.2; }
 .arch-root .arch-ollama-kpi small { color: var(--f-dim); }
 .arch-root .arch-ollama-gauge { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 12px; }
 .arch-root .arch-ollama-gauge svg { width: 64px; height: 64px; flex-shrink: 0; transform: rotate(-90deg); }
@@ -126,9 +126,9 @@
 .arch-root .arch-ollama-download,
 .arch-root .arch-ollama-catalogue { padding: 18px; }
 .arch-root .arch-ollama-section-heading { margin-bottom: 14px; }
-.arch-root .arch-ollama-section-heading a { color: var(--f-cyan); font-size: calc(13px * var(--site-font-scale, 1)); }
+.arch-root .arch-ollama-section-heading a { color: var(--f-cyan); font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); }
 .arch-root .arch-ollama-download-form { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
-.arch-root .arch-ollama-download-form label { flex: 1; min-width: min(100%, 200px); color: var(--f-dim); font-size: calc(13px * var(--site-font-scale, 1)); }
+.arch-root .arch-ollama-download-form label { flex: 1; min-width: min(100%, 200px); color: var(--f-dim); font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); }
 .arch-root .arch-ollama-manager input {
   box-sizing: border-box;
   width: 100%;
@@ -157,22 +157,22 @@
 .arch-root .arch-ollama-filter { width: min(100%, 240px); }
 .arch-root .arch-ollama-table-wrap { overflow-x: auto; }
 .arch-root .arch-ollama-table { width: 100%; border-collapse: collapse; text-align: left; }
-.arch-root .arch-ollama-table th { font-size: calc(12px * var(--site-font-scale, 1)); color: var(--f-dim); font-weight: 600; text-transform: uppercase; }
+.arch-root .arch-ollama-table th { font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); color: var(--f-dim); font-weight: 600; text-transform: uppercase; }
 .arch-root .arch-ollama-table :is(th, td) { padding: 12px 10px; border-bottom: 1px solid var(--f-edge); vertical-align: middle; }
 .arch-root .arch-ollama-table td { color: var(--f-ink); font-variant-numeric: tabular-nums; }
 .arch-root .arch-ollama-table td:first-child { min-width: 160px; max-width: 300px; overflow-wrap: anywhere; }
-.arch-root .arch-ollama-table small { display: block; color: var(--f-dim); font-size: calc(12px * var(--site-font-scale, 1)); }
+.arch-root .arch-ollama-table small { display: block; color: var(--f-dim); font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
 .arch-root .arch-ollama-table .arch-ollama-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.arch-root .arch-ollama-actions button { padding: 6px 10px; font-size: calc(13px * var(--site-font-scale, 1)); }
-.arch-root .arch-ollama-badge { display: inline-flex; gap: 5px; align-items: center; padding: 4px 8px; border: 1px solid var(--f-edge); border-radius: 20px; font-size: calc(12px * var(--site-font-scale, 1)); white-space: nowrap; }
+.arch-root .arch-ollama-actions button { padding: 6px 10px; font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); }
+.arch-root .arch-ollama-badge { display: inline-flex; gap: 5px; align-items: center; padding: 4px 8px; border: 1px solid var(--f-edge); border-radius: 20px; font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); white-space: nowrap; }
 .arch-root .arch-ollama-badge.is-resident { color: var(--f-green); }
 .arch-root .arch-ollama-badge.is-protected { color: var(--f-amber); }
 .arch-root .arch-ollama-details h3 { margin: 0 0 12px; color: var(--f-ink); overflow-wrap: anywhere; }
 .arch-root .arch-ollama-details dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; }
-.arch-root .arch-ollama-details dt { font-size: calc(13px * var(--site-font-scale, 1)); color: var(--f-dim); }
+.arch-root .arch-ollama-details dt { font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); color: var(--f-dim); }
 .arch-root .arch-ollama-details dd { margin: 0; overflow-wrap: anywhere; color: var(--f-ink); }
 .arch-root .arch-ollama-details:not(:empty) { margin-top: 20px; }
-.arch-root .arch-ollama-policy { color: var(--f-dim); font-size: calc(13px * var(--site-font-scale, 1)); }
+.arch-root .arch-ollama-policy { color: var(--f-dim); font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); }
 .arch-root .arch-ollama-policy summary { cursor: pointer; }
 .arch-root .arch-ollama-operation { margin: 8px 0; }
 .arch-root .arch-ollama-job:not(:empty) { margin-top: 16px; }
@@ -185,7 +185,7 @@
 .arch-root .arch-ollama-confirm h3 { margin-top: 0; color: var(--f-ink); }
 .arch-root .arch-ollama-confirm p { overflow-wrap: anywhere; color: var(--f-dim); }
 .arch-root .arch-ollama-confirm-buttons { margin-top: 20px; }
-.arch-root .arch-ollama-confirm-note { font-size: calc(13px * var(--site-font-scale, 1)); }
+.arch-root .arch-ollama-confirm-note { font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); }
 .arch-root .arch-ollama-manager :is(input, button, summary, a):focus-visible { outline: 2px solid var(--f-cyan); outline-offset: 3px; }
 @media (max-width: 600px) {
   .arch-root .arch-ollama-table,
@@ -284,7 +284,7 @@
      same nominal size. Unbounded it also drags every inherited size back under
      the 12px floor — 13px became 11.96, 12px became 11.04 — so the floor is
      applied here rather than undone here. */
-  font-size: max(13px, 0.92em);
+  font-size: max(var(--site-min-font-size), max(13px, 0.92em));
 }
 
 /* ---- status bar ---------------------------------------------------------- */
@@ -303,7 +303,7 @@
 }
 
 .arch-meta { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
-.arch-meta-text { font-size: calc(13px * var(--site-font-scale, 1)); color: var(--f-dim); }
+.arch-meta-text { font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); color: var(--f-dim); }
 .arch-age { color: var(--f-ink); font-weight: 600; }
 
 /* Stale and unreachable are called out in colour as well as words. The age line
@@ -312,10 +312,10 @@
 .arch-age.is-stale { color: var(--f-amber); }
 .arch-warn { color: var(--f-amber); }
 
-.arch-counts { display: flex; gap: 14px; flex-wrap: wrap; font-size: calc(13.5px * var(--site-font-scale, 1)); color: var(--f-dim); }
+.arch-counts { display: flex; gap: 14px; flex-wrap: wrap; font-size: max(var(--site-min-font-size), calc(13.5px * var(--site-font-scale, 1))); color: var(--f-dim); }
 .arch-count { display: inline-flex; align-items: center; gap: 6px; }
 .arch-bar-controls { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
-.arch-filter-label { display: flex; flex-direction: column; gap: 4px; color: var(--f-dim); font-size: calc(12px * var(--site-font-scale, 1)); }
+.arch-filter-label { display: flex; flex-direction: column; gap: 4px; color: var(--f-dim); font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
 .arch-status-filter {
   min-height: 36px;
   padding: 6px 10px;
@@ -333,7 +333,7 @@
      correct, so it is held at its original 12px / var(--accent) rather than
      being swept up in the type-scale and palette pass. It already measured
      16.74:1, so it needs neither. */
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
   font-weight: 600;
   color: var(--f-ink);
   background: transparent;
@@ -444,12 +444,12 @@
   .arch-fig.is-measured .arch-fig-ring { animation: none; }
 }
 
-.arch-fig-k { font-size: calc(12px * var(--site-font-scale, 1)); letter-spacing: 0.08em; text-transform: uppercase; color: var(--f-faint); }
+.arch-fig-k { font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); letter-spacing: 0.08em; text-transform: uppercase; color: var(--f-faint); }
 .arch-fig-v { font-family: var(--font); font-size: calc(24px * var(--site-font-scale, 1)); font-weight: 700; line-height: 1.2; color: var(--f-ink); }
 .arch-fig.is-missing .arch-fig-v { color: var(--f-unknown); }
-.arch-fig-c { font-size: calc(12.5px * var(--site-font-scale, 1)); color: var(--f-dim); }
+.arch-fig-c { font-size: max(var(--site-min-font-size), calc(12.5px * var(--site-font-scale, 1))); color: var(--f-dim); }
 .arch-fig-nores { color: var(--f-amber); font-weight: 600; }
-.arch-fig-n { font-size: calc(12.5px * var(--site-font-scale, 1)); color: var(--f-faint); margin-top: 5px; font-style: italic; }
+.arch-fig-n { font-size: max(var(--site-min-font-size), calc(12.5px * var(--site-font-scale, 1))); color: var(--f-faint); margin-top: 5px; font-style: italic; }
 
 .arch-inventory {
   margin-top: 18px;
@@ -462,14 +462,14 @@
   gap: 8px;
   width: fit-content;
   color: var(--f-dim);
-  font-size: calc(13px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1)));
   font-weight: 600;
   cursor: pointer;
 }
 .arch-inventory summary:hover { color: var(--f-ink); }
 .arch-inventory summary span {
   color: var(--f-faint);
-  font-size: calc(11.5px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(11.5px * var(--site-font-scale, 1)));
   font-weight: 400;
 }
 .arch-lists { display: grid; gap: 7px; margin-top: 10px; }
@@ -479,24 +479,24 @@
   background: var(--f-deep);
   padding: 8px 11px;
 }
-.arch-list-k { font-size: calc(12px * var(--site-font-scale, 1)); letter-spacing: 0.08em; text-transform: uppercase; color: var(--f-faint); margin-bottom: 6px; }
+.arch-list-k { font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); letter-spacing: 0.08em; text-transform: uppercase; color: var(--f-faint); margin-bottom: 6px; }
 .arch-list-v { display: flex; flex-wrap: wrap; gap: 5px; }
-.arch-list-v.is-missing { color: var(--f-unknown); font-size: calc(13px * var(--site-font-scale, 1)); }
-.arch-list-c { font-size: calc(12.5px * var(--site-font-scale, 1)); color: var(--f-dim); margin-top: 6px; }
+.arch-list-v.is-missing { color: var(--f-unknown); font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); }
+.arch-list-c { font-size: max(var(--site-min-font-size), calc(12.5px * var(--site-font-scale, 1))); color: var(--f-dim); margin-top: 6px; }
 
 .arch-pill {
   display: inline-flex;
   align-items: center;
   gap: 5px;
   font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
-  font-size: calc(12.5px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12.5px * var(--site-font-scale, 1)));
   padding: 3px 8px;
   border: 1px solid var(--f-edge);
   border-radius: 999px;
   background: var(--f-panel);
   color: var(--f-dim);
 }
-.arch-pill em { font-style: normal; color: var(--f-faint); font-size: calc(12px * var(--site-font-scale, 1)); }
+.arch-pill em { font-style: normal; color: var(--f-faint); font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
 .arch-pill.is-key { border-color: var(--f-cyan); color: var(--f-cyan); }
 .arch-pill.is-live { border-color: var(--f-live); color: var(--f-live); }
 .arch-pill.is-down { border-color: var(--f-down); color: var(--f-down); }
@@ -580,18 +580,18 @@
 .arch-universe [hidden] { display: none !important; }
 .au-header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px 12px; }
 .arch-universe h3 { color: var(--au-ink); margin: 4px 0; font-size: calc(19px * var(--site-font-scale, 1)); }
-.au-eyebrow { color: #60eaff; font: calc(10px * var(--site-font-scale, 1))/1.5 Consolas, monospace; letter-spacing: .16em; }
+.au-eyebrow { color: #60eaff; font: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1)))/1.5 Consolas, monospace; letter-spacing: .16em; }
 .au-search { position: relative; width: min(360px, 50%); z-index: 5; }
 .au-search label, .au-search input { display: block; width: 100%; }
-.au-search input { padding: 12px 14px; color: var(--au-ink); background: #101c30; border: 1px solid #3e5873; border-radius: 8px; font: inherit; font-size: calc(14px * var(--site-font-scale, 1)); }
+.au-search input { padding: 12px 14px; color: var(--au-ink); background: #101c30; border: 1px solid #3e5873; border-radius: 8px; font: inherit; font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))); }
 .au-search input::placeholder { color: #a8bad0; }
 .au-results { position: absolute; inset: calc(100% + 5px) 0 auto; background: #101c30; border: 1px solid #416781; border-radius: 8px; padding: 6px; max-height: 340px; overflow: auto; box-shadow: 0 16px 48px #000a; }
 .au-results button { display: block; width: 100%; text-align: left; margin: 3px 0; }
-.au-results small { display: block; color: var(--au-muted); font-size: calc(10px * var(--site-font-scale, 1)); }
+.au-results small { display: block; color: var(--au-muted); font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))); }
 .au-results p { padding: 8px; }
 .arch-universe button {
   color: var(--au-ink); border: 1px solid var(--au-edge); background: #101c30;
-  border-radius: 6px; padding: 9px 11px; min-height: 38px; font: calc(12px * var(--site-font-scale, 1))/1.4 var(--font); cursor: pointer;
+  border-radius: 6px; padding: 9px 11px; min-height: 38px; font: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)))/1.4 var(--font); cursor: pointer;
 }
 .arch-universe button:hover, .arch-universe button[aria-pressed="true"] { border-color: #60eaff; background: #143044; color: #91f4ff; }
 .arch-universe button:disabled { opacity: .42; cursor: default; }
@@ -609,7 +609,7 @@
 .au-space:active { cursor: grabbing; }
 .au-star { fill: #aacce9; opacity: .35; pointer-events: none; }
 .au-orbit { fill: none; stroke: var(--domain); stroke-width: 1; stroke-dasharray: 3 9; opacity: .2; }
-.au-domain-name { fill: var(--domain); font: calc(9px * var(--site-font-scale, 1)) Consolas, monospace; letter-spacing: 1.4px; pointer-events: none; }
+.au-domain-name { fill: var(--domain); font: max(var(--site-min-font-size), calc(9px * var(--site-font-scale, 1))) Consolas, monospace; letter-spacing: 1.4px; pointer-events: none; }
 .au-link { fill: none; stroke: #7996d3; stroke-width: .7; opacity: .075; pointer-events: none; }
 .au-link.au-relevant { stroke: #80eaff; opacity: .8; stroke-width: 1.2; }
 .au-link .au-route-trace { stroke: #e3fbff; stroke-dasharray: 3 25; stroke-width: 1.7; animation: au-route 6s linear infinite; opacity: .65; }
@@ -625,9 +625,9 @@
 .au-hub-ring { fill: none; stroke: var(--node); stroke-width: .6; opacity: .5; }
 .au-workload { fill: none; stroke: #f5bd68; stroke-width: 1.5; stroke-dasharray: 2 8; animation: au-route 6s linear infinite; }
 .au-hit { fill: transparent; stroke: none; }
-.au-node text { fill: #dbeaff; font: calc(11px * var(--site-font-scale, 1)) var(--font); paint-order: stroke; stroke: #030916; stroke-width: 4px; stroke-linejoin: round; }
-.au-node text.au-node-state { fill: var(--node); font: calc(9px * var(--site-font-scale, 1)) Consolas, monospace; }
-.au-node text.au-node-endpoint { fill: var(--f-dim); font: calc(10px * var(--site-font-scale, 1)) Consolas, monospace; }
+.au-node text { fill: #dbeaff; font: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1))) var(--font); paint-order: stroke; stroke: #030916; stroke-width: 4px; stroke-linejoin: round; }
+.au-node text.au-node-state { fill: var(--node); font: max(var(--site-min-font-size), calc(9px * var(--site-font-scale, 1))) Consolas, monospace; }
+.au-node text.au-node-endpoint { fill: var(--f-dim); font: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))) Consolas, monospace; }
 .au-node.au-selected .au-hub-ring, .au-node:focus-visible .au-hub-ring { stroke-width: 2; opacity: 1; }
 .au-node:focus-visible .au-core { stroke-width: 3; }
 .au-node.au-measured .au-halo { animation: au-health 3.8s ease-in-out infinite; }
@@ -635,16 +635,16 @@
 .au-dim { opacity: .13; }
 .au-link.au-dim { opacity: .02; }
 .au-domains { position: absolute; top: 12px; left: 12px; display: flex; gap: 4px; flex-wrap: wrap; max-width: min(650px, calc(100% - 24px)); }
-.au-domains button { font: calc(9px * var(--site-font-scale, 1))/1.4 Consolas, monospace; min-height: 30px; padding: 6px 8px; background: #081325df; border-color: #254155; }
+.au-domains button { font: max(var(--site-min-font-size), calc(9px * var(--site-font-scale, 1)))/1.4 Consolas, monospace; min-height: 30px; padding: 6px 8px; background: #081325df; border-color: #254155; }
 .au-domains button::before { content: ''; display: inline-block; width: 4px; height: 4px; background: var(--domain); border-radius: 50%; margin-right: 5px; }
-.au-location { position: absolute; bottom: 14px; left: 16px; right: 16px; pointer-events: none; color: #a3c4da; font: calc(11px * var(--site-font-scale, 1)) Consolas, monospace; text-shadow: 0 1px 4px #000; }
+.au-location { position: absolute; bottom: 14px; left: 16px; right: 16px; pointer-events: none; color: #a3c4da; font: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1))) Consolas, monospace; text-shadow: 0 1px 4px #000; }
 .au-hud { position: absolute; right: 14px; top: 110px; bottom: 42px; width: min(320px, 38%); overflow: auto; overscroll-behavior: contain;
   padding: 16px; background: #071323f2; backdrop-filter: blur(18px); border: 1px solid #548397;
   border-radius: 10px; box-shadow: 0 0 32px #34c7ee12, 0 20px 60px #0007; }
 .au-hud-actions { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 14px; }
 .au-hud h3 { font-size: calc(20px * var(--site-font-scale, 1)); overflow-wrap: anywhere; }
-.au-hud p { color: #a8bed4; font-size: calc(12px * var(--site-font-scale, 1)); line-height: 1.6; }
-.au-status { color: #a7b8ce; font: calc(12px * var(--site-font-scale, 1)) Consolas, monospace; margin: 10px 0; }
+.au-hud p { color: #a8bed4; font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); line-height: 1.6; }
+.au-status { color: #a7b8ce; font: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))) Consolas, monospace; margin: 10px 0; }
 .au-status.au-live { color: #60eaff; }
 .au-status.au-down { color: #e58493; }
 .au-status.au-degraded, .au-status.au-stale { color: #f5bd68; }
@@ -652,16 +652,16 @@
 .au-hud dl { margin: 12px 0; }
 .au-hud .au-essential { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; }
 .au-hud details { margin-top: 16px; }
-.au-hud summary { color: #c3deed; font-size: calc(12px * var(--site-font-scale, 1)); cursor: pointer; padding: 8px 0; }
+.au-hud summary { color: #c3deed; font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); cursor: pointer; padding: 8px 0; }
 .au-hud dl > div { padding: 7px 0; border-bottom: 1px solid #26384b; }
-.au-hud dt { font-size: calc(10px * var(--site-font-scale, 1)); color: #8daac2; }
-.au-hud dd { margin: 3px 0 0; font-size: calc(12px * var(--site-font-scale, 1)); color: #e0f0fc; overflow-wrap: anywhere; }
-.au-hud h4 { color: #60eaff; font: calc(10px * var(--site-font-scale, 1)) Consolas, monospace; text-transform: uppercase; margin: 18px 0 8px; letter-spacing: .12em; }
+.au-hud dt { font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))); color: #8daac2; }
+.au-hud dd { margin: 3px 0 0; font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); color: #e0f0fc; overflow-wrap: anywhere; }
+.au-hud h4 { color: #60eaff; font: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))) Consolas, monospace; text-transform: uppercase; margin: 18px 0 8px; letter-spacing: .12em; }
 .au-peers { display: flex; gap: 6px; flex-wrap: wrap; }
 .au-peers button { text-align: left; max-width: 100%; }
-.au-peers span { display: block; color: #9baecb; font-size: calc(10px * var(--site-font-scale, 1)); }
-.au-caveat { font-size: calc(10px * var(--site-font-scale, 1)) !important; }
-.arch-universe footer { display: grid; gap: 5px; color: #99afc7; padding: 12px 18px; border-top: 1px solid #203148; font-size: calc(10px * var(--site-font-scale, 1)); line-height: 1.5; }
+.au-peers span { display: block; color: #9baecb; font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))); }
+.au-caveat { font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))) !important; }
+.arch-universe footer { display: grid; gap: 5px; color: #99afc7; padding: 12px 18px; border-top: 1px solid #203148; font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))); line-height: 1.5; }
 .au-help { color: #c3d9ea; }
 .au-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .au-paused .au-route-trace, .au-paused .au-halo, .au-paused .au-workload { animation: none !important; }
@@ -678,8 +678,8 @@
   .au-domains { flex-wrap: nowrap; overflow-x: auto; max-width: calc(100% - 24px); padding-bottom: 6px; }
   .au-domains button { flex-shrink: 0; }
   .au-hud { width: auto; left: 10px; right: 10px; top: auto; bottom: 36px; max-height: 42%; padding: 12px; }
-  .au-node text { font-size: calc(12px * var(--site-font-scale, 1)); }
-  .au-location { font-size: calc(10px * var(--site-font-scale, 1)); }
+  .au-node text { font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
+  .au-location { font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))); }
 }
 
 /* ---- tabs ---------------------------------------------------------------- */
@@ -707,7 +707,7 @@
   gap: 7px;
   color: var(--f-faint);
   font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
-  font-size: calc(10px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1)));
   letter-spacing: 0.11em;
   text-transform: uppercase;
 }
@@ -754,7 +754,7 @@
   gap: 8px;
   min-width: 0;
   font-family: var(--font);
-  font-size: calc(13px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1)));
   font-weight: 600;
   color: var(--f-dim);
   background: color-mix(in srgb, var(--f-deep) 86%, transparent);
@@ -780,7 +780,7 @@
   color: var(--f-faint);
   background: color-mix(in srgb, var(--f-panel) 84%, transparent);
   font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
-  font-size: calc(13px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1)));
 }
 .arch-tab-label {
   overflow: hidden;
@@ -864,7 +864,7 @@
 .arch-note > summary {
   width: fit-content;
   color: var(--f-faint);
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
   cursor: pointer;
 }
 .arch-note > .call { margin-top: 7px; }
@@ -881,17 +881,17 @@
 .arch-summary-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 12px; }
 .arch-summary-card { min-width: 0; display: grid; align-content: start; gap: 10px; padding: 16px; border: 1px solid var(--f-edge); border-radius: 10px; background: var(--f-deep); }
 .arch-summary-card strong { font-size: calc(19px * var(--site-font-scale, 1)); line-height: 1.3; color: var(--f-ink); overflow-wrap: anywhere; }
-.arch-summary-label { color: var(--f-dim); font-size: calc(14px * var(--site-font-scale, 1)); font-weight: 600; }
-.arch-summary-detail { color: var(--f-dim); font-size: calc(14px * var(--site-font-scale, 1)); line-height: 1.5; }
-.arch-summary-card details { font-size: calc(14px * var(--site-font-scale, 1)); overflow-wrap: anywhere; }
+.arch-summary-label { color: var(--f-dim); font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))); font-weight: 600; }
+.arch-summary-detail { color: var(--f-dim); font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))); line-height: 1.5; }
+.arch-summary-card details { font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))); overflow-wrap: anywhere; }
 .arch-summary-card summary,
 .arch-catalogue-note summary { cursor: pointer; color: var(--f-dim); }
-.arch-catalogue-note { margin-top: 16px; font-size: calc(14px * var(--site-font-scale, 1)); }
+.arch-catalogue-note { margin-top: 16px; font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))); }
 .arch-section-icon { color: var(--f-accent); margin-right: 10px; }
 .arch-journey { list-style: none; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); gap: 12px; counter-reset: stage; }
 .arch-journey li { counter-increment: stage; padding: 16px; border: 1px solid var(--f-edge); border-radius: 10px; background: var(--f-deep); display: grid; gap: 8px; }
 .arch-journey li::before { content: counter(stage, decimal-leading-zero); color: var(--f-cyan); font-size: calc(20px * var(--site-font-scale, 1)); font-weight: 700; }
-.arch-journey li span { color: var(--f-dim); font-size: calc(14px * var(--site-font-scale, 1)); }
+.arch-journey li span { color: var(--f-dim); font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))); }
 .arch-routing { min-width: 0; container: architecture-map / inline-size; }
 .arch-routing.is-embedded {
   --arch-control-size: var(--widget-control-size, 20px);
@@ -970,9 +970,9 @@
 }
 .arch-routing:not(.is-flat) .arch-routing-viewport { touch-action: none; cursor: grab; }
 .arch-routing:not(.is-flat) .arch-routing-viewport:active { cursor: grabbing; }
-.arch-routing-help { color: var(--f-dim); font-size: calc(13px * var(--site-font-scale, 1)); }
+.arch-routing-help { color: var(--f-dim); font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); }
 .arch-routing-layers { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
-.arch-routing-layers button { min-height: 44px; padding: 6px 10px; background: var(--f-deep); color: var(--f-ink); border: 1px solid var(--f-edge); border-radius: 8px; font: inherit; font-size: calc(11px * var(--site-font-scale, 1)); cursor: pointer; }
+.arch-routing-layers button { min-height: 44px; padding: 6px 10px; background: var(--f-deep); color: var(--f-ink); border: 1px solid var(--f-edge); border-radius: 8px; font: inherit; font-size: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1))); cursor: pointer; }
 .arch-routing-layers button:focus-visible { outline: 2px solid var(--f-accent); outline-offset: 2px; }
 .arch-routing-layer path { fill: var(--f-deep); stroke: var(--f-cyan); stroke-width: 1.5; }
 .arch-routing-layer .arch-layer-plane { fill: color-mix(in srgb, var(--f-cyan) 5%, var(--f-deep)); }
@@ -981,15 +981,15 @@
 .arch-routing-layer text { fill: var(--f-cyan); font-size: calc(23px * var(--site-font-scale, 1)); font-weight: 700; letter-spacing: 3px; }
 .arch-blueprint-coverage { display: grid; gap: 6px; padding: 12px 16px; border-left: 3px solid var(--f-cyan); background: var(--f-deep); }
 .arch-blueprint-coverage strong { color: var(--f-cyan); letter-spacing: .08em; text-transform: uppercase; }
-.arch-blueprint-coverage span { color: var(--f-dim); font-size: calc(12px * var(--site-font-scale, 1)); }
-.arch-routing-health { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 12px 0; font-size: calc(12px * var(--site-font-scale, 1)); color: var(--f-dim); }
+.arch-blueprint-coverage span { color: var(--f-dim); font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
+.arch-routing-health { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 12px 0; font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); color: var(--f-dim); }
 .arch-routing-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 12px 0; }
 .arch-routing-metrics > div { padding: 12px; border: 1px solid var(--f-edge); border-radius: 10px; background: var(--f-deep); }
-.arch-routing-metrics span, .arch-routing-metrics small { display: block; color: var(--f-dim); font-size: calc(12px * var(--site-font-scale, 1)); }
+.arch-routing-metrics span, .arch-routing-metrics small { display: block; color: var(--f-dim); font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
 .arch-routing-metrics strong { display: block; font-size: calc(21px * var(--site-font-scale, 1)); color: var(--f-ink); margin: 6px 0; }
 .arch-routing-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .arch-routing-facts div { min-width: 0; padding: 10px; background: var(--f-deep); border-radius: 8px; }
-.arch-routing-facts dt { font-size: calc(12px * var(--site-font-scale, 1)); color: var(--f-dim); }
+.arch-routing-facts dt { font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); color: var(--f-dim); }
 .arch-routing-facts dd { margin: 4px 0 0; color: var(--f-ink); overflow-wrap: anywhere; }
 .arch-routing-svg {
   display: block;
@@ -1035,8 +1035,8 @@
 }
 .arch-routing-rim { fill: none; stroke: var(--route-color); opacity: 0.65; }
 .arch-routing-name { fill: var(--f-ink); font-size: calc(21px * var(--site-font-scale, 1)); font-weight: 650; }
-.arch-routing-endpoint { fill: var(--f-dim); font: calc(12px * var(--site-font-scale, 1)) Consolas, monospace; }
-.arch-routing-detail { fill: var(--f-dim); font-size: calc(14px * var(--site-font-scale, 1)); }
+.arch-routing-endpoint { fill: var(--f-dim); font: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))) Consolas, monospace; }
+.arch-routing-detail { fill: var(--f-dim); font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))); }
 .arch-routing-status { fill: var(--f-dim); font-size: calc(16px * var(--site-font-scale, 1)); font-weight: 600; }
 .arch-routing-status.is-live { fill: var(--f-live); }
 .arch-routing-status.is-down { fill: var(--f-down); }
@@ -1080,14 +1080,14 @@
   position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
   gap: 12px; padding: 12px 20px; background: var(--f-deep); border-bottom: 1px solid var(--f-edge);
 }
-.arch-component-dialog header span { color: var(--f-cyan); letter-spacing: .12em; font-size: calc(11px * var(--site-font-scale, 1)); }
+.arch-component-dialog header span { color: var(--f-cyan); letter-spacing: .12em; font-size: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1))); }
 .arch-component-dialog header > div { display: flex; gap: 8px; flex-shrink: 0; }
 .arch-component-body { padding: 20px; }
 .arch-component-body h3 { margin: 0; font-size: calc(24px * var(--site-font-scale, 1)); color: var(--f-cyan); }
 .arch-component-body h4 { margin-top: 22px; }
 .arch-component-body ul { padding-left: 20px; line-height: 1.7; }
 .arch-component-body li + li { margin-top: 10px; }
-.arch-component-dialog footer { padding: 14px 20px; color: var(--f-dim); border-top: 1px solid var(--f-edge); font-size: calc(12px * var(--site-font-scale, 1)); }
+.arch-component-dialog footer { padding: 14px 20px; color: var(--f-dim); border-top: 1px solid var(--f-edge); font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
 .arch-component-dialog button:focus-visible,
 .arch-routing-toolbar select:focus-visible { outline: 2px solid var(--f-cyan); outline-offset: 3px; }
 .arch-routing-facts progress { display: block; width: 100%; height: 7px; margin-top: 8px; accent-color: var(--f-cyan); }
@@ -1120,7 +1120,7 @@
   color: var(--f-ink);
   letter-spacing: -0.01em;
 }
-.arch-root .zone > .hint { font-size: calc(13px * var(--site-font-scale, 1)); color: var(--f-dim); margin-bottom: 11px; }
+.arch-root .zone > .hint { font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); color: var(--f-dim); margin-bottom: 11px; }
 
 .arch-root .zone.cyan   { border-top: 2px solid var(--f-cyan); }
 .arch-root .zone.blue   { border-top: 2px solid var(--f-blue); }
@@ -1157,8 +1157,8 @@
   color: var(--f-ink);
 }
 .arch-root .node .port { color: var(--f-dim); font-weight: 500; }
-.arch-component-endpoint { display: block; color: var(--f-dim); font: calc(11px * var(--site-font-scale, 1)) Consolas, monospace; overflow-wrap: anywhere; }
-.arch-root .node .d { grid-column: 1 / -1; margin-top: 5px; font-size: calc(14px * var(--site-font-scale, 1)); color: var(--f-dim); }
+.arch-component-endpoint { display: block; color: var(--f-dim); font: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1))) Consolas, monospace; overflow-wrap: anywhere; }
+.arch-root .node .d { grid-column: 1 / -1; margin-top: 5px; font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))); color: var(--f-dim); }
 .arch-root .node .d b { color: var(--f-ink); font-weight: 600; }
 
 .arch-root .node.c { border-left-color: var(--f-cyan); }
@@ -1188,7 +1188,7 @@
   box-sizing: border-box;
   color: var(--f-unknown);
   background: color-mix(in srgb, currentColor 12%, transparent);
-  font: 800 calc(11px * var(--site-font-scale, 1))/1 system-ui, sans-serif;
+  font: 800 max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1)))/1 system-ui, sans-serif;
 }
 .arch-root .dot::before { content: '?'; }
 .arch-root .dot.is-live {
@@ -1254,7 +1254,7 @@
   box-sizing: border-box;
   color: var(--f-unknown);
   background: color-mix(in srgb, currentColor 12%, transparent);
-  font: 800 calc(11px * var(--site-font-scale, 1))/1 system-ui, sans-serif;
+  font: 800 max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1)))/1 system-ui, sans-serif;
   font-style: normal;
 }
 .arch-count .arch-dot::before { content: '?'; }
@@ -1292,8 +1292,8 @@
   border: 1px solid var(--f-edge);
   border-left-width: 3px;
 }
-.arch-root div.lane .lbl b { display: block; font-family: var(--font); font-size: calc(12.5px * var(--site-font-scale, 1)); letter-spacing: 0.06em; color: var(--f-ink); }
-.arch-root div.lane .lbl span { font-size: calc(12px * var(--site-font-scale, 1)); color: var(--f-dim); }
+.arch-root div.lane .lbl b { display: block; font-family: var(--font); font-size: max(var(--site-min-font-size), calc(12.5px * var(--site-font-scale, 1))); letter-spacing: 0.06em; color: var(--f-ink); }
+.arch-root div.lane .lbl span { font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); color: var(--f-dim); }
 .arch-root div.lane.browser .lbl { border-left-color: var(--f-cyan); }
 .arch-root div.lane.node .lbl { border-left-color: var(--f-green); }
 .arch-root div.lane.gpu .lbl { border-left-color: var(--f-rose); }
@@ -1319,14 +1319,14 @@
   border-radius: 5px;
   background: var(--f-badge);
   color: #fff;
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
   font-weight: 700;
 }
-.arch-root .step .h { font-weight: 700; font-size: calc(13px * var(--site-font-scale, 1)); margin-bottom: 3px; color: var(--f-ink); }
-.arch-root .step .s { font-size: calc(12.5px * var(--site-font-scale, 1)); color: var(--f-dim); }
+.arch-root .step .h { font-weight: 700; font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); margin-bottom: 3px; color: var(--f-ink); }
+.arch-root .step .s { font-size: max(var(--site-min-font-size), calc(12.5px * var(--site-font-scale, 1))); color: var(--f-dim); }
 .arch-root .step .k {
   font-family: 'JetBrains Mono', 'SF Mono', Consolas, monospace;
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
   color: var(--f-faint);
   margin-top: 5px;
 }
@@ -1340,7 +1340,7 @@
   background: var(--f-deep);
   padding: 9px 12px;
   margin-bottom: 11px;
-  font-size: calc(13px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1)));
   color: var(--f-dim);
 }
 .arch-root .bus b { color: var(--f-ink); }
@@ -1352,7 +1352,7 @@
   background: var(--f-deep);
   padding: 8px 11px;
   margin: 8px 0;
-  font-size: calc(13px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1)));
   color: var(--f-dim);
 }
 .arch-root .call b { color: var(--f-ink); }
@@ -1361,7 +1361,7 @@
 .arch-root .call .cap {
   display: inline-block;
   font-family: var(--font);
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
   letter-spacing: 0.08em;
   text-transform: uppercase;
   color: var(--f-amber);
@@ -1377,12 +1377,12 @@
 .arch-root .vwarn { color: var(--f-amber); font-weight: 600; }
 .arch-root .vbad { color: var(--f-down); font-weight: 600; }
 
-.arch-root .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: calc(12.5px * var(--site-font-scale, 1)); color: var(--f-dim); margin-bottom: 11px; }
+.arch-root .legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: max(var(--site-min-font-size), calc(12.5px * var(--site-font-scale, 1))); color: var(--f-dim); margin-bottom: 11px; }
 .arch-root .legend i { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 5px; vertical-align: middle; }
 
-.arch-root .hint { font-size: calc(13px * var(--site-font-scale, 1)); color: var(--f-dim); }
-.arch-root .sec { font-size: calc(13px * var(--site-font-scale, 1)); color: var(--f-dim); }
-.arch-root .foot { font-size: calc(12.5px * var(--site-font-scale, 1)); color: var(--f-faint); margin-top: 14px; }
+.arch-root .hint { font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); color: var(--f-dim); }
+.arch-root .sec { font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); color: var(--f-dim); }
+.arch-root .foot { font-size: max(var(--site-min-font-size), calc(12.5px * var(--site-font-scale, 1))); color: var(--f-faint); margin-top: 14px; }
 
 /* ---- chips --------------------------------------------------------------- */
 
@@ -1395,10 +1395,10 @@
   padding: 4px 7px;
   min-width: 0;
   flex: 0 1 auto;
-  font-size: calc(12.5px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12.5px * var(--site-font-scale, 1)));
 }
-.arch-root .chip b { display: block; font-size: calc(12.5px * var(--site-font-scale, 1)); color: var(--f-ink); }
-.arch-root .chip span { font-size: calc(12px * var(--site-font-scale, 1)); color: var(--f-dim); }
+.arch-root .chip b { display: block; font-size: max(var(--site-min-font-size), calc(12.5px * var(--site-font-scale, 1))); color: var(--f-ink); }
+.arch-root .chip span { font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); color: var(--f-dim); }
 .arch-root .chip .p { color: var(--f-cyan); }
 .arch-root .chip.c { border-left-color: var(--f-cyan); }
 .arch-root .chip.b { border-left-color: var(--f-blue); }
@@ -1442,11 +1442,11 @@
    measured 9.69:1 in dark and 1.30:1 in light — #26de81 on white is not text.
    The identity survives on the 4px rule and in the portrait, where a bright
    hue costs nothing; the name itself is ink. */
-.arch-root .agent .an { font-family: var(--font); font-weight: 700; font-size: calc(13px * var(--site-font-scale, 1)); color: var(--f-ink); }
-.arch-root .agent .ad { font-size: calc(12px * var(--site-font-scale, 1)); color: var(--f-dim); }
+.arch-root .agent .an { font-family: var(--font); font-weight: 700; font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); color: var(--f-ink); }
+.arch-root .agent .ad { font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); color: var(--f-dim); }
 .arch-root .agent .sc {
   display: inline-block;
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
   letter-spacing: 0.05em;
   text-transform: uppercase;
   padding: 1px 6px;
@@ -1472,7 +1472,7 @@
 }
 .arch-root .side > .st {
   font-family: var(--font);
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
   letter-spacing: 0.07em;
   text-transform: uppercase;
   margin-bottom: 6px;
@@ -1490,7 +1490,7 @@
 .arch-root .tag {
   display: inline-block;
   font-family: var(--font);
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
   font-weight: 700;
   letter-spacing: 0.06em;
   padding: 1px 6px;
@@ -1504,12 +1504,12 @@
 
 /* ---- tables -------------------------------------------------------------- */
 
-.arch-root table { width: 100%; border-collapse: collapse; font-size: calc(14px * var(--site-font-scale, 1)); margin: 6px 0; }
+.arch-root table { width: 100%; border-collapse: collapse; font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))); margin: 6px 0; }
 .arch-root th,
 .arch-root td { text-align: left; padding: 4px 8px; border-bottom: 1px solid var(--f-edge); vertical-align: top; }
 .arch-root th {
   font-family: var(--font);
-  font-size: calc(12px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
   letter-spacing: 0.07em;
   text-transform: uppercase;
   color: var(--f-faint);
@@ -1558,17 +1558,17 @@
    nothing escapes the svg — and renders at 10.56px instead of 8.94px. The box
    coordinates are hand-authored and will not move, so this is the ceiling. */
 .arch-root svg.wire .nt { fill: var(--f-ink); font: 600 calc(15.5px * var(--site-font-scale, 1)) var(--font-body); }
-.arch-root svg.wire .nt.s { font-size: calc(14px * var(--site-font-scale, 1)); }
-.arch-root svg.wire .ns { fill: var(--f-dim); font: 400 calc(13px * var(--site-font-scale, 1)) 'JetBrains Mono', Consolas, monospace; }
-.arch-root svg.wire .ns.b { fill: var(--f-ink); font-weight: 700; font-family: var(--font-body); font-size: calc(13.5px * var(--site-font-scale, 1)); }
+.arch-root svg.wire .nt.s { font-size: max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))); }
+.arch-root svg.wire .ns { fill: var(--f-dim); font: 400 max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))) 'JetBrains Mono', Consolas, monospace; }
+.arch-root svg.wire .ns.b { fill: var(--f-ink); font-weight: 700; font-family: var(--font-body); font-size: max(var(--site-min-font-size), calc(13.5px * var(--site-font-scale, 1))); }
 .arch-root svg.wire .ns.acc { fill: var(--f-accent); font-weight: 700; }
-.arch-root svg.wire .lane { fill: var(--f-faint); font: 700 calc(13px * var(--site-font-scale, 1)) var(--font); letter-spacing: 0.1em; }
-.arch-root svg.wire .lbl { fill: var(--f-dim); font: 500 calc(13px * var(--site-font-scale, 1)) var(--font-body); }
+.arch-root svg.wire .lane { fill: var(--f-faint); font: 700 max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))) var(--font); letter-spacing: 0.1em; }
+.arch-root svg.wire .lbl { fill: var(--f-dim); font: 500 max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))) var(--font-body); }
 .arch-root svg.wire .lbl.acc { fill: var(--f-accent); font-weight: 700; }
 .arch-root svg.wire .lbl.end { fill: var(--f-down); font-weight: 600; }
 .arch-root svg.wire .lbl.grn { fill: var(--f-green); font-weight: 700; }
 .arch-root svg.wire .lbl.blu { fill: var(--f-blue); font-weight: 700; }
-.arch-root svg.wire .bndt { fill: var(--f-accent); font: 700 calc(13px * var(--site-font-scale, 1)) var(--font); letter-spacing: 0.06em; }
+.arch-root svg.wire .bndt { fill: var(--f-accent); font: 700 max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))) var(--font); letter-spacing: 0.06em; }
 .arch-root svg.wire .xg { fill: var(--f-down); font: 800 calc(19px * var(--site-font-scale, 1)) var(--font); }
 
 .arch-root svg.wire .ln { stroke: var(--f-faint); stroke-width: 1.6; fill: none; }
@@ -1620,7 +1620,7 @@
 .arch-root.is-viewer-first > .arch-figures,
 .arch-root.is-viewer-first .arch-view-menu-head { display: none; }
 .arch-root.is-viewer-first .arch-view-menu { padding: 5px; margin-bottom: 6px; }
-.arch-root.is-viewer-first .arch-tab { padding: 8px; font-size: calc(13px * var(--site-font-scale, 1)); }
+.arch-root.is-viewer-first .arch-tab { padding: 8px; font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); }
 .arch-root.is-viewer-first .arch-tabstrip { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
 .arch-root.is-viewer-first .arch-tab:last-child { grid-column: auto; }
 .arch-viewer-frame {
@@ -1644,7 +1644,7 @@
   box-sizing: border-box;
   border: 1px solid var(--au-edge); border-radius: 6px;
   padding: var(--arch-control-padding, 8px 10px); min-height: var(--arch-control-size, 36px);
-  background: #101c30; color: var(--au-ink); font: calc(12px * var(--site-font-scale, 1))/1.5 var(--font); cursor: pointer;
+  background: #101c30; color: var(--au-ink); font: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)))/1.5 var(--font); cursor: pointer;
 }
 .arch-viewer-frame .arch-routing-toolbar > button:hover,
 .arch-viewer-frame .arch-routing-toolbar > button[aria-pressed="true"],
@@ -1706,14 +1706,14 @@
   width: min(360px, calc(100% - 24px)); margin: 0;
 }
 .arch-routing-metrics > div { flex: 1; min-width: 0; padding: 7px 9px; background: var(--f-panel); border-radius: 7px; }
-.arch-routing-metrics span { font-size: calc(12px * var(--site-font-scale, 1)); }
+.arch-routing-metrics span { font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
 .arch-routing-metrics strong { font-size: calc(15px * var(--site-font-scale, 1)); margin: 2px 0; }
 .arch-routing-metrics progress { display: block; width: 100%; height: 3px; accent-color: var(--f-cyan); }
 .arch-universe .au-header { top: 10px; right: 10px; left: auto; width: min(260px, 30%); }
 .arch-universe .au-header > div:first-child { display: none; }
 .arch-universe .au-search { width: 100%; }
 .arch-universe .au-search input {
-  box-sizing: border-box; height: var(--arch-control-size, 36px); padding: 0 8px; font-size: calc(12px * var(--site-font-scale, 1));
+  box-sizing: border-box; height: var(--arch-control-size, 36px); padding: 0 8px; font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
 }
 .arch-universe .au-toolbar { top: 10px; left: 10px; right: calc(30% + 20px); gap: 4px; }
 .arch-universe .au-toolbar > button {
@@ -1878,14 +1878,14 @@
   .arch-root.is-viewer-first .arch-tab { flex: 0 0 auto; min-height: 36px; }
   .arch-viewer-frame .arch-routing-toolbar { gap: 4px; }
   .arch-viewer-frame .arch-routing-toolbar > button,
-  .arch-viewer-menu > summary { font-size: calc(10px * var(--site-font-scale, 1)); padding: var(--arch-control-padding, 8px); }
+  .arch-viewer-menu > summary { font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))); padding: var(--arch-control-padding, 8px); }
   .arch-viewer-frame .arch-routing-toolbar > [data-routing-mode] { flex: 0 0 auto; }
   .arch-viewer-frame .arch-routing-viewport { padding-top: 110px; scroll-padding-top: 118px; }
   .arch-routing-zoom-controls { top: 112px; }
   .arch-universe .au-header { width: auto; right: 10px; left: 10px; }
   .arch-universe .au-toolbar { top: 56px; right: 10px; }
   .arch-universe .au-toolbar > button { flex: 0 0 auto; }
-  .arch-universe .au-menu > summary { font-size: calc(11px * var(--site-font-scale, 1)); }
+  .arch-universe .au-menu > summary { font-size: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1))); }
   .arch-universe .au-hud { bottom: 112px; max-height: 38%; }
   .arch-universe .au-stage, .arch-viewer-frame .arch-routing-viewport { height: 72vh; min-height: 500px; }
 }
@@ -1931,14 +1931,14 @@
   .arch-universe .au-location {
     position: static; inset: auto; width: auto; flex: 0 0 auto;
   }
-  .arch-universe .au-location { font-size: calc(10px * var(--site-font-scale, 1)); }
+  .arch-universe .au-location { font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))); }
   .arch-universe .au-hud { inset: 100px 8px 8px; width: auto; max-height: none; }
   .arch-routing-metrics { flex-wrap: wrap; gap: 4px; }
   .arch-routing-metrics > div {
     display: flex; flex: 1 1 100px; flex-wrap: wrap; align-items: baseline; gap: 4px; padding: 3px 6px;
   }
-  .arch-routing-metrics span { font-size: calc(10px * var(--site-font-scale, 1)); }
-  .arch-routing-metrics strong { margin: 0; font-size: calc(12px * var(--site-font-scale, 1)); }
+  .arch-routing-metrics span { font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))); }
+  .arch-routing-metrics strong { margin: 0; font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
   .arch-routing-metrics progress { flex-basis: 100%; }
 }
 .arch-viewer-frame {

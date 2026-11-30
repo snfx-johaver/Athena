@@ -1548,7 +1548,7 @@ const snapshot = {
     assert.match(css, /\.frost-cc-active \.frost-cc-agent-card \{[^}]*display: grid;[^}]*padding: 8px;/);
     assert.match(css, /\.frost-cc-active \.frost-cc-agent-card > \.frost-cc-widget-controls \{[^}]*position: static;[^}]*grid-column: 2;[^}]*grid-row: 1;/);
     assert.match(css, /\.frost-cc-active \.frost-cc-agent-card \.frost-cc-title \{[^}]*grid-column: 1;[^}]*grid-row: 1;[^}]*margin: 0;/);
-    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card \.frost-cc-widget-link \{[^}]*min-height: 44px;[^}]*font-size: 0.7rem;/);
+    assert.match(css, /\.frost-cc-active \.frost-cc-agent-card \.frost-cc-widget-link \{[^}]*min-height: 44px;[^}]*font-size: max\(var\(--site-min-font-size\), 0.7rem\);/);
   });
   await check('compact icons retain complete accessible meanings, valid zeros and partial states', () => {
     assert.equal(metricPresentation('System map', '70 components').value, '70');

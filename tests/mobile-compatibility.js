@@ -82,8 +82,8 @@ check('scene viewport, October atmosphere, and infrastructure carousel remain mo
   assert.match(site, /\.infra-cylinder\s*\{[^}]*left:\s*50%[^}]*width:\s*var\(--infra-card-width/);
   assert.match(site, /\.infra-card-face\s*\{[^}]*width:\s*var\(--infra-card-width/);
   assert.match(site, /\.fcc-cockpit\s*\{[^}]*--fcc-font-step:\s*2pt/);
-  assert.match(site, /\.fcc-board-summary,\s*\.fcc-board-body\s*\{\s*font-size:\s*calc\(0\.85rem \+ var\(--fcc-font-step, 0pt\)\)/);
-  assert.match(site, /\.kmt-hint,\s*\.kmt-notice,[\s\S]*?font-size:\s*0\.82rem/);
+  assert.match(site, /\.fcc-board-summary,\s*\.fcc-board-body\s*\{\s*font-size:\s*max\(var\(--site-min-font-size\), calc\(0\.85rem \+ var\(--fcc-font-step, 0pt\)\)\)/);
+  assert.match(site, /\.kmt-hint,\s*\.kmt-notice,[\s\S]*?font-size:\s*max\(var\(--site-min-font-size\), 0\.82rem\)/);
   assert.match(app, /const layoutWidth = container\.getBoundingClientRect\(\)\.width \/ rootZoom/);
   assert.match(app, /trigger\.pin\.style\.setProperty\('width', layoutWidth \+ 'px', 'important'\)/);
   assert.match(app, /onToggle:\s*keepInfraPinCentered/);
@@ -96,9 +96,30 @@ check('scene viewport, October atmosphere, and infrastructure carousel remain mo
 
 check('top navigation and hero scroll hint retain readable type at 80% density', () => {
   const navigation = read('public/ui/styles/navigation.css');
-  assert.match(navigation, /\.snfx-nav-links > a\s*\{[^}]*font-size:\s*calc\(13px \* var\(--site-font-scale, 1\)\)/);
+  assert.match(navigation, /\.snfx-nav-links > a\s*\{[^}]*font-size:\s*max\(var\(--site-min-font-size\), calc\(13px \* var\(--site-font-scale, 1\)\)\)/);
   assert.match(navigation, /@media \(min-width: 1181px\)[^]*?#nav \.snfx-nav-links\s*\{[^}]*left:\s*50%[^}]*transform:\s*translateX\(-50%\)/);
-  assert.match(site, /\.scroll-indicator span\s*\{[^}]*font-size:\s*calc\(10px \* var\(--site-font-scale, 1\)\)/);
+  assert.match(site, /\.scroll-indicator span\s*\{[^}]*font-size:\s*max\(var\(--site-min-font-size\), calc\(10px \* var\(--site-font-scale, 1\)\)\)/);
+});
+
+check('small text across site surfaces cannot fall below the Media detail baseline', () => {
+  const tokens = read('public/ui/styles/tokens.css');
+  assert.match(tokens, /--site-min-font-size:\s*calc\(\(12px \+ 2pt\) \* var\(--site-font-scale, 1\)\)/);
+  const walk = directory => fs.readdirSync(path.join(root, directory), { withFileTypes: true })
+    .flatMap(entry => entry.isDirectory() ? walk(path.join(directory, entry.name)) : [path.join(directory, entry.name)]);
+  for (const file of walk('public').filter(file => file.endsWith('.css'))) {
+    const source = read(file).replace(/\/\*[^]*?\*\//g, '');
+    for (const [, value] of source.matchAll(/(?<![-\w])font(?:-size)?:\s*([^;}]+)/g)) {
+      if (value.includes('var(--site-min-font-size)')) continue;
+      const lengths = [...value.matchAll(/([\d.]+)(px|rem|em)\b/g)];
+      for (const [, size, unit] of lengths) {
+        assert.ok(unit !== 'em' && Number(size) * (unit === 'rem' ? 16 : 1) >= 44 / 3,
+          `${file}: unfloored small or parent-relative text: ${value}`);
+      }
+    }
+  }
+  assert.match(base, /small\s*\{\s*font-size:\s*max\(var\(--site-min-font-size\), 0\.833333em\)/);
+  assert.match(read('public/ui/styles/frost-widget-controls.css'),
+    /button\[data-kmt-galaxy-control\]\s*\{\s*font-size:\s*0/);
 });
 
 check('mobile sections use the dynamic viewport and safe areas', () => {

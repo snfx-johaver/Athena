@@ -12,7 +12,7 @@
 .frost-calendar-settings-dialog[open] { display: flex; flex-direction: column; gap: 16px; }
 .frost-calendar-settings-dialog::backdrop { background: rgb(0 0 0 / 65%); }
 .frost-calendar-settings { display: flex; flex-direction: column; gap: 12px; min-height: 0; overflow: auto; }
-.frost-calendar-settings summary { cursor: pointer; font-size: .8rem; padding: 8px 0; }
+.frost-calendar-settings summary { cursor: pointer; font-size: max(var(--site-min-font-size), .8rem); padding: 8px 0; }
 .frost-calendar-config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
 .frost-calendar-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0; }
 .frost-calendar-choice label { flex: 1 1 140px; }
@@ -38,15 +38,15 @@
 .frost-todo-row-actions button[aria-pressed="true"] svg { fill: currentColor; }
 .frost-native-widget .is-danger { color: var(--danger, #e45765); margin-left: auto; }
 .frost-native-toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.frost-native-toolbar > label { display: flex; flex: 1; align-items: center; gap: 8px; font-size: .8rem; }
+.frost-native-toolbar > label { display: flex; flex: 1; align-items: center; gap: 8px; font-size: max(var(--site-min-font-size), .8rem); }
 .frost-native-toolbar > strong { flex: 1; }
-.frost-native-message { font-size: .76rem; line-height: 1.45; margin: 0; color: var(--text-muted, var(--text)); }
+.frost-native-message { font-size: max(var(--site-min-font-size), .76rem); line-height: 1.45; margin: 0; color: var(--text-muted, var(--text)); }
 .frost-native-message[data-state="error"] { color: var(--danger, #e45765); }
 .frost-todo-content { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.frost-todo-heading { display: flex; align-items: center; gap: 12px; font-size: .9rem; }
+.frost-todo-heading { display: flex; align-items: center; gap: 12px; font-size: max(var(--site-min-font-size), .9rem); }
 .frost-todo-heading strong { overflow-wrap: anywhere; }
 .frost-todo-mark { width: 36px; height: 36px; padding: 9px; box-sizing: border-box; border-radius: 50%; color: var(--native-accent); background: color-mix(in srgb, var(--native-accent) 16%, transparent); flex-shrink: 0; }
-.frost-todo-lists { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: .8rem; }
+.frost-todo-lists { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: max(var(--site-min-font-size), .8rem); }
 .frost-todo-lists select { flex: 1; width: 100%; text-overflow: ellipsis; }
 .frost-todo-scroll { max-height: 480px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .frost-todo-row { display: flex; align-items: start; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--border); }
@@ -57,25 +57,25 @@
   min-width: 0;
   overflow: hidden;
   font-family: var(--font-mono);
-  font-size: 0.68rem;
+  font-size: max(var(--site-min-font-size), 0.68rem);
   font-weight: 650;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.frost-todo-task-copy small { display: block; font-size: .72rem; color: var(--text-muted, var(--text)); margin-top: 3px; }
+.frost-todo-task-copy small { display: block; font-size: max(var(--site-min-font-size), .72rem); color: var(--text-muted, var(--text)); margin-top: 3px; }
 .frost-todo-steps { padding-left: 32px; }
-.frost-todo-step { display: flex; align-items: center; gap: 5px; margin: 7px 0; font-size: .8rem; }
+.frost-todo-step { display: flex; align-items: center; gap: 5px; margin: 7px 0; font-size: max(var(--site-min-font-size), .8rem); }
 .frost-todo-step > :is(input, span) { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.frost-todo-completed summary { font-size: .8rem; cursor: pointer; padding: 12px 0; }
+.frost-todo-completed summary { font-size: max(var(--site-min-font-size), .8rem); cursor: pointer; padding: 12px 0; }
 .frost-todo-completed .frost-todo-task-title { text-decoration: line-through; opacity: .7; }
 .frost-todo-add { display: flex; gap: 8px; padding: 8px; border-radius: 14px; background: var(--surface-control, var(--card-bg)); }
 .frost-todo-add input { flex: 1; background: var(--card-bg); }
 .frost-todo-add button { align-self: center; }
 .frost-todo-editor { border: 1px solid var(--border); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 10px; }
-.frost-native-field { display: flex; flex-direction: column; gap: 5px; font-size: .8rem; }
+.frost-native-field { display: flex; flex-direction: column; gap: 5px; font-size: max(var(--site-min-font-size), .8rem); }
 .frost-native-field:has(input[type="checkbox"]) { flex-direction: row; align-items: center; }
 .frost-todo-editor textarea { resize: vertical; min-height: 90px; }
-.frost-todo-editor small { font-size: .7rem; }
+.frost-todo-editor small { font-size: max(var(--site-min-font-size), .7rem); }
 .frost-camera-content { display: flex; flex-direction: column; gap: 12px; }
 .frost-camera-content .frost-native-toolbar select { flex: 1 1 140px; width: 100%; }
 .frost-camera-private { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; min-height: 180px; border: 1px solid var(--border); border-radius: 12px; color: var(--text-muted, var(--text)); }
@@ -84,9 +84,9 @@
 .frost-camera-gallery[data-mode="grid"] { grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr)); }
 .frost-camera-tile { position: relative; margin: 0; min-width: 0; min-height: 120px; aspect-ratio: 16 / 9; background: var(--surface-control, var(--card-bg)); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
 .frost-camera-tile :is(img, video) { width: 100%; height: 100%; object-fit: contain; display: block; }
-.frost-camera-tile figcaption { position: absolute; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; background: var(--card-bg); color: var(--text); font-size: .8rem; }
+.frost-camera-tile figcaption { position: absolute; inset: 0 0 auto; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; background: var(--card-bg); color: var(--text); font-size: max(var(--site-min-font-size), .8rem); }
 .frost-camera-tile figcaption strong { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.frost-camera-time { position: absolute; inset: auto 0 0; padding: 4px 8px; background: var(--card-bg); color: var(--text); font-size: .7rem; }
+.frost-camera-time { position: absolute; inset: auto 0 0; padding: 4px 8px; background: var(--card-bg); color: var(--text); font-size: max(var(--site-min-font-size), .7rem); }
 .frost-camera-gallery:fullscreen { max-height: none; width: 100%; height: 100%; padding: 12px; box-sizing: border-box; background: var(--card-bg); align-content: center; }
 .frost-camera-gallery:fullscreen .frost-camera-tile { max-height: 90vh; }
 .frost-camera-widget.frost-media-float { container-name: frost-widget; container-type: inline-size; }
