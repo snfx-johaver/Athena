@@ -607,6 +607,16 @@
     }
   }
 
+  window.addEventListener('snfx:product-modules', event => {
+    const previous = window.SNFXProductModules?.['home-automation']?.enabled;
+    const next = event.detail?.['home-automation']?.enabled;
+    if (typeof next !== 'boolean') return;
+    window.SNFXProductModules = event.detail;
+    if (previous === next) return;
+    if (!next && typeof window.resetHeart === 'function') window.resetHeart();
+    void reloadSections();
+  });
+
   // ---- FROST COMMAND CENTER ----
   // The cockpit's STRUCTURE (tab strip, agent tiles, ordering, imagery) is owned
   // by this site and comes from /api/frost/boards. Only the board bodies are
@@ -1785,7 +1795,9 @@
         '<a class="eb-button" href="/?mediaView=overview">Open Media overview</a> ' +
         '<a class="eb-button" href="/?mediaView=operations">Open Media operations</a></div>';
     }
-    const heartLink = key === 'hearth'
+    const heartLink = key === 'hearth' && window.SNFXProductModules?.['home-automation']?.enabled === false
+      ? '<div class="fcc-empty"><h3>Home Automation is disabled</h3><p>Household readings and Home navigation are paused. Saved configuration is retained; other assistant features remain available.</p></div>'
+      : key === 'hearth'
       ? '<div class="fcc-empty"><h3>Home</h3><p>Household readings and alerts live in the Home site section.</p>' +
         '<a class="eb-button" href="/?heartView=overview">Open Home</a></div>'
       : '';

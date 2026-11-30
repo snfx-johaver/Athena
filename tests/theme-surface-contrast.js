@@ -82,6 +82,7 @@ const adminCss = read('public/css/admin.css');
 const sceneJs = read('public/js/scene.js');
 const themeJs = read('public/ui/theme.js');
 const appJs = read('public/js/app.js');
+const navigationJs = read('public/ui/animations.js');
 const indexHtml = read('public/index.html');
 const frostHtml = read('public/frost/index.html');
 
@@ -207,11 +208,17 @@ ok(/resolvePreference\(storedTheme,\s*siteTheme\)/.test(sceneJs),
   'WebGL scene resolves through the same preference authority as the UI');
 ok(/localStorage\.setItem\('snfx-theme-default', featureDefaults\.theme\)/.test(appJs),
   'the server theme default is cached for the next prepaint bootstrap');
-ok(/if \(window\.SNFXTheme\)[^]*?SNFXTheme\.init\(/.test(appJs),
-  'standalone Frost initializes the shared theme even before a toggle button exists');
+ok(/window\.SNFXFeatureDefaultsReady = defaultsReady\.then\(\(\) => featureDefaults\)/.test(appJs)
+    && /window\.SNFXNavigation\.init\(window\.SNFXFeatureDefaultsReady\)/.test(appJs),
+  'public app passes resolved server defaults to the shared navigation initializer');
 for (const [name, html] of [['homepage', indexHtml], ['Frost', frostHtml]]) {
   ok(/localStorage\.getItem\('snfx-theme-default'\)\|\|'dark'/.test(html),
     `${name} prepaint uses the cached server default instead of an unrelated OS preference`);
+  const themeIndex = html.indexOf('src="/ui/theme.js?');
+  const navigationIndex = html.indexOf('src="/ui/animations.js?');
+  const appIndex = html.indexOf('src="/js/app.js?');
+  ok(themeIndex >= 0 && navigationIndex >= 0 && themeIndex < appIndex && navigationIndex < appIndex,
+    `${name} loads shared theme and navigation before initializing the app`);
 }
 ok(/function documentSceneTheme\(\)[^]*?getAttribute\('data-theme'\) === 'light'/.test(sceneJs),
   'WebGL scene reads the resolved DOM theme instead of maintaining a second preference');
@@ -226,5 +233,54 @@ ok(/MutationObserver[^]*?attributeFilter:\s*\['data-theme'\][^]*?reconcileSceneT
 ok(/function renderReducedMotionThemeFrame\(\)[^]*?prefersReducedMotion[^]*?composer\.render\(\)/.test(sceneJs),
   'reduced-motion mode redraws its static WebGL frame after a theme repair');
 
-console.log(`\n${pass} passed, ${fail} failed`);
-if (fail) process.exit(1);
+async function themeWithoutControls(source) {
+  const options = [];
+  const storage = new Map();
+  const canvasContext = new Proxy({}, { get: (_target, key) =>
+    key === 'createRadialGradient' || key === 'createLinearGradient'
+      ? () => ({ addColorStop() {} }) : () => {} });
+  const window = {
+    innerWidth: 390, innerHeight: 844,
+    addEventListener() {}, dispatchEvent() {},
+    SNFXTheme: { init(value) { options.push(value); return {}; } },
+  };
+  vm.runInNewContext(source, {
+    window, performance: { now: () => 0 }, requestAnimationFrame() {},
+    CustomEvent: class { constructor(type, value) { this.type = type; this.detail = value.detail; } },
+    document: {
+      currentScript: { closest: () => null },
+      getElementById: () => null, addEventListener() {},
+      createElement: () => ({ style: {}, getContext: () => canvasContext }),
+      body: { appendChild() {} },
+    },
+    localStorage: {
+      getItem: key => storage.get(key) ?? null,
+      setItem: (key, value) => storage.set(key, String(value)),
+    },
+  });
+  const defaults = Promise.resolve({ theme: 'light', bubbles: false, snowflakes: false });
+  window.SNFXNavigation.init(defaults);
+  window.SNFXNavigation.init(defaults);
+  await new Promise(resolve => setImmediate(resolve));
+  return { options, storage };
+}
+
+async function checkStandaloneTheme() {
+  const { options, storage } = await themeWithoutControls(navigationJs);
+  ok(options.length === 1 && options[0].defaultTheme === 'light'
+      && options[0].storageKey === 'snfx-theme' && options[0].attribute === 'data-theme',
+    'standalone Frost initializes the shared theme exactly once without a host or toggle');
+  ok(storage.get('snfx-theme-default') === 'light',
+    'shared navigation caches resolved server defaults without controls');
+  const gated = navigationJs.replace('window.snfxTheme = window.SNFXTheme.init({',
+    'window.snfxTheme = host && window.SNFXTheme.init({');
+  ok(gated !== navigationJs, 'CONTROL: no-host theme regression mutation matched actual initialization');
+  const broken = await themeWithoutControls(gated);
+  ok(broken.options.length === 0,
+    'CONTROL: host-gated initialization fails the standalone theme requirement');
+}
+
+checkStandaloneTheme().then(() => {
+  console.log(`\n${pass} passed, ${fail} failed`);
+  if (fail) process.exitCode = 1;
+}).catch(error => { console.error(error); process.exitCode = 1; });

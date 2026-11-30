@@ -121,6 +121,12 @@ async function heartSectionContract() {
   win.navigator.onLine = true;
   controller.sync();
   assert.ok(started >= 2);
+  win.SNFXProductModules = { 'home-automation': { enabled: false } };
+  controller.sync();
+  assert.equal(host.children.length, 0, 'Disabling Home removes household data even before the next content read');
+  assert.match(controller.open().error, /Home Automation is disabled/);
+  win.SNFXProductModules['home-automation'].enabled = true;
+  assert.equal(controller.open().ok, true, 'Re-enabling Home restores the retained section');
   win.SNFXAuthenticated = false;
   controller.sync();
   assert.equal(host.children.length, 0, 'Logout removes the private household DOM');
@@ -133,6 +139,29 @@ async function heartSectionContract() {
   assert.equal(controller.open().ok, false, 'Ambiguous Home sections must not be guessed');
   selected = [];
   assert.equal(controller.open().ok, false);
+
+  const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
+  const reloadStart = app.indexOf('  async function reloadSections()');
+  const reloadEnd = app.indexOf('  // ---- FROST COMMAND CENTER ----', reloadStart);
+  assert(reloadStart > 0 && reloadEnd > reloadStart);
+  const listeners = new Map();
+  let resets = 0, renders = 0;
+  const site = { SNFXProductModules: { 'home-automation': { enabled: true } },
+    resetHeart() { resets++; }, addEventListener(name, callback) { listeners.set(name, callback); } };
+  new Function('window', 'fetch', 'renderSections', app.slice(reloadStart, reloadEnd))(
+    site, async () => ({ ok: true, json: async () => ({ sections: [] }) }), () => { renders++; });
+  assert.equal(typeof listeners.get('snfx:product-modules'), 'function', 'Module listener must register outside the reload function');
+  const publish = async enabled => {
+    listeners.get('snfx:product-modules')({ detail: { 'home-automation': { enabled } } });
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await publish(false);
+  assert.equal(resets, 1, 'Catalog disable immediately clears household presentation');
+  assert.equal(renders, 1, 'Disable reloads filtered site sections');
+  await publish(false);
+  assert.equal(renders, 1, 'Unchanged availability must not rebuild sections every poll');
+  await publish(true);
+  assert.equal(renders, 2, 'Re-enable restores retained site sections');
 
   let resolveRead, aborted = false, snapshots = 0;
   const client = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'homeAssistantWidget.js'), 'utf8');
@@ -231,13 +260,22 @@ async function main() {
   const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
   const homeReader = serverSource.match(/function homeAssistantWidgetSnapshot\([^]*?\n\}/);
   assert(homeReader, 'actual mapped Home Assistant reader');
+  let homeEnabled = true, reads = 0;
   const scopedRead = new Function('readJSON', 'normalizeSettingsStore', 'resolveHomeAssistantTelemetryConfig',
-    'decrypt', 'resolveMcpServers', 'loadHomeAssistantSnapshot', 'listMcpToolsCached', 'callMcpTool', 'logger',
+    'decrypt', 'resolveMcpServers', 'loadHomeAssistantSnapshot', 'listMcpToolsCached', 'callMcpTool', 'logger', 'productModules',
     `${homeReader[0]}; return homeAssistantWidgetSnapshot;`)(
     () => ({}), settings => ({ settings }), () => ({ mapping }),
-    () => {}, () => [], input => input, () => {}, () => {}, { warn() {} });
+    () => {}, () => [], input => { reads++; return input; }, () => {}, () => {}, { warn() {} },
+    { isEnabled: () => homeEnabled });
   assert.deepEqual(scopedRead({ environmentOnly: true }).mapping, { temperatureEntity: mapping.temperatureEntity });
   assert.deepEqual(scopedRead().mapping, mapping);
+  homeEnabled = false;
+  const disabledHome = await scopedRead();
+  assert.equal(disabledHome.connected, false);
+  assert.match(disabledHome.summary, /Home Automation is disabled/);
+  assert.equal(reads, 2, 'Pulse and shared consumers must not contact Home Assistant while disabled');
+  homeEnabled = true;
+  assert.deepEqual(scopedRead().mapping, mapping, 'saved mappings are restored without reconfiguration');
   const never = () => { throw new Error('Disabled direct credentials must not be read'); };
   const validated = validateHomeAssistantWidgetConfig(mapping);
   for (const [key, value] of Object.entries(mapping)) assert.deepEqual(validated[key], value);

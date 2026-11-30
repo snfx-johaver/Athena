@@ -47,6 +47,8 @@ function node() {
     appendChild(child) { this.childNodes.push(child); },
     append(...children) { this.childNodes.push(...children); },
     querySelectorAll() { return []; },
+    querySelector() { return node(); },
+    cloneNode() { return node(); },
   };
 }
 
@@ -190,6 +192,7 @@ async function widgetAdminContract() {
   const secrets = { 'stored-url': 'https://mcp.example.test', 'stored-token': 'local-token', 'stored-github': 'ghp_fixture' };
   let handler;
   let writes = 0;
+  let homeInstalled = true;
   const context = vm.createContext({
     app: { put: (...args) => { handler = args.at(-1); } }, requireAuth() {}, verifyCsrf() {},
     WIDGET_CATALOG: catalog.CATALOG, normalizeWidgetIds: catalog.normalizeEnabled, normalizeWidgetHttpUrl: catalog.normalizeHttpUrl,
@@ -199,6 +202,8 @@ async function widgetAdminContract() {
     applyWeatherUpdate: (value, patch) => ({ ...value, ...patch }),
     persistSettingsForRequest: async (_req, _res, value) => { settings = plain(value); writes++; return true; },
     clearMcpCatalogueCache() {}, dal: { audit: { log() {} } },
+    productModules: { widgetInstalled: id => homeInstalled || !['home-assistant', 'audi', 'unifi-cameras', 'system-security'].includes(id),
+      widgetModule: id => ['home-assistant', 'audi', 'unifi-cameras', 'system-security'].includes(id) ? 'home-automation' : null },
   });
   vm.runInContext(route(server, 'put', '/api/admin/frost/widgets'), context);
   const nodes = new Map();
@@ -209,11 +214,14 @@ async function widgetAdminContract() {
     return nodes.get(id);
   };
   const ui = vm.createContext({
-    document: { getElementById: byId, createElement: node, querySelectorAll: () => [{ dataset: { widgetId: 'home-assistant' } }] },
+    document: { getElementById: byId, createElement: node, querySelectorAll: selector => selector.includes('home-automation')
+      ? [{ dataset: { widgetId: 'home-assistant' } }] : [] },
     widgetsLoaded: false, csrfToken: 'fixture', headers: () => ({ 'X-CSRF-Token': ui.csrfToken }), setTimeout() {},
+    productModuleDefinitions: [{ id: 'home-automation', widgets: ['home-assistant', 'audi', 'unifi-cameras', 'system-security'] }],
+    moduleInstalled: () => true,
     fetchCsrf: async () => { ui.csrfToken = 'refreshed-fixture'; },
     fetch: async (url, options) => {
-      if (url === '/api/frost/widgets') return { ok: true, json: async () => ({
+      if (url === '/api/admin/frost/widgets' && options.method !== 'PUT') return { ok: true, json: async () => ({
         enabled: settings.frostWidgets.enabled, catalog: [{ id: 'home-assistant' }],
         settings: { ...settings.frostWidgets, homeAssistantMcpUrlConfigured: true, homeAssistantMcpTokenConfigured: true },
       }) };
@@ -251,7 +259,7 @@ async function widgetAdminContract() {
   const start = admin.indexOf("  document.getElementById('save-widgets-btn').addEventListener");
   const end = admin.indexOf("\n  document.querySelectorAll('.sidebar-link", start);
   assert.ok(end > start);
-  vm.runInContext(admin.slice(start, end), ui);
+  vm.runInContext(shippedFunction(admin, 'saveWidgets') + '\n' + admin.slice(start, end), ui);
   await ui.loadWidgets();
   assert.equal(ui.widgetsLoaded, true);
   assert.equal(todoMounts, 1, 'Existing widget setup also mounts Microsoft account setup');
@@ -261,19 +269,32 @@ async function widgetAdminContract() {
   assert.equal((await navigatorHeaders())['X-CSRF-Token'], 'refreshed-fixture');
   assert.equal(byId('widget-home-assistant-mcp-url').value, '');
   assert.deepEqual(JSON.parse(byId('widget-home-assistant-mapping').value), { shoppingListEntity: 'todo.local' });
-  assert.deepEqual(JSON.parse(byId('widget-control-settings').value), settings.frostWidgets.controlWidgets);
+  const { vehicleMapping: _mapping, ...sharedSettings } = settings.frostWidgets.controlWidgets;
+  assert.deepEqual(JSON.parse(byId('widget-control-settings').value), sharedSettings);
   byId('widget-home-assistant-mapping').value = JSON.stringify({ badges: [{ entity: 'light.local', name: 'Local lights' }] });
   const controlSettings = controlWidgetSettings({ quality: 'cinematic', period: 'month', currency: 'EUR',
     budgets: { month: 100 }, vehicleMapping: { batterySoc: 'sensor.local_battery' } });
   byId('widget-control-settings').value = JSON.stringify(controlSettings);
-  await byId('save-widgets-btn').listeners.click();
+  byId('widget-vehicle-mapping').value = JSON.stringify(controlSettings.vehicleMapping);
+  await byId('save-home-automation-btn').listeners.click({ currentTarget: { id: 'save-home-automation-btn' } });
   assert.equal(writes, 1);
   assert.equal(settings.frostWidgets.homeAssistantMapping.badges[0].entity, 'light.local');
+  assert.equal(settings.frostWidgets.controlWidgets.quality, 'eco', 'Home save must not save unrelated widget edits');
+  byId('widget-control-settings').value = JSON.stringify(controlSettings);
+  await byId('save-widgets-btn').listeners.click({ currentTarget: { id: 'save-widgets-btn' } });
+  assert.equal(writes, 2);
+  assert(settings.frostWidgets.enabled.includes('home-assistant'), 'shared widget saves preserve Home availability');
   assert.deepEqual(settings.frostWidgets.controlWidgets, controlSettings);
   assert.equal(settings.frostWidgets.homeAssistantMcpTokenEncrypted, 'stored-token');
   assert.equal(settings.frostWidgets.homeAssistantMcpUrlEncrypted, 'stored-url');
   assert.equal(settings.frostWidgets.githubTokenEncrypted, 'stored-github');
   assert.equal(settings.integrations.msClientId, 'existing-local-id');
+  for (const controlWidgets of [[], false, '']) {
+    const invalidControl = response();
+    await handler({ body: { enabled: [], scope: 'widgets', controlWidgets } }, invalidControl);
+    assert.equal(invalidControl.statusCode, 400, 'Partial settings merge must not turn non-objects into valid defaults');
+    assert.equal(writes, 2);
+  }
   const saved = structuredClone(settings.frostWidgets.homeAssistantMapping);
   const oldClient = response();
   await handler({ body: { enabled: ['home-assistant'] }, session: { username: 'fixture' } }, oldClient);
@@ -287,15 +308,23 @@ async function widgetAdminContract() {
   assert.deepEqual(settings, before);
   const count = writes;
   byId('widget-home-assistant-mapping').value = '{broken';
-  await byId('save-widgets-btn').listeners.click();
-  assert.match(byId('widgets-status').textContent, /JSON|property name/i);
+  await byId('save-home-automation-btn').listeners.click({ currentTarget: { id: 'save-home-automation-btn' } });
+  assert.match(byId('home-automation-widgets-status').textContent, /JSON|property name/i);
   assert.equal(writes, count, 'Invalid JSON must visibly fail before a request');
+  await byId('save-widgets-btn').listeners.click({ currentTarget: { id: 'save-widgets-btn' } });
+  assert.equal(writes, count + 1, 'Broken Home JSON must not block independent widget saves');
   byId('widget-home-assistant-mapping').value = JSON.stringify(saved);
   byId('widget-control-settings').value = JSON.stringify({ quality: 'unsupported' });
-  await byId('save-widgets-btn').listeners.click();
+  await byId('save-widgets-btn').listeners.click({ currentTarget: { id: 'save-widgets-btn' } });
   assert.match(byId('widgets-status').textContent, /Invalid quality/);
-  assert.equal(writes, count, 'Invalid control widget settings must not persist');
+  assert.equal(writes, count + 1, 'Invalid control widget settings must not persist');
   assert.deepEqual(settings.frostWidgets.controlWidgets, controlSettings);
+  homeInstalled = false;
+  const uninstalledSave = response();
+  await handler({ body: { enabled: ['clock'] }, session: { username: 'fixture' } }, uninstalledSave);
+  assert.equal(uninstalledSave.statusCode, 200);
+  assert(settings.frostWidgets.enabled.includes('home-assistant'), 'Saving visible widgets must retain uninstalled module preferences');
+  assert.deepEqual(settings.frostWidgets.homeAssistantMapping, saved);
 }
 
 async function dalContract(source = read('migrate/dal.js')) {

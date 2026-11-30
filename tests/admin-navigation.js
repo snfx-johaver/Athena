@@ -212,22 +212,22 @@ test('Boards, Architecture and Media menus match primary navigation typography a
   }
 });
 
-test('integrations use seven complete categories without a redundant Connections layer', () => {
-  for (const group of ['assistant', 'voice', 'media', 'tools', 'social', 'analytics', 'database']) {
+test('integrations use eight complete categories without a redundant Connections layer', () => {
+  for (const group of ['assistant', 'voice', 'media', 'home-automation', 'tools', 'social', 'analytics', 'database']) {
     assert(html.includes(`data-integration-group="${group}"`), `missing ${group} integration tab`);
     assert(html.includes(`data-integration-section="${group}"`), `missing ${group} integration content`);
   }
   const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Frost Widgets Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
   const blocks = Array.from(integrationPanel[1].matchAll(/<(?:div|section) class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 25, 'service/database, native Gateway, ElevenLabs and Azure Speech cards remain present');
+  assert.strictEqual(blocks.length, 26, 'Home Automation joins the existing service and provider cards');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
   assert.doesNotMatch(html, /id="panel-database"/);
   const tabs = html.match(/<nav class="admin-section-tabs"[\s\S]*?<\/nav>/)?.[0];
   const integrations = tabs?.match(/<div class="admin-section-tablist integration-section-nav"[^>]*data-admin-tabs="connections"[^>]*>([\s\S]*?)<\/div>/)?.[1];
   assert(integrations, 'Integration categories use the shared top submenu bar');
   assert.deepStrictEqual([...integrations.matchAll(/data-integration-group="([^"]+)"/g)].map(match => match[1]),
-    ['assistant', 'voice', 'media', 'tools', 'social', 'analytics', 'database']);
+    ['assistant', 'voice', 'media', 'home-automation', 'tools', 'social', 'analytics', 'database']);
   assert.doesNotMatch(integrationPanel[1], /class="integration-section-nav"/);
   for (const [id, group] of [['int-tts-provider', 'voice'], ['int-elevenlabs-key', 'voice'],
     ['int-elevenlabs-check', 'voice'], ['int-stt-fallback', 'voice'], ['int-azure-speech-key', 'voice'],

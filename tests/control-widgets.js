@@ -346,6 +346,54 @@ async function main() {
       assert.equal(calls, 4, 'A new source configuration must not reuse the prior durable awareness');
     } finally { await fs.rm(directory, { recursive: true, force: true }); }
   });
+  await check('awareness withdraws cached household evidence on disable and restores it on enable without losing Network', async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-awareness-module-test-'));
+    let enabled = true, homeReads = 0, vehicleReads = 0;
+    const deps = { dataDir: directory, settings: () => ({ controlWidgets: { ...settings, vehicleMapping: fixtures.vehicleMapping } }), now: () => now,
+      homeAutomationEnabled: () => enabled, onError() {},
+      home: async () => { homeReads++; return { alertSignals: [], security: 'armed_home', securityObservedAt: new Date(now).toISOString() }; },
+      readVehicle: async () => { vehicleReads++; return fixtures.vehicleStates; },
+      callNative: async (_method, params) => fixtures.receipt(params.args.operation).receipt,
+    };
+    try {
+      const widgets = createControlWidgets(deps);
+      const before = await widgets.snapshot('frost-awareness', 'operator');
+      assert(before.contributingDomains.includes('security'));
+      assert(before.contributingDomains.includes('vehicle'));
+      enabled = false;
+      const disabled = await widgets.snapshot('frost-awareness', 'operator');
+      assert(!disabled.evidence.some(item => ['home', 'vehicle', 'security', 'energy'].includes(item.domain)));
+      assert(disabled.contributingDomains.includes('infrastructure'));
+      assert.deepEqual([homeReads, vehicleReads], [1, 1], 'disable must not read household sources');
+      const persisted = await createControlWidgets(deps).snapshot('frost-awareness', 'operator');
+      assert.deepEqual(persisted.disabledDomains, ['home', 'vehicle', 'security', 'energy']);
+      enabled = true;
+      const restored = await widgets.snapshot('frost-awareness', 'operator', null, true);
+      assert(restored.contributingDomains.includes('vehicle'));
+      assert.deepEqual([homeReads, vehicleReads], [2, 1], 'the bounded vehicle cache remains reusable');
+    } finally { await fs.rm(directory, { recursive: true, force: true }); }
+  });
+  await check('awareness does not publish an in-flight household read after Home Automation is disabled', async () => {
+    const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'athena-awareness-transition-test-'));
+    let enabled = true, started, release;
+    const reading = new Promise(resolve => { started = resolve; });
+    const blocked = new Promise(resolve => { release = resolve; });
+    const widgets = createControlWidgets({ dataDir: directory, settings: () => ({ controlWidgets: settings }), now: () => now,
+      homeAutomationEnabled: () => enabled, onError() {},
+      home: async () => { started(); await blocked; return { alertSignals: [], security: 'armed_home', securityObservedAt: new Date(now).toISOString() }; },
+      callNative: async (_method, params) => fixtures.receipt(params.args.operation).receipt,
+    });
+    try {
+      const pending = widgets.snapshot('frost-awareness', 'operator');
+      await reading;
+      enabled = false;
+      release();
+      await assert.rejects(pending, /Home Automation availability changed/);
+      const disabled = await widgets.snapshot('frost-awareness', 'operator');
+      assert(disabled.contributingDomains.includes('infrastructure'));
+      assert(!disabled.evidence.some(item => item.domain === 'security'));
+    } finally { release(); await fs.rm(directory, { recursive: true, force: true }); }
+  });
   await check('usage keeps coincident today/week/month caches separate and verifies native date boundaries', async () => {
     const at = Date.parse('2026-06-01T12:00:00Z');
     let calls = 0;

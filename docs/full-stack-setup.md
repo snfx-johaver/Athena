@@ -175,11 +175,14 @@ existing native endpoint and lifecycle contracts do not change.
 {"version":1,"modules":{"tubeqr":{"installed":true,"enabled":false},"media":{"installed":true,"enabled":false}}}
 ```
 
-Omitted modules are uninstalled/disabled. The installer seeds the single
+Omitted modules are uninstalled/disabled, except `home-automation`, which defaults
+to installed/enabled to preserve existing Home behavior. Explicit
+`{"installed":true,"enabled":false}` keeps it off. Home Automation runs in the app
+and provisions no additional service. The installer seeds the single
 `instance_settings` row (`modules`, `selection`) with `setIfAbsent` after schema
 creation and before app boot; a seed never replaces existing state. The seed
-file is not a second runtime flag. Installation is disabled by default; enable
-only after configuring prerequisites. Social reuses Core DB/cache; TubeQR uses
+file is not a second runtime flag. Other modules are disabled by default; enable
+them only after configuring prerequisites. Social reuses Core DB/cache; TubeQR uses
 the image's pinned shared yt-dlp/FFmpeg tools; neither adds a container.
 
 `--deployment-file /private/recipes.json` contains private `media`, `operator`

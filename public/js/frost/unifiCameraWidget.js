@@ -15,7 +15,7 @@ export function createUnifiCameraWidget(options = {}) {
     return element;
   };
   const panel = node('section', 'frost-cc-panel frost-native-widget frost-camera-widget');
-  const title = node('h2', 'frost-cc-title', 'UniFi cameras');
+  const title = node('h2', 'frost-cc-title', 'Cameras');
   const content = node('div', 'frost-camera-content');
   const toolbar = node('div', 'frost-native-toolbar');
   const select = node('select');

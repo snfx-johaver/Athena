@@ -13,10 +13,10 @@ import { resizeIcon } from './resizeIcon.js?v=2';
 import { createDockedResize } from './dockedResize.js?v=1';
 import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=6';
 import { initializeVisualMode } from './visualMode.js?v=1';
-import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=7';
+import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=8';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=7';
-import { createVisualWidgets } from './visualWidgets.js?v=20';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=46';
+import { createVisualWidgets } from './visualWidgets.js?v=21';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=47';
 import './widgetCoordinator.js?v=35';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=26';
@@ -3964,15 +3964,15 @@ async function setupVoice() {
     cameraLauncher.type = 'button';
     cameraLauncher.className = 'frost-cc-catalog-button';
     cameraLauncher.textContent = 'Cameras';
-    cameraLauncher.setAttribute('aria-label', 'Open UniFi cameras');
-    cameraLauncher.title = 'Open UniFi cameras, including a previously closed widget';
+    cameraLauncher.setAttribute('aria-label', 'Open Cameras');
+    cameraLauncher.title = 'Open Cameras, including a previously closed widget';
     cameraLauncher.hidden = true;
     cameraLauncher.addEventListener('click', () => {
       if (!widgetPreferencesReady) {
         contextNotice.textContent = 'Wait for your widget layout to load, then open Cameras again.';
         return;
       }
-      const result = applyTargetedWidgetCommand({ action: 'open', ids: ['unifi-cameras'] }, 'Open UniFi cameras');
+      const result = applyTargetedWidgetCommand({ action: 'open', ids: ['unifi-cameras'] }, 'Open Cameras');
       if (result?.message) contextNotice.textContent = result.message;
     });
     catalogButton.parentElement.appendChild(cameraLauncher);
@@ -4182,6 +4182,7 @@ async function setupVoice() {
         }
         catalog = Array.isArray(data.catalog) ? data.catalog : [];
         enabledWidgetIds = new Set(Array.isArray(data.enabled) ? data.enabled : []);
+        if (data.modules) window.dispatchEvent(new CustomEvent('snfx:product-modules', { detail: data.modules }));
         cameraLauncher.hidden = !enabledWidgetIds.has('unifi-cameras');
         if (nativeActivityEnabled) {
           if (data.enabled.some(id => activityWidgetId(id, true) === 'agent-tasks')) {
@@ -4297,6 +4298,7 @@ async function setupVoice() {
     async function refreshWidgetData() {
       const token = restoreGeneration;
       try {
+        await refreshWidgetCatalog();
         const response = await fetch('/api/frost/widgets/data', { cache: 'no-store' });
         if (!response.ok) throw new Error(`widget data HTTP ${response.status}`);
         const data = await response.json();

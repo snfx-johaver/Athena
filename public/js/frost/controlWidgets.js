@@ -152,6 +152,7 @@ export async function mountControlWidget(host, signal, id) {
     status.textContent = stale ? 'Last confirmed evidence is stale; refresh before relying on it.' : '';
     if (id === 'frost-awareness') {
       primary.textContent = data.conclusion || 'Partial awareness';
+      if (data.disabledDomains?.length) status.textContent = 'Home Automation is disabled. Household and vehicle sources are excluded; independent evidence remains available.';
       for (const line of data.briefingLines || []) {
         const sentence = button(line.text, () => { selectedLine = line.id; openDetails(line.id); });
         sentence.className = 'frost-control-sentence';

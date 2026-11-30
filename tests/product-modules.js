@@ -26,7 +26,8 @@ function repository(seed) {
 
 async function lifecycleCases() {
   const empty = normalizeSelection({ version: 1, modules: {} });
-  assert.ok(Object.values(empty.modules).every(state => !state.installed && !state.enabled));
+  assert.ok(Object.entries(empty.modules).every(([id, state]) => id === 'home-automation'
+    ? state.installed && state.enabled : !state.installed && !state.enabled));
   assert.throws(() => normalizeSelection({ version: 1, modules: ['media'] }), /Expected module selection/);
   assert.throws(() => normalizeSelection({ version: 1, modules: { typo: {} } }), /Unknown product/);
   assert.throws(() => normalizeSelection({ version: 1, modules: { media: { installed: false, enabled: true } } }), /Invalid installation/);
@@ -43,6 +44,13 @@ async function lifecycleCases() {
   assert.equal(migrated.modules.architecture.installed, false);
   assert.deepEqual(migrateSelection({ ...evidence, fresh: true }), empty);
   const saved = repository(empty);
+  const legacy = repository({ version: 1, modules: { social: { installed: true, enabled: false } } });
+  const upgraded = createProductModuleLifecycle({ repository: legacy });
+  await upgraded.initialize();
+  assert.equal(legacy.read().modules['home-automation'].enabled, true, 'existing DB selection gains the default-on module persistently');
+  await upgraded.transition('home-automation', 'disable');
+  await upgraded.initialize();
+  assert.equal(upgraded.isEnabled('home-automation'), false, 'initialization must preserve an explicit disable');
   assert.deepEqual(await seedModuleSelection(saved, migrated), empty, 'installer seed preserves authoritative existing state');
   const calls = [];
   let failStart = false;
@@ -87,12 +95,20 @@ async function lifecycleCases() {
     ['social', ['section-metrics']],
     ['media', ['curator-galaxy', 'agent-curator']],
     ['architecture', ['routing-flow', 'infrastructure']],
+    ['home-automation', ['audi', 'home-assistant', 'unifi-cameras', 'system-security']],
   ]) {
     await lifecycle.transition(moduleId, 'install');
     await lifecycle.transition(moduleId, 'enable');
     const catalogue = () => presentationCatalog([...widgets, 'spotify'], id => lifecycle.widgetEnabled(id)).catalog;
     for (const id of widgets) assert(catalogue().some(item => item.id === id), `${id} is available with its module enabled`);
     await lifecycle.transition(moduleId, 'disable');
+    if (moduleId === 'home-automation') {
+      assert.equal(lifecycle.templateEnabled('heart'), false);
+      assert.equal(lifecycle.widgetInstalled('home-assistant'), true, 'settings remain editable while disabled');
+      for (const id of ['navigator', 'frost-awareness', 'network', 'agent-pulse', 'agent-hearth', 'camera-preview']) {
+        assert.equal(lifecycle.widgetEnabled(id), true, `${id} must not acquire a household dependency`);
+      }
+    }
     for (const id of widgets) assert(!catalogue().some(item => item.id === id), `${id} is withdrawn when ${moduleId} is disabled`);
     assert(catalogue().some(item => item.id === 'spotify'), 'module withdrawal leaves Core widgets available');
     assert.equal(lifecycle.isInstalled(moduleId), true, 'widget withdrawal does not uninstall the module');
@@ -521,6 +537,17 @@ function admissionCases(lifecycle) {
   assert.equal(policy('/api/architecture/ollama'), null);
   assert.equal(policy('/api/admin/architecture/bindings/unifi'), null);
   assert.equal(policy('/api/frost/media/execute', 'POST'), null, 'native music must remain independent of library Media');
+  for (const path of ['/api/frost/widgets/home-assistant', '/api/frost/widgets/control/audi',
+    '/api/frost/cameras/view', '/api/frost/cameras/streams/fixture']) {
+    assert.deepEqual(policy(path), { id: 'home-automation' });
+    const response = { status(code) { this.code = code; return this; }, json(value) { this.value = value; } };
+    createProductModuleAdmission(lifecycle)({ path, method: 'GET' }, response, () => assert.fail('uninstalled Home admitted'));
+    assert.equal(response.code, 404);
+  }
+  for (const path of ['/api/frost/widgets/data', '/api/frost/widgets/control/network',
+    '/api/frost/widgets/control/frost-awareness', '/api/frost/navigator', '/api/admin/architecture/bindings/unifi']) {
+    assert.equal(policy(path), null, `${path} remains independent`);
+  }
   let next = false;
   const response = { status(code) { this.code = code; return this; }, json(value) { this.value = value; } };
   createProductModuleAdmission(lifecycle)({ path: '/tubeqr/api/video/download/start', method: 'POST' }, response, () => { next = true; });
@@ -560,6 +587,7 @@ async function moduleUiCases() {
       createElementNS: (_namespace, tag) => new Element(tag), querySelectorAll: () => [] },
     window: { confirm: () => true }, headers: () => ({ 'X-CSRF-Token': 'fixture' }),
     loadContent: async () => { contentLoads++; },
+    loadWidgets: async () => {},
     fetch: async (url, init) => {
       if (init.method === 'POST') {
         requests.push({ url, body: init.body });
@@ -579,10 +607,10 @@ async function moduleUiCases() {
   const button = action => descendants(node('modules-list').children[0])
     .find(child => child.getAttribute('aria-label') === `${action} TinyTubeQR`);
   await context.loadProductModules();
-  assert.equal(node('modules-list').children.length, 4);
+  assert.equal(node('modules-list').children.length, 5);
   assert(node('modules-list').children.every(card => card.tagName === 'article'));
   assert.equal(new Set(node('modules-list').children.map(card =>
-    descendants(card).find(child => child.tagName === 'img').src)).size, 4, 'each module has distinct dimensional artwork');
+    descendants(card).find(child => child.tagName === 'img').src)).size, 5, 'each module has distinct dimensional artwork');
   assert.equal(button('Install').children[0].tagName, 'svg', 'lifecycle buttons are graphical with accessible names');
   await button('Install').listeners.click();
   assert.equal(lifecycle.isEnabled('tubeqr'), false, 'install is not implicit enable');
@@ -603,12 +631,12 @@ async function moduleUiCases() {
   viewModules = (await lifecycle.list()).map((module, index) => ({ ...module, installed: true, enabled: true,
     health: [{ status: 'ready' }, { status: 'unverified', description: 'Account access has not been verified.' },
       { status: 'degraded', error: 'Worker not confirmed' },
-      { status: 'down' }][index] }));
+      { status: 'down' }, { status: 'unverified' }][index] }));
   await context.loadProductModules();
   const indicators = node('modules-list').children.map(card =>
     descendants(card).find(child => child.className === 'snfx-status-indicator module-health-icon'));
-  assert.deepEqual(indicators.map(icon => icon.dataset.statusState), ['live', 'unknown', 'degraded', 'down']);
-  assert.deepEqual(indicators.map(icon => icon.dataset.statusAnimated), ['true', 'false', 'false', 'false'],
+  assert.deepEqual(indicators.map(icon => icon.dataset.statusState), ['live', 'unknown', 'degraded', 'down', 'unknown']);
+  assert.deepEqual(indicators.map(icon => icon.dataset.statusAnimated), ['true', 'false', 'false', 'false', 'false'],
     'unknown or unverified health must not animate as a verified live check');
   assert.equal(descendants(node('modules-list').children[1])
     .find(child => child.className === 'module-health-description').textContent, 'Account access has not been verified.',
