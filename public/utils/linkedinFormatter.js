@@ -1,5 +1,5 @@
 /*
- * LinkedIn formatter adapter for SNFX.
+ * LinkedIn formatter adapter for Athena.
  *
  * Core Unicode export logic is adapted from Mark Russinovich's
  * LinkedIn Post Formatter: https://github.com/markrussinovich/LinkedIn-Formatter

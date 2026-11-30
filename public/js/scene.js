@@ -1,5 +1,5 @@
 // ============================================
-// SNFX — Photorealistic Arctic Fox + Digital Spine
+// Athena — Photorealistic Arctic Fox + Digital Spine
 // Three.js — GLB/GLTF with fur shader, breathing,
 // emissive eyes, volumetric backlight
 // ============================================
