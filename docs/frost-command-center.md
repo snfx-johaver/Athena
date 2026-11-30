@@ -19,9 +19,12 @@ as 4.24.0 did, and [Staying off](#staying-off) explains how that is enforced.
 The shared **Theme & Visuals** dial discovers all installed themes, including
 the fifth built-in theme, **GeoCities**. Its 1998 skin uses a starfield, rainbow
 rules and lavender beveled panels without replacing widgets, runtime state or
-saved layouts. The homepage has the same dial behind the circular control
+saved layouts. The homepage and Admin have the same dial behind the circular control
 immediately left of Jellyfish; click again, click outside or press Escape to
 close it. The homepage control remains available while signed out.
+Both headers load `/ui/navigation.js` for the same button markup, music player,
+theme manager and visual effects, styled by `/ui/styles/navigation.css`.
+Dark, Light and Auto live inside the dial's widget, not in a separate header button.
 Theme changes retain the existing sign-in requirement and apply
 site-wide; color mode and visual quality remain browser preferences. Both
 surfaces share the font-size controls: each click changes the saved site-wide

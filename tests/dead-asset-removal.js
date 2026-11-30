@@ -76,7 +76,7 @@ ok(
 // public/ui/theme.js is the LIVE design-system file. Only the public/js/theme.js
 // shim was removed, and confusing the two would delete a served asset.
 ok('public/ui/theme.js still exists (the live one)', exists('public/ui/theme.js'));
-ok('public/ui/animations.js still exists (admin uses it)', exists('public/ui/animations.js'));
+ok('the shared navigation runtime exists', exists('public/ui/navigation.js'));
 ok('public/js/scene.js still exists', exists('public/js/scene.js'));
 
 // ---------------------------------------------------------------------------
@@ -165,32 +165,33 @@ for (const page of PAGES) {
 ok(
   'the main page does not load /ui/animations.js',
   !localScripts(pageHtml['public/index.html']).includes('/ui/animations.js'),
-  'its effects come from app.js; animations.js was never initialised here'
+  'its effects come from the shared navigation runtime'
 );
 ok(
-  'the admin page does load /ui/animations.js',
-  localScripts(pageHtml['public/admin/index.html']).includes('/ui/animations.js'),
-  'admin.js calls SNFXEffects.init and would break without it'
+  'the admin page does not load /ui/animations.js',
+  !localScripts(pageHtml['public/admin/index.html']).includes('/ui/animations.js'),
+  'Admin must use the front-page effects, not a parallel implementation'
 );
 
 // The canvas init() needs, and the reason we can prove it never ran on main.
 ok(
-  'only the admin page declares #effects-canvas',
-  /id=["']effects-canvas["']/.test(pageHtml['public/admin/index.html']) &&
+  'neither page declares the legacy #effects-canvas',
+  !/id=["']effects-canvas["']/.test(pageHtml['public/admin/index.html']) &&
     !/id=["']effects-canvas["']/.test(pageHtml['public/index.html'])
 );
 
 // ---------------------------------------------------------------------------
-section('4. the main page effects still come from app.js');
+section('4. both pages use the front-page effects in the shared runtime');
 
 // If this section ever fails, the wrong implementation was deleted. These
 // match the exact statements rather than the bare name: a substring test
 // passes against 'jellyfish-canvas-x' and would assert almost nothing.
 const appJs = read('public/js/app.js');
+const navigationJs = read('public/ui/navigation.js');
 ok(
-  'app.js creates the jellyfish canvas',
-  /canvas\.id\s*=\s*['"]jellyfish-canvas['"]/.test(appJs),
-  'the main page jellyfish effect is drawn on a canvas app.js creates'
+  'the shared runtime creates the effects canvas',
+  /canvas\.id\s*=\s*['"]jellyfish-canvas['"]/.test(navigationJs),
+  'both pages use the same canvas renderer'
 );
 ok(
   'app.js drives the nav particle canvas',
@@ -203,8 +204,8 @@ ok(
   'the main page owns these effects, not the design-system file'
 );
 ok(
-  'app.js contains the bubble and snow render branches',
-  /bubblesEnabled/.test(appJs) && /snowEnabled/.test(appJs),
+  'the shared runtime contains the bubble and snow render branches',
+  /bubblesEnabled/.test(navigationJs) && /snowEnabled/.test(navigationJs),
   'a feature flag with no renderer behind it would be the same silent no-op'
 );
 // Deliberate boundary: this is a static text check, so it proves the branches
@@ -224,9 +225,12 @@ ok(
   localScripts(pageHtml['public/index.html']).some((s) => s.startsWith('/js/app.js'))
 );
 
-// admin.js is the only caller of init, which is why animations.js belongs there
 const adminJs = read('public/js/admin.js');
-ok('admin.js calls SNFXEffects.init', /SNFXEffects\s*\.\s*init\s*\(/.test(adminJs));
+for (const [page, source] of [['public/index.html', appJs], ['public/admin/index.html', adminJs]]) {
+  ok(`${page} loads the shared runtime`, localScripts(pageHtml[page]).includes('/ui/navigation.js'));
+  ok(`${page} initializes the shared runtime`, /SNFXNavigation\.init\(/.test(source));
+  ok(`${page} has no parallel effects`, !/SNFXEffects\.init\(|class (SoapBubble|Snowflake)/.test(source));
+}
 
 // ---------------------------------------------------------------------------
 section('5. every public/ui module a page loads must actually be used there');

@@ -22,10 +22,12 @@
   <!-- Admin-specific styles -->
   <link rel="stylesheet" href="/css/admin.css?v=58" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=3" />
-  <link rel="stylesheet" href="/ui/styles/navigation.css?v=7" />
+  <link rel="stylesheet" href="/ui/styles/navigation.css?v=8" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
   <link rel="stylesheet" href="/ui/styles/code-rain.css?v=1" />
   <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=2" />
+  <link rel="stylesheet" href="/ui/styles/frost-command-center.css?v=77" />
+  <link rel="stylesheet" href="/ui/styles/frost-widget-controls.css?v=17" />
   <link rel="stylesheet" href="/ui/styles/geocities.css?v=3" />
 </head>
 <body data-instance-title="My Space — {name} Admin">
@@ -117,65 +119,8 @@
         <a href="#logs" class="admin-primary-link" data-admin-group="operations" data-default-panel="logs">Operations</a>
         <a href="#users" class="admin-primary-link" data-admin-group="administration" data-default-panel="users">Administration</a>
       </nav>
-      <div class="nav-controls admin-nav-controls snfx-nav-controls">
-        <button id="jellyToggle" class="jelly-toggle" aria-label="Toggle jellyfish" title="Toggle jellyfish">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M12 3c-3 0-6 2.5-6 6 0 2 1 3.5 2 4.5l-1 7M12 3c3 0 6 2.5 6 6 0 2-1 3.5-2 4.5l1 7M12 3c-1.5 0-3 1.5-3 4s1 4 1.5 5l-.5 6M12 3c1.5 0 3 1.5 3 4s-1 4-1.5 5l.5 6"/>
-          </svg>
-        </button>
-        <button id="bubbleToggle" class="bubble-toggle" aria-label="Toggle bubbles" title="Toggle bubbles">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
-            <circle cx="12" cy="8" r="5"/>
-            <circle cx="6" cy="17" r="3"/>
-            <circle cx="17" cy="15" r="2.5"/>
-          </svg>
-        </button>
-        <button id="snowToggle" class="snow-toggle" aria-label="Toggle snowflakes" title="Toggle snowflakes">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M12 2v20M2 12h20M4.93 4.93l14.14 14.14M19.07 4.93L4.93 19.07"/>
-            <path d="M12 5l-1.5 1.5M12 5l1.5 1.5M12 19l-1.5-1.5M12 19l1.5-1.5M5 12l1.5-1.5M5 12l1.5 1.5M19 12l-1.5-1.5M19 12l1.5 1.5"/>
-          </svg>
-        </button>
-        <button id="codeRainToggle" class="code-rain-toggle" type="button" aria-label="Toggle Code Rain" aria-pressed="false" title="Toggle Code Rain">
-          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
-            <path d="M8 5 3 10l5 5m8-10 5 5-5 5M13 3l-2 14M5 19v2m7-1v2m7-4v3"/>
-          </svg>
-        </button>
-        <button id="themeToggle" class="theme-toggle" aria-label="Toggle theme" title="Theme: dark">
-          <svg data-icon="moon" class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
-            <path d="M21 12.79A9 9 0 1111.21 3 7 7 0 0021 12.79z"/>
-          </svg>
-          <svg data-icon="sun" class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" style="display:none">
-            <circle cx="12" cy="12" r="5"/>
-            <line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/>
-            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
-            <line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/>
-            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
-          </svg>
-          <svg data-icon="auto" class="theme-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" style="display:none">
-            <circle cx="12" cy="12" r="9"/>
-            <path d="M12 3v18" stroke="currentColor" stroke-width="1.5"/>
-            <path d="M12 3a9 9 0 010 18" fill="currentColor" opacity="0.3"/>
-          </svg>
-        </button>
-        <div class="music-wrapper admin-music-wrapper">
-          <div id="songSelector" class="song-selector">
-            <div class="song-selector-header">Now Playing</div>
-            <div id="songList" class="song-list"></div>
-          </div>
-          <button id="musicToggle" class="music-toggle" aria-label="Toggle music" title="Play / Pause music">
-            <svg class="music-icon music-icon--play" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-              <polygon points="5,3 19,12 5,21"/>
-            </svg>
-            <svg class="music-icon music-icon--pause" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
-              <rect x="6" y="4" width="4" height="16"/>
-              <rect x="14" y="4" width="4" height="16"/>
-            </svg>
-            <span class="music-bars">
-              <span class="bar"></span><span class="bar"></span><span class="bar"></span><span class="bar"></span>
-            </span>
-          </button>
-        </div>
+      <div class="nav-controls snfx-nav-controls">
+        <script src="/ui/navigation.js?v=1"></script>
       </div>
       <div class="admin-topbar-context">
         <span id="admin-current-panel">Dashboard</span>
@@ -2442,8 +2387,6 @@
       </div>
     </main>
 
-    <!-- Canvas for 2D effects overlay -->
-    <canvas id="effects-canvas" style="position:fixed;top:0;left:0;width:100%;height:100%;z-index:1;pointer-events:none;"></canvas>
   </div>
 
   <script src="https://cdn.quilljs.com/1.3.7/quill.min.js"></script>
@@ -2464,7 +2407,6 @@
 
   <!-- Athena Design System modules -->
   <script src="/ui/theme.js?v=4"></script>
-  <script src="/ui/animations.js?v=3"></script>
   <script src="/ui/musicTracks.js?v=1"></script>
   <script src="/ui/audio.js?v=3"></script>
   <!-- Admin application -->
@@ -2480,7 +2422,8 @@
   <script src="/utils/siteTime.js?v=1"></script>
   <script src="/js/frost/persona.js?v=9"></script>
   <script src="/js/account-security.js?v=3"></script>
-  <script src="/js/admin.js?v=153"></script>
+  <script src="/js/admin.js?v=154"></script>
+  <script type="module" src="/js/frost/homeThemeSelector.js?v=3"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
