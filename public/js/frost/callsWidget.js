@@ -1,4 +1,4 @@
-import { assistantText } from './identity.js?v=3';
+import { assistantText } from './identity.js?v=4';
 const EXAMPLES = [
   'Call a restaurant in Hilversum and reserve a table for four tomorrow at 19:00.',
   'Call the garage and ask for the earliest appointment next week.',

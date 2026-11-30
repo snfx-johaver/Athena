@@ -1,4 +1,4 @@
-import { assistantText } from './identity.js?v=3';
+import { assistantText } from './identity.js?v=4';
 const mounted = new WeakMap();
 
 export function mountChatModeBar(panel) {

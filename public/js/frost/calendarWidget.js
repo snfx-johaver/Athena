@@ -1,6 +1,6 @@
-import { assistantText } from './identity.js?v=3';
+import { assistantText } from './identity.js?v=4';
 import { widgetIconButton } from './widgetIcons.js?v=4';
-import './calendarConfig.js?v=3';
+import './calendarConfig.js?v=4';
 
 export function calendarPresentationIntent(text) {
   const value = typeof text === 'string' ? text.replace(/"[^"]*"|`[^`]*`/g, ' ').slice(0, 10000) : '';
@@ -322,7 +322,7 @@ export function createCalendarWidget(options = {}) {
   }
   function createFrame() {
     frame = node('iframe', 'frost-calendar-frame');
-    frame.title = 'Calendar'; frame.src = '/ui/calendar.html?v=4';
+    frame.title = 'Calendar'; frame.src = '/ui/calendar.html?v=5';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     frame.setAttribute('allow', 'fullscreen'); frame.referrerPolicy = 'no-referrer';
     host.append(frame);

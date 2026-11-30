@@ -1,7 +1,7 @@
 import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=4';
 import { getVisualMode } from './visualMode.js?v=1';
 import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=4';
-import { assistantText } from './identity.js?v=3';
+import { assistantText } from './identity.js?v=4';
 
 export const CONTROL_WIDGET_IDS = Object.freeze(['frost-awareness', 'autonomous-actions', 'ai-cost-usage', 'network', 'audi']);
 const titles = { 'frost-awareness': 'Frost Awareness', 'autonomous-actions': 'Autonomous Actions',
