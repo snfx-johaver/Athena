@@ -96,7 +96,8 @@ async function adminContentContract() {
     hero: { title: 'Existing local hero' },
     seo: { title: 'Existing private installation', author: 'Local author', siteUrl: 'https://site.example.test' },
     sections: [{ id: 'about', label: 'About', template: 'about', title: 'Retained hidden heading',
-      body: '<p>Local bio</p>', photo: '/uploads/portrait.webp', photoAlt: 'Local portrait', roles: ['Builder'], company: 'Local company' }],
+      body: '<p>Local bio</p>', photo: '/uploads/portrait.webp', photoAlt: 'Local portrait', roles: ['Builder'], company: 'Local company',
+      navImage: '/images/agents/envoy.png' }],
   }).content;
   const oldClient = { hero: stored.hero, sections: [{ id: 'about', body: 'Edited bio' }] };
   const preserved = contentSections.sanitizeContent(oldClient, stored);
@@ -126,6 +127,7 @@ async function adminContentContract() {
   };
   let pages;
   const ui = vm.createContext({
+    window: { SNFXNavigationImages: require('../public/utils/navigationImages') },
     document: { getElementById: byId }, console,
     sectionTitleFallbacks: {}, sectionVersions: {}, builtinPages: new Set(['about']),
     currentCustomPages: {}, storedSections: {}, customPageEditors: {},
@@ -158,6 +160,7 @@ async function adminContentContract() {
   assert.equal(writes, 1);
   assert.equal(stored.seo.title, 'Changed local SEO');
   assert.equal(stored.seo.author, 'Local author');
+  assert.equal(stored.sections[0].navImage, '/images/agents/envoy.png');
   assert.deepEqual(stored.sections[0].roles, ['Builder', 'Maker']);
   assert.equal(stored.sections[0].title, 'Retained hidden heading');
   await ui.loadContent();
