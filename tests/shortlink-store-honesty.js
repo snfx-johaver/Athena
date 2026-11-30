@@ -314,6 +314,17 @@ async function checkTinyTubeQR() {
   assert.match(nodes.get('sl-list').innerHTML, /No short links yet/);
   assert.strictEqual(requests[0].credentials, 'same-origin');
 
+  reply = { ok: true, json: async () => ({ links: [
+    { id: 1, slug: 'news', note: '<News & updates>', target_url: 'https://example.com/news', enabled: true },
+    { id: 2, slug: 'unnamed', note: '', target_url: 'https://example.com/other', enabled: true },
+  ] }) };
+  tabs[2].click();
+  await new Promise(resolve => setImmediate(resolve));
+  const rows = nodes.get('sl-list').innerHTML;
+  assert.match(rows, /class="sl-row-main">\s*<span class="sl-name" title="&lt;News &amp; updates&gt;">&lt;News &amp; updates&gt;<\/span>\s*<a class="sl-short"/);
+  assert.match(rows, /class="sl-name" title="unnamed">unnamed<\/span>/);
+  assert.doesNotMatch(rows, /class="sl-note"/);
+
   reply = { ok: false, status: 401 };
   tabs[2].click();
   await new Promise(resolve => setImmediate(resolve));

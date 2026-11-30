@@ -547,11 +547,15 @@
 .tubeqr-app .sl-row-main,
 .tubeqr-app .sl-meta,
 .tubeqr-app .sl-actions { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
-.tubeqr-app .sl-short { color: var(--accent); font-weight: 600; overflow-wrap: anywhere; }
-.tubeqr-app .sl-target { flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; }
-.tubeqr-app .sl-note { overflow-wrap: anywhere; }
-.tubeqr-app .sl-meta,
-.tubeqr-app .sl-note { color: var(--muted); font-size: 0.85rem; margin-top: 0.5rem; }
+.tubeqr-app .sl-row-main { flex-wrap: nowrap; align-items: center; gap: 0.5rem; }
+.tubeqr-app .sl-name,
+.tubeqr-app .sl-short,
+.tubeqr-app .sl-target { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tubeqr-app .sl-name { max-width: 30%; font-weight: 600; }
+.tubeqr-app .sl-short { max-width: 40%; color: var(--accent); font-weight: 600; }
+.tubeqr-app .sl-arrow { flex-shrink: 0; }
+.tubeqr-app .sl-target { flex: 1; }
+.tubeqr-app .sl-meta { color: var(--muted); font-size: 0.85rem; margin-top: 0.5rem; }
 .tubeqr-app .sl-never,
 .tubeqr-app .sl-empty { color: var(--muted); font-style: italic; }
 .tubeqr-app .sl-actions { margin-top: 1rem; gap: 0.5rem; }
