@@ -499,6 +499,276 @@ async function main() {
       await assert.rejects(fs.stat(path.join(scratch, next.id)), { code: 'ENOENT' });
       assert.equal((await worker.read(next.id)).status, 'declined');
     });
+    await check('history removal is permanent, shared by operators, and preserves every movie, subtitle, backup and retained file', async () => {
+      const directory = path.join(root, 'history-state'), privateScratch = path.join(root, 'history-scratch');
+      let containerRows = '', duringInspection;
+      const historyWorker = createWorker({ ...config, state: directory, scratch: privateScratch }, {
+        memoryAvailable, launch: () => { throw Error('History cleanup must never launch work'); },
+        command: async (file, args) => {
+          assert.equal(file, 'docker');
+          assert.deepEqual(args, ['container', 'ls', '--all', '--format', '{{json .}}'],
+            'Only read-only container inspection is permitted');
+          await duringInspection?.();
+          return { stdout: containerRows };
+        },
+      });
+      await historyWorker.init();
+      let queue = createBatches(directory, { worker: historyWorker, timers: false });
+      await queue.init();
+      let sequence = 0;
+      const writeReceipt = async (status, extra = {}) => {
+        const id = (++sequence).toString(16).padStart(32, '0');
+        const job = { id, owner, operation: 'transcode', title: 'History fixture ' + sequence, profile: 'cpu',
+          createdAt: new Date(1700000000000 + sequence * 1000).toISOString(), finishedAt: '2026-11-20T12:00:00Z',
+          status, source: { provider: input.source, local: source },
+          directory: path.join(privateScratch, id), ...extra };
+        await fs.mkdir(job.directory);
+        await fs.writeFile(path.join(job.directory, 'output.mkv'), 'retained output ' + sequence);
+        await fs.writeFile(path.join(job.directory, 'source'), 'retained private input ' + sequence);
+        await fs.writeFile(path.join(job.directory, 'diagnostics.log'), 'retained diagnostics ' + sequence);
+        await fs.writeFile(path.join(directory, id + '.json'), JSON.stringify(job));
+        return job;
+      };
+      const removal = async job => {
+        const data = await historyWorker.list(owner, { q: job.id });
+        return { action: 'remove', id: job.id, revision: data.jobs[0].history.revision, confirm: true };
+      };
+      const files = async () => {
+        const result = {};
+        const walk = async folder => {
+          for (const name of await fs.readdir(folder)) {
+            const file = path.join(folder, name), stat = await fs.lstat(file);
+            if (stat.isDirectory()) await walk(file);
+            else result[file] = await hash(file);
+          }
+        };
+        await walk(library); await walk(privateScratch);
+        return result;
+      };
+      try {
+        await fs.writeFile(path.join(library, 'history-fixture.nl.srt'), 'subtitle preserved');
+        const accepted = await writeReceipt('accepted'), declined = await writeReceipt('declined');
+        const failed = await writeReceipt('failed', { title: '65', message: 'Worker cleanup or persistence not confirmed.' });
+        const beforeFiles = await files();
+        await historyWorker.read(accepted.id); // Prime the same read cache used by admission and batch refresh.
+        const request = await removal(accepted);
+        assert.deepEqual(await queue.removeHistory(request, 'c'.repeat(64)), { removed: 1, protected: 0, filesPreserved: true });
+        await assert.rejects(historyWorker.read(accepted.id), { status: 404 });
+        await assert.rejects(fs.stat(path.join(directory, accepted.id + '.json')), { code: 'ENOENT' });
+        assert.equal((await historyWorker.list(owner, { q: accepted.id })).total, 0);
+        await assert.rejects(queue.removeHistory(request, owner), { status: 409 });
+        await assert.rejects(queue.removeHistory(await removal(declined), ''), { status: 403 });
+        for (const invalid of [{ confirm: false }, { revision: '' }, { action: 'erase-files' }, { path: source }]) {
+          await assert.rejects(queue.removeHistory({ ...await removal(declined), ...invalid }, owner), { status: 400 });
+        }
+        await queue.removeHistory(await removal(failed), owner);
+        assert.equal((await historyWorker.list(owner, { q: '65' })).total, 0,
+          'A stale unconfirmed-cleanup message is not a permanent bar after execution is independently settled');
+        assert.deepEqual(await files(), beforeFiles);
+        const restored = createWorker({ ...config, state: directory, scratch: privateScratch }, {
+          command: () => { throw Error('Settled startup must not touch containers'); },
+        });
+        await restored.init();
+        await assert.rejects(restored.read(accepted.id), { status: 404 });
+        await assert.rejects(restored.read(failed.id), { status: 404 });
+
+        const protectedJobs = [];
+        for (const status of ['starting', 'running', 'accepting', 'review', 'interrupted']) {
+          protectedJobs.push(await writeReceipt(status, ['review', 'interrupted'].includes(status)
+            ? { result: { sourceSha256: await hash(path.join(source + '.athena-' + job.id + '.original', 'original')),
+              outputSha256: await hash(source) },
+            backup: path.join(source + '.athena-' + job.id + '.original', 'original') } : {}));
+        }
+        protectedJobs.push(await writeReceipt('failed', { finishedAt: null }));
+        protectedJobs.push(await writeReceipt('canceled', { result: { outputSha256: 'b'.repeat(64) } }));
+        for (const protectedJob of protectedJobs) {
+          const data = await historyWorker.list(owner, { q: protectedJob.id });
+          assert.equal(data.jobs[0].history.removable, false);
+          assert(data.jobs[0].history.reason);
+          await assert.rejects(queue.removeHistory(await removal(protectedJob), owner), { status: 409 });
+          assert(await historyWorker.receiptExists(protectedJob.id));
+        }
+
+        const retained = await writeReceipt('canceled');
+        containerRows = JSON.stringify({ ID: 'b'.repeat(12), Names: 'athena-media-' + retained.id, Labels: '' });
+        await assert.rejects(queue.removeHistory(await removal(retained), owner), /processor container/);
+        containerRows = JSON.stringify({ ID: 'b'.repeat(12), Names: 'renamed-fixture', Labels: 'athena.media.job=' + retained.id });
+        await assert.rejects(queue.removeHistory(await removal(retained), owner), /processor container/);
+        containerRows = 'null';
+        await assert.rejects(queue.removeHistory(await removal(retained), owner));
+        assert(await historyWorker.receiptExists(retained.id));
+        containerRows = '';
+
+        const raced = await writeReceipt('failed'), stale = await removal(raced);
+        duringInspection = async () => {
+          await fs.writeFile(path.join(directory, raced.id + '.json'), JSON.stringify({ ...raced, status: 'review',
+            result: { outputSha256: 'b'.repeat(64) } }));
+        };
+        await assert.rejects(queue.removeHistory(stale, owner), /changed during inspection/);
+        assert.equal((await historyWorker.list(owner, { q: raced.id })).jobs[0].status, 'review');
+        duringInspection = null;
+        await assert.rejects(queue.removeHistory(stale, owner), /changed after confirmation/);
+
+        const concurrent = await writeReceipt('failed');
+        let inspectStarted, release;
+        const inspecting = new Promise(resolve => { inspectStarted = resolve; });
+        duringInspection = () => new Promise(resolve => { release = resolve; inspectStarted(); });
+        const pending = queue.removeHistory(await removal(concurrent), owner);
+        await inspecting;
+        try {
+          await assert.rejects(historyWorker.start(input, owner), /already active/);
+          await assert.rejects(historyWorker.review(protectedJobs[3].id, 'decline', 'b'.repeat(64), owner), /active/);
+          await assert.rejects(historyWorker.removeHistory(await removal(retained), owner, async () => {}), /still active/);
+        } finally { release(); }
+        assert.equal((await pending).removed, 1);
+        duringInspection = null;
+
+        const batchRace = await writeReceipt('failed'), batchFile = path.join(directory, 'batches.json');
+        const batchBytes = await fs.readFile(batchFile, 'utf8');
+        duringInspection = () => fs.writeFile(batchFile, batchBytes + '\n');
+        await assert.rejects(queue.removeHistory(await removal(batchRace), owner), /Batch state changed/);
+        assert(await historyWorker.receiptExists(batchRace.id));
+        duringInspection = null;
+        await fs.writeFile(batchFile, batchBytes);
+
+        const inputs = [input], requestId = 'e'.repeat(32);
+        await queue.preview(inputs, owner, requestId);
+        const batch = await queue.submit({ requestId, inputs, mode: 'manual', confirm: true }, owner);
+        const dependency = await writeReceipt('accepted');
+        assert.match((await historyWorker.list(owner, { q: dependency.id })).jobs[0].history.reason, /Unresolved batch/);
+        await assert.rejects(queue.removeHistory(await removal(dependency), owner), /Unresolved batch/);
+        await queue.action({ action: 'cancel', id: batch.id, confirm: true }, owner);
+        queue.close();
+        const stateValue = JSON.parse(await fs.readFile(batchFile, 'utf8'));
+        stateValue.batches[0].items[0].status = 'review';
+        stateValue.batches[0].items[0].jobId = dependency.id;
+        await fs.writeFile(batchFile, JSON.stringify(stateValue));
+        queue = createBatches(directory, { worker: historyWorker, timers: false });
+        await queue.init();
+        // The serialized cleanup must reconcile a stale review reference before unlinking its accepted receipt.
+        const budget = (await queue.list(owner)).usedToday;
+        await queue.removeHistory(await removal(dependency), owner);
+        let summary = (await queue.list(owner)).batches[0].items[0];
+        assert.equal(summary.status, 'accepted'); assert.equal(summary.jobId, dependency.id); assert.equal(summary.historyRemoved, true);
+        assert.equal((await queue.list(owner)).usedToday, budget, 'Deletion must not refund starts or replay a batch');
+        queue.close();
+        queue = createBatches(directory, { worker: historyWorker, timers: false });
+        await queue.init();
+        summary = (await queue.list(owner)).batches[0].items[0];
+        assert.equal(summary.historyRemoved, true);
+        assert.doesNotMatch(batchView.queueView(await queue.list(owner)), /data-mb-inspect=/);
+
+        for (let index = 0; index < 32; index++) await writeReceipt('declined');
+        const all = await historyWorker.list(owner, { q: 'no matching title', page: '1' });
+        assert.equal(all.jobs.length, 0); assert(all.removableCount > 30);
+        const staleClear = { action: 'clear-finished', revision: all.historyRevision, confirm: true };
+        await writeReceipt('canceled');
+        await assert.rejects(queue.removeHistory(staleClear, owner), /changed after confirmation/);
+        const fresh = await historyWorker.list(owner, {});
+        const mediaBeforeClear = await files();
+        containerRows = JSON.stringify({ ID: 'b'.repeat(12), Names: 'athena-media-' + retained.id, Labels: '' });
+        const cleared = await queue.removeHistory({ ...staleClear, revision: fresh.historyRevision }, owner);
+        assert.equal(cleared.removed, fresh.removableCount - 1); assert(cleared.protected >= protectedJobs.length + 1);
+        const remaining = await historyWorker.list(owner, {});
+        assert.equal(remaining.removableCount, 1);
+        assert(remaining.jobs.every(value => !value.history.removable || value.id === retained.id));
+        assert.deepEqual(await files(), mediaBeforeClear);
+        containerRows = '';
+        await queue.removeHistory(await removal(retained), owner);
+
+        const first = await writeReceipt('failed'), second = await writeReceipt('canceled');
+        const snapshot = await historyWorker.list(owner, {});
+        const unlink = fs.unlink;
+        fs.unlink = async file => {
+          if (file === path.join(directory, second.id + '.json')) throw Object.assign(Error('Planted deletion failure'), { code: 'EACCES' });
+          return unlink(file);
+        };
+        try {
+          await assert.rejects(queue.removeHistory({ action: 'clear-finished', revision: snapshot.historyRevision, confirm: true }, owner),
+            /cleanup incomplete: 1 records removed/);
+          await assert.rejects(historyWorker.read(first.id), { status: 404 });
+          assert(await historyWorker.receiptExists(second.id), 'A partial write must not claim the remaining receipt was removed');
+        } finally { fs.unlink = unlink; }
+      } finally { queue.close(); }
+    });
+    await check('history client validates exact confirmation, forwards authenticated revisions and rejects success-shaped removal responses', async () => {
+      const integrations = { mediaWorkerUrl: 'http://fixture.invalid', mediaWorkerToken: 'd'.repeat(64) };
+      const request = { action: 'remove', id: 'a'.repeat(32), revision: 'b'.repeat(64), confirm: true };
+      const originalFetch = global.fetch;
+      let response = { removed: 1, protected: 0, filesPreserved: true }, calls = 0;
+      global.fetch = async (url, options) => {
+        calls++;
+        assert.equal(url, integrations.mediaWorkerUrl + '/history/action');
+        assert.equal(options.method, 'POST'); assert.equal(options.redirect, 'error');
+        assert.equal(options.headers.Authorization, 'Bearer ' + integrations.mediaWorkerToken);
+        assert.equal(options.headers['X-Media-Owner'], owner); assert.equal(options.headers['X-Media-Confirm'], 'true');
+        assert.deepEqual(JSON.parse(options.body), request);
+        return new Response(JSON.stringify(response), { headers: { 'Content-Type': 'application/json' } });
+      };
+      try {
+        for (const invalid of [{ confirm: false }, { revision: '' }, { action: 'clear-finished' }, { source: '/movies/secret' }]) {
+          await assert.rejects(processing.historyAction({ ...request, ...invalid }, integrations, owner), { code: 'MEDIA_INVALID_INPUT' });
+        }
+        assert.equal(calls, 0);
+        assert.deepEqual(await processing.historyAction(request, integrations, owner), response);
+        for (response of [{ removed: 0, protected: 0, filesPreserved: true },
+          { removed: 1, protected: 0, filesPreserved: false }, { removed: '1', protected: 0, filesPreserved: true }]) {
+          await assert.rejects(processing.historyAction(request, integrations, owner), { code: 'MEDIA_UPSTREAM' });
+        }
+      } finally { global.fetch = originalFetch; }
+    });
+    await integrationCheck('real worker and application history endpoints enforce auth/CSRF/confirmation and permanently remove only receipts', async () => {
+      const express = require('express'), token = 'd'.repeat(64), directory = path.join(root, 'history-http-state');
+      const configFile = path.join(root, 'history-http-config.json');
+      await fs.writeFile(configFile, JSON.stringify({ ...config, state: directory }));
+      const workerServer = await serve(configFile, token, { port: 0, host: '127.0.0.1',
+        workerOptions: { command: async (_file, args) => {
+          assert.deepEqual(args, ['container', 'ls', '--all', '--format', '{{json .}}']); return { stdout: '' };
+        } } });
+      const workerUrl = 'http://127.0.0.1:' + workerServer.address().port;
+      const integrations = { mediaWorkerUrl: workerUrl, mediaWorkerToken: token };
+      const id = 'a'.repeat(32), receiptFile = path.join(directory, id + '.json');
+      await fs.writeFile(receiptFile, JSON.stringify({ id, owner, operation: 'transcode', title: 'HTTP history fixture',
+        status: 'failed', source: { provider: input.source }, createdAt: '2026-11-20T12:00:00Z', finishedAt: '2026-11-20T13:00:00Z' }));
+      const app = express(); app.use(express.json());
+      app.use((req, _res, next) => { req.session = { username: 'operator' }; next(); });
+      const requireAuth = (req, res, next) => req.headers['x-fixture-user'] === 'operator' ? next() : res.status(401).end();
+      const verifyCsrf = (req, res, next) => req.headers['x-csrf-token'] === 'fixture-csrf' ? next() : res.status(403).end();
+      let audited;
+      const sourceCode = await fs.readFile(path.join(__dirname, '..', 'server.js'), 'utf8');
+      const route = sourceCode.slice(sourceCode.indexOf("app.post('/api/curator/processing/history/action'"),
+        sourceCode.indexOf("app.post('/api/curator/catalogue'"));
+      assert(route.includes('mediaProcessing.historyAction') && route.includes('verifyCsrf') && route.includes('dal.audit.log'));
+      new Function('app', 'requireAuth', 'verifyCsrf', 'frostIngestLimiter', 'mediaProcessing', 'mediaProcessingIntegrations',
+        'mediaProcessingOwner', 'mediaProcessingError', 'dal', route)(app, requireAuth, verifyCsrf, (_req, _res, next) => next(),
+        processing, () => integrations, () => owner,
+        (_req, res, error) => res.status(error.code === 'MEDIA_BUSY' ? 409 : 400).json({ error: error.message, retry: false }),
+        { audit: { log: (...args) => { audited = args; } } });
+      const server = app.listen(0, '127.0.0.1');
+      if (!server.listening) await new Promise(resolve => server.once('listening', resolve));
+      const url = 'http://127.0.0.1:' + server.address().port + '/api/curator/processing/history/action';
+      const headers = { 'Content-Type': 'application/json', 'x-fixture-user': 'operator', 'X-CSRF-Token': 'fixture-csrf' };
+      try {
+        const data = await processing.history({}, integrations, owner);
+        const input = { action: 'remove', id, revision: data.jobs[0].history.revision, confirm: true };
+        assert.equal((await fetch(workerUrl + '/history/action', { method: 'POST', body: JSON.stringify(input) })).status, 401);
+        assert.equal((await fetch(workerUrl + '/history/action', { method: 'POST',
+          headers: { Authorization: 'Bearer ' + token, 'X-Media-Owner': owner }, body: JSON.stringify(input) })).status, 400);
+        assert.equal((await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) })).status, 401);
+        assert.equal((await fetch(url, { method: 'POST', headers: { ...headers, 'X-CSRF-Token': '' }, body: JSON.stringify(input) })).status, 403);
+        assert.equal((await fetch(url, { method: 'POST', headers, body: JSON.stringify({ ...input, confirm: false }) })).status, 400);
+        const before = await hash(source);
+        const response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(input) });
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { removed: 1, protected: 0, filesPreserved: true });
+        assert.equal((await processing.history({}, integrations, owner)).total, 0);
+        await assert.rejects(fs.stat(receiptFile), { code: 'ENOENT' });
+        assert.equal(await hash(source), before);
+        assert.equal(audited[1], 'media.history.remove');
+      } finally {
+        await Promise.all([new Promise(resolve => server.close(resolve)), new Promise(resolve => workerServer.close(resolve))]);
+      }
+    });
     await check('low GPU headroom refuses before starting a processor; no model is evicted or native service altered', async () => {
       const gpu = createWorker({ ...config, profile: 'nvenc-1080-sdr' }, { command, launch, memoryAvailable });
       const before = launchCount;
@@ -726,6 +996,9 @@ async function main() {
       await finalizationFixture(async control => {
         control.cleanupMode('failure'); control.finish();
         const failed = await control.settle();
+        await assert.rejects(control.fixture.removeHistory({ action: 'remove', id: control.job.id,
+          revision: 'a'.repeat(64), confirm: true }, owner, async () => {}), /still active/,
+        'A live cleanup fault must not become removable merely because the receipt says failed');
         assert.equal(failed.status, 'failed');
         assert.match(failed.message, /cleanup or persistence not confirmed/);
         assert.equal(failed.result, undefined);
@@ -952,12 +1225,75 @@ async function main() {
       assert.match(html, /data-mp-action="accept"/);
       assert.doesNotMatch(html, /<script>|predicted/);
     });
+    await check('history UI exposes Remove/Clear finished with reasons, confirms writes and never retries unknown deletion across remounts', async () => {
+      const id = 'a'.repeat(32), revision = 'b'.repeat(64);
+      const removable = { id, title: '<fixture>', operation: 'transcode', status: 'failed',
+        history: { removable: true, reason: null, revision } };
+      const protectedJob = { ...removable, status: 'interrupted',
+        history: { removable: false, reason: 'Acceptance is unconfirmed.', revision } };
+      assert.match(view.renderJobs([removable]), /data-mp-history="remove"/);
+      assert.match(view.renderJobs([protectedJob]), /History protected: Acceptance is unconfirmed/);
+      assert.doesNotMatch(view.renderJobs([protectedJob]), /data-mp-history="remove"/);
+      const history = batchView.historyView({ jobs: [removable, protectedJob], historyRevision: revision, removableCount: 1 });
+      assert.match(history, /Clear finished/); assert.match(history, /data-mp-history="remove"/);
+      assert.doesNotMatch(history, /<fixture>/);
+      for (const action of ['remove', 'clear-finished']) {
+        for (const outcome of ['confirmed', 'unknown', 'invalid']) {
+          let approved = false, writes = 0, jobs = [removable], notified = 0;
+          const control = { dataset: { mpHistory: action, mpRevision: revision,
+            ...(action === 'remove' ? { mpId: id } : {}) }, disabled: false };
+          const panel = { innerHTML: '', querySelectorAll: () => [] }, handlers = new Map();
+          const element = { isConnected: true, querySelector: selector => selector === '[data-mp-panel]' ? panel : null,
+            querySelectorAll: selector => selector === '[data-mp-history]' ? [control] : [],
+            addEventListener: (name, callback) => handlers.set(name, callback), removeEventListener: name => handlers.delete(name),
+            dispatchEvent: event => { assert.equal(event.type, 'media-history-changed'); notified++; } };
+          const state = { jobs: [], receipts: new Map([['unconfirmed-execution', 'unknown']]), pending: false, message: '' };
+          const actionScope = { mediaProcessing: state };
+          const controller = view.createController({ confirmImpl: message => {
+            assert.match(message, /Permanently/); assert.match(message, /Movies, subtitles, backups/); return approved;
+          }, fetchImpl: async (url, options) => {
+            if (options.method !== 'POST') return { ok: true, json: async () => ({
+              jobs, historyRevision: revision, removableCount: jobs.length,
+              capabilities: { profile: 'cpu', operations: ['transcode'] },
+            }) };
+            writes++;
+            assert.equal(url, '/api/curator/processing/history/action');
+            assert.equal(options.headers['X-CSRF-Token'], 'fixture');
+            assert.equal(options.credentials, 'same-origin'); assert.equal(options.redirect, 'error');
+            assert.deepEqual(JSON.parse(options.body), { action, revision, confirm: true,
+              ...(action === 'remove' ? { id } : {}) });
+            if (outcome === 'unknown') throw Error('Planted transport failure after submission');
+            jobs = [];
+            return { ok: true, json: async () => ({ removed: 1, protected: 0, filesPreserved: outcome !== 'invalid' }) };
+          } });
+          await controller.mount(element, { configured: true, actionScope, csrfToken: async () => 'fixture' });
+          const event = { target: { closest: selector => selector === '[data-mp-history]' ? control : null } };
+          await handlers.get('click')(event);
+          assert.equal(writes, 0, 'Declining confirmation must not send a cleanup');
+          approved = true;
+          await handlers.get('click')(event);
+          assert.equal(writes, 1); assert.equal(notified, 1);
+          assert.equal(state.receipts.get('unconfirmed-execution'), 'unknown', 'History deletion cannot unlock unconfirmed execution');
+          if (outcome === 'confirmed') {
+            assert.match(state.message, /1 history records permanently removed/);
+            assert.equal(state.jobs.length, 0, 'Acknowledged removal must be followed by fresh persisted history');
+          } else {
+            assert.equal(state.historyUnknown, true);
+            assert.match(state.message, /No automatic retry/);
+            await controller.mount(element, { configured: true, actionScope, csrfToken: async () => 'fixture' });
+            await handlers.get('click')(event);
+            assert.equal(writes, 1, 'Unknown cleanup must remain blocked across a remount');
+          }
+        }
+      }
+    });
     await check('idle views make one bounded status read without timers, and uncertain writes stay blocked across remounts', async () => {
       const key = JSON.stringify({ kind: 'movie', fileId: 1, libraryId: 2, operation: 'transcode' });
       const control = { dataset: { mpStart: key }, disabled: true };
       const panel = { innerHTML: '', querySelectorAll: () => [] };
       const handlers = new Map();
-      const element = { isConnected: true, querySelector: () => panel, querySelectorAll: () => [control],
+      const element = { isConnected: true, querySelector: () => panel,
+        querySelectorAll: selector => selector === '[data-mp-start]' ? [control] : [],
         addEventListener: (name, callback) => handlers.set(name, callback), removeEventListener: name => handlers.delete(name) };
       let reads = 0, writes = 0, scheduled = 0;
       const previous = global.setTimeout;
@@ -986,7 +1322,8 @@ async function main() {
       const key = JSON.stringify({ kind: 'movie', fileId: 1, libraryId: 2, operation: 'transcode' });
       const control = { dataset: { mpStart: key }, disabled: true };
       const panel = { innerHTML: '', querySelectorAll: () => [] };
-      const element = { isConnected: true, querySelector: () => panel, querySelectorAll: () => [control],
+      const element = { isConnected: true, querySelector: () => panel,
+        querySelectorAll: selector => selector === '[data-mp-start]' ? [control] : [],
         addEventListener() {}, removeEventListener() {} };
       const id = 'a'.repeat(32);
       const receipts = new Map([[key, id], ['uncertain-operation', 'unknown']]);

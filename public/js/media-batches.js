@@ -2,6 +2,7 @@
   'use strict';
   const siteTime = typeof module !== 'undefined' && module.exports ? require('../utils/siteTime') : root.SNFXTime;
   const executive = typeof module !== 'undefined' && module.exports ? require('./media-executive') : root.SNFXMediaExecutive;
+  const processing = typeof module !== 'undefined' && module.exports ? require('./media-processing') : root.SNFXMediaProcessing;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
   const labels = { transcode: 'HEVC conversion', compatibility: 'Compatibility copy',
@@ -55,7 +56,7 @@
         ${control('Select unsuccessful items for a fresh preview', 'refresh', `data-mb-reselect="${batch.id}"`)}</div>
       <p class="me-note">${escape(batch.message || 'Outputs are held for separate review. Starting a batch never accepts them.')}</p>
       ${batch.items.map(item => `<div class="mb-queue-row"><span title="${escape(item.title)}">${escape(item.title)}</span>
-        <strong>${escape(item.status)}</strong>${item.jobId ? `<div class="mp-controls"><code>${escape(item.jobId.slice(0, 8))}</code>
+        <strong>${escape(item.status)}</strong>${item.historyRemoved ? '<small>Job history permanently removed; files preserved.</small>' : item.jobId ? `<div class="mp-controls"><code>${escape(item.jobId.slice(0, 8))}</code>
           ${item.status === 'running' ? control('Stop this current processor only', 'stop', `data-mp-action="cancel" data-mp-id="${escape(item.jobId)}"`) : ''}
           ${control('Inspect this exact job receipt and retained output', 'open', `data-mb-inspect="${escape(item.jobId)}"`)}</div>` : '<span></span>'}
         ${item.message ? `<small>${escape(item.message)}</small>` : ''}</div>`).join('')}</details>`).join('')
@@ -68,7 +69,11 @@
         'review', 'accepted', 'declined', 'failed', 'canceled', 'interrupted', 'running',
       ].map(value => `<option value="${value}"${data.query?.status === value ? ' selected' : ''}>${value}</option>`).join('')}</select></label>
       <button type="submit" class="me-icon" aria-label="Filter complete job history">${executive.icon('search')}</button>
-    </form>${(data.jobs || []).map(job => `<div class="mb-queue-row"><span title="${escape(job.title)}">${escape(job.title)}</span>
+    </form>${/^[a-f0-9]{64}$/.test(data.historyRevision || '') ? `<button type="button" class="me-icon"
+      data-mp-history="clear-finished" data-mp-revision="${escape(data.historyRevision)}"
+      ${data.removableCount > 0 ? '' : 'disabled'} title="Permanently clear removable records across all pages and filters">Clear finished</button>
+      <p class="me-note">History only. Movies, subtitles, backups and retained files are never removed.</p>` : ''}
+    ${(data.jobs || []).map(job => `<div class="mb-queue-row"><span title="${escape(job.title)}">${escape(job.title)}</span>
       <strong>${escape(job.status)}</strong><small>${escape(labels[job.operation] || job.operation)}</small>
       ${job.status === 'review' && job.result ? `<div class="mp-controls"><a class="me-icon" target="_blank" rel="noopener"
         aria-label="Download retained review output" href="/api/curator/processing/${escape(job.id)}/preview">${executive.icon('open')}</a>
@@ -77,6 +82,7 @@
             aria-label="VLC review playlist: scoped link expires in 15 minutes" title="VLC review / 15-minute link">VLC</a>` : ''}
         ${control('Accept exact reviewed output', 'test', `data-mp-action="accept" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(job.result.outputSha256)}"`)}
         ${control('Decline retained output', 'stop', `data-mp-action="decline" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(job.result.outputSha256)}"`)}</div>` : ''}
+      ${processing.historyControls(job)}
       ${job.message ? `<small>${escape(job.message)}</small>` : ''}</div>`).join('') || '<p class="me-empty">No matching receipts.</p>'}`;
   }
   function policyView(data) {
@@ -155,6 +161,11 @@
               ${state.view === 'queue' ? control('Clear terminal batch summaries (retain job receipts)', 'stop', 'data-mb-action="clear-history"') : ''}
             </nav>` : ''}</article>`;
           panel.querySelectorAll('[data-mb-action]').forEach(input => { input.disabled = state.pending || !available; });
+          panel.querySelectorAll('[data-mp-history]').forEach(input => {
+            input.disabled = !available || state.pending || actionScope.mediaProcessing?.pending
+              || actionScope.mediaProcessing?.historyUnknown
+              || input.dataset.mpHistory === 'clear-finished' && !(historyData?.removableCount > 0);
+          });
         }
         async function read(url) {
           const response = await fetchImpl(url, { credentials: 'same-origin', cache: 'no-store', redirect: 'error',
@@ -310,10 +321,12 @@
         element.addEventListener('change', change);
         element.addEventListener('click', click);
         element.addEventListener('submit', submitFilter);
+        element.addEventListener('media-history-changed', refresh);
         root.document?.addEventListener('visibilitychange', visibility);
         dispose = () => { abort.abort(); clearTimeout(timer);
           element.removeEventListener('change', change); element.removeEventListener('click', click);
           element.removeEventListener('submit', submitFilter);
+          element.removeEventListener('media-history-changed', refresh);
           root.document?.removeEventListener('visibilitychange', visibility); };
         paintSelection();
         await refresh();

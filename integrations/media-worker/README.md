@@ -21,7 +21,7 @@ as a second app or a second set of provider queues.
 | Review stream, playlist, accept, decline | Authenticated HEAD/range download, expiring receipt-bound VLC playlist, hash-bound review and original backup |
 | Subtitle media/groups/route | Exact-ID Bazarr coverage, shared route planner, source-language/stage filters and separate actual queue/job phases |
 | Subtitle bulk/batches, pause/delete/retry | One tool across selected files; durable queue, cancel unstarted, fresh preview of unsuccessful items; never replay an uncertain submission |
-| Subtitle history/delete | Filtered/paginated retained job receipts; clearing terminal batch summaries deliberately does not erase review/acceptance evidence |
+| Subtitle history/delete | Filtered/paginated receipts; explicit Remove / Clear finished permanently remove settled history only, preserving every media, backup and retained file |
 | Subtitle settings, cap, window, overrides | Database-backed Admin policy, manual and batch start budget, weekday/weekend windows, explicit two/eight-hour overrides |
 | Text extraction, HI cleanup, translation, sync | Existing Bazarr sources first, then isolated local tools; installed translation pairs only, no Frost/API fallback |
 | Transcription | Warned single-file CPU/int8 audio-to-English using preinstalled models; deliberately not batchable (original FR-S3) |
@@ -192,6 +192,25 @@ measured savings.
   A persistence fault stops scheduling. Explicit recovery reconciles receipts,
   verifies durable readback, clears temporary overrides and leaves every batch
   paused. It never replays an uncertain submission or removes its receipt.
+- **Remove** clears one settled job receipt; **Clear finished** clears all
+  removable settled receipts across every page and filter, not just the visible
+  list. Both require explicit browser confirmation and authenticated CSRF-bound
+  actions. There is no automatic retention purge. Movies, subtitle files,
+  original backups, private diagnostics and scratch/review files are untouched.
+  Terminal batch summaries remain, with removed job history labelled instead of
+  linking to a missing receipt. Their separate clear-summary control is unchanged.
+  Running work, pending reviews, interrupted/unconfirmed acceptance, unresolved
+  batch dependencies and current cleanup/persistence faults stay protected with
+  reasons. Removal shares the scheduler's serialization and worker admission
+  lock, checks fresh receipt revisions and durable batch state, and requires
+  read-only container evidence that no processor remains for each removed job.
+  An old failed/canceled receipt is not permanently barred by its message alone:
+  after separately settling execution, current worker/container/dependency
+  evidence must confirm that it is safe to remove. Cleanup never stops a
+  container, clears a lock, recovers scheduling or retries failed output.
+  Changed evidence refuses removal; an unknown or partial response requires
+  inspection, never an automatic retry. Disabled-but-installed Media retains
+  history cleanup without admitting new processing.
 - Admin's database-backed batch policy defaults to automatic scheduling off,
   one processor, no daily cap, no fixed runtime deadline and a 60-minute
   no-progress watchdog. Daily allowance and runtime are operating preferences,

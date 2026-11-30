@@ -4817,6 +4817,16 @@ app.get('/api/curator/processing/history', requireAuth, async (req, res) => {
   try { res.json(await mediaProcessing.history(req.query, mediaProcessingIntegrations(), mediaProcessingOwner(req))); }
   catch (error) { mediaProcessingError(req, res, error); }
 });
+app.post('/api/curator/processing/history/action', requireAuth, verifyCsrf, frostIngestLimiter, async (req, res) => {
+  res.set('Cache-Control', 'no-store, private');
+  try {
+    const receipt = await mediaProcessing.historyAction(req.body, mediaProcessingIntegrations(), mediaProcessingOwner(req));
+    dal.audit.log(req.session.username, 'media.history.' + req.body.action, {
+      id: req.body.id || null, removed: receipt.removed, protected: receipt.protected,
+    }, req.ip);
+    res.json(receipt);
+  } catch (error) { mediaProcessingError(req, res, error); }
+});
 app.post('/api/curator/catalogue', requireAuth, verifyCsrf, frostIngestLimiter, async (req, res) => {
   res.set('Cache-Control', 'no-store, private');
   try {

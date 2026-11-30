@@ -18,6 +18,7 @@ const execute = promisify(execFile);
 const ID = /^[a-f0-9]{32}$/;
 const OPERATIONS = new Set(['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr', 'remux', 'remuxclean', 'dv7-to-p8', 'subtitle-pipeline', 'extract', 'transcribe', 'clean', 'translate', 'sync']);
 const ENCODERS = new Set(['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr']);
+const SETTLED = new Set(['accepted', 'declined', 'failed', 'canceled']);
 
 function reject(message, status = 400) { return Object.assign(new Error(message), { status }); }
 function inside(root, file) {
@@ -118,7 +119,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     if (records.size >= 128 && !records.has(job.id)) records.delete(records.keys().next().value);
     records.set(job.id, JSON.stringify(job));
   };
-  let active = null, batchPending = () => false;
+  let active = null, batchPending = () => false, historyGuard = () => null, receiptGeneration = 0;
   const inspectionMarker = path.join(config.state, 'inspection.json');
   const catalogue = createCatalogue({ directory: config.state, roots: config.roots,
     probe: inspect, isBusy: () => Boolean(active) || batchPending() });
@@ -127,12 +128,46 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
   async function read(id) {
     if (!ID.test(id)) throw reject('Invalid job identity');
     if (records.has(id)) return JSON.parse(records.get(id));
+    const generation = receiptGeneration;
     let job;
     try { job = JSON.parse(await fs.readFile(recordPath(id), 'utf8')); }
     catch (error) { if (error.code === 'ENOENT') throw reject('Job not found', 404); throw error; }
     if (job.id !== id) throw reject('Job receipt identity changed', 409);
+    if (generation !== receiptGeneration) return read(id);
     remember(job);
     return job;
+  }
+  async function receipt(id) {
+    const file = recordPath(id);
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const before = fileStamp(await fs.lstat(file, { bigint: true }));
+      const text = await fs.readFile(file, 'utf8');
+      const after = fileStamp(await fs.lstat(file, { bigint: true }));
+      if (JSON.stringify(before) !== JSON.stringify(after)) continue;
+      const job = JSON.parse(text);
+      if (job.id !== id) throw reject('Job receipt identity changed', 409);
+      return { job, stamp: after, revision: crypto.createHash('sha256').update(text).digest('hex') };
+    }
+    throw reject('Job receipt changed repeatedly; refresh history', 409);
+  }
+  function historyReason(job, lock) {
+    if (active && active !== lock) return 'A media operation or its cleanup is still active. Wait for it to settle.';
+    if (!SETTLED.has(job.status)) return job.status === 'review'
+      ? 'Held output needs an explicit accept or decline decision.'
+      : job.status === 'interrupted' ? 'Interrupted execution or acceptance needs inspection; its outcome is unconfirmed.'
+        : 'This job has not settled.';
+    if (!Number.isFinite(Date.parse(job.finishedAt))) return 'No confirmed completion time is recorded.';
+    if (['failed', 'canceled'].includes(job.status) && job.result) return 'Retained output evidence needs inspection.';
+    return historyGuard(job);
+  }
+  async function receiptInventory() {
+    const names = (await fs.readdir(config.state)).filter(name => /^[a-f0-9]{32}\.json$/.test(name)).sort();
+    if (names.length > 20000) throw reject('Job receipt inventory exceeds its supported bound; inspect private history', 409);
+    const entries = [];
+    for (const name of names) entries.push(await receipt(name.slice(0, -5)));
+    const revision = crypto.createHash('sha256').update(JSON.stringify(entries.map(entry =>
+      [entry.job.id, entry.revision, entry.stamp]))).digest('hex');
+    return { entries, revision };
   }
   async function resolveSource(providerPath) {
     if (typeof providerPath !== 'string' || providerPath.length > 2000 || /[\0\r\n]/.test(providerPath)) {
@@ -188,10 +223,11 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
   }
   async function list(owner, query) {
     if (!/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Authenticated job owner required', 403);
-    const names = (await fs.readdir(config.state)).filter(name => /^[a-f0-9]{32}\.json$/.test(name));
-    if (names.length > 20000) throw reject('Job receipt inventory exceeds its supported bound; inspect private history', 409);
-    const jobs = [];
-    for (const name of names) jobs.push(project(await read(name.slice(0, -5))));
+    const inventory = await receiptInventory();
+    const jobs = inventory.entries.map(({ job, revision }) => {
+      const reason = historyReason(job);
+      return { ...project(job), history: { removable: !reason, reason, revision } };
+    });
     jobs.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     if (!query) return jobs.slice(0, 30);
     if (Object.keys(query).some(key => !['page', 'q', 'status', 'operation'].includes(key))
@@ -204,7 +240,85 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
       && (!query.operation || job.operation === query.operation)
       && (!query.q || job.id === query.q || job.title.toLowerCase().includes(query.q.toLowerCase())));
     const page = Number(query.page || 1);
-    return { jobs: selected.slice((page - 1) * 30, page * 30), total: selected.length, page, pageSize: 30 };
+    return { jobs: selected.slice((page - 1) * 30, page * 30), total: selected.length, page, pageSize: 30,
+      historyRevision: inventory.revision, removableCount: jobs.filter(job => job.history.removable).length };
+  }
+  async function removeHistory(input, owner, verifyDependencies) {
+    if (!/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Authenticated operator required', 403);
+    if (!input || input.confirm !== true || Object.keys(input).some(key => !['action', 'id', 'revision', 'confirm'].includes(key))
+        || !['remove', 'clear-finished'].includes(input.action) || !/^[a-f0-9]{64}$/.test(input.revision || '')
+        || (input.action === 'remove' ? !ID.test(input.id || '') : input.id !== undefined)) {
+      throw reject('Confirm an exact history removal and its current revision');
+    }
+    if (active || catalogue.running()) throw reject('A media operation, inspection or cleanup is still active. No history removed.', 409);
+    const lock = { history: true, abort: new AbortController() };
+    active = lock;
+    let removed = 0;
+    try {
+      if (await fs.realpath(config.state) !== config.state) throw reject('Private receipt directory identity changed', 409);
+      const before = await receiptInventory();
+      const selected = input.action === 'remove' ? before.entries.filter(entry => entry.job.id === input.id) : before.entries;
+      if (!selected.length && input.action === 'remove') throw reject('Job history record not found; refresh history', 409);
+      if ((input.action === 'remove' ? selected[0].revision : before.revision) !== input.revision) {
+        throw reject('History changed after confirmation. Refresh before removing records.', 409);
+      }
+      const candidates = selected.filter(entry => !historyReason(entry.job, lock));
+      if (input.action === 'remove' && !candidates.length) throw reject(historyReason(selected[0].job, lock), 409);
+      let protectedCount = selected.length - candidates.length;
+      if (candidates.length) {
+        // Read-only container evidence: history cleanup never stops a process or clears a lock.
+        let containers;
+        try {
+          const { stdout } = await command('docker', ['container', 'ls', '--all', '--format', '{{json .}}'],
+            { timeout: 10000, maxBuffer: 1024 * 1024 });
+          if (typeof stdout !== 'string') throw Error('Container inventory missing');
+          containers = stdout.trim() ? stdout.trim().split(/\r?\n/).map(line => JSON.parse(line)) : [];
+          if (containers.some(row => !row || !/^[a-f0-9]{12,64}$/.test(row.ID || '')
+              || typeof row.Names !== 'string' || !row.Names || typeof row.Labels !== 'string')) {
+            throw Error('Container inventory invalid');
+          }
+        } catch (error) {
+          console.error('Media history container inspection failed:', error.message);
+          throw reject('Processor container inventory could not be confirmed. No history removed.', 503);
+        }
+        const after = await receiptInventory();
+        if (before.revision !== after.revision) throw reject('History changed during inspection; no history removed', 409);
+        await verifyDependencies();
+        for (const entry of candidates) {
+          const job = entry.job;
+          const reason = historyReason(job, lock) || (containers.some(row =>
+            row.Names.split(',').includes(containerName(job.id))
+            || row.Labels.split(',').includes('athena.media.job=' + job.id))
+            ? 'A processor container is still retained for this job. Inspect and settle it separately.' : null);
+          if (reason) {
+            if (input.action === 'remove') throw reject(reason, 409);
+            protectedCount++; continue;
+          }
+          await verifyDependencies();
+          lock.abort.signal.throwIfAborted();
+          const current = await receipt(job.id);
+          if (current.revision !== entry.revision || JSON.stringify(current.stamp) !== JSON.stringify(entry.stamp)) {
+            throw reject('History changed during removal; refresh to inspect the remaining records', 409);
+          }
+          lock.abort.signal.throwIfAborted();
+          await fs.unlink(recordPath(job.id));
+          receiptGeneration++;
+          records.delete(job.id);
+          removed++;
+        }
+        if (removed && process.platform !== 'win32') {
+          const directory = await fs.open(config.state, 'r');
+          try { await directory.sync(); } finally { await directory.close(); }
+        }
+      }
+      return { removed, protected: protectedCount, filesPreserved: true };
+    } catch (error) {
+      if (removed) {
+        console.error('Media history cleanup incomplete:', error.message);
+        throw reject(`History cleanup incomplete: ${removed} records removed. Refresh to inspect remaining history. Files were not removed.`, 503);
+      }
+      throw error;
+    } finally { if (active === lock) active = null; }
   }
   async function authorized(id, owner) {
     if (!/^[a-f0-9]{64}$/.test(owner || '')) throw reject('Authenticated operator required', 403);
@@ -710,16 +824,22 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
     }
     catalogue.close();
   }
-  return { init, start, list, read, cancel, review, preview, gpu, dockerArgs, resolveSource, capabilities,
+  return { init, start, list, read, cancel, review, preview, gpu, dockerArgs, resolveSource, capabilities, removeHistory,
+    receiptExists: async id => {
+      if (!ID.test(id || '')) throw reject('Invalid job identity');
+      try { await regular(recordPath(id)); return true; }
+      catch (error) { if (error.code === 'ENOENT') return false; throw error; }
+    },
+    setHistoryGuard: guard => { historyGuard = guard; },
     enabled: () => enabled, assertEnabled, setEnabled, shutdown,
     validateInput, pin, inspect, trackPlan, catalogue,
     inspectionBusy: () => catalogue.running(), setBatchGuard: guard => { batchPending = guard; } };
 }
 
-async function serve(configFile, token, { port = 9084, host = '0.0.0.0' } = {}) {
+async function serve(configFile, token, { port = 9084, host = '0.0.0.0', workerOptions = {} } = {}) {
   if (!/^[a-f0-9]{64}$/.test(token || '')) throw reject('Media worker needs a private 32-byte token');
   const privateConfig = JSON.parse(await fs.readFile(configFile, 'utf8'));
-  const worker = createWorker(privateConfig);
+  const worker = createWorker(privateConfig, workerOptions);
   const batches = createBatches(privateConfig.state, { worker });
   try { await worker.init(); await batches.init(); }
   catch (error) {
@@ -802,10 +922,19 @@ async function serve(configFile, token, { port = 9084, host = '0.0.0.0' } = {}) 
         }
       }
       else if (req.method === 'GET' && url.pathname === '/jobs') {
-        result = { jobs: await worker.list(owner), capabilities: await worker.capabilities() };
+        result = { ...await worker.list(owner, {}), capabilities: await worker.capabilities() };
       }
       else if (req.method === 'GET' && url.pathname === '/history') {
         result = await worker.list(owner, Object.fromEntries(url.searchParams));
+      }
+      else if (url.pathname === '/history/action') {
+        if (req.method !== 'POST' || req.headers['x-media-confirm'] !== 'true') throw reject('Explicit history confirmation required');
+        let body = '';
+        for await (const chunk of req) {
+          body += chunk;
+          if (Buffer.byteLength(body) > 1024) throw reject('History request exceeds its bound', 413);
+        }
+        result = await batches.removeHistory(JSON.parse(body), owner);
       }
       else if (req.method === 'POST' && url.pathname === '/jobs') {
         let body = '';

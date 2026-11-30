@@ -17,11 +17,20 @@
     accept: 'Apply this exact reviewed output? The current original and output hashes must still match. Any previous file is retained in a private backup beside it. Inspect the downloaded video/subtitles first; automatic checks do not prove subjective quality or subtitle timing.',
     decline: 'Discard only this held output? The original will stay unchanged.',
     cancel: 'Stop only this media job? Its original remains unchanged.',
+    remove: 'Permanently remove only this settled processing history record? Movies, subtitles, backups and all retained files stay unchanged. This cannot be undone.',
+    'clear-finished': 'Permanently clear all removable finished processing history, across every page and filter? Running jobs, pending reviews and unresolved work stay protected. Movies, subtitles, backups and all retained files stay unchanged. This cannot be undone.',
   };
   const bytes = value => Number.isSafeInteger(value) && value >= 0
     ? (value / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' GiB' : 'Unknown';
   function button(label, icon, attributes) {
     return `<button type="button" class="me-icon" aria-label="${escape(label)}" title="${escape(label)}" ${attributes}>${shared.icon(icon)}</button>`;
+  }
+  function historyControls(job) {
+    if (!job.history || !/^[a-f0-9]{64}$/.test(job.history.revision || '')) return '';
+    return job.history.removable === true
+      ? `<button type="button" class="me-icon" data-mp-history="remove" data-mp-id="${escape(job.id)}"
+          data-mp-revision="${escape(job.history.revision)}" aria-label="Remove history: ${escape(job.title)}" title="Permanently remove history only">Remove</button>`
+      : `<small class="me-note">History protected: ${escape(job.history.reason || 'Current settlement evidence unavailable.')}</small>`;
   }
   function controls(row, tab) {
     if (row.missing || !Number.isSafeInteger(row.libraryId) || (row.kind === 'file'
@@ -56,7 +65,7 @@
           ${button('Accept this exact reviewed output', 'test', `data-mp-action="accept" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(result.outputSha256)}"`)}
           ${button('Decline this held output', 'stop', `data-mp-action="decline" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(result.outputSha256)}"`)}` : '';
       return `<article class="mp-job"><header><div><h4>${escape(job.title)}</h4><small>${escape(labels[job.operation] || job.operation)}
-        / ${escape(job.profile)} / ${escape(job.status)}</small></div><div class="mp-controls">${actions}</div></header>
+        / ${escape(job.profile)} / ${escape(job.status)}</small></div><div class="mp-controls">${actions}${historyControls(job)}</div></header>
         ${active(job) ? `<label class="mp-progress"><span>${escape((job.phase || 'preparing').replace(/-/g, ' '))}${Number.isFinite(job.percent) ? ' / ' + escape(job.percent) + '%' : ''}</span>
           <progress max="100"${Number.isFinite(job.percent) ? ` value="${Math.max(0, Math.min(100, job.percent))}"` : ''}></progress></label>` : ''}
         ${result ? `<div class="mp-measured">${video ? `<span>${escape(bytes(result.sourceBytes))}</span><b aria-hidden="true">&rarr;</b>` : ''}
@@ -87,7 +96,10 @@
           container.innerHTML = `<article class="me-card"><header class="mp-header"><div><h4>On-demand processing</h4>
             <p class="me-note">${available ? escape(state.capabilities.profile === 'cpu' ? 'CPU-only worker' : 'Shared NVENC: SDR up to 1080p. CPU-only Dolby Vision remux and subtitles.')
               : configured ? 'Worker evidence unavailable' : 'Configure the private worker in Admin / Integrations / Media'}</p></div>
-            ${configured ? button('Refresh processing jobs', 'refresh', 'data-mp-refresh') : `<a class="me-icon" href="/admin/#integrations/media" aria-label="Configure Media worker">${shared.icon('settings')}</a>`}</header>
+            <div class="mp-controls">${configured ? button('Refresh processing jobs', 'refresh', 'data-mp-refresh') : `<a class="me-icon" href="/admin/#integrations/media" aria-label="Configure Media worker">${shared.icon('settings')}</a>`}
+            ${available && /^[a-f0-9]{64}$/.test(state.historyRevision || '') ? `<button type="button" class="me-icon"
+              data-mp-history="clear-finished" data-mp-revision="${escape(state.historyRevision)}"
+              ${state.removableCount > 0 ? '' : 'disabled'} title="Permanently clear removable records across all history pages">Clear finished</button>` : ''}</div></header>
             <p class="me-note">Idle: no encoding, loaded processing models or scanning jobs. Frost stays unchanged. Active runs may compete for resources.</p>
             <p class="me-note">CPU / 4K60. HEVC HDR retains HDR10/HLG or single-layer DV5/8.1 metadata. HDR to SDR explicitly removes HDR. DV7 to P8.1 drops the enhancement layer; full P4/P7 encoding is unavailable. No HDR GPU.</p>
             <p class="me-feedback" role="status" aria-live="polite">${escape(state.message)}</p>
@@ -99,6 +111,10 @@
           });
           container.querySelectorAll('[data-mp-action]').forEach(control => {
             control.disabled = !available || state.pending || state.receipts.has(control.dataset.mpId + ':' + control.dataset.mpAction);
+          });
+          element.querySelectorAll('[data-mp-history]').forEach(control => {
+            control.disabled = !available || state.pending || state.historyUnknown
+              || control.dataset.mpHistory === 'clear-finished' && !(state.removableCount > 0);
           });
         }
         async function refresh() {
@@ -113,6 +129,8 @@
             }
             state.jobs = data.jobs;
             state.capabilities = data.capabilities;
+            state.historyRevision = data.historyRevision;
+            state.removableCount = data.removableCount;
             for (const [key, id] of state.receipts) {
               if (state.jobs.some(job => job.id === id
                   && ['accepted', 'declined', 'canceled', 'failed'].includes(job.status))) state.receipts.delete(key);
@@ -130,6 +148,45 @@
           if (event.target.closest('[data-mp-refresh]')) { await refresh(); return; }
           const start = event.target.closest('[data-mp-start]');
           const action = event.target.closest('[data-mp-action]');
+          const history = event.target.closest('[data-mp-history]');
+          if (history) {
+            if (history.disabled || state.pending || state.historyUnknown) return;
+            const input = { action: history.dataset.mpHistory, revision: history.dataset.mpRevision,
+              ...(history.dataset.mpId ? { id: history.dataset.mpId } : {}), confirm: true };
+            if (!confirmImpl(confirmations[input.action])) return;
+            state.pending = true; paint();
+            try {
+              const token = await csrfToken?.();
+              if (!token) throw new Error('CSRF authorization unavailable; nothing was submitted.');
+              const response = await fetchImpl('/api/curator/processing/history/action', {
+                method: 'POST', credentials: 'same-origin', redirect: 'error',
+                headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
+                body: JSON.stringify(input), signal: AbortSignal.timeout(30000),
+              });
+              const receipt = await response.json();
+              if (!response.ok) {
+                if (response.status === 409 || response.status === 400) {
+                  state.message = (receipt.error || 'History removal refused.') + ' Refresh history before another cleanup.';
+                  return;
+                }
+                throw new Error(receipt.error || 'History removal not confirmed.');
+              }
+              if (!Number.isSafeInteger(receipt.removed) || receipt.removed < 0
+                  || !Number.isSafeInteger(receipt.protected) || receipt.protected < 0 || receipt.filesPreserved !== true
+                  || input.action === 'remove' && (receipt.removed !== 1 || receipt.protected !== 0)) {
+                throw new Error('No valid history removal receipt was returned.');
+              }
+              state.message = `${receipt.removed} history records permanently removed; ${receipt.protected} protected. All files preserved.`;
+            } catch (error) {
+              state.historyUnknown = true;
+              state.message = error.message + ' No automatic retry. Refresh and inspect history; reload the page before another cleanup.';
+            } finally {
+              state.pending = false;
+              await refresh();
+              element.dispatchEvent?.(new Event('media-history-changed'));
+            }
+            return;
+          }
           if ((!start && !action) || (start || action).disabled || state.pending) return;
           const key = start ? start.dataset.mpStart : action.dataset.mpId + ':' + action.dataset.mpAction;
           if (state.receipts.has(key)) return;
@@ -183,7 +240,7 @@
       },
     };
   }
-  const api = { controls, renderJobs, createController };
+  const api = { controls, historyControls, renderJobs, createController };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXMediaProcessing = api;
 })(typeof window !== 'undefined' ? window : globalThis);

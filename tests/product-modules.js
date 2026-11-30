@@ -515,6 +515,8 @@ function admissionCases(lifecycle) {
   assert.equal(policy('/api/curator/processing/batches/action', 'POST', { action: 'resume' }).installedOnly, false);
   assert.equal(policy('/api/curator/overview').installedOnly, false, 'disabled modules cannot keep provider polling active');
   assert.equal(policy('/api/curator/processing/history').installedOnly, true, 'disabled modules retain inspection and cancellation');
+  assert.equal(policy('/api/curator/processing/history/action', 'POST', { action: 'clear-finished' }).installedOnly, true,
+    'Disabled Media retains explicit history cleanup without enabling processing');
   assert.equal(policy('/api/architecture/topology').id, 'architecture');
   assert.equal(policy('/api/architecture/ollama'), null);
   assert.equal(policy('/api/admin/architecture/bindings/unifi'), null);

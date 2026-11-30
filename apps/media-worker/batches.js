@@ -72,24 +72,34 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
     const today = localClock(state.policy, now()).day;
     return state.started.filter(time => localClock(state.policy, time).day === today).length;
   }
-  function view(batch) {
+  async function view(batch) {
     return { id: batch.id, requestId: batch.requestId, operation: batch.operation, createdAt: batch.createdAt,
       paused: batch.paused, mode: batch.mode, message: batch.message || null,
-      items: batch.items.map(item => ({ id: item.id, title: item.input.title, status: item.status,
+      items: await Promise.all(batch.items.map(async item => ({ id: item.id, title: item.input.title, status: item.status,
         identity: item.input.identity || null,
-        jobId: item.jobId || null, message: item.message?.slice(0, 160) || null })),
+        jobId: item.jobId || null, message: item.message?.slice(0, 160) || null,
+        historyRemoved: Boolean(item.jobId && worker.receiptExists && !await worker.receiptExists(item.jobId)) }))),
       counts: batch.items.reduce((counts, item) => {
         counts[item.status] = (counts[item.status] || 0) + 1; return counts;
       }, {}) };
   }
-  function inventory(page = 1) {
+  async function inventory(page = 1) {
     return { schemaVersion: 1, policy: state.policy, policySha256: crypto.createHash('sha256')
       .update(JSON.stringify(state.policy)).digest('hex'),
     usedToday: usedToday(), inWindow: inWindow(state.policy, now()),
     overrideUntil: state.overrideUntil, schedulerError: fault,
     running: state.batches.flatMap(batch => batch.items).filter(item => item.status === 'running').length,
     totalBatches: state.batches.length, page, pageSize: 1,
-    batches: state.batches.slice().reverse().slice(page - 1, page).map(view) };
+    batches: await Promise.all(state.batches.slice().reverse().slice(page - 1, page).map(view)) };
+  }
+  function historyReason(job) {
+    if (!state || closed || fault) return 'Batch scheduling state needs inspection and explicit recovery before history removal.';
+    const unresolved = new Set(['queued', 'submitting', 'running', 'blocked', 'review']);
+    if (state.batches.some(batch => batch.items.some(item => unresolved.has(item.status)
+        && (item.jobId === job.id || item.input.source === job.source?.provider && item.input.operation === job.operation)))) {
+      return 'Unresolved batch work depends on this file and operation. Settle or cancel it before removing history.';
+    }
+    return null;
   }
   function schedule() {
     clearTimeout(timer);
@@ -156,6 +166,7 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
     schedule();
   }
   async function init() {
+    worker.setHistoryGuard?.(historyReason);
     worker.setBatchGuard?.(() => state?.batches.some(batch => !batch.paused && batch.items.some(item =>
       ['queued', 'running', 'submitting'].includes(item.status))) || false);
     await fs.mkdir(stateDirectory, { recursive: true, mode: 0o700 });
@@ -343,6 +354,21 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
     });
   }
   return { init, preview, submit, action,
+    removeHistory: (input, owner) => locked(async () => {
+      authorize(owner);
+      if (!state || closed || fault) throw reject('Batch state needs explicit recovery before history removal', 409);
+      let expected = JSON.stringify(state);
+      const verify = async () => {
+        if (await fs.readFile(file, 'utf8') !== expected) throw reject('Batch state changed; no further history removed', 409);
+      };
+      await verify();
+      if (await refreshReceipts()) {
+        await verify();
+        await save();
+        expected = JSON.stringify(state);
+      }
+      return worker.removeHistory(input, owner, verify);
+    }),
     start: (input, owner) => locked(async () => {
       worker.assertEnabled?.();
       authorize(owner);
