@@ -1,4 +1,4 @@
-import { widgetIconButton } from './widgetIcons.js?v=5';
+import { widgetIconButton } from './widgetIcons.js?v=4';
 import './calendarConfig.js?v=1';
 
 export function calendarPresentationIntent(text) {
@@ -104,9 +104,12 @@ export function createCalendarWidget(options = {}) {
     }
     notice('Prepared in Frost. Review and send.');
   }
-  const settingsButton = widgetIconButton('Calendar settings', 'settings', () => {
+  const settingsButton = node('button', 'frost-native-icon-button', '\u2699');
+  settingsButton.type = 'button'; settingsButton.title = 'Calendar settings';
+  settingsButton.setAttribute('aria-label', 'Calendar settings');
+  settingsButton.addEventListener('click', () => {
     renderSettings(); settingsDialog.showModal(); settingsButton.setAttribute('aria-expanded', 'true');
-  }, doc);
+  });
   settingsButton.setAttribute('aria-haspopup', 'dialog');
   settingsButton.setAttribute('aria-expanded', 'false');
   settingsDialog.addEventListener('close', () => {
