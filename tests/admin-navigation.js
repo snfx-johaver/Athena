@@ -612,17 +612,38 @@ test('brand button uses the blue asset and owns site and logout actions', () => 
 });
 
 test('public and Admin headers use one shared navigation contract', () => {
+  const navigation = fs.readFileSync(path.join(root, 'public', 'ui', 'animations.js'), 'utf8');
+  const rendered = [];
   for (const source of [publicHtml, html]) {
     assert.match(source, /class="[^"]*snfx-nav-shell/);
     assert.match(source, /class="[^"]*snfx-nav-brand/);
     assert.match(source, /class="[^"]*snfx-nav-links/);
     assert.match(source, /class="[^"]*snfx-nav-controls/);
+    assert.match(source, /class="nav-controls snfx-nav-controls">\s*<script src="\/ui\/animations\.js\?v=4"><\/script>/);
+    assert.match(source, /src="\/js\/frost\/homeThemeSelector\.js\?v=3"/);
+    const host = {};
+    let auxiliary;
+    vm.runInNewContext(navigation, {
+      document: { currentScript: { closest: () => host },
+        body: { insertAdjacentHTML: (_position, value) => { auxiliary = value; } } },
+      window: {},
+    });
+    rendered.push(host.innerHTML);
+    assert.match(auxiliary, /id="homeThemeSelector"[^>]+popover/);
+    assert.match(auxiliary, /<audio id="bgMusic" preload="none"><\/audio>/);
+    assert.doesNotMatch(source, /id="(?:themeToggle|jellyToggle|musicToggle)"/,
+      'page templates must not fork the shared controls');
   }
-  const header = html.match(/<header class="admin-topbar snfx-nav-shell">([\s\S]*?)<\/header>/);
-  assert(header, 'shared Admin header is missing');
-  for (const id of ['jellyToggle', 'bubbleToggle', 'snowToggle', 'themeToggle', 'musicToggle']) {
-    assert(header[1].includes(`id="${id}"`), `${id} must be inside the Admin header`);
-    assert.strictEqual((html.match(new RegExp(`id="${id}"`, 'g')) || []).length, 1, `${id} must be unique`);
+  assert.strictEqual(rendered[0], rendered[1]);
+  assert.deepStrictEqual([...rendered[0].matchAll(/<button id="([^"]+)"/g)].map(match => match[1]),
+    ['themeSelectorToggle', 'jellyToggle', 'bubbleToggle', 'snowToggle', 'codeRainToggle', 'musicToggle']);
+  assert.doesNotMatch(rendered[0], /id="themeToggle"/);
+  for (const id of ['themeSelectorToggle', 'jellyToggle', 'bubbleToggle', 'snowToggle', 'codeRainToggle', 'musicToggle']) {
+    assert.strictEqual((rendered[0].match(new RegExp(`id="${id}"`, 'g')) || []).length, 1, `${id} must be unique`);
+  }
+  for (const source of [js, fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8')]) {
+    assert.match(source, /window\.SNFXNavigation\.init\(/);
+    assert.doesNotMatch(source, /SNFXEffects\.init|SNFXTheme\.init|musicToggle\.addEventListener|toggleBtn\.addEventListener/);
   }
   assert.match(navigationCss, /\.snfx-nav-links\s*\{[^}]*justify-content:\s*flex-start/);
   assert.match(navigationCss, /\.snfx-nav-links > a:hover,\s*\.snfx-nav-links > a\.active/);
@@ -753,7 +774,6 @@ async function checkSplitDefaults() {
   assert.strictEqual(nodes['set-default-coderain'].value, 'on');
   passed++;
   console.log('  ✓ moved Theme controls load/save/reload values, retain profiles and runtime defaults, and surface failures');
-  console.log(`\n${passed} admin navigation checks passed.`);
 }
 async function checkDatabaseStorage() {
   const route = server.match(/app\.get\('\/api\/admin\/db-stats', requireAuth, (async \(req, res\) => \{[\s\S]*?\n\})\);/);
@@ -901,5 +921,89 @@ async function checkDatabaseSettingsRetention() {
   passed++;
   console.log('  ✓ reorganized settings retain all stored fields, masked secrets, independent report access and unsaved values; failed reads cannot overwrite them');
 }
-checkAppearanceNavigation().then(checkDatabaseStorage).then(checkDatabaseSettingsRetention).then(checkSplitDefaults)
+async function checkSharedNavigationRuntime() {
+  const source = fs.readFileSync(path.join(root, 'public', 'ui', 'animations.js'), 'utf8');
+  const events = {};
+  const emitted = [];
+  const storage = new Map([['snfx-jelly', 'false']]);
+  const canvasContext = new Proxy({}, { get: (_target, key) =>
+    key === 'createRadialGradient' || key === 'createLinearGradient'
+      ? () => ({ addColorStop() {} }) : () => {} });
+  function node() {
+    const classes = new Set();
+    return {
+      listeners: {}, dataset: {}, style: {}, children: [], paused: true,
+      classList: {
+        add: value => classes.add(value), remove: value => classes.delete(value),
+        contains: value => classes.has(value),
+        toggle(value, on) { if (on ?? !classes.has(value)) classes.add(value); else classes.delete(value); },
+      },
+      addEventListener(name, fn) { this.listeners[name] = fn; },
+      append(...children) { this.children.push(...children); },
+      appendChild(child) { this.children.push(child); },
+      replaceChildren(...children) { this.children = children; },
+      removeAttribute(name) { delete this[name]; },
+      getContext: () => canvasContext,
+      load() {}, play() { this.paused = false; return Promise.resolve(); },
+      pause() { this.paused = true; },
+    };
+  }
+  const nodes = Object.fromEntries(['jellyToggle', 'bubbleToggle', 'snowToggle',
+    'codeRainToggle', 'musicToggle', 'bgMusic', 'songSelector', 'songList'].map(id => [id, node()]));
+  const themeOptions = [];
+  const rainOptions = [];
+  let resolveSongs;
+  const songResponse = new Promise(resolve => { resolveSongs = resolve; });
+  const window = {
+    innerWidth: 390, innerHeight: 844,
+    addEventListener(name, fn) { events[name] = fn; },
+    dispatchEvent(event) { emitted.push(event); },
+    SNFXTheme: { init(options) { themeOptions.push(options); return { get: () => options.defaultTheme }; } },
+    SNFXCodeRain: { init: options => rainOptions.push(options) },
+  };
+  const context = {
+    window, performance: { now: () => 0 }, requestAnimationFrame() {},
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } },
+    localStorage: { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, String(value)) },
+    document: {
+      currentScript: { closest: () => null }, createElement: node, body: node(),
+      getElementById: id => nodes[id] || null, addEventListener() {},
+    },
+    fetch: () => songResponse, console,
+  };
+  vm.runInNewContext(source, context);
+  const defaults = Promise.resolve({ theme: 'auto', jellyfish: true, bubbles: true, snowflakes: false, coderain: true, music: 'off' });
+  window.SNFXNavigation.init(defaults);
+  window.SNFXNavigation.init(defaults);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(themeOptions.length, 1, 'reinitializing must not duplicate listeners or renderers');
+  assert.strictEqual(window.snfxTheme.get(), 'auto', 'the widget uses the same theme manager on both pages');
+  assert.strictEqual(storage.get('snfx-theme-default'), 'auto');
+  assert.strictEqual(themeOptions[0].toggleBtn, undefined, 'no independent color-mode toggle is bound');
+  assert.strictEqual(nodes.jellyToggle.classList.contains('active'), false, 'local jellyfish preference wins over site defaults');
+  assert.strictEqual(nodes.bubbleToggle.classList.contains('active'), true);
+  assert.strictEqual(rainOptions[0].defaultEnabled, true);
+  nodes.jellyToggle.listeners.click();
+  assert.strictEqual(storage.get('snfx-jelly'), 'true');
+  assert.strictEqual(emitted.at(-1).type, 'snfx-jellyfish-toggle');
+  assert.strictEqual(emitted.at(-1).detail, true, 'the shared control updates the real scene event');
+  nodes.bubbleToggle.listeners.click();
+  nodes.snowToggle.listeners.click();
+  assert.strictEqual(nodes.bubbleToggle.classList.contains('active'), false);
+  assert.strictEqual(nodes.snowToggle.classList.contains('active'), true);
+  events['snfx:music-catalogue']({ detail: ['new.mp3'] });
+  resolveSongs({ ok: true, json: async () => ['stale.mp3'] });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.strictEqual(nodes.songList.children[0].dataset.song, 'new.mp3', 'an in-flight initial catalogue cannot resurrect a removed track');
+  assert.strictEqual(nodes.bgMusic.paused, true, 'catalogue changes never start music');
+  events['snfx:music-catalogue']({ detail: [] });
+  assert.strictEqual(nodes.songList.children.length, 0);
+  assert.strictEqual(nodes.bgMusic.src, undefined, 'removing the final track clears the player');
+  nodes.bgMusic.listeners.ended();
+  assert.strictEqual(nodes.bgMusic.src, undefined, 'an empty catalogue cannot request an undefined track');
+  passed++;
+  console.log('  ✓ shared runtime binds theme/effects once, honors preferences and refreshes music without stale tracks or autoplay');
+}
+checkAppearanceNavigation().then(checkDatabaseStorage).then(checkDatabaseSettingsRetention).then(checkSplitDefaults).then(checkSharedNavigationRuntime)
+  .then(() => console.log(`\n${passed} admin navigation checks passed.`))
   .catch(error => { console.error(error); process.exitCode = 1; });
