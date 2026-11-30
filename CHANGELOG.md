@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.79.1](https://github.com/snfx-johaver/Athena/compare/v5.79.0...v5.79.1) (2026-11-30)
+
+
+### Fixed
+
+* **media:** unify safe cleanup controls and animated statuses ([76032fb](https://github.com/snfx-johaver/Athena/commit/76032fbd590dfbb176a103d807a57bc98f40c32d))
+
 ## [5.79.0](https://github.com/snfx-johaver/Athena/compare/v5.78.1...v5.79.0) (2026-11-30)
 
 
