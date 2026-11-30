@@ -43,6 +43,7 @@ const path = require('path');
 const vm = require('vm');
 
 const ROOT = path.join(__dirname, '..');
+const COMMUNICATION_CONFIG = require('../public/js/communication/config');
 
 let pass = 0, fail = 0;
 function ok(cond, name, detail) {
@@ -155,6 +156,7 @@ function bind(sections, elements) {
   const sandbox = {
     sections,
     hasRichText,
+    window: { SNFXCommunication: COMMUNICATION_CONFIG },
     document: {
       getElementById: id => elements[id] || null,
     },
@@ -255,7 +257,7 @@ ok(typeof FIELDS_SRC === 'string' && FIELDS_SRC.includes('sectionFields'),
 let sectionFields = () => { throw new Error('not lifted'); };
 let SECTION_FIELDS = {};
 if (FIELDS_SRC) {
-  const sandbox = {};
+  const sandbox = { window: { SNFXCommunication: COMMUNICATION_CONFIG } };
   vm.createContext(sandbox);
   vm.runInContext(FIELDS_SRC + '\nthis.fn = sectionFields; this.map = SECTION_FIELDS;', sandbox);
   sectionFields = sandbox.fn;
@@ -298,6 +300,11 @@ if (FIELDS_SRC) {
   const kom = sectionFields('page-1737000000001', 'kometa');
   ok(kom.title === false && kom.body === false,
     'the same holds for kometa');
+  for (const template of COMMUNICATION_CONFIG.templates) {
+    const fields = sectionFields('page-communication', template);
+    ok(fields.title === false && fields.body === false,
+      `${template} renders its own content without unused rich-text fields`);
+  }
 
   // Everything else keeps both fields.
   const custom = sectionFields('page-1737000000002', 'text');
@@ -393,6 +400,7 @@ function buildSections(opts) {
     'ce-about-company': 'Example',
   };
   const sandbox = {
+    window: { SNFXCommunication: COMMUNICATION_CONFIG },
     document: {
       getElementById(id) {
         if (!Object.hasOwn(aboutFields, id)) throw new Error(`Unexpected section field: ${id}`);

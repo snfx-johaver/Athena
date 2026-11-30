@@ -236,7 +236,7 @@ export async function mountAccountsAdmin(host, options = {}) {
   try { await refresh(); } catch (error) { status.textContent = error.message; }
   const appleAuthHost = document.createElement('div');
   root.append(appleAuthHost);
-  const { mountAppleAuthAdmin } = await import('./appleAdmin.js');
+  const { mountAppleAuthAdmin } = await import('./appleAdmin.js?v=1');
   const appleAuth = await mountAppleAuthAdmin(appleAuthHost, { ...options,
     endpoint: options.appleAuthEndpoint || '/api/admin/communication/apple-auth' });
   return { refresh, stop() { stopped = true; appleAuth.stop(); root.remove(); } };
