@@ -1299,7 +1299,7 @@ app.get(['/', '/index.html'], (req, res) => {
 });
 
 app.use(createMusicAdmission(() => instancePresentationSettings?.music));
-app.use('/uploads/wake', requireAuth);
+app.use('/uploads/wake', sessionGuard.requireAuth);
 const { createBuiltInAssetAliases, includeAssetAliases } = require('./lib/builtInAssetAliases');
 app.use(createBuiltInAssetAliases(path.join(__dirname, 'public')));
 app.use(express.static(path.join(__dirname, 'public'), {

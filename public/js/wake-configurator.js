@@ -185,7 +185,7 @@
   }
 
   async function validateModel(buffer) {
-    const module = await import('/js/frost/WakeWordDetector.js?v=14');
+    const module = await import('/js/frost/WakeWordDetector.js?v=15');
     await module.validateCustomWakeModel(buffer);
   }
   async function upload(file) {

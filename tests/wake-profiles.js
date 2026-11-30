@@ -154,8 +154,32 @@ async function fixture(t, options = {}) {
     return request('/admin/config', { method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ config, triggerMode: 'speech-then-confirm', preListenerSilenceMs: '', ...extra }) });
   }
-  return { request, save, values, directory };
+  return { request, save, values, directory, app, origin };
 }
+
+test('model files use the real session guard before public static admission without a startup forward reference', async t => {
+  const f = await fixture(t);
+  const uploaded = await f.request('/admin/models', { method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream', 'X-Upload-Name': 'private.onnx' },
+    body: modelFixture() });
+  const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const admission = source.match(/^app\.use\('\/uploads\/wake',[^\n]+$/m);
+  assert.ok(admission);
+  assert.ok(admission.index < source.indexOf('app.use(express.static('));
+  f.app.use('/uploads/wake', (req, _res, next) => {
+    if (req.headers.authorization === 'fixture') req.session = { authenticated: true, createdAt: Date.now() };
+    next();
+  });
+  require('node:vm').runInNewContext(admission[0], {
+    app: f.app, sessionGuard: require('../lib/sessionGuard'),
+  });
+  f.app.use('/uploads', express.static(f.directory));
+  const url = new URL(uploaded.data.model.url, f.origin);
+  assert.equal((await fetch(url)).status, 401);
+  const authenticated = await fetch(url, { headers: { Authorization: 'fixture' } });
+  assert.equal(authenticated.status, 200);
+  assert.equal(Buffer.from(await authenticated.arrayBuffer()).compare(modelFixture()), 0);
+});
 
 test('authenticated settings save/readback is atomic and preserves unrelated identity/integration state', async t => {
   const f = await fixture(t);
