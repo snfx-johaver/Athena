@@ -446,6 +446,25 @@
   // over the rendered UI. See the "Fill custom page content" pass below.
   const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart']);
 
+  function prependNavigationImage(link, section) {
+    const url = window.SNFXNavigationImages.imageFor(section);
+    if (!url) return;
+    const image = document.createElement('img');
+    image.className = 'nav-item-image';
+    image.src = url;
+    image.alt = '';
+    image.width = 22;
+    image.height = 22;
+    image.decoding = 'async';
+    image.draggable = false;
+    image.setAttribute('aria-hidden', 'true');
+    image.addEventListener('error', () => {
+      console.warn('[NAV] Menu image could not be loaded:', url);
+      image.remove();
+    }, { once: true });
+    link.prepend(image);
+  }
+
   // `command` is a stable stored template key used by existing sections,
   // routes and saved navigation. Display names do not change those keys.
   function sectionDisplayLabel(section) {
@@ -676,6 +695,7 @@
         const a = document.createElement('a');
         a.href = '#' + section.id;
         a.textContent = sectionDisplayLabel(section);
+        prependNavigationImage(a, section);
         a.dataset.sectionId = section.id;
         if (section.authOnly) {
           a.classList.add('nav-admin', 'hidden');
@@ -689,6 +709,7 @@
         const a = document.createElement('a');
         a.href = '#' + section.id;
         a.textContent = sectionDisplayLabel(section);
+        prependNavigationImage(a, section);
         a.dataset.sectionId = section.id;
         if (section.authOnly) {
           a.classList.add('mobile-admin', 'hidden');

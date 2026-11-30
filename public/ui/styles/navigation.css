@@ -104,6 +104,20 @@
   transition: opacity 300ms ease, text-shadow 300ms ease;
 }
 
+.snfx-nav-links > a:not(.hidden):has(.nav-item-image),
+.mobile-menu a:not(.hidden):has(.nav-item-image) {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.nav-item-image {
+  flex: 0 0 22px;
+  width: 22px;
+  height: 22px;
+  object-fit: contain;
+  vertical-align: middle;
+}
+
 .snfx-nav-links > a::after {
   content: '';
   position: absolute;

@@ -57,6 +57,7 @@ function fullSection() {
     authOnly: false,
     sortOrder: 3,
     template: 'contact',
+    navImage: '/images/agents/envoy.png',
     title: '<p>Contact</p>',
     body: '<p>Say hello.</p>',
     email: 'joris@example.com',
@@ -144,6 +145,23 @@ function fakeRes() {
   }, 0).section;
   ok(heart.authOnly && heart.visible && heart.sortOrder === 7 && heart.id === 'my-household',
     'Home keeps the configured section ID, visibility and order but cannot be made public');
+  const nav = '/images/agents/grid-tag.png';
+  const storedNav = { ...fullSection(), navImage: nav };
+  ok(contentSections.sanitizeSection(contentSections.mergeSectionPatch(storedNav, { title: 'Updated' }), 0).section.navImage === nav,
+    'saving section text preserves its menu image');
+  ok(contentSections.sanitizeContent({ sections: [fullSection()] }, { sections: [storedNav] }).content.sections[0].navImage
+    === fullSection().navImage, 'an explicitly selected menu image replaces the old selection');
+  const oldClient = fullSection();
+  delete oldClient.navImage;
+  ok(contentSections.sanitizeContent({ sections: [oldClient] }, { sections: [storedNav] }).content.sections[0].navImage === nav,
+    'an older whole-document editor cannot erase the stored menu image');
+  ok(contentSections.sanitizeSection({ ...storedNav, navImage: '' }, 0).section.navImage === '',
+    'removing an image persists an explicit empty selection');
+  for (const navImage of ['javascript:alert(1)', '//elsewhere/image.png', '/images/agents/../secret.png',
+    '/images/agents/%2e%2e.png', '/images/agents/image.svg', '/uploads/other.png', null, 1]) {
+    ok(contentSections.sanitizeSection({ ...storedNav, navImage }, 0).errors.some(error => error.field === 'navImage'),
+      'unsafe or out-of-library menu image is rejected: ' + JSON.stringify(navImage));
+  }
 
   // 2. ONE SANITISER, PROVEN.
   console.log('\n2. both routes sanitise identically');

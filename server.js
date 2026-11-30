@@ -5466,6 +5466,7 @@ const { listUploadedAssets, INSTANCE_ASSET_NAME } = require('./lib/instanceMedia
 for (const [route, kind, directory] of [
   ['/models/:assetName', 'model', 'models'],
   ['/images/:assetName', 'texture', 'textures'],
+  ['/images/agents/:assetName', 'navigation', 'agents'],
 ]) {
   app.get(route, (req, res, next) => {
     const name = req.params.assetName;
