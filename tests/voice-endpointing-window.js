@@ -59,7 +59,8 @@ const read = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 const VC = read('public/js/frost/VoiceController.js');
 const CONFIG_JS = read('public/js/frost/config.js');
 const SERVER = read('server.js');
-const ADMIN_HTML = read('public/admin/index.html');
+const ADMIN_HTML = read('public/admin/index.html')
+  .replace(/<span data-assistant-name>([^<]*)<\/span>/g, '$1');
 const ADMIN_JS = read('public/js/admin.js');
 const TUNING = read('lib/voiceTuning.js');
 
