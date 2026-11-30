@@ -832,6 +832,7 @@ function nativeBrowserHostFixture(options = {}, mutate = source => source) {
   };
   let listener;
   const context = vm.createContext({
+    assistantText: require('../public/js/frost/persona').displayText,
     window: {
       SNFXNativeAgentModeEnabled: options.native !== false,
       addEventListener(name, callback) {
@@ -937,6 +938,7 @@ test('native launcher executes the shipped handler without changing chat draft o
   const events = [];
   const draft = { value: 'Keep my unsent draft' };
   const context = {
+    assistantText: require('../public/js/frost/persona').displayText,
     window: { SNFXNativeAgentModeEnabled: true, SNFXNativeBrowser: { mount: () => ({
       open: async value => { opened = value; return { dashboards: [] }; }, close() {}, unavailable: message => { throw new Error(message); },
     }) }, addEventListener: (_event, fn) => { listener = fn; },
