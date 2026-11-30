@@ -1,10 +1,12 @@
-.social-view-nav, .si-tabs {
+.social-console > * { min-width: 0; }
+.social-view-link { text-decoration: none; }
+.si-tabs {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin: 20px 0 28px;
 }
-.social-view-link, .si-tab, .si-button {
+.si-tab, .si-button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -20,16 +22,16 @@
   touch-action: manipulation;
   transition: background-color .18s, border-color .18s, box-shadow .18s;
 }
-.social-view-link:hover, .si-tab:hover, .si-button:hover {
+.si-tab:hover, .si-button:hover {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 12%, var(--bg));
 }
-.social-view-link[aria-current="page"], .si-tab[aria-current="page"] {
+.si-tab[aria-current="page"] {
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 20%, var(--bg));
   box-shadow: 0 0 24px color-mix(in srgb, var(--accent) 15%, transparent);
 }
-.social-view-nav :focus-visible, .social-insights :focus-visible {
+.social-insights :focus-visible {
   outline: 2px solid var(--accent2, var(--accent));
   outline-offset: 4px;
 }
@@ -127,7 +129,6 @@
   .si-toolbar { align-items: flex-start; }
   .si-controls { width: 100%; }
   .si-controls select { flex: 1; }
-  .social-view-link { flex: 1; padding-inline: 12px; }
   .si-tabs { gap: 5px; }
   .si-tab { padding: 8px 11px; }
 }
