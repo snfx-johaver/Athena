@@ -47,7 +47,9 @@
 @keyframes me-status-spin { to { transform: rotate(360deg); } }
 @keyframes me-status-pulse { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) {
-  .media-executive .me-status-icon, .custom-body--kometa .me-status-icon { animation: none; }
+  .media-executive .me-status-icon, .custom-body--kometa .me-status-icon,
+  .media-executive [data-status="active"] > .me-status-icon,
+  .custom-body--kometa .me-status[data-status="active"] > .me-status-icon { animation: none; }
 }
 .media-executive.mp-cleanup-dialog { max-width: min(520px, 90vw); color: var(--text); background: var(--surface-raised); border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
 .media-executive.mp-cleanup-dialog:not([open]) { display: none; }

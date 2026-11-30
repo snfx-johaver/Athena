@@ -248,6 +248,16 @@ async function main() {
     assert.doesNotMatch(css, /(?:^|[;{])\s*--(?:muted|text|bg)\s*:/, 'Media must not shadow shared theme tokens');
     assert.match(css, /prefers-reduced-motion: reduce/);
     assert.match(css, /\.me-status-icon \{ animation: none;/);
+    const reducedMotion = css.match(/@media \(prefers-reduced-motion: reduce\) \{([\s\S]*?)\n\}/);
+    assert(reducedMotion, 'Status motion must have a reduced-motion override');
+    const stoppedSelectors = new Set([...reducedMotion[1].matchAll(/([^{}]+)\{[^{}]*animation: none;/g)]
+      .flatMap(rule => rule[1].split(',').map(selector => selector.trim())));
+    for (const rule of css.replace(reducedMotion[0], '').matchAll(/([^{}]+)\{[^{}]*animation: me-status-[^;]+;/g)) {
+      for (const selector of rule[1].split(',').map(value => value.trim())) {
+        assert(stoppedSelectors.has(selector),
+          'Reduced motion must override the exact animated selector specificity: ' + selector);
+      }
+    }
     for (const [state, kind] of [['running', 'active'], ['accepted', 'complete'], ['failed', 'warning'], ['review', 'waiting']]) {
       const markup = view.status(state, '<' + state + '>');
       assert.match(markup, new RegExp('data-status="' + kind + '"'));
