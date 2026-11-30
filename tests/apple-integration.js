@@ -366,7 +366,10 @@ test('grouped Admin UI reuses a discovered application and completes explicit de
   const dependency = "import('./appleAdmin.js')";
   assert.equal(raw.includes(dependency), true, 'test substitution targets only the unrelated child component');
   const stub = 'data:text/javascript,' + encodeURIComponent('export async function mountAppleAuthAdmin(){return {stop(){}}}');
-  const source = raw.replace(dependency, `import(${JSON.stringify(stub)})`);
+  const identityUrl = 'data:text/javascript;base64,' + Buffer.from(fs.readFileSync(
+    require('node:path').join(__dirname, '..', 'public', 'js', 'frost', 'identity.js'), 'utf8')).toString('base64');
+  const source = raw.replace(dependency, `import(${JSON.stringify(stub)})`)
+    .replace(/'\.\.\/frost\/identity\.js\?v=\d+'/, JSON.stringify(identityUrl));
   const { mountAccountsAdmin } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   let reuse = 0, polls = 0;
   const view = await mountAccountsAdmin(host, { headers: async () => ({ 'X-CSRF-Token': 'fixture-csrf' }),

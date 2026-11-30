@@ -15,7 +15,7 @@ export async function mountAccountsAdmin(host, options = {}) {
   const heading = document.createElement('h3');
   heading.textContent = 'Connected personal accounts';
   const note = document.createElement('p');
-  note.textContent = 'Reuse existing application registrations where supported; connect only to grant selected services. Athena stores its provider credentials encrypted in the Admin database. Frost tools/widgets use these same services through OpenClaw. Native tokens are never imported or changed.';
+  note.textContent = assistantText('Reuse existing application registrations where supported; connect only to grant selected services. Athena stores its provider credentials encrypted in the Admin database. Frost tools/widgets use these same services through OpenClaw. Native tokens are never imported or changed.');
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
@@ -241,3 +241,5 @@ export async function mountAccountsAdmin(host, options = {}) {
     endpoint: options.appleAuthEndpoint || '/api/admin/communication/apple-auth' });
   return { refresh, stop() { stopped = true; appleAuth.stop(); root.remove(); } };
 }
+import { assistantText } from '../frost/identity.js?v=4';
+

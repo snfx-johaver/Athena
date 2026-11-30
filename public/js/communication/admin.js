@@ -12,9 +12,9 @@ export async function mountCommunicationAdmin(host, options) {
   if (legacyTodoTemplate) legacyTodo.append(legacyTodoTemplate.content.cloneNode(true));
   const native = doc.createElement('details');
   const nativeSummary = doc.createElement('summary');
-  nativeSummary.textContent = 'Shared Frost widget connection';
+  nativeSummary.textContent = assistantText('Shared Frost widget connection');
   const nativeNote = doc.createElement('p');
-  nativeNote.textContent = 'Pages use Athena services directly; Frost widgets reach the same accounts through the stock OpenClaw plugin snfx-communication. Reuse existing provider registrations and connections where supported. This bridge credential is generated locally, not a new Google or Microsoft API key. Rotation revokes the previous bridge connection.';
+  nativeNote.textContent = assistantText('Pages use Athena services directly; Frost widgets reach the same accounts through the stock OpenClaw plugin snfx-communication. Reuse existing provider registrations and connections where supported. This bridge credential is generated locally, not a new Google or Microsoft API key. Rotation revokes the previous bridge connection.');
   const nativeState = doc.createElement('p');
   nativeState.setAttribute('role', 'status');
   const nativeForm = doc.createElement('form');
@@ -46,7 +46,7 @@ export async function mountCommunicationAdmin(host, options) {
       const result = await bridge('/rotate', { confirmation: nativeConfirmation.value });
       privateConfig.value = JSON.stringify({ origin: window.location.origin, token: result.token }, null, 2);
       privateConfig.hidden = false; nativeConfirmation.value = '';
-      nativeState.textContent = result.warning + ' Enable communication_read only for the existing authorized personal Frost agent. Sending or changing records requires explicit review in the shared widget; an AI-supplied confirmation does not authorize it.';
+      nativeState.textContent = result.warning + assistantText(' Enable communication_read only for the existing authorized personal Frost agent. Sending or changing records requires explicit review in the shared widget; an AI-supplied confirmation does not authorize it.');
     } catch (error) { nativeState.textContent = error.message; }
     finally { rotate.disabled = false; }
   });
@@ -107,3 +107,5 @@ export async function mountCommunicationAdmin(host, options) {
     } catch (error) { legacyTodoNote.textContent = 'Existing native To Do setup could not be loaded: ' + error.message; }
   }
 }
+import { assistantText } from '../frost/identity.js?v=4';
+
