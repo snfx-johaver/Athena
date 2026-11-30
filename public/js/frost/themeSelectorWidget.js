@@ -291,6 +291,7 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
         body: JSON.stringify({ themeId }),
       });
       const result = await response.json();
+      if (response.status === 401) throw new Error('Sign in to change the site-wide theme.');
       if (!response.ok) throw new Error(result.error || `Theme update HTTP ${response.status}`);
       const presentationResponse = await fetcher('/api/instance/presentation', {
         cache: 'no-store', credentials: 'same-origin',
@@ -312,6 +313,13 @@ export function createThemeSelectorWidget({ document: doc = document, fetch: fet
 
   window.addEventListener('snfx-theme-change', updateColorButtons);
   window.addEventListener('snfx-visual-mode-change', updateQualityButtons);
+  window.addEventListener('snfx:instance-presentation', event => {
+    const themeId = event.detail?.design?.themeId;
+    if (applying || !themes.some(theme => theme.id === themeId)) return;
+    selectedTheme = themeId;
+    renderDial();
+    status.textContent = '';
+  });
   updateColorButtons();
   updateQualityButtons();
   void load();

@@ -83,13 +83,15 @@ test('theme dial supports touch dragging and tapping, commits only the final the
   dom.globals.window.dispatchEvent = () => {};
   dom.globals.window.snfxCsrfToken = () => 'fixture';
   const { createThemeSelectorWidget } = dom.load('themeSelectorWidget.js', ['createThemeSelectorWidget']);
-  const themes = ['first', 'second', 'third', 'fourth'].map(id => ({ id, name: id }));
+  const themes = ['first', 'second', 'third', 'fourth', 'geocities'].map(id => ({ id, name: id }));
   const widget = createThemeSelectorWidget({ document: dom.document, fetch: async (url, options) => {
     if (url === '/api/instance/admin/design') { selected = JSON.parse(options.body).themeId; writes++; }
     return { ok: true, json: async () => url === '/api/instance/themes' ? themes : { design: { themeId: selected } } };
   } });
   await settle();
   const dial = widget.element.querySelector('.frost-theme-dial');
+  assert.equal(dial.getAttribute('aria-valuemax'), '4');
+  assert.equal(dial.querySelectorAll('.frost-theme-choice').length, 5);
   dial.getBoundingClientRect = () => ({ top: 0, left: 0, width: 200, height: 200 });
   const captures = new Set();
   dial.setPointerCapture = id => captures.add(id);
@@ -122,7 +124,7 @@ test('theme dial supports touch dragging and tapping, commits only the final the
   assert.equal(dial.classList.contains('is-rotating'), false);
   event('keydown', { key: 'End' });
   await settle();
-  assert.equal(selected, 'fourth');
+  assert.equal(selected, 'geocities');
   assert.equal(writes, 2);
   const firstChoice = dial.querySelector('[aria-label="Use first theme"]');
   event('pointerdown', { clientX: 100, clientY: 0, target: firstChoice });
@@ -131,6 +133,97 @@ test('theme dial supports touch dragging and tapping, commits only the final the
   await settle();
   assert.equal(selected, 'first', 'A touch tap still selects its button after a cancelled rotation');
   assert.equal(writes, 3);
+});
+
+test('homepage theme popover lazily mounts one shared widget and refreshes it when reopened', () => {
+  const dom = fixtureDom();
+  dom.document.getElementById = () => null;
+  const { mountHomeThemeSelector } = dom.load('homeThemeSelector.js', ['mountHomeThemeSelector']);
+  const button = dom.document.createElement('button');
+  const popover = dom.document.createElement('div');
+  const positions = {};
+  popover.style = { setProperty(key, value) { positions[key] = value; } };
+  dom.globals.window.innerHeight = 812;
+  button.getBoundingClientRect = () => ({ top: 600 });
+  const content = dom.document.createElement('div');
+  const dial = dom.document.createElement('div');
+  dial.className = 'frost-theme-dial';
+  let created = 0, refreshed = 0;
+  mountHomeThemeSelector({ button, popover, content, createWidget() {
+    created++;
+    return { element: dial, load() { refreshed++; } };
+  } });
+  assert.equal(created, 0);
+  popover.fire('beforetoggle', { newState: 'open' });
+  popover.fire('toggle', { newState: 'open' });
+  assert.equal(created, 1);
+  assert.equal(positions['--home-theme-bottom'], '224px', 'The mobile popover stays above its toggle controls');
+  assert.equal(positions['--home-theme-max-height'], '576px');
+  assert.equal(button.getAttribute('aria-expanded'), 'true');
+  assert.equal(dom.document.activeElement, dial);
+  popover.fire('beforetoggle', { newState: 'closed' });
+  popover.fire('toggle', { newState: 'closed' });
+  assert.equal(button.getAttribute('aria-expanded'), 'false');
+  assert.equal(refreshed, 0);
+  popover.fire('beforetoggle', { newState: 'open' });
+  assert.equal(created, 1);
+  assert.equal(refreshed, 1);
+  assert.equal(content.children.length, 1, 'Closing/reopening must not duplicate widget listeners');
+  const html = read('public/index.html');
+  assert.match(html, /id="themeSelectorToggle"[^>]+popovertarget="homeThemeSelector"/);
+  assert.match(html, /id="homeThemeSelector"[^>]+popover/);
+  assert.ok(html.indexOf('id="themeSelectorToggle"') < html.indexOf('id="jellyToggle"'));
+});
+
+test('shared theme dials follow confirmed presentation changes and reject failed fifth-theme writes', async () => {
+  const dom = fixtureDom();
+  const create = dom.document.createElement;
+  dom.document.createElement = tag => {
+    const element = create(tag);
+    element.style = { setProperty() {} };
+    return element;
+  };
+  const listeners = new Map();
+  dom.globals.window.addEventListener = (name, callback) => {
+    const group = listeners.get(name) || [];
+    group.push(callback);
+    listeners.set(name, group);
+  };
+  dom.globals.window.dispatchEvent = event => {
+    for (const callback of listeners.get(event.type) || []) callback(event);
+  };
+  dom.globals.window.snfxCsrfToken = () => 'fixture';
+  Object.assign(dom.globals, { localStorage: { getItem: () => null },
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } } });
+  const themes = require('../lib/instanceThemes').listThemes();
+  let selected = 'frost', denied = false;
+  const { createThemeSelectorWidget } = dom.load('themeSelectorWidget.js', ['createThemeSelectorWidget']);
+  const options = { document: dom.document, fetch: async (url, request) => {
+    if (request?.method === 'PUT') {
+      if (denied) return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) };
+      selected = JSON.parse(request.body).themeId;
+    }
+    return { ok: true, json: async () => url.endsWith('/themes') ? themes : { design: { themeId: selected } } };
+  } };
+  const home = createThemeSelectorWidget(options);
+  const frost = createThemeSelectorWidget(options);
+  await settle();
+  const homeDial = home.element.querySelector('.frost-theme-dial');
+  const frostDial = frost.element.querySelector('.frost-theme-dial');
+  assert.equal(homeDial.querySelectorAll('.frost-theme-choice').length, 5);
+  homeDial.fire('keydown', { key: 'End' });
+  await settle();
+  assert.equal(selected, 'geocities');
+  assert.equal(frostDial.getAttribute('aria-valuetext'), 'GeoCities');
+  frostDial.fire('keydown', { key: 'Home' });
+  await settle();
+  assert.equal(homeDial.getAttribute('aria-valuetext'), 'Frost');
+  denied = true;
+  homeDial.fire('keydown', { key: 'End' });
+  await settle();
+  assert.equal(selected, 'frost');
+  assert.equal(homeDial.getAttribute('aria-valuetext'), 'Frost');
+  assert.match(home.element.querySelector('.frost-theme-status').textContent, /Sign in/);
 });
 
 test('freshness labels use evidence confirmation and do not confirm unavailable reports', () => {
@@ -201,7 +294,7 @@ test('theme icons follow site theme icons; gesture ticks respect mute and do not
       CustomEvent: class {}, Date: class extends Date { static now() { return 1000 + tones * 100; } } });
     const create = dom.document.createElement;
     dom.document.createElement = tag => { const element = create(tag); element.style = { setProperty() {} }; return element; };
-    const themes = ['fox', 'star', 'leaf', 'cpu'].map(icon => ({ id: icon, name: icon, icons: { site: icon } }));
+    const themes = ['fox', 'star', 'leaf', 'cpu', 'monitor'].map(icon => ({ id: icon, name: icon, icons: { site: icon } }));
     let selected = 'fox';
     const { createThemeSelectorWidget } = dom.load('themeSelectorWidget.js', ['createThemeSelectorWidget']);
     const widget = createThemeSelectorWidget({ document: dom.document, fetch: async (url, options) => {
@@ -211,7 +304,7 @@ test('theme icons follow site theme icons; gesture ticks respect mute and do not
     await settle();
     assert.equal(created, 0);
     const paths = widget.element.querySelectorAll('.frost-theme-choice').map(choice => choice.querySelector('path').getAttribute('d'));
-    assert.equal(new Set(paths).size, 4, 'Installed themes do not all get the same sparkle');
+    assert.equal(new Set(paths).size, 5, 'Installed themes do not all get the same sparkle');
     const dial = widget.element.querySelector('.frost-theme-dial');
     dial.fire('keydown', { key: 'ArrowRight' });
     await settle();

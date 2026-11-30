@@ -49,6 +49,7 @@
   <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=1" />
   <link rel="stylesheet" href="/css/social-insights.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/frost-widget-controls.css?v=15" />
+  <link rel="stylesheet" href="/ui/styles/geocities.css?v=1" />
   <!-- PERFORMANCE: Preconnect to font CDN early -->
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -123,6 +124,11 @@
       <!-- Nav links built dynamically from content.json sortOrder -->
     </div>
     <div class="nav-controls snfx-nav-controls">
+      <button id="themeSelectorToggle" class="theme-toggle" type="button" popovertarget="homeThemeSelector" aria-controls="homeThemeSelector" aria-expanded="false" aria-label="Theme & Visuals" title="Theme & Visuals">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3"/><path d="M12 3v3m9 6h-3m-6 9v-3m-9-6h3M5.6 5.6l2.1 2.1m8.6 8.6 2.1 2.1"/>
+        </svg>
+      </button>
       <button id="jellyToggle" class="jelly-toggle active" aria-label="Toggle jellyfish" title="Toggle jellyfish">
         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.5">
           <path d="M12 3c-3 0-6 2.5-6 6 0 2 1 3.5 2 4.5l-1 7M12 3c3 0 6 2.5 6 6 0 2-1 3.5-2 4.5l1 7M12 3c-1.5 0-3 1.5-3 4s1 4 1.5 5l-.5 6M12 3c1.5 0 3 1.5 3 4s-1 4-1.5 5l.5 6"/>
@@ -188,6 +194,10 @@
       <span></span>
     </button>
   </nav>
+  <div id="homeThemeSelector" class="home-theme-selector" popover aria-label="Theme & Visuals">
+    <button class="home-theme-close" type="button" popovertarget="homeThemeSelector" popovertargetaction="hide" aria-label="Close Theme & Visuals">&times;</button>
+    <div id="homeThemeSelectorContent"></div>
+  </div>
   <canvas id="nav-particles"></canvas>
 
   <!-- Background Music -->
@@ -206,6 +216,7 @@
     <!-- Section: Hero -->
     <section class="section section-hero" data-section="hero">
       <div class="section-content">
+        <div class="geocities-only geocities-welcome">Welcome to my little corner of the World Wide Web!</div>
         <div class="hero-main-title-content" id="hero-main-title-content">
           <!-- Loaded from API -->
         </div>
@@ -215,6 +226,32 @@
         <div class="hero-sub" id="hero-sub-content">
           <!-- Loaded from API -->
         </div>
+        <div class="geocities-only geocities-splash">
+          <div class="geocities-sticker" aria-hidden="true">YOU FOUND<br>MY HOMEPAGE!<br><span>:-)</span></div>
+          <svg class="geocities-jelly" viewBox="0 0 80 140" aria-hidden="true">
+            <path d="M8 45C8 0 72 0 72 45Q40 65 8 45Z" fill="#221177" stroke="#99bbff" stroke-width="2"/>
+            <g fill="none" stroke="#9988ff" stroke-width="2">
+              <path d="M15 44Q0 75 22 92T18 132M28 48Q40 72 25 92T34 135M43 49Q30 72 47 95T42 138M57 47Q73 70 57 90T65 128"/>
+              <path d="M24 46Q17 17 40 14Q63 17 56 46M40 14V52"/>
+            </g>
+          </svg>
+          <figure class="geocities-wolf">
+            <img src="/images/fox3.png" alt="An icy blue wolf with glowing eyes" width="1024" height="1536" loading="lazy" />
+            <figcaption>* Explore * Build * Transform *</figcaption>
+          </figure>
+          <aside class="geocities-badges">
+            <div class="geocities-netscape">
+              <span>Best Viewed With</span>
+              <div><b aria-hidden="true">N</b><strong>Netscape<br><em>Now!</em></strong></div>
+              <span>Get 800x600<br>for best experience!</span>
+            </div>
+            <span class="geocities-web-badge">HTML<br><strong>IS COOL!</strong></span>
+            <span class="geocities-web-badge geocities-year">WEB SPIRIT<br><strong>1998</strong></span>
+            <a class="geocities-webmaster" href="#contact">Write to the<br>webmaster!</a>
+          </aside>
+        </div>
+        <div class="geocities-only geocities-ticker"><span>+++ Welcome, web traveler! +++ Thanks for surfing by! +++ This homepage is always under construction +++</span></div>
+        <div class="geocities-only geocities-construction"><strong>UNDER CONSTRUCTION</strong><span>Like every good homepage. Forever.</span></div>
       </div>
       <div class="scroll-indicator">
         <span>Scroll to explore</span>
@@ -790,6 +827,7 @@
   <script src="/js/frost/AudioHub.js?v=3"></script>
   <script src="/js/frost/FrostState.js?v=8"></script>
   <script src="/js/frost/FrostModes.js?v=2"></script>
-  <script type="module" src="/js/frost/Frost.js?v=305"></script>
+  <script type="module" src="/js/frost/Frost.js?v=306"></script>
+  <script type="module" src="/js/frost/homeThemeSelector.js?v=1"></script>
 </body>
 </html>
