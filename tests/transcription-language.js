@@ -79,6 +79,7 @@ async function requestBatch(source, route, language, filtered = false, failure =
     transcriptionLanguage, allowedTranscriptionLanguages, supportedTranscriptionLanguage,
     assessTranscription, sanitiseAcoustics, sanitiseTurnSource,
     elevenlabsSpeech: require('../lib/elevenlabsSpeech'),
+    azureSpeech: require('../lib/azureSpeech'),
     readJSON: () => ({ integrations: { sttAllowedLanguages: allowedLanguages } }),
     getSttRoute: () => route,
     getSttBase: () => 'http://offline.invalid',
@@ -137,7 +138,7 @@ async function requestBatch(source, route, language, filtered = false, failure =
     assert.equal(rows[0].event, 'whisper-request');
     const reason = failure === 'abandoned' ? 'client_gone' : failure.endsWith('timeout') ? 'timeout'
       : ['malformed', 'invalid'].includes(failure) ? 'invalid_response'
-        : failure === 'upstream' ? 'upstream_error' : 'exception';
+        : failure === 'upstream' ? 'upstream_error' : 'transport_error';
     assert.equal(rows[0].row.reason, reason);
     assert.equal(rows[0].row.status, failure === 'abandoned' ? 499 : status);
     assert.equal(rows[0].row.outcome, 'error');

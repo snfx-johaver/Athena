@@ -158,6 +158,7 @@ integrations/openclaw/native-guidance/*
 !integrations/openclaw/native-guidance/FROST.md
 !integrations/openclaw/native-guidance/frost-writing.md
 !integrations/openclaw/native-guidance/frost-toolsuse.md
+!integrations/openclaw/native-guidance/frost-calls.md
 !integrations/openclaw/native-guidance/frost-memory-strategy.md
 !integrations/openclaw/native-guidance/scripts/
 integrations/openclaw/native-guidance/scripts/*

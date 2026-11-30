@@ -9,11 +9,12 @@ const { buildNativeCandidate } = require('../integrations/openclaw/build-native-
 const ROOT = path.resolve(__dirname, '..');
 const NATIVE_IMAGE = 'ghcr.io/openclaw/openclaw:2026.11.8-browser@sha256:23ed6765792c3ea5e3f5199620e4072979a8deb038757b02303b105b00bbfedb';
 const GUIDANCE = ['AGENTS.md', 'SOUL.md', 'IDENTITY.md', 'USER.md', 'FROST.md',
-  'frost-writing.md', 'frost-toolsuse.md', 'frost-memory-strategy.md'];
+  'frost-writing.md', 'frost-toolsuse.md', 'frost-memory-strategy.md', 'frost-calls.md'];
 const PLUGINS = {
   'snfx-media': ['index.mjs', 'openclaw.plugin.json', 'client.cjs', 'cast.py', 'cast-requirements.txt'],
   'snfx-todo': ['index.mjs', 'openclaw.plugin.json', 'client.cjs'],
   'snfx-navigator': ['index.mjs', 'openclaw.plugin.json', 'package.json', 'provider.cjs', 'journey.cjs', 'store.cjs', 'settings.cjs'],
+  'snfx-calls': ['index.mjs', 'openclaw.plugin.json', 'package.json', 'request.cjs', 'engine.cjs'],
   'snfx-unifi': ['index.mjs', 'openclaw.plugin.json', 'client.mjs', 'controls.mjs', 'camera-widget.mjs', 'native-settings.mjs'],
   'snfx-portainer': ['index.mjs', 'openclaw.plugin.json', 'client.mjs'],
   'snfx-keeper-native': ['index.mjs', 'board-facts.mjs', 'board-tools.mjs', 'openclaw.plugin.json', 'package.json'],

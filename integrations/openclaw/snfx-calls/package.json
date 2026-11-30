@@ -1,0 +1,8 @@
+{
+  "name": "snfx-calls",
+  "version": "1.0.0",
+  "type": "module",
+  "private": true,
+  "peerDependencies": { "openclaw": ">=2026.11.11" },
+  "openclaw": { "extensions": ["./index.mjs"] }
+}

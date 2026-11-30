@@ -4150,6 +4150,18 @@
     return data;
   }
 
+  function collectAzureSpeechSettings() {
+    const data = {
+      sttFallbackProvider: document.getElementById('int-stt-fallback').value,
+      azureSpeechRegion: document.getElementById('int-azure-speech-region').value.trim(),
+      azureSpeechLocales: document.getElementById('int-azure-speech-locales').value.split(',').map(value => value.trim()).filter(Boolean),
+    };
+    const key = document.getElementById('int-azure-speech-key').value.trim();
+    if (key) data.azureSpeechApiKey = key;
+    if (document.getElementById('int-azure-speech-clear-key').checked) data.azureSpeechApiKeyCleared = true;
+    return data;
+  }
+
   document.getElementById('int-elevenlabs-check').addEventListener('click', async () => {
     const button = document.getElementById('int-elevenlabs-check');
     const status = document.getElementById('int-elevenlabs-status');
@@ -4201,6 +4213,12 @@
       document.getElementById('int-elevenlabs-voice').value = data.elevenlabsVoiceId || '';
       document.getElementById('int-elevenlabs-tts-model').value = data.elevenlabsTtsModel || '';
       document.getElementById('int-elevenlabs-stt-model').value = data.elevenlabsSttModel || 'scribe_v2';
+      document.getElementById('int-stt-fallback').value = data.sttFallbackProvider || '';
+      document.getElementById('int-azure-speech-key').value = '';
+      document.getElementById('int-azure-speech-key').placeholder = data.azureSpeechApiKey || '(not set)';
+      document.getElementById('int-azure-speech-clear-key').checked = false;
+      document.getElementById('int-azure-speech-region').value = data.azureSpeechRegion || '';
+      document.getElementById('int-azure-speech-locales').value = (data.azureSpeechLocales || ['en-US']).join(', ');
       document.getElementById('int-stt-allowed-languages').value = (data.sttAllowedLanguages || []).join(', ');
       // Empty when unset, so the field shows the placeholder (1500) rather
       // than a number the operator never chose. `|| ''` is safe here because
@@ -4892,6 +4910,7 @@
     saveBtn.textContent = 'Saving...';
     const data = {
       ...collectElevenlabsSettings(),
+      ...collectAzureSpeechSettings(),
       ttsProvider: document.getElementById('int-tts-provider').value,
       sttProvider: document.getElementById('int-stt-provider').value,
       sttAllowedLanguages: document.getElementById('int-stt-allowed-languages').value
@@ -4975,6 +4994,9 @@
         document.getElementById('int-elevenlabs-key').value = '';
         document.getElementById('int-elevenlabs-key').placeholder = refreshed.elevenlabsApiKey || '(not set)';
         document.getElementById('int-elevenlabs-clear-key').checked = false;
+        document.getElementById('int-azure-speech-key').value = '';
+        document.getElementById('int-azure-speech-key').placeholder = refreshed.azureSpeechApiKey || '(not set)';
+        document.getElementById('int-azure-speech-clear-key').checked = false;
         applyAdditionalCuratorFields(refreshed);
         updateSearchIntegrationStatus(refreshed);
         updateIntegrationStatus('int-ga-status', refreshed.gaId ? 'configured' : 'standby', refreshed.gaId ? 'Tracking ID configured' : 'Not configured');

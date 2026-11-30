@@ -1,0 +1,23 @@
+{
+  "id": "snfx-calls",
+  "name": "Frost Calls",
+  "version": "1.0.0",
+  "description": "Reviewed outbound calls and UI projections over official Voice Call.",
+  "enabledByDefault": false,
+  "activation": { "onStartup": true },
+  "contracts": {
+    "tools": ["frost_call"],
+    "gatewayMethodDispatch": ["authenticated-request"]
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "allowedNumbers": { "type": "array", "maxItems": 100, "items": { "type": "string", "pattern": "^\\+[1-9][0-9]{7,14}$" } },
+      "allowedPrefixes": { "type": "array", "maxItems": 30, "items": { "type": "string", "pattern": "^\\+[1-9][0-9]{0,6}$" } },
+      "blockedPrefixes": { "type": "array", "maxItems": 100, "items": { "type": "string", "pattern": "^\\+[1-9][0-9]{0,14}$" } },
+      "maxCallsPerHour": { "type": "integer", "minimum": 1, "maximum": 30, "default": 5 },
+      "retentionDays": { "type": "integer", "minimum": 1, "maximum": 90, "default": 7 }
+    }
+  }
+}

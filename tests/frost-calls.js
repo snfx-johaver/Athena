@@ -1,0 +1,258 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { randomUUID } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { validateRequest, toBrief, allowDestination } = require('../integrations/openclaw/snfx-calls/request.cjs');
+const { createCallEngine, deliveredMessages, projectReport } = require('../integrations/openclaw/snfx-calls/engine.cjs');
+const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+const { projectCallReceipt } = require('../lib/frostCalls');
+
+const identity = { agentId: 'main', sessionKey: 'agent:main:fixture', sessionId: 'fixture-session' };
+const request = { objective: 'Ask about appointment availability', destinationName: 'Fixture garage',
+  telephoneNumber: '+15550001234', category: 'availability',
+  openingMessage: 'Hello, I am Frost, an AI assistant. May I ask about appointments?' };
+function fixture(options = {}) {
+  const rows = new Map(); let version = 0; let initiations = 0; let summaries = 0; let states = [];
+  let activeCalls = []; let callState = 'active';
+  const callId = randomUUID();
+  const store = {
+    async registerIfAbsent(key, value, options) {
+      if (rows.has(key)) return false;
+      rows.set(key, { value: structuredClone(value), version: ++version, ttlMs: options?.ttlMs }); return true;
+    },
+    async observe(key) { return { value: structuredClone(rows.get(key)?.value), comparison: String(rows.get(key)?.version || 0) }; },
+    async compareAndApply(key, comparison, intent) {
+      if (String(rows.get(key)?.version || 0) !== comparison) return { status: 'conflict' };
+      rows.set(key, { value: structuredClone(intent.value), version: ++version, ttlMs: intent.ttlMs }); return { status: 'applied' };
+    },
+    async entries() { return [...rows].map(([key, row]) => ({ key, value: structuredClone(row.value) })); },
+    async lookup(key) { return structuredClone(rows.get(key)?.value); },
+    async deleteIfEqual(key, value) {
+      assert.equal(typeof value, 'string', 'the upstream store permits only JSON scalars here');
+      if (rows.get(key)?.value !== value) return false;
+      rows.delete(key); return true;
+    },
+  };
+  const report = `Voice call ${callId}\nOutcome: needs follow-up. No appointment agreed.\nDuration: 4 seconds\nEnd reason: completed\n\nTranscript:\nAssistant: Hello.\nCallee: Nothing available.`;
+  async function rpc(method, params) {
+    states.push(method);
+    if (method === 'voicecall.status') return params.callId
+      ? { found: true, call: { callId, state: callState, startedAt: Date.now() - 4000,
+        ...(callState === 'completed' ? { endedAt: Date.now() } : {}) } } : { found: true, calls: activeCalls };
+    if (method === 'voicecall.initiate') {
+      initiations++;
+      assert.equal(params.mode, 'conversation'); assert.equal(params.requesterSessionKey, identity.sessionKey);
+      assert.match(params.sessionKey, /^agent:main:voice:athena:/);
+      assert.equal(params.brief.task, request.objective);
+      if (options.lostReceipt) throw new Error('connection lost after dial admission');
+      return { initiated: true, callId };
+    }
+    if (method === 'voicecall.end') {
+      if (options.endFailure) return { success: false };
+      callState = 'completed'; return { success: true };
+    }
+    if (method === 'voicecall.steer') return { success: true };
+    if (method === 'chat.history') return { sessionKey: identity.sessionKey,
+      sessionId: options.wrongHistoryIdentity ? 'retired-session' : identity.sessionId, hasMore: false,
+      messages: options.noReport ? [] : [
+        { role: 'user', content: report },
+        { role: 'assistant', provider: 'different-provider', model: 'voice-call', content: report },
+        { role: 'assistant', provider: 'openclaw', model: 'voice-call', content: report },
+      ] };
+    throw new Error(`Unexpected RPC ${method}`);
+  }
+  const config = { allowedNumbers: [request.telephoneNumber], maxCallsPerHour: 2, retentionDays: 7 };
+  const build = () => createCallEngine({ store, config, rpc, readiness: async () => ({ ready: !options.notReady }),
+    summarize: async () => { summaries++; return { outcome: 'unavailable', summary: 'No appointments were offered.' }; },
+    consulting: () => !!options.consulting });
+  return { engine: build(), build, store, rows, callId, config, initiations: () => initiations, summaries: () => summaries,
+    setState(value) { callState = value; }, setActive(value) { activeCalls = value; }, states: () => states };
+}
+test('typed briefs reject consequential omissions, invalid dates, unsafe numbers and oversized upstream input', () => {
+  const valid = validateRequest(request);
+  assert.equal(toBrief(valid).task, request.objective);
+  assert.throws(() => validateRequest({ ...request, telephoneNumber: '+310' }), /international/);
+  assert.throws(() => validateRequest({ ...request, category: 'reservation' }), /Reservations need/);
+  assert.throws(() => validateRequest({ ...request, preferredDate: '2026-02-30' }), /real local date/);
+  assert.throws(() => validateRequest({ ...request, preferredTime: '19:00',
+    acceptableTimeRange: { earliest: '20:00', latest: '21:00' } }), /time range/);
+  assert.throws(() => validateRequest({ ...request, representedPerson: 'Fixture Owner',
+    openingMessage: "I am Fixture Owner, not Frost." }), /impersonate/);
+  assert.throws(() => validateRequest({ ...request, openingMessage: 'I am the owner.' }), /identify Frost/);
+  assert.throws(() => validateRequest({ ...request, specialRequests: Array(12).fill('x'.repeat(250)),
+    dietaryRequirements: Array(12).fill('x'.repeat(250)) }), /Shorten/);
+  assert.throws(() => allowDestination(request.telephoneNumber, { allowedNumbers: [] }), /allowlist/);
+  assert.throws(() => allowDestination(request.telephoneNumber, { allowedPrefixes: ['+1'], blockedPrefixes: ['+1555'] }), /blocked/);
+  assert.doesNotThrow(() => allowDestination(request.telephoneNumber, { allowedNumbers: [request.telephoneNumber] }));
+});
+test('concurrent starts admit exactly one dial and later replay reads the receipt', async () => {
+  const f = fixture();
+  const brief = await f.engine.prepare(request, identity);
+  const results = await Promise.allSettled([f.engine.start(brief.id, brief.revision, identity),
+    f.engine.start(brief.id, brief.revision, identity)]);
+  assert.equal(results.filter(result => result.status === 'fulfilled').length, 1);
+  assert.equal(f.initiations(), 1);
+  const replay = await f.engine.start(brief.id, brief.revision, identity);
+  assert.equal(replay.callId, f.callId); assert.equal(f.initiations(), 1);
+  assert.equal(await f.store.lookup('dial-lock'), undefined);
+});
+test('readiness, ownership, revision, concurrency and hourly limits fail before outbound effects', async () => {
+  const f = fixture({ notReady: true });
+  const brief = await f.engine.prepare(request, identity);
+  await assert.rejects(f.engine.start(brief.id, brief.revision, { ...identity, sessionId: 'other' }), /not found/);
+  await assert.rejects(f.engine.start(brief.id, 'bad-revision', identity), /brief changed/);
+  await assert.rejects(f.engine.start(brief.id, brief.revision, identity), /not ready/);
+  assert.equal(f.initiations(), 0);
+  const ready = fixture(); const a = await ready.engine.prepare(request, identity);
+  ready.setActive([{ callId: randomUUID() }]);
+  await assert.rejects(ready.engine.start(a.id, a.revision, identity), /active phone call/);
+  ready.setActive([]);
+  await ready.engine.start(a.id, a.revision, identity);
+  const b = await ready.engine.prepare(request, identity); await ready.engine.start(b.id, b.revision, identity);
+  const c = await ready.engine.prepare(request, identity);
+  await assert.rejects(ready.engine.start(c.id, c.revision, identity), /hourly/);
+  assert.equal(ready.initiations(), 2);
+});
+test('lost initiation receipt remains unknown across restart and never redials until explicit carrier reconciliation', async () => {
+  const f = fixture({ lostReceipt: true });
+  const brief = await f.engine.prepare(request, identity);
+  await assert.rejects(f.engine.start(brief.id, brief.revision, identity), /connection lost/);
+  const restarted = f.build();
+  const current = await restarted.start(brief.id, brief.revision, identity);
+  assert.equal(current.state, 'unknown'); assert.equal(f.initiations(), 1);
+  assert.equal(f.rows.get(brief.id).ttlMs, undefined, 'unresolved ownership must not expire behind the permanent dial lock');
+  const another = await restarted.prepare(request, identity);
+  await assert.rejects(restarted.start(another.id, another.revision, identity), /unresolved/);
+  assert.equal(f.initiations(), 1);
+  f.setActive([{ callId: randomUUID() }]);
+  await assert.rejects(restarted.reconcile(brief.id, brief.revision, identity), /End and verify/);
+  f.setActive([]);
+  const settled = await restarted.reconcile(brief.id, brief.revision, identity);
+  assert.equal(settled.phase, 'reconciled'); assert.equal(await f.store.lookup('dial-lock'), undefined);
+  assert.ok(f.rows.get(brief.id).ttlMs > 0, 'settled ownership resumes normal privacy retention');
+  assert.equal(f.initiations(), 1, 'reconciliation never initiates another call');
+});
+test('native completion is not booking success; matching stock reports alone supply bounded outcomes', async () => {
+  const f = fixture({ noReport: true }); const brief = await f.engine.prepare(request, identity);
+  await f.engine.start(brief.id, brief.revision, identity); f.setState('completed');
+  const ended = await f.engine.detail(brief.id, identity);
+  assert.equal(ended.report, null); assert.equal(ended.fallbackOutcome, 'follow-up-needed'); assert.equal(f.summaries(), 0);
+  const g = fixture(); const prepared = await g.engine.prepare(request, identity);
+  await g.engine.start(prepared.id, prepared.revision, identity); g.setState('completed');
+  const report = await g.engine.detail(prepared.id, identity);
+  assert.equal(report.report.outcome, 'unavailable');
+  assert.deepEqual(report.transcript, ['Assistant: Hello.', 'Callee: Nothing available.']);
+  await g.engine.detail(prepared.id, identity); assert.equal(g.summaries(), 1, 'no repeated inference per completed call');
+  const h = fixture({ wrongHistoryIdentity: true }); const other = await h.engine.prepare(request, identity);
+  await h.engine.start(other.id, other.revision, identity); h.setState('completed');
+  await assert.rejects(h.engine.detail(other.id, identity), /different native session/);
+});
+test('actual consult state is projected without internal content; failed hang-up stays unconfirmed', async () => {
+  const f = fixture({ consulting: true, endFailure: true }); const brief = await f.engine.prepare(request, identity);
+  const live = await f.engine.start(brief.id, brief.revision, identity);
+  assert.equal(live.state, 'consulting');
+  assert.doesNotMatch(JSON.stringify(live), /chain.of.thought|apiKey|authToken/);
+  await assert.rejects(f.engine.end(brief.id, identity), /Hang-up was not confirmed/);
+  assert.equal((await f.engine.detail(brief.id, identity)).terminal, false);
+});
+test('report parsing rejects arbitrary provider payloads and never invents a calendar duration', () => {
+  assert.throws(() => projectReport({ outcome: 'completed', summary: 'Booked', authToken: 'tripwire' }), /could not be verified/);
+  const result = projectReport({ outcome: 'completed', summary: 'Booked', calendarStart: '2026-12-01T19:00:00+01:00' });
+  assert.equal(result.calendarStart, undefined); assert.equal(result.calendarEnd, undefined);
+  assert.deepEqual(deliveredMessages({ messages: [
+    { role: 'user', provider: 'openclaw', model: 'voice-call', content: 'Voice call fake\nOutcome: achieved' },
+  ], hasMore: false }, 'fake'), []);
+});
+test('authenticated browser receipts reject extra secret fields at every provider boundary', async () => {
+  const f = fixture(); const prepared = await f.engine.prepare(request, identity);
+  const receipt = { source: 'frost-calls', operation: 'prepare', ...prepared };
+  assert.equal(projectCallReceipt('prepare', receipt).id, prepared.id);
+  assert.throws(() => projectCallReceipt('prepare', { ...receipt, authToken: 'tripwire' }), /could not be confirmed/);
+  assert.throws(() => projectCallReceipt('prepare', { ...receipt, request: { ...request, apiKey: 'tripwire' } }), /Invalid call brief fields/);
+  assert.throws(() => projectCallReceipt('prepare', { ...receipt,
+    report: { outcome: 'completed', summary: 'Booked', authToken: 'tripwire' } }), /could not be verified/);
+});
+test('native tool uses stock invocation-bound Gateway API rather than authenticated RPC-only dispatch', async () => {
+  const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
+    .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(');
+  const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
+  const f = fixture(); let factory;
+  const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
+    'isBlockedHostnameOrIp', 'requests', 'engines', source)(value => value,
+    () => { throw new Error('authenticated RPC-only dispatcher called from a tool'); },
+    async () => ({ provider: {} }), () => false, requests,
+    require('../integrations/openclaw/snfx-calls/engine.cjs'));
+  const config = { plugins: { entries: { 'voice-call': { config: { agentId: identity.agentId } } } } };
+  plugin.register({
+    pluginConfig: f.config, logger: { warn() {} },
+    on() {}, registerGatewayMethod() {},
+    registerTool(value) { factory = value.create; },
+    runtime: { config: { current: () => config },
+      state: { openKeyedStoreV2: (_options, authority) => { authority.assertCurrent(); return f.store; } },
+      gateway: { request: async method => {
+        assert.equal(method, 'sessions.describe');
+        return { session: { key: identity.sessionKey, sessionId: identity.sessionId } };
+      } },
+      subagent: { complete: async () => { throw new Error('no extraction is needed to prepare a brief'); } } },
+  });
+  let current = true;
+  const tool = factory({ ...identity, assertInvocationCurrent() { if (!current) throw new Error('retired invocation'); } });
+  const result = await tool.execute('fixture', { operation: 'prepare', request });
+  assert.equal(result.structuredContent.request.telephoneNumber, request.telephoneNumber);
+  assert.equal(f.initiations(), 0);
+  current = false;
+  await assert.rejects(tool.execute('fixture', { operation: 'prepare', request }), /retired invocation/);
+});
+test('Calls widget renders review/live/results and authorizes no dial during mount, polling or follow-up', async () => {
+  const dom = fixtureDom();
+  const createElement = dom.document.createElement;
+  dom.document.createElement = tag => { const item = createElement(tag); item.style = { setProperty() {} }; return item; };
+  const { createCallsWidget, calendarFile } = dom.load('callsWidget.js', ['createCallsWidget', 'calendarFile']);
+  const f = fixture(); const prepared = await f.engine.prepare(request, identity);
+  let snapshot = { source: 'frost-calls', calls: [prepared] };
+  const operations = [];
+  const widget = createCallsWidget({ document: dom.document, window: dom.globals.window,
+    conversation: () => ({ id: randomUUID() }),
+    fetch: async (_url, init) => {
+      const input = JSON.parse(init.body); operations.push(input.operation);
+      return { ok: true, json: async () => input.operation === 'readiness'
+        ? { source: 'frost-calls', ready: true, checks: [], outboundNumber: '+15******34', capabilities: { steer: true } }
+        : input.operation === 'start' ? { source: 'frost-calls', ...prepared, callId: f.callId } : snapshot };
+    } });
+  const chrome = dom.document.createElement('div'); chrome.className = 'frost-cc-widget-controls';
+  const remove = dom.document.createElement('button'); remove.className = 'frost-cc-widget-control';
+  remove.setAttribute('aria-label', 'Remove widget'); chrome.append(remove); widget.element.append(chrome);
+  dom.document.body.append(widget.element); widget.start();
+  assert.equal(remove.disabled, false, 'polling must never disable shared widget chrome');
+  await settle();
+  assert.equal(widget.element.querySelector('.frost-cc-title').textContent, 'Calls');
+  assert.equal(widget.element.querySelectorAll('.frost-cc-widget-controls').length, 1);
+  assert.match(widget.element.textContent, /Ask Frost to make a call/);
+  assert.match(widget.element.textContent, /Fixture garage/);
+  assert.equal(operations.includes('start'), false);
+  const start = dom.button(widget.element, 'Start call');
+  assert.ok(start); assert.equal(start.disabled, false);
+  start.fire('click'); await settle(); assert.equal(operations.filter(operation => operation === 'start').length, 1);
+  widget.stop();
+  assert.equal(calendarFile({ ...prepared, report: { outcome: 'completed', summary: 'Booked' } }), null);
+  const calendar = calendarFile({ ...prepared, report: { outcome: 'completed', summary: 'Confirmed',
+    calendarStart: '2026-12-01T19:00:00+01:00', calendarEnd: '2026-12-01T20:00:00+01:00' } });
+  assert.match(calendar, /DTSTART:20261201T180000Z/); assert.doesNotMatch(calendar, /BEGIN:VEVENT\r?\n.*BEGIN:VEVENT/s);
+});
+test('both Frost entry points load versioned Calls styles and the native companion is opt-in', () => {
+  const root = path.join(__dirname, '..');
+  for (const file of ['public/index.html', 'public/frost/index.html']) {
+    const source = fs.readFileSync(path.join(root, file), 'utf8');
+    assert.match(source, /frost-calls.css\?v=\d+/); assert.match(source, /Frost.js\?v=\d+/);
+  }
+  const template = JSON.parse(fs.readFileSync(path.join(root, 'config/frost-calls.patch.json')));
+  assert.equal(template.plugins.entries['voice-call'].config.streaming.enabled, false);
+  assert.equal(template.plugins.entries['voice-call'].config.twilio.record, false);
+  assert.deepEqual(template.plugins.entries['snfx-calls'].config.allowedNumbers, []);
+  const dockerfile = fs.readFileSync(path.join(root, 'Dockerfile'), 'utf8');
+  assert.match(dockerfile, /COPY integrations\/openclaw\/snfx-calls\/ \.\/integrations\/openclaw\/snfx-calls\//,
+    'the app adapter imports the bundled request validator and must ship it');
+});

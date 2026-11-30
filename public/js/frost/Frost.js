@@ -5,6 +5,7 @@ import { createMediaWidget } from './mediaWidgets.js?v=6';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=5';
 import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=1';
 import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=19';
+import { createCallsWidget } from './callsWidget.js?v=1';
 import { widgetIcon } from './widgetIcons.js?v=4';
 import { solarPhase } from './solarPhase.js?v=1';
 import { resizeIcon } from './resizeIcon.js?v=2';
@@ -14,8 +15,8 @@ import { initializeVisualMode } from './visualMode.js?v=1';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=7';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=7';
 import { createVisualWidgets } from './visualWidgets.js?v=17';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=42';
-import './widgetCoordinator.js?v=34';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=43';
+import './widgetCoordinator.js?v=35';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=20';
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=1';
@@ -1819,8 +1820,15 @@ async function setupVoice() {
     });
     window._frostNavigatorContext = id => navigatorWidget.context(id);
     window._frostNavigatorVoiceState = value => navigatorWidget.voiceState(value);
-    window._frostNavigatorConversationChanged = () => navigatorWidget.conversationChanged();
-    const nativeDataWidgets = [...mediaWidgets, microsoftTodoWidget, calendarWidget, unifiCameraWidget, navigatorWidget];
+    const callsWidget = createCallsWidget({
+      conversation: () => window._frostNavigatorConversation?.() || { id: '' },
+      propose: text => draftNavigatorRequest(panel.querySelector('.frost-input'), text),
+    });
+    window._frostNavigatorConversationChanged = () => {
+      navigatorWidget.conversationChanged();
+      callsWidget.conversationChanged();
+    };
+    const nativeDataWidgets = [...mediaWidgets, microsoftTodoWidget, calendarWidget, unifiCameraWidget, navigatorWidget, callsWidget];
 
     const browserTasksPanel = document.createElement('section');
     browserTasksPanel.className = 'frost-cc-panel';
@@ -3950,6 +3958,7 @@ async function setupVoice() {
     registerWidget(calendarWidget.element, 'calendar', 'right');
     registerWidget(unifiCameraWidget.element, 'unifi-cameras', 'right');
     registerWidget(navigatorWidget.element, 'navigator', 'right');
+    registerWidget(callsWidget.element, 'calls', 'right');
     const cameraLauncher = document.createElement('button');
     cameraLauncher.type = 'button';
     cameraLauncher.className = 'frost-cc-catalog-button';
