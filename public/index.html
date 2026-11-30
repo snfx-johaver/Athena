@@ -43,7 +43,7 @@
   <link rel="stylesheet" href="/ui/styles/frost-native-widgets.css?v=7" />
   <link rel="stylesheet" href="/ui/styles/frost-control-widgets.css?v=6" />
   <link rel="stylesheet" href="/ui/styles/frost-navigator.css?v=10" />
-  <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=4" />
+  <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=5" />
   <link rel="stylesheet" href="/apps/architecture/architecture.css?v=32" />
   <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=1" />
   <link rel="stylesheet" href="/css/social-insights.css?v=2" />
@@ -442,13 +442,13 @@
       </div>
     </section>
 
-    <!-- Section: TubeQR -->
+    <!-- Section: TinyTubeQR -->
     <section class="section section-tubeqr hidden" id="tubeqr" data-section="tubeqr">
       <div class="section-content">
-        <div class="section-label">TubeQR</div>
+        <div class="section-label">TinyTubeQR</div>
         <div class="tubeqr-app tubeqr-embedded">
-          <h2 class="tubeqr-logo"><span class="tubeqr-logo-icon">&#9655;</span> TubeQR</h2>
-          <p class="tubeqr-subtitle">YouTube Downloader & QR Code Generator</p>
+          <h2 class="tubeqr-logo"><span class="tubeqr-logo-icon">&#9655;</span> TinyTubeQR</h2>
+          <p class="tubeqr-subtitle">Video downloads, QR codes &amp; short links</p>
 
           <nav class="tubeqr-tabs">
             <button class="tubeqr-tab active" data-tab="downloader">
@@ -458,6 +458,10 @@
             <button class="tubeqr-tab" data-tab="qrcode">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="3" height="3"/></svg>
               QR Generator
+            </button>
+            <button class="tubeqr-tab" data-tab="shortlinks">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M10 13a5 5 0 007 0l3-3a5 5 0 00-7-7l-2 2M14 11a5 5 0 00-7 0l-3 3a5 5 0 007 7l2-2"/></svg>
+              Tiny URL
             </button>
           </nav>
 
@@ -563,6 +567,37 @@
                   <button id="download-qr-btn" class="tubeqr-btn-download hidden">Download QR Code</button>
                 </div>
               </div>
+            </div>
+          </div>
+          <div class="tubeqr-panel" id="panel-shortlinks">
+            <div class="tubeqr-card">
+              <h3>New Short Link</h3>
+              <p class="tubeqr-help">Create a redirect on this installation. Reserved site paths cannot be used.</p>
+              <form id="sl-form" class="tubeqr-shortlink-form">
+                <div class="tubeqr-input-group vertical">
+                  <label for="sl-slug">Slug</label>
+                  <div class="tubeqr-input-group">
+                    <input type="text" id="sl-slug" placeholder="my-link" autocomplete="off" spellcheck="false" required />
+                    <button type="button" class="tubeqr-format-btn" id="sl-generate-btn">Generate</button>
+                  </div>
+                </div>
+                <div class="tubeqr-input-group vertical">
+                  <label for="sl-target">Destination URL</label>
+                  <input type="url" id="sl-target" placeholder="https://example.com/some/long/path" autocomplete="off" required />
+                </div>
+                <div class="tubeqr-input-group vertical">
+                  <label for="sl-note">Note (optional)</label>
+                  <input type="text" id="sl-note" placeholder="What this link is for" maxlength="500" />
+                </div>
+                <button type="submit" class="tubeqr-btn-primary" id="sl-create-btn">Create Short Link</button>
+              </form>
+              <div id="sl-create-status" class="tubeqr-status" role="status" aria-live="polite"></div>
+            </div>
+            <div class="tubeqr-card">
+              <h3>Existing Links</h3>
+              <p class="tubeqr-help">Manage your links and see how often they have been followed. Sign-in required.</p>
+              <div id="sl-list"></div>
+              <div id="sl-list-status" class="tubeqr-status" role="status" aria-live="polite"></div>
             </div>
           </div>
         </div>
@@ -736,10 +771,10 @@
   <script src="/js/media-workbench.js?v=7"></script>
   <script src="/js/frost/boardProducts.js?v=2"></script>
   <script src="/js/executive-boards.js?v=7"></script>
-  <script src="/js/app.js?v=290"></script>
+  <script src="/js/app.js?v=291"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script type="module" src="/js/frost/chatModeBar.js?v=3"></script>
-  <script src="/apps/tubeqr/tubeqr.js?v=2"></script>
+  <script src="/apps/tubeqr/tubeqr.js?v=3"></script>
   <script src="/apps/architecture/universe.js?v=9"></script>
   <script src="/apps/architecture/architecture.js?v=44"></script>
   <!-- Loaded as classic scripts so they are available to the module below and

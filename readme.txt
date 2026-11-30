@@ -640,7 +640,7 @@ FROST VOICE TTS — health-first provider selection
   .env.example. FROST_ENABLED is unrelated to FROST_INGEST_TOKEN, which guards
   the Frost board ingest API and has nothing to do with speech.
 
-C. TUBEQR — YouTube Downloader (apps/tubeqr/)
+C. TinyTubeQR — Video, QR & Short Links (apps/tubeqr/)
 ----------------------------------------------
 - Requires authentication (behind requireAuth middleware)
 - Download YouTube videos (audio MP3 or video MP4)
@@ -648,9 +648,13 @@ C. TUBEQR — YouTube Downloader (apps/tubeqr/)
 - FFmpeg post-processing (H.264 + AAC for compatibility)
 - QR code generation for arbitrary URLs
 - Progress tracking via SSE or polling
+- Third tab: Tiny URL, moved from Admin, creates and manages short links
+  (generate slug, copy, edit destination, enable/disable, delete and usage).
+  Inventory and writes remain authenticated through /api/admin/shortlinks;
+  only the redirects themselves are public. Existing /tubeqr paths stay stable.
 
 Page (NO auth -- this is deliberate, and pinned by tests/apps-page-routes.js):
-  GET  /apps/tubeqr                        The TubeQR interface
+  GET  /apps/tubeqr                        The TinyTubeQR interface
   GET  /apps/tubeqr/                       Same registration; express's default
                                            non-strict routing matches both forms
   Served by an EXPLICIT route, because express.static is mounted with

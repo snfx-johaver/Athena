@@ -298,7 +298,7 @@ test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit',
 test('mobile drawer mirrors the desktop group hierarchy and child order', () => {
   const expected = {
     Overview: ['dashboard'],
-    Content: ['content', 'layout', 'blog', 'shortlinks'],
+    Content: ['content', 'layout', 'blog'],
     Frost: ['command', 'widgets'],
     'Layout &amp; Theme': ['design'],
     Integrations: ['integrations'],

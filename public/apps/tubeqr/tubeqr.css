@@ -1,5 +1,5 @@
 /* ============================================
-   TubeQR — Scoped styles (prefixed to avoid conflicts)
+   TinyTubeQR — Scoped styles (prefixed to avoid conflicts)
    ============================================ */
 
 .tubeqr-app {
@@ -148,6 +148,7 @@
   color: var(--muted, #555);
 }
 
+.tubeqr-app input[type="text"],
 .tubeqr-app input[type="url"],
 .tubeqr-app textarea,
 .tubeqr-app select {
@@ -162,8 +163,10 @@
   outline: none;
   transition: border-color 0.3s, box-shadow 0.3s;
   min-height: 44px;
+  min-width: 0;
 }
 
+.tubeqr-app input[type="text"]:focus,
 .tubeqr-app input[type="url"]:focus,
 .tubeqr-app textarea:focus,
 .tubeqr-app select:focus {
@@ -515,6 +518,48 @@
   font-size: 0.9rem;
   animation: tubeqr-fadeIn 0.3s ease;
 }
+
+/* Short links */
+.tubeqr-help {
+  color: var(--muted);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  margin: 0.5rem 0 1.25rem;
+}
+
+.tubeqr-shortlink-form { display: grid; gap: 1rem; }
+.tubeqr-shortlink-form > button { justify-self: start; }
+#panel-shortlinks > .tubeqr-card + .tubeqr-card { margin-top: 1.5rem; }
+
+.tubeqr-status { font-size: 0.9rem; overflow-wrap: anywhere; }
+.tubeqr-status:not(:empty) { margin-top: 1rem; }
+.tubeqr-status.error { color: var(--danger, #ff6b6b); }
+.tubeqr-status.success { color: var(--accent2, #00d4aa); }
+
+.tubeqr-app .sl-row {
+  padding: 1rem;
+  margin-top: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg3);
+}
+.tubeqr-app .sl-row--disabled { opacity: 0.7; }
+.tubeqr-app .sl-row-main,
+.tubeqr-app .sl-meta,
+.tubeqr-app .sl-actions { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; }
+.tubeqr-app .sl-short { color: var(--accent); font-weight: 600; overflow-wrap: anywhere; }
+.tubeqr-app .sl-target { flex: 1 1 18rem; min-width: 0; overflow-wrap: anywhere; }
+.tubeqr-app .sl-note { overflow-wrap: anywhere; }
+.tubeqr-app .sl-meta,
+.tubeqr-app .sl-note { color: var(--muted); font-size: 0.85rem; margin-top: 0.5rem; }
+.tubeqr-app .sl-never,
+.tubeqr-app .sl-empty { color: var(--muted); font-style: italic; }
+.tubeqr-app .sl-actions { margin-top: 1rem; gap: 0.5rem; }
+.tubeqr-app .sl-actions button { flex: 0 1 auto; }
+.tubeqr-app .sl-disabled-tag,
+.tubeqr-app .sl-delete { color: var(--danger, #ff6b6b); }
+.tubeqr-app button:disabled { opacity: 0.6; cursor: wait; }
+.tubeqr-tab svg { flex-shrink: 0; }
 
 /* ─── Utilities ─────────────────────────────────────────────────────────── */
 .tubeqr-app .hidden { display: none !important; }
