@@ -153,7 +153,7 @@ async function main() {
     const household = { ...current, agent_key: 'hearth', slug: 'openclaw-hearth-presentation-household-pulse' };
     const communication = { ...household, slug: 'openclaw-hearth-presentation-communication' };
     assert.deepEqual(ui.visibleBoards([household, communication]), [communication],
-      'Heart replaces Household Pulse without hiding Communication or deleting retained history');
+      'Home replaces Household Pulse without hiding Communication or deleting retained history');
     assert.equal(products.slug('hearth', 'household-pulse', 'private'), '');
     assert.equal(products.definitions.hearth.find(product => product.id === 'household-pulse').destination, 'heart');
   });

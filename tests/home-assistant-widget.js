@@ -76,6 +76,7 @@ async function heartSectionContract() {
     return widget;
   });
   const view = createHeartSection();
+  assert.equal(view.element.querySelector('h2').textContent, 'Home');
   widget.onSnapshot(buildHomeSnapshot(fixture(), options));
   const signals = view.element.querySelector('.heart-signals');
   const values = () => signals.children.map(row => row.children.map(cell => cell.textContent));
@@ -126,10 +127,10 @@ async function heartSectionContract() {
   assert.equal(controller.open().ok, false);
   win.SNFXAuthenticated = true;
   section.style.display = 'none';
-  assert.equal(controller.open().ok, false, 'Hidden Heart must not be a navigation destination');
+  assert.equal(controller.open().ok, false, 'Hidden Home must not be a navigation destination');
   section.style.display = '';
   selected = [host, host];
-  assert.equal(controller.open().ok, false, 'Ambiguous Heart sections must not be guessed');
+  assert.equal(controller.open().ok, false, 'Ambiguous Home sections must not be guessed');
   selected = [];
   assert.equal(controller.open().ok, false);
 

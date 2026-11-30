@@ -453,7 +453,7 @@
     if (section.template === 'command') return 'Boards';
     if (section.template === 'architecture') return 'Architecture';
     if (section.template === 'kometa') return 'Media';
-    if (section.template === 'heart') return 'Heart';
+    if (section.template === 'heart') return 'Home';
     return section.label;
   }
 
@@ -2028,8 +2028,8 @@
         '<a class="eb-button" href="/?mediaView=operations">Open Media operations</a></div>';
     }
     const heartLink = key === 'hearth'
-      ? '<div class="fcc-empty"><h3>Heart</h3><p>Household readings and alerts live in the Heart site section.</p>' +
-        '<a class="eb-button" href="/?heartView=overview">Open Heart</a></div>'
+      ? '<div class="fcc-empty"><h3>Home</h3><p>Household readings and alerts live in the Home site section.</p>' +
+        '<a class="eb-button" href="/?heartView=overview">Open Home</a></div>'
       : '';
     const boards = frostBoardsFor(key, data);
     const tab = (data.tabs || []).find(t => t.key === key) || { name: key };
@@ -2922,7 +2922,7 @@
     if (typeof key !== 'string' || !key) return { ok: false, error: 'An agent ID is required.' };
     if (key === 'hearth' && boardSlug === 'openclaw-hearth-presentation-household-pulse') {
       return typeof window.openHeartSection === 'function' ? window.openHeartSection()
-        : { ok: false, error: 'Heart section is unavailable.' };
+        : { ok: false, error: 'Home section is unavailable.' };
     }
     if (key === 'grid' && window.openArchitectureActions) return window.openArchitectureActions(view);
     const current = frostState;

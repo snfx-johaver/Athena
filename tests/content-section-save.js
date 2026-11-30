@@ -139,11 +139,11 @@ function fakeRes() {
   ok(customGrid.label === 'My systems',
     'a deliberately customized Grid label remains editable');
   const heart = contentSections.sanitizeSection({
-    id: 'my-household', label: 'Heart', template: 'heart',
+    id: 'my-household', label: 'Home', template: 'heart',
     visible: true, authOnly: false, sortOrder: 7,
   }, 0).section;
   ok(heart.authOnly && heart.visible && heart.sortOrder === 7 && heart.id === 'my-household',
-    'Heart keeps the configured section ID, visibility and order but cannot be made public');
+    'Home keeps the configured section ID, visibility and order but cannot be made public');
 
   // 2. ONE SANITISER, PROVEN.
   console.log('\n2. both routes sanitise identically');
@@ -629,7 +629,7 @@ function fakeRes() {
   vm.runInNewContext(publicViewSource, publicContext);
   const privateHeart = { sections: [{ id: 'heart', template: 'heart', visible: true, authOnly: false }] };
   assert.equal(publicContext.publicContentView(privateHeart).sections.length, 0,
-    'Even restored Heart content with an obsolete unlocked flag stays private');
+    'Even restored Home content with an obsolete unlocked flag stays private');
   let migrations = 0;
   const contentDeps = {
     sessionGuard, contentSections, publicContentView: publicContext.publicContentView,

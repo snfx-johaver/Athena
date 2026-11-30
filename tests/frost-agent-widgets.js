@@ -1028,7 +1028,7 @@ const snapshot = {
     assert.match(universe, /<h3>Grid universe<\/h3>/);
     assert.match(universe, /aria-label="Grid star map\./);
     assert.match(admin, /title: '<p>Architecture<\/p>'/);
-    assert.match(admin, /const pageTemplateNames = \{ architecture: 'Architecture', kometa: 'Media', heart: 'Heart' \}/);
+    assert.match(admin, /const pageTemplateNames = \{ architecture: 'Architecture', kometa: 'Media', heart: 'Home' \}/);
     assert.match(admin, /page\.label = pageDisplayLabel\(page\.label, page\.template\)/);
     assert.match(admin, /custom-block-header h3'\)\.textContent/);
     assert.match(admin, /pageTemplateName\(template\)/);
@@ -1073,13 +1073,13 @@ const snapshot = {
       assert.equal(assigned, null);
     }
   });
-  await check('Heart is a private self-rendering Site Content template with normal section ordering', () => {
+  await check('Home is a private self-rendering Site Content template with normal section ordering', () => {
     const admin = read('public/js/admin.js');
     const app = read('public/js/app.js');
     assert.match(read('public/admin/index.html'), /data-template="heart"/);
     for (const source of [admin, app]) {
       assert.match(source, /SELF_RENDERING_TEMPLATES = new Set\(\[[^\]]*'heart'/);
-      assert.match(source, /if \([^)]*template === 'heart'\) return 'Heart'/);
+      assert.match(source, /if \([^)]*template === 'heart'\) return 'Home'/);
     }
     assert.match(admin, /AUTH_LOCKED_TEMPLATES = new Set\(\[[^\]]*'heart'/);
     assert.match(read('public/index.html'), /type="module" src="\/js\/heart\.js\?v=\d+"/);
@@ -1100,7 +1100,7 @@ const snapshot = {
     })).ok, true);
     assert.equal(assigned, '/#media-only');
   });
-  await check('Household Pulse destinations open the visible Heart section, not Boards', async () => {
+  await check('Household Pulse destinations open the visible Home section, not Boards', async () => {
     const slug = 'openclaw-hearth-presentation-household-pulse';
     const section = { id: 'my-household', style: {}, scrollIntoView() { this.scrolled = true; } };
     const host = { closest: () => section };
@@ -1249,8 +1249,8 @@ const snapshot = {
     assert.ok(loaded > 0);
     const beforeHeart = loaded;
     assert.equal((await win.openFrostAgentBoard('hearth', 'openclaw-hearth-presentation-household-pulse')).ok, false);
-    win.openHeartSection = () => ({ ok: false, error: 'Heart is hidden' });
-    assert.equal((await win.openFrostAgentBoard('hearth', 'openclaw-hearth-presentation-household-pulse')).error, 'Heart is hidden');
+    win.openHeartSection = () => ({ ok: false, error: 'Home is hidden' });
+    assert.equal((await win.openFrostAgentBoard('hearth', 'openclaw-hearth-presentation-household-pulse')).error, 'Home is hidden');
     win.openHeartSection = () => ({ ok: true });
     assert.equal((await win.openFrostAgentBoard('hearth', 'openclaw-hearth-presentation-household-pulse')).ok, true);
     assert.equal(loaded, beforeHeart, 'A retired Household Pulse link must not load a board');

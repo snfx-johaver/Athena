@@ -643,8 +643,8 @@ export function createAgentWidgets({ register, visible, leave, fetchImpl = fetch
       }
     }
     if (key === 'hearth') {
-      const button = navigation(problems, 'Open Heart', 'openclaw-hearth-presentation-household-pulse');
-      button.title = 'Open household readings and alerts in the Heart site section.';
+      const button = navigation(problems, 'Open Home', 'openclaw-hearth-presentation-household-pulse');
+      button.title = 'Open household readings and alerts in the Home site section.';
     }
     if (key === 'curator') {
       problems.append(text('p', 'frost-cc-agent-note', 'Library, requests and operations live in Media.'));

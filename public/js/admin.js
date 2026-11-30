@@ -1745,7 +1745,7 @@
   // one of those, and a map of one is still the honest place to put it rather
   // than an id that will never match.
   const pageTemplateIcons = { architecture: '🏗️', heart: '\u2665' };
-  const pageTemplateNames = { architecture: 'Architecture', kometa: 'Media', heart: 'Heart' };
+  const pageTemplateNames = { architecture: 'Architecture', kometa: 'Media', heart: 'Home' };
 
   function pageTemplateName(template) {
     return pageTemplateNames[template] || template;
@@ -1755,7 +1755,7 @@
     if (template === 'command') return 'Boards';
     if (template === 'architecture') return 'Architecture';
     if (template === 'kometa') return 'Media';
-    if (template === 'heart') return 'Heart';
+    if (template === 'heart') return 'Home';
     const value = String(label || '').trim();
     return value;
   }
@@ -1873,7 +1873,7 @@
       body: '<p>This section renders the Media workspace — this body is not displayed.</p>',
     },
     heart: {
-      title: '<p>Heart</p>',
+      title: '<p>Home</p>',
       body: '',
     },
     architecture: {

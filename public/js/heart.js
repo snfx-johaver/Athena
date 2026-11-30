@@ -4,7 +4,7 @@ export function createHeartSection() {
   const element = document.createElement('div');
   element.className = 'heart-workspace';
   const heading = document.createElement('h2');
-  heading.textContent = 'Heart';
+  heading.textContent = 'Home';
   const description = document.createElement('p');
   description.textContent = 'Your household, from configured Home Assistant readings.';
   const widget = createHomeAssistantWidget();
@@ -76,10 +76,10 @@ export function createHeartSections({ doc = document, win = window, create = cre
     }
   }
   function open() {
-    if (win.SNFXAuthenticated !== true) return { ok: false, error: 'Sign in to open Heart.' };
+    if (win.SNFXAuthenticated !== true) return { ok: false, error: 'Sign in to open Home.' };
     const selected = hosts();
     if (selected.length !== 1) {
-      return { ok: false, error: 'Heart section is unavailable or ambiguous. Add one visible Heart template in Site Content > Pages & Order.' };
+      return { ok: false, error: 'Home section is unavailable or ambiguous. Add one visible Home template in Site Content > Pages & Order.' };
     }
     sync();
     doc.querySelector('[data-heart-navigation-notice]')?.remove();
