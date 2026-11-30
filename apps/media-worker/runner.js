@@ -63,6 +63,7 @@ function project(job) {
   return {
     id: job.id, title: job.title, operation: job.operation, status: job.status, phase: job.phase,
     percent: job.percent ?? null, profile: job.profile, language: job.language, limits: job.limits || null,
+    reportedAt: job.progressUpdatedAt || null,
     createdAt: job.createdAt, finishedAt: job.finishedAt || null,
     message: job.message || null,
     acceptanceRefused: job.acceptanceRefused === true,
@@ -128,10 +129,10 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
   async function save(job) { await atomic(recordPath(job.id), job); remember(job); }
   async function read(id) {
     if (!ID.test(id)) throw reject('Invalid job identity');
-    if (records.has(id)) return JSON.parse(records.get(id));
+    if (active?.job?.id === id && records.has(id)) return JSON.parse(records.get(id));
     const generation = receiptGeneration;
     let job;
-    try { job = JSON.parse(await fs.readFile(recordPath(id), 'utf8')); }
+    try { job = (await receipt(id)).job; }
     catch (error) { if (error.code === 'ENOENT') throw reject('Job not found', 404); throw error; }
     if (job.id !== id) throw reject('Job receipt identity changed', 409);
     if (generation !== receiptGeneration) return read(id);
@@ -637,6 +638,7 @@ function createWorker(rawConfig, { command = execute, launch = spawn, now = () =
           try { value = JSON.parse(line); } catch { continue; }
           if (!/^[a-z-]{1,40}$/.test(value.phase || '')) continue;
           job.phase = value.phase;
+          job.progressUpdatedAt = now();
           if (value.processed === undefined) advance(value.phase,
             Number.isFinite(value.percent) && value.percent >= 0 && value.percent <= 100 ? value.percent : 0);
           else if (Number.isSafeInteger(value.processed) && value.processed >= 0) advance(value.phase, value.processed);

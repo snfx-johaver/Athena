@@ -73,13 +73,24 @@ function createBatches(stateDirectory, { worker, now = Date.now, onError = error
     return state.started.filter(time => localClock(state.policy, time).day === today).length;
   }
   async function view(batch) {
+    const items = await Promise.all(batch.items.map(async item => {
+      const exists = item.jobId && (!worker.receiptExists || await worker.receiptExists(item.jobId));
+      const job = exists ? await worker.read(item.jobId) : null;
+      if (job && job.id !== item.jobId) throw reject('Batch progress receipt identity changed', 409);
+      const status = item.status === 'interrupted' && ['starting', 'running', 'accepting'].includes(job?.status)
+        ? item.status : job?.status || item.status;
+      return { id: item.id, title: item.input.title, status,
+        identity: item.input.identity || null, jobId: item.jobId || null,
+        message: item.message?.slice(0, 160) || null,
+        historyRemoved: Boolean(item.jobId && !exists && ['accepted', 'declined', 'failed', 'canceled'].includes(item.status)),
+        receipt: job ? { id: job.id, status: job.status, phase: job.phase || null,
+          percent: Number.isFinite(job.percent) && job.percent >= 0 && job.percent <= 100 ? job.percent : null,
+          reportedAt: job.progressUpdatedAt || null } : null };
+    }));
     return { id: batch.id, requestId: batch.requestId, operation: batch.operation, createdAt: batch.createdAt,
       paused: batch.paused, mode: batch.mode, message: batch.message || null,
-      items: await Promise.all(batch.items.map(async item => ({ id: item.id, title: item.input.title, status: item.status,
-        identity: item.input.identity || null,
-        jobId: item.jobId || null, message: item.message?.slice(0, 160) || null,
-        historyRemoved: Boolean(item.jobId && worker.receiptExists && !await worker.receiptExists(item.jobId)) }))),
-      counts: batch.items.reduce((counts, item) => {
+      items,
+      counts: items.reduce((counts, item) => {
         counts[item.status] = (counts[item.status] || 0) + 1; return counts;
       }, {}) };
   }

@@ -11,6 +11,7 @@ const view = require('../public/js/media-processing');
 const { createBatches, inWindow } = require('../apps/media-worker/batches');
 const { DEFAULT_POLICY, validatePolicy } = require('../apps/media-worker/policy');
 const batchView = require('../public/js/media-batches');
+const executive = require('../public/js/media-executive');
 const { planTracks } = require('../apps/media-worker/tracks');
 const { createCatalogue, facts } = require('../apps/media-worker/catalogue');
 const { fileStamp } = require('../apps/media-worker/metadata');
@@ -1268,6 +1269,213 @@ async function main() {
         { ...reordered, weekdays: { ...reordered.weekdays, end: '08:00' } }]) {
         assert.match(batchView.policyView({ policy: DEFAULT_POLICY, savedPolicy }), /Saved Admin policy differs/);
       }
+    });
+    await check('shared controls distinguish Pause, Stop, Cancel, downloads and irreversible history removal with visible labels', () => {
+      const id = 'a'.repeat(32), jobId = 'b'.repeat(32);
+      const batch = { id, operation: 'transcode', paused: false, mode: 'manual', counts: { running: 1 },
+        items: [{ title: 'Fixture', status: 'running', jobId }] };
+      const markup = batchView.queueView({ batches: [batch] });
+      const action = name => markup.match(new RegExp(`<button[^>]*data-m${name === 'pause' ? 'b' : 'p'}-action="${name}"[^>]*>[\\s\\S]*?<\\/button>`))[0];
+      assert(action('pause').includes(executive.icon('pause')));
+      assert(action('cancel').includes(executive.icon('stop')));
+      assert.match(action('pause'), /<span>Pause before next item<\/span>/);
+      assert.match(action('cancel'), /<span>Stop current processor<\/span>/);
+      assert.match(markup, /Pause stops admission before the next item, not the current processor/);
+      assert.match(batchView.queueView({ batches: [{ ...batch, paused: true, items: [{ status: 'queued' }] }] }),
+        /<span>Start batch<\/span>/);
+      assert.match(batchView.queueView({ batches: [{ ...batch, paused: true, mode: 'scheduled', items: [{ status: 'queued' }] }] }),
+        /<span>Arm scheduled batch<\/span>/);
+      assert.match(batchView.queueView({ batches: [{ ...batch, paused: true, items: [{ status: 'accepted' }] }] }),
+        /data-mb-action="resume"[^>]* disabled/);
+      const job = { id: jobId, status: 'review', operation: 'transcode', title: 'Fixture',
+        result: { outputSha256: 'c'.repeat(64) }, history: { removable: false, revision: 'd'.repeat(64), reason: 'Review is pending.' } };
+      for (const output of [view.renderJobs([job]), batchView.historyView({ jobs: [job] })]) {
+        assert(output.includes(executive.icon('download')));
+        assert(!output.includes(executive.icon('open')));
+        assert.match(output, /<span>Accept exact reviewed output<\/span>/);
+        assert.match(output, /<span>Decline held output<\/span>/);
+        assert.match(output, /History protected: Review is pending/);
+        for (const control of output.matchAll(/<(?:button|a)[^>]*aria-label="([^"]+)"[^>]*>/g)) {
+          assert(control[0].includes(`title="${control[1]}"`), 'Accessible and tooltip action names must agree');
+        }
+      }
+    });
+    await check('settled receipt reads reflect durable reconciliation and reject invalid/deleted evidence instead of replaying cache', async () => {
+      const directory = path.join(root, 'fresh-receipts');
+      const fresh = createWorker({ ...config, state: directory }, { command, launch, memoryAvailable });
+      await fresh.init();
+      const id = '7'.repeat(32), file = path.join(directory, id + '.json');
+      await fs.writeFile(file, JSON.stringify({ id, status: 'interrupted' }));
+      assert.equal((await fresh.read(id)).status, 'interrupted');
+      await fs.writeFile(file, JSON.stringify({ id, status: 'accepted', backup: 'verified-fixture-backup' }));
+      assert.equal((await fresh.read(id)).status, 'accepted');
+      assert.equal((await fresh.read(id)).backup, 'verified-fixture-backup');
+      await fs.writeFile(file, '{');
+      await assert.rejects(fresh.read(id), SyntaxError);
+      await fs.unlink(file);
+      await assert.rejects(fresh.read(id), { status: 404 });
+    });
+    await check('queue progress uses exact fresh receipts, preserves indeterminate values and distinguishes held output from applied acceptance', async () => {
+      let exists = true, wrong = false;
+      const queue = createBatches(path.join(root, 'progress-batches'), { timers: false, now: () => clock,
+        worker: { ...fakeWorker, receiptExists: async () => exists,
+          read: async id => ({ ...receipts.get(id), ...(wrong ? { id: '0'.repeat(32) } : {}) }) } });
+      try {
+        await queue.init();
+        const inputs = [selection('progress')], requestId = '7'.repeat(32);
+        await queue.preview(inputs, owner, requestId);
+        const batch = await queue.submit({ requestId, inputs, mode: 'manual', confirm: true }, owner);
+        await queue.action({ action: 'resume', id: batch.id, confirm: true }, owner);
+        await queue.tick();
+        let data = await queue.list(owner);
+        const item = data.batches[0].items[0], job = receipts.get(item.jobId);
+        job.phase = 'encoding'; job.percent = 7.6;
+        job.progressUpdatedAt = new Date(clock).toISOString();
+        data = await queue.list(owner);
+        assert.equal(data.batches[0].items[0].receipt.percent, 7.6);
+        assert.match(batchView.queueView(data), /value="7.6"/);
+        job.percent = null; job.phase = 'checking-acceptance'; job.status = 'accepting';
+        data = await queue.list(owner);
+        assert.equal(data.batches[0].items[0].status, 'accepting');
+        assert.match(batchView.queueView(data), /indeterminate/);
+        assert.doesNotMatch(batchView.queueView(data), /<progress[^>]* value=/);
+        exists = false;
+        data = await queue.list(owner);
+        assert.equal(data.batches[0].items[0].historyRemoved, false, 'Missing active receipts are not successful history removal');
+        assert.match(batchView.queueView(data), /progress unavailable/);
+        exists = true;
+        job.status = 'review'; job.percent = 100;
+        assert.match(batchView.queueView(await queue.list(owner)), /awaiting review. Output not applied/);
+        job.status = 'accepted';
+        assert.match(batchView.queueView(await queue.list(owner)), /reviewed output applied/);
+        wrong = true;
+        await assert.rejects(queue.list(owner), /receipt identity changed/);
+      } finally { queue.close(); }
+      for (const percent of [null, undefined, -1, 101, NaN]) {
+        assert.doesNotMatch(view.renderProgress({ status: 'running', phase: 'transcribing', percent }), /<progress[^>]* value=/);
+      }
+      assert.match(view.renderProgress({ status: 'queued' }), /Waiting; not started/);
+      assert.doesNotMatch(view.renderProgress({ status: 'queued' }), /<progress|0%|100%/);
+      assert.match(view.renderProgress({ status: 'interrupted' }), /outcome unconfirmed/);
+    });
+    await check('batch-start events refresh an idle processing view and active progress without permanent idle polling', async () => {
+      const previousTimer = global.setTimeout, previousDocument = global.document;
+      const timers = [], handlers = new Map(), visibility = new Map();
+      let jobs = [], reads = 0;
+      const panel = { innerHTML: '', querySelectorAll: () => [] };
+      const element = { isConnected: true, querySelector: () => panel, querySelectorAll: () => [],
+        addEventListener: (name, callback) => handlers.set(name, callback), removeEventListener: name => handlers.delete(name) };
+      global.setTimeout = (callback, milliseconds) => { timers.push({ callback, milliseconds }); return 0; };
+      global.document = { hidden: false, addEventListener: (name, callback) => visibility.set(name, callback),
+        removeEventListener: name => visibility.delete(name) };
+      try {
+        const controller = view.createController({ fetchImpl: async () => {
+          reads++; return { ok: true, json: async () => ({ jobs, capabilities: { profile: 'cpu', operations: ['transcode'] } }) };
+        } });
+        await controller.mount(element, { configured: true, actionScope: {} });
+        assert.equal(reads, 1); assert.equal(timers.length, 0);
+        jobs = [{ id: 'a'.repeat(32), title: 'Started by batch', status: 'running', phase: 'encoding', percent: 7.6 }];
+        await handlers.get('media-jobs-changed')();
+        assert.equal(reads, 2); assert.equal(timers.length, 1); assert.equal(timers[0].milliseconds, 2000);
+        assert.match(panel.innerHTML, /value="7.6"/); assert.match(panel.innerHTML, /Active processing/);
+        assert.doesNotMatch(panel.innerHTML, /Idle:|Waiting for current job evidence/);
+        global.document.hidden = true; visibility.get('visibilitychange')();
+        jobs = [{ ...jobs[0], status: 'review', percent: 100 }];
+        global.document.hidden = false; visibility.get('visibilitychange')();
+        await new Promise(resolve => setImmediate(resolve));
+        assert.equal(reads, 3); assert.equal(timers.length, 1, 'Review/idle evidence must stop active polling');
+        assert.match(panel.innerHTML, /awaiting review. Output not applied/);
+      } finally {
+        global.setTimeout = previousTimer;
+        if (previousDocument === undefined) delete global.document; else global.document = previousDocument;
+      }
+    });
+    await check('shared batch controller exposes paused submission, confirms mutations and blocks unknown outcomes across tabs', async () => {
+      for (const outcome of ['confirmed', 'unknown', 'invalid', 'refused']) {
+        let approved = false, writes = 0;
+        const handlers = new Map(), panel = { innerHTML: '', querySelectorAll: () => [], querySelector: () => null };
+        const plan = { hidden: true, innerHTML: '', querySelector: () => null,
+          replaceChildren() { this.innerHTML = ''; } };
+        const element = { isConnected: true, querySelectorAll: () => [],
+          querySelector: selector => selector === '[data-mb-panel]' ? panel : selector === '[data-mb-plan]' ? plan
+            : selector === '[data-mb-operation]' ? { value: 'transcode' }
+              : selector === '[data-mb-mode]' ? { value: 'scheduled' } : null,
+          addEventListener: (name, callback) => handlers.set(name, callback), removeEventListener: name => handlers.delete(name) };
+        const receipt = { schemaVersion: 1, batches: [], policy: {}, totalBatches: 60, pageSize: 1 };
+        const controller = batchView.createController({ confirmImpl: () => approved, fetchImpl: async (url, options) => {
+          if (options.method !== 'POST') return { ok: true, json: async () => receipt };
+          writes++;
+          assert.equal(options.headers['X-CSRF-Token'], 'fixture');
+          const input = JSON.parse(options.body);
+          if (input.preview) return { ok: true, json: async () => ({ files: input.items.length }) };
+          if (url.endsWith('/action')) {
+            if (outcome === 'unknown') throw Error('Planted loss of acknowledgement');
+            return { ok: outcome !== 'refused', status: outcome === 'refused' ? 409 : 200,
+              json: async () => outcome === 'invalid' ? {} : outcome === 'refused' ? { error: 'Protected fixture' } : receipt };
+          }
+          return { ok: true, json: async () => ({ id: 'a'.repeat(32) }) };
+        } });
+        const actionScope = {};
+        await controller.mount(element, { configured: true, tab: 'optimize', actionScope, csrfToken: async () => 'fixture' });
+        assert.equal(writes, 0);
+        actionScope.mediaBatches.selected.set('movie:1', { kind: 'movie', fileId: 1, libraryId: 1 });
+        const click = async (attributes, dataset = {}) => {
+          const button = { disabled: false, dataset, hasAttribute: key => attributes.includes(key) };
+          await handlers.get('click')({ target: { closest: () => button } });
+        };
+        await click(['data-mb-preview']);
+        assert.equal(writes, 1); assert.match(plan.innerHTML, /<span>Queue paused<\/span>/);
+        await click(['data-mb-submit']); assert.equal(writes, 1, 'Queueing requires explicit confirmation');
+        approved = true;
+        await click(['data-mb-submit']); assert.equal(writes, 2);
+        assert.match(panel.innerHTML, /queued paused/);
+        const previous = panel.innerHTML.match(/<button[^>]*data-mb-page="-1"[^>]*>[\s\S]*?<\/button>/)[0];
+        const next = panel.innerHTML.match(/<button[^>]*data-mb-page="1"[^>]*>[\s\S]*?<\/button>/)[0];
+        assert(previous.includes(executive.icon('left')) && next.includes(executive.icon('right')));
+        assert.match(previous, /disabled/); assert.doesNotMatch(next, / disabled/);
+        await click([], { mbAction: 'pause', mbId: 'a'.repeat(32) });
+        assert.equal(writes, 3);
+        await controller.mount(element, { configured: true, tab: 'index', actionScope, csrfToken: async () => 'fixture' });
+        if (['unknown', 'invalid'].includes(outcome)) {
+          assert.equal(actionScope.mediaBatches.actionUnknown, true);
+          assert.match(panel.innerHTML, /blocked until page reload/);
+          await click([], { mbAction: 'pause', mbId: 'a'.repeat(32) });
+          assert.equal(writes, 3, 'Tab switching cannot unlock an unknown mutation');
+        } else assert.notEqual(actionScope.mediaBatches.actionUnknown, true);
+      }
+    });
+    await check('panel repaint preserves the exact focused job/filter, typed search and disclosure state without stealing external focus', () => {
+      const previous = global.document;
+      let focused, selected;
+      const node = (label, id, extra = {}) => ({ tagName: 'BUTTON', dataset: { mpId: id },
+        getAttribute: key => key === 'aria-label' ? label : null,
+        focus: options => { assert.equal(options.preventScroll, true); focused = id; }, ...extra });
+      const original = node('Accept exact reviewed output', 'second');
+      const first = node('Accept exact reviewed output', 'first'), second = node('Accept exact reviewed output', 'second');
+      const detail = { dataset: { mbBatch: 'fixture' }, open: false }, replacementDetail = { dataset: { mbBatch: 'fixture' }, open: true };
+      let replaced = false, nodes = [first, second];
+      const refresh = node('Refresh processing jobs', 'refresh');
+      const panel = { contains: value => value === global.document.activeElement,
+        querySelector: () => refresh,
+        querySelectorAll: selector => selector.startsWith('details') ? [replaced ? replacementDetail : detail] : nodes,
+        set innerHTML(_value) { replaced = true; } };
+      try {
+        global.document = { activeElement: original };
+        executive.replacePanel(panel, '<fixture>');
+        assert.equal(focused, 'second', 'Identical labels must not focus a different job');
+        assert.equal(replacementDetail.open, false, 'Polling must not reopen a collapsed batch');
+        executive.replacePanel(panel, '<fixture>', () => { second.disabled = true; });
+        assert.equal(focused, 'refresh', 'Disabled/removed actions need a safe keyboard focus target');
+        const input = node('', 'filter', { tagName: 'INPUT', dataset: {}, value: 'unfinished query', selectionStart: 3, selectionEnd: 5,
+          getAttribute: key => key === 'name' ? 'q' : null });
+        const replacement = { ...input, value: '', setSelectionRange: (start, end) => { selected = [start, end]; } };
+        nodes = [replacement]; global.document.activeElement = input;
+        executive.replacePanel(panel, '<fixture>');
+        assert.equal(replacement.value, 'unfinished query'); assert.deepEqual(selected, [3, 5]);
+        panel.contains = () => false; focused = null;
+        executive.replacePanel(panel, '<fixture>');
+        assert.equal(focused, null);
+      } finally { if (previous === undefined) delete global.document; else global.document = previous; }
     });
     await check('track cleanup previews keep undefined languages and fallback audio, preserve ordinary Unicode names and estimate only known removed audio payload', () => {
       const stream = (index, type, language, title = '') => ({ index, codec_type: type,

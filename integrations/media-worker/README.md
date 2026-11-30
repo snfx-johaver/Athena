@@ -183,6 +183,23 @@ measured savings.
   deduplicated against unfinished work and bound to a ten-minute source-stamp
   preview. Queueing alone never starts a processor: explicitly start or arm the
   paused batch. Every output remains held for its own reviewed acceptance.
+- Media Index, Media Manager and Subtitle Manager share Queue / History /
+  Review / Policy controls. Index inventory stays read-only: transfer its
+  selection to a manager before creating a new batch. The visible sequence is
+  **Preview selected batch**, **Queue paused**, then **Start batch** (manual)
+  or **Arm scheduled batch** in Queue. Pause uses a two-bar icon and pauses
+  before the next item; the square Stop control stops the current processor.
+  Cancel affects only unstarted items, not held outputs. Directional arrows
+  paginate; download and history-removal icons do not imply external navigation.
+  Unknown batch mutations block further mutations across tab remounts until
+  page reload; inspect the durable queue/history first, never blindly retry.
+  Started queue items use their exact current worker receipt for phase and
+  measured progress; queued items say not started, unknown percentages remain
+  indeterminate, and completed processing is distinct from reviewed acceptance.
+  Existing bounded active/admission refresh discovers batch-started jobs without
+  permanent idle polling. Settled receipt reads recheck durable state rather
+  than indefinitely replaying a cached pre-reconciliation status; active work
+  retains its worker-owned admission state.
 - Queue, history and policy live beside the private worker receipts. Reloading
   the page does not lose them. Restart interrupts running/uncertain submissions
   rather than replaying them; unstarted work remains persisted. Pause/cancel
@@ -198,7 +215,8 @@ measured savings.
   actions. There is no automatic retention purge. Movies, subtitle files,
   original backups, private diagnostics and scratch/review files are untouched.
   Terminal batch summaries remain, with removed job history labelled instead of
-  linking to a missing receipt. Their separate clear-summary control is unchanged.
+  linking to a missing receipt. **Clear finished batch summaries** is a separate
+  confirmed action that retains every job receipt and file.
   Running work, pending reviews, interrupted/unconfirmed acceptance, unresolved
   batch dependencies and current cleanup/persistence faults stay protected with
   reasons. Removal shares the scheduler's serialization and worker admission

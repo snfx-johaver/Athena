@@ -10,7 +10,8 @@
 .media-workbench .mw-filter-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-top: 12px; }
 .media-workbench .mw-route { display: flex; flex-wrap: wrap; gap: 8px; padding: 0; list-style: none; }
 .media-workbench .mw-route li { padding: 5px 8px; border: 1px solid var(--border); border-radius: 6px; font-size: 11px; }
-.media-workbench .me-icon { min-width: 56px; min-height: 56px; }
+.media-workbench .me-icon { min-width: 56px; min-height: 56px; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.media-workbench .me-icon > span { min-width: 0; }
 .media-workbench .mw-filters label > span { color: var(--me-muted); font-size: 12px; }
 .media-workbench .mw-filters input, .media-workbench .mw-filters select {
   width: 100%; min-width: 0; min-height: 56px; padding: 10px 12px; font: inherit;
@@ -68,6 +69,7 @@
 }
 .media-workbench .mb-queue-row > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .media-workbench .mb-queue-row > small, .media-workbench .mb-queue-row > .mp-controls { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.media-workbench .mb-queue-row > .mp-progress { grid-column: 1 / -1; margin: 8px 0; }
 .media-workbench .mb-policy > p { flex-basis: 100%; }
 @container media-workbench (max-width: 500px) {
   .media-workbench .mb-queue-row { grid-template-columns: minmax(0, 1fr) 80px; }

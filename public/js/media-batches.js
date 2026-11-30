@@ -5,36 +5,40 @@
   const processing = typeof module !== 'undefined' && module.exports ? require('./media-processing') : root.SNFXMediaProcessing;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, char =>
     ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]);
-  const labels = { transcode: 'HEVC conversion', compatibility: 'Compatibility copy',
+  const labels = { transcode: 'HEVC video conversion (lossy)', compatibility: 'H.264 video conversion (audio unchanged)',
     'hdr-transcode': 'HEVC HDR (HDR10/HLG / DV5/8.1)', 'hdr-to-sdr': 'HDR to SDR (tone-map)',
-    remux: 'Remux (keep all tracks)',
+    remux: 'Remux (keep all tracks; no re-encode)',
     remuxclean: 'Clean tracks / names',
     'dv7-to-p8': 'DV7 to P8.1', 'subtitle-pipeline': 'Subtitle pipeline', extract: 'Extract subtitles',
     transcribe: 'Audio to English', translate: 'Translate to target', clean: 'HI cleanup', sync: 'Synchronize' };
   const key = item => item.kind + ':' + item.fileId;
-  const control = (label, icon, attributes = '') => `<button type="button" class="me-icon" title="${escape(label)}"
-    aria-label="${escape(label)}" ${attributes}>${executive.icon(icon)}</button>`;
+  const control = (label, icon, attributes = '', text = '') => `<button type="button" class="me-icon" title="${escape(label)}"
+    aria-label="${escape(label)}" ${attributes}>${executive.icon(icon)}${text ? `<span>${escape(text)}</span>` : ''}</button>`;
   function selection(tab) {
     const operations = tab === 'subtitles' ? ['extract', 'clean', 'translate', 'sync']
       : ['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr', 'remux', 'remuxclean', 'dv7-to-p8'];
     return `<section class="mb-selection" aria-label="Bulk file selection">
       <label class="mb-check"><input type="checkbox" data-mb-select-page> Select page</label>
       <strong data-mb-count aria-live="polite">0 selected</strong>
-      ${control('Clear selection', 'stop', 'data-mb-clear')}
-      ${control('Export selected evidence', 'open', 'data-mb-export')}
-      ${tab === 'index' ? '<span class="me-note">Read-only. Selection carries into Media Manager and Subtitle Manager.</span>'
-        : `<label>Operation<select data-mb-operation>${operations.map(operation =>
+      ${control('Clear selection', 'clear', 'data-mb-clear', 'Clear selection')}
+      ${control('Export selected evidence', 'download', 'data-mb-export', 'Export selected')}
+      ${tab === 'index' ? `<span class="me-note">Inventory is read-only. Transfer selection to a manager to preview a new batch.</span>
+        <button type="button" class="me-icon" data-kmt-open-tab="optimize" aria-label="Open Media Manager with selection" title="Open Media Manager with selection">Open Media Manager with selection</button>
+        <button type="button" class="me-icon" data-kmt-open-tab="subtitles" aria-label="Open Subtitle Manager with selection" title="Open Subtitle Manager with selection">Open Subtitle Manager with selection</button>`
+        : `<label>Operation<select name="batchOperation" data-mb-operation>${operations.map(operation =>
           `<option value="${operation}">${escape(labels[operation])}</option>`).join('')}</select></label>
-        <label>Start mode<select data-mb-mode><option value="manual">Manual / outside window allowed</option>
+        <label>Start mode<select name="batchMode" data-mb-mode><option value="manual">Manual / outside window allowed</option>
           <option value="scheduled">Scheduled / saved window</option></select></label>
         ${tab === 'subtitles' ? '<label>Source language (optional)<input type="text" maxlength="2" pattern="[a-z]{2}" data-mb-source-language placeholder="e.g. en"></label>' : ''}
-        ${control('Preview selected batch', 'search', 'data-mb-preview')}
+        ${control('Preview selected batch', 'search', 'data-mb-preview', 'Preview selected batch')}
+        <p class="me-note">Preview selected batch &rarr; Queue paused &rarr; ${tab === 'subtitles' ? 'Start or arm in the shared Queue' : 'Start manual or arm scheduled in Queue'}. Outputs still require review.</p>
+        ${tab === 'subtitles' ? '' : '<p class="me-note">Remux keeps all coded tracks without re-encoding; it is not a size-reduction preset. HEVC/H.264 re-encoding is lossy and copies audio unchanged. HDR to SDR and DV7 to P8.1 intentionally remove HDR metadata or the Dolby Vision enhancement layer. No preset guarantees identical quality or solves audio compatibility.</p>'}
         <div class="mb-plan" data-mb-plan hidden></div>`}
       ${tab === 'subtitles' ? `<details class="mb-stages"><summary>Single-file pipeline stages</summary>
         ${['extract', 'transcribe', 'clean', 'translate', 'sync'].map(stage =>
           `<label class="mb-check"><input type="checkbox" data-mb-stage="${stage}"${stage === 'transcribe' ? '' : ' checked'}>${escape(labels[stage])}</label>`).join('')}
         <p class="me-note">Batches run one selected tool. Audio transcription is a separately warned per-file action; it is never added to a batch.</p></details>` : ''}
-      <p class="me-feedback" role="status" data-mb-feedback></p>
+      <p class="me-feedback" data-mb-feedback></p>
     </section>`;
   }
   function checkbox(row) {
@@ -46,19 +50,29 @@
       aria-label="Select ${escape(row.title)}"></label>`;
   }
   function queueView(data) {
-    return (data.batches || []).map(batch => `<details class="mb-batch">
+    return (data.batches || []).map(batch => `<details class="mb-batch" data-mb-batch="${escape(batch.id)}" open>
       <summary><strong>${escape(labels[batch.operation] || batch.operation)}</strong>
         <span>${batch.items.length} files / ${escape(batch.paused ? 'paused' : batch.mode)}</span>
         <span>${escape(Object.entries(batch.counts).map(([status, count]) => `${count} ${status}`).join(' / '))}</span></summary>
-      <div class="mp-controls">${control(batch.paused ? 'Start or arm this batch' : 'Pause before next item',
-        batch.paused ? 'play' : 'stop', `data-mb-action="${batch.paused ? 'resume' : 'pause'}" data-mb-id="${batch.id}"`)}
-        ${control('Cancel unstarted items', 'stop', `data-mb-action="cancel" data-mb-id="${batch.id}"`)}
-        ${control('Select unsuccessful items for a fresh preview', 'refresh', `data-mb-reselect="${batch.id}"`)}</div>
+      <div class="mp-controls">${control(batch.paused ? (batch.mode === 'scheduled' ? 'Arm scheduled batch' : 'Start batch') : 'Pause before next item',
+        batch.paused ? 'play' : 'pause', `data-mb-action="${batch.paused ? 'resume' : 'pause'}" data-mb-id="${batch.id}"${!batch.items.some(item => item.status === 'queued') ? ' disabled' : ''}`,
+        batch.paused ? (batch.mode === 'scheduled' ? 'Arm scheduled batch' : 'Start batch') : 'Pause before next item')}
+        ${control('Cancel unstarted items', 'clear', `data-mb-action="cancel" data-mb-id="${batch.id}"${batch.items.some(item => ['queued', 'blocked'].includes(item.status)) ? '' : ' disabled'}`, 'Cancel unstarted items')}
+        ${control('Select unsuccessful items for a fresh preview', 'refresh', `data-mb-reselect="${batch.id}"`, 'Select unsuccessful items')}</div>
+      <p class="me-note">${batch.mode === 'scheduled' ? 'Arm permits starts only under the saved schedule and limits.'
+        : 'Start permits this manual batch outside the saved time window, within daily and resource limits.'}
+        Pause stops admission before the next item, not the current processor. Cancel removes only unstarted queue items.</p>
       <p class="me-note">${escape(batch.message || 'Outputs are held for separate review. Starting a batch never accepts them.')}</p>
       ${batch.items.map(item => `<div class="mb-queue-row"><span title="${escape(item.title)}">${escape(item.title)}</span>
-        <strong>${escape(item.status)}</strong>${item.historyRemoved ? '<small>Job history permanently removed; files preserved.</small>' : item.jobId ? `<div class="mp-controls"><code>${escape(item.jobId.slice(0, 8))}</code>
-          ${item.status === 'running' ? control('Stop this current processor only', 'stop', `data-mp-action="cancel" data-mp-id="${escape(item.jobId)}"`) : ''}
-          ${control('Inspect this exact job receipt and retained output', 'open', `data-mb-inspect="${escape(item.jobId)}"`)}</div>` : '<span></span>'}
+        <strong>${escape(item.status)}</strong>${item.historyRemoved ? '<small>Job receipt no longer available; batch summary retained.</small>' : item.jobId ? `<div class="mp-controls"><code>${escape(item.jobId.slice(0, 8))}</code>
+          ${item.status === 'running' ? control('Stop current processor', 'stop', `data-mp-action="cancel" data-mp-id="${escape(item.jobId)}"`, 'Stop current processor') : ''}
+          ${control('Inspect job receipt and retained output', 'info', `data-mb-inspect="${escape(item.jobId)}"`, 'Inspect job')}</div>` : '<span></span>'}
+        ${item.historyRemoved ? '' : item.jobId ? item.receipt?.id === item.jobId
+          ? processing.renderProgress({ ...item.receipt, status: item.status, title: item.title })
+          : '<small class="me-note">Current job progress unavailable; inspect the exact receipt.</small>'
+          : processing.renderProgress({ status: item.status })}
+        ${item.receipt && item.receipt.status !== item.status ? `<small class="me-note">Batch state: ${escape(item.status)};
+          current receipt: ${escape(item.receipt.status)}. Inspect execution before any retry.</small>` : ''}
         ${item.message ? `<small>${escape(item.message)}</small>` : ''}</div>`).join('')}</details>`).join('')
       || '<p class="me-empty">No batches. Select files, preview, then queue them paused.</p>';
   }
@@ -68,20 +82,20 @@
       <label>Status<select name="status"><option value="">All statuses</option>${[
         'review', 'accepted', 'declined', 'failed', 'canceled', 'interrupted', 'running',
       ].map(value => `<option value="${value}"${data.query?.status === value ? ' selected' : ''}>${value}</option>`).join('')}</select></label>
-      <button type="submit" class="me-icon" aria-label="Filter complete job history">${executive.icon('search')}</button>
+      <button type="submit" class="me-icon" title="Filter history" aria-label="Filter history">${executive.icon('search')}<span>Filter history</span></button>
     </form>${/^[a-f0-9]{64}$/.test(data.historyRevision || '') ? `<button type="button" class="me-icon"
       data-mp-history="clear-finished" data-mp-revision="${escape(data.historyRevision)}"
-      ${data.removableCount > 0 ? '' : 'disabled'} title="Permanently clear removable records across all pages and filters">Clear finished</button>
+      ${data.removableCount > 0 ? '' : 'disabled'} aria-label="Clear finished job history" title="Clear finished job history">${executive.icon('trash')}<span>Clear finished</span></button>
       <p class="me-note">History only. Movies, subtitles, backups and retained files are never removed.</p>` : ''}
     ${(data.jobs || []).map(job => `<div class="mb-queue-row"><span title="${escape(job.title)}">${escape(job.title)}</span>
       <strong>${escape(job.status)}</strong><small>${escape(labels[job.operation] || job.operation)}</small>
       ${job.status === 'review' && job.result ? `<div class="mp-controls"><a class="me-icon" target="_blank" rel="noopener"
-        aria-label="Download retained review output" href="/api/curator/processing/${escape(job.id)}/preview">${executive.icon('open')}</a>
+        title="Download output for review" aria-label="Download output for review" href="/api/curator/processing/${escape(job.id)}/preview">${executive.icon('download')}<span>Download output</span></a>
         ${['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr', 'remux', 'remuxclean', 'dv7-to-p8'].includes(job.operation)
           ? `<a class="me-icon" href="/api/curator/processing/${escape(job.id)}/playlist?sha256=${escape(job.result.outputSha256)}"
-            aria-label="VLC review playlist: scoped link expires in 15 minutes" title="VLC review / 15-minute link">VLC</a>` : ''}
-        ${control('Accept exact reviewed output', 'test', `data-mp-action="accept" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(job.result.outputSha256)}"`)}
-        ${control('Decline retained output', 'stop', `data-mp-action="decline" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(job.result.outputSha256)}"`)}</div>` : ''}
+            aria-label="VLC review playlist: scoped link expires in 15 minutes" title="VLC review playlist: scoped link expires in 15 minutes">VLC</a>` : ''}
+        ${control('Accept exact reviewed output', 'test', `data-mp-action="accept" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(job.result.outputSha256)}"`, 'Accept exact reviewed output')}
+        ${control('Decline held output', 'trash', `data-mp-action="decline" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(job.result.outputSha256)}"`, 'Decline held output')}</div>` : ''}
       ${processing.historyControls(job)}
       ${job.message ? `<small>${escape(job.message)}</small>` : ''}</div>`).join('') || '<p class="me-empty">No matching receipts.</p>'}`;
   }
@@ -102,10 +116,10 @@
       <span>Window: ${data.inWindow ? 'open' : 'closed'}</span>
       <span>Override: ${data.overrideUntil > Date.now() ? escape(siteTime.dateTime(data.overrideUntil)) : 'off'}</span>
       <a href="/admin/#integrations/media">Edit in Admin</a>
-      ${control('Apply saved Admin policy', 'settings', 'data-mb-action="apply-policy"')}
-      ${control('Open a two-hour processing window', 'play', 'data-mb-action="override" data-mb-hours="2"')}<span>2h</span>
-      ${control('Open an eight-hour processing window', 'play', 'data-mb-action="override" data-mb-hours="8"')}<span>8h</span>
-      ${control('Turn override off', 'stop', 'data-mb-action="override-off"')}
+      ${control('Apply saved Admin policy', 'settings', 'data-mb-action="apply-policy"', 'Apply saved Admin policy')}
+      ${control('Open a two-hour processing window', 'play', 'data-mb-action="override" data-mb-hours="2"', 'Open a two-hour processing window')}
+      ${control('Open an eight-hour processing window', 'play', 'data-mb-action="override" data-mb-hours="8"', 'Open an eight-hour processing window')}
+      ${control('Turn override off', 'clear', 'data-mb-action="override-off"', 'Turn override off')}
       <p class="me-note">${identity(data.savedPolicy) !== identity(policy)
         ? 'Saved Admin policy differs: apply it explicitly before relying on its limits.' : 'Saved and active policies match.'}
         Overrides never resume a paused batch or bypass the daily/resource limits. Automatic scheduling never adds new files.</p>
@@ -119,7 +133,7 @@
         const state = actionScope.mediaBatches ||= { selected: new Map(), pending: false, uncertain: new Set(),
           view: 'queue', page: 1, historyPage: 1, historyQuery: {}, message: '' };
         const abort = new AbortController();
-        let timer, plan = null, available = false, batchData = null, historyData = null;
+        let timer, plan = null, available = false, batchData = null, historyData = null, readRevision = 0;
         const panel = element.querySelector('[data-mb-panel]');
         const feedback = () => element.querySelector('[data-mb-feedback]');
         function paintSelection() {
@@ -133,38 +147,50 @@
           if (all) { all.checked = rows.length > 0 && rows.every(input => input.checked);
             all.indeterminate = rows.some(input => input.checked) && !all.checked; }
           element.querySelectorAll('[data-mb-preview], [data-mb-export]').forEach(input => {
-            input.disabled = state.pending || !state.selected.size || input.hasAttribute('data-mb-preview') && !available;
+            input.disabled = state.pending || !state.selected.size || input.hasAttribute('data-mb-preview') && (!available || state.actionUnknown);
+          });
+          element.querySelectorAll('[data-mb-select], [data-mb-select-page], [data-mb-operation], [data-mb-mode], [data-mb-stage], [data-mb-source-language], [data-mb-clear], [data-kmt-open-tab]')
+            .forEach(input => { input.disabled = state.pending; });
+          element.querySelectorAll('[data-mb-submit]').forEach(input => {
+            input.disabled = state.pending || state.actionUnknown || !available || !plan || state.uncertain.has(plan.requestId);
           });
           const output = feedback();
           if (output) output.textContent = state.message;
+          const panelFeedback = panel?.querySelector('[data-mb-panel-feedback]');
+          if (panelFeedback) panelFeedback.textContent = state.message;
         }
         function paint() {
           if (abort.signal.aborted || !element.isConnected) return;
           paintSelection();
           if (!panel) return;
-          panel.innerHTML = `<article class="me-card"><header class="mp-header"><h4>Batch control</h4>
+          executive.replacePanel(panel, `<article class="me-card"><header class="mp-header"><h4>Batch control</h4>
             ${control('Refresh batch and history evidence', 'refresh', 'data-mb-refresh')}</header>
             <nav class="mp-controls" aria-label="Batch views">${['queue', 'history', 'policy'].map(view =>
-              `<button type="button" class="me-icon" data-mb-view="${view}" aria-pressed="${state.view === view}">${escape(view[0].toUpperCase() + view.slice(1))}</button>`).join('')}</nav>
+              `<button type="button" class="me-icon" data-mb-view="${view}" aria-label="${view[0].toUpperCase() + view.slice(1)}" aria-pressed="${state.view === view}">${escape(view[0].toUpperCase() + view.slice(1))}</button>`).join('')}</nav>
+            <p class="me-feedback" role="status" aria-live="polite" data-mb-panel-feedback>${escape(state.message)}</p>
             ${!available ? `<p class="me-note">${configured ? 'Durable batch evidence unavailable. No batch will be submitted.'
               : 'Configure the isolated worker in Admin / Integrations / Media.'}</p>` : state.view === 'policy'
               ? policyView(batchData) : state.view === 'history' ? historyView(historyData || {})
                 : queueView(batchData)}
             ${batchData?.schedulerError ? `<p class="me-feedback" role="alert">${escape(batchData.schedulerError)}</p>
-              ${control('Reconcile receipts and confirm durable recovery; all batches stay paused', 'refresh', 'data-mb-action="recover"')}` : ''}
+              ${control('Reconcile receipts and confirm durable recovery; all batches stay paused', 'refresh', 'data-mb-action="recover"', 'Reconcile receipts; keep batches paused')}` : ''}
             ${available && state.view !== 'policy' ? `<nav class="mp-controls" aria-label="Batch or job history pages">
-              ${control('Previous history page', 'open', `data-mb-page="-1"${(state.view === 'history' ? state.historyPage : state.page) <= 1 ? ' disabled' : ''}`)}
+              ${control(state.view === 'history' ? 'Previous history page' : 'Previous queue page', 'left', `data-mb-page="-1"${(state.view === 'history' ? state.historyPage : state.page) <= 1 ? ' disabled' : ''}`)}
               <span>Page ${state.view === 'history' ? state.historyPage : state.page} / ${Math.max(1,
                 Math.ceil(state.view === 'history' ? (historyData?.total || 0) / 30 : batchData.totalBatches / batchData.pageSize))}</span>
-              ${control('Next history page', 'open', `data-mb-page="1"${(state.view === 'history' ? state.historyPage * 30 >= (historyData?.total || 0)
+              ${control(state.view === 'history' ? 'Next history page' : 'Next queue page', 'right', `data-mb-page="1"${(state.view === 'history' ? state.historyPage * 30 >= (historyData?.total || 0)
                 : state.page * batchData.pageSize >= batchData.totalBatches) ? ' disabled' : ''}`)}
-              ${state.view === 'queue' ? control('Clear terminal batch summaries (retain job receipts)', 'stop', 'data-mb-action="clear-history"') : ''}
-            </nav>` : ''}</article>`;
-          panel.querySelectorAll('[data-mb-action]').forEach(input => { input.disabled = state.pending || !available; });
+              ${state.view === 'queue' ? control('Clear finished batch summaries (retain job receipts)', 'trash', 'data-mb-action="clear-history"', 'Clear finished batch summaries') : ''}
+            </nav>` : ''}</article>`, () => {
+          panel.querySelectorAll('[data-mb-action]').forEach(input => {
+            input.disabled ||= state.pending || state.actionUnknown || !available
+              || input.dataset.mbAction === 'resume' && !!batchData?.schedulerError;
+          });
           panel.querySelectorAll('[data-mp-history]').forEach(input => {
             input.disabled = !available || state.pending || actionScope.mediaProcessing?.pending
               || actionScope.mediaProcessing?.historyUnknown
               || input.dataset.mpHistory === 'clear-finished' && !(historyData?.removableCount > 0);
+          });
           });
         }
         async function read(url) {
@@ -176,19 +202,36 @@
         }
         async function refresh() {
           clearTimeout(timer);
-          if (!configured || tab === 'index' || abort.signal.aborted || !element.isConnected) { paint(); return; }
+          if (!configured || abort.signal.aborted || !element.isConnected) { paint(); return; }
+          const revision = ++readRevision;
+          const view = state.view, page = state.page, historyPage = state.historyPage, historyQuery = { ...state.historyQuery };
           try {
-            batchData = await read('/api/curator/processing/batches?page=' + state.page);
-            if (batchData.schemaVersion !== 1 || !Array.isArray(batchData.batches) || !batchData.policy) {
+            const current = await read('/api/curator/processing/batches?page=' + page);
+            if (revision !== readRevision || abort.signal.aborted) return;
+            if (current.schemaVersion !== 1 || !Array.isArray(current.batches) || !current.policy) {
               throw new Error('Current worker does not provide durable batch evidence.');
             }
-            if (state.view === 'history') historyData = { ...await read('/api/curator/processing/history?'
-              + new URLSearchParams({ ...state.historyQuery, page: state.historyPage })), query: state.historyQuery };
+            const history = view === 'history' ? { ...await read('/api/curator/processing/history?'
+              + new URLSearchParams({ ...historyQuery, page: historyPage })), query: historyQuery } : null;
+            if (revision !== readRevision || abort.signal.aborted) return;
+            batchData = current;
+            if (history) historyData = history;
             available = true;
-            if (!root.document?.hidden && batchData.batches.some(batch => !batch.paused
-              && batch.items.some(item => ['queued', 'running'].includes(item.status)))) timer = setTimeout(refresh, 15000);
+            const active = item => ['starting', 'running', 'accepting'].includes(item.status);
+            const visibleItems = batchData.batches.flatMap(batch => batch.items);
+            if (visibleItems.some(item => item.receipt && (active(item)
+                || actionScope.mediaProcessing?.jobs?.some(job => job.id === item.jobId && job.status !== item.status))
+                && !actionScope.mediaProcessing?.jobs?.some(job => job.id === item.jobId && job.status === item.status))) {
+              element.dispatchEvent?.(new Event('media-jobs-changed'));
+            }
+            if (!root.document?.hidden) {
+              if (visibleItems.some(active)) timer = setTimeout(refresh, 2000);
+              else if (batchData.batches.some(batch => !batch.paused && batch.items.some(item => item.status === 'queued'))) {
+                timer = setTimeout(refresh, 15000);
+              }
+            }
           } catch (error) {
-            if (abort.signal.aborted) return;
+            if (abort.signal.aborted || revision !== readRevision) return;
             available = false;
             state.message = error.message + ' Nothing was retried.';
           }
@@ -196,12 +239,12 @@
         }
         async function post(url, body) {
           const token = await csrfToken?.();
-          if (!token) throw new Error('CSRF authorization unavailable; nothing was submitted.');
+          if (!token) throw Object.assign(new Error('CSRF authorization unavailable; nothing was submitted.'), { notSubmitted: true });
           const response = await fetchImpl(url, { method: 'POST', credentials: 'same-origin', redirect: 'error',
             headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': token },
             body: JSON.stringify(body), signal: AbortSignal.timeout(120000) });
           const data = await response.json();
-          if (!response.ok) throw new Error(data.error || 'Batch operation not confirmed.');
+          if (!response.ok) throw Object.assign(new Error(data.error || 'Batch operation not confirmed.'), { status: response.status });
           return data;
         }
         function invalidate() {
@@ -259,7 +302,7 @@
             invalidate(); paintSelection(); return;
           }
           const preview = input.hasAttribute('data-mb-preview'), submit = input.hasAttribute('data-mb-submit');
-          if ((!preview && !submit && !input.dataset.mbAction) || state.pending) return;
+          if ((!preview && !submit && !input.dataset.mbAction) || state.pending || state.actionUnknown) return;
           if (submit && (!plan || state.uncertain.has(plan.requestId))) return;
           if (!preview && !confirmImpl(submit
             ? (plan.items[0].operation === 'hdr-to-sdr'
@@ -267,8 +310,18 @@
               : plan.items[0].operation === 'hdr-transcode'
                 ? 'Preserve static HDR10/HLG using CPU HEVC? Dolby Vision, dynamic or changing HDR metadata are refused. ' : '')
               + 'Queue only this previewed selection, paused? No processor starts until you explicitly start or arm the batch. Every output still requires separate reviewed acceptance.'
-            : 'Apply this exact batch control? Pause/cancel affect only unstarted items; the current processor needs its separate stop control. Overrides never bypass resource or daily limits.')) return;
-          state.pending = true; paint();
+            : input.dataset.mbAction === 'clear-history'
+              ? 'Permanently clear finished batch summaries? Job history, movies, subtitles, backups and held outputs stay unchanged. This cannot be undone.'
+              : input.dataset.mbAction === 'pause'
+                ? 'Pause this batch before the next item? The current processor keeps running; use its separate stop control to stop it.'
+                : input.dataset.mbAction === 'cancel'
+                  ? 'Cancel this batch\'s unstarted items? The current processor and held outputs stay unchanged.'
+                  : input.dataset.mbAction === 'resume'
+                    ? 'Start or arm this exact paused batch? Manual batches may start outside the saved window; scheduled batches wait for the saved window. Daily and resource limits still apply. Outputs stay held for review.'
+                    : 'Apply this exact batch policy or recovery control? Overrides never resume paused batches or bypass resource/daily limits. Recovery leaves every batch paused.')) return;
+          state.pending = true;
+          state.message = preview ? 'Checking the selected files for a batch preview.' : 'Waiting for the durable batch control receipt.';
+          paint();
           try {
             if (preview) {
               const operation = element.querySelector('[data-mb-operation]').value;
@@ -288,8 +341,8 @@
                   ${(item.trackPlan?.drop || []).map(track => `<p class="me-note">Remove #${track.index}: ${escape(track.type)} / ${escape(track.language)} / ${escape(track.codec)} / ${escape(track.title || 'Unnamed')}</p>`).join('')}
                   ${(item.trackPlan?.rename || []).map(track => `<p class="me-note">Clear advertising name #${track.index}: ${escape(track.title)}</p>`).join('')}
                   <p class="me-note">Undetermined languages and at least one audio track are retained. Empty language policy keeps all tracks.</p></details>`).join('') : ''}
-                ${control('Queue this exact previewed batch, paused', 'play', 'data-mb-submit')}`;
-              state.message = 'Preview ready. Confirm the paused queue, then explicitly start it.';
+                ${control('Queue paused', 'pause', 'data-mb-submit', 'Queue paused')}`;
+              state.message = 'Preview ready. Queue paused, then Start batch or Arm scheduled batch in Queue.';
             } else if (submit) {
               state.uncertain.add(plan.requestId);
               const result = await post('/api/curator/processing/batches', { ...plan, preview: false });
@@ -299,16 +352,25 @@
               const workflow = element.querySelector('[data-mb-workflow]');
               if (workflow) workflow.open = true;
             } else {
-              await post('/api/curator/processing/batches/action', { action: input.dataset.mbAction,
+              const result = await post('/api/curator/processing/batches/action', { action: input.dataset.mbAction,
                 ...(input.dataset.mbId ? { id: input.dataset.mbId } : {}),
                 ...(input.dataset.mbHours ? { hours: Number(input.dataset.mbHours) } : {}), confirm: true });
+              if (result.schemaVersion !== 1 || !Array.isArray(result.batches) || !result.policy) {
+                throw new Error('No durable batch control receipt returned.');
+              }
               state.message = 'Batch control acknowledged. Originals and review decisions remain unchanged.';
+              element.dispatchEvent?.(new Event('media-jobs-changed'));
             }
           } catch (error) {
             state.message = error.message + ' No automatic retry. Inspect Queue and History before another attempt.';
             if (preview) invalidate();
+            else if (!error.notSubmitted && ![400, 401, 403, 409].includes(error.status)) {
+              state.actionUnknown = true;
+              state.message += ' Further batch mutations are blocked until page reload.';
+            }
           } finally { state.pending = false; }
           await refresh();
+          if (preview && plan) element.querySelector('[data-mb-plan]')?.querySelector('[data-mb-submit]')?.focus({ preventScroll: true });
         }
         function submitFilter(event) {
           if (!event.target.matches('[data-mb-history-filter]')) return;

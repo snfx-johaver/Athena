@@ -6,6 +6,7 @@ const view = require('../public/js/media-workbench');
 const fs = require('node:fs');
 const path = require('node:path');
 const devices = require('../apps/media-worker/devices');
+const executive = require('../public/js/media-executive');
 
 const integrations = {
   mediaSubtitleLanguage: 'nl',
@@ -452,6 +453,62 @@ async function main() {
       assert.match(match[0], /title="[^"]+"/);
     }
     assert.throws(() => view.render({}), /Current workbench evidence/);
+  });
+  await check('all Media tabs share queue/history panels and directional inventory paging while Index only transfers new selections', () => {
+    const row = workbench.fileRow(file(1), { kind: 'movie', id: 1, title: 'Control fixture' }, null, 'nl');
+    const data = { kind: 'movie', query: workbench.validateQuery({}), targetLanguage: 'nl', checkedAt: new Date().toISOString(),
+      facets: workbench.summary([row]), items: [row], total: 150, inventoryTotal: 150, page: 2, pageSize: 50 };
+    for (const tab of ['index', 'optimize', 'subtitles']) {
+      const markup = view.render(data, tab);
+      assert.match(markup, /data-mb-panel/); assert.match(markup, /data-mp-panel/);
+      const previous = markup.match(/<button[^>]*data-mw-page="1"[^>]*>[\s\S]*?<\/button>/)[0];
+      const next = markup.match(/<button[^>]*data-mw-page="3"[^>]*>[\s\S]*?<\/button>/)[0];
+      assert(previous.includes(executive.icon('left')));
+      assert(next.includes(executive.icon('right')));
+      assert(!previous.includes(executive.icon('open')) && !next.includes(executive.icon('open')));
+      assert.doesNotMatch(previous + next, / disabled/);
+      assert.match(view.render({ ...data, page: 1 }, tab), /data-mw-page="0" disabled/);
+      assert.match(view.render({ ...data, page: 3 }, tab), /data-mw-page="4" disabled/);
+      const scan = view.render({ ...data, source: 'disk', scan: { running: true, status: 'running',
+        processed: 2, found: 5, probed: 2, unchanged: 0, errors: 0 } }, tab);
+      assert.match(scan, /read only filesystem scan|read-only filesystem scan/);
+      const scanProgress = scan.match(/<progress[^>]*>/)[0];
+      assert.doesNotMatch(scanProgress, / value=/, 'A growing filesystem discovery count is not a known total');
+      assert(scan.match(/<button[^>]*data-mw-catalogue="stop"[^>]*>[\s\S]*?<\/button>/)[0].includes(executive.icon('stop')));
+      if (tab === 'index') {
+        assert.doesNotMatch(markup, /data-mp-start|data-mb-preview|data-mb-submit/);
+        assert.match(markup, /data-kmt-open-tab="optimize"/);
+        assert.match(markup, /data-kmt-open-tab="subtitles"/);
+      } else assert.match(markup, /<span>Preview selected batch<\/span>/);
+    }
+  });
+  await check('Index and both managers mount the same read-only queue/job controllers without submitting or losing selection', async () => {
+    const reads = [], actionScope = { mediaBatches: { selected: new Map([['movie:1', { kind: 'movie', fileId: 1 }]]),
+      pending: false, uncertain: new Set(), view: 'queue', page: 1, historyPage: 1, historyQuery: {}, message: '' } };
+    const panel = () => ({ innerHTML: '', querySelectorAll: () => [], querySelector: () => null });
+    const batchPanel = panel(), jobPanel = panel();
+    const element = { isConnected: true, addEventListener() {}, removeEventListener() {},
+      querySelectorAll: () => [], querySelector: selector => selector === '[data-mb-panel]' ? batchPanel
+        : selector === '[data-mp-panel]' ? jobPanel : null };
+    const controller = view.createController({ pulse: { mount: async (_element, options) =>
+      options.onRender({ processingConfigured: true }) },
+    fetchImpl: async (url, options) => {
+      assert.notEqual(options.method, 'POST', 'Mounting inventory must never start, purge or queue anything');
+      reads.push(url);
+      return { ok: true, json: async () => url.includes('/batches') ? {
+        schemaVersion: 1, batches: [], policy: {}, totalBatches: 0, pageSize: 1,
+      } : { jobs: [], capabilities: { profile: 'cpu', operations: [] } } };
+    } });
+    for (const tab of ['index', 'optimize', 'subtitles']) {
+      const before = reads.length;
+      await controller.mount(element, { tab, state: {}, actionScope });
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepEqual(reads.slice(before).sort(), [
+        '/api/curator/processing', '/api/curator/processing/batches?page=1',
+      ]);
+      assert.equal(actionScope.mediaBatches.selected.size, 1);
+      assert.match(batchPanel.innerHTML, /Batch control/); assert.match(jobPanel.innerHTML, /On-demand processing/);
+    }
   });
   await check('row and aggregate estimates remain labelled scenarios rather than measured reductions', async () => {
     const service = workbench.createWorkbench({ read: async config => config.id === 'radarr'

@@ -22,14 +22,14 @@
   };
   const bytes = value => Number.isSafeInteger(value) && value >= 0
     ? (value / 1024 ** 3).toLocaleString(undefined, { maximumFractionDigits: 2 }) + ' GiB' : 'Unknown';
-  function button(label, icon, attributes) {
-    return `<button type="button" class="me-icon" aria-label="${escape(label)}" title="${escape(label)}" ${attributes}>${shared.icon(icon)}</button>`;
+  function button(label, icon, attributes, text = '') {
+    return `<button type="button" class="me-icon" aria-label="${escape(label)}" title="${escape(label)}" ${attributes}>${shared.icon(icon)}${text ? `<span>${escape(text)}</span>` : ''}</button>`;
   }
   function historyControls(job) {
     if (!job.history || !/^[a-f0-9]{64}$/.test(job.history.revision || '')) return '';
     return job.history.removable === true
       ? `<button type="button" class="me-icon" data-mp-history="remove" data-mp-id="${escape(job.id)}"
-          data-mp-revision="${escape(job.history.revision)}" aria-label="Remove history: ${escape(job.title)}" title="Permanently remove history only">Remove</button>`
+          data-mp-revision="${escape(job.history.revision)}" aria-label="Remove history: ${escape(job.title)}" title="Remove history: ${escape(job.title)}">${shared.icon('trash')}<span>Remove</span></button>`
       : `<small class="me-note">History protected: ${escape(job.history.reason || 'Current settlement evidence unavailable.')}</small>`;
   }
   function controls(row, tab) {
@@ -52,22 +52,39 @@
         `data-mp-start="${escape(input)}" disabled`)}<small>${escape(labels[operation])}</small></span>`;
     }).join('')}</div>` : '';
   }
+  function renderProgress(job) {
+    if (!job) return '';
+    if (['queued', 'blocked', 'submitting'].includes(job.status)) {
+      return `<small class="me-note">${job.status === 'queued' ? 'Waiting; not started.'
+        : job.status === 'blocked' ? 'Blocked; not started.' : 'Submission unconfirmed; inspect before retrying.'}</small>`;
+    }
+    if (job.status === 'review') return '<small class="me-note">Processing complete; awaiting review. Output not applied.</small>';
+    if (job.status === 'accepted') return '<small class="me-note">Accepted; reviewed output applied.</small>';
+    if (!active(job)) return `<small class="me-note">${escape(job.status === 'interrupted'
+      ? 'Interrupted; outcome unconfirmed. Do not retry.' : job.status === 'failed'
+        ? 'Failed; inspect the receipt and cleanup state.' : job.status === 'canceled' ? 'Canceled; inspect the cleanup receipt.'
+          : job.status === 'declined' ? 'Output declined.' : 'Current progress unavailable.')}</small>`;
+    const measured = Number.isFinite(job.percent) && job.percent >= 0 && job.percent <= 100;
+    const phase = typeof job.phase === 'string' ? job.phase.replace(/-/g, ' ') : 'Progress unavailable';
+    return `<label class="mp-progress"><span>${escape(phase)}${measured ? ' / ' + escape(job.percent) + '%' : ' / indeterminate'}</span>
+      <progress max="100" aria-label="Processing progress: ${escape(job.title || 'Media job')}"${measured ? ` value="${job.percent}"` : ''}></progress>
+      ${job.reportedAt ? `<small>Last report: ${escape(job.reportedAt)}</small>` : ''}</label>`;
+  }
   function renderJobs(jobs) {
     return jobs.length ? jobs.map(job => {
       const result = job.result;
       const video = ['transcode', 'compatibility', 'hdr-transcode', 'hdr-to-sdr', 'remux', 'remuxclean', 'dv7-to-p8'].includes(job.operation);
       const actions = active(job) && job.status !== 'accepting'
-        ? button('Stop this media job', 'stop', `data-mp-action="cancel" data-mp-id="${escape(job.id)}"`)
+        ? button('Stop current processor', 'stop', `data-mp-action="cancel" data-mp-id="${escape(job.id)}"`, 'Stop current processor')
         : job.status === 'review' && result ? `<a class="me-icon" href="/api/curator/processing/${escape(job.id)}/preview"
-          target="_blank" rel="noopener" aria-label="Download held output for review" title="Download held output for review">${shared.icon('open')}</a>
+          target="_blank" rel="noopener" aria-label="Download output for review" title="Download output for review">${shared.icon('download')}<span>Download output</span></a>
           ${video ? `<a class="me-icon" href="/api/curator/processing/${escape(job.id)}/playlist?sha256=${escape(result.outputSha256)}"
-            aria-label="VLC review playlist: scoped link expires in 15 minutes" title="VLC review / 15-minute link">VLC</a>` : ''}
-          ${button('Accept this exact reviewed output', 'test', `data-mp-action="accept" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(result.outputSha256)}"`)}
-          ${button('Decline this held output', 'stop', `data-mp-action="decline" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(result.outputSha256)}"`)}` : '';
+            aria-label="VLC review playlist: scoped link expires in 15 minutes" title="VLC review playlist: scoped link expires in 15 minutes">VLC</a>` : ''}
+          ${button('Accept exact reviewed output', 'test', `data-mp-action="accept" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(result.outputSha256)}"`, 'Accept exact reviewed output')}
+          ${button('Decline held output', 'trash', `data-mp-action="decline" data-mp-id="${escape(job.id)}" data-mp-sha="${escape(result.outputSha256)}"`, 'Decline held output')}` : '';
       return `<article class="mp-job"><header><div><h4>${escape(job.title)}</h4><small>${escape(labels[job.operation] || job.operation)}
         / ${escape(job.profile)} / ${escape(job.status)}</small></div><div class="mp-controls">${actions}${historyControls(job)}</div></header>
-        ${active(job) ? `<label class="mp-progress"><span>${escape((job.phase || 'preparing').replace(/-/g, ' '))}${Number.isFinite(job.percent) ? ' / ' + escape(job.percent) + '%' : ''}</span>
-          <progress max="100"${Number.isFinite(job.percent) ? ` value="${Math.max(0, Math.min(100, job.percent))}"` : ''}></progress></label>` : ''}
+        ${renderProgress(job)}
         ${result ? `<div class="mp-measured">${video ? `<span>${escape(bytes(result.sourceBytes))}</span><b aria-hidden="true">&rarr;</b>` : ''}
           <strong>${escape(bytes(result.outputBytes))}</strong>
           ${video && result.sourceBytes > 0 ? `<small>${escape((Math.abs(1 - result.outputBytes / result.sourceBytes) * 100).toFixed(1))}% measured size ${result.outputBytes <= result.sourceBytes ? 'reduction' : 'increase'}</small>`
@@ -78,7 +95,9 @@
           <details class="me-details"><summary>Output receipt</summary><code class="mp-hash">${escape(result.outputSha256)}</code>
           ${job.limits ? `<small>Runtime: ${job.limits.maxRuntimeHours ? escape(job.limits.maxRuntimeHours) + 'h' : 'no fixed deadline'}
             / no-progress stop: ${escape(job.limits.stallMinutes)} min</small>` : ''}</details>` : ''}
-        <p class="me-note">${escape(job.message || 'Waiting for current job evidence.')}</p></article>`;
+        <p class="me-note">${escape(job.message || (active(job) && job.phase
+          ? 'Current phase: ' + job.phase.replace(/-/g, ' ') + '. Progress is the last worker-reported measurement.'
+          : 'Waiting for current job evidence.'))}</p></article>`;
     }).join('') : '<p class="me-empty">No media jobs. Nothing starts automatically.</p>';
   }
   function createController({ fetchImpl = root.fetch.bind(root), confirmImpl = message => root.confirm(message) } = {}) {
@@ -89,21 +108,24 @@
         const container = element.querySelector('[data-mp-panel]');
         if (!container) return;
         const readAbort = new AbortController();
-        let timer, available = false;
+        let timer, available = false, readRevision = 0;
         const state = actionScope.mediaProcessing ||= { jobs: [], receipts: new Map(), pending: false, message: '' };
         function paint() {
           if (!element.isConnected || readAbort.signal.aborted) return;
-          container.innerHTML = `<article class="me-card"><header class="mp-header"><div><h4>On-demand processing</h4>
+          shared.replacePanel(container, `<article class="me-card"><header class="mp-header"><div><h4>On-demand processing</h4>
             <p class="me-note">${available ? escape(state.capabilities.profile === 'cpu' ? 'CPU-only worker' : 'Shared NVENC: SDR up to 1080p. CPU-only Dolby Vision remux and subtitles.')
               : configured ? 'Worker evidence unavailable' : 'Configure the private worker in Admin / Integrations / Media'}</p></div>
             <div class="mp-controls">${configured ? button('Refresh processing jobs', 'refresh', 'data-mp-refresh') : `<a class="me-icon" href="/admin/#integrations/media" aria-label="Configure Media worker">${shared.icon('settings')}</a>`}
             ${available && /^[a-f0-9]{64}$/.test(state.historyRevision || '') ? `<button type="button" class="me-icon"
               data-mp-history="clear-finished" data-mp-revision="${escape(state.historyRevision)}"
-              ${state.removableCount > 0 ? '' : 'disabled'} title="Permanently clear removable records across all history pages">Clear finished</button>` : ''}</div></header>
-            <p class="me-note">Idle: no encoding, loaded processing models or scanning jobs. Frost stays unchanged. Active runs may compete for resources.</p>
+              ${state.removableCount > 0 ? '' : 'disabled'} aria-label="Clear finished job history" title="Clear finished job history">${shared.icon('trash')}<span>Clear finished</span></button>` : ''}</div></header>
+            <p class="me-note">${state.jobs.some(active) ? 'Active processing: worker resources are in use. Frost stays unchanged.'
+              : available ? 'No active processing jobs in the returned receipts. Frost stays unchanged.'
+                : 'Current activity could not be established. Frost stays unchanged.'}</p>
             <p class="me-note">CPU / 4K60. HEVC HDR retains HDR10/HLG or single-layer DV5/8.1 metadata. HDR to SDR explicitly removes HDR. DV7 to P8.1 drops the enhancement layer; full P4/P7 encoding is unavailable. No HDR GPU.</p>
+            <p class="me-note">Remux keeps all coded tracks without re-encoding. HEVC/H.264 video conversion is lossy; audio stays unchanged, so it does not resolve unsupported audio formats. Player assumptions belong in Admin, not a guaranteed compression preset.</p>
             <p class="me-feedback" role="status" aria-live="polite">${escape(state.message)}</p>
-            <div class="mp-jobs">${renderJobs(state.jobs)}</div></article>`;
+            <div class="mp-jobs">${renderJobs(state.jobs)}</div></article>`, () => {
           const running = state.jobs.some(active);
           element.querySelectorAll('[data-mp-start]').forEach(control => {
             control.disabled = !available || running || state.pending || state.receipts.has(control.dataset.mpStart)
@@ -116,14 +138,17 @@
             control.disabled = !available || state.pending || state.historyUnknown
               || control.dataset.mpHistory === 'clear-finished' && !(state.removableCount > 0);
           });
+          });
         }
         async function refresh() {
           clearTimeout(timer);
           if (!configured || readAbort.signal.aborted || !element.isConnected) { paint(); return; }
+          const revision = ++readRevision;
           try {
             const response = await fetchImpl('/api/curator/processing', { credentials: 'same-origin', cache: 'no-store',
               redirect: 'error', signal: AbortSignal.any([readAbort.signal, AbortSignal.timeout(25000)]) });
             const data = await response.json();
+            if (revision !== readRevision || readAbort.signal.aborted) return;
             if (!response.ok || !Array.isArray(data.jobs) || !data.capabilities) {
               throw new Error(data.error || 'Current worker evidence was not returned.');
             }
@@ -147,9 +172,9 @@
               }
             }
             available = true;
-            if (state.jobs.some(active)) timer = setTimeout(refresh, 2000);
+            if (!root.document?.hidden && state.jobs.some(active)) timer = setTimeout(refresh, 2000);
           } catch (error) {
-            if (readAbort.signal.aborted) return;
+            if (readAbort.signal.aborted || revision !== readRevision) return;
             available = false;
             state.message = error.message + ' No execution or retry was made. Refresh jobs to inspect.';
           }
@@ -195,6 +220,8 @@
               state.pending = false;
               await refresh();
               element.dispatchEvent?.(new Event('media-history-changed'));
+              history.closest?.('[data-mb-panel], [data-mp-panel]')
+                ?.querySelector('[data-mp-refresh], [data-mb-refresh]')?.focus({ preventScroll: true });
             }
             return;
           }
@@ -244,14 +271,18 @@
         }
         element.addEventListener('click', click);
         element.addEventListener('change', change);
+        element.addEventListener('media-jobs-changed', refresh);
+        const visibility = () => { if (root.document.hidden) clearTimeout(timer); else void refresh(); };
+        root.document?.addEventListener?.('visibilitychange', visibility);
         dispose = () => { clearTimeout(timer); readAbort.abort(); element.removeEventListener('click', click);
-          element.removeEventListener('change', change); };
+          element.removeEventListener('change', change); element.removeEventListener('media-jobs-changed', refresh);
+          root.document?.removeEventListener?.('visibilitychange', visibility); };
         paint();
         await refresh();
       },
     };
   }
-  const api = { controls, historyControls, renderJobs, createController };
+  const api = { controls, historyControls, renderJobs, renderProgress, createController };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXMediaProcessing = api;
 })(typeof window !== 'undefined' ? window : globalThis);

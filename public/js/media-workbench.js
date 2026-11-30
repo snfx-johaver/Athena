@@ -17,9 +17,9 @@
   const titles = { index: 'Media Index', optimize: 'Media Manager', subtitles: 'Subtitle Manager' };
   const playbackLabels = { direct: 'Direct candidate', audio: 'Audio conversion required', video: 'Video conversion required',
     remux: 'Container remux required', unknown: 'Unknown' };
-  function button(label, symbol, attributes = '') {
-    const name = ({ '&#128269;': 'search', '&#8635;': 'refresh', '&#8592;': 'open', '&#8594;': 'open' })[symbol] || 'info';
-    return `<button type="button" class="me-icon" aria-label="${escape(label)}" title="${escape(label)}" ${attributes}>${shared.icon(name)}</button>`;
+  function button(label, symbol, attributes = '', text = '') {
+    const name = ({ '&#128269;': 'search', '&#8635;': 'refresh', '&#8592;': 'left', '&#8594;': 'right' })[symbol] || symbol;
+    return `<button type="button" class="me-icon" aria-label="${escape(label)}" title="${escape(label)}" ${attributes}>${shared.icon(name)}${text ? `<span>${escape(text)}</span>` : ''}</button>`;
   }
   function option(value, label, selected) {
     return `<option value="${escape(value)}"${value === selected ? ' selected' : ''}>${escape(label)}</option>`;
@@ -184,14 +184,16 @@
       ${filters(data, tab)}
       ${disk ? `<section class="me-card mw-scan" aria-label="Read-only filesystem inventory">
         <div class="mp-controls"><strong>${escape(data.requiresScan ? 'Not scanned' : data.scan?.status || 'Unknown scan state')}</strong>
-          ${data.scan?.running ? button('Stop only this read-only scan', 'info', 'data-mw-catalogue="stop"')
-            : `${button('Incremental read-only scan', 'info', 'data-mw-catalogue="scan" data-mw-full="false"')}
-               ${button('Full read-only probe scan', 'info', 'data-mw-catalogue="scan" data-mw-full="true"')}
-               ${button('Purge only previously missing inventory rows', 'info', 'data-mw-catalogue="purge-missing"')}` }
-          ${data.query.group ? button('Show all folders', 'info', 'data-mw-all-folders') : ''}
+          ${data.scan?.running ? button('Stop scan (read-only filesystem inventory)', 'stop', 'data-mw-catalogue="stop"', 'Stop scan')
+            : `${button('Incremental read-only scan', 'refresh', 'data-mw-catalogue="scan" data-mw-full="false"', 'Incremental read-only scan')}
+               ${button('Full read-only probe scan', 'search', 'data-mw-catalogue="scan" data-mw-full="true"', 'Full read-only probe scan')}
+               ${button('Purge missing inventory rows (not files)', 'trash', 'data-mw-catalogue="purge-missing"', 'Purge missing inventory rows')}` }
+          ${data.query.group ? button('Show all folders', 'folder', 'data-mw-all-folders', 'Show all folders') : ''}
           <span>${number(data.missing)} missing records</span></div>
         ${data.scan ? `<p class="me-note">${number(data.scan.processed)} / ${number(data.scan.found)} processed /
           ${number(data.scan.probed)} probed / ${number(data.scan.unchanged)} unchanged / ${number(data.scan.errors)} probe errors</p>` : ''}
+        ${data.scan?.running ? processing.renderProgress({ status: 'running', phase: 'read-only-filesystem-scan',
+          title: 'Read-only filesystem scan', percent: null }) : ''}
         <p class="me-note">No media is changed or queued. Empty/unavailable mounts cannot mass-mark files missing.
           One CPU-limited probe at a time; pause processing queues first.</p>
         <p class="me-feedback" role="status" data-mw-scan-message></p></section>` : ''}
@@ -216,9 +218,9 @@
         <div class="me-grid">${(facets.devices || []).map(device => `<article class="me-card"><h4>${escape(device.name)}</h4>
           ${shared.chart('Assumed compatibility: ' + device.name, Object.entries(device.counts).map(([verdict, total]) =>
             ({ label: playbackLabels[verdict], value: total })), 'Complete filtered file population; unknown evidence stays unknown.')}</article>`).join('')}</div></details>` : ''}
-      ${tab !== 'index' ? `<details class="me-details" data-mb-workflow><summary>Queue / History / Review / Policy</summary>
+      <details class="me-details" data-mb-workflow><summary>Queue / History / Review / Policy</summary>
         <section data-mb-panel aria-label="Durable batch queue and history"></section>
-        <section data-mp-panel aria-label="On-demand Media jobs"></section></details>` : ''}
+        <section data-mp-panel aria-label="On-demand Media jobs"></section></details>
       ${tab === 'subtitles' && !series ? `<nav class="mw-pipeline" aria-label="Subtitle workflow">${[
         ['1', 'Extract'], ['2', 'Transcribe'], ['3', 'HI cleanup'], ['4', 'Translate'], ['5', 'Sync'],
       ].map(([step, label]) => `<span><b>${step}</b>${label}</span>`).join('<i aria-hidden="true">&#8594;</i>')}</nav>
@@ -288,7 +290,7 @@
                 const bookmark = element.querySelector('[data-mw-bookmark]');
                 if (bookmark) bookmark.href = url.href;
               }
-              if (tab !== 'index') void jobs.mount(element, {
+              void jobs.mount(element, {
                 configured: data.processingConfigured === true, actionScope, csrfToken,
               });
               void batchControl.mount(element, { configured: data.processingConfigured === true, tab, actionScope, csrfToken });
