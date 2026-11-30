@@ -32,13 +32,14 @@ function actualStore(db) {
 
 function actualNormalizer() {
   return new Function('frostMarkdown', 'frostSynopsis', 'frostActions', 'catalogActionItems',
-    'frostExecutiveMetadata', 'frostHubTeam', 'frostBoardProducts',
+    'frostExecutiveMetadata', 'frostHubTeam', 'frostBoardProducts', 'communicationModule',
     extract(/function frostSlug\(value\) \{[\s\S]*?\n\}/) + '\n'
       + extract(/function normaliseFrostBoard\(raw, knownTabKeys\) \{[\s\S]*?\n\}/)
       + '\nreturn normaliseFrostBoard;')(
     require('../lib/frostMarkdown'), require('../lib/frostSynopsis'), require('../lib/frostActions'),
     require('../lib/frostBoardActionCatalog').catalogActionItems,
-    require('../lib/frostExecutiveMetadata'), require('../lib/frostHubTeam'), require('../public/js/frost/boardProducts'));
+    require('../lib/frostExecutiveMetadata'), require('../lib/frostHubTeam'), require('../public/js/frost/boardProducts'),
+    require('../lib/communicationModule'));
 }
 
 function mountActualRoutes(app, store, keys, token, requireAuth) {
@@ -58,19 +59,20 @@ function mountActualRoutes(app, store, keys, token, requireAuth) {
   const end = serverSource.indexOf("\napp.post(\n  '/api/frost/knowledge/documents'", begin);
   assert(begin > 0 && end > begin);
   new Function('app', 'frostIngestLimiter', 'requireFrostToken', 'dal', 'FROST_STATIC_TABS',
-    'COUNCIL_PERSONA_KEYS', 'normaliseFrostBoard', 'syncFrostBoardEmbedding', 'logger',
+    'COUNCIL_PERSONA_KEYS', 'normaliseFrostBoard', 'syncFrostBoardEmbedding', 'logger', 'communicationModule', 'productModules',
     serverSource.slice(begin, end))(
-    app, writeLimiter, requirePublisher, dal, staticTabs, keys, normaliseFrostBoard, async () => {}, logger);
+    app, writeLimiter, requirePublisher, dal, staticTabs, keys, normaliseFrostBoard, async () => {}, logger,
+    require('../lib/communicationModule'), { isEnabled: () => true });
   const getBegin = serverSource.indexOf("app.get('/api/frost/boards',");
   const getEnd = serverSource.indexOf('\nfunction frostActionOwner', getBegin);
   assert(getBegin > 0 && getEnd > getBegin);
   new Function('app', 'requireAuth', 'dal', 'withCatalogActionItems', 'FROST_STATIC_TABS',
-    'presentationBoardTabs', 'frostIngestToken', 'logger', 'require', serverSource.slice(getBegin, getEnd))(
+    'presentationBoardTabs', 'frostIngestToken', 'logger', 'require', 'communicationModule', 'productModules', serverSource.slice(getBegin, getEnd))(
     app, requireAuth, dal, board => board, staticTabs, presentationBoardTabs, () => token, logger,
     name => {
       assert.equal(name, './lib/curatorPulse');
       return require('../lib/curatorPulse');
-    });
+    }, require('../lib/communicationModule'), { isEnabled: () => true });
   app.use('/api/boards', createBoardFrameworkRouter({ store, requirePublisher, requireAuth,
     verifyCsrf: writeLimiter, writeLimiter, normaliseBoard: normaliseFrostBoard,
     indexBoard: async () => {}, audit() {}, logger }));

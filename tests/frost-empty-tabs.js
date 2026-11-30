@@ -47,7 +47,7 @@ const assembleSrc = (() => {
 // Runs the EXTRACTED source, so a change in server.js changes what is tested.
 function assemble(boards, query, tabs) {
   // eslint-disable-next-line no-new-func
-  const fn = new Function('req', 'boards', 'FROST_STATIC_TABS',
+  const fn = new Function('req', 'cataloguedBoards', 'FROST_STATIC_TABS',
     `${assembleSrc}\nreturn staticTabs;`);
   return fn({ query: query || {} }, boards, tabs || STATIC_TABS).map(t => t.key);
 }
@@ -115,7 +115,7 @@ check('MUST-FAIL CONTROL: the suite detects the rule being removed', () => {
   const mutated = assembleSrc.replace('.filter(t => filtered || occupied.has(t.key))', '');
   assert.notStrictEqual(mutated, assembleSrc, 'the mutation did not apply');
   // eslint-disable-next-line no-new-func
-  const fn = new Function('req', 'boards', 'FROST_STATIC_TABS',
+  const fn = new Function('req', 'cataloguedBoards', 'FROST_STATIC_TABS',
     `${mutated}\nreturn staticTabs;`);
   const keys = fn({ query: {} }, [{ agent_key: 'nexus' }], STATIC_TABS).map(t => t.key);
   assert.ok(keys.includes('council-map'),

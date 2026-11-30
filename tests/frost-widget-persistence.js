@@ -68,9 +68,12 @@ async function main() {
   const imports = original.match(/'\.\/floatingWidgets\.js\?v=\d+'/g);
   assert.equal(imports?.length, 1, 'floating module substitution must match exactly once');
   const calendarUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/calendarConfig.js')).toString('base64');
+  const todoUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/todoConfig.js')).toString('base64');
   assert.equal(original.match(/'\.\/calendarConfig\.js\?v=\d+'/g)?.length, 1);
+  assert.equal(original.match(/'\.\/todoConfig\.js\?v=\d+'/g)?.length, 1);
   const source = original.replace(imports[0], JSON.stringify(floatingUrl))
-    .replace(/'\.\/calendarConfig\.js\?v=\d+'/, JSON.stringify(calendarUrl));
+    .replace(/'\.\/calendarConfig\.js\?v=\d+'/, JSON.stringify(calendarUrl))
+    .replace(/'\.\/todoConfig\.js\?v=\d+'/, JSON.stringify(todoUrl));
   const { createWidgetLayoutStore, validWidgetLayout, pulseWidgetLayout } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   const serverSource = read('server.js');
   const csrfStart = serverSource.indexOf('function verifyCsrfUnsafe(');
@@ -670,6 +673,8 @@ async function main() {
         const { document, window, localStorage, panel, heading, controls, node, agentWidgets, visualWidgets, mediaWidgets } = deps;
         const nativeDataWidgets = mediaWidgets;
         const calendarWidget = { configure() {} };
+        const microsoftTodoWidget = { configure() { return true; } };
+        const pendingCommunicationPreferences = new Set();
         const activityWidgetLayout = deps.activityWidgetLayout;
         const pulseWidgetLayout = deps.pulseWidgetLayout;
         const nativeActivityEnabled = false, nativeRequestView = null;
