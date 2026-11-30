@@ -42,12 +42,19 @@ test('database storage names wrap without colliding with fixed row counts', () =
 async function checkAppearanceNavigation() {
   const nodes = new Map();
   function node() {
-    return { dataset: {}, classList: { toggle() {}, add() {}, remove() {} },
+    const classes = new Set();
+    return { dataset: {}, classList: {
+      toggle(name, on) { if (on) classes.add(name); else classes.delete(name); },
+      contains: name => classes.has(name), add() {}, remove() {} },
       setAttribute() {}, removeAttribute() {} };
   }
   for (const id of [...html.matchAll(/id="([^"]+)"/g)].map(match => match[1])) nodes.set(id, node());
   const links = [...html.matchAll(/class="sidebar-link[^"]*" data-panel="([^"]+)"/g)]
     .map(match => ({ ...node(), dataset: { panel: match[1] } }));
+  const primaryLinks = [...html.matchAll(/data-admin-group="([^"]+)"/g)]
+    .map(match => ({ ...node(), dataset: { adminGroup: match[1] } }));
+  const tablists = [...html.matchAll(/data-admin-tabs="([^"]+)"/g)]
+    .map(match => ({ ...node(), dataset: { adminTabs: match[1] } }));
   let hash = '#appearance';
   let securityLoads = 0;
   const context = {
@@ -56,6 +63,8 @@ async function checkAppearanceNavigation() {
       dispatchEvent() {},
       getElementById: id => nodes.get(id),
       querySelectorAll: selector => selector.startsWith('.sidebar-link') ? links
+        : selector === '.admin-primary-link' ? primaryLinks
+        : selector === '[data-admin-tabs]' ? tablists
         : selector === '.panel' ? [...nodes].filter(([id]) => id.startsWith('panel-')).map(([, value]) => value) : [],
       querySelector: selector => {
         const panel = selector.match(/data-panel="([^"]+)"/)?.[1];
@@ -69,7 +78,7 @@ async function checkAppearanceNavigation() {
       SNFXTime: { ready: Promise.resolve() },
       SNFXAccountSecurity: { load() { securityLoads++; } },
     },
-    closeMobileMenu() {}, adminPanelGroups: { design: 'appearance' }, panelLabels: { design: 'Theme' },
+    closeMobileMenu() {},
     loadDashboard() {}, loadContent() {}, loadPosts() {}, loadSettings() {}, loadIntegrations() {}, loadDatabaseSettings() {},
     loadProductModules: async () => {},
     activateIntegrationGroup() {},
@@ -79,16 +88,31 @@ async function checkAppearanceNavigation() {
   const dashboard = js.match(/^  async function showDashboard\([^]*?^  \}/m)?.[0];
   const navigate = js.match(/^  function navigateAdminHash\([^]*?^  \}/m)?.[0];
   assert(activate && dashboard && navigate);
-  vm.runInNewContext(activate + '\n' + navigate + '\n' + dashboard, context);
+  const groups = js.match(/^  const adminPanelGroups = \{[^]*?^  \};/m)?.[0];
+  const labels = js.match(/^  const panelLabels = \{[^]*?^  \};/m)?.[0];
+  assert(groups && labels);
+  vm.runInNewContext([groups, labels, activate, navigate, dashboard].join('\n'), context);
   for (const link of links) link.click = () => context.activateAdminPanel(link.dataset.panel);
   await context.showDashboard();
   assert.strictEqual(securityLoads, 1);
   assert.strictEqual(hash, '#design');
-  assert.strictEqual(nodes.get('admin-current-panel').textContent, 'Theme');
+  assert.strictEqual(nodes.get('admin-current-panel').textContent, 'Layout & Theme');
   hash = '#appearance';
   context.activateAdminPanel('appearance');
   assert.strictEqual(hash, '#design');
   assert.strictEqual(nodes.has('panel-appearance'), false);
+  for (const panel of ['content', 'layout', 'blog', 'design', 'appearance']) {
+    context.activateAdminPanel(panel);
+    assert.deepStrictEqual(primaryLinks.filter(link => link.classList.contains('active'))
+      .map(link => link.dataset.adminGroup), ['content']);
+    assert.deepStrictEqual(tablists.filter(tablist => !tablist.hidden)
+      .map(tablist => tablist.dataset.adminTabs), ['content']);
+    assert.strictEqual(nodes.get('admin-dashboard').classList.contains('has-section-tabs'), true);
+    const resolvedPanel = panel === 'appearance' ? 'design' : panel;
+    assert.strictEqual(hash, '#' + resolvedPanel);
+    assert(links.filter(link => link.dataset.panel === resolvedPanel)
+      .every(link => link.classList.contains('active')));
+  }
   passed++;
   console.log('  ✓ old appearance links activate Theme after module discovery and on direct navigation');
 }
@@ -118,7 +142,7 @@ test('public-style primary navigation delegates child pages to tabs', () => {
   const topbar = html.match(/<header class="[^"]*\badmin-topbar\b[^"]*">([\s\S]*?)<\/header>/);
   assert(topbar, 'admin topbar is missing');
   assert.doesNotMatch(topbar[1], /<details|<summary|admin-topnav-menu/);
-  for (const group of ['Overview', 'Content', 'Frost', 'Layout &amp; Theme', 'Integrations', 'Operations', 'Administration']) {
+  for (const group of ['Overview', 'Content &amp; Layout', 'Frost', 'Integrations', 'Operations', 'Administration']) {
     assert(topbar[1].includes(`>${group}</a>`), `missing ${group} primary link`);
   }
   const tabs = html.match(/<nav class="admin-section-tabs"[\s\S]*?<\/nav>/);
@@ -132,23 +156,23 @@ test('public-style primary navigation delegates child pages to tabs', () => {
     'top navigation and tabs must expose every admin panel'
   );
   assert(js.includes("tablist.hidden = tablist.dataset.adminTabs !== activeGroup"));
-  assert(js.includes("activeGroup !== 'overview' && activeGroup !== 'appearance'"));
+  assert(js.includes("activeGroup !== 'overview' && activeGroup !== 'connections'"));
   assert(js.includes("classList.toggle('has-section-tabs', hasSectionTabs)"));
 });
 
-test('Pages and Order belongs to Content while Layout and Theme opens its page directly', () => {
+test('Content and Layout includes page order and theme as peer subsections', () => {
   const content = html.match(/data-admin-tabs="content"[\s\S]*?<\/div>/)?.[0];
-  assert.match(content, /data-panel="layout">Pages &amp; Order/);
+  assert.deepStrictEqual([...content.matchAll(/data-panel="([^"]+)"/g)].map(match => match[1]),
+    ['content', 'layout', 'blog', 'design']);
+  assert.match(content, /data-panel="design">Layout &amp; Theme/);
   assert.match(js, /layout: 'content'/);
+  assert.match(js, /design: 'content'/);
   assert.doesNotMatch(html, /data-admin-tabs="appearance"/);
-  assert.match(html, /data-admin-group="appearance" data-default-panel="design"/);
+  assert.doesNotMatch(html, /data-admin-group="appearance"/);
   const contentMenu = html.slice(html.indexOf('<div class="sidebar-group-label">Content'),
     html.indexOf('<div class="sidebar-group-label">Frost'));
   assert.match(contentMenu, /data-panel="layout"/);
-  const appearanceMenu = html.slice(html.indexOf('<div class="sidebar-group-label">Layout'),
-    html.indexOf('<div class="sidebar-group-label">Integrations'));
-  assert.doesNotMatch(appearanceMenu, /data-panel="layout"/);
-  assert.match(appearanceMenu, /data-panel="design"/);
+  assert.match(contentMenu, /data-panel="design">Layout &amp; Theme/);
 });
 test('integrations use seven complete categories without a redundant Connections layer', () => {
   for (const group of ['assistant', 'voice', 'media', 'tools', 'social', 'analytics', 'database']) {
@@ -299,9 +323,8 @@ test('desktop topbar, mobile drawer, focus, and reduced motion remain explicit',
 test('mobile drawer mirrors the desktop group hierarchy and child order', () => {
   const expected = {
     Overview: ['dashboard'],
-    Content: ['content', 'layout', 'blog'],
+    'Content &amp; Layout': ['content', 'layout', 'blog', 'design'],
     Frost: ['command', 'widgets'],
-    'Layout &amp; Theme': ['design'],
     Integrations: ['integrations'],
     Operations: ['logs', 'audit'],
     Administration: ['users', 'identity', 'music', 'settings', 'updates', 'modules'],
@@ -325,7 +348,7 @@ test('mobile drawer mirrors the desktop group hierarchy and child order', () => 
   assert.match(js, /menuReturnFocus/);
 });
 
-test('page controls live under Content and visual controls under Layout & Theme', () => {
+test('page and visual controls stay in their Content and Layout subsections', () => {
   const panels = Object.fromEntries([...html.matchAll(/<div class="panel" id="panel-([^"]+)">([\s\S]*?)(?=\n      (?:<div class="panel"|<section class="panel"|<!--)|$)/g)]
     .map(match => [match[1], match[2]]));
   for (const id of ['set-accent', 'set-default-jellyfish', 'set-default-bubbles',
@@ -337,7 +360,7 @@ test('page controls live under Content and visual controls under Layout & Theme'
   assert(panels.layout.includes('id="page-manager"'));
   assert(!panels.content.includes('id="page-manager"'));
   assert.match(js, /layout: 'content'/);
-  assert.match(js, /design: 'appearance'/);
+  assert.match(js, /design: 'content'/);
   assert.doesNotMatch(html, /id="panel-appearance"|data-panel="appearance"|href="#appearance"/);
   assert.match(panels.design, /<h3>Theme &amp; Colors<\/h3>/);
   assert.match(panels.design, /id="instance-color-mode"/);
