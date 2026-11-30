@@ -31,7 +31,7 @@ assert.match(frost, /window\._frostSetVisualState\(name\)/);
 assert.match(frost, /name: window\._frostGetVisualState \? window\._frostGetVisualState\(\) : 'idle'/);
 
 assert.doesNotMatch(app, /initWidgetParticles|drawParticles|initPanelParticles/);
-assert.match(frost, /import \{ mountFrostHologram \} from '\.\/hologram\.js\?v=16'/);
+assert.ok(Number(frost.match(/import \{ mountFrostHologram \} from '\.\/hologram\.js\?v=(\d+)'/)?.[1]) >= 16);
 assert.match(frost, /\[\[panel, 'chat'\], \[orb, 'corner'\]\]/);
 assert.match(frost, /panel: surface, placement, readState: readHologramState/);
 assert.match(frost, /readAudio: readVisualAudio, isIdleStatus: \(\) => statusIsIdle/);
@@ -41,7 +41,7 @@ assert.match(hologram, /displayMaterial = new THREE\.ShaderMaterial\([\s\S]*?gl_
   'The second pass only copies the verified avatar texture, not a separate avatar design');
 assert.match(hologram, /const bounds = hologramBounds\(panel\.clientWidth, placement\)/);
 assert.match(css, /\.frost-orb\.frost-hologram-mounted \.frost-orb-cloud\s*\{[^}]*width: 96px;[^}]*height: 176px;/);
-assert.match(hologram, /frost-hologram\.css\?v=10/);
+assert.ok(Number(hologram.match(/stylesheet\.href = '\/ui\/styles\/frost-hologram\.css\?v=(\d+)'/)?.[1]) >= 10);
 assert.match(css, /flex: 0 0 128px/);
 assert.match(app, /orb\.querySelector\('\.frost-orb-cloud'\)\.appendChild\(speakerBtn\)/);
 assert.match(app, /orb\.querySelector\('\.frost-orb-cloud'\)\.appendChild\(muteBtn\)/);

@@ -234,7 +234,8 @@ test('editor keyboard positioning, unload warning and microphone SVG alignment a
   assert.match(css, /\.frost-markdown-widget\.frost-media-float > \.frost-markdown-files \{[^}]*flex: 1 1 0;[^}]*min-height: 0;[^}]*max-height: none/);
   assert.match(css, /\.frost-markdown-files \{[^}]*max-height: 24rem/, 'docked browsing stays bounded');
   for (const entry of ['public/index.html', 'public/frost/index.html']) {
-    assert.match(fs.readFileSync(path.join(__dirname, '..', entry), 'utf8'), /frost-markdown-editor\.css\?v=3/);
+    const html = fs.readFileSync(path.join(__dirname, '..', entry), 'utf8');
+    assert.ok(Number(html.match(/<link rel="stylesheet" href="\/ui\/styles\/frost-markdown-editor\.css\?v=(\d+)"/)?.[1]) >= 3);
   }
   const app = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
   assert.match(app, /muteBtn\.innerHTML = voiceMuteBtn\.innerHTML = microphoneIcon/);

@@ -38,7 +38,9 @@ console.log('status-indicators');
 
 check('public and Admin load the shared status language after surface CSS', () => {
   for (const html of [publicHtml, adminHtml]) {
-    const sharedAt = html.indexOf('/ui/styles/status-indicators.css?v=1');
+    const stylesheet = html.match(/<link rel="stylesheet" href="\/ui\/styles\/status-indicators\.css\?v=(\d+)"/);
+    assert.ok(Number(stylesheet?.[1]) >= 1, 'shared status stylesheet missing');
+    const sharedAt = stylesheet.index;
     assert.ok(sharedAt > 0, 'shared status stylesheet missing');
     assert.ok(sharedAt > html.indexOf('/css/'), 'shared status stylesheet must load after surface CSS');
   }

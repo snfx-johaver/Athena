@@ -363,11 +363,11 @@ test('page controls live under Content and visual controls under Layout & Theme'
 test('admin navigation assets are cache-busted together', () => {
   assert(Number(html.match(/\/css\/admin\.css\?v=(\d+)/)?.[1]) >= 40);
   assert(Number(html.match(/\/js\/admin\.js\?v=(\d+)/)?.[1]) >= 92);
-  assert(html.includes('/ui/styles/navigation.css?v=5'));
-  assert(html.includes('/ui/styles/status-indicators.css?v=1'));
-  assert(publicHtml.includes('/ui/styles/navigation.css?v=5'));
-  assert(publicHtml.includes('/ui/styles/components.css?v=3'));
-  assert(publicHtml.includes('/ui/styles/status-indicators.css?v=1'));
+  assert(Number(html.match(/<link rel="stylesheet" href="\/ui\/styles\/navigation\.css\?v=(\d+)"/)?.[1]) >= 5);
+  assert(Number(html.match(/<link rel="stylesheet" href="\/ui\/styles\/status-indicators\.css\?v=(\d+)"/)?.[1]) >= 1);
+  assert(Number(publicHtml.match(/<link rel="stylesheet" href="\/ui\/styles\/navigation\.css\?v=(\d+)"/)?.[1]) >= 5);
+  assert(Number(publicHtml.match(/<link rel="stylesheet" href="\/ui\/styles\/components\.css\?v=(\d+)"/)?.[1]) >= 3);
+  assert(Number(publicHtml.match(/<link rel="stylesheet" href="\/ui\/styles\/status-indicators\.css\?v=(\d+)"/)?.[1]) >= 1);
 });
 
 test('status indicators use icons rather than color-only dots across site surfaces', () => {

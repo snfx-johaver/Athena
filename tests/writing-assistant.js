@@ -380,7 +380,7 @@ test('all supported editor families are wired idempotently with accessible contr
 
 test('assets, model copy, supported surfaces, and exclusions are documented', () => {
   for (const html of [adminHtml, publicHtml]) {
-    assert(html.includes('/css/writing-assistant.css?v=2'));
+    assert(Number(html.match(/<link rel="stylesheet" href="\/css\/writing-assistant\.css\?v=(\d+)"/)?.[1]) >= 2);
     assert(html.includes('/utils/writingAssistant.js?v=3'));
   }
   const adminVersion = adminHtml.match(/\/js\/admin\.js\?v=(\d+)/);
