@@ -215,20 +215,22 @@ async function main() {
     await target.node.listener(target.event);
     assert.equal(target.feedback.hidden, true);
   });
-  await check('protected tabs bypass every new wrapper, enhancer and action-controller path; other tools retain enhancement', () => {
+  await check('all Media tabs share status enhancement without changing protected layouts or action-controller boundaries', () => {
     const app = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'app.js'), 'utf8');
     for (const tab of ['galaxy', 'people', 'separators', 'configuration', 'yaml', 'run', 'docs', 'activity', 'overview', 'operations']) {
       const panel = { innerHTML: '', querySelector: () => ({}) };
       let mounts = 0;
       let enhancements = 0;
+      let statuses = 0;
       const root = { querySelectorAll: () => [], querySelector: () => panel };
       const state = { tab, overview: fixture() };
       vm.runInNewContext(`(${extract(app, 'kometaPaint')})()`, {
         document: { querySelectorAll: () => [root] }, kometaState: state,
         kometaRenderPanel: () => '<section>Original panel</section>', frostCsrfToken: () => '',
         window: { SNFXCuratorPulse: { mount: () => { mounts++; } },
-          SNFXMediaExecutive: { enhanceStatuses() {}, enhance: () => { enhancements++; } } },
+          SNFXMediaExecutive: { enhanceStatuses: () => { statuses++; }, enhance: () => { enhancements++; } } },
       });
+      assert.equal(statuses, 1, tab + ' must enhance its explicit status fields');
       if (['galaxy', 'people', 'separators'].includes(tab)) {
         assert.equal(panel.innerHTML, '<section>Original panel</section>');
         assert.equal(mounts + enhancements, 0);
@@ -252,6 +254,16 @@ async function main() {
       assert.match(markup, /aria-hidden="true"/);
       assert(markup.includes('&lt;' + state + '&gt;'));
     }
+    const indicators = [
+      { textContent: 'Running <fixture>', dataset: { mediaState: 'running' } },
+      { textContent: 'Invalid PNG', dataset: { mediaState: 'invalid' } },
+      { textContent: 'Paused', dataset: {} },
+    ].map(indicator => ({ ...indicator, classList: { contains: () => false } }));
+    view.enhanceStatuses({ querySelectorAll: () => indicators });
+    assert.match(indicators[0].innerHTML, /data-status="active"/);
+    assert.match(indicators[0].innerHTML, /Running &lt;fixture&gt;/);
+    assert.match(indicators[1].innerHTML, /data-status="warning"/);
+    assert.match(indicators[2].innerHTML, /data-status="waiting"/);
     let click;
     let jobsRead = 0;
     const state = { tab: 'overview', jobs: null };
