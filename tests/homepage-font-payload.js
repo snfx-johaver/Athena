@@ -125,15 +125,14 @@ function stripComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//g, '');
 }
 
-// Collect every custom-property definition, so var() references can be
-// resolved to the text they actually stand for. Later definitions win, which
-// matches the cascade closely enough for a name-presence check: this asks
-// "can this family ever be reached", not "which one wins in a given element".
+// Keep scoped alternatives: a theme override does not replace the default
+// token everywhere. This measures reachability, not one element's cascade.
 function collectCustomProperties(cssTexts) {
   const map = new Map();
   for (const css of cssTexts) {
     for (const m of stripComments(css).matchAll(/(?:^|[;{])\s*(--[\w-]+)\s*:\s*([^;}]+)/g)) {
-      map.set(m[1], m[2].trim());
+      if (!map.has(m[1])) map.set(m[1], new Set());
+      map.get(m[1]).add(m[2].trim());
     }
   }
   return map;
@@ -145,14 +144,14 @@ function collectCustomProperties(cssTexts) {
 // property is invisible here rather than an error. The depth cap stops a
 // self-referential definition from spinning.
 function resolveVars(value, props, depth = 0) {
-  if (depth > 10 || !value.includes('var(')) return value;
+  if (depth > 10 || !value.includes('var(')) return [value];
 
-  let out = '';
+  let out = [''];
   let i = 0;
   while (i < value.length) {
     const at = value.indexOf('var(', i);
-    if (at === -1) { out += value.slice(i); break; }
-    out += value.slice(i, at);
+    if (at === -1) { out = out.map(prefix => prefix + value.slice(i)); break; }
+    out = out.map(prefix => prefix + value.slice(i, at));
 
     // Walk to the matching close paren so a fallback containing its own var()
     // is captured whole rather than cut at the first ')'.
@@ -167,10 +166,11 @@ function resolveVars(value, props, depth = 0) {
     const name = (comma === -1 ? inner : inner.slice(0, comma)).trim();
     const fallback = comma === -1 ? '' : inner.slice(comma + 1).trim();
 
-    out += props.has(name) ? props.get(name) : fallback;
+    const alternatives = props.has(name) ? [...props.get(name)] : [fallback];
+    out = out.flatMap(prefix => alternatives.map(alternative => prefix + alternative));
     i = cursor + 1;
   }
-  return resolveVars(out, props, depth + 1);
+  return [...new Set(out.flatMap(expanded => resolveVars(expanded, props, depth + 1)))];
 }
 
 // Every font family name the given CSS can reach. Quoted names only: an
@@ -200,11 +200,12 @@ function fontStacks(cssTexts, { resolve = true } = {}) {
 
   for (const css of cssTexts) {
     for (const m of stripComments(css).matchAll(/(?:^|[;{}])\s*font-family\s*:\s*([^;}]+)/gi)) {
-      const value = resolve ? resolveVars(m[1], props) : m[1];
-      const families = [...value.matchAll(/["']([^"']+)["']/g)]
-        .map((q) => q[1].trim())
-        .filter(Boolean);
-      stacks.push({ value: value.trim(), families });
+      for (const value of resolve ? resolveVars(m[1], props) : [m[1]]) {
+        const families = [...value.matchAll(/["']([^"']+)["']/g)]
+          .map((q) => q[1].trim())
+          .filter(Boolean);
+        stacks.push({ value: value.trim(), families });
+      }
     }
   }
   return stacks;
@@ -227,7 +228,8 @@ function unusedFamilies(href, referenced) {
 // request -- which is a different, and worse, defect: it is silent, and it
 // only shows up on the platforms where the remaining candidates do not exist.
 //
-// A stack that quotes at least one family is asking for a webfont. If NONE of
+// Except for explicit system-only stacks with a generic fallback, a stack
+// that quotes a family is asking for a webfont. If NONE of
 // its quoted candidates are requested from Google, every one of them depends
 // on the visitor happening to have it installed, and the stack degrades to
 // whatever generic terminates it.
@@ -241,8 +243,13 @@ function unusedFamilies(href, referenced) {
 // function is the arm that goes red on it.
 function starvedStacks(href, stacks) {
   const requested = new Set(familiesFromHref(href).map((f) => f.toLowerCase()));
+  const systemFamilies = new Set([
+    'comic sans ms', 'trebuchet ms', 'courier new', 'arial black', 'times new roman',
+  ]);
   return stacks
     .filter((s) => s.families.length > 0)
+    .filter((s) => !(s.families.every(f => systemFamilies.has(f.toLowerCase()))
+      && /,\s*(?:sans-serif|serif|monospace)\s*$/i.test(s.value)))
     .filter((s) => !s.families.some((f) => requested.has(f.toLowerCase())))
     .map((s) => s.value);
 }
@@ -263,6 +270,32 @@ function removeFamily(href, name) {
   });
   return href.slice(0, cut + 1) + params.join('&');
 }
+
+const scopedFixture = [
+  ':root { --font: "Default Webfont", sans-serif; --heading: var(--font); }',
+  'html[data-instance-theme="retro"] { --font: "Comic Sans MS", sans-serif; }',
+  '.heading { font-family: var(--heading); }',
+];
+const fixtureHref = 'https://fonts.googleapis.com/css2?family=Default+Webfont&display=swap';
+const scopedStacks = fontStacks(scopedFixture);
+eq([...referencedFamilies(scopedFixture)].sort().join(', '), 'Comic Sans MS, Default Webfont',
+  'scoped overrides preserve default and theme families through nested variables');
+eq(starvedStacks(fixtureHref, scopedStacks).length, 0,
+  'system-only theme stacks with explicit generic fallbacks do not require downloads');
+eq(starvedStacks(removeFamily(fixtureHref, 'Default Webfont'), scopedStacks).length > 0, true,
+  'MUST-FAIL: a system-font theme must not hide a missing default webfont');
+eq(starvedStacks(fixtureHref, fontStacks([
+  ...scopedFixture, 'html[data-instance-theme="other"] { --font: "Missing Webfont", serif; }',
+])).length > 0, true,
+  'MUST-FAIL: a missing webfont in a scoped alternative is still rejected');
+eq(starvedStacks(fixtureHref, fontStacks([
+  '.code { font-family: "Missing Webfont", "Courier New", monospace; }',
+])).length > 0, true,
+  'MUST-FAIL: a local fallback must not disguise a missing webfont in the same stack');
+eq(starvedStacks(fixtureHref, fontStacks([
+  '.code { font-family: "Courier New"; }',
+])).length > 0, true,
+  'MUST-FAIL: a local-only stack still needs a generic fallback');
 
 // ---------------------------------------------------------------------------
 // Anti-vacuous guards. Everything below is conditional on these.
@@ -325,7 +358,8 @@ if (fs.existsSync(INDEX_PATH)) {
   const tokenProps = collectCustomProperties(cssTexts);
   const tokenFamilies = [...tokenProps.entries()]
     .filter(([name]) => /font/i.test(name))
-    .flatMap(([, value]) => [...value.matchAll(/["']([^"']+)["']/g)].map((q) => q[1].trim()));
+    .flatMap(([, values]) => [...values])
+    .flatMap(value => [...value.matchAll(/["']([^"']+)["']/g)].map((q) => q[1].trim()));
   eq(tokenFamilies.length > 0, true,
     'the typography tokens define at least one quoted family (if this goes to '
     + 'zero the control below stops proving anything)');
@@ -400,9 +434,8 @@ if (fs.existsSync(INDEX_PATH)) {
 
     const starved = starvedStacks(href, stacks);
     eq(starved.join(' | '), '',
-      'every font stack that quotes a family still has one the page actually '
-      + 'downloads (a stack left with only host-installed fonts degrades to a '
-      + 'generic on whichever platforms lack them)');
+      'every non-system font stack still has a family the page downloads '
+      + '(intentional system-only stacks retain their generic fallback)');
 
     // MUST-FAIL control for the starvation arm, paired with the pass above.
     // Dropping Fira Code is the exact mistake this arm exists to catch, so the
