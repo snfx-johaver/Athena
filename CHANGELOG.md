@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.74.0](https://github.com/snfx-johaver/Athena/compare/v5.73.0...v5.74.0) (2026-11-30)
+
+
+### Added
+
+* **tubeqr:** move short links into TinyTubeQR tab ([#436](https://github.com/snfx-johaver/Athena/issues/436)) ([e18e4b5](https://github.com/snfx-johaver/Athena/commit/e18e4b51168fbef054ef41f62509559d05e1b102))
+
 ## [5.73.0](https://github.com/snfx-johaver/Athena/compare/v5.72.0...v5.73.0) (2026-11-30)
 
 
