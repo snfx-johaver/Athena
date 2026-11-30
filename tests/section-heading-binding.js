@@ -162,8 +162,19 @@ function bind(sections, elements) {
 if (BIND_SRC && HAS_RICH_TEXT_SRC) {
   const tubeqr = makeSection('tubeqr', { label: 'TubeQR' });
   bind([{ id: 'tubeqr', label: 'TubeQR', template: 'builtin' }], { tubeqr });
-  ok(tubeqr.labelNode.textContent === 'TinyTubeQR',
-    'existing TubeQR sections use the TinyTubeQR display name without changing their stored ID');
+  ok(tubeqr.labelNode.textContent === 'TubeQR',
+    'existing TubeQR sections retain their saved label without changing their stored ID');
+  for (const [id, template] of [
+    ['tubeqr', 'builtin'], ['custom-video', 'tubeqr'], ['custom-boards', 'command'],
+    ['custom-topology', 'architecture'], ['custom-library', 'kometa'], ['custom-home', 'heart'],
+  ]) {
+    const section = makeSection(id, { label: 'Previous name' });
+    bind([{ id, template, label: 'Q & A <b>' }], { [id]: section });
+    ok(section.labelNode.textContent === 'Q & A <b>' && section.labelNode.innerHTML === 'Previous name',
+      `${template}/${id}: saved names drive the kicker as plain text, not the template name`);
+    bind([{ id, template, label: 'Renamed again' }], { [id]: section });
+    ok(section.labelNode.textContent === 'Renamed again', `${id}: reloading content updates an existing kicker`);
+  }
 
   // The headline case: blog ships an empty title and a hardcoded heading.
   const blog = makeSection('blog', { label: 'Blog', title: 'Thoughts & Insights' });

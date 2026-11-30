@@ -1756,10 +1756,6 @@
   }
 
   function pageDisplayLabel(label, template) {
-    if (template === 'command') return 'Boards';
-    if (template === 'architecture') return 'Architecture';
-    if (template === 'kometa') return 'Media';
-    if (template === 'heart') return 'Home';
     const value = String(label || '').trim();
     return value;
   }
@@ -1897,9 +1893,6 @@
 
   function renderPageManager(pages) {
     pages.forEach(page => {
-      if (page.template === 'command' && /^command$/i.test(String(page.label || '').trim())) {
-        page.label = 'Boards';
-      }
       page.label = pageDisplayLabel(page.label, page.template);
     });
     const container = document.getElementById('page-manager');

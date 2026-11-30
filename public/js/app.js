@@ -205,11 +205,6 @@
   // `command` is a stable stored template key used by existing sections,
   // routes and saved navigation. Display names do not change those keys.
   function sectionDisplayLabel(section) {
-    if (section.id === 'tubeqr' || section.template === 'tubeqr') return 'TinyTubeQR';
-    if (section.template === 'command') return 'Boards';
-    if (section.template === 'architecture') return 'Architecture';
-    if (section.template === 'kometa') return 'Media';
-    if (section.template === 'heart') return 'Home';
     return section.label;
   }
 
