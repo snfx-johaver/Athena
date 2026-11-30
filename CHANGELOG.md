@@ -3,6 +3,20 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.78.0](https://github.com/snfx-johaver/Athena/compare/v5.77.1...v5.78.0) (2026-11-30)
+
+
+### Added
+
+* **theme:** add shared site-wide font sizing ([#445](https://github.com/snfx-johaver/Athena/issues/445)) ([1374832](https://github.com/snfx-johaver/Athena/commit/1374832ae29ae4824d939c811eff2c3e22f3d3a6))
+
+
+### Fixed
+
+* **calendar:** allow same-origin renderer embedding ([e689cfb](https://github.com/snfx-johaver/Athena/commit/e689cfbba96099a03f675e434de5ce8a2e66d461))
+* **test:** permit newer board stylesheet cache revisions ([#446](https://github.com/snfx-johaver/Athena/issues/446)) ([50670aa](https://github.com/snfx-johaver/Athena/commit/50670aa2882b83bfe30a22d973ed20a1f0c878d5))
+* **theme:** scope font controls and refresh asset guards ([#449](https://github.com/snfx-johaver/Athena/issues/449)) ([8eea239](https://github.com/snfx-johaver/Athena/commit/8eea239711f59ae6f67b82ad8f74f9ae146d5465))
+
 ## [5.77.1](https://github.com/snfx-johaver/Athena/compare/v5.77.0...v5.77.1) (2026-11-30)
 
 
