@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.78.1](https://github.com/snfx-johaver/Athena/compare/v5.78.0...v5.78.1) (2026-11-30)
+
+
+### Fixed
+
+* **openclaw:** verify native cron scheduling readbacks ([#448](https://github.com/snfx-johaver/Athena/issues/448)) ([20badde](https://github.com/snfx-johaver/Athena/commit/20baddefa9153c9d54d46f36494c9a3d9317b387))
+
 ## [5.78.0](https://github.com/snfx-johaver/Athena/compare/v5.77.1...v5.78.0) (2026-11-30)
 
 
