@@ -137,10 +137,16 @@ test('theme dial supports touch dragging and tapping, commits only the final the
 
 test('homepage theme popover lazily mounts one shared widget and refreshes it when reopened', () => {
   const dom = fixtureDom();
+  dom.globals.window.SNFXAuthenticated = true;
+  const authListeners = new Map();
+  dom.document.addEventListener = (name, callback) => authListeners.set(name, callback);
   dom.document.getElementById = () => null;
   const { mountHomeThemeSelector } = dom.load('homeThemeSelector.js', ['mountHomeThemeSelector']);
   const button = dom.document.createElement('button');
   const popover = dom.document.createElement('div');
+  let open = false;
+  popover.matches = selector => selector === ':popover-open' && open;
+  popover.hidePopover = () => { open = false; };
   const positions = {};
   popover.style = { setProperty(key, value) { positions[key] = value; } };
   dom.globals.window.innerHeight = 812;
@@ -169,10 +175,104 @@ test('homepage theme popover lazily mounts one shared widget and refreshes it wh
   assert.equal(created, 1);
   assert.equal(refreshed, 1);
   assert.equal(content.children.length, 1, 'Closing/reopening must not duplicate widget listeners');
+  open = true;
+  authListeners.get('snfx-auth')({ detail: { authenticated: false } });
+  assert.equal(open, false, 'Logging out closes the site-wide settings');
+  assert.equal(button.hidden, true);
+  assert.equal(button.classList.contains('hidden'), true);
+  let blocked = false;
+  popover.fire('beforetoggle', { newState: 'open', preventDefault() { blocked = true; } });
+  assert.equal(blocked, true, 'An anonymous caller cannot reopen the widget');
+  authListeners.get('snfx-auth')({ detail: { authenticated: true } });
+  assert.equal(button.hidden, false);
+  assert.equal(button.classList.contains('hidden'), false);
   const html = read('public/index.html');
   assert.match(html, /id="themeSelectorToggle"[^>]+popovertarget="homeThemeSelector"/);
+  assert.match(html, /id="themeSelectorToggle"[^>]+class="[^"]*\bhidden\b[^"]*"[^>]+ hidden>/);
   assert.match(html, /id="homeThemeSelector"[^>]+popover/);
   assert.ok(html.indexOf('id="themeSelectorToggle"') < html.indexOf('id="jellyToggle"'));
+});
+
+test('homepage theme control starts hidden before auth is known and does not mount for guests', () => {
+  const dom = fixtureDom();
+  dom.document.getElementById = () => null;
+  dom.document.addEventListener = () => {};
+  const { mountHomeThemeSelector } = dom.load('homeThemeSelector.js', ['mountHomeThemeSelector']);
+  const button = dom.document.createElement('button');
+  const popover = dom.document.createElement('div');
+  mountHomeThemeSelector({ button, popover, content: dom.document.createElement('div'),
+    createWidget() { throw new Error('Guests must never initialize the site-wide editor'); } });
+  assert.equal(button.hidden, true);
+  let prevented = false;
+  popover.fire('beforetoggle', { newState: 'open', preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+});
+
+test('shared theme widgets save exact font percentages, synchronize, enforce bounds and report rejected writes', async () => {
+  const dom = fixtureDom();
+  const create = dom.document.createElement;
+  dom.document.createElement = tag => {
+    const element = create(tag);
+    element.style = { setProperty() {} };
+    return element;
+  };
+  const listeners = new Map();
+  dom.globals.window.addEventListener = (name, callback) => {
+    const group = listeners.get(name) || [];
+    group.push(callback);
+    listeners.set(name, group);
+  };
+  dom.globals.window.dispatchEvent = event => {
+    for (const callback of listeners.get(event.type) || []) callback(event);
+  };
+  dom.globals.window.snfxCsrfToken = () => 'fixture';
+  Object.assign(dom.globals, { localStorage: { getItem: () => null },
+    CustomEvent: class { constructor(type, options) { this.type = type; this.detail = options.detail; } } });
+  const themes = require('../lib/instanceThemes').listThemes();
+  let design = { themeId: 'frost', fontSizePercent: 100 }, denied = false;
+  const writes = [];
+  const { createThemeSelectorWidget } = dom.load('themeSelectorWidget.js', ['createThemeSelectorWidget']);
+  const options = { document: dom.document, fetch: async (url, request) => {
+    if (request?.method === 'PUT') {
+      assert.equal(request.headers['X-CSRF-Token'], 'fixture');
+      writes.push(JSON.parse(request.body));
+      if (denied) return { ok: false, status: 401, json: async () => ({ error: 'Unauthorized' }) };
+      design = { ...design, ...JSON.parse(request.body) };
+    }
+    return { ok: true, json: async () => url.endsWith('/themes') ? themes : { design } };
+  } };
+  const home = createThemeSelectorWidget(options);
+  const frost = createThemeSelectorWidget(options);
+  const label = widget => widget.element.querySelector('.frost-theme-font-label').textContent;
+  const increase = widget => dom.button(widget.element, 'Increase font size by 1 percent');
+  const decrease = widget => dom.button(widget.element, 'Decrease font size by 1 percent');
+  assert.equal(increase(home).disabled, true, 'Do not write a default before presentation loads');
+  await settle();
+  increase(home).fire('click');
+  assert.equal(increase(home).disabled, true, 'Serialize writes while awaiting confirmation');
+  await settle();
+  assert.deepEqual(writes[0], { fontSizePercent: 101 }, 'Do not overwrite theme/profile fields');
+  assert.equal(label(home), 'Font size 101%');
+  assert.equal(label(frost), 'Font size 101%');
+  decrease(frost).fire('click');
+  await settle();
+  assert.equal(label(home), 'Font size 100%');
+  design.fontSizePercent = 75;
+  await home.load();
+  decrease(home).fire('click');
+  assert.equal(writes.length, 2);
+  assert.equal(decrease(home).disabled, true);
+  design.fontSizePercent = 150;
+  await home.load();
+  increase(home).fire('click');
+  assert.equal(writes.length, 2);
+  assert.equal(increase(home).disabled, true);
+  denied = true;
+  decrease(home).fire('click');
+  await settle();
+  assert.equal(label(home), 'Font size 150%', 'Never display a refused size as saved');
+  assert.match(home.element.querySelector('.frost-theme-status').textContent, /Sign in/);
+  assert.equal(decrease(home).disabled, false);
 });
 
 test('shared theme dials follow confirmed presentation changes and reject failed fifth-theme writes', async () => {

@@ -10,7 +10,7 @@ import { widgetIcon } from './widgetIcons.js?v=4';
 import { solarPhase } from './solarPhase.js?v=1';
 import { resizeIcon } from './resizeIcon.js?v=2';
 import { createDockedResize } from './dockedResize.js?v=1';
-import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=5';
+import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=6';
 import { initializeVisualMode } from './visualMode.js?v=1';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=7';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=7';
@@ -5485,7 +5485,7 @@ async function setupVoice() {
       'position:fixed', 'bottom:220px', 'left:28px', 'z-index:9001',
       'max-width:min(420px, calc(100vw - 56px))', 'box-sizing:border-box',
       'padding:6px 10px', 'border-radius:10px',
-      'font-size:12px', 'line-height:1.35', 'letter-spacing:0.3px',
+      'font-size:calc(12px * var(--site-font-scale, 1))', 'line-height:1.35', 'letter-spacing:0.3px',
       'white-space:nowrap', 'overflow:hidden', 'text-overflow:ellipsis',
       'background:var(--surface-raised)', 'backdrop-filter:blur(16px)',
       '-webkit-backdrop-filter:blur(16px)',

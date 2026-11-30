@@ -42,7 +42,7 @@
 }
 .frost-control-canvas, .frost-control-fallback { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .has-control-webgl .frost-control-fallback { visibility: hidden; }
-.frost-control-visual-note { grid-column: 1 / -1; grid-row: 6; text-align: center; font-size: 9px; color: var(--text-muted); pointer-events: none; }
+.frost-control-visual-note { grid-column: 1 / -1; grid-row: 6; text-align: center; font-size: calc(9px * var(--site-font-scale, 1)); color: var(--text-muted); pointer-events: none; }
 .frost-control-widget[data-state="unavailable"] .frost-control-graphic { opacity: .5; }
 .frost-control-anchors { pointer-events: none; }
 .frost-cc-widget .frost-control-widget[data-kind] button.frost-control-anchor {

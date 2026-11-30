@@ -17,10 +17,10 @@
   --calendar-card-color-day: var(--primary-color);
   --calendar-card-color-weekday: var(--secondary-text-color);
   --calendar-card-color-month: var(--secondary-text-color);
-  --calendar-card-font-size-event: 12px;
-  --calendar-card-font-size-time: 11px;
-  --calendar-card-font-size-location: 11px;
-  --calendar-card-font-size-description: 11px;
+  --calendar-card-font-size-event: calc(12px * var(--site-font-scale, 1));
+  --calendar-card-font-size-time: calc(11px * var(--site-font-scale, 1));
+  --calendar-card-font-size-location: calc(11px * var(--site-font-scale, 1));
+  --calendar-card-font-size-description: calc(11px * var(--site-font-scale, 1));
   --calendar-card-event-border-radius: 9px;
   --calendar-card-day-spacing: 12px;
   --calendar-card-event-spacing: 7px;
@@ -28,7 +28,7 @@
   --calendar-card-now-color: var(--primary-color);
   --calendar-card-progress-bar-color: var(--primary-color);
 }
-html, body { margin: 0; padding: 0; min-height: 100%; background: transparent; color: var(--primary-text-color); font: 12px var(--ha-font-family-body); }
+html, body { margin: 0; padding: 0; min-height: 100%; background: transparent; color: var(--primary-text-color); font: calc(12px * var(--site-font-scale, 1)) var(--ha-font-family-body); }
 body { padding: 4px; box-sizing: border-box; }
 ha-card, calendar-card-pro { display: block; }
 ha-icon { display: inline-flex; align-items: center; width: 20px; height: 20px; }

@@ -1,8 +1,20 @@
-import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=5';
+import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=6';
 import { initializeVisualMode } from './visualMode.js?v=1';
 
 export function mountHomeThemeSelector({ button, popover, content, createWidget = createThemeSelectorWidget }) {
   let widget;
+  let authenticated = window.SNFXAuthenticated === true;
+  function updateAuth(value) {
+    authenticated = value === true;
+    button.hidden = !authenticated;
+    button.classList.toggle('hidden', !authenticated);
+    if (!authenticated) {
+      if (popover.matches(':popover-open')) popover.hidePopover();
+      button.setAttribute('aria-expanded', 'false');
+    }
+  }
+  updateAuth(authenticated);
+  document.addEventListener('snfx-auth', event => updateAuth(event.detail?.authenticated));
   function position() {
     const controls = button.closest('.nav-controls') || button;
     const bounds = controls.getBoundingClientRect();
@@ -11,6 +23,10 @@ export function mountHomeThemeSelector({ button, popover, content, createWidget 
   }
   popover.addEventListener('beforetoggle', event => {
     if (event.newState !== 'open') return;
+    if (!authenticated) {
+      event.preventDefault();
+      return;
+    }
     position();
     if (!widget) {
       widget = createWidget();

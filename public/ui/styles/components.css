@@ -15,7 +15,7 @@
   padding: 12px 24px;
   border: none;
   border-radius: var(--radius-sm);
-  font-size: 14px;
+  font-size: calc(14px * var(--site-font-scale, 1));
   font-weight: 500;
   font-family: var(--font);
   cursor: pointer;
@@ -64,7 +64,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--muted);
-  font-size: 14px;
+  font-size: calc(14px * var(--site-font-scale, 1));
 }
 .btn-icon:hover {
   color: var(--accent);
@@ -88,7 +88,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text);
-  font-size: 14px;
+  font-size: calc(14px * var(--site-font-scale, 1));
   font-weight: 500;
   font-family: var(--font);
   cursor: pointer;
@@ -110,7 +110,7 @@
 
 .form-group label {
   display: block;
-  font-size: 12px;
+  font-size: calc(12px * var(--site-font-scale, 1));
   font-weight: 500;
   letter-spacing: 1px;
   color: var(--muted);
@@ -142,7 +142,7 @@ select.input {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text);
-  font-size: 14px;
+  font-size: calc(14px * var(--site-font-scale, 1));
   font-family: var(--font-body);
   transition: border-color 0.3s;
   outline: none;
@@ -272,7 +272,7 @@ textarea { resize: vertical; }
 }
 .modal-header h3 {
   font-family: var(--font);
-  font-size: 22px;
+  font-size: calc(22px * var(--site-font-scale, 1));
   font-weight: 700;
 }
 .modal-close {
@@ -282,7 +282,7 @@ textarea { resize: vertical; }
   border: 1px solid var(--border);
   background: none;
   color: var(--muted);
-  font-size: 16px;
+  font-size: calc(16px * var(--site-font-scale, 1));
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -298,7 +298,7 @@ textarea { resize: vertical; }
    STATUS INDICATORS
    ============================================ */
 .status-msg {
-  font-size: 13px;
+  font-size: calc(13px * var(--site-font-scale, 1));
   margin-top: 12px;
   min-height: 18px;
 }
@@ -307,7 +307,7 @@ textarea { resize: vertical; }
 
 .error-msg {
   color: var(--danger);
-  font-size: 13px;
+  font-size: calc(13px * var(--site-font-scale, 1));
   margin-top: 12px;
   min-height: 18px;
 }
@@ -320,7 +320,7 @@ textarea { resize: vertical; }
   border-radius: 50%;
   color: var(--muted);
   background: color-mix(in srgb, currentColor 12%, transparent);
-  font: 800 11px/1 system-ui, sans-serif;
+  font: 800 calc(11px * var(--site-font-scale, 1))/1 system-ui, sans-serif;
 }
 .status-dot::before { content: '?'; }
 .status-dot.green { color: #087967; }
@@ -375,7 +375,7 @@ textarea { resize: vertical; }
   border: 1px solid rgba(108, 99, 255, 0.3);
   background: rgba(18, 18, 28, 0.85);
   color: #aaa;
-  font-size: 16px;
+  font-size: calc(16px * var(--site-font-scale, 1));
   cursor: pointer;
   display: flex;
   align-items: center;
