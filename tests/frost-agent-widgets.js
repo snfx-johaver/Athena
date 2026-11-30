@@ -104,6 +104,7 @@ function taskWidgetHarness(source, storage = new Map()) {
     microsoftTodoWidget: dataWidget('todo'), unifiCameraWidget: dataWidget('cameras'),
     calendarWidget: dataWidget('calendar'),
     navigatorWidget: dataWidget('navigator'),
+    callsWidget: dataWidget('calls'),
     setWidgetEditing() {}, applyWidgetPreferences() {},
     setTimeout: () => 1, clearTimeout() {},
   };
@@ -1366,7 +1367,7 @@ const snapshot = {
       const oldRefresh = widget.refreshAgentTasks();
       widget.layoutStore.accountScope = null;
       widget.clearAccountWidgets();
-      assert.deepEqual(widget.widgetClears, ['media-1', 'media-2', 'todo', 'calendar', 'cameras', 'navigator']);
+      assert.deepEqual(widget.widgetClears, ['media-1', 'media-2', 'todo', 'calendar', 'cameras', 'navigator', 'calls']);
       resolveFetch({ ok: true, json: async () => ({ tasks: widget.tasks }) });
       await oldRefresh;
       assert.equal(widget.agentTasksList.children.length, 0);

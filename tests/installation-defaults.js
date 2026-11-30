@@ -138,10 +138,18 @@ async function main() {
       transcriptionLanguage, allowedTranscriptionLanguages, previewText: () => 'fixture',
       AbortController, AbortSignal, bindClientAbandonment,
       elevenlabsSpeech: require('../lib/elevenlabsSpeech'),
+      azureSpeech: require('../lib/azureSpeech'),
       STT_TIMEOUT_MS: Number(server.match(/^const STT_TIMEOUT_MS = (\d+);/m)?.[1]),
       readJSON: () => ({ integrations: {} }), process: { env: {} }, Buffer,
-      fetch: noNetwork, console: { log() {}, error: noNetwork },
-      logger: { info: (...args) => assert.fail(`Unexpected proxy failure log: ${JSON.stringify(args)}`) },
+      fetch: noNetwork, console: { log() {}, error: (...args) => {
+        if (route === '/api/ai/transcribe' && args[0] === '[AI] Whisper proxy error:' && args[1] === 'not_configured') return;
+        noNetwork();
+      } },
+      logger: { info: (...args) => {
+        if (route === '/api/ai/transcribe' && args[0] === 'voice' && args[1] === 'whisper-request'
+            && args[2]?.outcome === 'error' && args[2]?.reason === 'not_configured' && args[2]?.status === 424) return;
+        assert.fail(`Unexpected proxy failure log: ${JSON.stringify(args)}`);
+      } },
     });
     vm.runInContext(server.slice(start, end + 4), context);
     const request = Object.assign(new EventEmitter(), { body, query: {}, id: 'fixture' });

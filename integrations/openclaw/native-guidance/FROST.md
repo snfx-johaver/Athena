@@ -14,5 +14,6 @@ ATHENA owns authentication, transport, UX and presentation. OpenClaw owns reason
 | `frost-writing.md` | Writing methods, attribution and specialist formats |
 | `frost-toolsuse.md` | Schema corrections, Browser interaction and presentation lifecycle |
 | `frost-memory-strategy.md` | Recall, Keeper, grounding and learning |
+| `frost-calls.md` | Reviewed telephone briefs, call approval boundaries and outcome reporting |
 
 Links do not load files. `AGENTS.md` is hand-maintained minimal runtime guidance, not a generated projection; `scripts/frost-guidance.py` is retired. Load detail only when needed. File changes do not replace guidance already injected into an active turn.
