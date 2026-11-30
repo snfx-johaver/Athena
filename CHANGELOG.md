@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.79.0](https://github.com/snfx-johaver/Athena/compare/v5.78.1...v5.79.0) (2026-11-30)
+
+
+### Added
+
+* **content:** add configurable navigation images ([#450](https://github.com/snfx-johaver/Athena/issues/450)) ([d6ef4bf](https://github.com/snfx-johaver/Athena/commit/d6ef4bfae5bb56a606c5aa6e221421d6b6ae0c60))
+
+
+### Fixed
+
+* **test:** load navigation image helper in Admin fixture ([#453](https://github.com/snfx-johaver/Athena/issues/453)) ([7c291b1](https://github.com/snfx-johaver/Athena/commit/7c291b1e455d5225caf6fdae1882822ee6f1d6e3))
+
 ## [5.78.1](https://github.com/snfx-johaver/Athena/compare/v5.78.0...v5.78.1) (2026-11-30)
 
 
