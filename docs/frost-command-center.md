@@ -124,10 +124,14 @@ dropdown. This changes conversation overrides only, not global model settings.
 Reasoning appears only when the native conversation reports multiple meaningful
 reasoning choices; unsupported or fixed-effort models do not get a fake control.
 
-The indicator at the top-right of the message box identifies Local models
+The compact message box is approximately 20% shorter, with 20% smaller text and
+visible icons while preserving 44px touch targets and the site's text scaling.
+The Auto/Manual pill matches the visible action-icon height and grows with enlarged text.
+The indicator shares the first message line at the right and identifies Local models
 (Ollama/vLLM routes or explicit local metadata) versus other providers, labelled
-Frontier. In Auto it follows the runtime's reported effective model, or remains
-Auto while unresolved. The label is model context, not a new privacy guarantee.
+Frontier. Auto is a selection policy, not a third provider: the indicator follows
+the runtime's reported effective model, or says Pending until that model is
+known. The label is model context, not a new privacy guarantee.
 Dictation, voice mode and Send use microphone, waveform and paper-plane icons
 with hover tooltips, a slowly filling hover ring and press feedback. Recording
 has a distinct active ring. Reduced-motion mode retains static state cues.

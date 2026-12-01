@@ -21,7 +21,7 @@
       sendLabel: send.getAttribute('aria-label'), sendHtml: send.innerHTML,
       stopText: stop.textContent, stopHtml: stop.innerHTML };
     const policy = win.SNFXNativeAttachments;
-    const positions = [modelSelect, modelRow, micRow, send, stop].map(node => ({
+    const positions = [input, modelSelect, modelRow, micRow, send, stop].map(node => ({
       node, parent: node.parentNode, next: node.nextSibling,
     }));
     const toolbar = doc.createElement('div');
@@ -65,6 +65,8 @@
     const status = doc.createElement('div');
     status.className = 'frost-composer-status';
     status.setAttribute('role', 'status');
+    const message = doc.createElement('div');
+    message.className = 'frost-composer-message';
     const indicator = doc.createElement('span');
     indicator.className = 'frost-model-indicator';
     indicator.setAttribute('role', 'status');
@@ -151,7 +153,7 @@
       const id = modelSelect.value || effectiveModel || modelContext.autoModel;
       const entry = modelContext.models.find(model => model.id === id);
       const local = entry?.dataBoundary === 'local' || /^(ollama|vllm)\//.test(id);
-      indicator.textContent = id ? local ? 'Local' : 'Frontier' : 'Auto';
+      indicator.textContent = id ? local ? 'Local' : 'Frontier' : 'Pending';
       indicator.setAttribute('data-location', id ? local ? 'local' : 'frontier' : 'pending');
       indicator.title = id ? (isManual ? 'Selected model: ' : 'Runtime model: ') + (entry?.name || id)
         : 'The runtime has not reported its automatic model yet';
@@ -289,7 +291,8 @@
         if (enabled) {
           input.placeholder = assistantText('Message Frost');
           panel.querySelector('.frost-model-select').setAttribute('aria-label', 'Conversation model');
-          box.insertBefore(indicator, input);
+          box.insertBefore(message, input);
+          message.append(input, indicator);
           box.append(chips, status, picker, toolbar);
           modelPicker.append(modelSelect);
           toolbar.append(modelRow, thinking, actions);
@@ -298,6 +301,7 @@
           if (dictation) actions.insertBefore(dictation.element, micRow);
           decorateActions();
           syncModels();
+          render();
           send.setAttribute('aria-label', 'Send message');
           send.hidden = busy;
           if ((typeof requestCameraAtLoad === 'function' ? requestCameraAtLoad() : requestCameraAtLoad)
@@ -313,6 +317,7 @@
           status.remove();
           picker.remove();
           indicator.remove();
+          message.remove();
           for (const button of actionButtons) button.querySelector('.frost-action-ring')?.remove();
           for (const option of Array.from(modelSelect.options || [])) if (!option.value) option.hidden = false;
           this.reset();

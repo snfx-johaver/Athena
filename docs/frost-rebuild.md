@@ -1156,9 +1156,12 @@ The native composer groups the message, model controls, dictation, voice mode
 and Send/Stop in one box. Microphone enable/mute remains on the avatar.
 Auto/Manual keeps the native automatic model policy separate from conversation
 overrides and the existing experience defaults; model dropdowns and
-reasoning are shown only when there are actual choices. Its top-right indicator
+reasoning are shown only when there are actual choices. The compact box is about
+20% shorter, with 20% smaller visible content and unchanged 44px touch targets.
+Its indicator sits at the right on the message's first line and
 uses the selected or runtime-reported effective model, not an assumed local
-default. The **+** menu opens above its button and contains Attach file(s),
+default; it says Pending until the model is known, including in Auto.
+The **+** menu opens above its button and contains Attach file(s),
 Share screen and Share camera, each with a leading icon.
 Attachments can be selected, dropped or pasted, reviewed as removable filename
 chips and submitted with or without

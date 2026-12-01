@@ -113,12 +113,6 @@ async function checkComposerModes(client) {
   await client.send('Emulation.setEmulatedMedia', { features: [] });
   await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
   await client.evaluate(`[...document.querySelectorAll('.frost-theme-option')].find(button=>button.textContent.trim()==='Eco').click()`);
-  if (process.env.FROST_COMPOSER_SCREENSHOT) {
-    const clip = await client.evaluate(`(()=>{const r=document.querySelector('.frost-input-box').getBoundingClientRect();
-      return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
-    const image = await client.send('Page.captureScreenshot', { format: 'png', clip });
-    await fs.writeFile(process.env.FROST_COMPOSER_SCREENSHOT, Buffer.from(image.data, 'base64'));
-  }
 }
 
 async function checkSharingMenuLayout(client, menuKey) {
@@ -176,15 +170,25 @@ async function checkSharingMenuLayout(client, menuKey) {
         })()`);
         assert(controls.every(control => control.fits && control.visible && control.accessible && control.rect.height >= 44),
           `Composer controls at ${theme}/${width}/${scale}: ` + JSON.stringify(controls));
+        const toggle = await client.evaluate(`(()=>{
+          const toggle=document.querySelector('.frost-model-switch'),track=getComputedStyle(toggle,'::after');
+          const icon=document.querySelector('.frost-send-btn .frost-control-icon').getBoundingClientRect();
+          return {height:parseFloat(track.height),iconHeight:icon.height,font:parseFloat(getComputedStyle(toggle).fontSize)};
+        })()`);
+        assert(Math.abs(toggle.height - Math.max(toggle.iconHeight, toggle.font * 1.4 + 4)) < .1,
+          `Toggle matches icon height and accommodates enlarged text at ${theme}/${width}/${scale}: ` + JSON.stringify(toggle));
         const indicator = await client.evaluate(`(()=>{
           const box=document.querySelector('.frost-input-box'),style=getComputedStyle(box);
           const indicator=document.querySelector('.frost-model-indicator').getBoundingClientRect();
-          const input=document.querySelector('.frost-input').getBoundingClientRect();
-          return {rect:indicator.toJSON(),inputTop:input.top,
+          const input=document.querySelector('.frost-input'),inputStyle=getComputedStyle(input);
+          const indicatorStyle=getComputedStyle(document.querySelector('.frost-model-indicator'));
+          return {rect:indicator.toJSON(),
+            inputLine:input.getBoundingClientRect().top+parseFloat(inputStyle.paddingTop)+parseFloat(inputStyle.lineHeight)/2,
+            indicatorLine:indicator.top+parseFloat(indicatorStyle.paddingTop)+parseFloat(indicatorStyle.lineHeight)/2,
             expectedRight:box.getBoundingClientRect().right-parseFloat(style.paddingRight)-parseFloat(style.borderRightWidth)};
         })()`);
-        assert(Math.abs(indicator.rect.right - indicator.expectedRight) < 1 && indicator.rect.bottom <= indicator.inputTop + .5,
-          `Model indicator stays at the top-right at ${theme}/${width}/${scale}: ` + JSON.stringify(indicator));
+        assert(Math.abs(indicator.rect.right - indicator.expectedRight) < 1 && Math.abs(indicator.indicatorLine - indicator.inputLine) < 1,
+          `Model indicator shares the first message line at the right at ${theme}/${width}/${scale}: ` + JSON.stringify(indicator));
         await menuKey('Escape');
       }
     }
@@ -383,6 +387,36 @@ async function main() {
     assert.deepEqual(await client.evaluate('fixtureCaptureCalls[0]'), { video: true, audio: true });
     await client.wait('document.activeElement===document.querySelector(".frost-input")',
       'the initial chat opening finishes its delayed input autofocus');
+    await client.evaluate('document.querySelector(".frost-composer-status").textContent=""');
+    const compact = await client.evaluate(`(()=>{
+      const minimum=document.createElement('span');minimum.style.fontSize='var(--site-min-font-size)';
+      document.body.append(minimum);const floor=parseFloat(getComputedStyle(minimum).fontSize);minimum.remove();
+      const input=document.querySelector('.frost-input'),icon=document.querySelector('.frost-send-btn .frost-control-icon');
+      const toggle=document.querySelector('.frost-model-switch');
+      return {height:document.querySelector('.frost-input-box').getBoundingClientRect().height,
+        previousHeight:26+84+52+Math.max(floor,11)*1.4+4,
+        font:parseFloat(getComputedStyle(input).fontSize),previousFont:Math.max(floor,14),
+        icon:icon.getBoundingClientRect().width,placeholder:input.placeholder,
+        toggle:parseFloat(getComputedStyle(toggle,'::after').height),
+        rows:[...document.querySelector('.frost-input-box').children].map(node=>({
+          name:node.className,height:node.getBoundingClientRect().height,margin:getComputedStyle(node).margin,
+          text:node.textContent.slice(0,100)})),
+        indicator:document.querySelector('.frost-model-indicator').textContent};
+    })()`);
+    assert(compact.height >= compact.previousHeight * .79 && compact.height <= compact.previousHeight * .81,
+      'Empty composer is 20% shorter than the deployed single-row layout: ' + JSON.stringify(compact));
+    assert(Math.abs(compact.font / compact.previousFont - .8) < .001 && Math.abs(compact.icon / 26 - .8) < .001,
+      'Composer content and visible action icons are 20% smaller: ' + JSON.stringify(compact));
+    assert(Math.abs(compact.toggle - compact.icon) < .1,
+      'Visible Auto/Manual toggle has the same height as the action icons: ' + JSON.stringify(compact));
+    assert.equal(compact.placeholder, 'Message Frost');
+    assert.equal(compact.indicator, 'Pending', 'A fresh Auto chat does not invent an effective model');
+    if (process.env.FROST_COMPOSER_SCREENSHOT) {
+      const clip = await client.evaluate(`(()=>{const r=document.querySelector('.frost-input-box').getBoundingClientRect();
+        return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
+      const image = await client.send('Page.captureScreenshot', { format: 'png', clip });
+      await fs.writeFile(process.env.FROST_COMPOSER_SCREENSHOT, Buffer.from(image.data, 'base64'));
+    }
     assert.equal(await client.evaluate('document.querySelector(".frost-attach-menu").hidden'), true);
     await client.evaluate('document.querySelector(".frost-attach-btn").click()');
     const sharing = await client.evaluate(`(()=>{
@@ -443,8 +477,8 @@ async function main() {
     assert.equal(new Set(captureControls.map(control => control.path)).size, 4,
       'Screen, camera, dictation and voice have distinct icons');
     assert.deepEqual(captureControls.map(control => control.label), ['Share screen', 'Share camera', 'DICTATE', 'VOICE']);
-    assert(captureControls.slice(0, 2).every(control => control.path && control.before && control.fontSize >= 12),
-      'Sharing menu rows have a leading icon and readable label');
+    assert(captureControls.slice(0, 2).every(control => control.path && control.before && Math.abs(control.fontSize / compact.previousFont - .8) < .001),
+      'Sharing menu rows retain leading icons and the compact text scale');
     assert(captureControls.slice(2).every(control => control.path && control.hiddenLabel),
       'Dictation and voice use distinct icon-only controls with accessible names: ' + JSON.stringify(captureControls));
     assert.equal(requests.some(request => request.path.startsWith('/api/frost/code/')), false, 'Chat does not initialize Code APIs');
