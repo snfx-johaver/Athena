@@ -94,7 +94,10 @@ export function createMessagingSender({ store, getEntry, sources, now = Date.now
         const operation = communicationOperation(event, normalizeChannel);
         if (operation === 'read') {
           try {
-            const { grant } = current(context, context.abortSignal, false);
+            // Standalone native read-policy calls supply trusted keys but omit the session ID.
+            const caller = context.sessionId === undefined
+              ? { ...context, sessionId: getEntry(context.agentId, context.sessionKey)?.sessionId } : context;
+            const { grant } = current(caller, context.abortSignal, false);
             const channel = event.toolName.trim().toLowerCase().startsWith('whatsapp__') ? 'whatsapp' : 'signal';
             if (!grant[channel + 'Read']) return block('communications-read-not-authorized');
           } catch { return block('communications-read-not-authorized'); }

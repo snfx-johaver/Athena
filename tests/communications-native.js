@@ -176,6 +176,43 @@ async function personalChatFixture() {
   Object.assign(f.context, { sessionKey: ui.sessionKey, sessionId: ui.sessionId });
   return f;
 }
+test('standalone native read policies resolve missing IDs only from current trusted session metadata', async () => {
+  for (const create of [fixture, personalChatFixture]) {
+    const f = await create(), sender = f.sender();
+    const context = { agentId: f.context.agentId, sessionKey: f.context.sessionKey };
+    for (const name of ['whatsapp__search_messages', 'signal__get_contacts']) {
+      assert.equal(sender.evaluate({ toolName: name, params: {} }, context), undefined);
+      for (const sessionId of [null, '', source.sessionId]) {
+        assert.equal(sender.evaluate({ toolName: name, params: {} }, { ...context, sessionId }).block, true);
+      }
+    }
+    for (const name of ['whatsapp__delete_message', 'signal__delete_message', 'whatsapp__send_message', 'signal__reply']) {
+      assert.equal(sender.evaluate({ toolName: name, params: {} }, context).block, true);
+    }
+    await assert.rejects(f.reader({ ...f.context, sessionId: undefined }, {}));
+    await assert.rejects(sender.draft({ ...f.context, sessionId: undefined }, draftInput()));
+    assert.equal(f.sent(), 0);
+  }
+});
+test('metadata-resolved read policies retain caller lifecycle, root, consent and channel denials', async () => {
+  for (const change of [
+    f => { f.entries.delete(f.context.sessionKey); },
+    f => { f.entries.get(f.context.sessionKey).sessionId = 'invalid'; },
+    f => { f.entries.get(f.context.sessionKey).spawnedBy = caller.sessionKey; },
+    f => { f.entries.get(f.context.sessionKey).chatType = 'group'; },
+    f => { f.entries.get(caller.sessionKey).lifecycleRevision = 'replaced-root'; },
+    f => { f.context.agentId = 'foreign'; },
+    f => f.store.update({ expectedRevision: f.store.status().revision, grant: f.grant }, () => {}, () => {}),
+    f => f.store.update({ expectedRevision: f.store.status().revision,
+      grant: { ...f.store.read().grant, whatsappRead: false } }, () => {}, () => {}),
+    f => f.store.update({ expectedRevision: f.store.status().revision, grant: null }, () => {}, () => {}),
+  ]) {
+    const f = await personalChatFixture();
+    await change(f);
+    const context = { agentId: f.context.agentId, sessionKey: f.context.sessionKey };
+    assert.equal(f.sender().evaluate({ toolName: 'whatsapp__search_messages', params: {} }, context).block, true);
+  }
+});
 test('explicit personal-chat consent admits new WhatsApp and Signal callers without weakening send or delete controls', async () => {
   const f = await personalChatFixture(), sender = f.sender();
   assert.equal(f.store.read().grant.callers.some(row => row.sessionKey === f.context.sessionKey), false);
