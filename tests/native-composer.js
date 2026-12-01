@@ -16,6 +16,7 @@ class Element extends EventTarget {
     const siblings = this.parentNode?.children || [];
     return siblings[siblings.indexOf(this) + 1] || null;
   }
+  get options() { return this.children.filter(node => node.tag === 'option'); }
   setAttribute(key, value) { this.attributes[key] = value; }
   getAttribute(key) { return this.attributes[key] ?? null; }
   removeAttribute(key) { delete this.attributes[key]; }
@@ -45,6 +46,13 @@ class Element extends EventTarget {
     return this.children.find(node => selector.startsWith('.') ? node.className === selector.slice(1) : node.tag === selector)
       || this.children.map(node => node.querySelector(selector)).find(Boolean) || null;
   }
+  querySelectorAll(selector) {
+    return this.children.flatMap(node => [
+      ...(node.tag === selector ? [node] : []), ...node.querySelectorAll(selector),
+    ]);
+  }
+  contains(node) { return node === this || this.children.some(child => child.contains(node)); }
+  focus() { this.ownerDocument.activeElement = this; }
   click() { this.dispatchEvent(new Event('click')); }
 }
 
@@ -149,10 +157,10 @@ async function main() {
     }
   }
   const readers = [];
-  const win = { SNFXNativeAttachments: policy, FileReader: class {
+  const win = { SNFXNativeAttachments: policy, Event, FileReader: class {
     readAsDataURL(file) { this.file = file; readers.push(this); }
   } };
-  const doc = { createElement: tag => new Element(tag, doc) };
+  const doc = Object.assign(new EventTarget(), { createElement: tag => new Element(tag, doc) });
   const node = (tag, cls) => Object.assign(doc.createElement(tag), { className: cls });
   const panel = node('section', 'frost-panel');
   const row = node('div', 'frost-input-row');
@@ -178,6 +186,9 @@ async function main() {
   let microphoneClicks = 0;
   record.addEventListener('click', () => microphoneClicks++);
   let thinkingChange;
+  const mediaControls = node('div', 'frost-media-controls');
+  mediaControls.append(node('button', ''), node('button', ''));
+  win.SNFXMediaCapture = { mount: () => ({ element: mediaControls, stopAll() {}, snapshots: () => [] }) };
   const composer = mount(panel, win, { onThinkingChange: value => { thinkingChange = value; } });
   composer.setNative(true);
   assert.equal(input.getAttribute('aria-label'), 'Message to Frost');
@@ -186,16 +197,18 @@ async function main() {
   const toolbar = panel.querySelector('.frost-composer-toolbar');
   assert.equal(toolbar.parentNode, box);
   assert.equal(models.parentNode, toolbar);
-  assert.equal(mic.parentNode, toolbar);
-  assert.equal(send.parentNode, toolbar);
-  assert.equal(stop.parentNode, toolbar);
+  const actionsRow = panel.querySelector('.frost-composer-actions');
+  assert.equal(mic.parentNode, actionsRow);
+  assert.equal(send.parentNode, actionsRow);
+  assert.equal(stop.parentNode, actionsRow);
   const thinking = panel.querySelector('.frost-thinking-select');
-  assert.equal(thinking.getAttribute('aria-label'), 'Conversation thinking');
+  assert.equal(thinking.getAttribute('aria-label'), 'Conversation reasoning');
+  assert.equal(thinking.hidden, true, 'Reasoning stays hidden until native capabilities are known');
   composer.setThinking({ levels: [
     { id: 'off', label: 'off' }, { id: 'low', label: 'on' }, { id: 'ultra', label: 'ultra' },
   ], defaultLevel: 'off' });
   assert.deepEqual(thinking.children.map(option => [option.value, option.textContent]), [
-    ['', 'Thinking: Default (Off)'], ['off', 'Thinking: Off'], ['low', 'Thinking: On'],
+    ['', 'Reasoning: Default (Off)'], ['off', 'Reasoning: Off'], ['low', 'Reasoning: On'],
   ], 'Binary thinking must not pretend to have multiple effort levels');
   thinking.value = 'low';
   thinking.dispatchEvent(new Event('change'));
@@ -210,6 +223,87 @@ async function main() {
   assert.equal(thinking.disabled, false);
   composer.setThinking({ levels: [] });
   assert.equal(thinking.disabled, true, 'Models without native thinking options cannot expose a fake toggle');
+  assert.equal(thinking.hidden, true);
+  composer.setThinking({ levels: [{ id: 'medium', label: 'medium' }], defaultLevel: 'medium' });
+  assert.equal(thinking.hidden, true, 'A fixed reasoning level is not a dropdown choice');
+  const modelOptions = [
+    ['', 'Auto'], ['vllm/first', 'Local first'], ['github-copilot/frontier', 'Frontier'],
+    ['vllm/second', 'Local second'],
+  ].map(([value, name]) => Object.assign(node('option', ''), { value, textContent: name, title: value }));
+  select.append(...modelOptions);
+  select.value = '';
+  composer.syncModels({ experience: 'chat', models: [], accountScope: 'first' });
+  const [auto, manual] = panel.querySelector('.frost-model-switch').children;
+  const modelPicker = panel.querySelector('.frost-model-picker');
+  const indicator = panel.querySelector('.frost-model-indicator');
+  const modelChanges = [];
+  select.addEventListener('change', () => modelChanges.push(select.value));
+  assert.equal(auto.getAttribute('aria-pressed'), 'true');
+  assert.equal(modelPicker.hidden, true);
+  assert.equal(indicator.textContent, 'Auto', 'An unresolved automatic model cannot be labelled Local');
+  composer.setEffectiveModel('github-copilot/frontier');
+  assert.equal(indicator.textContent, 'Frontier');
+  manual.click();
+  assert.equal(select.value, 'vllm/first');
+  assert.equal(indicator.textContent, 'Local');
+  assert.equal(modelPicker.hidden, false);
+  select.value = 'vllm/second';
+  composer.syncModels();
+  auto.click();
+  assert.equal(select.value, '');
+  assert.equal(modelPicker.hidden, true);
+  manual.click();
+  assert.equal(select.value, 'vllm/second', 'Manual restores the last available model in this experience');
+  select.value = '';
+  composer.syncModels({ experience: 'code', autoModel: 'github-copilot/frontier' });
+  composer.setEffectiveModel('');
+  assert.equal(indicator.textContent, 'Frontier', 'Auto Code reports its backend-selected model without becoming Manual');
+  manual.click();
+  assert.equal(select.value, 'vllm/first', 'Chat manual history cannot override the Code catalogue selection');
+  select.replaceChildren(modelOptions[0], modelOptions[2]);
+  select.value = 'github-copilot/frontier';
+  composer.syncModels();
+  assert.equal(modelPicker.hidden, true, 'A single usable model must not expose a false dropdown choice');
+  assert.equal(panel.querySelector('.frost-single-model').hidden, false);
+  composer.setBusy(true);
+  assert.equal(manual.disabled, true);
+  assert.equal(auto.disabled, true);
+  composer.setBusy(false);
+  assert.deepEqual(modelChanges, ['vllm/first', '', 'vllm/second', 'vllm/first'],
+    'Auto/Manual routes through the existing canonical model change event');
+  select.replaceChildren(modelOptions[0]);
+  select.value = '';
+  composer.syncModels({ experience: 'chat', autoModel: '' });
+  assert.equal(manual.disabled, true, 'Missing model inventory cannot select a fabricated manual model');
+  const unavailable = Object.assign(node('option', ''), {
+    value: 'github-copilot/retired', textContent: 'Retired (unavailable)', disabled: true,
+  });
+  select.append(modelOptions[1], unavailable);
+  select.value = unavailable.value;
+  composer.syncModels();
+  assert.equal(modelPicker.hidden, false, 'An unavailable override stays visible even with one usable alternative');
+  manual.click();
+  assert.equal(select.value, unavailable.value, 'Rendering Manual must not silently replace an unavailable override');
+  modelOptions[1].disabled = true;
+  composer.syncModels({ error: 'Catalogue unavailable' });
+  assert.equal(manual.disabled, true);
+  assert.equal(select.title, 'Catalogue unavailable');
+  select.disabled = true;
+  composer.syncModels();
+  auto.click();
+  assert.equal(select.value, unavailable.value, 'A disabled native runtime cannot accept model-switch events');
+  select.disabled = false;
+  modelOptions[1].disabled = false;
+  select.replaceChildren(...modelOptions);
+  select.value = '';
+  composer.setEffectiveModel('vllm/second');
+  composer.syncModels({ accountScope: 'second', error: '' });
+  assert.equal(indicator.textContent, 'Auto', 'A different account cannot inherit the last runtime model indicator');
+  manual.click();
+  assert.equal(select.value, 'vllm/first', 'A different account cannot inherit remembered manual selections');
+  select.replaceChildren(modelOptions[0]);
+  select.value = '';
+  composer.syncModels({ error: '' });
   const picker = box.children.find(child => child.type === 'file');
   const status = panel.querySelector('.frost-composer-status');
   const chips = panel.querySelector('.frost-attachments');
@@ -278,6 +372,63 @@ async function main() {
   const clear = app.slice(app.indexOf('      function clearAllConversations()'),
     app.indexOf('      function clearAllConversations()') + 4500);
   assert.match(clear, /nativeComposer\.reset\(\)/, 'Successful history erasure also clears file drafts');
+
+  composer.setNative(true);
+  const trigger = panel.querySelector('.frost-attach-btn');
+  const menu = panel.querySelector('.frost-attach-menu');
+  const actions = menu.querySelectorAll('button');
+  const key = (element, value) => {
+    const event = new Event('keydown', { cancelable: true });
+    Object.defineProperty(event, 'key', { value });
+    element.dispatchEvent(event);
+    return event;
+  };
+  assert.equal(actions.length, 3);
+  assert.equal(actions[0].querySelector('.frost-control-label').textContent, 'Attach file(s)');
+  assert.equal(mediaControls.parentNode, menu, 'Capture controls belong inside the menu, not beside it');
+  assert.equal(trigger.getAttribute('aria-controls'), menu.id);
+  assert.equal(menu.hidden, true);
+  trigger.click();
+  assert.equal(menu.hidden, false);
+  assert.equal(trigger.getAttribute('aria-expanded'), 'true');
+  assert.equal(doc.activeElement, actions[0]);
+  key(menu, 'ArrowUp');
+  assert.equal(doc.activeElement, actions[2]);
+  key(menu, 'Home');
+  assert.equal(doc.activeElement, actions[0]);
+  key(menu, 'End');
+  assert.equal(doc.activeElement, actions[2]);
+  assert.equal(key(menu, 'Escape').defaultPrevented, true);
+  assert.equal(menu.hidden, true);
+  assert.equal(doc.activeElement, trigger);
+  key(trigger, 'ArrowUp');
+  assert.equal(doc.activeElement, actions[2]);
+  assert.equal(key(menu, 'Tab').defaultPrevented, false, 'Tab can leave the menu normally');
+  assert.equal(menu.hidden, true);
+  trigger.click();
+  trigger.click();
+  assert.equal(menu.hidden, true);
+  trigger.click();
+  doc.dispatchEvent(new Event('click'));
+  assert.equal(menu.hidden, true);
+  trigger.click();
+  composer.setBusy(true);
+  assert.equal(menu.hidden, true);
+  trigger.click();
+  assert(!actions[0].disabled, 'File drafts remain available while a turn is busy');
+  assert(actions.slice(1).every(action => action.disabled));
+  key(menu, 'End');
+  assert.equal(doc.activeElement, actions[0], 'Keyboard navigation skips unavailable capture actions');
+  composer.reset();
+  assert.equal(menu.hidden, true);
+  composer.setBusy(false);
+  trigger.click();
+  composer.setNative(false);
+  assert.equal(menu.hidden, true);
+  composer.setNative(true);
+  trigger.click();
+  assert.equal(menu.hidden, false, 'Remounting must not duplicate menu toggle listeners');
+  composer.setNative(false);
   console.log('Native composer: shared controls, file drafts, admission, errors and stale-read controls passed.');
 }
 main().catch(error => { console.error(error); process.exitCode = 1; });

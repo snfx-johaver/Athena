@@ -4,6 +4,7 @@
   else root.SNFXNativeComposer = api;
 }(typeof globalThis !== 'undefined' ? globalThis : this, function() {
   'use strict';
+  let menuSequence = 0;
   function mount(panel, win = window, { onThinkingChange, ensureVisionModel,
     registerCameraWidget, requestCameraAtLoad = false } = {}) {
     const doc = panel.ownerDocument;
@@ -11,13 +12,16 @@
     const box = panel.querySelector('.frost-input-box');
     const input = panel.querySelector('.frost-input');
     const modelRow = panel.querySelector('.frost-model-row');
+    const modelSelect = panel.querySelector('.frost-model-select');
     const micRow = panel.querySelector('.frost-mic-row');
+    const voice = panel.querySelector('.frost-mic-btn');
     const send = panel.querySelector('.frost-send-btn');
     const stop = panel.querySelector('.frost-stop-response');
     const original = { placeholder: input.placeholder, sendText: send.textContent,
-      sendLabel: send.getAttribute('aria-label') };
+      sendLabel: send.getAttribute('aria-label'), sendHtml: send.innerHTML,
+      stopText: stop.textContent, stopHtml: stop.innerHTML };
     const policy = win.SNFXNativeAttachments;
-    const positions = [modelRow, micRow, send, stop].map(node => ({
+    const positions = [modelSelect, modelRow, micRow, send, stop].map(node => ({
       node, parent: node.parentNode, next: node.nextSibling,
     }));
     const toolbar = doc.createElement('div');
@@ -26,8 +30,31 @@
     attach.type = 'button';
     attach.className = 'frost-attach-btn';
     attach.textContent = '+';
-    attach.setAttribute('aria-label', 'Attach files');
-    attach.title = 'Attach files (3 MB total per message)';
+    attach.setAttribute('aria-label', 'Attachments and sharing');
+    attach.title = 'Attachments and sharing';
+    attach.setAttribute('aria-haspopup', 'menu');
+    attach.setAttribute('aria-expanded', 'false');
+    const attachWrap = doc.createElement('div');
+    attachWrap.className = 'frost-attach-wrap';
+    const menu = doc.createElement('div');
+    menu.className = 'frost-attach-menu';
+    menu.id = 'frost-attach-menu-' + ++menuSequence;
+    menu.hidden = true;
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'Attachments and sharing');
+    attach.setAttribute('aria-controls', menu.id);
+    const fileAction = doc.createElement('button');
+    fileAction.type = 'button';
+    fileAction.tabIndex = -1;
+    fileAction.setAttribute('role', 'menuitem');
+    fileAction.title = 'Attach file(s) (3 MB total per message)';
+    fileAction.innerHTML = '<svg class="frost-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m21 11-8.5 8.5a6 6 0 0 1-8.5-8.5L13 2a4 4 0 0 1 5.7 5.7l-8.9 8.9a2 2 0 0 1-2.8-2.8L15 6"></path></svg>';
+    const fileLabel = doc.createElement('span');
+    fileLabel.className = 'frost-control-label';
+    fileLabel.textContent = 'Attach file(s)';
+    fileAction.append(fileLabel);
+    menu.append(fileAction);
+    attachWrap.append(attach, menu);
     const picker = doc.createElement('input');
     picker.type = 'file';
     picker.multiple = true;
@@ -38,30 +65,147 @@
     const status = doc.createElement('div');
     status.className = 'frost-composer-status';
     status.setAttribute('role', 'status');
-    const nativeLabel = doc.createElement('span');
-    nativeLabel.className = 'frost-composer-runtime';
-    nativeLabel.textContent = 'OpenClaw';
-    nativeLabel.title = 'Native main owns tools, workers and approvals';
+    const indicator = doc.createElement('span');
+    indicator.className = 'frost-model-indicator';
+    indicator.setAttribute('role', 'status');
+    const modelSwitch = doc.createElement('div');
+    modelSwitch.className = 'frost-model-switch';
+    modelSwitch.setAttribute('role', 'group');
+    modelSwitch.setAttribute('aria-label', 'Model selection');
+    const auto = doc.createElement('button');
+    auto.type = 'button';
+    auto.textContent = 'Auto';
+    auto.title = 'Let the runtime choose the model for this experience';
+    const manual = doc.createElement('button');
+    manual.type = 'button';
+    manual.textContent = 'Manual';
+    manual.title = 'Choose a model for this conversation';
+    modelSwitch.append(auto, manual);
+    const modelPicker = doc.createElement('div');
+    modelPicker.className = 'frost-model-picker';
+    const singleModel = doc.createElement('span');
+    singleModel.className = 'frost-single-model';
+    const actions = doc.createElement('div');
+    actions.className = 'frost-composer-actions';
     const thinking = doc.createElement('select');
     thinking.className = 'frost-thinking-select';
-    thinking.setAttribute('aria-label', 'Conversation thinking');
-    thinking.title = 'Thinking applies to this conversation, including voice. Tools remain available.';
+    thinking.setAttribute('aria-label', 'Conversation reasoning');
+    thinking.title = 'Reasoning applies to this conversation, including voice. Tools remain available.';
     thinking.disabled = true;
+    thinking.hidden = true;
     thinking.addEventListener('change', () => {
       if (onThinkingChange) onThinkingChange(thinking.value);
     });
-    toolbar.append(attach, nativeLabel);
+    toolbar.append(attachWrap, modelSwitch, modelPicker, singleModel);
     let enabled = false;
     let generation = 0;
     let pending = 0;
     let files = [];
     let busy = false;
     let thinkingDisabled = true;
+    let modelContext = { experience: 'chat', models: [], autoModel: '' };
+    let effectiveModel = '';
+    const manualModels = Object.create(null);
     function report(message) { status.textContent = message; }
     const media = win.SNFXMediaCapture?.mount(panel, {
       win, report, ensureVisionModel, registerWidget: registerCameraWidget,
     });
+    if (media) menu.append(media.element);
     const dictation = win.SNFXDictation?.mount(panel, { win, report });
+    const actionButtons = [dictation?.element, voice, send, stop].filter(Boolean);
+    function decorateActions() {
+      send.innerHTML = '<svg class="frost-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="m22 2-7 20-6-7-7-6 20-7ZM22 2 9 15M9 15l6 7"></path></svg>';
+      stop.innerHTML = '<svg class="frost-control-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true" focusable="false"><rect x="6" y="6" width="12" height="12" rx="2"></rect></svg>';
+      for (const button of actionButtons) {
+        if (button.querySelector('.frost-action-ring')) continue;
+        const ring = doc.createElement('span');
+        ring.className = 'frost-action-ring';
+        ring.setAttribute('aria-hidden', 'true');
+        ring.innerHTML = '<svg viewBox="0 0 44 44" focusable="false"><circle cx="22" cy="22" r="20"></circle></svg>';
+        button.append(ring);
+      }
+    }
+    function syncModels(context) {
+      if (context) {
+        if (context.accountScope !== undefined && context.accountScope !== modelContext.accountScope) {
+          for (const experience of Object.keys(manualModels)) delete manualModels[experience];
+          effectiveModel = '';
+        }
+        modelContext = { ...modelContext, ...context };
+      }
+      const options = Array.from(modelSelect.options || []);
+      const available = options.filter(option => option.value && !option.disabled);
+      const selected = options.find(option => option.value === modelSelect.value && option.value);
+      const isManual = Boolean(modelSelect.value);
+      if (isManual && selected && !selected.disabled) manualModels[modelContext.experience] = modelSelect.value;
+      auto.setAttribute('aria-pressed', String(!isManual));
+      manual.setAttribute('aria-pressed', String(isManual));
+      modelSwitch.setAttribute('data-selection', isManual ? 'manual' : 'auto');
+      auto.disabled = busy || modelSelect.disabled;
+      manual.disabled = busy || modelSelect.disabled || !available.length;
+      for (const option of options) if (!option.value) option.hidden = enabled;
+      modelPicker.hidden = !isManual || (available.length <= 1 && selected && !selected.disabled);
+      singleModel.hidden = !isManual || !modelPicker.hidden;
+      singleModel.textContent = selected?.textContent || '';
+      singleModel.title = selected?.title || '';
+      const id = modelSelect.value || effectiveModel || modelContext.autoModel;
+      const entry = modelContext.models.find(model => model.id === id);
+      const local = entry?.dataBoundary === 'local' || /^(ollama|vllm)\//.test(id);
+      indicator.textContent = id ? local ? 'Local' : 'Frontier' : 'Auto';
+      indicator.setAttribute('data-location', id ? local ? 'local' : 'frontier' : 'pending');
+      indicator.title = id ? (isManual ? 'Selected model: ' : 'Runtime model: ') + (entry?.name || id)
+        : 'The runtime has not reported its automatic model yet';
+      modelSelect.title = modelContext.error || (selected?.title
+        ? 'Model for this conversation: ' + selected.title : 'Choose a model for this conversation');
+    }
+    function selectModel(value) {
+      modelSelect.value = value;
+      syncModels();
+      modelSelect.dispatchEvent(new win.Event('change', { bubbles: true }));
+    }
+    auto.addEventListener('click', () => { if (!auto.disabled && modelSelect.value) selectModel(''); });
+    manual.addEventListener('click', () => {
+      if (manual.disabled || modelSelect.value) return;
+      const available = Array.from(modelSelect.options || []).filter(option => option.value && !option.disabled);
+      const remembered = available.find(option => option.value === manualModels[modelContext.experience]);
+      if (available.length) selectModel((remembered || available[0]).value);
+    });
+    function menuItems() { return Array.from(menu.querySelectorAll('button')).filter(button => !button.disabled); }
+    function closeMenu(restoreFocus = false) {
+      const focusedInside = menu.contains(doc.activeElement);
+      menu.hidden = true;
+      attach.setAttribute('aria-expanded', 'false');
+      if (restoreFocus || focusedInside) attach.focus({ preventScroll: true });
+    }
+    function openMenu(last = false) {
+      if (!enabled) return;
+      menu.hidden = false;
+      attach.setAttribute('aria-expanded', 'true');
+      const items = menuItems();
+      items[last ? items.length - 1 : 0]?.focus({ preventScroll: true });
+    }
+    function outsideClick(event) {
+      if (!attachWrap.contains(event.target)) closeMenu();
+    }
+    attach.addEventListener('keydown', event => {
+      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+      event.preventDefault();
+      openMenu(event.key === 'ArrowUp');
+    });
+    menu.addEventListener('keydown', event => {
+      if (event.key === 'Escape' || event.key === 'Tab') {
+        closeMenu(true);
+        if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); }
+        return;
+      }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const items = menuItems(), index = items.indexOf(doc.activeElement);
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1
+        : (index + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+      items[next]?.focus({ preventScroll: true });
+    });
+    menu.addEventListener('click', () => closeMenu(true), true);
     function render() {
       chips.replaceChildren();
       for (const file of files) {
@@ -115,7 +259,11 @@
         if (version === generation) pending--;
       }
     }
-    attach.addEventListener('click', () => picker.click());
+    attach.addEventListener('click', () => {
+      if (menu.hidden) openMenu();
+      else closeMenu();
+    });
+    fileAction.addEventListener('click', () => picker.click());
     picker.addEventListener('change', () => {
       void addFiles(Array.from(picker.files || []));
       picker.value = '';
@@ -141,16 +289,22 @@
         if (enabled) {
           input.placeholder = assistantText('Message Frost');
           panel.querySelector('.frost-model-select').setAttribute('aria-label', 'Conversation model');
+          box.insertBefore(indicator, input);
           box.append(chips, status, picker, toolbar);
-          toolbar.append(modelRow, thinking, micRow, send, stop);
-          if (media) toolbar.insertBefore(media.element, micRow);
-          if (dictation) toolbar.insertBefore(dictation.element, micRow);
-          send.textContent = '\u2191';
+          modelPicker.append(modelSelect);
+          toolbar.append(modelRow, thinking, actions);
+          actions.append(micRow, send, stop);
+          doc.addEventListener('click', outsideClick, true);
+          if (dictation) actions.insertBefore(dictation.element, micRow);
+          decorateActions();
+          syncModels();
           send.setAttribute('aria-label', 'Send message');
           send.hidden = busy;
           if ((typeof requestCameraAtLoad === 'function' ? requestCameraAtLoad() : requestCameraAtLoad)
               && media) void media.requestPermissions();
         } else {
+          closeMenu();
+          doc.removeEventListener('click', outsideClick, true);
           for (const { node, parent, next } of [...positions].reverse()) {
             parent.insertBefore(node, next);
           }
@@ -158,9 +312,15 @@
           chips.remove();
           status.remove();
           picker.remove();
+          indicator.remove();
+          for (const button of actionButtons) button.querySelector('.frost-action-ring')?.remove();
+          for (const option of Array.from(modelSelect.options || [])) if (!option.value) option.hidden = false;
           this.reset();
           send.hidden = false;
           send.textContent = original.sendText;
+          if (original.sendHtml) send.innerHTML = original.sendHtml;
+          stop.textContent = original.stopText;
+          if (original.stopHtml) stop.innerHTML = original.stopHtml;
           input.placeholder = original.placeholder;
           if (original.sendLabel === null) send.removeAttribute('aria-label');
           else send.setAttribute('aria-label', original.sendLabel);
@@ -168,11 +328,15 @@
       },
       setBusy(value) {
         busy = value;
+        if (busy) closeMenu();
         send.hidden = enabled && busy;
         thinking.disabled = busy || thinkingDisabled;
         if (media) for (const button of media.element.querySelectorAll('button')) button.disabled = busy;
         if (dictation) dictation.element.disabled = busy;
+        syncModels();
       },
+      syncModels,
+      setEffectiveModel(value) { effectiveModel = value; syncModels(); },
       setThinking({ value = '', levels = [], defaultLevel = '', disabled = false } = {}) {
         thinking.replaceChildren();
         const binary = levels.some(level => level.label === 'on') && levels.some(level => level.id === 'off');
@@ -183,17 +347,18 @@
         const defaultOption = doc.createElement('option');
         defaultOption.value = '';
         const selectedDefault = levels.find(level => level.id === defaultLevel);
-        defaultOption.textContent = 'Thinking: Default' + (selectedDefault ? ' (' + labelFor(selectedDefault) + ')' : '');
+        defaultOption.textContent = 'Reasoning' + (selectedDefault ? ': Default (' + labelFor(selectedDefault) + ')' : ': Default');
         thinking.append(defaultOption);
         for (const level of available) {
           const option = doc.createElement('option');
           option.value = level.id;
-          option.textContent = 'Thinking: ' + labelFor(level);
+          option.textContent = 'Reasoning: ' + labelFor(level);
           thinking.append(option);
         }
         thinking.value = value;
         thinkingDisabled = disabled || !available.some(level => level.id !== 'off');
         thinking.disabled = busy || thinkingDisabled;
+        thinking.hidden = available.length < 2;
       },
       prepare() {
         if (dictation?.busy()) throw new Error('Finish dictation before sending your draft.');
@@ -207,7 +372,7 @@
         report('');
         render();
       },
-      reset() { generation++; pending = 0; files = []; media?.stopAll(); dictation?.cancel(); report(''); render(); },
+      reset() { closeMenu(); generation++; pending = 0; files = []; media?.stopAll(); dictation?.cancel(); report(''); render(); },
       hasCapture: () => media?.active() === true,
       stopCapture: () => media?.stopAll(),
       cancelDictation: options => dictation?.cancel(options),

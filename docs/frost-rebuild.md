@@ -1152,9 +1152,16 @@ The correction disables manual capture while muted, refuses capture at the
 controller boundary, and ends in-flight microphone capture without cancelling
 native work or stopping ordinary speaker output.
 
-The native composer groups the message, model picker, microphone enable/mute,
-record button and Send/Stop in one box. Attachments can be selected, dropped or
-pasted, reviewed as removable filename chips and submitted with or without
+The native composer groups the message, model controls, dictation, voice mode
+and Send/Stop in one box. Microphone enable/mute remains on the avatar.
+Auto/Manual keeps the native automatic model policy separate from conversation
+overrides and the existing experience defaults; model dropdowns and
+reasoning are shown only when there are actual choices. Its top-left indicator
+uses the selected or runtime-reported effective model, not an assumed local
+default. The **+** menu opens above its button and contains Attach file(s),
+Share screen and Share camera, each with a leading icon.
+Attachments can be selected, dropped or pasted, reviewed as removable filename
+chips and submitted with or without
 message text. They remain browser-local drafts until Send; a failed admission
 keeps the draft, and opening or starting another conversation clears its files.
 The current JSON transport allows 3 MiB of file contents per message. This is

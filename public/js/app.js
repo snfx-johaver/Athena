@@ -8128,6 +8128,13 @@
         modelSelect.setAttribute('aria-label', 'Conversation model');
         modelSelect.title = openclawModelError && interactionMode === 'agent'
           ? openclawModelError : 'Applies to this conversation and its text/voice tasks only. Auto uses OpenClaw configuration.';
+        if (typeof nativeComposer !== 'undefined' && nativeComposer) nativeComposer.syncModels({
+          accountScope: mcpAccountScope,
+          experience: experience,
+          models: experience === 'code' ? codeModelEntries : openclawModelEntries,
+          autoModel: experience === 'code' ? codeAutoModel : '',
+          error: experience === 'code' ? codeModelError : openclawModelError,
+        });
       }
 
       function loadOpenclawModelOptions() {
@@ -8326,7 +8333,7 @@
             '</div>' +
             '<div class="frost-mic-row">' +
               '<button class="frost-mic-btn" type="button" title="Start a new voice chat" aria-label="Start a new voice chat">' +
-                '<span class="frost-mic-icon" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M9 6a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10v2a7 7 0 0 0 14 0v-2M12 19v3M8 22h8"></path></svg></span>' +
+                '<span class="frost-mic-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3 10v4M7 6v12M12 2v20M17 6v12M21 10v4"></path></svg></span>' +
                 '<span class="frost-voice-label">VOICE</span>' +
                 '<div class="frost-mic-particles"></div>' +
               '</button>' +
@@ -8616,7 +8623,7 @@
       var nativeComposer = window.SNFXNativeComposer.mount(panel, window, {
         ensureVisionModel: ensureVisionModel,
         registerCameraWidget: function(element) {
-          if (!window.Frost?.registerCameraWidget) throw new Error(assistantText('Frost widgets are still loading. Retry CAM.'));
+          if (!window.Frost?.registerCameraWidget) throw new Error(assistantText('Frost widgets are still loading. Retry + > Share camera.'));
           return window.Frost.registerCameraWidget(element);
         },
         requestCameraAtLoad: true,
@@ -8895,6 +8902,7 @@
       }
 
       function renderNativeThinking(conversation) {
+        nativeComposer.setEffectiveModel(conversation.effectiveModel || conversation.model || '');
         selectedNativeThinking = conversation.thinkingLevel || '';
         nativeThinkingState = {
           value: selectedNativeThinking,
@@ -9766,11 +9774,16 @@
           selectedOpenclawModel = currentModel;
           experienceStore.setModel(experience, experience === 'code' ? codeModelSelection : currentModel);
           if (nativeConversationMode) selectedNativeThinking = '';
+          if (nativeConversationMode && typeof nativeComposer !== 'undefined' && nativeComposer) {
+            nativeComposer.setEffectiveModel('');
+            nativeComposer.setThinking({});
+          }
           updateConversationMetadata();
         } else {
           lastDirectModel = currentModel;
         }
         publishFrostChatRoute();
+        if (typeof nativeComposer !== 'undefined' && nativeComposer) nativeComposer.syncModels();
       });
       capabilitySelect.addEventListener('change', function() {
         selectedCapabilityProfile = capabilitySelect.value;
