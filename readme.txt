@@ -1804,6 +1804,8 @@ snfx-online/
     speechEvidence.js         Acoustic verdict on a transcript: was there speech behind it?
     turnAcoustics.js          Sanitises per-turn level/tilt for the log; never a gate
     logPreview.js             Bounded single-line log previews that keep BOTH ends of the text
+    wakeModel.js              Bounded structural inspection of self-contained wake classifiers
+    wakeProfilesRouter.js     Authenticated wake settings, model storage and on-wake briefings
     wakeWordReport.js         Sanitises rolling wake word windows; the path's only server-side instrument
     voiceTuning.js            End-of-utterance wait: default, derived bounds, reject-never-clamp
     preListener.js            Wake trigger mode + pre-listener window; why the wake word model was retired
@@ -2633,6 +2635,7 @@ snfx-online/
                              shared renderer (public/js/chat-failure.js) serves both
                              surfaces so a 401 stops being spoken as "Chat failed" and
                              OpenClaw context overflow is not mislabeled as no connection
+    wake-profiles.js          Wake selection, model integrity, persistence and briefing boundaries
     wake-word-report.js       Keeps near-miss, consecutive-term and deaf-model failures separable
     voice-endpointing-window.js  The end-of-utterance wait is an admin setting with a
                              derived range, and is proven HONOURED by executing

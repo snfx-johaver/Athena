@@ -41,6 +41,8 @@ const ORIGINALS = {};
 Object.keys(FILES).forEach((k) => {
   ORIGINALS[k] = fs.readFileSync(FILES[k], 'utf8');
 });
+const configImport = ORIGINALS.vc.match(/^import \{ VOICE_CONFIG \} from '\.\/config\.js\?v=(\d+)';$/m);
+if (!configImport) throw new Error('VoiceController config import not found');
 
 function runSuite() {
   try {
@@ -212,8 +214,8 @@ const mutants = [
   // --- the module graph --------------------------------------------------
   ['let two importers disagree about the config version',
     'vc',
-    "import { VOICE_CONFIG } from './config.js?v=16';",
-    "import { VOICE_CONFIG } from './config.js?v=11';"],
+    configImport[0],
+    configImport[0].replace(/\?v=\d+/, `?v=${Number(configImport[1]) + 1}`)],
 
   // --- the budget invariant ----------------------------------------------
   ['put the speculative consumer back on the committed pool',
