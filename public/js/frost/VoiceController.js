@@ -1,6 +1,6 @@
-import { VOICE_CONFIG } from './config.js?v=16';
-import { WakeWordDetector } from './WakeWordDetector.js?v=13';
-import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=18';
+import { VOICE_CONFIG } from './config.js?v=20';
+import { WakeWordDetector } from './WakeWordDetector.js?v=18';
+import { PreListener, PRE_LISTENER_STATES } from './PreListener.js?v=22';
 import { fetchWithDeadline, isTimeoutError } from './errors.js?v=3';
 import { normalizeVoiceTranscript, isMeasuredRoomFloor } from './voiceTranscript.js?v=5';
 
@@ -893,6 +893,9 @@ export class VoiceController {
       console.log('[Frost] Voice trigger disabled by configuration');
       return;
     }
+    if (this.config.WAKE_CONFIG_FAILED) {
+      throw new Error('Wake settings could not be loaded. Reload before enabling automatic wake detection.');
+    }
 
     if (triggerMode === 'speech-then-confirm') {
       await this._initializePreListener();
@@ -902,6 +905,7 @@ export class VoiceController {
     try {
       this.wakeWordDetector = new WakeWordDetector({
         threshold: this.config.WAKE_WORD_THRESHOLD,
+        model: this.config.WAKE_MODEL || null,
         onDetected: (confidence) => {
           console.log('[Frost] Wake word detected, confidence:', confidence);
           this.onWakeWord(confidence);
@@ -1702,6 +1706,25 @@ export class VoiceController {
     this.conversationActive = true;
     this._unusableTurns = 0;
     this._conversationStartedAt = Date.now();
+  }
+
+  async greet(resolveGreeting) {
+    this.beginConversation();
+    this._pauseTriggerSources();
+    const generation = this._speechGeneration || 0;
+    this._setState('isProcessing', true);
+    try {
+      const text = await resolveGreeting();
+      if (generation !== (this._speechGeneration || 0) || !this.conversationActive) return;
+      this._setState('isProcessing', false);
+      if (text) await this.speak(text, { allowBargeIn: false });
+      else this._afterSpeaking();
+    } catch (error) {
+      if (generation === (this._speechGeneration || 0) && this.conversationActive) this._afterSpeaking();
+      throw error;
+    } finally {
+      if (generation === (this._speechGeneration || 0)) this._setState('isProcessing', false);
+    }
   }
 
   /**

@@ -560,7 +560,8 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     const speaking = (audio ? audio.speaking : state.speaking) ? 1 : 0;
     const processing = !speaking && (state.processing || mode.processing) ? 1 : 0;
     const inviting = invitationAvailable(state) && !speaking && !processing && now-errorAt > 900;
-    const invitation = `Hey ${state.wakeName || 'Frost'}...`;
+    const invitation = typeof state.wakePhrase === 'string'
+      ? (state.wakePhrase ? `${state.wakePhrase}...` : '') : `Hey ${state.wakeName || 'Frost'}...`;
     if (status.getAttribute('data-wake-invitation') !== invitation) status.setAttribute('data-wake-invitation', invitation);
     status.classList.toggle('frost-hologram-invitation', inviting);
     uniforms.uInvite.value = smoothState(uniforms.uInvite.value, inviting ? 1 : 0, seconds);

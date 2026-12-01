@@ -749,6 +749,7 @@ function fakeRouterExpress() {
       raw() { return (_req, _res, next) => next(); },
       Router() {
         return {
+          use(route, handler) { routes.set(`USE ${route}`, handler); },
           get(route, ...handlers) { routes.set(`GET ${route}`, handlers); },
           put(route, ...handlers) { routes.set(`PUT ${route}`, handlers); },
           post(route, ...handlers) { routes.set(`POST ${route}`, handlers); },
@@ -1288,6 +1289,7 @@ function testAssistantLabels() {
     onUpdate() {},
   });
   try {
+    assert.equal(typeof fake.routes.get('USE /voice'), 'function', 'wake routes stay mounted with presentation routes');
     const identity = await invokeRoute(fake.routes.get('PUT /admin/identity'), {
       body: { ...DEFAULT_INSTANCE_SETTINGS.identity, systemName: 'Renamed Instance' },
       session: { username: 'admin' },

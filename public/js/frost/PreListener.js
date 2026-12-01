@@ -40,7 +40,7 @@
  * ---------------------------------------------------------------------------
  */
 
-import { VOICE_CONFIG } from './config.js?v=16';
+import { VOICE_CONFIG } from './config.js?v=20';
 import { fetchWithDeadline } from './errors.js?v=3';
 
 /**
@@ -689,7 +689,21 @@ export class PreListener {
         return;
       }
 
-      const verdict = matcher.matchFrostName(data.text || '', window.FrostPersona?.assistantName() || 'Frost');
+      const assistant = window.FrostPersona?.assistantName() || 'Frost';
+      let verdict = matcher.matchFrostName(data.text || '', assistant);
+      const profiles = VOICE_CONFIG.WAKE_PROFILES?.profiles;
+      if (profiles) {
+        const configured = window.FrostWakeProfiles;
+        if (!configured) {
+          this._report({ ok: false, reason: 'matcher-missing', text: data.text || '' });
+          return;
+        }
+        const phrase = configured.matchProfile(data.text || '', profiles, assistant);
+        const canonical = profiles.find(profile => profile.phrases.some(value =>
+          ['{assistant}', 'hey {assistant}'].includes(value.toLowerCase().trim())));
+        verdict = phrase || (verdict.matched && canonical ? { ...verdict, profileId: canonical.id }
+          : { matched: false, reason: 'phrase-not-configured' });
+      }
       this._report({
         ok: true,
         filtered: null,

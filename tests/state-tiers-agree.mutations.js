@@ -70,8 +70,8 @@ const MUTATIONS = [
     id: 'M4',
     why: 'the finally is replaced by a single-exit clear, leaving the error path stuck',
     file: VC,
-    from: "    } finally {",
-    to: "    }\n    if (false) {",
+    from: "    } finally {\n      // A finally, not a line on each exit path.",
+    to: "    }\n    if (false) {\n      // A finally, not a line on each exit path.",
   },
   {
     id: 'M5',

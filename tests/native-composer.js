@@ -79,7 +79,7 @@ async function main() {
   assert(assignment, 'Actual Frost panel markup must be found');
   const markup = vm.runInNewContext(assignment[1], {
     frostAvatarMarkup: '',
-    wakeNameMarkup: 'Frost',
+    wakePhraseMarkup: 'Hey Frost',
     escapeHtml: value => String(value).replace(/[&<>"']/g, c => ({
       '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
     })[c]),

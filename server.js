@@ -1299,6 +1299,7 @@ app.get(['/', '/index.html'], (req, res) => {
 });
 
 app.use(createMusicAdmission(() => instancePresentationSettings?.music));
+app.use('/uploads/wake', sessionGuard.requireAuth);
 const { createBuiltInAssetAliases, includeAssetAliases } = require('./lib/builtInAssetAliases');
 app.use(createBuiltInAssetAliases(path.join(__dirname, 'public')));
 app.use(express.static(path.join(__dirname, 'public'), {
@@ -1314,6 +1315,10 @@ app.use(express.static(path.join(__dirname, 'public'), {
       res.setHeader('Pragma', 'no-cache');
     }
     const isUpload = filePath.includes(`${path.sep}uploads${path.sep}`);
+    if (filePath.includes(`${path.sep}uploads${path.sep}wake${path.sep}`)) {
+      res.setHeader('Cache-Control', 'no-store, private');
+      res.setHeader('Vary', 'Cookie');
+    }
     // --- SECURITY: An uploaded SVG navigated to directly is a document, and
     // inline <script> inside it runs in this origin. nosniff does not stop that.
     // Uploads are untrusted, so serve them as opaque bytes and force a download
@@ -10768,6 +10773,19 @@ initData().then(async () => {
     audioDir: path.join(__dirname, 'public', 'audio'),
     uploadMountCheck: uploadsMount.check,
     saveValue: persistPresentationSetting,
+    async saveWakeConfiguration(config, integrations, actor) {
+      const current = instanceSettingsPersistence.read();
+      await writeJSON('settings.json', { ...current, integrations: { ...current.integrations, ...integrations } }, actor,
+        [{ scope: 'system', key: 'wakeProfiles', value: config }]);
+    },
+    readGithubCredentials() {
+      const settings = normalizeSettingsStore(readJSON('settings.json')).settings.frostWidgets || {};
+      return {
+        repository: String(settings.githubRepository || process.env.GITHUB_WIDGET_REPOSITORY || '').trim(),
+        token: settings.githubTokenDisabled === true ? ''
+          : String(decrypt(String(settings.githubTokenEncrypted || '')) || process.env.GITHUB_WIDGET_TOKEN || '').trim(),
+      };
+    },
     onUpdate(key, value) {
       if (instancePresentationSettings) instancePresentationSettings[key] = value;
       if (key === 'identity') configureFrostPersona(value);

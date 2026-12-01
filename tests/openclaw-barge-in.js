@@ -1274,17 +1274,32 @@ try {
 
 const appSource = fs.readFileSync(path.join(root, 'public', 'js', 'app.js'), 'utf8');
 const frostSource = fs.readFileSync(path.join(sourceDir, 'Frost.js'), 'utf8');
-const wakePanel = frostSource.match(/  function openWakePanel\(\) \{[\s\S]*?\n  \}/);
-assert(wakePanel, 'actual wake greeting entry must exist');
-let greetingOptions;
-vm.runInNewContext(wakePanel[0] + '\nopenWakePanel();', {
-  panel: null, orb: null, window: {}, setStatus() {},
-  voiceController: { beginConversation() {}, speak(_text, options) { greetingOptions = options; } },
-});
-assert.equal(greetingOptions.allowBargeIn, false, 'wake entry must disable greeting self-capture');
 const responseHandler = frostSource.match(/document\.addEventListener\('frost-response', \(e\) => \{[\s\S]*?\n  \}\);/);
 assert(responseHandler, 'actual typed response handler must be exercised');
 const controllerSource = fs.readFileSync(path.join(sourceDir, 'VoiceController.js'), 'utf8');
+async function assertWakeGreeting() {
+  const wakePanel = frostSource.match(/  function openWakePanel\(profileId\) \{[\s\S]*?\n  \}/);
+  const greeting = controllerSource.match(/^  async greet\(resolveGreeting\) \{[\s\S]*?^  \}/m);
+  assert(wakePanel && greeting, 'actual wake greeting entry and capture arbitration must exist');
+  const greet = vm.runInNewContext(`({${greeting[0]}}).greet`);
+  let greetingOptions, greetingTask, paused = false;
+  const controller = {
+    beginConversation() { this.conversationActive = true; },
+    _pauseTriggerSources() { paused = true; },
+    _setState(key, value) { this[key] = value; },
+    speak(_text, options) { greetingOptions = options; },
+    greet(resolveGreeting) { greetingTask = greet.call(this, resolveGreeting); return greetingTask; },
+  };
+  vm.runInNewContext(wakePanel[0] + '\nopenWakePanel();', {
+    panel: null, orb: null, window: {}, setStatus() {}, URLSearchParams,
+    VOICE_CONFIG: { WAKE_PROFILES: require('../public/js/frost/wakeProfiles').defaults() },
+    sharedFetchWithDeadline: async () => ({ ok: true, data: { text: 'Hello, Reader.' } }),
+    voiceController: controller,
+  });
+  assert(paused, 'wake capture must pause before asynchronous greeting resolution');
+  await greetingTask;
+  assert.equal(greetingOptions.allowBargeIn, false, 'wake entry must disable greeting self-capture');
+}
 const cleanMethod = controllerSource.match(/^  _cleanForSpeech\(text\) \{[\s\S]*?^  \}/m);
 assert(cleanMethod, 'actual shared speech cleaner must be exercised');
 const cleanForSpeech = vm.runInNewContext(`({${cleanMethod[0]}})._cleanForSpeech`);
@@ -1684,6 +1699,7 @@ function composerInputControls(source) {
 }
 
 async function runAppControls() {
+  await assertWakeGreeting();
   composerInputControls(appSource);
   assert.throws(() => composerInputControls(appSource.replace('          voice.stopResponse();', '')),
     /trusted typing must stop playback once/);

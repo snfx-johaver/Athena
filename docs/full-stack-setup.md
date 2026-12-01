@@ -271,10 +271,9 @@ intentionally empty section list, is never replaced on startup or update.
 Administration > Identity owns the instance name, assistant name, display name
 and greetings. New installations default to **Athena** / **Frost**; updates keep
 existing saved identities. Interface labels and transcript-name detection follow
-the assistant display name. The trained `frost.onnx` wake model, installed voices
-and native telephone-call identity remain Frost; renaming is not a native
-identity migration. See the [identity alignment report](identity-alignment-report.md)
-for retained compatibility references and follow-up decisions.
+the assistant display name. The bundled `frost.onnx` model still recognizes
+Frost; selecting a different trained model is separate from changing a display
+name. Installed voices and native telephone-call identity are not renamed.
 Layout & Theme owns the initial Frost/dark design; music starts
 off. Site Content separately owns hero/About copy, SEO and the public site URL.
 Changing the product name does not rewrite that content or your configured
@@ -309,6 +308,34 @@ PostgreSQL and survive app updates; uploaded-track removal also deletes its
 stored audio file. Use Add beside a removed built-in track to restore it if
 its audio is still bundled. Removing the selected default switches playback to Off.
 Uploads remain in the durable instance uploads mount, not the app image.
+
+Sound & Music also owns **Wake Experience**. Its visual cards pair speech-confirmed
+wake phrases with editable response variants, selected by local device time and
+optional important-update conditions. Add or remove cards, phrases and replies;
+an empty reply card opens the assistant without speaking. Replies at the same
+priority vary randomly. `{assistant}` follows Identity; reply templates also
+support `{name}`, `{timeOfDay}` and `{hours}`. The GitHub condition adds
+`{issueCount}` and `{repositories}`. Preview uses explicitly simulated GitHub data.
+
+Model mode runs **one active classifier**, with one selected reply card. Upload
+your own trained, self-contained openWakeWord-compatible `.onnx` classifier
+(maximum 16 MB, float32 `[1,16,96]` input, one probability output), enter the phrase
+it was trained to hear, then select **Wake word model** and save. Athena checks
+the container on upload and runs a real browser inference probe before upload
+and activation; it does not train models or establish recognition accuracy.
+External weight files, nested graphs and model-local functions are unsupported.
+Test real speech and room noise before relying on your model. The built-in Frost
+model remains available; save another selection before deleting an active custom
+model. Reload other open assistant tabs after changing wake settings.
+
+The optional GitHub briefing reuses Admin Widgets' existing connection and reads
+up to five configured repositories, or that connection's default repository.
+It counts issues created within the selected 1–168-hour window that are still
+open, excludes pull requests and reports unavailable checks rather than zero.
+This is not an unread/since-last-visit count. Checks occur only when a matching
+wake card needs them, with a short cache; they never interrupt an idle assistant
+or write to GitHub. All wake configuration stays in PostgreSQL and uploaded
+models stay in the durable uploads mount.
 
 Admin separates personal MFA/passkeys/recovery from **system access tokens**.
 Any currently authorized deployment administrator, including Microsoft

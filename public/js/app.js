@@ -7837,6 +7837,13 @@
       }
       if (buildGeneration !== frostBuildGeneration || !authChecked) return;
       window.SNFXNativeAgentModeEnabled = startupConfig.nativeAgentModeEnabled;
+      var wakeExperience = null;
+      try {
+        if (window.FrostWakeProfiles) wakeExperience = await window.FrostWakeProfiles.load();
+      } catch (error) {
+        console.error('[Frost] Wake invitation unavailable:', error.message);
+      }
+      if (buildGeneration !== frostBuildGeneration || !authChecked) return;
 
       // Public-safe projection of the canonical Frost voice constitution.
       // Identity and operating boundaries stay in the private vault; the
@@ -8208,8 +8215,16 @@
       });
 
       // Build DOM
-      var wakeNameMarkup = startupConfig.voiceTriggerMode === 'wake-word-model'
-        ? 'Frost' : '<span data-assistant-name>Frost</span>';
+      var wakePhraseMarkup = '';
+      if (wakeExperience) {
+        var wakePhrase = window.FrostWakeProfiles.invitation(wakeExperience.config,
+          startupConfig.voiceTriggerMode, window.FrostPersona.assistantName());
+        var wakeTemplate = wakeExperience.config.profiles.find(function(profile) { return profile.phrases.length; })?.phrases[0];
+        wakePhraseMarkup = startupConfig.voiceTriggerMode === 'wake-word-model'
+          ? escapeHtml(wakePhrase)
+          : wakePhrase && wakeTemplate
+            ? '<span data-assistant-template="' + escapeHtml(wakeTemplate) + '">' + escapeHtml(wakePhrase) + '</span>' : '';
+      }
       var frostAvatarMarkup = '<canvas class="frost-avatar-canvas" width="312" height="312" aria-hidden="true"></canvas>' +
         '<span class="frost-avatar-icon" aria-hidden="true">❄️</span>';
       var orb = document.createElement('div');
@@ -8217,7 +8232,7 @@
       orb.innerHTML = '<div class="frost-orb-cloud frost-avatar">' +
         frostAvatarMarkup +
         '</div>' +
-        '<div class="frost-orb-label"><i>\'Hey ' + wakeNameMarkup + '\'</i></div>';
+        '<div class="frost-orb-label"><i>' + (wakePhraseMarkup || 'Open assistant') + '</i></div>';
 
       var panel = document.createElement('div');
       panel.className = 'frost-panel frost-widget-avatar';
@@ -8248,7 +8263,8 @@
           '<div class="frost-header-status">Ollama models</div>' +
           '<div class="frost-messages">' +
             '<div class="frost-msg frost-msg-assistant" data-frost-greeting><span data-site-greeting>' +
-              escapeHtml(window.FrostPersona.greeting()) + '</span><span data-frost-wake-promise> Say <strong>"Hey ' + wakeNameMarkup + '"</strong> to wake me.</span></div>' +
+              escapeHtml(window.FrostPersona.greeting()) + '</span>' + (wakePhraseMarkup
+                ? '<span data-frost-wake-promise> Say <strong>"' + wakePhraseMarkup + '"</strong> to wake me.</span>' : '') + '</div>' +
           '</div>' +
         '</div>' +
         '<div class="frost-panel-bottom">' +
