@@ -5945,7 +5945,10 @@ body.blog-reader-open .blog-card {
 /* ---- Tab strip ---- */
 .fcc-tabstrip {
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
   align-items: center;
   gap: 6px;
   padding: 6px;
@@ -5953,6 +5956,10 @@ body.blog-reader-open .blog-card {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   flex: 0 0 auto;
+}
+.fcc-tabstrip > .fcc-tab,
+.kmt-tabstrip > .kmt-tab {
+  flex-shrink: 0;
 }
 .fcc-tab {
   --fcc-accent: var(--accent);
@@ -7541,6 +7548,12 @@ a.fcc-exec-metric:focus-visible {
   border: 1px solid var(--border);
   border-radius: var(--radius);
   flex: 0 0 auto;
+}
+.kmt-tabstrip {
+  flex-wrap: nowrap;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
 }
 .kmt-tab,
 .social-view-link {
