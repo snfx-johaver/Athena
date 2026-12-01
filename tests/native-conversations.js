@@ -367,7 +367,7 @@ async function browserState() {
     currentNativeAgentId: 'forge', nativeConversationReadOnly: false, nativeLoadedMessages: [],
     nativeAgentSelect: new Element('select'), historyStatus: {}, historyList: new Element('div'),
     nativeConversationLabel: new Element('p'),
-    messagesEl: new Element('div'), nativeBrowserView: null, nativeComposer: { reset() {}, setThinking() {}, cancelDictation() {} },
+    messagesEl: new Element('div'), nativeBrowserView: null, nativeComposer: { reset() {}, setThinking() {}, setEffectiveModel() {}, cancelDictation() {} },
     selectedNativeThinking: '', nativeThinkingState: {},
     historyClearGeneration: 0, historyClearing: false, browserConversationGeneration: 0, conversationListGeneration: 0,
     currentConversationId: '', currentConversationTitle: '', conversationCache: [], systemPrompt: 'never resent',

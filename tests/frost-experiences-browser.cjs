@@ -16,10 +16,171 @@ const childId = '3477f23a-4f37-4e63-870b-90fbe4d530f1';
 const model = { id: 'fixture/code', name: 'Fixture Code', dataBoundary: 'runtime' };
 const visionModel = { id: 'fixture/vision', name: 'Fixture Vision', dataBoundary: 'runtime',
   input: ['text', 'image'], supportsTools: true };
+const localModel = { id: 'vllm/local-text', name: 'Fixture Local', dataBoundary: 'runtime', input: ['text'] };
 let conversation = null, content = '<h1>Fixture project</h1>', hash = 'fixture-original', saveAttempts = 0;
 let sourceRejects = 1;
 const requests = [];
 const imageTurns = [];
+
+async function checkComposerModes(client) {
+  const choose = id => client.evaluate(`document.querySelector('.frost-model-select').value=${JSON.stringify(id)};
+    document.querySelector('.frost-model-select').dispatchEvent(new Event('change',{bubbles:true}))`);
+  const switchMode = async (position, name) => {
+    await client.evaluate(`document.querySelector('.frost-experience-selector button:nth-child(${position})').click()`);
+    await client.wait(`document.querySelector('.frost-panel').dataset.experience==='${name}'
+      &&!document.querySelector('.frost-experience-selector button:nth-child(${position})').disabled`, name + ' composer ready');
+  };
+  await client.evaluate('document.querySelector(".frost-model-switch button:first-child").click()');
+  await client.wait(`document.querySelector('.frost-model-indicator').textContent==='Local'
+    &&document.querySelector('.frost-model-switch button:first-child').getAttribute('aria-pressed')==='true'`,
+  'Auto follows the native effective model, not an old manual override');
+  assert.equal(await client.evaluate('document.querySelector(".frost-model-picker").hidden'), true);
+  await client.evaluate('document.querySelector(".frost-model-switch button:last-child").click()');
+  assert.equal(await client.evaluate('document.querySelector(".frost-model-picker").hidden'), false);
+  assert.deepEqual(await client.evaluate(`[...document.querySelector('.frost-model-select').options].filter(option=>!option.hidden).map(option=>option.value)`),
+    [model.id, visionModel.id, localModel.id], 'Manual contains every Chat model without a hidden provider filter');
+  await choose(localModel.id);
+  await client.wait(`document.querySelector('.frost-model-indicator').textContent==='Local'
+    &&document.querySelector('.frost-thinking-select').hidden`, 'local non-reasoning model');
+  await client.evaluate('document.querySelector(".frost-model-switch button:first-child").click()');
+  await client.wait(`document.querySelector('.frost-model-switch button:first-child').getAttribute('aria-pressed')==='true'`,
+    'Auto remains a runtime choice');
+  await client.evaluate('document.querySelector(".frost-model-switch button:last-child").click()');
+  assert.equal(await client.evaluate('document.querySelector(".frost-model-select").value'), localModel.id);
+  await choose(visionModel.id);
+  await client.wait(`document.querySelector('.frost-model-indicator').textContent==='Frontier'
+    &&!document.querySelector('.frost-thinking-select').hidden
+    &&!document.querySelector('.frost-thinking-select').disabled`, 'native reasoning capabilities become selectable');
+  await client.evaluate(`document.querySelector('.frost-thinking-select').value='high';
+    document.querySelector('.frost-thinking-select').dispatchEvent(new Event('change'))`);
+  await client.wait(`!document.querySelector('.frost-thinking-select').disabled`, 'reasoning save confirmed');
+  await switchMode(2, 'agent');
+  assert.equal(await client.evaluate('document.querySelector(".frost-model-switch button:last-child").getAttribute("aria-pressed")'), 'true',
+    'Agent preserves the existing shared native model preference');
+  assert.equal(await client.evaluate('document.querySelector(".frost-model-select").value'), visionModel.id);
+  assert.equal(await client.evaluate('document.querySelector(".frost-thinking-select").hidden'), true);
+  await client.evaluate('document.querySelector(".frost-model-switch button:last-child").click()');
+  await choose(localModel.id);
+  assert.deepEqual(await client.evaluate('({experience:SNFXFrostChatRouteSelection.experience,model:SNFXFrostChatRouteSelection.model})'),
+    { experience: 'agent', model: localModel.id }, 'Agent retains the existing native model-selection route');
+  await switchMode(3, 'code');
+  assert.equal(await client.evaluate('document.querySelector(".frost-model-switch button:first-child").getAttribute("aria-pressed")'), 'true');
+  assert.equal(await client.evaluate('document.querySelector(".frost-model-indicator").textContent'), 'Frontier');
+  await client.evaluate('document.querySelector(".frost-model-switch button:last-child").click()');
+  assert.deepEqual(await client.evaluate(`[...document.querySelector('.frost-model-select').options].filter(option=>!option.hidden).map(option=>option.value)`),
+    [model.id, visionModel.id], 'Code uses its Code catalogue, not Chat-only entries');
+  await choose(visionModel.id);
+  assert.deepEqual(await client.evaluate('({experience:SNFXFrostChatRouteSelection.experience,model:SNFXFrostChatRouteSelection.model})'),
+    { experience: 'code', model: visionModel.id });
+  await switchMode(1, 'chat');
+  assert.equal(await client.evaluate('document.querySelector(".frost-model-select").value'), visionModel.id);
+  assert.equal(await client.evaluate('document.querySelector(".frost-thinking-select").value'), 'high',
+    'Restoring Chat retains its own model and reasoning selection');
+  const actionLayout = await client.evaluate(`(()=>{
+    const buttons=[...document.querySelectorAll('.frost-composer-actions button')].filter(button=>!button.hidden);
+    return buttons.map(button=>{const r=button.getBoundingClientRect();return {
+      label:button.getAttribute('aria-label'),width:r.width,height:r.height,ring:!!button.querySelector('.frost-action-ring'),
+      icon:!!button.querySelector('svg path'),name:getComputedStyle(button,'::after').content};});
+  })()`);
+  assert.equal(actionLayout.length, 3);
+  assert(actionLayout.every(button => button.width >= 44 && button.height >= 44 && button.ring && button.icon && button.name.includes(button.label)),
+    'Dictate, voice and paper-plane Send have icon-only targets and named hover tooltips: ' + JSON.stringify(actionLayout));
+  await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+  await client.evaluate(`[...document.querySelectorAll('.frost-theme-option')].find(button=>button.textContent.trim()==='Balanced').click()`);
+  const point = await client.evaluate(`(()=>{const button=document.querySelector('.frost-dictation-btn'),r=button.getBoundingClientRect();
+    return {x:r.x+r.width/2,y:r.y+r.height/2,accessible:button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)),
+      rect:r.toJSON(),reduced:matchMedia('(prefers-reduced-motion: reduce)').matches}})()`);
+  assert.equal(point.accessible, true, 'Dictation must be pointer-accessible: ' + JSON.stringify(point));
+  await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+  await client.wait(`parseFloat(getComputedStyle(document.querySelector('.frost-dictation-btn circle')).strokeDashoffset)>125`, 'idle ring is not already complete');
+  await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x, y: point.y });
+  await client.wait(`(()=>{const offset=parseFloat(getComputedStyle(document.querySelector('.frost-dictation-btn circle')).strokeDashoffset);
+    return offset>1&&offset<125})()`, 'hover ring visibly fills over time rather than jumping to complete');
+  await client.wait(`parseFloat(getComputedStyle(document.querySelector('.frost-dictation-btn circle')).strokeDashoffset)<1`,
+    'hover ring completes');
+  await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: point.x, y: point.y, button: 'left', clickCount: 1 });
+  await client.wait(`(()=>{const transform=getComputedStyle(document.querySelector('.frost-dictation-btn')).transform;
+    return transform!=='none'&&parseFloat(transform.slice(7))<1})()`, 'pressed icon visibly compresses');
+  await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x, y: point.y, button: 'left', clickCount: 1 });
+  await client.wait(`document.querySelector('.frost-composer-status').textContent.includes('Microphone is off')`,
+    'a pressed dictate button still respects the existing microphone-off boundary');
+  await client.evaluate('document.querySelector(".frost-composer-status").textContent=""');
+  await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+  assert.equal(await client.evaluate(`getComputedStyle(document.querySelector('.frost-dictation-btn circle')).transitionDuration`), '0s');
+  await client.evaluate('document.querySelector(".frost-dictation-btn").setAttribute("aria-pressed","true")');
+  assert.equal(await client.evaluate(`getComputedStyle(document.querySelector('.frost-dictation-btn .frost-action-ring svg')).animationName`), 'none');
+  await client.evaluate('document.querySelector(".frost-dictation-btn").setAttribute("aria-pressed","false")');
+  await client.send('Emulation.setEmulatedMedia', { features: [] });
+  await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 1, y: 1 });
+  await client.evaluate(`[...document.querySelectorAll('.frost-theme-option')].find(button=>button.textContent.trim()==='Eco').click()`);
+  if (process.env.FROST_COMPOSER_SCREENSHOT) {
+    const clip = await client.evaluate(`(()=>{const r=document.querySelector('.frost-input-box').getBoundingClientRect();
+      return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`);
+    const image = await client.send('Page.captureScreenshot', { format: 'png', clip });
+    await fs.writeFile(process.env.FROST_COMPOSER_SCREENSHOT, Buffer.from(image.data, 'base64'));
+  }
+}
+
+async function checkSharingMenuLayout(client, menuKey) {
+  for (const theme of ['light', 'dark']) {
+    await client.evaluate(`[...document.querySelectorAll('.frost-theme-option')].find(button=>button.textContent.trim()==='${theme === 'light' ? 'Light' : 'Dark'}').click()`);
+    await client.wait(`window.snfxTheme.resolve()==='${theme}'`, 'sharing menu color mode');
+    for (const width of [1440, 390, 320, 280]) {
+      await client.evaluate('document.activeElement?.blur()');
+      await client.send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 });
+      for (const scale of [0.75, 1, 1.5, 2]) {
+        await client.evaluate(`document.activeElement?.blur();
+          document.documentElement.style.setProperty('--site-font-scale', '${scale}');
+          new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
+        await client.evaluate(`document.querySelector('.frost-cc-surface').scrollTo({top:0,left:0,behavior:'instant'});
+          new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
+        await client.evaluate('document.querySelector(".frost-attach-btn").click()');
+        await client.evaluate(`document.querySelector('.frost-cc-surface').scrollTo({top:0,left:0,behavior:'instant'});
+          new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
+        await client.wait(`(()=>{
+          const menu=document.querySelector('.frost-attach-menu'),r=menu.getBoundingClientRect();
+          const trigger=document.querySelector('.frost-attach-btn').getBoundingClientRect();
+          return !menu.hidden&&r.width>0&&r.left>=0&&r.right<=innerWidth+.5&&r.top>=0&&r.bottom<trigger.top;
+        })()`, 'sharing menu fits above + at width ' + width + ', font scale ' + scale).catch(async error => {
+          error.message += '\nSharing layout: ' + JSON.stringify(await client.evaluate(`(()=>{
+            const rect=selector=>document.querySelector(selector).getBoundingClientRect().toJSON();
+            return {menu:rect('.frost-attach-menu'),trigger:rect('.frost-attach-btn'),
+              panel:rect('.frost-panel'),viewport:{width:innerWidth,height:innerHeight},
+              ancestors:(()=>{const result=[];for(let node=document.querySelector('.frost-panel');node;node=node.parentElement)
+                result.push({tag:node.tagName,cls:node.className,scroll:node.scrollTop,overflow:getComputedStyle(node).overflow});
+                return result;})(),
+              hidden:document.querySelector('.frost-attach-menu').hidden};
+          })()`));
+          throw error;
+        });
+        const rows = await client.evaluate(`(()=>{
+          const menu=document.querySelector('.frost-attach-menu');
+          return [...menu.querySelectorAll('button')].map(button=>{
+            const r=button.getBoundingClientRect(),label=button.querySelector('.frost-control-label');
+            const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+            return {label:label.textContent,rect:r.toJSON(),fits:label.scrollWidth<=label.clientWidth,
+              accessible:button.contains(hit),hit:hit?.className};
+          });
+        })()`);
+        assert(rows.every(row => row.rect.height >= 44 && row.fits && row.accessible),
+          `Sharing rows at ${theme}/${width}/${scale}: ` + JSON.stringify(rows));
+        const controls = await client.evaluate(`(()=>{
+          const box=document.querySelector('.frost-input-box').getBoundingClientRect();
+          return [...document.querySelectorAll('.frost-attach-btn,.frost-model-switch button,.frost-model-select,.frost-thinking-select,.frost-composer-actions button')]
+            .filter(button=>button.getClientRects().length).map(button=>{
+              const r=button.getBoundingClientRect();return {name:button.getAttribute('aria-label')||button.textContent,
+                rect:r.toJSON(),fits:r.left>=box.left-.5&&r.right<=box.right+.5,
+                visible:r.top>=0&&r.bottom<=innerHeight+.5,
+                accessible:button.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2))};
+            });
+        })()`);
+        assert(controls.every(control => control.fits && control.visible && control.accessible && control.rect.height >= 44),
+          `Composer controls at ${theme}/${width}/${scale}: ` + JSON.stringify(controls));
+        await menuKey('Escape');
+      }
+    }
+  }
+}
 
 async function fixture(req, res) {
   const url = new URL(req.url, 'http://fixture.invalid');
@@ -34,7 +195,7 @@ async function fixture(req, res) {
     const enabled = ['clock', 'agent-tasks', 'code-project', 'theme-selector'];
     return json({ catalog: publicCatalog(enabled), enabled, settings: {}, presentation: {}, lifecycleProjection: {} });
   }
-  if (url.pathname === '/api/ai/models') return json({ data: [model, visionModel] });
+  if (url.pathname === '/api/ai/models') return json({ data: [model, visionModel, localModel] });
   if (url.pathname === '/api/ai/transcribe') {
     let body = '';
     for await (const chunk of req) body += chunk;
@@ -79,7 +240,12 @@ async function fixture(req, res) {
     if (req.method === 'PATCH') {
       let body = '';
       for await (const chunk of req) body += chunk;
-      conversation.model = JSON.parse(body).model;
+      const input = JSON.parse(body);
+      conversation.model = input.model;
+      conversation.effectiveModel = input.model || localModel.id;
+      conversation.thinkingLevel = input.thinkingLevel || '';
+      conversation.thinkingLevels = input.model === visionModel.id
+        ? [{ id: 'off', label: 'off' }, { id: 'medium', label: 'medium' }, { id: 'high', label: 'high' }] : [];
       return json({ ok: true, conversation });
     }
     return json({ conversation });
@@ -203,32 +369,83 @@ async function main() {
     })()`);
     assert(pill.radius >= pill.height / 2 && pill.border > 0, 'one shared pill outline surrounds the controls');
     assert(pill.width < 400 && pill.children.length === 3, 'the outline fits the three buttons, not the panel width');
+    await client.wait('fixtureCaptureCalls.length>0 && fixtureStreams.length>0 && fixtureStreams[0].getTracks().every(track=>track.readyState==="ended")',
+      'startup combines camera/microphone permission and immediately releases the probe');
+    assert.deepEqual(await client.evaluate('fixtureCaptureCalls[0]'), { video: true, audio: true });
+    await client.wait('document.activeElement===document.querySelector(".frost-input")',
+      'the initial chat opening finishes its delayed input autofocus');
+    assert.equal(await client.evaluate('document.querySelector(".frost-attach-menu").hidden'), true);
+    await client.evaluate('document.querySelector(".frost-attach-btn").click()');
+    const sharing = await client.evaluate(`(()=>{
+      const menu=document.querySelector('.frost-attach-menu'),trigger=document.querySelector('.frost-attach-btn');
+      const r=menu.getBoundingClientRect(),t=trigger.getBoundingClientRect();
+      return {labels:[...menu.querySelectorAll('button')].map(button=>button.textContent),
+        icons:menu.querySelectorAll('button svg[aria-hidden="true"]').length,
+        hidden:menu.hidden,expanded:trigger.getAttribute('aria-expanded'),above:r.bottom<t.top,
+        captureCalls:fixtureCaptureCalls.length};
+    })()`);
+    assert.deepEqual(sharing, { labels: ['Attach file(s)', 'Share screen', 'Share camera'],
+      icons: 3, hidden: false, expanded: 'true', above: true, captureCalls: 1 });
+    const menuKey = async key => {
+      await client.send('Input.dispatchKeyEvent', { type: 'keyDown', key });
+      await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key });
+    };
+    await menuKey('ArrowUp');
+    assert.equal(await client.evaluate('document.activeElement.textContent'), 'Share camera');
+    await menuKey('Home');
+    assert.equal(await client.evaluate('document.activeElement.textContent'), 'Attach file(s)');
+    await menuKey('Escape');
+    assert.equal(await client.evaluate('document.querySelector(".frost-panel").classList.contains("open")'), true,
+      'Escape dismisses the sharing menu, not the whole chat');
+    assert.equal(await client.evaluate('document.activeElement.className'), 'frost-attach-btn');
+    await menuKey('ArrowDown');
+    await client.evaluate(`(()=>{
+      const picker=document.querySelector('input[type="file"]'),click=picker.click;
+      window.fixtureFilePickers=0;picker.click=()=>{fixtureFilePickers++};
+      document.querySelector('.frost-attach-menu button').click();
+      picker.click=click;
+    })()`);
+    assert.equal(await client.evaluate('fixtureFilePickers'), 1);
+    assert.equal(await client.evaluate('document.querySelector(".frost-attach-menu").hidden'), true);
+    await client.evaluate('document.querySelector(".frost-attach-btn").click()');
+    await menuKey('Tab');
+    assert.equal(await client.evaluate(`document.querySelector('.frost-attach-menu').hidden
+      &&!document.querySelector('.frost-attach-wrap').contains(document.activeElement)`), true,
+    'Tab dismisses the menu and moves to the next toolbar control');
+    await client.evaluate(`document.querySelector('.frost-attach-btn').click();
+      document.querySelector('.frost-input').addEventListener('click',event=>event.stopPropagation(),{once:true});
+      document.querySelector('.frost-input').focus();document.querySelector('.frost-input').click()`);
+    assert.equal(await client.evaluate('document.querySelector(".frost-attach-menu").hidden'), true);
+    assert.equal(await client.evaluate('document.activeElement.className'), 'frost-input',
+      'Outside clicks do not steal focus');
+    await client.evaluate('document.querySelector(".frost-attach-btn").click()');
     const captureControls = await client.evaluate(`(()=>{
       const controls=[...document.querySelectorAll('.frost-media-controls button,.frost-dictation-btn,.frost-mic-btn')];
       return controls.map(button=>{
         const icon=button.querySelector('svg'),label=button.querySelector('.frost-control-label,.frost-voice-label');
         const i=icon?.getBoundingClientRect(),l=label?.getBoundingClientRect();
         return {path:icon?.querySelector('path')?.getAttribute('d'),label:label?.textContent,
-          below:!!i&&!!l&&l.top>=i.bottom-.5,fontSize:label?parseFloat(getComputedStyle(label).fontSize):0};
+          hiddenLabel:label&&getComputedStyle(label).clipPath==='inset(50%)',
+          below:!!i&&!!l&&l.top>=i.bottom-.5,before:!!i&&!!l&&l.left>=i.right-.5,
+          fontSize:label?parseFloat(getComputedStyle(label).fontSize):0};
       });
     })()`);
     assert.equal(captureControls.length, 4);
     assert.equal(new Set(captureControls.map(control => control.path)).size, 4,
       'Screen, camera, dictation and voice have distinct icons');
-    assert.deepEqual(captureControls.map(control => control.label), ['SCREEN', 'CAM', 'DICTATE', 'VOICE']);
-    assert(captureControls.every(control => control.path && control.below && control.fontSize <= 10),
-      'Every capture control has a small label below its icon');
+    assert.deepEqual(captureControls.map(control => control.label), ['Share screen', 'Share camera', 'DICTATE', 'VOICE']);
+    assert(captureControls.slice(0, 2).every(control => control.path && control.before && control.fontSize >= 12),
+      'Sharing menu rows have a leading icon and readable label');
+    assert(captureControls.slice(2).every(control => control.path && control.hiddenLabel),
+      'Dictation and voice use distinct icon-only controls with accessible names: ' + JSON.stringify(captureControls));
     assert.equal(requests.some(request => request.path.startsWith('/api/frost/code/')), false, 'Chat does not initialize Code APIs');
     assert.equal(requests.some(request => request.path === '/api/frost/native-conversations/' + heavyId), false, 'fresh Chat does not adopt historical main');
-    await client.wait('fixtureCaptureCalls.length>0 && fixtureStreams.length>0 && fixtureStreams[0].getTracks().every(track=>track.readyState==="ended")',
-      'startup combines camera/microphone permission and immediately releases the probe');
-    assert.deepEqual(await client.evaluate('fixtureCaptureCalls[0]'), { video: true, audio: true });
     await client.evaluate('document.querySelector(".frost-media-controls button:first-child").click()');
     await client.wait('document.querySelector(".frost-screen-picker").open', 'screen picker popup');
     await client.evaluate('document.querySelector(\'button[aria-label="Choose another screen or window"]\').click()');
-    await client.wait('document.querySelector(".frost-media-controls button").textContent==="SCREEN 1"', 'first screen');
+    await client.wait('document.querySelector(".frost-media-controls button").textContent==="Share screen (1)"', 'first screen');
     await client.evaluate('document.querySelector(\'button[aria-label="Choose another screen or window"]\').click()');
-    await client.wait('document.querySelector(".frost-media-controls button").textContent==="SCREEN 2"', 'second screen');
+    await client.wait('document.querySelector(".frost-media-controls button").textContent==="Share screen (2)"', 'second screen');
     await client.wait(`(()=>{
       const videos=[...document.querySelectorAll('.frost-screen-previews video')];
       return videos.length===2&&videos.every(video=>video.videoWidth>0&&video.readyState>=2);
@@ -236,6 +453,8 @@ async function main() {
     assert.equal(await client.evaluate('document.querySelectorAll(".frost-media-controls button:first-child svg").length'), 1,
       'Updating the shared-screen count preserves the screen icon');
     await client.evaluate('document.querySelector(\'button[aria-label="Close screen picker"]\').click()');
+    assert.equal(await client.evaluate('document.activeElement.className'), 'frost-attach-btn',
+      'The screen dialog returns focus to the visible + trigger, not a hidden menu item');
     await client.evaluate(`(()=>{
       const register=window.Frost.registerCameraWidget;let ready=false;
       window.Frost.registerCameraWidget=element=>{
@@ -243,7 +462,7 @@ async function main() {
         return register(element);
       };
     })()`);
-    await client.evaluate('document.querySelector(".frost-media-controls button:last-child").click()');
+    await client.evaluate('document.querySelector(".frost-attach-btn").click();document.querySelector(".frost-media-controls button:last-child").click()');
     await client.wait('document.querySelector(".frost-composer-status").textContent.includes("Fixture camera widget still loading")',
       'camera registry readiness failures are explicit');
     await client.wait('fixtureStreams.at(-1).getTracks().every(track=>track.readyState==="ended")',
@@ -260,14 +479,14 @@ async function main() {
     assert.deepEqual(imageTurns[0].attachments.map(file => file.fileName), ['screen-1.jpg', 'screen-2.jpg', 'camera.jpg']);
     assert(imageTurns[0].attachments.every(file => file.type === 'image' && file.sizeBytes > 0), 'real captured image bytes');
     await client.evaluate('document.querySelector(\'[data-widget-id="camera-preview"] [data-widget-action="remove"]\').click()');
-    await client.wait('document.querySelector(".frost-media-controls button:last-child").getAttribute("aria-pressed")==="false"',
+    await client.wait('document.querySelector(".frost-media-controls button:last-child").getAttribute("data-active")==="false"',
       'closing camera widget stops camera capture');
     await client.evaluate('document.querySelector(".frost-media-controls button:last-child").click()');
-    await client.wait('document.querySelector(".frost-media-controls button:last-child").getAttribute("aria-pressed")==="true"',
+    await client.wait('document.querySelector(".frost-media-controls button:last-child").getAttribute("data-active")==="true"',
       'camera can reopen through the standard widget registry');
     await client.evaluate('window.fixtureOldCamera=fixtureStreams.at(-1);document.querySelector(".frost-media-controls button:last-child").click();document.querySelector(".frost-media-controls button:last-child").click()');
     try {
-      await client.wait('document.querySelector(".frost-media-controls button:last-child").getAttribute("aria-pressed")==="true"',
+      await client.wait('document.querySelector(".frost-media-controls button:last-child").getAttribute("data-active")==="true"',
         'a new camera stream replaces the stopped stream');
     } catch (error) {
       error.message += '\nCamera state: ' + JSON.stringify(await client.evaluate(`(()=>{
@@ -281,7 +500,7 @@ async function main() {
     assert.equal(await client.evaluate(`(()=>{
       fixtureOldCamera.getVideoTracks()[0].dispatchEvent(new Event('ended'));
       return fixtureStreams.at(-1).getVideoTracks()[0].readyState==='live'
-        && document.querySelector('.frost-media-controls button:last-child').getAttribute('aria-pressed')==='true';
+        && document.querySelector('.frost-media-controls button:last-child').getAttribute('data-active')==='true';
     })()`), true, 'an old camera ended event cannot stop its replacement');
     await client.evaluate(`(()=>{
       document.querySelector('.frost-media-controls button:last-child').click();
@@ -296,10 +515,22 @@ async function main() {
     await client.evaluate('fixtureReleaseCameraPlay();fixtureRestoreCameraPlay()');
     await client.wait('fixtureStreams.at(-1).getTracks().every(track=>track.readyState==="ended")',
       'late preview playback cannot reactivate capture in another experience');
-    assert.equal(await client.evaluate('document.querySelector(".frost-media-controls button:last-child").getAttribute("aria-pressed")'), 'false');
+    assert.equal(await client.evaluate('document.querySelector(".frost-media-controls button:last-child").getAttribute("data-active")'), 'false');
     await client.evaluate('document.querySelector(".frost-experience-selector button:first-child").click()');
     await client.wait('document.querySelector(".frost-panel").dataset.experience==="chat"&&!document.querySelector(".frost-experience-selector button:first-child").disabled',
       'Chat restores after the cancelled camera startup');
+    if (process.argv.includes('--composer-menu')) {
+      await checkComposerModes(client);
+      for (const [index, experience] of ['chat', 'agent', 'code'].entries()) {
+        await client.evaluate(`document.querySelector('.frost-experience-selector button:nth-child(${index + 1})').click()`);
+        await client.wait(`document.querySelector('.frost-panel').dataset.experience==='${experience}'
+          &&!document.querySelector('.frost-experience-selector button:nth-child(${index + 1})').disabled`, 'responsive ' + experience);
+        await checkSharingMenuLayout(client, menuKey);
+      }
+      assert.equal(client.exceptions.length, 0, JSON.stringify(client.exceptions));
+      console.log('Composer browser acceptance passed: Auto/Manual and model location in Chat/Agent/Code, conditional reasoning, icon actions, three-item menu, capture lifecycle, themes, 280-1440px and 75-200% fonts.');
+      return;
+    }
     await client.evaluate('document.querySelector(\'button[aria-label="Enable microphone"]\').click()');
     await client.wait('!window.Frost.voiceController.muted&&!document.querySelector(".frost-mic-btn").disabled', 'existing master microphone control enables voice input');
     await client.evaluate('document.querySelector(".frost-input").value="Draft";document.querySelector(".frost-dictation-btn").click()');
@@ -441,6 +672,7 @@ async function main() {
     assert.equal((await layout()).floating, true, 'reopening restores the saved floating placement');
     for (const theme of ['light', 'dark']) {
       await client.evaluate(`[...document.querySelectorAll('.frost-theme-option')].find(button=>button.textContent.trim()==='${theme === 'light' ? 'Light' : 'Dark'}').click()`);
+      await client.evaluate('document.querySelector(".frost-attach-btn").click()');
       await client.wait(`window.snfxTheme.resolve()==='${theme}' && ace.edit(document.querySelector('.frost-code-editor')).getTheme()==='ace/theme/${theme === 'light' ? 'tomorrow' : 'tomorrow_night'}'`, 'native editor follows actual site color mode');
       await client.wait(`(()=>{
         const controls=[...document.querySelectorAll('.frost-experience-selector button,.frost-control-label,.frost-voice-label')];
@@ -448,7 +680,7 @@ async function main() {
           const style=getComputedStyle(node); void style.color; void style.backgroundColor;
         }
         return controls.every(control=>getComputedStyle(control).color==='${theme === 'light' ? 'rgb(23, 32, 51)' : 'rgb(232, 230, 227)'}')
-          && getComputedStyle(document.querySelector('.frost-media-controls button')).backgroundColor==='${theme === 'light' ? 'rgb(247, 249, 252)' : 'rgb(26, 26, 40)'}'
+          && getComputedStyle(document.querySelector('.frost-attach-menu')).backgroundColor===getComputedStyle(document.querySelector('.frost-panel-bottom')).backgroundColor
           && controls.every(control=>{
             for(let node=control;node;node=node.parentElement)
               if(node.getAnimations().some(animation=>animation instanceof CSSTransition&&animation.playState==='running')) return false;
@@ -474,6 +706,7 @@ async function main() {
         });
       })()`);
       assert(contrasts.every(entry => entry.ratio >= 4.5), theme + ' experience/control-label text contrast: ' + JSON.stringify(contrasts));
+      await menuKey('Escape');
     }
     await client.send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
     await client.wait(`(()=>{
@@ -485,7 +718,7 @@ async function main() {
       && geometry.workspace.height > 150, 'floating project remains inside the narrow viewport: ' + JSON.stringify(geometry));
     await client.wait(`[...document.querySelectorAll('.frost-composer-toolbar button,.frost-composer-toolbar select')].filter(node=>!node.hidden&&node.getBoundingClientRect().width).every(node=>{const r=node.getBoundingClientRect();return r.x>=0&&r.right<=391&&r.bottom<=innerHeight})`, 'all composer controls settle inside the narrow viewport');
     const controls = await client.evaluate(`[...document.querySelectorAll('.frost-composer-toolbar button,.frost-composer-toolbar select')].filter(node=>!node.hidden&&node.getBoundingClientRect().width).map(node=>{const r=node.getBoundingClientRect();return {label:node.getAttribute('aria-label')||node.textContent,x:r.x,right:r.right,bottom:r.bottom}})`);
-    assert(controls.length >= 7 && controls.every(control => control.x >= 0 && control.right <= 391 && control.bottom <= 844),
+    assert(controls.length >= 5 && controls.every(control => control.x >= 0 && control.right <= 391 && control.bottom <= 844),
       'all composer controls remain visible at a narrow viewport: ' + JSON.stringify(controls));
     await client.send('Emulation.setDeviceMetricsOverride', { width: 320, height: 844, deviceScaleFactor: 1, mobile: true });
     await client.wait(`innerWidth===320&&[...document.querySelectorAll('.frost-composer-toolbar button,.frost-composer-toolbar select')].filter(node=>!node.hidden&&node.getBoundingClientRect().width).every(node=>{const r=node.getBoundingClientRect();return r.x>=0&&r.right<=321&&r.bottom<=innerHeight})`,
@@ -493,6 +726,7 @@ async function main() {
     await client.evaluate('document.querySelector(".frost-experience-selector button:first-child").click()');
     await client.wait('document.querySelector(".frost-panel").dataset.experience==="chat"', 'Chat session restored');
     assert.equal(await client.evaluate('!!document.querySelector(".frost-code-workspace")'), false);
+    await checkSharingMenuLayout(client, menuKey);
     const failures = client.exceptions.filter(error => /(?:codeWorkspace|Frost)\.js/.test(JSON.stringify(error)));
     assert.equal(failures.length, 0, JSON.stringify(failures));
     console.log('Real Frost browser smoke passed: shared pill, lazy Code, Ace edits/conflicts, opaque preview, docked/floating resize, pointer drag, close/reopen, retained draft and narrow viewport.');

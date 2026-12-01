@@ -8,16 +8,18 @@ body .frost-panel[data-native-composer] .frost-input-row .frost-input-box {
   align-items: stretch;
   width: 100%;
   min-width: 0;
-  padding: 10px;
-  border-radius: 18px;
-  background: var(--bg, #141827);
+  box-sizing: border-box;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
+  border-radius: 24px;
+  background: color-mix(in srgb, var(--surface-control) 45%, var(--bg));
 }
 
 body .frost-panel[data-native-composer] .frost-input {
   box-sizing: border-box;
   width: 100%;
-  min-height: 56px;
-  padding: 8px 6px 12px;
+  min-height: 84px;
+  padding: 10px 4px 16px;
   color: var(--text, #e2e0dd);
 }
 
@@ -29,38 +31,11 @@ body .frost-panel[data-native-composer] .frost-input {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 10px 8px;
   min-width: 0;
 }
 .frost-media-controls {
   display: contents;
-}
-.frost-media-controls button,
-.frost-dictation-btn {
-  display: inline-flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  box-sizing: border-box;
-  flex: 0 0 auto;
-  width: 52px;
-  min-width: 52px;
-  height: 52px;
-  min-height: 52px;
-  padding: 6px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  background: var(--surface-control);
-  color: var(--text);
-  font: inherit;
-  font-size: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1)));
-  cursor: pointer;
-}
-.frost-media-controls [aria-pressed="true"],
-.frost-dictation-btn[aria-pressed="true"] {
-  border-color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 20%, var(--surface-control));
 }
 .frost-screen-picker {
   max-width: min(680px, calc(100vw - 32px));
@@ -92,46 +67,100 @@ body .frost-panel[data-native-composer] .frost-input {
 .frost-camera-preview { min-width: 0; overflow: auto; padding: 12px; }
 .frost-camera-video { display: block; width: 100%; max-height: 60dvh; object-fit: contain; background: #000; }
 
-body .frost-panel[data-native-composer] .frost-model-row,
 body .frost-panel[data-native-composer] .frost-mic-row {
   display: contents;
 }
 
-body .frost-panel[data-native-composer] .frost-model-select {
-  flex: 1 1 120px;
-  min-width: 0;
-  max-width: 210px;
+body .frost-panel[data-native-composer] .frost-model-row {
+  display: none;
+}
+
+.frost-model-indicator {
+  display: inline-flex;
+  align-items: center;
+  align-self: flex-start;
+  gap: 6px;
+  padding: 2px 4px;
+  color: var(--accent);
+  font-size: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1)));
+  line-height: 1.4;
+}
+.frost-model-indicator::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.frost-model-indicator[data-location="pending"] { color: var(--muted); }
+
+.frost-model-switch {
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  flex: 0 0 auto;
+  max-width: 100%;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface-control);
+}
+.frost-model-switch::before {
+  content: "";
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  z-index: -1;
+  width: calc(50% - 3px);
+  border-radius: inherit;
+  background: var(--bg);
+  box-shadow: 0 2px 6px #0002;
+  transition: transform 180ms ease;
+}
+.frost-model-switch[data-selection="manual"]::before { transform: translateX(100%); }
+.frost-model-switch button {
   min-height: 44px;
-  margin-right: auto;
-  color: var(--text, #e2e0dd);
+  padding: 6px 14px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted, #9da7bb);
+  font: inherit;
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
+  cursor: pointer;
+}
+.frost-model-switch [aria-pressed="true"] { color: var(--text); }
+.frost-model-switch button:disabled { opacity: .5; cursor: default; }
+.frost-model-switch button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.frost-model-picker { flex: 0 1 190px; min-width: 0; max-width: 100%; }
+.frost-single-model {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
   font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
 }
-
-.frost-composer-runtime {
-  color: var(--muted, #9da7bb);
-  font-size: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1)));
-}
-
+body .frost-panel[data-native-composer] .frost-model-select,
 .frost-thinking-select {
   min-height: 44px;
-  max-width: 180px;
+  max-width: 200px;
   min-width: 0;
-  padding: 6px 8px;
+  padding: 8px 12px;
   border: 1px solid var(--border, #7b8397);
-  border-radius: 10px;
+  border-radius: 999px;
   color: var(--text, #e2e0dd);
-  background: var(--bg, #141827);
+  background: var(--surface-control);
+  font: inherit;
   font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
 }
-
+.frost-model-picker .frost-model-select { width: 100%; }
+body .frost-panel[data-native-composer] .frost-model-select:focus-visible,
 .frost-thinking-select:focus-visible {
   outline: 2px solid var(--accent, #8cdcff);
   outline-offset: 2px;
 }
 
-body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-mic-btn,
-body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-send-btn,
-body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-stop-response,
 .frost-attach-btn {
   box-sizing: border-box;
   flex: 0 0 auto;
@@ -141,32 +170,67 @@ body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-stop-resp
   min-height: 44px;
   margin: 0;
   padding: 0;
-  border-radius: 12px;
+  border-radius: 50%;
 }
 
 .frost-attach-btn {
-  border: 1px solid var(--border, #7b8397);
+  border: 0;
   color: var(--text, #e2e0dd);
   background: transparent;
-  font-size: calc(24px * var(--site-font-scale, 1));
+  font-size: 32px;
+  font-weight: 300;
+  line-height: 1;
+  cursor: pointer;
+  transition: background 160ms ease, transform 160ms ease;
+}
+.frost-attach-btn:hover { background: var(--surface-control); }
+.frost-attach-btn:active { transform: scale(.94); }
+
+.frost-attach-wrap {
+  position: relative;
+  display: flex;
+  flex: 0 0 auto;
+}
+.frost-attach-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  left: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  max-width: calc(100vw - 32px);
+  box-sizing: border-box;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  box-shadow: 0 8px 24px #0003;
+}
+.frost-attach-menu button {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1)));
+  text-align: left;
   cursor: pointer;
 }
+.frost-attach-menu button:hover,
+.frost-attach-menu button:focus-visible { background: var(--surface-control); }
+.frost-attach-menu button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.frost-attach-menu button:disabled { opacity: .5; cursor: default; }
+.frost-attach-menu [data-active="true"] { color: var(--accent); }
+.frost-attach-menu .frost-control-label { font: inherit; letter-spacing: normal; white-space: normal; color: inherit; }
 
-body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-send-btn {
-  font-size: calc(24px * var(--site-font-scale, 1));
-}
-body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-mic-btn {
-  background: var(--surface-control);
-  border: 1px solid var(--border);
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  width: 52px;
-  min-width: 52px;
-  height: 52px;
-  min-height: 52px;
-}
 .frost-control-icon,
 .frost-panel[data-native-composer] .frost-mic-icon,
 .frost-panel[data-native-composer] .frost-mic-icon svg {
@@ -184,6 +248,116 @@ body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-mic-btn {
   letter-spacing: .03em;
   white-space: nowrap;
 }
+
+.frost-composer-actions {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 6px;
+  margin-left: auto;
+}
+body .frost-panel[data-native-composer] .frost-composer-actions button {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text);
+  box-shadow: none;
+  cursor: pointer;
+  transition: transform 160ms ease;
+}
+.frost-composer-actions button::before {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--surface-control);
+  opacity: 0;
+  transform: scale(.8);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+.frost-composer-actions button:not(:disabled):is(:hover, :focus-visible, :active, [aria-pressed="true"], [aria-busy="true"])::before {
+  opacity: 1;
+  transform: scale(1);
+}
+body .frost-panel[data-native-composer] .frost-composer-actions button:not(:disabled):active { transform: scale(.93); }
+.frost-composer-actions button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.frost-composer-actions button:disabled { opacity: .4; cursor: default; }
+.frost-composer-actions .frost-control-icon,
+.frost-panel[data-native-composer] .frost-composer-actions .frost-mic-icon,
+.frost-panel[data-native-composer] .frost-composer-actions .frost-mic-icon svg {
+  width: 26px;
+  height: 26px;
+  flex: 0 0 26px;
+}
+.frost-composer-actions .frost-control-label,
+.frost-composer-actions .frost-voice-label {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.frost-composer-actions .frost-mic-particles { display: none; }
+.frost-action-ring { position: absolute; inset: 0; pointer-events: none; }
+.frost-action-ring svg { display: block; width: 100%; height: 100%; transform: rotate(-90deg); }
+.frost-action-ring circle {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-dasharray: 126;
+  stroke-dashoffset: 126;
+  transition: stroke-dashoffset 180ms ease;
+}
+.frost-composer-actions button:not(:disabled):is(:hover, :focus-visible) .frost-action-ring circle {
+  stroke-dashoffset: 0;
+  transition-duration: 1100ms;
+}
+.frost-composer-actions button:not(:disabled):active .frost-action-ring circle { stroke-dashoffset: 0; transition-duration: 120ms; }
+.frost-composer-actions button:is([aria-pressed="true"], [aria-busy="true"]) .frost-action-ring circle { stroke-dashoffset: 32; }
+.frost-composer-actions button:is([aria-pressed="true"], [aria-busy="true"]) .frost-action-ring svg { animation: frost-composer-spin 1600ms linear infinite; }
+@keyframes frost-composer-spin { to { transform: rotate(270deg); } }
+.frost-composer-actions button::after {
+  content: attr(aria-label);
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  z-index: 3;
+  width: max-content;
+  max-width: min(220px, 50vw);
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface-control);
+  color: var(--text);
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
+  line-height: 1.4;
+  white-space: normal;
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, 4px);
+  transition: opacity 160ms ease, transform 160ms ease;
+}
+.frost-composer-actions button:is(:hover, :focus-visible)::after { opacity: 1; transform: translate(-50%, 0); }
+.frost-composer-actions :is(.frost-send-btn, .frost-stop-response)::after { left: auto; right: 0; transform: translateY(4px); }
+.frost-composer-actions :is(.frost-send-btn, .frost-stop-response):is(:hover, :focus-visible)::after { transform: translateY(0); }
 
 .frost-panel[data-native-composer] .frost-composer-toolbar [hidden],
 .frost-attachments[hidden] {
@@ -242,25 +416,17 @@ body .frost-panel[data-native-composer] .frost-composer-toolbar .frost-mic-btn {
 }
 
 @media (max-width: 520px) {
-  .frost-composer-runtime { display: none; }
-  body .frost-panel[data-native-composer] .frost-model-row {
-    display: flex;
-    flex: 1 0 100%;
-    order: -1;
-  }
-  body .frost-panel[data-native-composer] .frost-model-select {
-    max-width: none;
-    margin: 0;
-  }
-  .frost-panel[data-native-composer] .frost-attach-btn {
-    margin-right: 0;
-  }
-  body .frost-panel[data-native-composer] .frost-thinking-select {
-    flex-basis: 100%;
-    max-width: none;
-    order: -1;
-  }
-  .frost-composer-toolbar { gap: 4px; }
-  .frost-media-controls button,
-  .frost-dictation-btn { padding: 6px; font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))); }
+  .frost-composer-toolbar { gap: 8px 4px; }
+  .frost-model-switch button { padding-inline: 10px; }
+  .frost-model-picker { flex: 1 1 140px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .frost-model-switch::before,
+  .frost-attach-btn,
+  .frost-composer-actions button,
+  .frost-composer-actions button::before,
+  .frost-composer-actions button::after,
+  .frost-action-ring circle { transition: none !important; }
+  .frost-action-ring svg { animation: none !important; }
 }

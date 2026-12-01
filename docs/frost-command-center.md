@@ -111,14 +111,32 @@ bounded phrase queue as streamed answers: synthesis of the next phrase overlaps
 playback, but XTTS requests remain single-flight. This does not change speaker
 references, inference quality settings or microphone silence thresholds.
 
-SCREEN, CAM, DICTATE and VOICE use distinct screen, camera, writing and
-microphone icons with small labels beneath them. The controls wrap on narrow
-screens without changing their capture, dictation or conversation behavior.
+The composer's **+** button opens a menu above it with **Attach file(s)**,
+**Share screen** and **Share camera**, each with a leading icon. Arrow keys
+navigate the menu; Escape and outside clicks dismiss it.
 
-SCREEN opens the browser's screen/window picker. Add up to four sources by
-opening the picker again; browsers require a separate user gesture for each
-selection. CAM opens a local live-preview widget. Closing that widget, changing
-conversations/experiences, signing out or leaving the page stops capture.
+The composer uses an **Auto / Manual** model switch in Chat, Agent and Code.
+Auto preserves the native runtime default (Code uses its backend-selected Code
+model). Manual restores the last available manual choice for that experience,
+or selects the first available catalogue entry, and shows the model picker only
+when there is more than one choice. A single model is displayed without a
+dropdown. This changes conversation overrides only, not global model settings.
+Reasoning appears only when the native conversation reports multiple meaningful
+reasoning choices; unsupported or fixed-effort models do not get a fake control.
+
+The indicator at the top-left of the message box identifies Local models
+(Ollama/vLLM routes or explicit local metadata) versus other providers, labelled
+Frontier. In Auto it follows the runtime's reported effective model, or remains
+Auto while unresolved. The label is model context, not a new privacy guarantee.
+Dictation, voice mode and Send use microphone, waveform and paper-plane icons
+with hover tooltips, a slowly filling hover ring and press feedback. Recording
+has a distinct active ring. Reduced-motion mode retains static state cues.
+
+Share screen opens the screen-sharing dialog and its browser picker. Add up to
+four sources by opening the picker again; browsers require a separate user
+gesture for each selection. Share camera opens a local live-preview widget and
+becomes Stop camera while capturing. Closing that widget, changing conversations
+or experiences, signing out or leaving the page stops capture.
 No continuous video is uploaded: each question attaches fresh JPEG snapshots,
 bounded to 1600 pixels on the longest edge and 512 KiB per frame, within the
 existing 3 MiB attachment limit. Hand tracking is not implemented.

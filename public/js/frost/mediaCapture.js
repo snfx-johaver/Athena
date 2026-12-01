@@ -41,8 +41,12 @@
     let permissionPending = false;
     const controls = doc.createElement('div');
     controls.className = 'frost-media-controls';
-    const screenButton = button('SCREEN', assistantText('Share screens with Frost'), 'M3 4h18v12H3zM8 20h8M12 16v4');
-    const cameraButton = button('CAM', 'Start camera vision', 'M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0');
+    const screenButton = button('Share screen', 'Share screen', 'M3 4h18v12H3zM8 20h8M12 16v4');
+    const cameraButton = button('Share camera', 'Share camera', 'M3 7h4l2-3h6l2 3h4v13H3zM16 13a4 4 0 1 1-8 0 4 4 0 0 1 8 0');
+    screenButton.setAttribute('role', 'menuitem');
+    cameraButton.setAttribute('role', 'menuitem');
+    screenButton.tabIndex = cameraButton.tabIndex = -1;
+    screenButton.setAttribute('aria-haspopup', 'dialog');
     controls.append(screenButton, cameraButton);
     const dialog = doc.createElement('dialog');
     dialog.className = 'frost-screen-picker';
@@ -83,10 +87,13 @@
       return video;
     }
     function render() {
-      screenButton.querySelector('.frost-control-label').textContent = screens.length ? 'SCREEN ' + screens.length : 'SCREEN';
-      screenButton.setAttribute('aria-pressed', String(screens.length > 0));
-      cameraButton.setAttribute('aria-pressed', String(Boolean(camera)));
-      cameraButton.title = camera ? 'Stop camera vision' : 'Start camera vision';
+      screenButton.querySelector('.frost-control-label').textContent = screens.length ? 'Share screen (' + screens.length + ')' : 'Share screen';
+      screenButton.setAttribute('data-active', String(screens.length > 0));
+      cameraButton.setAttribute('data-active', String(Boolean(camera)));
+      const cameraLabel = camera ? 'Stop camera' : 'Share camera';
+      cameraButton.querySelector('.frost-control-label').textContent = cameraLabel;
+      cameraButton.setAttribute('aria-label', cameraLabel);
+      cameraButton.title = cameraLabel;
       add.disabled = pending || screens.length >= MAX_SCREENS;
       stop.disabled = !screens.length;
       rows.replaceChildren();
@@ -228,9 +235,9 @@
           video: true, audio: micState === 'prompt',
         });
         if (disposed || version !== generation) return;
-        report('Camera permission granted. Use CAM to start the local preview. Location permission is separate in browsers.');
+        report('Camera permission granted. Use + > Share camera to start the local preview. Location permission is separate in browsers.');
       } catch (error) {
-        report('Camera permission was not granted: ' + error.message + '. You can retry with CAM; voice remains separate.');
+        report('Camera permission was not granted: ' + error.message + '. You can retry with + > Share camera; voice remains separate.');
       } finally {
         if (stream) stopTracks(stream);
         permissionPending = false;
