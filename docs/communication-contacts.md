@@ -148,6 +148,18 @@ The popup exposes supported Contact info, Work,
 Address, Other and Notes fields and adapts repeated-field labels/cardinality.
 Unsupported controls are omitted, not fake-enabled.
 
+Provider logos and accessible, labelled icon actions keep rows on one line;
+truncated values retain their full text in hover titles and the editor. Horizontal
+scrolling preserves readable columns on narrow screens. Drag a header separator,
+or focus it and use Left/Right, to resize. **Columns and layouts** selects visible
+fields, order and pixel widths (48–800); Name and the action controls remain
+available. Apply changes for this view, save up to 20 named layouts, or save the
+current/selected layout as the default. Defaults and named layouts use the
+existing account-scoped, revision-checked PostgreSQL layout store, not shared
+browser storage. Failed/conflicting saves retain the open layout draft and do
+not claim success. The contact editor uses a native top-layer modal so table
+length, section containers and clipping do not move it outside the viewport.
+
 ## Providers and deliberate limits
 
 | Provider | Required existing connection | Actions and limits |

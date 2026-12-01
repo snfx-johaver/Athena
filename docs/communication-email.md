@@ -100,11 +100,21 @@ Load `public/ui/styles/communication-mail.css` for page and widget surfaces.
   larger items/folders require the provider application. Draft replacement may
   involve multiple provider writes; ambiguous outcomes must not be retried.
 
-Reading is plain text only. HTML is converted server-side to text; scripts,
-forms, frames, external images, CSS and remote URLs are never rendered or
-fetched. Attachments are user-initiated downloads served as octet-stream, never
-inline execution. No “load remote content” control or arbitrary-host credential
-fetch exists.
+Reading preserves rich message formatting (headings, emphasis, lists, tables,
+safe links and a small set of non-network text styles). Providers return a
+plain-text quote plus optional server-sanitized `html`; Graph requests HTML only
+for message reads, not draft write verification. Formatted messages render in a
+sandboxed frame without scripts, forms, same-origin access or top navigation.
+Its restrictive content policy blocks all resource loads, including external
+images, stylesheets and tracking content. Links open only on user activation in
+a separate, no-referrer context. Plain-text messages and reply/send review remain
+text. Attachments are explicit octet-stream downloads, never inline execution.
+No “load remote content” control or arbitrary-host credential fetch exists.
+
+Toolbar and message actions use labelled icons with hover titles. Folder names
+stay readable on single rows, with expandable in-place dropdowns for nested
+folders rather than replacing the folder list. Graph children load on first
+expansion; nested Gmail labels and iCloud mailbox paths retain their hierarchy.
 
 ## Operator prerequisites and validation
 

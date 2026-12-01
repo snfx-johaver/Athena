@@ -69,6 +69,7 @@ class Element {
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   closest(selector) { return this.matches(selector) ? this : this.parent?.closest(selector) || null; }
   focus() { this.ownerDocument.activeElement = this; }
+  showModal() { this.open = true; this.setAttribute('open', ''); }
   fire(name, values = {}) {
     if (this.disabled) return;
     const event = { preventDefault() {}, target: this, currentTarget: this, ...values };

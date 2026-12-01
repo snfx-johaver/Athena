@@ -1,3 +1,7 @@
+import { widgetIconButton } from '../frost/widgetIcons.js?v=4';
+import { providerIcon } from './providerIcon.js?v=1';
+import './contactsConfig.js?v=1';
+
 const CONTACT_FIELDS = {
   displayName: ['Display name', 'Contact info'], givenName: ['First name', 'Contact info'],
   middleName: ['Middle name', 'Contact info'], familyName: ['Last name', 'Contact info'],
@@ -46,6 +50,8 @@ export function createContactsView(options = {}) {
   let running = false, generation = 0, controller, accounts = [], rows = [], dialog = null, returnFocus = null;
   const search = {}, state = { query: '', field: '', provider: '', accountId: '', sort: 'name', direction: 1,
     thenSort: '', thenDirection: 1, page: 1, pageSize: 20 };
+  const { columns: columnCatalog, defaultColumns, validateContactsConfig } = globalThis.CommunicationContactsConfig;
+  let config = { columns: defaultColumns(), savedLayouts: [], defaultLayoutId: '' }, savingLayout = false;
   const controls = doc.createElement('div'), status = doc.createElement('p'), content = doc.createElement('div');
   const pagination = doc.createElement('nav');
   pagination.className = 'communication-contacts__pagination';
@@ -61,6 +67,11 @@ export function createContactsView(options = {}) {
   function button(label, parent, click) {
     const result = node('button', label, parent); result.type = 'button';
     result.addEventListener('click', click); return result;
+  }
+  function iconButton(label, icon, parent, click) {
+    const result = widgetIconButton(label, icon, click, doc);
+    result.classList.add('communication-contacts__icon');
+    parent?.append(result); return result;
   }
   function labelled(label, control, parent) {
     const wrapper = node('label', undefined, parent); node('span', label, wrapper); wrapper.append(control);
@@ -98,11 +109,12 @@ export function createContactsView(options = {}) {
   function modal(title) {
     closeDialog();
     returnFocus = doc.activeElement;
-    const overlay = node('div', undefined, element); overlay.className = 'communication-contacts__overlay';
+    const overlay = node('dialog', undefined, element); overlay.className = 'communication-contacts__overlay';
     const panel = node('section', undefined, overlay); panel.className = 'communication-contacts__dialog';
     panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-label', title);
     node('h2', title, panel);
-    const close = button('Close', panel, closeDialog); close.setAttribute('aria-label', 'Close contact dialog');
+    const close = iconButton('Close contact dialog', 'close', panel, closeDialog);
+    overlay.addEventListener('cancel', event => { event.preventDefault(); closeDialog(); });
     overlay.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); closeDialog(); }
       if (event.key === 'Tab') {
@@ -112,7 +124,7 @@ export function createContactsView(options = {}) {
         else if (!event.shiftKey && doc.activeElement === last) { event.preventDefault(); first?.focus(); }
       }
     });
-    dialog = overlay; close.focus();
+    dialog = overlay; overlay.showModal(); close.focus();
     return panel;
   }
   function receiptMessage(result, target) {
@@ -146,27 +158,67 @@ export function createContactsView(options = {}) {
       if (search[key]) search[key].value = String(state[key]);
     }
     const scroll = node('div', undefined, content); scroll.className = 'communication-contacts__table-scroll';
-    const table = node('table', undefined, scroll), head = node('tr', undefined, node('thead', undefined, table));
+    const table = node('table', undefined, scroll), colgroup = node('colgroup', undefined, table);
+    const total = config.columns.reduce((sum, item) => sum + item.width, 112);
+    table.style.width = `max(100%, ${total}px)`;
+    const head = node('tr', undefined, node('thead', undefined, table));
     table.className = 'communication-contacts__table';
-    for (const [key, title] of [['name', 'Name'], ['emails', 'Email'], ['phones', 'Phone'], ['company', 'Company'], ['jobTitle', 'Job title'], ['account', 'Account'], ['provider', 'Provider']]) {
+    for (const column of config.columns) {
+      const { key, width } = column, title = columnCatalog[key][0], col = node('col', undefined, colgroup);
+      col.style.width = `${width}px`;
       const cell = node('th', undefined, head); cell.scope = 'col';
       cell.setAttribute('aria-sort', state.sort === key ? state.direction === 1 ? 'ascending' : 'descending' : 'none');
       button(title, cell, () => {
         state.direction = state.sort === key ? -state.direction : 1; state.sort = key; state.page = 1; render();
       });
+      const resize = node('span', undefined, cell); resize.className = 'communication-contacts__resize';
+      resize.tabIndex = 0; resize.setAttribute('role', 'separator'); resize.setAttribute('aria-orientation', 'vertical');
+      resize.setAttribute('aria-label', 'Resize ' + title); resize.setAttribute('aria-valuemin', '48');
+      resize.setAttribute('aria-valuemax', '800'); resize.setAttribute('aria-valuenow', String(width));
+      const setWidth = value => {
+        column.width = Math.max(48, Math.min(800, Math.round(value)));
+        col.style.width = `${column.width}px`;
+        table.style.width = `max(100%, ${config.columns.reduce((sum, item) => sum + item.width, 112)}px)`;
+        resize.setAttribute('aria-valuenow', String(column.width));
+      };
+      resize.addEventListener('keydown', event => {
+        if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        event.preventDefault(); setWidth(column.width + (event.key === 'ArrowRight' ? 16 : -16));
+      });
+      resize.addEventListener('pointerdown', event => {
+        event.preventDefault(); resize.setPointerCapture(event.pointerId);
+        const start = event.clientX, original = column.width;
+        const move = next => setWidth(original + next.clientX - start);
+        const end = () => {
+          resize.removeEventListener('pointermove', move);
+          resize.removeEventListener('pointerup', end); resize.removeEventListener('pointercancel', end);
+        };
+        resize.addEventListener('pointermove', move);
+        resize.addEventListener('pointerup', end); resize.addEventListener('pointercancel', end);
+      });
     }
+    node('col', undefined, colgroup).style.width = '112px';
     node('th', 'Actions', head).scope = 'col';
     const tbody = node('tbody', undefined, table);
     for (const row of filtered.slice(start, end)) {
       const tr = node('tr', undefined, tbody), data = row.contact.data;
       const currentWritable = !row.account.capabilities.requiresStrongEtag || !row.contact.revision.startsWith('W/');
-      for (const text of [contactName(row.contact), data.emails?.map(item => item.value).join(', ') || '',
-        data.phones?.map(item => item.value).join(', ') || '', data.company || '', data.jobTitle || '', row.account.label, row.account.provider]) node('td', text, tr);
+      for (const { key } of config.columns) {
+        const text = key === 'name' ? contactName(row.contact) : key === 'account' ? row.account.label
+          : key === 'provider' ? row.account.provider : ['emails', 'phones', 'websites'].includes(key)
+            ? (data[key] || []).map(item => item.value).join(', ') : flatten(data[key]);
+        const cell = node('td', undefined, tr); cell.title = text;
+        if (key === 'provider') {
+          cell.setAttribute('aria-label', text); cell.append(providerIcon(text, doc));
+          cell.className = 'communication-contacts__provider';
+        } else node('span', text, cell);
+      }
       const actions = node('td', undefined, tr);
-      button(row.account.capabilities.update && currentWritable ? 'Edit' : 'View', actions, () => openContact(row));
-      if (row.account.capabilities.delete && currentWritable) button('Delete', actions, () => deleteContact(row));
+      const group = node('div', undefined, actions); group.className = 'communication-contacts__actions';
+      iconButton(row.account.capabilities.update && currentWritable ? 'Edit' : 'View', currentWritable ? 'edit' : 'eye', group, () => openContact(row));
+      if (row.account.capabilities.delete && currentWritable) iconButton('Delete', 'trash', group, () => deleteContact(row));
       if (row.account.capabilities.moveSource && currentWritable && accounts.some(account => account.id !== row.account.id && account.capabilities.create)) {
-        button('Move…', actions, () => transfer(row));
+        iconButton('Move…', 'compare', group, () => transfer(row));
       }
     }
     if (!filtered.length) node('p', 'No contacts match the current filters.', content);
@@ -208,9 +260,84 @@ export function createContactsView(options = {}) {
       state.thenDirection = Number(search.thenDirection.value); state.page = 1; render();
     });
     node('p', 'Missing values sort last. Use Then by to order contacts with the same primary value.', sorting);
-    button('Refresh', controls, load);
-    if (accounts.some(account => account.capabilities.create)) button('New contact', controls, () => newContact());
-    if (typeof options.openAccounts === 'function') button('Manage connections', controls, options.openAccounts);
+    iconButton('Refresh', 'refresh', controls, load);
+    if (accounts.some(account => account.capabilities.create)) iconButton('New contact', 'plus', controls, () => newContact());
+    iconButton('Columns and layouts', 'grid', controls, layoutEditor);
+    if (typeof options.openAccounts === 'function') iconButton('Manage connections', 'connect', controls, options.openAccounts);
+  }
+  function layoutEditor() {
+    const panel = modal('Contacts columns and layouts'), draft = structuredClone(config), opened = dialog;
+    node('p', 'Drag a header edge or use its arrow keys to resize. Choose visible columns, their order and widths here. Save a named layout or make these columns your default.', panel);
+    const choices = node('div', undefined, panel), message = node('p', '', panel);
+    message.setAttribute('role', 'status');
+    const renderChoices = () => {
+      choices.replaceChildren();
+      const ordered = [...draft.columns.map(item => item.key), ...Object.keys(columnCatalog).filter(key => !draft.columns.some(item => item.key === key))];
+      ordered.forEach(key => {
+        const row = node('div', undefined, choices); row.className = 'communication-contacts__column-choice';
+        const enabled = node('input'); enabled.type = 'checkbox'; enabled.checked = draft.columns.some(item => item.key === key);
+        enabled.disabled = key === 'name'; labelled(columnCatalog[key][0], enabled, row);
+        enabled.addEventListener('change', () => {
+          draft.columns = enabled.checked ? [...draft.columns, { key, width: columnCatalog[key][1] }] : draft.columns.filter(item => item.key !== key);
+          renderChoices();
+        });
+        if (!enabled.checked) return;
+        const index = draft.columns.findIndex(item => item.key === key), column = draft.columns[index];
+        const width = node('input'); width.type = 'number'; width.min = '48'; width.max = '800'; width.value = String(column.width);
+        width.setAttribute('aria-label', columnCatalog[key][0] + ' width in pixels'); row.append(width);
+        width.addEventListener('input', () => { column.width = Number(width.value); });
+        for (const [step, label, icon] of [[-1, 'earlier', 'previous'], [1, 'later', 'next']]) {
+          const move = iconButton(`Move ${columnCatalog[key][0]} ${label}`, icon, row, () => {
+            [draft.columns[index], draft.columns[index + step]] = [draft.columns[index + step], draft.columns[index]]; renderChoices();
+          });
+          move.disabled = index + step < 0 || index + step >= draft.columns.length;
+        }
+      });
+    };
+    renderChoices();
+    const name = node('input'); name.maxLength = 48; labelled('Layout name', name, panel);
+    const saved = select('Saved layouts', [['', 'Choose layout'], ...draft.savedLayouts.map(item => [item.id, item.name])], panel);
+    iconButton('Apply saved layout', 'check', panel, () => {
+      const chosen = draft.savedLayouts.find(item => item.id === saved.value);
+      if (!chosen) { message.textContent = 'Choose a saved layout.'; return; }
+      draft.columns = structuredClone(chosen.columns); renderChoices();
+    });
+    iconButton('Delete saved layout', 'trash', panel, () => {
+      if (!saved.value) { message.textContent = 'Choose a saved layout.'; return; }
+      draft.savedLayouts = draft.savedLayouts.filter(item => item.id !== saved.value);
+      if (draft.defaultLayoutId === saved.value) draft.defaultLayoutId = '';
+      saved.querySelectorAll('option').forEach(item => { if (item.value === saved.value) item.remove(); });
+      saved.value = '';
+    });
+    const save = async mode => {
+      if (savingLayout) return;
+      try {
+        if (mode === 'named') {
+          if (!name.value.trim()) throw new Error('Enter a layout name.');
+          const existing = draft.savedLayouts.find(item => item.name === name.value.trim());
+          if (existing) existing.columns = structuredClone(draft.columns);
+          else draft.savedLayouts.push({ id: 'contacts-' + (options.randomUUID || (() => globalThis.crypto.randomUUID()))(), name: name.value.trim(), columns: structuredClone(draft.columns) });
+        }
+        if (mode === 'default') draft.defaultLayoutId = '';
+        const next = validateContactsConfig(draft);
+        if (mode === 'apply') { config = next; render(); closeDialog(); return; }
+        if (!options.onConfig) throw new Error('Account layout saving is unavailable on this surface.');
+        savingLayout = true; message.textContent = 'Saving layout to your account…';
+        if (await options.onConfig(next) !== true) throw new Error('Layout was not saved. Check the account settings notice, then reload before saving again.');
+        if (!running || dialog !== opened) return;
+        config = next; render(); closeDialog(); status.textContent = 'Contacts layout saved to your account.';
+      } catch (error) { if (dialog === opened) message.textContent = error.message; }
+      finally { savingLayout = false; }
+    };
+    const footer = node('div', undefined, panel); footer.className = 'communication-contacts__footer';
+    button('Apply columns', footer, () => void save('apply'));
+    iconButton('Save named layout', 'save', footer, () => void save('named'));
+    button('Save as default', footer, () => void save('default'));
+    button('Use selected layout by default', footer, () => {
+      const chosen = draft.savedLayouts.find(item => item.id === saved.value);
+      if (!chosen) { message.textContent = 'Choose a saved layout.'; return; }
+      draft.columns = structuredClone(chosen.columns); draft.defaultLayoutId = chosen.id; void save('selected');
+    });
   }
   async function load() {
     const current = ++generation;
@@ -290,7 +417,7 @@ export function createContactsView(options = {}) {
               labelled(name === 'value' ? 'Value' : name, input, row);
               input.addEventListener('input', () => { item[name] = input.value; });
             }
-            if (caps.update || !contact) button('Remove', row, () => { items.splice(index, 1); renderSection(); });
+            if (caps.update || !contact) iconButton('Remove', 'trash', row, () => { items.splice(index, 1); renderSection(); });
           });
           if ((caps.update || !contact) && items.length < caps.limits[key]) button('Add ' + CONTACT_FIELDS[key][0].toLowerCase(), group, () => {
             items.push(key === 'addresses' ? { label: caps.labels?.[key]?.[0] || '', street: '', city: '', region: '', postalCode: '', country: '' }
@@ -312,7 +439,7 @@ export function createContactsView(options = {}) {
     renderSection();
     if (!contact && !caps.create || contact && !caps.update) return;
     let attempted = false;
-    const save = button('Save', footer, async () => {
+    const save = iconButton('Save', 'save', footer, async () => {
       if (attempted) return;
       const data = Object.fromEntries(caps.fields.filter(key => contact
         ? JSON.stringify(draft[key] ?? (REPEATED.includes(key) ? [] : '')) !== JSON.stringify(original[key] ?? (REPEATED.includes(key) ? [] : ''))
@@ -422,6 +549,14 @@ export function createContactsView(options = {}) {
   }
   return {
     element,
+    configure(value) {
+      if (savingLayout || dialog) return false;
+      config = value ? validateContactsConfig(value) : { columns: defaultColumns(), savedLayouts: [], defaultLayoutId: '' };
+      const chosen = config.savedLayouts.find(item => item.id === config.defaultLayoutId);
+      if (chosen) config.columns = structuredClone(chosen.columns);
+      if (running) render();
+      return true;
+    },
     async start() { if (running) return; running = true; controller = new AbortController(); await load(); },
     stop() { running = false; generation++; controller?.abort(); closeDialog(); },
     clear() {
