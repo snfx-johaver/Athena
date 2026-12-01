@@ -363,12 +363,18 @@ test('grouped Admin UI reuses a discovered application and completes explicit de
   });
   const fs = require('node:fs');
   const raw = fs.readFileSync(require('node:path').join(__dirname, '..', 'public', 'js', 'communication', 'accountsAdmin.js'), 'utf8');
-  const dependency = "import('./appleAdmin.js?v=1')";
+  const dependency = "import('./appleAdmin.js?v=2')";
   assert.equal(raw.includes(dependency), true, 'test substitution targets only the unrelated child component');
   const stub = 'data:text/javascript,' + encodeURIComponent('export async function mountAppleAuthAdmin(){return {stop(){}}}');
   const identityUrl = 'data:text/javascript;base64,' + Buffer.from(fs.readFileSync(
     require('node:path').join(__dirname, '..', 'public', 'js', 'frost', 'identity.js'), 'utf8')).toString('base64');
+  const iconsUrl = 'data:text/javascript;base64,' + Buffer.from(fs.readFileSync(
+    require('node:path').join(__dirname, '..', 'public', 'js', 'frost', 'widgetIcons.js'), 'utf8')).toString('base64');
+  const uiUrl = 'data:text/javascript;base64,' + Buffer.from(fs.readFileSync(
+    require('node:path').join(__dirname, '..', 'public', 'js', 'communication', 'adminUi.js'), 'utf8')
+    .replace(/'\.\.\/frost\/widgetIcons\.js\?v=\d+'/, JSON.stringify(iconsUrl))).toString('base64');
   const source = raw.replace(dependency, `import(${JSON.stringify(stub)})`)
+    .replace(/'\.\/adminUi\.js\?v=\d+'/, JSON.stringify(uiUrl))
     .replace(/'\.\.\/frost\/identity\.js\?v=\d+'/, JSON.stringify(identityUrl));
   const { mountAccountsAdmin } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   let reuse = 0, polls = 0;
@@ -389,7 +395,14 @@ test('grouped Admin UI reuses a discovered application and completes explicit de
       return json(await hub.status());
     } });
   const button = text => host.querySelectorAll('button').find(element => element.textContent === text);
-  button('Reuse this existing application').fire('click');
+  const setups = host.querySelectorAll('.communication-admin-details');
+  assert.equal(setups.every(details => !details.open), true, 'setup starts collapsed');
+  assert.equal(host.querySelectorAll('button').every(element => element.classList.contains('btn')), true);
+  const help = host.querySelector('.report-field-help');
+  assert.equal(help.querySelector('summary').textContent, '?', 'reuse the standard help icon');
+  assert.equal(host.querySelectorAll('a').every(link => link.closest('.report-field-help')), true,
+    'external setup links belong in help, not the main form');
+  button('Use application').fire('click');
   await settle();
   assert.equal(reuse, 1);
   const flow = host.querySelector('select');
@@ -400,12 +413,12 @@ test('grouped Admin UI reuses a discovered application and completes explicit de
   await settle();
   assert.equal(host.textContent.includes('ABCD-EFGH'), true);
   assert.equal(host.querySelectorAll('a').some(link => link.href === 'https://microsoft.com/devicelogin'), true);
-  button('Check completed Microsoft consent').fire('click');
+  button('Check connection').fire('click');
   await settle();
   assert.equal(host.textContent.includes('Microsoft consent is pending'), true);
-  button('Check completed Microsoft consent').fire('click');
+  button('Check connection').fire('click');
   await settle();
-  assert.equal(host.textContent.includes('connected with the existing application registration'), true);
+  assert.equal(host.textContent.includes('Microsoft personal account connected.'), true);
   assert.equal(polls, 2);
   view.stop();
 });

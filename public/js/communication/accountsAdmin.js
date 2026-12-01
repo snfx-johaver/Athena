@@ -6,21 +6,22 @@ const OPTIONS = { google: ['calendar', 'contacts', 'mail'], microsoft: ['calenda
 
 export async function mountAccountsAdmin(host, options = {}) {
   const document = host.ownerDocument;
+  const ui = communicationAdminUi(document, options);
   const request = options.fetch || globalThis.fetch.bind(globalThis);
   const endpoint = options.endpoint || ENDPOINT;
   let stopped = false;
   let state;
   const root = document.createElement('section');
   root.className = 'communication-accounts-admin';
-  const heading = document.createElement('h3');
-  heading.textContent = 'Connected personal accounts';
-  const note = document.createElement('p');
-  note.textContent = assistantText('Reuse existing application registrations where supported; connect only to grant selected services. Athena stores its provider credentials encrypted in the Admin database. Frost tools/widgets use these same services through OpenClaw. Native tokens are never imported or changed.');
+  const heading = ui.title(root, 'Personal accounts', 'connect', 'h3');
+  ui.help(heading, 'Personal accounts', assistantText('Connect once for Calendar, Contacts, Email and To Do. Credentials are encrypted in Athena; Frost uses the same services through OpenClaw. Existing native tokens stay unchanged. Only personal accounts are supported.'));
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
   status.setAttribute('aria-live', 'polite');
   const content = document.createElement('div');
-  root.append(heading, note, status, content);
+  status.className = 'communication-admin-status';
+  content.className = 'communication-admin-grid';
+  root.append(status, content);
   host.replaceChildren(root);
   async function api(path, method = 'GET', value) {
     const headers = { ...(await options.headers?.()), ...(value === undefined ? {} : { 'Content-Type': 'application/json' }) };
@@ -40,17 +41,11 @@ export async function mountAccountsAdmin(host, options = {}) {
     return element;
   }
   function field(form, label, name, value = '', type = 'text') {
-    const wrapper = node('label', label, form);
-    const input = node('input', '', wrapper);
-    input.name = name;
-    input.type = type;
-    input.value = value;
-    input.autocomplete = type === 'password' ? 'new-password' : 'off';
-    input.maxLength = type === 'password' ? 8192 : 254;
-    return input;
+    return ui.field(form, label, name, value, type);
   }
-  function button(parent, label, action) {
+  function button(parent, label, action, icon = 'save', variant = '') {
     const element = node('button', label, parent);
+    ui.action(element, label, icon, variant);
     element.type = 'button';
     element.addEventListener('click', async () => {
       element.disabled = true;
@@ -63,15 +58,20 @@ export async function mountAccountsAdmin(host, options = {}) {
   }
   function capabilityInputs(form, provider, selected = OPTIONS[provider]) {
     const group = node('fieldset', '', form);
-    node('legend', provider === 'apple' ? 'Enable supported iCloud services'
-      : 'Enable supported services (read/write consent)', group);
+    group.className = 'communication-services';
+    const legend = node('legend', 'Services', group);
+    ui.help(legend, 'Service permissions', provider === 'apple'
+      ? 'Select the iCloud services to enable. Modern Reminders, calls and messaging are not supported.'
+      : 'Connect to approve read/write access for the selected services. Selecting a service is not proof of consent or connectivity.');
     const fields = OPTIONS[provider].map(capability => {
       const wrapper = node('label', '', group);
       const input = node('input', '', wrapper);
       input.type = 'checkbox';
       input.value = capability;
       input.checked = selected.includes(capability);
-      wrapper.append(document.createTextNode(SERVICES[capability]));
+      const serviceIcon = { calendar: 'calendar', contacts: 'contacts', mail: 'mail', todo: 'todo' }[capability];
+      const label = ui.title(wrapper, SERVICES[capability], serviceIcon, 'span');
+      label.className = 'communication-service-label';
       return input;
     });
     return () => fields.filter(input => input.checked).map(input => input.value);
@@ -89,22 +89,24 @@ export async function mountAccountsAdmin(host, options = {}) {
         throw new Error('Invalid Microsoft device verification URL');
       }
       const panel = node('section', '', content);
-      node('h4', 'Authorize the existing Microsoft application', panel);
-      node('p', 'Sign in with your personal Microsoft account. Enter only the code shown here, for this connection you just requested. This grants selected services to the existing registration; it does not change the native connection.', panel);
+      panel.className = 'communication-admin-card communication-admin-wide';
+      ui.title(panel, 'Microsoft consent', 'lock');
+      node('p', 'Sign in with your personal account. Enter this code only for the connection you just requested.', panel);
       const code = node('strong', device.userCode, panel);
       code.setAttribute('aria-label', 'Microsoft verification code');
-      const link = node('a', 'Open Microsoft verification', panel);
+      const link = node('a', '', panel);
+      ui.action(link, 'Sign in to Microsoft', 'connect', 'primary');
       link.href = verification.href; link.target = '_blank'; link.rel = 'noopener noreferrer';
-      node('p', 'After completing Microsoft consent, return here and check the connection. No new application key is required when the existing registration supports this flow.', panel);
-      button(panel, 'Check completed Microsoft consent', async () => {
+      button(panel, 'Check connection', async () => {
         const checked = await api('/oauth/' + provider + '/poll', 'POST', {});
         if (checked.status === 'complete') {
           panel.remove();
           await refresh();
-          status.textContent = 'Personal Microsoft account connected with the existing application registration.';
+          status.textContent = 'Microsoft personal account connected.';
         } else status.textContent = 'Microsoft consent is pending. Complete sign-in, then check again after '
           + String(checked.retryAfter || device.interval) + ' seconds.';
-      });
+      }, 'refresh');
+      ui.enhance(panel);
       panel.scrollIntoView?.({ block: 'nearest' });
       return;
     }
@@ -114,20 +116,22 @@ export async function mountAccountsAdmin(host, options = {}) {
     (options.window || globalThis.window).location.assign(url.href);
   }
   function appleForm(parent, account) {
-    const details = node('details', '', parent);
-    node('summary', account ? 'Edit Apple account' : 'Connect an iCloud account', details);
+    const details = ui.disclosure(parent, account ? 'Edit connection' : 'Connect iCloud');
     const form = node('form', '', details);
     form.addEventListener('submit', event => event.preventDefault());
     const label = field(form, 'Account label', 'label', account?.label || '');
     const username = field(form, 'Apple Account email', 'username', account?.username || '', 'email');
-    const password = field(form, account ? 'New app-specific password (blank keeps saved password)' : 'App-specific password',
+    const password = field(form, account ? 'App password (saved)' : 'App-specific password',
       'password', '', 'password');
     password.placeholder = 'xxxx-xxxx-xxxx-xxxx';
-    const addressBook = field(form, 'CardDAV address book URL (optional; otherwise discover)', 'addressBookUrl', account?.addressBookUrl || '', 'url');
+    const advanced = ui.disclosure(form, 'Advanced');
+    const addressBook = field(advanced, 'Address book URL (optional)', 'addressBookUrl', account?.addressBookUrl || '', 'url');
     addressBook.maxLength = 2048;
     const capabilities = capabilityInputs(form, 'apple', account?.capabilities);
-    node('p', 'Requires Apple Account two-factor authentication and an app-specific password from account.apple.com. Never enter your main Apple Account password. Sign in with Apple does not grant iCloud access. Modern Reminders, calls and messaging are not available through this connection.', form);
-    button(form, account ? 'Save Apple account' : 'Save iCloud connection', async () => {
+    const assistance = ui.title(form, 'App password required', 'lock', 'span');
+    ui.help(assistance, 'iCloud connection', 'Use an app-specific password with Apple two-factor authentication, never your main Apple password. A blank password keeps the saved one. Website sign-in is separate from iCloud access.',
+      [['Apple account', 'https://account.apple.com/']]);
+    button(form, account ? 'Save connection' : 'Connect iCloud', async () => {
       const secret = password.value;
       password.value = '';
       await api('/apple', 'PUT', {
@@ -137,48 +141,57 @@ export async function mountAccountsAdmin(host, options = {}) {
       });
       status.textContent = 'Apple settings saved. Service availability is verified when used.';
       await refresh();
-    });
+    }, 'connect', 'primary');
   }
   function render() {
     content.replaceChildren();
     for (const provider of ['google', 'microsoft']) {
-      const section = node('section', '', content);
-      node('h4', LABELS[provider], section);
       const settings = state.providers[provider];
-      node('p', settings.reuseNote || 'Reuse an existing application registration where available; reconnect only to grant service consent.', section);
-      if (settings.reuseDiscovery && settings.reuseDiscovery !== 'available') {
-        node('p', 'Some supported application sources could not be inspected. Existing connections are unchanged; no secret extraction or fallback registration was attempted.', section);
-      }
-      for (const source of settings.reusableApplications || []) {
-        const reuse = node('div', '', section);
-        node('strong', source.label, reuse);
-        node('p', 'Source: ' + source.source + ' · Client ID: ' + source.clientId + ' · ' + source.status, reuse);
-        for (const prerequisite of source.prerequisites || []) node('p', prerequisite, reuse);
-        const use = button(reuse, 'Reuse this existing application', async () => {
-          await api('/providers/' + provider, 'PUT', { sourceId: source.sourceId });
-          await refresh();
-          status.textContent = source.flow === 'device-code'
-            ? 'Existing public application selected. Its client ID is pinned in Athena; native discovery is not required for provider operations. Connect to grant selected services.'
-            : 'Existing application secret reference selected. Connect to grant selected services; no native tokens were copied or changed.';
-        });
-        use.disabled = source.usable !== true;
-        if (!source.usable) node('p', 'The source does not expose a supported application-secret reference. Supply the existing web client secret below if available; Athena will not extract native secrets.', reuse);
-      }
+      const configured = !!settings.clientId || !!settings.sourceId;
+      const { element: section, heading: providerHeading } = ui.card(content, LABELS[provider],
+        provider === 'google' ? 'connect' : 'grid', configured ? 'Application saved' : 'Setup required');
+      ui.help(providerHeading, LABELS[provider], provider === 'microsoft'
+        ? 'Use an existing personal-account application. Device code needs public-client flows, but no secret or redirect. Web authorization needs the exact redirect and existing secret. Organization accounts are not supported.'
+        : 'Use an existing web OAuth client and secret. Enable Calendar, People and Gmail APIs for selected services. Add the exact redirect below. Workspace accounts are not supported; Google verification may be required.',
+      [[provider === 'google' ? 'Google Cloud setup' : 'Microsoft application setup',
+        provider === 'google' ? 'https://console.cloud.google.com/apis/credentials' : 'https://entra.microsoft.com/']]);
       const form = node('form', '', section);
       form.addEventListener('submit', event => event.preventDefault());
-      if (settings.sourceId) node('p', settings.flow === 'device-code'
-        ? 'Selected public application: ' + settings.sourceId + '. Client ID is pinned locally; native outages or registration changes do not switch Athena to another application.'
-        : 'Selected reference: ' + settings.sourceId
-          + '. Use its reuse button to retain the reference. Manual configuration below never copies a referenced secret.', form);
-      const clientId = field(form, 'OAuth client ID', 'clientId', settings.clientId);
+      const setup = ui.disclosure(form, 'Application setup');
+      if (settings.reuseDiscovery && settings.reuseDiscovery !== 'available') {
+        node('p', 'Application discovery incomplete. Existing connections are unchanged.', setup).className = 'form-hint';
+      }
+      if (settings.reuseNote) {
+        const info = ui.title(setup, 'Existing application', 'info', 'span');
+        ui.help(info, 'Application discovery', settings.reuseNote);
+      }
+      for (const source of settings.reusableApplications || []) {
+        const reuse = node('div', '', setup);
+        reuse.className = 'communication-reuse';
+        node('strong', source.label, reuse);
+        ui.help(reuse, 'Reuse ' + source.label, 'Source: ' + source.source + '. Client ID: ' + source.clientId
+          + '. ' + source.status + '. ' + (source.prerequisites || []).join(' '));
+        const use = button(reuse, 'Use application', async () => {
+          await api('/providers/' + provider, 'PUT', { sourceId: source.sourceId });
+          await refresh();
+          status.textContent = 'Application selected. Connect to approve services.';
+        }, 'connect');
+        use.disabled = source.usable !== true;
+        if (!source.usable) node('p', 'Existing client secret required. Native secrets are not imported.', reuse);
+      }
+      if (settings.sourceId) node('p', 'Selected application: ' + settings.sourceId, setup).className = 'form-hint';
+      const clientId = field(setup, 'Client ID', 'clientId', settings.clientId);
       const clientSecret = field(form, settings.clientSecretConfigured && !settings.sourceId
-        ? 'Client secret (saved; blank keeps it)' : 'Client secret', 'clientSecret', '', 'password');
+        ? 'Client secret (saved)' : 'Client secret', 'clientSecret', '', 'password');
+      setup.append(clientSecret.parentElement);
       let flow;
       if (provider === 'microsoft') {
-        const wrapper = node('label', 'Authorization for this existing registration', form);
+        const wrapper = node('label', 'Sign-in method', setup);
+        wrapper.className = 'form-group';
         flow = node('select', '', wrapper);
-        for (const [value, label] of [['device-code', 'Public-client/device-code (no client secret)'],
-          ['authorization-code', 'Existing confidential web client (client secret required)']]) {
+        flow.className = 'input';
+        for (const [value, label] of [['device-code', 'Device code'],
+          ['authorization-code', 'Web authorization']]) {
           const option = node('option', label, flow);
           option.value = value;
         }
@@ -187,59 +200,67 @@ export async function mountAccountsAdmin(host, options = {}) {
         flow.addEventListener('change', showSecret);
         showSecret();
       }
-      node('p', settings.redirectUri ? 'Register this exact redirect URI: ' + settings.redirectUri
-        : settings.oauthOriginError, form);
-      node('p', provider === 'microsoft'
-        ? 'Prefer the existing registration. Device-code needs personal-account support and public-client flows enabled, but no client secret or new redirect. Confidential web flow needs the displayed redirect URI and the existing app secret. Organization accounts are rejected.'
-        : 'Prefer an existing Google web OAuth client and secret. Add the displayed redirect URI and enable Calendar, People and Gmail APIs for selected services if missing. Workspace accounts are not accepted; sensitive/restricted scopes may require Google verification.', form);
-      button(form, 'Save ' + LABELS[provider] + ' application', async () => {
+      if (settings.redirectUri) {
+        const redirect = field(setup, 'Redirect URI', 'redirectUri', settings.redirectUri, 'url');
+        redirect.readOnly = true; redirect.maxLength = 2048;
+      } else if (settings.oauthOriginError) node('p', settings.oauthOriginError, setup).setAttribute('role', 'status');
+      button(setup, 'Save application', async () => {
         const secret = clientSecret.value;
         clientSecret.value = '';
         await api('/providers/' + provider, 'PUT', { clientId: clientId.value, clientSecret: secret,
           ...(flow ? { flow: flow.value } : {}) });
         await refresh();
-        status.textContent = 'Application settings saved. Connect or reconnect to grant service consent.';
-      });
+        status.textContent = 'Application saved. Connect to approve services.';
+      }, 'save', 'primary');
       const capabilities = capabilityInputs(form, provider);
-      const connect = button(form, 'Connect ' + LABELS[provider], () => begin(provider, capabilities()));
-      connect.disabled = settings.flow !== 'device-code' && !settings.redirectUri;
+      const connect = button(form, 'Connect ' + LABELS[provider], () => begin(provider, capabilities()), 'connect', 'primary');
+      connect.disabled = !configured || settings.flow !== 'device-code' && !settings.redirectUri;
     }
-    const appleSection = node('section', '', content);
-    node('h4', LABELS.apple, appleSection);
+    const { element: appleSection, heading: appleHeading } = ui.card(content, LABELS.apple, 'cloud',
+      state.accounts.some(account => account.provider === 'apple') ? 'Connection saved' : 'Setup required');
+    ui.help(appleHeading, 'Apple iCloud', 'One app-specific password for Calendar, Contacts and iCloud Mail. This does not enable website sign-in.',
+      [['Apple account', 'https://account.apple.com/']]);
     appleForm(appleSection);
     const list = node('section', '', content);
-    node('h4', 'Configured connections', list);
-    if (!state.accounts.length) node('p', 'No Athena provider accounts are configured. Legacy OpenClaw connections remain unchanged.', list);
+    list.className = 'communication-admin-wide';
+    node('h4', 'Connections', list);
+    if (!state.accounts.length) node('p', 'No connected accounts.', list).className = 'form-hint';
     for (const account of state.accounts) {
       const row = node('article', '', list);
+      row.className = 'communication-account-row';
       node('h5', account.label + ' — ' + LABELS[account.provider], row);
       node('p', (account.enabled ? 'Enabled' : 'Disabled') + ' · '
-        + account.capabilities.map(value => SERVICES[value]).join(', ') + ' · Saved configuration, not a live health check', row);
+        + account.capabilities.map(value => SERVICES[value]).join(', '), row);
+      ui.help(row, 'Connection status', 'Saved settings only, not a live health check. Reconnect to change provider consent. Disconnect removes Athena credentials, not provider data or provider-side consent.');
       if (account.provider === 'apple') appleForm(row, account);
       else {
         const settings = state.providers[account.provider];
-        const reconnect = button(row, 'Reconnect (same account)', () => begin(account.provider, account.capabilities, account.id));
+        const reconnect = button(row, 'Reconnect', () => begin(account.provider, account.capabilities, account.id), 'refresh');
         reconnect.disabled = settings.flow !== 'device-code' && !settings.redirectUri;
       }
       button(row, account.enabled ? 'Disable' : 'Enable', async () => {
         await api('/' + encodeURIComponent(account.id), 'PATCH', { enabled: !account.enabled });
         await refresh();
       });
-      button(row, 'Disconnect from Athena', async () => {
+      button(row, 'Disconnect', async () => {
         const confirm = options.confirm || (message => (options.window || globalThis.window).confirm(message));
         if (!await confirm('Disconnect ' + account.label + ' from Athena? This removes its saved credentials, not provider data.')) return;
         await api('/' + encodeURIComponent(account.id), 'DELETE');
         await refresh();
-      });
+      }, 'trash', 'danger');
     }
+    ui.enhance(root);
   }
   try { await refresh(); } catch (error) { status.textContent = error.message; }
   const appleAuthHost = document.createElement('div');
   root.append(appleAuthHost);
-  const { mountAppleAuthAdmin } = await import('./appleAdmin.js?v=1');
+  const { mountAppleAuthAdmin } = await import('./appleAdmin.js?v=2');
   const appleAuth = await mountAppleAuthAdmin(appleAuthHost, { ...options,
     endpoint: options.appleAuthEndpoint || '/api/admin/communication/apple-auth' });
+  ui.enhance(root);
   return { refresh, stop() { stopped = true; appleAuth.stop(); root.remove(); } };
 }
 import { assistantText } from '../frost/identity.js?v=4';
+
+import { communicationAdminUi } from './adminUi.js?v=1';
 

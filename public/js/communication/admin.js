@@ -1,35 +1,44 @@
+import { communicationAdminUi } from './adminUi.js?v=1';
+
 export async function mountCommunicationAdmin(host, options) {
   const doc = host.ownerDocument;
+  const ui = communicationAdminUi(doc, options);
+  host.classList.add('communication-admin');
   const accounts = doc.createElement('div');
   const providers = doc.createElement('div');
   const legacyTodo = doc.createElement('details');
   const legacyTodoSummary = doc.createElement('summary');
-  legacyTodoSummary.textContent = 'Existing native To Do connection';
+  legacyTodo.className = 'integration-details';
+  legacyTodoSummary.textContent = 'Legacy To Do';
   const legacyTodoNote = doc.createElement('p');
-  legacyTodoNote.textContent = 'Keep an existing OpenClaw connection unchanged, or select its application in the shared account setup above. Shared-account pages and widgets use the same selected account; the original native connection remains available when no shared account is selected.';
+  legacyTodoNote.textContent = 'Used when no shared account is selected. Existing native credentials stay unchanged.';
   legacyTodo.append(legacyTodoSummary, legacyTodoNote);
   const legacyTodoTemplate = doc.getElementById('widget-microsoft-todo-settings-template');
   if (legacyTodoTemplate) legacyTodo.append(legacyTodoTemplate.content.cloneNode(true));
   const native = doc.createElement('details');
   const nativeSummary = doc.createElement('summary');
-  nativeSummary.textContent = assistantText('Shared Frost widget connection');
+  native.className = 'integration-details';
+  nativeSummary.textContent = assistantText('Frost widget bridge');
   const nativeNote = doc.createElement('p');
-  nativeNote.textContent = assistantText('Pages use Athena services directly; Frost widgets reach the same accounts through the stock OpenClaw plugin snfx-communication. Reuse existing provider registrations and connections where supported. This bridge credential is generated locally, not a new Google or Microsoft API key. Rotation revokes the previous bridge connection.');
+  nativeNote.textContent = assistantText('Connect Frost widgets to the same accounts. Rotation revokes the previous bridge credential.');
   const nativeState = doc.createElement('p');
   nativeState.setAttribute('role', 'status');
   const nativeForm = doc.createElement('form');
   const nativeLabel = doc.createElement('label');
   nativeLabel.textContent = 'Type ROTATE NATIVE COMMUNICATION BRIDGE to generate a private bridge credential';
   const nativeConfirmation = doc.createElement('input');
+  nativeLabel.className = 'form-group'; nativeConfirmation.className = 'input';
   nativeConfirmation.autocomplete = 'off'; nativeConfirmation.required = true;
   nativeLabel.append(nativeConfirmation);
   const rotate = doc.createElement('button');
-  rotate.type = 'submit'; rotate.className = 'btn btn-secondary'; rotate.textContent = 'Generate / rotate bridge credential';
+  rotate.type = 'submit'; ui.action(rotate, 'Rotate bridge key', 'refresh');
   const privateConfig = doc.createElement('textarea');
   privateConfig.readOnly = true; privateConfig.hidden = true; privateConfig.rows = 7;
+  privateConfig.className = 'input';
   privateConfig.autocomplete = 'off'; privateConfig.setAttribute('aria-label', 'Private OpenClaw plugin configuration, shown once');
   nativeForm.append(nativeLabel, rotate, privateConfig);
   native.append(nativeSummary, nativeNote, nativeState, nativeForm);
+  ui.help(native, 'Widget bridge', assistantText('Pages use Athena directly; Frost widgets use the snfx-communication OpenClaw plugin. Save the generated private configuration in the existing native plugin. This is a local bridge credential, not a provider API key. Enable communication_read only for the authorized personal agent; writes still require human review.'));
   async function bridge(path = '', value) {
     const response = await fetch('/api/admin/communication/bridge' + path, {
       method: value ? 'POST' : 'GET', credentials: 'same-origin', cache: 'no-store',
@@ -51,10 +60,11 @@ export async function mountCommunicationAdmin(host, options) {
     finally { rotate.disabled = false; }
   });
   bridge().then(result => {
-    nativeState.textContent = result.configured ? 'A private bridge credential is configured. This does not verify the native plugin connection.'
-      : 'The shared native bridge is not configured. Existing native connections are unchanged.';
+    nativeState.textContent = result.configured ? 'Bridge key saved. Native connection not verified.'
+      : 'Bridge setup required. Existing connections are unchanged.';
   }).catch(error => { nativeState.textContent = error.message; });
   const maintenance = doc.createElement('details');
+  maintenance.className = 'integration-details';
   const summary = doc.createElement('summary');
   summary.textContent = 'Retire old Nexus reports permanently';
   const explanation = doc.createElement('p');
@@ -63,6 +73,7 @@ export async function mountCommunicationAdmin(host, options) {
   const label = doc.createElement('label');
   label.textContent = 'Type PERMANENTLY REMOVE NEXUS WORK HISTORY to confirm';
   const confirmation = doc.createElement('input');
+  label.className = 'form-group'; confirmation.className = 'input';
   confirmation.required = true;
   confirmation.autocomplete = 'off';
   label.append(confirmation);
@@ -93,11 +104,11 @@ export async function mountCommunicationAdmin(host, options) {
     } finally { submit.disabled = false; }
   });
   try {
-    const { mountAccountsAdmin } = await import('./accountsAdmin.js?v=1');
+    const { mountAccountsAdmin } = await import('./accountsAdmin.js?v=2');
     await mountAccountsAdmin(accounts, options);
   } catch (error) { accounts.textContent = 'Account setup could not be loaded: ' + error.message; }
   try {
-    const { mountCommunicationProvidersAdmin } = await import('./providersAdmin.js?v=1');
+    const { mountCommunicationProvidersAdmin } = await import('./providersAdmin.js?v=2');
     await mountCommunicationProvidersAdmin(providers, options);
   } catch (error) { providers.textContent = 'Native provider setup could not be loaded: ' + error.message; }
   if (legacyTodoTemplate) {
@@ -106,6 +117,7 @@ export async function mountCommunicationAdmin(host, options) {
       mountMicrosoftTodoAdmin(legacyTodo, options.headers);
     } catch (error) { legacyTodoNote.textContent = 'Existing native To Do setup could not be loaded: ' + error.message; }
   }
+  ui.enhance(host);
 }
 import { assistantText } from '../frost/identity.js?v=4';
 

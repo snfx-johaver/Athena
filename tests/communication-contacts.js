@@ -159,6 +159,18 @@ test('CardDAV discovery validates DAV response shapes, permits only iCloud redir
   await assert.rejects(discoverAppleCollection({ credential: { username: 'u', appSpecificPassword: 'p' }, assertCurrent: current,
     fetchImpl: async () => new Response(null, { status: 302, headers: { location: 'https://evil.test/' } }) }), /invalid-carddav-url/);
 });
+test('CardDAV decodes XML numeric references once before parsing embedded vCards', async () => {
+  for (const carriageReturn of ['&#13;', '&#xD;']) {
+    const encoded = `BEGIN:VCARD${carriageReturn}\nVERSION:3.0${carriageReturn}\nFN:Zo&#235; &amp; Co${carriageReturn}\nNOTE:Literal &amp;#13;${carriageReturn}\nEND:VCARD${carriageReturn}\n`;
+    const apple = createProvider({ account: { provider: 'apple', addressBookUrl: appleUrl, writable: true },
+      credential: { username: 'u', appSpecificPassword: 'p' }, assertCurrent: current,
+      fetchImpl: async () => new Response(`<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav"><d:response><d:href>u.vcf</d:href><d:propstat><d:prop><d:getetag>"a1"</d:getetag><c:address-data>${encoded}</c:address-data></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>`, { status: 207 }) });
+    const result = await apple.list();
+    assert.equal(result.contacts.length, 1);
+    assert.equal(result.contacts[0].data.displayName, 'Zo\u00eb & Co');
+    assert.equal(result.contacts[0].data.notes, 'Literal &#13;');
+  }
+});
 test('provider pagination is explicit and refuses continuation exfiltration or partial CardDAV reports', async () => {
   let calls = 0;
   const microsoft = createProvider({ account: { provider: 'microsoft', writable: true }, credential: { accessToken: 'secret' }, assertCurrent: current,

@@ -7,7 +7,13 @@ their thin adapter calls the **same Athena services**, not a second set of
 credentials or provider clients. Direct pages do not require a separate native
 provider account.
 
-Enable the relevant modules and use **Admin → Communication → Accounts**.
+Enable the relevant modules and use **Admin → Integrations → Communication**.
+Provider cards show selected services and connection state. Expand **Application
+setup** for Google/Microsoft credentials, **Connect iCloud** for its app password,
+or **Configure sign-in** for Apple website login. The standard **?** controls
+contain setup guidance and provider-console links. Service selections still
+require provider consent; a saved application or permission grant is not a
+verified live connection.
 Connections are opt-in. **Reuse existing application registrations first**:
 Admin identifies supported configuration sources and their precise missing
 prerequisites. Existing OpenClaw accounts/tokens are neither copied nor modified.
@@ -164,7 +170,8 @@ collection can be configured; otherwise Contacts discovers it.
   responses are rejected, not reported as an empty success. Unconfirmed writes
   are never retried automatically; inspect provider state before repeating one.
 - Contacts: HTTPS CardDAV through the shared Contacts service, with its own
-  verified action/precondition capabilities.
+  verified action/precondition capabilities. XML numeric character references
+  are decoded once before parsing embedded vCards, including encoded CRLF.
 - Mail: the shared Mail service uses `imap.mail.me.com:993` with TLS and
   `smtp.mail.me.com:587` with required STARTTLS. SMTP uses the full iCloud Mail
   address. The Apple Account must actually have iCloud Mail enabled; arbitrary

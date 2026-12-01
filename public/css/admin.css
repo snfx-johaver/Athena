@@ -5253,6 +5253,72 @@ input:checked + .toggle-slider--auth {
 }
 
 /* Shared action states: default, disabled, save and destructive. */
+.communication-admin { display: grid; gap: 24px; }
+.communication-admin-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr));
+  gap: 16px;
+  align-items: start;
+}
+.communication-admin-wide { grid-column: 1 / -1; }
+.communication-admin-card {
+  min-width: 0;
+  padding: 20px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg3);
+}
+.communication-admin-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.communication-admin-heading > :is(h3, h4, span) {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+.communication-admin svg { flex: 0 0 auto; width: 18px; height: 18px; }
+.communication-admin .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin: 6px 6px 6px 0; }
+.communication-admin :is(form, label, details) { min-width: 0; }
+.communication-admin .form-group { display: grid; gap: 8px; margin: 14px 0; }
+.communication-admin .input { width: 100%; min-width: 0; box-sizing: border-box; }
+.communication-admin [hidden] { display: none !important; }
+.communication-admin input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--accent); flex: 0 0 auto; }
+.communication-admin .communication-state {
+  color: var(--muted);
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
+}
+.communication-admin-status:empty { display: none; }
+.communication-admin :is(p, li, dd) { line-height: 1.5; overflow-wrap: anywhere; }
+.communication-admin :is([role="status"], .communication-admin-status) { margin: 12px 0; }
+.communication-admin .report-field-help p { margin: 0 0 10px; }
+.communication-admin-details { margin: 14px 0; }
+.communication-services { display: flex; flex-wrap: wrap; gap: 8px; border: 0; padding: 0; margin: 18px 0; }
+.communication-services legend { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.communication-services > label, .communication-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+.communication-services > label:has(:checked) { border-color: var(--accent); }
+.communication-service-label > span { display: inline-flex; align-items: center; gap: 6px; }
+.communication-reuse { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 14px 0; }
+.communication-account-row { padding: 16px 0; border-top: 1px solid var(--border); }
+.communication-permissions { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; margin: 14px 0; }
+.communication-permissions dd { margin: 0; }
+@media (max-width: 640px) {
+  .communication-admin-card { padding: 16px; }
+  .communication-admin .btn { max-width: 100%; white-space: normal; }
+}
+
 .btn,
 .btn-secondary,
 .btn-accent,
