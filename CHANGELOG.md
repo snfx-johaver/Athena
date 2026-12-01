@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.83.2](https://github.com/snfx-johaver/Athena/compare/v5.83.1...v5.83.2) (2026-12-01)
+
+
+### Fixed
+
+* **admin:** keep headers plain and move Identity save to the top ([4033a93](https://github.com/snfx-johaver/Athena/commit/4033a93a42c28f125ae629627a4ea309fa0674f7))
+
 ## [5.83.1](https://github.com/snfx-johaver/Athena/compare/v5.83.0...v5.83.1) (2026-12-01)
 
 
