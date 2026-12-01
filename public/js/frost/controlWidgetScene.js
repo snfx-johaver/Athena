@@ -297,8 +297,11 @@ function createEngine() {
     const particleGeometry = new THREE.BufferGeometry();
     particleGeometry.setAttribute('position', new THREE.BufferAttribute(particlePositions, 3));
     particleGeometry.setAttribute('color', new THREE.BufferAttribute(particleColors, 3));
+    const prominent = entry.kind === 'network' || entry.kind === 'frost-awareness';
     const particles = new THREE.Points(particleGeometry, new THREE.PointsMaterial({ map: glowTexture, vertexColors: true,
-      size: .11, transparent: true, opacity: .85, blending: THREE.AdditiveBlending, depthWrite: false }));
+      // Orthographic points use screen pixels, not the scene's world units.
+      size: prominent ? 10 : .11, sizeAttenuation: !prominent,
+      transparent: true, opacity: prominent ? .95 : .85, blending: THREE.AdditiveBlending, depthWrite: false }));
     particles.frustumCulled = false;
     scene.add(particles);
     entry.particles = particles;
@@ -332,15 +335,16 @@ function createEngine() {
       // The constellation is decorative, never a packet/action/usage rate.
       entry.particles.geometry.setDrawRange(0, count);
       const positions = entry.particles.geometry.attributes.position;
+      const prominent = entry.kind === 'network' || entry.kind === 'frost-awareness';
       for (let i = 0; i < count; i++) {
         const phase = (i / Math.max(1, count) + motion * .07) % 1;
         if (entry.chargeCurve && i < count / 4) {
           const point = entry.chargeCurve.getPoint(1 - phase);
           positions.setXYZ(i, point.x, point.y, point.z);
         } else {
-          const speed = entry.quality === 'cinematic' ? .85 : .4;
+          const speed = prominent ? entry.quality === 'cinematic' ? 1.35 : 1 : entry.quality === 'cinematic' ? .85 : .4;
           const angle = i * 2.39996 + motion * speed;
-          const radius = .5 + ((i * .618034) % 1) * 1.28 + Math.sin(motion + i) * .08;
+          const radius = .5 + ((i * .618034) % 1) * 1.28 + Math.sin(motion + i) * (prominent ? .18 : .08);
           const vehicle = entry.kind === 'audi';
           positions.setXYZ(i, Math.cos(angle) * radius, vehicle ? -.8 + Math.sin(motion * speed + i) * .17 : Math.sin(angle) * radius * .58,
             vehicle ? Math.sin(angle) * radius * .5 : -.45 + Math.sin(i * 1.7) * .3);

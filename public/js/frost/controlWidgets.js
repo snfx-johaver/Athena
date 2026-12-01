@@ -1,4 +1,4 @@
-import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=4';
+import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=5';
 import { getVisualMode } from './visualMode.js?v=1';
 import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=4';
 import { assistantText } from './identity.js?v=4';
@@ -86,15 +86,15 @@ export async function mountControlWidget(host, signal, id) {
   const anchors = node('div', 'frost-control-anchors');
   const sceneHost = node('div', 'frost-control-scene');
   graphic.append(sceneHost, anchors);
-  const visualNote = node('span', 'frost-control-visual-note', id === 'network'
-    ? 'Ambient particles, not live traffic' : id === 'audi'
-      ? 'Illustrative vehicle, not live movement' : 'Ambient particles, not live activity');
   const content = node('div', 'frost-control-content');
   const primary = node('strong', 'frost-control-primary', 'Awaiting evidence');
   const briefing = node('div', 'frost-control-briefing');
   const metrics = node('dl', 'frost-control-metrics');
   content.append(primary, briefing, metrics);
-  composition.append(graphic, content, visualNote);
+  composition.append(graphic, content);
+  if (id === 'autonomous-actions') {
+    composition.append(node('span', 'frost-control-visual-note', 'Ambient particles, not live activity'));
+  }
   const summary = node('p', 'frost-control-sr-summary');
   const detailsButton = button(id === 'frost-awareness' ? 'Why this?' : id === 'autonomous-actions' ? 'View history' : 'View details',
     () => { selectedLine = null; usagePath = []; openDetails(); });
@@ -105,6 +105,7 @@ export async function mountControlWidget(host, signal, id) {
   host.replaceChildren(root);
   let data = {}, settings = {}, scene = mountControlScene(sceneHost, id, data, {
     onMotionState: ({ state, degraded }) => {
+      motionStatus.hidden = id === 'audi' && state === 'animated';
       motionStatus.textContent = ({
         animated: degraded ? 'Motion active \u00b7 adaptive quality' : 'Motion active',
         eco: 'Eco \u00b7 static', paused: 'Motion paused', 'reduced-motion': 'Motion off \u00b7 reduced motion',
@@ -183,9 +184,10 @@ export async function mountControlWidget(host, signal, id) {
       metric(metrics, 'Tool calls', value(data.toolCalls));
       metric(metrics, 'Month forecast', data.period !== 'month' ? 'Select month' : money(data.forecast?.cost));
       metric(metrics, 'Budget', data.budget ? money(data.budget) : 'Not configured');
-      status.textContent = (stale ? 'Stale estimate \u00b7 ' : data.partial ? 'Incomplete native estimate \u00b7 ' : 'Estimated native model cost \u00b7 ')
-        + 'UTC \u00b7 not provider billing';
-      if (data.missingCostEntries > 0) status.textContent += ` \u00b7 ${value(data.missingCostEntries)} entries lack cost evidence`;
+      status.textContent = stale ? 'Stale estimate' : data.partial ? 'Incomplete native estimate' : '';
+      if (data.missingCostEntries > 0) {
+        status.textContent += (status.textContent ? ' \u00b7 ' : '') + `${value(data.missingCostEntries)} entries lack cost evidence`;
+      }
     } else if (id === 'network') {
       primary.textContent = 'WAN ' + ({ ok: 'connected', warning: 'degraded', error: 'disconnected', unknown: 'unknown' }[data.wan?.state] || 'unknown');
       metric(metrics, 'Observed clients', String(data.clients?.length || 0));
@@ -193,7 +195,7 @@ export async function mountControlWidget(host, signal, id) {
       metric(metrics, 'Latency', value(data.wan?.latencyMs, ' ms'));
       metric(metrics, 'Download', value(data.throughput?.downloadMbps, ' Mbps', 1));
       metric(metrics, 'Upload', value(data.throughput?.uploadMbps, ' Mbps', 1));
-      if (!stale) status.textContent = 'Controller snapshot \u00b7 ' + (data.partial ? 'partial inventory' : 'bounded read-only inventory');
+      if (!stale && data.partial) status.textContent = 'Partial inventory';
     } else {
       primary.textContent = value(data.batterySoc, '%');
       metric(metrics, 'Range', value(data.estimatedRangeKm, ' km'), 'route');
@@ -208,7 +210,6 @@ export async function mountControlWidget(host, signal, id) {
         actions.append(control);
       }
       briefing.append(actions);
-      if (!stale) status.textContent = 'Read-only telemetry \u00b7 ' + (data.missingFields?.length ? 'partial vehicle state' : 'confirmed snapshot');
       if (data.setupRequired) status.textContent = data.setupRequired;
     }
     updateAnchors();

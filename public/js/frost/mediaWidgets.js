@@ -143,8 +143,9 @@ export function createMediaWidget(provider, options = {}) {
   if (provider === 'spotify') {
     const libraryTabs = node('div', 'frost-media-library-tabs');
     const libraryBody = node('div', 'frost-media-library-body');
-    let minimized = false;
-    const minimize = button('Minimize music library', 'minimize', () => {
+    let minimized = true;
+    libraryBody.hidden = minimized;
+    const minimize = button('Expand music library', 'expand', () => {
       minimized = !minimized;
       libraryBody.hidden = minimized;
       const label = minimized ? 'Expand music library' : 'Minimize music library';
@@ -153,7 +154,7 @@ export function createMediaWidget(provider, options = {}) {
       minimize.setAttribute('aria-expanded', String(!minimized));
       minimize.replaceChildren(icon(minimized ? 'expand' : 'minimize'));
     });
-    minimize.setAttribute('aria-expanded', 'true');
+    minimize.setAttribute('aria-expanded', 'false');
     for (const [value, label] of [['playlist', 'My playlists'], ['album', 'Saved albums']]) {
       const tab = button(label, value, () => void library(value, false), libraryTabs);
       tab.dataset.libraryType = value;

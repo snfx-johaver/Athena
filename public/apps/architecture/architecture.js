@@ -493,8 +493,16 @@
     panel.querySelectorAll('.call').forEach(call => {
       if (call.closest('.arch-note')) return;
       const cap = call.querySelector('.cap');
+      const routingGuide = /^reading the (?:connections|map)$/i.test(cap?.textContent.trim() || '');
       const details = document.createElement('details');
-      details.open = true;
+      details.open = !routingGuide;
+      if (routingGuide) {
+        details.dataset.routingGuide = 'true';
+        const explanation = document.createElement('p');
+        explanation.textContent = 'Arrows show request direction, not live traffic. Lines indicate routes, not permissions. '
+          + 'Select a component for configuration and measured status; unavailable paths stay labelled.';
+        call.replaceChildren(explanation);
+      }
       details.className = 'arch-note';
       const summary = document.createElement('summary');
       summary.textContent = cap ? cap.textContent.trim() : 'Context';
@@ -521,7 +529,9 @@
       zone.replaceWith(details);
     });
 
-    panel.querySelectorAll('details').forEach(details => { details.open = true; });
+    panel.querySelectorAll('details').forEach(details => {
+      if (details.dataset.routingGuide !== 'true') details.open = true;
+    });
   }
 
   function currentGraph(model = state) {
@@ -956,8 +966,7 @@
       note.textContent = (model.error ? model.error + ' Previous snapshot retained. ' : '')
         + 'Architecture revision ' + model.status.revision + '. '
         + (Number.isFinite(age) && age >= 0 ? 'Checked ' + ago(age) + '. ' : 'Observation time unavailable. ')
-        + (stale ? 'Stale evidence; not verified live. ' : '')
-        + 'Same source as Architecture; refreshes while visible.';
+        + (stale ? 'Stale evidence; not verified live.' : '');
     };
     const subscription = { signal, fail(error) {
       clearUniverses(container);

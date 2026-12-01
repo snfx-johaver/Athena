@@ -346,6 +346,12 @@
 .frost-cc-visual-widget.is-visual-loaded > .frost-cc-visual-refresh { display: none; }
 .frost-cc-visual-body { flex: 1; min-width: 0; min-height: 0; overflow: auto; overflow-wrap: anywhere; }
 .frost-cc-visual-body > div { height: 100%; }
+.frost-cc-visual-widget[data-widget-id="network"]:not(.is-docked-sized):not(.frost-media-float) > .frost-cc-visual-body {
+  flex: 0 0 auto;
+}
+.frost-cc-visual-widget[data-widget-id="network"]:not(.is-docked-sized):not(.frost-media-float) > .frost-cc-visual-body > div {
+  height: auto;
+}
 .frost-cc-visual-widget .frost-cc-routing-view { display: flex; flex-direction: column; height: 100%; }
 .frost-cc-routing-view > .arch-panel {
   display: flex; flex-direction: column; flex: 1 1 0; min-height: 0; overflow: auto;

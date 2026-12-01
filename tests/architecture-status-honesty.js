@@ -102,6 +102,7 @@ function rendererHarness(mutate = source => source, environment = {}) {
       tag, open: false, childNodes: [], classList: classes, attributes: {}, style: {}, dataset: {},
       append(...children) { this.childNodes.push(...children); },
       appendChild(child) { this.append(child); },
+      replaceChildren(...children) { this.childNodes = children; },
       setAttribute(key, value) { this.attributes[key] = value; },
       replaceWith(replacement) { this.replacement = replacement; },
       querySelector() { return null; },
@@ -617,6 +618,20 @@ async function main() {
 
   check('all disclosures start expanded and the shared control closes and reopens them', () => {
     assertExpandedRenderer();
+  });
+
+  check('shared routing guide starts collapsed with concise copy for retained instance tabs', () => {
+    const { api, element, created } = rendererHarness();
+    const call = element('div');
+    call.querySelector = () => ({ textContent: 'Reading the connections' });
+    const panel = { querySelectorAll: selector => selector === '.call' ? [call]
+      : selector === 'details' ? created.filter(el => el.tag === 'details') : [] };
+    api.compactArchitecturePanel(panel);
+    const guide = call.replacement;
+    assert.strictEqual(guide.open, false);
+    assert.strictEqual(guide.childNodes[0].textContent, 'Reading the connections');
+    assert.match(call.childNodes[0].textContent, /Select a component/);
+    assert.ok(call.childNodes[0].textContent.split(/\s+/).length <= 35);
   });
 
   control('collapsed-by-default mutation is rejected by executable disclosure checks', () => {
