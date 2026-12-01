@@ -124,9 +124,11 @@ dropdown. This changes conversation overrides only, not global model settings.
 Reasoning appears only when the native conversation reports multiple meaningful
 reasoning choices; unsupported or fixed-effort models do not get a fake control.
 
-The compact message box is approximately 20% shorter, with 20% smaller text and
-visible icons while preserving 44px touch targets and the site's text scaling.
-The Auto/Manual pill matches the visible action-icon height and grows with enlarged text.
+The compact message box is approximately 20% shorter, with 20% smaller visible
+icons and compact text that never goes below the site's minimum font size.
+The Auto/Manual pill is 10% taller than the action icons and grows with enlarged
+text. Controls have 30% less bottom whitespace while preserving 44px touch
+targets and the site's text scaling.
 The indicator shares the first message line at the right and identifies Local models
 (Ollama/vLLM routes or explicit local metadata) versus other providers, labelled
 Frontier. Auto is a selection policy, not a third provider: the indicator follows

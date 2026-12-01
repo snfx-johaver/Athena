@@ -10,7 +10,8 @@ body .frost-panel[data-native-composer] .frost-input-row .frost-input-box {
   min-width: 0;
   min-height: 150px;
   box-sizing: border-box;
-  padding: 9.6px 11.2px;
+  /* Reduce the visible icon gap by 30%, including the 44px touch targets. */
+  padding: 9.6px 11.2px 3.24px;
   border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border));
   border-radius: 19.2px;
   background: color-mix(in srgb, var(--surface-control) 45%, var(--bg));
@@ -29,7 +30,7 @@ body .frost-panel[data-native-composer] .frost-input {
   min-width: 0;
   min-height: 67.2px;
   padding: 8px 3.2px 12.8px;
-  font-size: calc(max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))) * .8);
+  font-size: max(var(--site-min-font-size), calc(11.2px * var(--site-font-scale, 1)));
   color: var(--text, #e2e0dd);
 }
 
@@ -92,7 +93,7 @@ body .frost-panel[data-native-composer] .frost-model-row {
   gap: 4.8px;
   padding: 8px 3.2px 0;
   color: var(--accent);
-  font-size: calc(max(var(--site-min-font-size), calc(14px * var(--site-font-scale, 1))) * .8);
+  font-size: max(var(--site-min-font-size), calc(11.2px * var(--site-font-scale, 1)));
   line-height: 1.4;
 }
 .frost-model-indicator::before {
@@ -105,7 +106,7 @@ body .frost-panel[data-native-composer] .frost-model-row {
 .frost-model-indicator[data-location="pending"] { color: var(--muted); }
 
 .frost-model-switch {
-  --frost-model-switch-height: max(20.8px, calc(1.4em + 4px));
+  --frost-model-switch-height: max(22.88px, calc(1em + 4px));
   position: relative;
   isolation: isolate;
   display: grid;
@@ -115,7 +116,7 @@ body .frost-panel[data-native-composer] .frost-model-row {
   padding: 0 2.4px;
   border: 0;
   border-radius: 999px;
-  font-size: calc(max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))) * .8);
+  font-size: max(var(--site-min-font-size), calc(9.6px * var(--site-font-scale, 1)));
 }
 .frost-model-switch::after {
   content: "";
@@ -153,7 +154,7 @@ body .frost-panel[data-native-composer] .frost-model-row {
   background: transparent;
   color: var(--muted, #9da7bb);
   font: inherit;
-  line-height: 1.4;
+  line-height: 1;
   cursor: pointer;
 }
 .frost-model-switch [aria-pressed="true"] { color: var(--text); }
@@ -166,7 +167,7 @@ body .frost-panel[data-native-composer] .frost-model-row {
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-size: calc(max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))) * .8);
+  font-size: max(var(--site-min-font-size), calc(9.6px * var(--site-font-scale, 1)));
 }
 body .frost-panel[data-native-composer] .frost-model-select,
 .frost-thinking-select {
@@ -179,7 +180,7 @@ body .frost-panel[data-native-composer] .frost-model-select,
   color: var(--text, #e2e0dd);
   background: var(--surface-control);
   font: inherit;
-  font-size: calc(max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))) * .8);
+  font-size: max(var(--site-min-font-size), calc(9.6px * var(--site-font-scale, 1)));
 }
 .frost-model-picker .frost-model-select { width: 100%; }
 body .frost-panel[data-native-composer] .frost-model-select:focus-visible,
@@ -247,7 +248,7 @@ body .frost-panel[data-native-composer] .frost-model-select:focus-visible,
   background: transparent;
   color: inherit;
   font: inherit;
-  font-size: calc(max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))) * .8);
+  font-size: max(var(--site-min-font-size), calc(10.4px * var(--site-font-scale, 1)));
   text-align: left;
   cursor: pointer;
 }
@@ -374,7 +375,7 @@ body .frost-panel[data-native-composer] .frost-composer-actions button:not(:disa
   border-radius: 8px;
   background: var(--surface-control);
   color: var(--text);
-  font-size: calc(max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))) * .8);
+  font-size: max(var(--site-min-font-size), calc(9.6px * var(--site-font-scale, 1)));
   line-height: 1.4;
   white-space: normal;
   pointer-events: none;
@@ -411,7 +412,7 @@ body .frost-panel[data-native-composer] .frost-composer-actions button:not(:disa
   padding-left: 10px;
   border: 1px solid var(--border, #7b8397);
   border-radius: 10px;
-  font-size: calc(max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))) * .8);
+  font-size: max(var(--site-min-font-size), calc(9.6px * var(--site-font-scale, 1)));
 }
 
 .frost-attachment > span {
@@ -428,13 +429,13 @@ body .frost-panel[data-native-composer] .frost-composer-actions button:not(:disa
   border: 0;
   background: transparent;
   color: inherit;
-  font-size: calc(14.4px * var(--site-font-scale, 1));
+  font-size: max(var(--site-min-font-size), calc(14.4px * var(--site-font-scale, 1)));
   cursor: pointer;
 }
 
 .frost-composer-status {
   color: var(--muted, #9da7bb);
-  font-size: calc(max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))) * .8);
+  font-size: max(var(--site-min-font-size), calc(9.6px * var(--site-font-scale, 1)));
   overflow-wrap: anywhere;
 }
 

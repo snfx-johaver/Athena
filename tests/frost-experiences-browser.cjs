@@ -175,8 +175,16 @@ async function checkSharingMenuLayout(client, menuKey) {
           const icon=document.querySelector('.frost-send-btn .frost-control-icon').getBoundingClientRect();
           return {height:parseFloat(track.height),iconHeight:icon.height,font:parseFloat(getComputedStyle(toggle).fontSize)};
         })()`);
-        assert(Math.abs(toggle.height - Math.max(toggle.iconHeight, toggle.font * 1.4 + 4)) < .1,
-          `Toggle matches icon height and accommodates enlarged text at ${theme}/${width}/${scale}: ` + JSON.stringify(toggle));
+        assert(Math.abs(toggle.height - Math.max(toggle.iconHeight * 1.1, toggle.font + 4)) < .1,
+          `Toggle is 10% taller than the icons and accommodates enlarged text at ${theme}/${width}/${scale}: ` + JSON.stringify(toggle));
+        const typography = await client.evaluate(`(()=>{
+          const minimum=document.createElement('span');minimum.style.fontSize='var(--site-min-font-size)';
+          document.body.append(minimum);const floor=parseFloat(getComputedStyle(minimum).fontSize);minimum.remove();
+          return {floor,fonts:[...document.querySelectorAll('.frost-input,.frost-model-indicator,.frost-model-switch button,.frost-model-select,.frost-thinking-select,.frost-composer-status,.frost-attach-menu .frost-control-label')]
+            .map(node=>({name:node.className,font:parseFloat(getComputedStyle(node).fontSize)}))};
+        })()`);
+        assert(typography.fonts.every(node => node.font + .01 >= typography.floor),
+          `Compact text respects the actual computed site floor at ${theme}/${width}/${scale}: ` + JSON.stringify(typography));
         const indicator = await client.evaluate(`(()=>{
           const box=document.querySelector('.frost-input-box'),style=getComputedStyle(box);
           const indicator=document.querySelector('.frost-model-indicator').getBoundingClientRect();
@@ -393,11 +401,13 @@ async function main() {
       document.body.append(minimum);const floor=parseFloat(getComputedStyle(minimum).fontSize);minimum.remove();
       const input=document.querySelector('.frost-input'),icon=document.querySelector('.frost-send-btn .frost-control-icon');
       const toggle=document.querySelector('.frost-model-switch');
-      return {height:document.querySelector('.frost-input-box').getBoundingClientRect().height,
+      const box=document.querySelector('.frost-input-box'),boxRect=box.getBoundingClientRect(),boxStyle=getComputedStyle(box);
+      return {height:boxRect.height,floor,
         previousHeight:26+84+52+Math.max(floor,11)*1.4+4,
         font:parseFloat(getComputedStyle(input).fontSize),previousFont:Math.max(floor,14),
         icon:icon.getBoundingClientRect().width,placeholder:input.placeholder,
         toggle:parseFloat(getComputedStyle(toggle,'::after').height),
+        bottomGap:boxRect.bottom-parseFloat(boxStyle.borderBottomWidth)-icon.getBoundingClientRect().bottom,
         rows:[...document.querySelector('.frost-input-box').children].map(node=>({
           name:node.className,height:node.getBoundingClientRect().height,margin:getComputedStyle(node).margin,
           text:node.textContent.slice(0,100)})),
@@ -405,10 +415,12 @@ async function main() {
     })()`);
     assert(compact.height >= compact.previousHeight * .79 && compact.height <= compact.previousHeight * .81,
       'Empty composer is 20% shorter than the deployed single-row layout: ' + JSON.stringify(compact));
-    assert(Math.abs(compact.font / compact.previousFont - .8) < .001 && Math.abs(compact.icon / 26 - .8) < .001,
-      'Composer content and visible action icons are 20% smaller: ' + JSON.stringify(compact));
-    assert(Math.abs(compact.toggle - compact.icon) < .1,
-      'Visible Auto/Manual toggle has the same height as the action icons: ' + JSON.stringify(compact));
+    assert(Math.abs(compact.font - Math.max(compact.floor, compact.previousFont * .8)) < .01 && Math.abs(compact.icon / 26 - .8) < .001,
+      'Visible icons are 20% smaller and compact text preserves the readability floor: ' + JSON.stringify(compact));
+    assert(Math.abs(compact.toggle / compact.icon - 1.1) < .001,
+      'Visible Auto/Manual toggle is 10% taller than the previous icon-height pill: ' + JSON.stringify(compact));
+    assert(Math.abs(compact.bottomGap / (9.6 + (44 - 20.8) / 2) - .7) < .001,
+      'Visible icons have 30% less bottom whitespace: ' + JSON.stringify(compact));
     assert.equal(compact.placeholder, 'Message Frost');
     assert.equal(compact.indicator, 'Pending', 'A fresh Auto chat does not invent an effective model');
     if (process.env.FROST_COMPOSER_SCREENSHOT) {
@@ -477,8 +489,8 @@ async function main() {
     assert.equal(new Set(captureControls.map(control => control.path)).size, 4,
       'Screen, camera, dictation and voice have distinct icons');
     assert.deepEqual(captureControls.map(control => control.label), ['Share screen', 'Share camera', 'DICTATE', 'VOICE']);
-    assert(captureControls.slice(0, 2).every(control => control.path && control.before && Math.abs(control.fontSize / compact.previousFont - .8) < .001),
-      'Sharing menu rows retain leading icons and the compact text scale');
+    assert(captureControls.slice(0, 2).every(control => control.path && control.before && control.fontSize + .01 >= compact.floor),
+      'Sharing menu rows retain leading icons and the minimum readable text size');
     assert(captureControls.slice(2).every(control => control.path && control.hiddenLabel),
       'Dictation and voice use distinct icon-only controls with accessible names: ' + JSON.stringify(captureControls));
     assert.equal(requests.some(request => request.path.startsWith('/api/frost/code/')), false, 'Chat does not initialize Code APIs');
