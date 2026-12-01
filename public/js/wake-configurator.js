@@ -219,7 +219,11 @@
     const choices = node('div', 'wake-model-choices');
     [['builtin', 'Built-in Frost', 'snow'], ...state.models.map(model => [model.id, model.title, 'wave'])]
       .forEach(([id, title, name]) => {
-        const choice = button(title, name, () => { state.config.modelId = id; render(); }, 'wake-model-choice');
+        const choice = button(title, name, () => {
+          if (state.config.modelId !== id) state.config.modelPhrase = id === 'builtin' ? 'Frost' : '';
+          state.config.modelId = id;
+          render();
+        }, 'wake-model-choice');
         choice.setAttribute('aria-pressed', String(state.config.modelId === id));
         choices.append(choice);
       });
