@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.82.1](https://github.com/snfx-johaver/Athena/compare/v5.82.0...v5.82.1) (2026-12-01)
+
+
+### Fixed
+
+* **widgets:** simplify defaults and make particle motion visible ([#469](https://github.com/snfx-johaver/Athena/issues/469)) ([2c823cf](https://github.com/snfx-johaver/Athena/commit/2c823cfebaeb88be40732f965deb784c083631aa))
+
 ## [5.82.0](https://github.com/snfx-johaver/Athena/compare/v5.81.0...v5.82.0) (2026-12-01)
 
 
