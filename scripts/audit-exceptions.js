@@ -16,7 +16,7 @@ function unexcepted(report, now = new Date(), platform = process.platform) {
   const vulnerabilities = report && report.vulnerabilities;
   if (!vulnerabilities || typeof vulnerabilities !== 'object') return ['malformed report'];
   const covered = (name, seen = new Set()) => {
-    if (seen.has(name)) return true;
+    if (seen.has(name)) return false;
     seen.add(name);
     const entry = vulnerabilities[name];
     if (!entry || !Array.isArray(entry.via) || entry.via.length === 0) return false;

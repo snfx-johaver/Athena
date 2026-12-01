@@ -64,6 +64,8 @@ check('an additional advisory in the same dependency is not waived',
   unexcepted(additionalAdvisory, acceptedAt, 'linux').length === 2);
 check('a missing report remains a failure despite the exception',
   unexcepted(null, acceptedAt, 'linux').length > 0);
+check('a cyclic dependency without an approved advisory fails closed',
+  unexcepted({ vulnerabilities: { tar: { severity: 'high', via: ['tar'] } } }, acceptedAt, 'linux').length === 1);
 
 const ymlPath = path.join(__dirname, '..', '.github', 'workflows', 'regression.yml');
 const yml = fs.readFileSync(ymlPath, 'utf8');
