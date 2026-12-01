@@ -1905,8 +1905,16 @@
       </div>
 
       <div class="panel" id="panel-identity">
-        <h2>System Identity</h2>
-        <p class="panel-desc">Choose the instance’s public branding and conversational display names.</p>
+        <div class="panel-header-sticky panel-header-plain">
+          <div>
+            <h2>System Identity</h2>
+            <p class="panel-desc">Choose the instance’s public branding and conversational display names.</p>
+          </div>
+          <div class="panel-header-actions">
+            <div id="instance-identity-status" class="status-msg" role="status"></div>
+            <button type="button" class="btn btn-primary" id="instance-identity-save">Save Identity</button>
+          </div>
+        </div>
         <div class="settings-sections">
           <div class="content-block">
             <h3>Branding</h3>
@@ -1924,8 +1932,6 @@
               <p class="block-desc">PNG, JPEG, or WebP image, up to 5 MB. SVG and animated images are not accepted.</p>
               <img id="instance-icon-preview" alt="Current system icon" width="64" height="64" />
             </div>
-            <button type="button" class="btn btn-primary" id="instance-identity-save">Save Identity</button>
-            <div id="instance-identity-status" class="status-msg" role="status"></div>
           </div>
           <div class="content-block">
             <h3>Conversation Display</h3>

@@ -481,6 +481,12 @@ test('Identity and Sound & Music own their controls without duplicate Settings e
     assert(panels.identity.includes(`id="${id}"`), `${id} belongs in Identity`);
     assert.strictEqual(html.split(`id="${id}"`).length - 1, 1);
   }
+  const identityHeader = panels.identity.split('<div class="settings-sections">')[0];
+  assert.match(identityHeader, /class="panel-header-sticky panel-header-plain"/);
+  assert.match(identityHeader, /class="panel-header-actions">[\s\S]*id="instance-identity-status"[\s\S]*id="instance-identity-save"/);
+  for (const id of ['instance-identity-save', 'instance-identity-status']) {
+    assert.strictEqual(html.split(`id="${id}"`).length - 1, 1, `${id} is moved, not duplicated`);
+  }
   for (const id of ['instance-music-mode', 'instance-music-track', 'instance-music-logged-in',
     'instance-music-save', 'instance-music-upload', 'set-default-frost-mic', 'save-defaults-btn']) {
     assert(panels.music.includes(`id="${id}"`), `${id} belongs in Sound & Music`);
