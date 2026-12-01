@@ -215,7 +215,8 @@ export function createContactsView(options = {}) {
       }
       const actions = node('td', undefined, tr);
       const group = node('div', undefined, actions); group.className = 'communication-contacts__actions';
-      iconButton(row.account.capabilities.update && currentWritable ? 'Edit' : 'View', currentWritable ? 'edit' : 'eye', group, () => openContact(row));
+      const editable = row.account.capabilities.update && currentWritable;
+      iconButton(editable ? 'Edit' : 'View', editable ? 'edit' : 'eye', group, () => openContact(row));
       if (row.account.capabilities.delete && currentWritable) iconButton('Delete', 'trash', group, () => deleteContact(row));
       if (row.account.capabilities.moveSource && currentWritable && accounts.some(account => account.id !== row.account.id && account.capabilities.create)) {
         iconButton('Move…', 'compare', group, () => transfer(row));
