@@ -3,6 +3,19 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.84.0](https://github.com/snfx-johaver/Athena/compare/v5.83.2...v5.84.0) (2026-12-01)
+
+
+### Added
+
+* **communication:** simplify setup and fix iCloud Contacts [skip release] ([bcaeab8](https://github.com/snfx-johaver/Athena/commit/bcaeab8bd2d1d3c06a19bb0ade806748c851d6a7))
+
+
+### Fixed
+
+* **communication:** consolidate site editor sections ([df652ce](https://github.com/snfx-johaver/Athena/commit/df652ce1e73191914abfc398297898bcefc5d141))
+* **communications:** authorize personal Frost chats explicitly ([#481](https://github.com/snfx-johaver/Athena/issues/481)) ([15a04fa](https://github.com/snfx-johaver/Athena/commit/15a04fa32675aef12ece56cc28901861c1b4bc17))
+
 ## [5.83.2](https://github.com/snfx-johaver/Athena/compare/v5.83.1...v5.83.2) (2026-12-01)
 
 
