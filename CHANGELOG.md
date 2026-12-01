@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.81.0](https://github.com/snfx-johaver/Athena/compare/v5.80.0...v5.81.0) (2026-12-01)
+
+
+### Added
+
+* **communication:** add personal workspaces and shared provider services ([0f1e10d](https://github.com/snfx-johaver/Athena/commit/0f1e10d1eedfacd7056834123e3d5c12dd614150))
+
 ## [5.80.0](https://github.com/snfx-johaver/Athena/compare/v5.79.3...v5.80.0) (2026-12-01)
 
 
