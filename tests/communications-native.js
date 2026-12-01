@@ -165,6 +165,102 @@ test('Signal reader fails closed on revoked authorization, lifecycle changes and
   await assert.rejects(f.reader(f.context, {}, controller.signal), /fixture aborted/);
   assert.equal(f.pages.length, 0);
 });
+async function personalChatFixture() {
+  const f = await fixture();
+  const ui = { sessionKey: 'agent:main:snfx-web-new-chat', sessionId: '00000000-0000-4000-8000-000000000004',
+    lifecycleRevision: 'new-chat-v1', parentSessionKey: caller.sessionKey, createdVia: 'operator',
+    spawnDepth: 0, chatType: 'direct' };
+  f.entries.set(ui.sessionKey, ui);
+  await f.store.update({ expectedRevision: f.store.status().revision,
+    grant: { ...f.grant, personalChats: true } }, () => {}, () => {});
+  Object.assign(f.context, { sessionKey: ui.sessionKey, sessionId: ui.sessionId });
+  return f;
+}
+test('explicit personal-chat consent admits new WhatsApp and Signal callers without weakening send or delete controls', async () => {
+  const f = await personalChatFixture(), sender = f.sender();
+  assert.equal(f.store.read().grant.callers.some(row => row.sessionKey === f.context.sessionKey), false);
+  assert.equal((await f.reader(f.context, { metadataOnly: true })).count, 2);
+  for (const name of ['whatsapp__list_chats', 'whatsapp__search_messages', 'whatsapp__list_messages',
+    'whatsapp__search_contacts', 'signal__get_contacts', 'signal__fetch_messages']) {
+    assert.equal(sender.evaluate({ toolName: name, params: {} }, f.context), undefined, name);
+  }
+  for (const name of ['whatsapp__delete_message', 'signal__delete_message', 'whatsapp__send_message', 'signal__reply']) {
+    assert.equal(sender.evaluate({ toolName: name, params: {} }, f.context).block, true, name);
+  }
+  for (const input of [draftInput(), { channel: 'signal', recipient: '+15555550123', message: 'Synthetic Signal draft' }]) {
+    const { event } = await staged(f, sender, input);
+    await assert.rejects(sender.send(f.context, event.params, f.context.toolCallId), /exact-human-message-approval-required/);
+    const approval = sender.evaluate(event, f.context).requireApproval;
+    assert.ok(approval);
+    approval.onResolution('allow-once');
+    assert.equal((await sender.send(f.context, event.params, f.context.toolCallId)).status, 'dispatched');
+  }
+  assert.equal(f.sent(), 2);
+  const next = { ...f.entries.get(f.context.sessionKey), sessionId: '00000000-0000-4000-8000-000000000005' };
+  f.entries.set('agent:main:snfx-web-future-chat', next);
+  Object.assign(f.context, { sessionKey: 'agent:main:snfx-web-future-chat', sessionId: next.sessionId });
+  assert.equal((await f.reader(f.context, { metadataOnly: true })).count, 2);
+  await assert.rejects(sender.draft(f.context, { channel: 'signal', recipient: '+15555550124', message: 'Not granted' }),
+    /exact-authorized-direct-recipient-required/);
+});
+test('personal-chat consent retains root, channel, source, caller and revocation boundaries', async () => {
+  for (const change of [
+    f => { f.entries.get(f.context.sessionKey).createdVia = 'run'; },
+    f => { delete f.entries.get(f.context.sessionKey).createdVia; },
+    f => { f.entries.get(f.context.sessionKey).spawnDepth = 1; },
+    f => { f.entries.get(f.context.sessionKey).spawnedBy = caller.sessionKey; },
+    f => { f.entries.get(f.context.sessionKey).parentSessionKey = source.sessionKey; },
+    f => { delete f.entries.get(f.context.sessionKey).parentSessionKey; },
+    f => { f.entries.get(f.context.sessionKey).chatType = 'group'; },
+    f => { f.entries.get(f.context.sessionKey).delivery = { origin: { chatType: 'group' } }; },
+    f => { f.entries.get(f.context.sessionKey).archivedAt = now; },
+    f => { f.entries.get(f.context.sessionKey).incognito = true; },
+    f => { f.entries.get(caller.sessionKey).lifecycleRevision = 'replaced'; },
+    f => { f.entries.get(caller.sessionKey).sessionId = source.sessionId; },
+    f => { f.entries.get(caller.sessionKey).spawnedBy = 'worker'; },
+    f => { f.context.sessionId = source.sessionId; },
+    f => { f.context.agentId = 'hearth'; },
+    f => f.store.update({ expectedRevision: f.store.status().revision,
+      grant: { ...f.grant, personalChats: false } }, () => {}, () => {}),
+    f => f.store.update({ expectedRevision: f.store.status().revision, grant: null }, () => {}, () => {}),
+    f => f.store.update({ expectedRevision: f.store.status().revision,
+      grant: { ...f.grant, personalChats: true, callers: [...f.grant.callers,
+        { sessionKey: f.context.sessionKey, sessionId: f.context.sessionId, lifecycleRevision: 'stale-explicit' }] } },
+    () => {}, () => {}),
+  ]) {
+    const f = await personalChatFixture();
+    await change(f);
+    assert.equal(f.sender().evaluate({ toolName: 'whatsapp__search_messages', params: {} }, f.context).block, true);
+    await assert.rejects(f.reader(f.context, {}));
+    await assert.rejects(f.sender().draft(f.context, draftInput()));
+    assert.equal(f.pages.length, 0);
+    assert.equal(f.sent(), 0);
+  }
+  const f = await personalChatFixture();
+  await f.store.update({ expectedRevision: f.store.status().revision,
+    grant: { ...f.grant, personalChats: true, whatsappRead: false, signalRead: false, whatsappSend: false, signalSend: false } },
+  () => {}, () => {});
+  for (const toolName of ['whatsapp__search_messages', 'signal__get_contacts']) {
+    assert.equal(f.sender().evaluate({ toolName, params: {} }, f.context).block, true);
+  }
+  await assert.rejects(f.reader(f.context, {}));
+  await assert.rejects(f.sender().draft(f.context, draftInput()), /message-send-not-authorized/);
+  await assert.rejects(f.store.update({ expectedRevision: f.store.status().revision,
+    grant: { ...f.grant, personalChats: 'true' } }, () => {}, () => {}), /invalid-communications-grant/);
+});
+test('personal-chat reads and approved drafts lose authority when their granted root changes during I/O', async () => {
+  const f = await personalChatFixture();
+  f.setPage(async () => {
+    f.entries.get(caller.sessionKey).lifecycleRevision = 'replaced-root';
+    return { items: [] };
+  });
+  await assert.rejects(f.reader(f.context, {}), /communications-caller-not-authorized/);
+  const g = await personalChatFixture(), sender = g.sender(), { event } = await staged(g, sender);
+  sender.evaluate(event, g.context).requireApproval.onResolution('allow-once');
+  g.entries.get(caller.sessionKey).lifecycleRevision = 'replaced-root';
+  await assert.rejects(sender.send(g.context, event.params, g.context.toolCallId), /communications-caller-not-authorized/);
+  assert.equal(g.sent(), 0);
+});
 test('Signal reader enforces windows, result bounds, source scope, scan ceilings and text truncation', async () => {
   for (const input of [{ limit: 21 }, { limit: 0 }, { limit: '2' }, { metadataOnly: 'true' },
     { after: '2026-10-01T00:00:00Z' }, { before: '2099-01-01T00:00:00Z' }, { after: 'not a date' },

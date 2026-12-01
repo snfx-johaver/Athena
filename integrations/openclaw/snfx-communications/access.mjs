@@ -30,9 +30,10 @@ export function validateBinding(value, agentId) {
 
 export function validateGrant(value) {
   if (!keys(value, ['agentId', 'callers', 'signalSources', 'signalRead', 'whatsappRead', 'signalSend', 'whatsappSend',
-    'signalRecipients'])
+    'signalRecipients', 'personalChats'])
       || !/^[a-z0-9][a-z0-9_-]{0,63}$/.test(value.agentId || '')
       || ['signalRead', 'whatsappRead', 'signalSend', 'whatsappSend'].some(key => typeof value[key] !== 'boolean')
+      || value.personalChats !== undefined && typeof value.personalChats !== 'boolean'
       || !Array.isArray(value.callers) || value.callers.length < 1 || value.callers.length > 32
       || !Array.isArray(value.signalSources) || value.signalSources.length > 8
       || !Array.isArray(value.signalRecipients) || value.signalRecipients.length > 16
@@ -79,7 +80,8 @@ export function createAccessStore({ readFile, writeFile, withLock,
     const state = read(), grant = state.grant;
     return { revision: state.revision, configured: !!grant, signalRead: grant?.signalRead === true,
       whatsappRead: grant?.whatsappRead === true, signalSend: grant?.signalSend === true,
-      whatsappSend: grant?.whatsappSend === true, callerCount: grant?.callers.length || 0,
+      whatsappSend: grant?.whatsappSend === true, personalChats: grant?.personalChats === true,
+      callerCount: grant?.callers.length || 0,
       signalSourceCount: grant?.signalSources.length || 0, signalRecipientCount: grant?.signalRecipients.length || 0,
       draftCount: Object.keys(state.drafts).length,
       attemptCount: Object.keys(state.attempts).length };
@@ -166,8 +168,10 @@ export function assertCaller(context, state, getEntry, { requireOwner = true } =
       || !uuid(context.sessionId) || requireOwner && context.senderIsOwner !== true
         && context.conversationReadOrigin !== 'direct-operator') fail('communications-owner-required');
   const binding = grant.callers.find(row => row.sessionKey === context.sessionKey);
-  const entry = binding && getEntry(grant.agentId, binding.sessionKey);
-  if (!binding || !sameBinding(binding, entry) || entry.sessionId !== context.sessionId
+  const entry = getEntry(grant.agentId, context.sessionKey);
+  if (!entry || entry.sessionId !== context.sessionId
+      || binding && !sameBinding(binding, entry)
+      || !binding && !(grant.personalChats === true && entry.parentSessionKey)
       || !personalCaller(entry, grant, getEntry)) {
     fail('communications-caller-not-authorized');
   }

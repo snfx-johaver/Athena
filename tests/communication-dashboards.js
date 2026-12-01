@@ -441,7 +441,7 @@ test('Messaging conversation changes reject late history/draft projections from 
   view.clear(); assert.equal(dom.timers.size, 0);
 });
 const settingsFixture = (overrides = {}) => ({ revision: 'fixture-revision', configured: true,
-  signalRead: true, whatsappRead: false, signalSend: true, whatsappSend: false,
+  signalRead: true, whatsappRead: false, signalSend: true, whatsappSend: false, personalChats: false,
   callerCount: 1, signalSourceCount: 1, signalRecipientCount: 1, draftCount: 0, attemptCount: 0, ...overrides });
 test('messaging Admin adapter projects no credentials and admits only explicit, revision-bound native grant updates', async () => {
   const requests = [];
@@ -470,6 +470,14 @@ test('messaging Admin adapter projects no credentials and admits only explicit, 
   assert.equal((await routeRequest(router, { expectedRevision: 'revoked', grant,
     confirmation: 'REPLACE PRIVATE MESSAGING GRANT' }, '/update')).status, 200);
   assert.deepEqual(requests.at(-1).input.grant, grant);
+  const personalGrant = { ...grant, personalChats: true };
+  assert.equal((await routeRequest(router, { expectedRevision: 'replacement', grant: personalGrant,
+    confirmation: 'REPLACE PRIVATE MESSAGING GRANT' }, '/update')).status, 502,
+  'An older native plugin cannot silently drop personal-chat consent');
+  native = { ...native, revision: 'personal-chats', personalChats: true };
+  assert.equal((await routeRequest(router, { expectedRevision: 'replacement', grant: personalGrant,
+    confirmation: 'REPLACE PRIVATE MESSAGING GRANT' }, '/update')).status, 200);
+  assert.equal(requests.at(-1).input.grant.personalChats, true);
   const count = requests.length;
   assert.notEqual((await routeRequest(router, { expectedRevision: 'replacement', grant: { ...grant, accountPassword: 'never-forward' },
     confirmation: 'REPLACE PRIVATE MESSAGING GRANT' }, '/update')).status, 200);
@@ -499,7 +507,7 @@ test('grouped provider Admin reads native setup only, masks/preserves credential
           checks: [{ ok: false, message: 'Fixture signature checks require setup <img src=x>' }], note: 'No synthetic provider verification.' }
         : url.endsWith('/get') ? projectMessagingSettings(settingsFixture())
           : projectMessagingSettings(settingsFixture({ revision: 'saved', signalRead: false, signalSend: false,
-            whatsappRead: true, signalSourceCount: 0, signalRecipientCount: 0 })) };
+            whatsappRead: true, personalChats: true, signalSourceCount: 0, signalRecipientCount: 0 })) };
     } });
   assert.deepEqual(requests.map(row => row.url), ['/fixture-calls', '/fixture-settings/get']);
   assert.equal(host.querySelectorAll('input').filter(item => item.type === 'password').length, 0);
@@ -512,13 +520,14 @@ test('grouped provider Admin reads native setup only, masks/preserves credential
   const bindings = [{ sessionKey: identity.sessionKey, sessionId: identity.sessionId, lifecycleRevision: 'current' }];
   input('Personal caller bindings (JSON)').value = JSON.stringify(bindings);
   input('WhatsApp reads').checked = true;
+  input('Messaging access across personal Frost chats').checked = true;
   dom.button(host, 'Replace grant').fire('click'); await settle();
   assert.equal(requests.length, 2, 'Cancelled confirmation never writes');
   allow = true; dom.button(host, 'Replace grant').fire('click'); await settle();
   assert.deepEqual(requests.at(-1), { url: '/fixture-settings/update', input: {
     expectedRevision: 'fixture-revision', confirmation: 'REPLACE PRIVATE MESSAGING GRANT',
     grant: { agentId: identity.agentId, callers: bindings, signalSources: [], signalRecipients: [],
-      signalRead: false, whatsappRead: true, signalSend: false, whatsappSend: false } } });
+      signalRead: false, whatsappRead: true, signalSend: false, whatsappSend: false, personalChats: true } } });
   assert.match(host.textContent, /No message sent/);
   failUpdate = true; dom.button(host, 'Revoke grant').fire('click'); await settle();
   assert.match(host.textContent, /Native fixture grant changed/);

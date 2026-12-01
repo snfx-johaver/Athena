@@ -24,7 +24,7 @@ export async function mountCommunicationProvidersAdmin(host, options = {}) {
   const { heading: teamsHeading } = ui.card(grid, 'Teams personal', 'grid', 'Unsupported');
   ui.help(teamsHeading, 'Teams personal limits', 'Personal Microsoft accounts do not provide Graph call records, dialing, recording or Teams messaging here. Mail, Calendar, Contacts and To Do consent does not grant these capabilities.');
   const { element: messaging, heading: messagingHeading } = ui.card(grid, 'WhatsApp & Signal', 'message');
-  ui.help(messagingHeading, 'Messaging permissions', 'Permissions do not establish channel connectivity or delivery. Signal reads cover authorized ingested transcripts, not an inbox. WhatsApp uses supported native reads. Every send still requires native human approval of the exact recipient and message.');
+  ui.help(messagingHeading, 'Messaging permissions', 'Permissions do not establish channel connectivity or delivery. Signal reads cover authorized ingested transcripts, not an inbox. WhatsApp uses supported native reads. Personal-chat access extends enabled WhatsApp and Signal permissions to current and future operator-created direct chats under an explicitly granted personal root, not workers or groups. Signal source and recipient restrictions remain in force. Every send still requires native human approval of the exact recipient and message. Deletion remains blocked.');
   const messagingStatus = node('p', '', messaging); messagingStatus.setAttribute('role', 'status'); messagingStatus.setAttribute('aria-live', 'polite');
   const grantSummary = node('dl', '', messaging);
   const grantCounts = node('p', '', messaging); grantCounts.className = 'form-hint';
@@ -51,7 +51,8 @@ export async function mountCommunicationProvidersAdmin(host, options = {}) {
   const flags = {};
   for (const [key, label] of [['signalRead', 'Signal reads'],
     ['whatsappRead', 'WhatsApp reads'], ['signalSend', 'Signal sends'],
-    ['whatsappSend', 'WhatsApp sends']]) flags[key] = field(label, 'checkbox');
+    ['whatsappSend', 'WhatsApp sends'],
+    ['personalChats', 'Messaging access across personal Frost chats']]) flags[key] = field(label, 'checkbox');
   let state = null, stopped = false, running = false, generation = 0, callsRead = 0, messagingRead = 0;
   const controllers = new Set();
   const buttons = [];
@@ -103,6 +104,7 @@ export async function mountCommunicationProvidersAdmin(host, options = {}) {
     for (const [label, value] of [
       ['Signal reads', result.signalRead ? 'Authorized' : 'Off'],
       ['WhatsApp reads', result.whatsappRead ? 'Authorized' : 'Off'],
+      ['Personal Frost chats', result.personalChats ? 'Authorized' : 'Per-chat only'],
       ['Signal sends', result.signalSend ? 'Authorized' : 'Off'],
       ['WhatsApp sends', result.whatsappSend ? 'Authorized' : 'Off']]) {
       node('dt', label, grantSummary); node('dd', String(value), grantSummary);

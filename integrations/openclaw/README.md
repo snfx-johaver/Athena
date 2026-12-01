@@ -2505,9 +2505,15 @@ owner keep their fixed dispatcher-owned destination.
 `snfx.communications.update` manage revisioned private native grants with
 authenticated current-client authority. Private reads/drafts/sends require
 exact current caller/lifecycle bindings and explicit per-channel read/send
-flags. Operator-created direct UI callers additionally require their own grant,
+flags. Operator-created direct UI callers normally require their own grant,
 `createdVia: operator`, `spawnDepth: 0`, and an explicitly granted current
-personal root parent. A cron/worker is not a personal caller. Signal transcript
+personal root parent. The optional administrator-controlled
+`personalChats: true` grant extends the existing WhatsApp and Signal read/send
+flags to current and future operator-created direct UI children of that exact
+granted root. It does not widen Signal sources or recipients, authorize workers/groups,
+accept stale explicit caller bindings or remove exact-message send approval.
+Root replacement or revocation withdraws inherited access. Deletion and other
+raw mutations remain denied. A cron/worker is not a personal caller. Signal transcript
 sources retain the stricter parent-free personal boundary. No generic session
 history or private-recall entitlement is introduced.
 
