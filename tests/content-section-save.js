@@ -145,6 +145,11 @@ function fakeRes() {
   }, 0).section;
   ok(heart.authOnly && heart.visible && heart.sortOrder === 7 && heart.id === 'my-household',
     'Home keeps the configured section ID, visibility and order but cannot be made public');
+  for (const template of require('../public/js/communication/config').templates) {
+    const result = contentSections.sanitizeSection({ id: 'private-workspace', template, visible: true, authOnly: false }, 0);
+    ok(result.section.template === template && result.section.authOnly && result.errors.length === 0,
+      'Communication template survives saving and stays private: ' + template);
+  }
   const nav = '/images/agents/grid-tag.png';
   const storedNav = { ...fullSection(), navImage: nav };
   ok(contentSections.sanitizeSection(contentSections.mergeSectionPatch(storedNav, { title: 'Updated' }), 0).section.navImage === nav,
@@ -740,6 +745,7 @@ function fakeRes() {
       addEventListener(name, fn) { this.listeners[name] = fn; },
       querySelector() { return null; }, querySelectorAll() { return []; },
       appendChild(child) { nodesById.set(child.id, child); },
+      remove() { nodesById.delete(this.id); },
       set innerHTML(html) {
         this.html = html;
         if (this.id === 'page-manager') {
@@ -785,6 +791,7 @@ function fakeRes() {
     window: { SNFXNavigationImages: require('../public/utils/navigationImages'),
       SNFXCommunication: require('../public/js/communication/config') },
     sectionTitleFallbacks: {}, sectionVersions: {}, currentCustomPages: {}, storedSections: {},
+    groupedCommunicationSections: [],
     builtinPages: new Set(['about']), customEditors: {}, pageIcons: {}, pageTemplateIcons: {},
     pageTemplateName: template => ({ architecture: 'Architecture', kometa: 'Media', heart: 'Home' }[template] || template),
     heroMainTitleEditor: null, heroTitleEditor: null, heroSubtitleEditor: null, aboutEditor: null,
@@ -875,6 +882,71 @@ function fakeRes() {
   assert.deepEqual(saved.sections.map(section => [section.id, section.template]),
     fixtures.map(section => [section.id, section.template]), 'Renames preserve internal identity and template keys');
   ok(true, 'Actual editor listeners, headings, badges, escaping, blank edits, both saves and reload preserve the label contract');
+
+  console.log('\n14. Communication workspaces are not standalone editor sections');
+  const communication = ui.window.SNFXCommunication;
+  const root = { id: 'personal-office', template: 'communication', label: 'My office',
+    visible: true, authOnly: true, title: 'Saved reports', body: 'Retained content', sortOrder: 1 };
+  const workspaces = communication.sections.slice(1).map((entry, index) => ({
+    id: 'legacy-' + index, template: entry.template, label: 'My ' + entry.label,
+    visible: index !== 2, authOnly: true, sortOrder: index + 2,
+    title: 'Stored ' + entry.label, body: 'Preserved ' + entry.label,
+    navImage: '/images/agents/envoy.png',
+  }));
+  const resetEditor = () => {
+    for (const id of [...nodesById.keys()]) if (id.startsWith('custom-block-')) nodesById.delete(id);
+  };
+  const assertGrouped = () => {
+    assertLoaded([fixtures[0], root, fixtures.at(-1)]);
+    for (const workspace of workspaces) {
+      assert.equal(byId('custom-block-' + workspace.id), null, 'No standalone workspace content editor');
+    }
+    assert.match(byId('custom-block-' + root.id).innerHTML, /Calendar, To Do, Messaging, Calls, Contacts and Email/);
+  };
+  saved = { hero: {}, sections: clone([fixtures[0], workspaces[0], root, ...workspaces.slice(1), fixtures.at(-1)]) };
+  resetEditor();
+  await ui.loadContent();
+  assertGrouped();
+  const beforeRootSave = clone(saved.sections.filter(section => section.id !== root.id));
+  await ui.window.saveContentSection(root.id, saveButton());
+  assert.deepEqual(saved.sections.filter(section => section.id !== root.id), beforeRootSave);
+  for (const id of ['save-content-btn', 'save-layout-btn']) {
+    await ui.saveContentAndLayout({ currentTarget: { ...saveButton(), id } });
+    const withoutOrder = sections => sections.map(({ sortOrder: _sortOrder, ...section }) => section);
+    assert.deepEqual(withoutOrder(saved.sections.filter(section => section.template.startsWith('communication-'))),
+      withoutOrder(workspaces), 'Whole-document saves retain every workspace field, including hidden tabs');
+    resetEditor();
+    await ui.loadContent();
+    assertGrouped();
+  }
+  const reorderedGroups = ui.getPageData();
+  [reorderedGroups[1], reorderedGroups[2]] = [reorderedGroups[2], reorderedGroups[1]];
+  ui.renderPageManager(reorderedGroups);
+  await ui.saveContentAndLayout({ currentTarget: { ...saveButton(), id: 'save-layout-btn' } });
+  resetEditor();
+  await ui.loadContent();
+  assert.deepEqual(clone(ui.getPageData()).map(page => page.id), [fixtures[0].id, fixtures.at(-1).id, root.id],
+    'Reordering operates on the visible sections, not their legacy children');
+  const deletePage = ADMIN_SRC.match(/^  window\.deletePage = function[^]*?^  \};/m)?.[0];
+  assert.ok(deletePage);
+  let confirmation;
+  ui.confirm = text => { confirmation = text; return false; };
+  vm.runInContext(deletePage, ui);
+  ui.window.deletePage(root.id);
+  assert.match(confirmation, /Communication and its workspace settings/);
+  assert.equal(ui.groupedCommunicationSections.length, workspaces.length, 'Cancelled deletion preserves grouped settings');
+  ui.confirm = () => true;
+  ui.window.deletePage(root.id);
+  await ui.saveContentAndLayout({ currentTarget: { ...saveButton(), id: 'save-layout-btn' } });
+  assert.deepEqual(saved.sections.map(section => section.id), [fixtures[0].id, fixtures.at(-1).id],
+    'Deleting Communication cannot resurrect its old standalone pages on reload');
+  // Without a parent, legacy pages must remain editable rather than disappear.
+  saved.sections = clone(workspaces);
+  resetEditor();
+  await ui.loadContent();
+  assertLoaded(workspaces);
+  assert.equal(ui.groupedCommunicationSections.length, 0);
+  ok(true, 'Communication is the sole editor entry; both save buttons preserve workspace content and visibility');
 
   console.log(`\n${pass} passed, ${fail} failed`);
   process.exit(fail === 0 ? 0 : 1);
