@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=8" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=62" />
+  <link rel="stylesheet" href="/css/admin.css?v=63" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=4" />
   <link rel="stylesheet" href="/css/wake-configurator.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=9" />
@@ -471,7 +471,7 @@
 
       <!-- Content Editor Panel -->
       <div class="panel" id="panel-content">
-        <div class="panel-header-sticky content-block">
+        <div class="panel-header-sticky panel-header-plain">
           <div>
             <h2>Site Content Editor</h2>
             <p class="panel-desc">Edit all text content displayed on the public website. Full rich-text formatting available.</p>
@@ -638,7 +638,7 @@
 
       <!-- Frost boards panel -->
       <div class="panel" id="panel-command">
-        <div class="panel-header-sticky content-block">
+        <div class="panel-header-sticky panel-header-plain">
           <div>
             <h2>Boards</h2>
             <p class="panel-desc">Persistent reports from authorized publishers. Private by default. Roles organize reports; they do not grant runtime authority.</p>
@@ -711,7 +711,7 @@
 
       <!-- Integrations Panel -->
       <div class="panel" id="panel-integrations">
-        <div class="panel-header-sticky content-block">
+        <div class="panel-header-sticky panel-header-plain">
           <div>
             <h2>Integrations</h2>
             <p class="panel-desc">Manage AI, speech, media, network, social, analytics, and database connections in one place.</p>
@@ -1644,7 +1644,7 @@
 
       <!-- Frost Widgets Panel -->
       <div class="panel" id="panel-widgets">
-        <div class="panel-header-sticky content-block">
+        <div class="panel-header-sticky panel-header-plain">
           <div>
             <h2>Widgets</h2>
             <p class="panel-desc">Availability and connection setup.</p>
@@ -1905,8 +1905,16 @@
       </div>
 
       <div class="panel" id="panel-identity">
-        <h2>System Identity</h2>
-        <p class="panel-desc">Choose the instance’s public branding and conversational display names.</p>
+        <div class="panel-header-sticky panel-header-plain">
+          <div>
+            <h2>System Identity</h2>
+            <p class="panel-desc">Choose the instance’s public branding and conversational display names.</p>
+          </div>
+          <div class="panel-header-actions">
+            <div id="instance-identity-status" class="status-msg" role="status"></div>
+            <button type="button" class="btn btn-primary" id="instance-identity-save">Save Identity</button>
+          </div>
+        </div>
         <div class="settings-sections">
           <div class="content-block">
             <h3>Branding</h3>
@@ -1924,8 +1932,6 @@
               <p class="block-desc">PNG, JPEG, or WebP image, up to 5 MB. SVG and animated images are not accepted.</p>
               <img id="instance-icon-preview" alt="Current system icon" width="64" height="64" />
             </div>
-            <button type="button" class="btn btn-primary" id="instance-identity-save">Save Identity</button>
-            <div id="instance-identity-status" class="status-msg" role="status"></div>
           </div>
           <div class="content-block">
             <h3>Conversation Display</h3>

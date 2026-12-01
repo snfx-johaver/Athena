@@ -31,24 +31,29 @@ function test(name, fn) {
 
 console.log('Admin navigation');
 
-test('Content, Boards, Widgets and Integrations headings keep themed card backgrounds', () => {
-  const assertHeadingCards = (markup, styles) => {
+test('Content, Boards, Widgets and Integrations headings stay plain without changing content cards', () => {
+  const assertPlainHeadings = (markup, styles) => {
     for (const id of ['content', 'command', 'widgets', 'integrations']) {
       const classes = markup.match(new RegExp(`id="panel-${id}">\\s*<div class="([^"]+)"`))?.[1].split(/\s+/);
       assert(classes?.includes('panel-header-sticky'), `${id} retains its header behavior`);
-      assert(classes.includes('content-block'), `${id} uses the shared card surface`);
+      assert(classes.includes('panel-header-plain'), `${id} uses the plain header surface`);
+      assert(!classes.includes('content-block'), `${id} must not use a content card`);
+    }
+    const plainRule = styles.match(/#admin-dashboard \.panel-header-sticky\.panel-header-plain\s*\{([^}]+)\}/)?.[1];
+    assert(plainRule, 'plain header styling exists');
+    for (const declaration of ['background: transparent', '-webkit-backdrop-filter: none',
+      'backdrop-filter: none', 'border: 0', 'border-radius: 0', 'box-shadow: none']) {
+      assert(plainRule.includes(declaration), `plain header requires ${declaration}`);
     }
     assert.match(styles, /\[data-theme="light"\] \.content-block\s*\{[^}]*background:\s*var\(--card-bg\)/);
-    assert.match(styles, /\[data-theme="light"\] \.panel-header-sticky:not\(\.content-block\)\s*\{[^}]*background:\s*transparent/);
-    assert.doesNotMatch(styles, /\[data-theme="light"\] \.panel-header-sticky\s*\{[^}]*background:\s*transparent/);
   };
-  assertHeadingCards(html, css);
-  const bareHeading = html.replace('panel-header-sticky content-block', 'panel-header-sticky');
-  assert.notStrictEqual(bareHeading, html);
-  assert.throws(() => assertHeadingCards(bareHeading, css), /shared card surface/);
-  const transparentHeading = css.replace('.panel-header-sticky:not(.content-block)', '.panel-header-sticky');
-  assert.notStrictEqual(transparentHeading, css);
-  assert.throws(() => assertHeadingCards(html, transparentHeading), assert.AssertionError);
+  assertPlainHeadings(html, css);
+  const cardHeading = html.replace('panel-header-sticky panel-header-plain', 'panel-header-sticky panel-header-plain content-block');
+  assert.notStrictEqual(cardHeading, html);
+  assert.throws(() => assertPlainHeadings(cardHeading, css), /must not use a content card/);
+  const glassHeading = css.replace(/(\.panel-header-sticky\.panel-header-plain\s*\{\s*)background: transparent/, '$1background: var(--surface-glass-strong)');
+  assert.notStrictEqual(glassHeading, css);
+  assert.throws(() => assertPlainHeadings(html, glassHeading), /plain header requires background: transparent/);
 });
 
 test('database storage names wrap without colliding with fixed row counts', () => {
@@ -475,6 +480,12 @@ test('Identity and Sound & Music own their controls without duplicate Settings e
   for (const id of ['instance-system-name', 'instance-subtitle']) {
     assert(panels.identity.includes(`id="${id}"`), `${id} belongs in Identity`);
     assert.strictEqual(html.split(`id="${id}"`).length - 1, 1);
+  }
+  const identityHeader = panels.identity.split('<div class="settings-sections">')[0];
+  assert.match(identityHeader, /class="panel-header-sticky panel-header-plain"/);
+  assert.match(identityHeader, /class="panel-header-actions">[\s\S]*id="instance-identity-status"[\s\S]*id="instance-identity-save"/);
+  for (const id of ['instance-identity-save', 'instance-identity-status']) {
+    assert.strictEqual(html.split(`id="${id}"`).length - 1, 1, `${id} is moved, not duplicated`);
   }
   for (const id of ['instance-music-mode', 'instance-music-track', 'instance-music-logged-in',
     'instance-music-save', 'instance-music-upload', 'set-default-frost-mic', 'save-defaults-btn']) {

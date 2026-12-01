@@ -1157,7 +1157,9 @@ and Send/Stop in one box. Microphone enable/mute remains on the avatar.
 Auto/Manual keeps the native automatic model policy separate from conversation
 overrides and the existing experience defaults; model dropdowns and
 reasoning are shown only when there are actual choices. The compact box is about
-20% shorter, with 20% smaller visible content and unchanged 44px touch targets.
+20% shorter, with 20% smaller icons, text bounded by the site minimum, and
+unchanged 44px touch targets. The Auto/Manual pill is 10% taller than the icons;
+the controls have 30% less bottom whitespace.
 Its indicator sits at the right on the message's first line and
 uses the selected or runtime-reported effective model, not an assumed local
 default; it says Pending until the model is known, including in Auto.
