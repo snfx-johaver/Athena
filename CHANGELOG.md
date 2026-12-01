@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.83.1](https://github.com/snfx-johaver/Athena/compare/v5.83.0...v5.83.1) (2026-12-01)
+
+
+### Fixed
+
+* **admin:** give section headings themed card backgrounds ([df0e45c](https://github.com/snfx-johaver/Athena/commit/df0e45c360f5ffc8d4331e03469c3921c90435bb))
+
 ## [5.83.0](https://github.com/snfx-johaver/Athena/compare/v5.82.1...v5.83.0) (2026-12-01)
 
 
