@@ -507,6 +507,88 @@ test('advanced search supports provider/account filters, field predicates, exclu
   assert.equal(filterContacts(rows, { accountId: 'a', query: 'Work' }).length, 0);
   assert.equal(filterContacts(rows, { sort: 'name', direction: -1 })[0].contact.id, '2');
 });
+test('Contacts pages use the exact size menu, page globally sorted provider results and reset or clamp after changes', async () => {
+  const dom = browser(), calls = [];
+  const account = { id: 'g', provider: 'google', label: 'Google', capabilities: capabilities('google') };
+  let contacts = Array.from({ length: 215 }, (_, index) => contact(String(index + 1), '"r"', { givenName: `Contact ${index + 1}` })).reverse();
+  const view = dom.createContactsView({ document: dom.document, request: async body => {
+    calls.push(body);
+    if (body.operation === 'accounts') return { accounts: [account] };
+    return { contacts: body.continuation ? contacts.slice(120) : contacts.slice(0, 120),
+      continuation: !body.continuation && contacts.length > 120 ? 'second-page' : '' };
+  } });
+  dom.document.body.append(view.element); await view.start();
+  const find = label => view.element.querySelectorAll('button').find(button => button.textContent === label);
+  const size = () => view.element.querySelectorAll('label').find(label => label.querySelector('span')?.textContent === 'Items per page').querySelector('select');
+  const visible = () => view.element.querySelector('tbody').children;
+  assert.deepEqual(size().options.map(option => option.value), ['20', '50', '100', '150', '200']);
+  assert.equal(visible().length, 20);
+  assert.equal(visible()[0].children[0].textContent, 'Contact 1', 'sorting applies across provider pages before slicing');
+  assert.equal(find('Previous').disabled, true);
+  const pageCalls = calls.length;
+  find('Next').fire('click');
+  assert.equal(visible()[0].children[0].textContent, 'Contact 21');
+  find('Previous').fire('click');
+  assert.equal(visible()[0].children[0].textContent, 'Contact 1');
+  for (const count of [50, 100, 150, 200, 20]) {
+    size().value = String(count); size().fire('change');
+    assert.equal(visible().length, count);
+    assert.equal(find('Previous').disabled, true);
+  }
+  for (let page = 1; page < 11; page++) find('Next').fire('click');
+  assert.equal(visible().length, 15);
+  assert.equal(find('Next').disabled, true);
+  assert.match(view.element.textContent, /Showing 201-215 of 215/);
+  assert.match(view.element.textContent, /Page 11 of 11/);
+  assert.equal(calls.length, pageCalls, 'local paging never refetches or mutates provider data');
+  find('Name').fire('click');
+  assert.equal(visible()[0].children[0].textContent, 'Contact 215');
+  assert.match(view.element.textContent, /Page 1 of 11/, 'changing sort resets the page before slicing');
+  find('Name').fire('click');
+  const query = view.element.querySelectorAll('input').find(input => input.type === 'search');
+  query.value = '"Contact 215"'; query.fire('input');
+  assert.equal(visible().length, 1);
+  assert.equal(find('Previous').disabled, true);
+  assert.match(view.element.textContent, /Page 1 of 1/);
+  query.value = 'no-matching-contact'; query.fire('input');
+  assert.equal(visible().length, 0);
+  assert.equal(find('Next').disabled, true);
+  assert.match(view.element.textContent, /Showing 0-0 of 0/);
+  query.value = ''; query.fire('input'); find('Next').fire('click');
+  contacts = contacts.slice(-3);
+  find('Refresh').fire('click'); await settle();
+  assert.equal(visible().length, 3);
+  assert.match(view.element.textContent, /Page 1 of 1/);
+  view.clear(); assert.equal(view.element.textContent, '');
+});
+test('Contacts advanced sorting supports two fields, independent directions, missing values last and synchronized headers', async () => {
+  const dom = browser();
+  const account = { id: 'g', provider: 'google', label: 'Google', capabilities: capabilities('google') };
+  const contacts = [
+    contact('1', '"r"', { givenName: 'Ada', company: 'Company 2' }),
+    contact('2', '"r"', { givenName: 'Grace', company: 'Company 2' }),
+    contact('3', '"r"', { givenName: 'Zed', company: 'Company 10' }),
+    contact('4', '"r"', { givenName: 'Bea' }),
+  ];
+  const view = dom.createContactsView({ document: dom.document, request: async body =>
+    body.operation === 'accounts' ? { accounts: [account] } : { contacts, continuation: '' } });
+  dom.document.body.append(view.element); await view.start();
+  const field = label => view.element.querySelectorAll('label').find(node => node.querySelector('span')?.textContent === label).querySelector('select');
+  const change = (label, value) => { const input = field(label); input.value = value; input.fire('change'); };
+  const names = () => view.element.querySelector('tbody').children.map(row => row.children[0].textContent);
+  assert(view.element.querySelectorAll('summary').some(node => node.textContent === 'Advanced sorting'));
+  change('Sort by', 'company');
+  change('Then by', 'givenName'); change('Then direction', '-1');
+  assert.deepEqual(names(), ['Grace', 'Ada', 'Zed', 'Bea']);
+  change('Sort direction', '-1');
+  assert.deepEqual(names(), ['Zed', 'Grace', 'Ada', 'Bea']);
+  view.element.querySelectorAll('button').find(button => button.textContent === 'Company').fire('click');
+  assert.equal(field('Sort by').value, 'company');
+  assert.equal(field('Sort direction').value, '1');
+  assert.deepEqual(names(), ['Grace', 'Ada', 'Zed', 'Bea']);
+  assert.equal(view.element.querySelectorAll('th').find(cell => cell.textContent === 'Company').getAttribute('aria-sort'), 'ascending');
+  view.stop();
+});
 test('shared browser view uses injected widget transport, provider-specific editor and does not retry uncertain submissions', async () => {
   const dom = browser(), calls = [];
   const account = { id: 'g', provider: 'google', label: 'Google', capabilities: capabilities('google') };

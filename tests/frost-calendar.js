@@ -247,6 +247,33 @@ async function main() {
     assert.equal(calendarVoiceCommand('Explain "show calendar in grid view"'), null);
     assert.equal(calendarPresentationIntent("What's on my agenda today?"), true);
   });
+  await check('frame uses calendar colors for event accents and popup indicators without repeating saved event labels', async () => {
+    const vm = require('node:vm');
+    const source = fs.readFileSync(path.join(__dirname, '../public/js/frost/calendarFrame.js'), 'utf8');
+    const configure = source.match(/^function configure\(data\) \{[\s\S]*?^\}/m)?.[0];
+    assert(configure, 'exercise the shipped renderer adapter');
+    const id = calendarEntityId('fixture'), second = calendarEntityId('second');
+    let rendered;
+    const context = vm.createContext({
+      reset() {}, host: { append() {} }, send() {},
+      document: { documentElement: { style: {} }, createElement: () => ({
+        setConfig(value) { rendered = value; }, updateComplete: Promise.resolve(),
+      }) },
+    });
+    vm.runInContext(`let card = null, hass = null; ${configure}`, context);
+    for (const view of ['list', 'column', 'grid', 'month']) {
+      const config = { view, entities: [{ entity: id, label: 'Repeated prefix', color: '#e3b341', blocklist: 'Private' }, second] };
+      context.configure({ config, calendars: [{ entityId: id, name: 'First', color: '#ee0000' },
+        { entityId: second, name: 'Second', color: '#00aa88' }] });
+      await Promise.resolve();
+      assert.equal(rendered.entities[0].label, undefined);
+      assert.equal(rendered.entities[0].accent_color, '#e3b341', 'selected calendar color drives renderer event and popup accents');
+      assert.equal(rendered.entities[1].accent_color, '#00aa88', 'provider color applies when no override is selected');
+      assert.equal(rendered.entities[0].blocklist, 'Private');
+      assert.equal(config.entities[0].label, 'Repeated prefix', 'display changes do not rewrite stored settings');
+      assert.equal(rendered.event_tap_action.action, 'details');
+    }
+  });
   await check('native presentation admits bounded calendar display commands but not writes or other widgets', () => {
     const { validateWidgetPresentation } = require('../public/js/frost/widgetCoordinator');
     const policy = { knownWidgetIds: new Set(['calendar', 'clock']), enabledWidgetIds: new Set(['calendar', 'clock']),
@@ -306,8 +333,10 @@ async function main() {
     dom.button(widget.element, 'Close calendar settings').fire('click');
     assert.equal(dialog.open, false); assert.equal(settingsButton.getAttribute('aria-expanded'), 'false');
     assert.equal(doc.activeElement, settingsButton);
-    widget.configure({ entities: [calendarEntityId('me')] });
+    widget.configure({ entities: [{ entity: calendarEntityId('me'), label: 'Legacy prefix', blocklist: 'Private' }] });
     await settle(); settingsButton.fire('click');
+    const calendarName = form.querySelector(`[data-calendar-name="${calendarEntityId('me')}"]`);
+    calendarName.value = 'Calendar alias';
     form.fire('submit');
     assert.equal(dialog.open, false, 'applying settings closes the dialog');
     assert.equal(settingsButton.getAttribute('aria-expanded'), 'false');
@@ -318,6 +347,8 @@ async function main() {
     send({ type: 'ready' });
     assert.equal(posts.some(post => post.type === 'command'), false);
     const configuration = posts.findLast(post => post.type === 'configure');
+    assert.equal(configuration.config.entities[0].name, 'Calendar alias', 'the name setting changes calendar identity, not event prefixes');
+    assert.equal(configuration.config.entities[0].blocklist, 'Private', 'unrelated calendar filters remain intact');
     send({ type: 'configured', configurationId: configuration.configurationId });
     assert.equal(posts.filter(post => post.type === 'command' && post.action === 'next').length, 1);
     widget.command({ action: 'refresh' }); assert.equal(posts.at(-1).type, 'refresh');

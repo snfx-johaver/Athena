@@ -14,7 +14,8 @@ const contactName = contact => contact.data.displayName
   || [contact.data.givenName, contact.data.familyName].filter(Boolean).join(' ')
   || contact.data.company || contact.data.emails?.[0]?.value || '(Unnamed contact)';
 
-export function filterContacts(rows, { query = '', field = '', provider = '', accountId = '', sort = 'name', direction = 1 } = {}) {
+export function filterContacts(rows, { query = '', field = '', provider = '', accountId = '', sort = 'name', direction = 1,
+  thenSort = '', thenDirection = 1 } = {}) {
   const terms = (query.match(/"[^"]*"|\S+/g) || []).map(term => term.replace(/^"|"$/g, '').toLocaleLowerCase());
   const filtered = rows.filter(row => (!provider || row.account.provider === provider) && (!accountId || row.account.id === accountId)
     && terms.every(term => {
@@ -26,9 +27,15 @@ export function filterContacts(rows, { query = '', field = '', provider = '', ac
       const found = haystack.includes(needle);
       return negative ? !found : found;
     }));
-  const value = row => sort === 'name' ? contactName(row.contact) : sort === 'account' ? row.account.label
-    : sort === 'provider' ? row.account.provider : flatten(row.contact.data[sort]);
-  return filtered.sort((a, b) => direction * value(a).localeCompare(value(b), undefined, { numeric: true, sensitivity: 'base' })
+  const value = (row, key) => (key === 'name' ? contactName(row.contact) : key === 'account' ? row.account.label
+    : key === 'provider' ? row.account.provider : flatten(row.contact.data[key])).trim();
+  const compare = (a, b, key, order) => {
+    if (!key) return 0;
+    const left = value(a, key), right = value(b, key);
+    if (!left || !right) return left ? -1 : right ? 1 : 0;
+    return order * left.localeCompare(right, undefined, { numeric: true, sensitivity: 'base' });
+  };
+  return filtered.sort((a, b) => compare(a, b, sort, direction) || compare(a, b, thenSort, thenDirection)
     || a.account.id.localeCompare(b.account.id) || a.contact.id.localeCompare(b.contact.id));
 }
 
@@ -37,11 +44,16 @@ export function createContactsView(options = {}) {
   element.className = 'communication-contacts';
   element.setAttribute('aria-label', 'Contacts');
   let running = false, generation = 0, controller, accounts = [], rows = [], dialog = null, returnFocus = null;
-  const search = {}, state = { query: '', field: '', provider: '', accountId: '', sort: 'name', direction: 1 };
+  const search = {}, state = { query: '', field: '', provider: '', accountId: '', sort: 'name', direction: 1,
+    thenSort: '', thenDirection: 1, page: 1, pageSize: 20 };
   const controls = doc.createElement('div'), status = doc.createElement('p'), content = doc.createElement('div');
+  const pagination = doc.createElement('nav');
+  pagination.className = 'communication-contacts__pagination';
+  pagination.setAttribute('aria-label', 'Contacts pages');
+  pagination.hidden = true;
   controls.className = 'communication-contacts__toolbar';
   status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
-  element.append(controls, status, content);
+  element.append(controls, status, content, pagination);
   const node = (tag, text, parent) => {
     const result = doc.createElement(tag); if (text !== undefined) result.textContent = text;
     parent?.append(result); return result;
@@ -61,6 +73,12 @@ export function createContactsView(options = {}) {
     if (change) result.addEventListener('change', change);
     return result;
   }
+  const previous = button('Previous', pagination, () => { state.page--; render(); });
+  const pageStatus = node('span', '', pagination);
+  pageStatus.setAttribute('role', 'status');
+  pageStatus.setAttribute('aria-live', 'polite');
+  const next = button('Next', pagination, () => { state.page++; render(); });
+  previous.disabled = true; next.disabled = true;
   async function request(body) {
     if (options.request) return options.request(body, { signal: controller?.signal });
     const transport = options.fetch || window.snfxCsrfFetch;
@@ -116,17 +134,30 @@ export function createContactsView(options = {}) {
   function render() {
     content.replaceChildren();
     const filtered = filterContacts(rows, state);
-    node('p', `${filtered.length} of ${rows.length} loaded contacts`, content);
-    const table = node('table', undefined, content), head = node('tr', undefined, node('thead', undefined, table));
+    const pages = Math.max(1, Math.ceil(filtered.length / state.pageSize));
+    state.page = Math.max(1, Math.min(state.page, pages));
+    const start = (state.page - 1) * state.pageSize, end = Math.min(start + state.pageSize, filtered.length);
+    node('p', `Showing ${filtered.length ? start + 1 : 0}-${end} of ${filtered.length} matching contacts (${rows.length} loaded)`, content);
+    if (!element.contains(pagination)) element.append(pagination);
+    pagination.hidden = false;
+    previous.disabled = state.page === 1; next.disabled = state.page === pages;
+    pageStatus.textContent = `Page ${state.page} of ${pages}`;
+    for (const key of ['sort', 'direction', 'thenSort', 'thenDirection']) {
+      if (search[key]) search[key].value = String(state[key]);
+    }
+    const scroll = node('div', undefined, content); scroll.className = 'communication-contacts__table-scroll';
+    const table = node('table', undefined, scroll), head = node('tr', undefined, node('thead', undefined, table));
     table.className = 'communication-contacts__table';
     for (const [key, title] of [['name', 'Name'], ['emails', 'Email'], ['phones', 'Phone'], ['company', 'Company'], ['jobTitle', 'Job title'], ['account', 'Account'], ['provider', 'Provider']]) {
       const cell = node('th', undefined, head); cell.scope = 'col';
       cell.setAttribute('aria-sort', state.sort === key ? state.direction === 1 ? 'ascending' : 'descending' : 'none');
-      button(title, cell, () => { state.direction = state.sort === key ? -state.direction : 1; state.sort = key; render(); });
+      button(title, cell, () => {
+        state.direction = state.sort === key ? -state.direction : 1; state.sort = key; state.page = 1; render();
+      });
     }
     node('th', 'Actions', head).scope = 'col';
     const tbody = node('tbody', undefined, table);
-    for (const row of filtered) {
+    for (const row of filtered.slice(start, end)) {
       const tr = node('tr', undefined, tbody), data = row.contact.data;
       const currentWritable = !row.account.capabilities.requiresStrongEtag || !row.contact.revision.startsWith('W/');
       for (const text of [contactName(row.contact), data.emails?.map(item => item.value).join(', ') || '',
@@ -145,15 +176,38 @@ export function createContactsView(options = {}) {
     const query = node('input'); query.type = 'search'; query.value = state.query;
     query.placeholder = 'Words, "phrase", -exclude, company:example';
     labelled('Search contacts', query, controls);
-    query.addEventListener('input', () => { state.query = query.value; render(); });
+    query.addEventListener('input', () => { state.query = query.value; state.page = 1; render(); });
     search.field = select('Search field', [['', 'All fields'], ...Object.entries(CONTACT_FIELDS)
       .filter(([key]) => accounts.some(account => account.capabilities.fields.includes(key))).map(([key, value]) => [key, value[0]])],
-      controls, () => { state.field = search.field.value; render(); });
+      controls, () => { state.field = search.field.value; state.page = 1; render(); });
     search.provider = select('Provider', [['', 'All providers'], ...[...new Set(accounts.map(account => account.provider))].map(provider => [provider, provider])],
-      controls, () => { state.provider = search.provider.value; render(); });
+      controls, () => { state.provider = search.provider.value; state.page = 1; render(); });
     search.account = select('Account', [['', 'All accounts'], ...accounts.map(account => [account.id, account.label])],
-      controls, () => { state.accountId = search.account.value; render(); });
+      controls, () => { state.accountId = search.account.value; state.page = 1; render(); });
     search.field.value = state.field; search.provider.value = state.provider; search.account.value = state.accountId;
+    search.pageSize = select('Items per page', [20, 50, 100, 150, 200].map(size => [String(size), String(size)]),
+      controls, () => { state.pageSize = Number(search.pageSize.value); state.page = 1; render(); });
+    search.pageSize.value = String(state.pageSize);
+    const sorting = node('details', undefined, controls); sorting.className = 'communication-contacts__sorting';
+    node('summary', 'Advanced sorting', sorting);
+    const sortControls = node('div', undefined, sorting); sortControls.className = 'communication-contacts__sort-fields';
+    const sortFields = [['name', 'Name'], ...Object.entries(CONTACT_FIELDS)
+      .filter(([key]) => key !== 'displayName' && accounts.some(account => account.capabilities.fields.includes(key)))
+      .map(([key, value]) => [key, value[0]]), ['account', 'Account'], ['provider', 'Provider']];
+    const directions = [['1', 'Ascending (A-Z, 0-9)'], ['-1', 'Descending (Z-A, 9-0)']];
+    search.sort = select('Sort by', sortFields, sortControls, () => {
+      state.sort = search.sort.value; state.page = 1; render();
+    });
+    search.direction = select('Sort direction', directions, sortControls, () => {
+      state.direction = Number(search.direction.value); state.page = 1; render();
+    });
+    search.thenSort = select('Then by', [['', 'None'], ...sortFields], sortControls, () => {
+      state.thenSort = search.thenSort.value; state.page = 1; render();
+    });
+    search.thenDirection = select('Then direction', directions, sortControls, () => {
+      state.thenDirection = Number(search.thenDirection.value); state.page = 1; render();
+    });
+    node('p', 'Missing values sort last. Use Then by to order contacts with the same primary value.', sorting);
     button('Refresh', controls, load);
     if (accounts.some(account => account.capabilities.create)) button('New contact', controls, () => newContact());
     if (typeof options.openAccounts === 'function') button('Manage connections', controls, options.openAccounts);
@@ -370,6 +424,9 @@ export function createContactsView(options = {}) {
     element,
     async start() { if (running) return; running = true; controller = new AbortController(); await load(); },
     stop() { running = false; generation++; controller?.abort(); closeDialog(); },
-    clear() { running = false; generation++; controller?.abort(); rows = []; accounts = []; closeDialog(); controls.replaceChildren(); content.replaceChildren(); status.textContent = ''; },
+    clear() {
+      running = false; generation++; controller?.abort(); rows = []; accounts = []; state.page = 1;
+      closeDialog(); controls.replaceChildren(); content.replaceChildren(); pagination.remove(); status.textContent = '';
+    },
   };
 }
