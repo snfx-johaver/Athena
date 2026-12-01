@@ -598,22 +598,26 @@ async function main() {
     assert.ok(/\/api\/architecture\/status/.test(src), 'the renderer must go through the server');
   });
 
-  check('architecture navigation follows the counter figures before secondary inventory', () => {
-    const src = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
-    const shell = src.slice(src.indexOf('function shell('), src.indexOf('async function doRefresh'));
-    const ordered = ['arch-figures', 'arch-tabstrip', 'arch-panel', 'arch-inventory', 'arch-lists'];
+  check('Grid navigation precedes status and figures before secondary inventory', () => {
+    const { api } = rendererHarness();
+    const shell = api.shell(topology.getTopology());
+    const ordered = ['arch-view-menu', 'arch-tabstrip', 'arch-bar', 'arch-figures', 'arch-panel', 'arch-inventory', 'arch-lists'];
     const hasOrder = text => {
       const positions = ordered.map(name => text.indexOf(name));
       return positions.every((position, index) =>
         position >= 0 && (index === 0 || position > positions[index - 1]));
     };
     assert.ok(hasOrder(shell),
-    'figures, navigation, active panel and secondary inventory are not in the intended order');
+    'navigation, status, figures, active panel and secondary inventory are not in the intended order');
 
     assert.ok(!hasOrder(
-      'arch-figures arch-lists arch-tabstrip arch-panel arch-inventory'
+      'arch-bar arch-figures arch-view-menu arch-tabstrip arch-panel arch-inventory arch-lists'
     ),
-    'control: the order check accepts inventory placed before navigation');
+    'control: the order check accepts navigation below status and figures');
+    assert.ok(!hasOrder(
+      'arch-view-menu arch-tabstrip arch-bar arch-figures arch-lists arch-panel arch-inventory'
+    ),
+    'control: the order check accepts inventory placed before the active panel');
   });
 
   check('all disclosures start expanded and the shared control closes and reopens them', () => {
