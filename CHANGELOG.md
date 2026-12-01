@@ -3,6 +3,19 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.82.0](https://github.com/snfx-johaver/Athena/compare/v5.81.0...v5.82.0) (2026-12-01)
+
+
+### Added
+
+* **voice:** add visual wake and greeting configuration ([b70865d](https://github.com/snfx-johaver/Athena/commit/b70865d39c5c478bb0eb1bb0aab97b9269020d4d))
+
+
+### Fixed
+
+* **communication:** group workspaces in the section menu ([e23ac3b](https://github.com/snfx-johaver/Athena/commit/e23ac3b56af06746e99094a4b5315f93f9b69152))
+* **ui:** keep Boards and Media menus on one row ([167fa79](https://github.com/snfx-johaver/Athena/commit/167fa7989176bd97ff40640907c77f18b2f6dd60))
+
 ## [5.81.0](https://github.com/snfx-johaver/Athena/compare/v5.80.0...v5.81.0) (2026-12-01)
 
 
