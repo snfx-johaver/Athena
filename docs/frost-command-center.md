@@ -133,7 +133,14 @@ The indicator shares the first message line at the right and identifies Local mo
 (Ollama/vLLM routes or explicit local metadata) versus other providers, labelled
 Frontier. Auto is a selection policy, not a third provider: the indicator follows
 the runtime's reported effective model, or says Pending until that model is
-known. The label is model context, not a new privacy guarantee.
+known. At the start of each request it says Routing until a run-bound runtime
+model receipt arrives, rather than reusing the previous request's model. Model
+resolution progress is emitted during preparation and assistant model receipts can
+update it during the turn, including when a runtime model differs from a manual
+selection. Local is green; Frontier is amber and bold, with an accessible live
+announcement when the label changes. Foreign and stale run updates are ignored.
+The label describes reported model execution, not a local-only enforcement
+policy or a guarantee about tool destinations or unreported runtime fallbacks.
 Dictation, voice mode and Send use microphone, waveform and paper-plane icons
 with hover tooltips, a slowly filling hover ring and press feedback. Recording
 has a distinct active ring. Reduced-motion mode retains static state cues.

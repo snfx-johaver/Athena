@@ -867,6 +867,11 @@ function memoryRepository() {
           await context.onLifecycleEvent({ type: 'runtime.progress', stage: 'native',
             code: 'native_milestone', milestone: 'first_tool', milestoneElapsedMs: 24,
             nativeTimings, safeSummary: 'First native tool activity observed' });
+          const runId = task.repository_context.nativeAgent.runId;
+          await context.onLifecycleEvent({ type: 'runtime.progress', stage: 'model',
+            code: 'native_model_selected', purpose: 'interactive_chat', callerComponent: 'openclawConversation',
+            correlationId: runId, runtimeRunId: runId, model: 'github-copilot/frontier', modelSequence: 1,
+            safeSummary: 'Native conversation model: github-copilot/frontier' });
           return { ok: false, code: 'native_timeout', summary: 'Native outcome unknown',
             nativeSubmission: { runId: task.repository_context.nativeAgent.runId, state: 'submission_unknown' },
             nativeTimings };
@@ -881,6 +886,14 @@ function memoryRepository() {
     const progress = repository.events.find(event => event.event_type === 'task.progress'
       && event.metadata.milestone === 'first_tool');
     const projection = repository.events.find(event => event.event_type === 'task.native_projection');
+    const routing = repository.events.find(event => event.metadata.code === 'native_model_selected');
+    assert.equal(routing.event_type, 'task.progress');
+    assert.equal(routing.metadata.model, 'github-copilot/frontier');
+    assert.equal(routing.metadata.modelSequence, 1);
+    assert.equal(routing.metadata.runtimeRunId, created.task.repository_context.nativeAgent.runId);
+    assert.equal(routing.metadata.correlationId, routing.metadata.runtimeRunId);
+    assert.equal(routing.metadata.purpose, 'interactive_chat');
+    assert.equal(routing.metadata.callerComponent, 'openclawConversation');
     assert.equal(progress.metadata.milestoneElapsedMs, 24);
     assert.equal(progress.metadata.nativeTimings.requestMessageBytes, 37);
     assert.equal(projection.metadata.nativeTimings.totalMs, 42);
