@@ -108,7 +108,7 @@ export async function mountCommunicationAdmin(host, options) {
     await mountAccountsAdmin(accounts, options);
   } catch (error) { accounts.textContent = 'Account setup could not be loaded: ' + error.message; }
   try {
-    const { mountCommunicationProvidersAdmin } = await import('./providersAdmin.js?v=3');
+    const { mountCommunicationProvidersAdmin } = await import('./providersAdmin.js?v=4');
     await mountCommunicationProvidersAdmin(providers, options);
   } catch (error) { providers.textContent = 'Native provider setup could not be loaded: ' + error.message; }
   if (legacyTodoTemplate) {

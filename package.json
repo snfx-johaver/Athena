@@ -192,8 +192,13 @@
     "qrcode": "^1.5.4",
     "sanitize-html": "2.18.1",
     "uuid": "^14.0.3",
-    "ws": "^8.22.0",
+    "ws": "^8.23.0",
     "yaml": "^2.9.1"
+  },
+  "overrides": {
+    "@openclaw/gateway-client": {
+      "ws": "^8.23.0"
+    }
   },
   "devDependencies": {
     "@commitlint/cli": "^21.2.4",

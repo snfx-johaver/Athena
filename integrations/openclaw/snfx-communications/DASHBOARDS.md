@@ -103,6 +103,12 @@ method, provider configuration or credential store is introduced.
   requires complete current native bindings; blank fields never preserve or
   infer hidden values. It cannot change a single flag by silently discarding
   existing bindings.
+  Optional `personalChats: true` explicitly extends enabled WhatsApp and Signal
+  read/send flags to operator-created personal UI chats under a currently
+  granted root, including future chats. The Admin checkbox is off by default.
+  Signal sources and recipients remain explicitly bounded. Workers, groups,
+  stale explicit bindings and deletion remain denied; sending still needs
+  subsequent exact-message human approval.
 
 All mutation controls require an additional explicit human confirmation.
 Unknown/error/uncertain receipts clear writable status and require reload,
