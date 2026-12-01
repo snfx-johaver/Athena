@@ -1253,7 +1253,7 @@ const snapshot = {
     const boardIdentity = source.slice(source.indexOf('  const frostAgentAliases ='), source.indexOf('  function frostBoardsFor('));
     const bridge = source.slice(source.indexOf('  window.openFrostAgentBoard ='), source.indexOf('  // On logout the section may survive'));
     assert.match(bridge, /window.openFrostAgentBoard/);
-    let loaded = 0, selected = null, focused = false;
+    let loaded = 0, selected = null, focused = false, communicationTab = null;
     const member = { dataset: { fccRoleMember: 'openclaw' }, focus() { focused = true; }, scrollIntoView() {} };
     const host = {
       querySelector: selector => selector === '.fcc-cockpit' ? {} : selector === '.fcc-panel' ? member : null,
@@ -1263,6 +1263,10 @@ const snapshot = {
     const win = { SNFXBoardProducts: products };
     vm.runInNewContext(boardIdentity + bridge, {
       window: win, frostState: state, Array,
+      communicationView: { showCommunicationView(actualHost, key) {
+        assert.equal(actualHost, host);
+        communicationTab = key;
+      } },
       document: { querySelector: () => host },
       async loadFrostCommand() { loaded++; state.data = {
         tabs: [{ key: 'keeper', static: false }, { key: 'nexus', static: false }],
@@ -1285,6 +1289,7 @@ const snapshot = {
     for (const oldSlug of ['openclaw-hearth-presentation-communication', 'openclaw-hearth-channels']) {
       assert.equal((await win.openFrostAgentBoard('hearth', oldSlug)).ok, true);
       assert.deepEqual(selected, ['nexus', 'openclaw-nexus-presentation-communication']);
+      assert.equal(communicationTab, 'reports');
     }
     const beforeHeart = loaded;
     assert.equal((await win.openFrostAgentBoard('hearth', 'openclaw-hearth-presentation-household-pulse')).ok, false);

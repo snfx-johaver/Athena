@@ -3,13 +3,25 @@
   const sections = Object.freeze([
     ['communication', 'Communication', 'message'],
     ['communication-calendar', 'Calendar', 'calendar'],
-    ['communication-contacts', 'Contacts', 'users'],
     ['communication-todo', 'To Do', 'check'],
-    ['communication-calls', 'Calls', 'phone'],
     ['communication-messaging', 'Messaging', 'message'],
+    ['communication-calls', 'Calls', 'phone'],
+    ['communication-contacts', 'Contacts', 'users'],
     ['communication-email', 'Email', 'mail'],
   ].map(([template, label, icon]) => Object.freeze({ template, label, icon })));
   const templates = Object.freeze(sections.map(section => section.template));
+  function groupSections(pages) {
+    if (!pages.some(page => page.template === 'communication')) return pages;
+    return pages.filter(page => !templates.slice(1).includes(page.template)).map(page =>
+      page.template !== 'communication' ? page : { ...page,
+        communicationSections: sections.slice(1).map(entry => {
+          const saved = pages.find(page => page.template === entry.template);
+          return { ...entry, visible: true, ...saved,
+            label: typeof saved?.label === 'string' && saved.label.trim() ? saved.label : entry.label };
+        })
+          .filter(entry => entry.visible),
+      });
+  }
   const personalBoards = Object.freeze([
     'openclaw-nexus-presentation-daily-brief',
     'openclaw-nexus-presentation-communication',
@@ -18,7 +30,7 @@
   const isPersonalBoard = board => isNexus(board) && personalBoards.includes(board.slug)
     && board.metadata?.trust_domain !== 'work' && board.metadata?.producer !== 'scout'
     && board.metadata?.action_runtime !== 'scout';
-  const api = Object.freeze({ sections, templates, personalBoards, isNexus, isPersonalBoard });
+  const api = Object.freeze({ sections, templates, groupSections, personalBoards, isNexus, isPersonalBoard });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.SNFXCommunication = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this);

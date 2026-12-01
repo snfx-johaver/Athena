@@ -6,5 +6,10 @@
 .communication-surface :is(button,input,textarea,select):focus-visible{outline:2px solid var(--focus-ring,var(--accent));outline-offset:3px}
 .communication-board-tabs{display:flex;flex-wrap:wrap;gap:.5rem}
 .communication-board-tabs [role=tab]{flex:1;min-width:12rem}
+.communication-console{min-width:0}
+.communication-console>.kmt-tabstrip{overflow-x:auto;flex-wrap:nowrap}
+.communication-console>.kmt-tabstrip>.kmt-tab{flex-shrink:0}
+.communication-panel{min-width:0;padding:16px}
+.communication-panel[hidden]{display:none}
 .communication-surface dialog{width:min(56rem,calc(100vw - 2rem));max-height:90dvh;overflow:auto}
 @media(max-width:600px){.communication-surface .frost-calendar-frame{min-height:28rem}.communication-surface>section{padding-inline:.5rem}}

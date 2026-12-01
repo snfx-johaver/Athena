@@ -3,6 +3,7 @@ import { createWidgetLayoutStore } from '../frost/widgetLayoutStore.js?v=18';
 import { draftNavigatorRequest } from '../frost/navigatorWidget.js?v=23';
 
 const mounted = new Map();
+const navigation = new Map();
 let generation = 0;
 const factories = {
   contacts: async options => (await import('./contacts.js?v=1')).createContactsView(options),
@@ -82,10 +83,84 @@ function taskView(options, state) {
     state, 'microsoft-todo', 'todo', factories.todo);
 }
 
+function mountNavigation(host, sections) {
+  const reports = host.querySelector('[data-communication-reports]') || document.createElement('div');
+  reports.setAttribute('data-communication-reports', '');
+  const console = document.createElement('div');
+  console.className = 'kmt-console communication-console';
+  const strip = document.createElement('div');
+  strip.className = 'kmt-tabstrip';
+  strip.setAttribute('role', 'tablist');
+  strip.setAttribute('aria-label', 'Communication sections');
+  console.append(strip);
+  const entries = [{ template: 'communication-reports', label: 'Reports' }, ...sections];
+  const panels = new Map(), buttons = new Map(), abort = new AbortController();
+  for (const entry of entries) {
+    const key = entry.template.replace('communication-', '');
+    const button = document.createElement('button');
+    button.className = 'kmt-tab'; button.type = 'button'; button.textContent = entry.label;
+    button.id = host.id + '-tab-' + key;
+    button.setAttribute('role', 'tab');
+    button.setAttribute('aria-controls', host.id + '-panel-' + key);
+    const panel = document.createElement('div');
+    panel.id = host.id + '-panel-' + key;
+    panel.className = 'communication-panel';
+    panel.setAttribute('role', 'tabpanel');
+    panel.setAttribute('aria-labelledby', button.id);
+    panel.setAttribute('data-communication-panel', key);
+    if (key === 'reports') panel.append(reports);
+    else {
+      const body = document.createElement('div');
+      body.className = 'custom-body--' + entry.template;
+      panel.append(body);
+    }
+    strip.append(button); console.append(panel);
+    panels.set(key, panel); buttons.set(key, button);
+  }
+  const select = key => {
+    if (!panels.has(key)) return false;
+    host.dataset.communicationView = key;
+    for (const [name, panel] of panels) {
+      const active = name === key, button = buttons.get(name);
+      panel.hidden = !active;
+      button.setAttribute('aria-selected', String(active));
+      button.classList.toggle('is-active', active);
+      button.tabIndex = active ? 0 : -1;
+      for (const [body, state] of mounted) {
+        if (active && panel.contains(body)) state.view?.start();
+      }
+    }
+    window.ScrollTrigger?.refresh();
+    return true;
+  };
+  const keys = [...buttons.keys()];
+  keys.forEach((key, index) => {
+    const button = buttons.get(key);
+    button.addEventListener('click', () => select(key), { signal: abort.signal });
+    button.addEventListener('keydown', event => {
+      if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+      event.preventDefault();
+      const next = event.key === 'Home' ? 0 : event.key === 'End' ? keys.length - 1
+        : (index + (event.key === 'ArrowRight' ? 1 : -1) + keys.length) % keys.length;
+      select(keys[next]); buttons.get(keys[next]).focus();
+    }, { signal: abort.signal });
+  });
+  host.replaceChildren(console);
+  navigation.set(host, { select, abort });
+  select(panels.has(host.dataset.communicationView) ? host.dataset.communicationView : 'reports');
+}
+
+export function showCommunicationView(host, key) {
+  return navigation.get(host)?.select(key) || false;
+}
+
 function prepareTaskDraft(draft) {
   for (const [host, state] of mounted) {
     if (state.type !== 'todo' || !state.view || state.cancelled) continue;
-    state.view.start();
+    for (const root of navigation.keys()) {
+      if (root.contains(host)) showCommunicationView(root, 'todo');
+    }
+    if (!host.closest('[data-communication-panel]')) state.view.start();
     const result = state.view.prepareTaskDraft(draft);
     if (result.ok) host.scrollIntoView({ behavior: 'smooth', block: 'center' });
     else throw new Error(result.error || 'Finish the existing To Do draft before opening another.');
@@ -96,6 +171,8 @@ function prepareTaskDraft(draft) {
 
 export function clearCommunicationSections() {
   generation++;
+  for (const entry of navigation.values()) entry.abort.abort();
+  navigation.clear();
   for (const [host, state] of mounted) {
     state.cancelled = true; state.abort.abort(); state.observer?.disconnect();
     state.view?.stop(); state.view?.clear(); state.view?.destroy?.();
@@ -106,6 +183,11 @@ export function clearCommunicationSections() {
 
 export function mountCommunicationSections({ authenticated, enabled, fetch: fetchImpl } = {}) {
   if (!authenticated || !enabled) { clearCommunicationSections(); return; }
+  for (const host of document.querySelectorAll('.custom-body--communication')) {
+    if (navigation.has(host)) continue;
+    const page = window._snfxSections?.find(section => section.id + '-body' === host.id);
+    mountNavigation(host, page?.communicationSections || window.SNFXCommunication.sections.slice(1));
+  }
   const token = generation;
   for (const section of window.SNFXCommunication.sections) {
     if (section.template === 'communication') continue;
@@ -128,7 +210,10 @@ export function mountCommunicationSections({ authenticated, enabled, fetch: fetc
         if (!view) return;
         if (state.cancelled || token !== generation || !host.isConnected) { view.clear(); view.destroy?.(); return; }
         state.view = view; host.replaceChildren(view.element);
-        if (typeof IntersectionObserver === 'function') {
+        const panel = host.closest('[data-communication-panel]');
+        if (panel) {
+          if (!panel.hidden) view.start();
+        } else if (typeof IntersectionObserver === 'function') {
           state.observer = new IntersectionObserver(entries => {
             if (entries.some(entry => entry.isIntersecting)) {
               view.start();
