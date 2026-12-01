@@ -648,6 +648,15 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
+#admin-dashboard .panel-header-sticky.panel-header-plain {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 .panel-header-sticky h2 {
   margin: 0;
 }
@@ -3884,7 +3893,7 @@ input:checked + .toggle-slider--auth {
   border-color: var(--border);
   box-shadow: var(--shadow-sm);
 }
-[data-theme="light"] .panel-header-sticky:not(.content-block) {
+[data-theme="light"] .panel-header-sticky {
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
