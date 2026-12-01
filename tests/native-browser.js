@@ -159,6 +159,7 @@ test('owned native Browser result opens its exact viewer once; stale turns canno
     eventData: { metadata: { code: 'tool_result_received', tool: 'browser', runtimeRunId: 'native-run', browserDashboard: dashboard } },
     task: { repository_context: { nativeAgent: { runId: 'native-run' } } },
     turn: { generation: 1 }, clientTurnGeneration: 1,
+    nativeComposer: { applyRuntimeProgress() {} },
     ownsConversation: () => owned,
     nativeBrowserOpening: false, nativeBrowserView: null,
     openNativeBrowser: async (...args) => { opened.push(args); },
