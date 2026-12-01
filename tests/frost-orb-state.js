@@ -39,8 +39,10 @@ assert.equal((hologram.match(/new THREE\.ShaderMaterial\(\{ vertexShader, fragme
   'placements must share the original chat shader rather than separate renderers');
 assert.match(hologram, /displayMaterial = new THREE\.ShaderMaterial\([\s\S]*?gl_FragColor = texture2D\(image, vUv\)/,
   'The second pass only copies the verified avatar texture, not a separate avatar design');
-assert.match(hologram, /const bounds = hologramBounds\(panel\.clientWidth, placement\)/);
-assert.match(css, /\.frost-orb\.frost-hologram-mounted \.frost-orb-cloud\s*\{[^}]*width: 96px;[^}]*height: 176px;/);
+assert.match(hologram, /const bounds = hologramBounds\(corner \? orb\.clientWidth : panel\.clientWidth, placement\)/,
+  'Corner artwork must fit its own column while chat retains the panel width');
+assert.match(css, /\.frost-orb\.frost-hologram-mounted \.frost-orb-cloud\s*\{[^}]*width: calc\(100% - 72px\);[^}]*height: 176px;/,
+  'Reserve both controls inside the launcher without shrinking the visible core');
 assert.ok(Number(hologram.match(/stylesheet\.href = '\/ui\/styles\/frost-hologram\.css\?v=(\d+)'/)?.[1]) >= 10);
 assert.match(css, /flex: 0 0 128px/);
 assert.match(app, /orb\.querySelector\('\.frost-orb-cloud'\)\.appendChild\(speakerBtn\)/);
