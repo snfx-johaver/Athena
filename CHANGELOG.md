@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.84.1](https://github.com/snfx-johaver/Athena/compare/v5.84.0...v5.84.1) (2026-12-01)
+
+
+### Fixed
+
+* **communications:** bind standalone read policy identity ([#482](https://github.com/snfx-johaver/Athena/issues/482)) ([db7b8ff](https://github.com/snfx-johaver/Athena/commit/db7b8ff80fb3f3881bfb1832a43d3de703e713f8))
+
 ## [5.84.0](https://github.com/snfx-johaver/Athena/compare/v5.83.2...v5.84.0) (2026-12-01)
 
 
