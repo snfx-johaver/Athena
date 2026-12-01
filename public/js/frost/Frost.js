@@ -1,7 +1,7 @@
 import { assistantText } from './identity.js?v=4';
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=5';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
-import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=19';
+import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=20';
 import { createMediaWidget } from './mediaWidgets.js?v=7';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=7';
 import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=11';
@@ -2185,6 +2185,7 @@ async function setupVoice() {
     let widgetPreferencesReady = false;
     let savedWidgetLayout = {};
     let savedLayouts = [];
+    let contactsPreferences;
     let activeLayoutId = 'preset:balanced';
     let applyingSavedLayout = false;
     try {
@@ -4567,6 +4568,7 @@ async function setupVoice() {
         columnStatus.textContent = 'To Do account restoration was declined or a change is still running. Your current draft was retained.';
       }
       savedLayouts = Array.isArray(layout.savedLayouts) ? layout.savedLayouts : [];
+      contactsPreferences = layout.contacts;
       activeLayoutId = layout.activeLayoutId || 'preset:balanced';
       if (!Object.hasOwn(savedWidgetLayout, 'unifi-cameras')) {
         savedWidgetLayout['unifi-cameras'] = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
@@ -4606,7 +4608,7 @@ async function setupVoice() {
       if (!widgetPreferencesReady) return;
       const notifications = [...pendingCommunicationPreferences];
       layoutStore.save({ columns: { ...columnPreferences }, widgets: savedWidgetLayout,
-        savedLayouts, activeLayoutId }).then(saved => {
+        savedLayouts, activeLayoutId, ...(contactsPreferences ? { contacts: contactsPreferences } : {}) }).then(saved => {
         if (!saved) return;
         for (const widgetId of notifications) {
           pendingCommunicationPreferences.delete(widgetId);
@@ -4745,7 +4747,8 @@ async function setupVoice() {
       applyingSavedLayout = true;
       activeLayoutId = id;
       try {
-        applyWidgetPreferences({ columns: { left: 6, right: 6 }, widgets, savedLayouts, activeLayoutId });
+        applyWidgetPreferences({ columns: { left: 6, right: 6 }, widgets, savedLayouts, activeLayoutId,
+          ...(contactsPreferences ? { contacts: contactsPreferences } : {}) });
         persistWidgetLayout();
       } finally {
         applyingSavedLayout = false;

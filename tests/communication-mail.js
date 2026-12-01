@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const express = require('express');
 const { createMailService, createMailRouter, validateMailRequest, validateDraft, MAX_ATTACHMENT } = require('../lib/communicationMail');
-const { createMailProviders, plain, PERSONAL_TENANT, CAPABILITIES } = require('../lib/communicationMailProviders');
+const { createMailProviders, plain, richMail, PERSONAL_TENANT, CAPABILITIES } = require('../lib/communicationMailProviders');
 const { createAppleMailProvider } = require('../lib/communicationMailApple');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status });
@@ -133,7 +133,7 @@ test('Graph sends exactly reviewed recipient/body/attachment JSON once and never
   assert.ok(requests.every(row => row.url.startsWith('https://graph.microsoft.com/v1.0/me/')));
 });
 
-test('Gmail search/labels are provider backed, header/body decode is bounded and remote HTML is rendered only as text', async () => {
+test('Gmail search/labels are provider backed and HTML preserves formatting without remote content', async () => {
   const requests = [], googleAccount = { ...account, provider: 'google' };
   const providers = createMailProviders({ fetchImpl: async (url, init) => {
     requests.push({ url, init });
@@ -147,6 +147,7 @@ test('Gmail search/labels are provider backed, header/body decode is bounded and
   const result = await providers.google.execute(mailInput('list', { folderId: 'INBOX', query: 'project', unread: true, sort: 'newest' }), googleAccount, context);
   assert.equal(result.messages[0].subject, 'Hello');
   assert.equal(result.messages[0].text.trim(), 'Safe text');
+  assert.equal(result.messages[0].html, '<p>Safe text</p>');
   const url = new URL(requests[0].url);
   assert.equal(url.searchParams.get('labelIds'), 'INBOX');
   assert.equal(url.searchParams.get('q'), 'project is:unread');
@@ -154,6 +155,39 @@ test('Gmail search/labels are provider backed, header/body decode is bounded and
   assert.ok(result.nextCursor);
   assert.doesNotMatch(plain('<iframe src="https://outside.invalid"></iframe><p>Visible &amp; text</p>'), /iframe|outside/);
   assert.match(plain('<p>Visible &amp; text</p>'), /Visible & text/);
+});
+test('rich mail keeps headings, emphasis, links and tables but drops executable and tracking content', () => {
+  const html = richMail('<h2>Invoice</h2><table><tr><td style="color:#123456;text-align:right;background:url(https://tracking.invalid/css)">'
+    + '<b>Total</b> <em>42</em></td></tr></table><a href="https://example.test/receipt" onclick="steal()">Receipt</a>'
+    + '<a href="javascript:steal()">bad link</a><script>steal()</script><style>@import "https://tracking.invalid/style";</style>'
+    + '<img src="https://tracking.invalid/pixel"><iframe src="https://tracking.invalid/frame"></iframe>'
+    + '<form action="https://tracking.invalid/post"><input autofocus onfocus="steal()"></form><svg><script>steal()</script></svg>');
+  assert.match(html, /<h2>Invoice<\/h2>/); assert.match(html, /<table>/);
+  assert.match(html, /<b>Total<\/b> <em>42<\/em>/);
+  assert.match(html, /style="color:#123456;text-align:right"/);
+  assert.match(html, /href="https:\/\/example.test\/receipt"/);
+  assert.match(html, /rel="noopener noreferrer"/);
+  assert.doesNotMatch(html, /tracking|steal|script|onclick|iframe|form|input|img|svg|url\(/i);
+  assert.throws(() => richMail('x'.repeat(1024 * 1024 + 1)), { code: 'mail-body-too-large' });
+});
+test('Graph requests formatted content only for reads while retaining a plain-text quote and sanitized HTML', async () => {
+  const calls = [], providers = createMailProviders({ fetchImpl: async (url, init) => {
+    calls.push({ url, init });
+    return json({ id: 'm1', body: { contentType: 'HTML', content: '<h2>Hello</h2><p><strong>World</strong></p><img src="https://tracking.invalid/">' } });
+  } });
+  const result = await providers.microsoft.execute(mailInput('read', { messageId: 'm1' }), account, context);
+  assert.equal(calls[0].init.headers.Prefer, 'outlook.body-content-type="html"');
+  assert.equal(result.message.html, '<h2>Hello</h2><p><strong>World</strong></p>');
+  assert.match(result.message.text, /World/); assert.doesNotMatch(result.message.text, /tracking/);
+});
+test('nested Gmail labels expose real parent identities for in-place folder dropdowns', async () => {
+  const providers = createMailProviders({ fetchImpl: async () => json({ labels: [
+    { id: 'parent', name: 'Projects', type: 'user' }, { id: 'child', name: 'Projects/Work', type: 'user' },
+    { id: 'leaf', name: 'Projects/Work/Notes', type: 'user' },
+  ] }) });
+  const result = await providers.google.execute(mailInput('folders'), { ...account, provider: 'google' }, context);
+  assert.equal(result.folders.find(item => item.id === 'child').parentId, 'parent');
+  assert.equal(result.folders.find(item => item.id === 'leaf').parentId, 'child');
 });
 
 test('Gmail MIME send preserves exact text, Bcc, safe binary attachment and never resolves local paths/URLs', async () => {
@@ -225,7 +259,8 @@ test('iCloud uses only fixed TLS endpoints, UID-validity message IDs and explici
       calls.push(['imap', config]); this.mailbox = { uidValidity: 42n, exists: 1 };
     }
     async connect() {}
-    async list() { return [{ path: 'INBOX', name: 'Inbox', flags: new Set(), specialUse: '\\Inbox' }]; }
+    async list() { return [{ path: 'INBOX', name: 'Inbox', flags: new Set(), specialUse: '\\Inbox' },
+      { path: 'INBOX/Work', name: 'Work', delimiter: '/', flags: new Set() }]; }
     async getMailboxLock() { return { release() {} }; }
     async fetchOne(_uid, query) {
       return query.size ? { size: 200 } : { source: Buffer.from('synthetic raw'),
@@ -236,12 +271,16 @@ test('iCloud uses only fixed TLS endpoints, UID-validity message IDs and explici
     close() {}
   }
   const provider = createAppleMailProvider({ ImapFlow, nodemailer: {}, simpleParser: async () => ({
-    subject: 'Synthetic Apple email', text: 'Text only', from: { value: [{ address: 'sender@example.test' }] }, attachments: [],
+    subject: 'Synthetic Apple email', text: 'Text quote', html: '<p><em>Formatted</em></p><img src="https://tracking.invalid">',
+    from: { value: [{ address: 'sender@example.test' }] }, attachments: [],
   }) });
   const value = { ...account, provider: 'apple', apple: { username: 'owner@icloud.com', password: 'synthetic-app-password' } };
   const read = await provider.execute({ operation: 'read', messageId: '42:7', folderId: 'INBOX' }, value, context);
   assert.equal(read.message.id, '42:7');
   assert.equal(read.message.unread, true);
+  assert.equal(read.message.html, '<p><em>Formatted</em></p>');
+  const folders = await provider.execute({ operation: 'folders' }, value, context);
+  assert.equal(folders.folders.find(item => item.id === 'INBOX/Work').parentId, 'INBOX');
   await provider.execute({ operation: 'mark', messageId: '42:7', folderId: 'INBOX', unread: false }, value, context);
   assert.deepEqual(calls.find(row => row[0] === 'flags').slice(1), [7, ['\\Seen'], { uid: true }]);
   assert.equal(calls[0][1].host, 'imap.mail.me.com');
@@ -381,7 +420,7 @@ test('explicit Email owner resolver admits authenticated native actors without c
 function mailDom() {
   const dom = fixtureDom();
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-  const source = (read('public/js/frost/widgetIcons.js') + '\n' + read('public/js/communication/mail.js'))
+  const source = (read('public/js/frost/widgetIcons.js') + '\n' + read('public/js/communication/providerIcon.js') + '\n' + read('public/js/communication/mail.js'))
     .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
   const exports = new Function(...Object.keys(dom.globals), source + '\nreturn { createMailView, replyMailDraft };')(...Object.values(dom.globals));
   return { ...dom, ...exports };
@@ -434,4 +473,37 @@ test('stopped shared Email view rejects late provider data and never starts anot
     label: 'Must not appear', capabilities: CAPABILITIES }] });
   await settle();
   assert.equal(calls, 1); assert.doesNotMatch(view.element.textContent, /Must not appear/);
+});
+test('Email folder dropdowns expand in place, retain siblings and render rich mail in an isolated frame', async () => {
+  const dom = mailDom(), calls = [];
+  const message = { id: 'm1', subject: 'Formatted example', from: [], to: [], text: 'Hello', html: '<p><b>Hello</b></p>' };
+  const view = dom.createMailView({ document: dom.document, request: async input => {
+    calls.push(input);
+    const base = { source: 'communication-mail', operation: input.operation };
+    if (input.operation === 'accounts') return { ...base, accounts: [{ id: 'm', provider: 'microsoft', label: 'Personal', capabilities: CAPABILITIES }] };
+    if (input.operation === 'folders') return { ...base, folders: input.folderId
+      ? [{ id: 'child', name: 'Nested work', childCount: 0 }]
+      : [{ id: 'inbox', name: 'Inbox', childCount: 1 }, { id: 'archive', name: 'Archive', childCount: 0 }] };
+    if (input.operation === 'list') return { ...base, messages: [message] };
+    if (input.operation === 'read') return { ...base, message };
+    throw new Error('unexpected operation');
+  } });
+  dom.document.body.append(view.element); view.start(); await settle();
+  const details = view.element.querySelector('details');
+  assert(details); assert.equal(dom.button(view.element, 'Open folder Nested work'), null);
+  details.open = true; details.fire('toggle'); await settle();
+  assert(dom.button(view.element, 'Open folder Archive'));
+  assert(dom.button(view.element, 'Open folder Nested work'));
+  details.open = false; details.fire('toggle'); details.open = true; details.fire('toggle'); await settle();
+  assert.equal(calls.filter(item => item.operation === 'folders' && item.folderId === 'inbox').length, 1);
+  dom.button(view.element, 'Open folder Nested work').fire('click'); await settle();
+  assert.equal(calls.at(-1).folderId, 'child');
+  dom.button(view.element, message.subject).fire('click'); await settle();
+  const frame = view.element.querySelector('iframe');
+  assert(frame); assert.match(frame.srcdoc, /<p><b>Hello<\/b><\/p>/);
+  assert.match(frame.srcdoc, /default-src 'none'/);
+  assert.doesNotMatch(frame.getAttribute('sandbox'), /allow-scripts|allow-same-origin|allow-forms|allow-top-navigation/);
+  assert.equal(frame.getAttribute('referrerpolicy'), 'no-referrer');
+  assert.equal(dom.button(view.element, 'Reply').textContent, '');
+  view.clear(); assert.equal(view.element.querySelector('iframe'), null);
 });
