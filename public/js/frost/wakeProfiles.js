@@ -47,6 +47,7 @@
             { text: 'Evening, {name}. Let us wrap up something good.', period: 'evening', condition: 'always' },
             { text: 'Hello, night owl. What can I help you with, {name}?', period: 'night', condition: 'always' },
             { text: 'Still here, {name}. What do you need?', period: 'night', condition: 'always' },
+            { text: 'Hello, {name}. New open GitHub issues in the last {hours} hours: {issueCount}. Repositories: {repositories}.', period: 'any', condition: 'github-issues' },
           ],
         },
         {

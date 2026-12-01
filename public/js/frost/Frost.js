@@ -23,11 +23,11 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=2
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=11';
-import { VoiceController } from './VoiceController.js?v=114';
-import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=17';
+import { VoiceController } from './VoiceController.js?v=115';
+import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=18';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
-import { mountFrostHologram } from './hologram.js?v=22';
+import { mountFrostHologram } from './hologram.js?v=23';
 
 initializeVisualMode();
 

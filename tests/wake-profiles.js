@@ -136,7 +136,7 @@ async function fixture(t, options = {}) {
       if (req.headers['x-csrf-token'] !== 'fixture') return res.status(403).json({ error: 'CSRF rejected' });
       next();
     },
-    readGithubCredentials: () => ({ token: 'fixture', repository: 'owner/repo' }),
+    readGithubCredentials: options.readGithubCredentials || (() => ({ token: 'fixture', repository: 'owner/repo' })),
     fetchImpl: options.fetchImpl || (async () => { throw new Error('Unexpected external request'); }),
   }));
   const server = await new Promise(resolve => {
@@ -255,8 +255,10 @@ test('failed file or catalogue deletion retains a discoverable, retryable model 
 });
 
 test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count pull requests as new issues', async t => {
-  let calls = 0;
-  const f = await fixture(t, { fetchImpl: async (url, options) => {
+  let calls = 0, credentialReads = 0;
+  const f = await fixture(t, {
+    readGithubCredentials: () => { credentialReads++; return { token: 'fixture', repository: 'owner/repo' }; },
+    fetchImpl: async (url, options) => {
     calls++;
     const parsed = new URL(url);
     assert.equal(parsed.origin, 'https://api.github.com');
@@ -278,7 +280,11 @@ test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count p
   assert.deepEqual(result.data.github.repositories, ['owner/first', 'owner/second']);
   await f.request('/greeting?profile=briefing&hour=10');
   assert.equal(calls, 1, 'Concurrent/repeated wakes reuse the short bounded cache');
-  await f.request('/greeting?profile=welcome&hour=9');
+  const welcome = await f.request('/greeting?profile=welcome&hour=9');
+  assert.match(welcome.data.text, /last 12 hours: 7/, 'Enabling briefings must also work with the default wake card');
+  const before = credentialReads;
+  await f.request('/greeting?profile=ready&hour=9');
+  assert.equal(credentialReads, before, 'Unconditional cards must not enter the briefing path, even with cached data');
   assert.equal(calls, 1, 'Unconditional cards do not make contextual requests');
   assert.equal((await f.request('/greeting?profile=welcome&hour=24')).status, 400);
 });
