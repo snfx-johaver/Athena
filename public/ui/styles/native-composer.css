@@ -78,7 +78,7 @@ body .frost-panel[data-native-composer] .frost-model-row {
 .frost-model-indicator {
   display: inline-flex;
   align-items: center;
-  align-self: flex-start;
+  align-self: flex-end;
   gap: 6px;
   padding: 2px 4px;
   color: var(--accent);

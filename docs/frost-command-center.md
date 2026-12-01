@@ -124,7 +124,7 @@ dropdown. This changes conversation overrides only, not global model settings.
 Reasoning appears only when the native conversation reports multiple meaningful
 reasoning choices; unsupported or fixed-effort models do not get a fake control.
 
-The indicator at the top-left of the message box identifies Local models
+The indicator at the top-right of the message box identifies Local models
 (Ollama/vLLM routes or explicit local metadata) versus other providers, labelled
 Frontier. In Auto it follows the runtime's reported effective model, or remains
 Auto while unresolved. The label is model context, not a new privacy guarantee.

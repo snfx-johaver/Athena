@@ -176,6 +176,15 @@ async function checkSharingMenuLayout(client, menuKey) {
         })()`);
         assert(controls.every(control => control.fits && control.visible && control.accessible && control.rect.height >= 44),
           `Composer controls at ${theme}/${width}/${scale}: ` + JSON.stringify(controls));
+        const indicator = await client.evaluate(`(()=>{
+          const box=document.querySelector('.frost-input-box'),style=getComputedStyle(box);
+          const indicator=document.querySelector('.frost-model-indicator').getBoundingClientRect();
+          const input=document.querySelector('.frost-input').getBoundingClientRect();
+          return {rect:indicator.toJSON(),inputTop:input.top,
+            expectedRight:box.getBoundingClientRect().right-parseFloat(style.paddingRight)-parseFloat(style.borderRightWidth)};
+        })()`);
+        assert(Math.abs(indicator.rect.right - indicator.expectedRight) < 1 && indicator.rect.bottom <= indicator.inputTop + .5,
+          `Model indicator stays at the top-right at ${theme}/${width}/${scale}: ` + JSON.stringify(indicator));
         await menuKey('Escape');
       }
     }
