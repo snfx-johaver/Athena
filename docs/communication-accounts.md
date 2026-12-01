@@ -34,6 +34,9 @@ Site Editor section has a top menu for Reports, Calendar, To Do, Messaging,
 Calls, Contacts and Email, rather than separate entries in the site's main menu.
 Existing standalone workspace entries are grouped into Communication when
 rendered; their saved labels and visibility are retained without rewriting content.
+Site Content and Pages & Order also show only the Communication section.
+Saving layout or content retains the legacy workspace settings behind its tabs;
+deleting Communication removes those grouped settings with the section.
 Workspaces load their provider data when opened; switching tabs keeps their
 views and drafts mounted until sign-out or a content reload.
 Calendar and To Do share their renderer, account selection

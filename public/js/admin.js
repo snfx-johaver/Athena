@@ -1655,7 +1655,9 @@
     sections.sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
 
     // Build page list for the page manager
-    const pageList = sections.map(s => ({
+    const editorSections = window.SNFXCommunication.groupSections(sections);
+    groupedCommunicationSections = sections.filter(section => !editorSections.some(page => page.id === section.id));
+    const pageList = editorSections.map(s => ({
       id: s.id,
       label: s.label,
       visible: s.visible,
@@ -1901,6 +1903,7 @@
   };
 
   let currentCustomPages = {};  // content.customPages
+  let groupedCommunicationSections = [];
 
   // Last-loaded title/body for EVERY section, including the builtins that
   // currentCustomPages skips. The save handler builds its payload from the DOM
@@ -2268,7 +2271,11 @@
 
   window.deletePage = function(id) {
     if (builtinPages.has(id)) return;
-    if (!confirm('Delete this page? This cannot be undone.')) return;
+    const page = getPageData().find(page => page.id === id);
+    const deletesCommunication = page?.template === 'communication';
+    if (!confirm(deletesCommunication
+      ? 'Delete Communication and its workspace settings? This cannot be undone.'
+      : 'Delete this page? This cannot be undone.')) return;
     // Remove from page manager
     const pages = getPageData().filter(p => p.id !== id);
     renderPageManager(pages);
@@ -2278,6 +2285,7 @@
     // Remove from customEditors
     delete customEditors[id];
     delete currentCustomPages[id];
+    if (deletesCommunication && !pages.some(page => page.template === 'communication')) groupedCommunicationSections = [];
   };
 
   // ---- TEMPLATE MODAL ----
@@ -2613,7 +2621,9 @@
     const galleryContainerId = 'ce-gallery-items-' + id;
     const infraContainerId = 'ce-infra-links-' + id;
 
-    let bodyHTML = '';
+    let bodyHTML = template === 'communication'
+      ? '<p class="form-hint">Reports, Calendar, To Do, Messaging, Calls, Contacts and Email are tabs within this section.</p>'
+      : '';
     if (isTimeline) {
       bodyHTML = `
       <div class="form-group">
@@ -3066,6 +3076,12 @@
     // Build sections array from page manager + editors
     const pages = getPageData();
     const sections = pages.map((page, i) => buildSectionPayload(page, i));
+    // Legacy workspace settings stay stored, but are no longer standalone pages in the editor.
+    const communicationIndex = sections.findIndex(section => section.template === 'communication');
+    if (communicationIndex !== -1) {
+      sections.splice(communicationIndex + 1, 0, ...groupedCommunicationSections.map(section => ({ ...section })));
+    }
+    sections.forEach((section, i) => { section.sortOrder = i; });
 
     const content = {
       seo: Object.fromEntries(['title', 'description', 'author', 'keywords', 'siteUrl', 'image'].map(key => [
