@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.84.2](https://github.com/snfx-johaver/Athena/compare/v5.84.1...v5.84.2) (2026-12-01)
+
+
+### Fixed
+
+* **frost:** keep corner widget and controls within viewport ([868e4c8](https://github.com/snfx-johaver/Athena/commit/868e4c8f1c4d83a7711cc73063c4beb08f9de854))
+
 ## [5.84.1](https://github.com/snfx-johaver/Athena/compare/v5.84.0...v5.84.1) (2026-12-01)
 
 
