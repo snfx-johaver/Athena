@@ -47,6 +47,7 @@ console.log('\nFrost Command Center table fit\n' + '\u2500'.repeat(52));
 
 const CSS = fs.readFileSync(path.join(ROOT, 'public/css/admin.css'), 'utf8');
 const HTML = fs.readFileSync(path.join(ROOT, 'public/admin/index.html'), 'utf8');
+const TOKENS = fs.readFileSync(path.join(ROOT, 'public/ui/styles/tokens.css'), 'utf8');
 
 // A deliberately small CSS reader: strip comments, then split into
 // `selector { body }` pairs. Good enough for a flat stylesheet, and the
@@ -276,25 +277,29 @@ console.log('\n  scoping (public/css/admin.css)');
     `compact ${compactH}px vs shared ${baseH}px -- a modifier that does not tighten anything is decoration`);
 }
 
-// Trap 2: nothing from the main site's stylesheet may creep in. The admin panel
-// defines its own variables; a var() used here that only style.css defines
-// would render as nothing.
+// Trap 2: variables must come from admin.css or the shared tokens it loads,
+// never from the main site's style.css.
 {
   const compactRules = [...find(DESKTOP, /logs-table--compact/), ...find(MOBILE, /logs-table--compact/)];
   const vars = [...new Set(compactRules.flatMap(r =>
     [...r.body.matchAll(/var\((--[a-z0-9-]+)/gi)].map(m => m[1])))];
   // Only the properties the fix actually declares are checked -- a var used
   // elsewhere in admin.css is not this change's business.
-  const definedHere = (name) => new RegExp(`^\\s*${name}\\s*:`, 'm').test(CSS);
+  const tokenLink = /<link\b[^>]*href="\/ui\/styles\/tokens\.css(?:\?[^"]*)?"[^>]*>/;
+  const definedHere = (name, html = HTML) => {
+    const shared = tokenLink.test(html) ? TOKENS : '';
+    return new RegExp(`^\\s*${name}\\s*:`, 'm').test(stripCssComments(CSS + '\n' + shared));
+  };
   const missing = vars.filter(v => !definedHere(v));
   ok(missing.length === 0,
-    'every custom property the fix uses is defined by admin.css itself',
-    `not defined in admin.css: ${missing.join(', ')} -- that is a dependency on style.css`);
+    'every custom property the fix uses is defined by admin.css or its loaded shared tokens',
+    `not defined by admin styles: ${missing.join(', ')} -- that is a dependency on style.css`);
 
-  // Anti-vacuous: prove the check would notice a variable admin.css does not
-  // define, using one that only the main stylesheet has.
   ok(!definedHere('--totally-not-a-real-admin-var'),
     'the custom-property check rejects an unknown variable (positive control)');
+  ok(definedHere('--site-min-font-size') &&
+    !definedHere('--site-min-font-size', HTML.replace(tokenLink, '')),
+  'the shared font-floor check rejects a missing tokens stylesheet');
 }
 
 // ---------------------------------------------------------------------------

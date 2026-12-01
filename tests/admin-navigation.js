@@ -194,11 +194,12 @@ test('all Admin submenus use primary menu typography and remain scrollable on ph
   assert.match(mobile, /#admin-dashboard\.has-section-tabs \.admin-main\s*\{[^}]*padding-top:[^;]*var\(--admin-section-tabs-height\)/);
 });
 
-test('Boards, Architecture and Media menus match primary navigation typography at every width', () => {
+test('Boards, Architecture, Media and Social menus match primary navigation typography at every width', () => {
   const primary = navigationCss.match(/\.snfx-nav-links > a\s*\{([^}]+)\}/)[1];
   const declaration = (body, property) => body.match(new RegExp(`(?:^|;)\\s*${property}:\\s*([^;]+);`))?.[1];
-  for (const [source, selector] of [[publicCss, 'fcc-tab'], [publicCss, 'kmt-tab'], [architectureCss, 'arch-tab']]) {
-    const rules = [...source.matchAll(new RegExp(`\\.${selector}\\s*\\{([^}]+)\\}`, 'g'))];
+  for (const [source, selector] of [[publicCss, 'fcc-tab'], [publicCss, 'kmt-tab'],
+    [publicCss, 'social-view-link'], [architectureCss, 'arch-tab']]) {
+    const rules = [...source.matchAll(new RegExp(`\\.${selector}\\s*(?:,\\s*\\.[\\w-]+\\s*)*\\{([^}]+)\\}`, 'g'))];
     assert(rules.length > 0, `${selector} has a typography rule`);
     for (const property of ['font-family', 'font-size', 'font-weight']) {
       assert.strictEqual(declaration(rules[0][1], property), declaration(primary, property),

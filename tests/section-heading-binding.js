@@ -58,6 +58,11 @@ const INDEX_HTML = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8')
 const ADMIN_HTML = fs.readFileSync(path.join(ROOT, 'public/admin/index.html'), 'utf8');
 const STYLE_CSS = fs.readFileSync(path.join(ROOT, 'public/css/style.css'), 'utf8');
 
+ok(/<div class="infra-heading">\s*<div class="section-label">Systems<\/div>\s*<h2 class="section-title">Homelab Infrastructure<\/h2>\s*<\/div>/.test(INDEX_HTML),
+  'Systems label and title share one aligned heading container');
+ok(!/\.section-infra \.section-(?:label|title)\s*\{/.test(STYLE_CSS),
+  'Systems headings inherit the standard label and title spacing');
+
 // The values really stored in data/content.json. Three of the six are empty,
 // which is the whole reason assertion group A exists.
 const STORED_TITLES = {

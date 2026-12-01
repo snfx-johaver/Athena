@@ -21,7 +21,7 @@
   <link rel="stylesheet" href="/ui/styles/components.css?v=8" />
   <!-- Site-specific styles -->
   <link href="https://cdn.quilljs.com/1.3.7/quill.snow.css" rel="stylesheet" />
-  <link rel="stylesheet" href="/css/style.css?v=106" />
+  <link rel="stylesheet" href="/css/style.css?v=107" />
   <link rel="stylesheet" href="/css/media-executive.css?v=7" />
   <link rel="stylesheet" href="/css/heart.css?v=2" />
   <link rel="stylesheet" href="/css/executive-boards.css?v=6" />
@@ -48,7 +48,7 @@
   <link rel="stylesheet" href="/apps/tubeqr/tubeqr.css?v=7" />
   <link rel="stylesheet" href="/apps/architecture/architecture.css?v=35" />
   <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=3" />
-  <link rel="stylesheet" href="/css/social-insights.css?v=4" />
+  <link rel="stylesheet" href="/css/social-insights.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/frost-widget-controls.css?v=18" />
   <link rel="stylesheet" href="/ui/styles/geocities.css?v=4" />
   <!-- PERFORMANCE: Preconnect to font CDN early -->
@@ -237,8 +237,10 @@
     <!-- Section: Infrastructure (auth-gated) -->
     <section class="section section-infra hidden" id="infra" data-section="infra">
       <div class="section-content">
-        <div class="section-label">Systems</div>
-        <h2 class="section-title">Homelab Infrastructure</h2>
+        <div class="infra-heading">
+          <div class="section-label">Systems</div>
+          <h2 class="section-title">Homelab Infrastructure</h2>
+        </div>
         <div class="infra-spine-wrapper">
           <div class="infra-spine-line"></div>
           <div class="infra-cards-container" id="infraCards">
@@ -253,6 +255,7 @@
       <div class="section-content">
         <div class="section-label">Social</div>
         <h2 class="section-title">Blog Scheduler</h2>
+        <div class="social-console">
         <nav class="social-view-nav" aria-label="Social pages">
           <a class="social-view-link" href="?socialView=scheduling#social" data-social-view="scheduling" aria-current="page">Scheduling</a>
           <a class="social-view-link" href="?socialView=insights#social" data-social-view="insights">Social Insights</a>
@@ -410,6 +413,7 @@
           </div>
         </div>
         <div id="socialInsights" class="social-insights" hidden></div>
+        </div>
       </div>
     </section>
 

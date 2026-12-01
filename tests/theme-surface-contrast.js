@@ -53,13 +53,12 @@ function contrast(a, b) {
 
 function declaration(css, selectorNeedle, property) {
   let value = '';
-  for (let start = css.indexOf(selectorNeedle); start !== -1;) {
-    const open = css.indexOf('{', start);
-    const close = css.indexOf('}', open);
-    const block = css.slice(open + 1, close);
+  const selector = selectorNeedle.replace(/\s*\{$/, '').trim();
+  const rules = css.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g);
+  for (const [, selectors, block] of rules) {
+    if (!selectors.split(',').some(item => item.trim() === selector)) continue;
     const match = block.match(new RegExp(`${property.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*([^;]+)`));
     if (match) value = match[1].trim();
-    start = css.indexOf(selectorNeedle, close + 1);
   }
   return value;
 }
@@ -157,7 +156,8 @@ ok(/--fcc-surface:\s*var\(--surface-glass-strong\)/.test(siteCss)
     && /--kmt-surface:\s*var\(--surface-glass-strong\)/.test(siteCss),
   'public command-centre surfaces inherit theme-aware shared glass');
 ok(/\.fcc-tabstrip\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss)
-    && /\.kmt-tabstrip\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss)
+    && declaration(siteCss, '.kmt-tabstrip', 'background') === 'var(--surface-inset)'
+    && declaration(siteCss, '.social-view-nav', 'background') === 'var(--surface-inset)'
     && /\.kmt-workflow\s*\{[^}]*background:\s*var\(--surface-inset\)/s.test(siteCss),
   'public command-centre navigation bars inherit the theme-aware inset surface');
 

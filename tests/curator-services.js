@@ -636,7 +636,7 @@ async function main() {
 
   await check('Curator mobile controls and one-column operational layouts are explicit', () => {
     const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'style.css'), 'utf8');
-    assert.match(css, /@media \(max-width: 768px\)[^]*?\.kmt-tab\s*\{[^}]*min-height:\s*44px/);
+    assert.match(css, /@media \(max-width: 768px\)[^]*?\.kmt-tab\s*(?:,\s*\.social-view-link\s*)?\{[^}]*min-height:\s*44px/);
     assert.match(css, /@media \(max-width: 768px\)[^]*?\.kmt-btn\s*\{[^}]*min-height:\s*44px/);
     assert.match(css, /@media \(max-width: 768px\)[^]*?\.kmt-ops-grid\s*\{[^}]*grid-template-columns:\s*1fr/);
     assert.match(css, /@media \(max-width: 768px\)[^]*?\.kmt-collection-head\s*\{[^}]*flex-direction:\s*column/);

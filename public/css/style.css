@@ -2072,19 +2072,11 @@ body.cursor-hover .cursor-ring {
   justify-content: center;
 }
 
-.section-infra .section-label {
-  padding-top: 0;
-  margin-bottom: 4px;
-}
-
-.section-infra .section-title {
-  margin-bottom: 12px;
-}
-
-.section-infra .section-label,
-.section-infra .section-title {
-  padding-left: 80px;
-  padding-right: 80px;
+.infra-heading {
+  width: 100%;
+  max-width: 1560px;
+  margin-inline: auto;
+  padding-inline: 80px;
   position: relative;
   z-index: 5;
 }
@@ -4127,6 +4119,7 @@ body[data-frost-standalone="true"] .frost-cc-main > .frost-panel.frost-widget-av
 /* ---- RESPONSIVE ---- */
 @media (max-width: 1024px) {
   .section { padding: 120px 40px 80px; }
+  .infra-heading { padding-inline: 40px; }
   .about-layout { grid-template-columns: 1fr; gap: 48px; }
   .about-photo { display: flex; flex-direction: column; align-items: center; }
 }
@@ -4344,13 +4337,19 @@ body[data-frost-standalone="true"] .frost-cc-main > .frost-panel.frost-widget-av
   .infra-carousel-counter { display: block; top: 12px; right: 18px; font-size: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1))); }
   .infra-carousel-counter .current { font-size: calc(24px * var(--site-font-scale, 1)); }
   .infra-scroll-hint { display: block; bottom: 46px; font-size: max(var(--site-min-font-size), calc(10px * var(--site-font-scale, 1))); }
-  .section-infra .section-label,
-  .section-infra .section-title { padding: 0 16px; }
+  .infra-heading {
+    padding-left: calc(24px + env(safe-area-inset-left, 0px));
+    padding-right: calc(24px + env(safe-area-inset-right, 0px));
+  }
   /* Social layout mobile */
   .social-stats-grid { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 480px) {
+  .infra-heading {
+    padding-left: calc(16px + env(safe-area-inset-left, 0px));
+    padding-right: calc(16px + env(safe-area-inset-right, 0px));
+  }
   .section {
     padding:
       calc(92px + env(safe-area-inset-top, 0px))
@@ -7511,7 +7510,8 @@ a.fcc-exec-metric:focus-visible {
   display: flex;
   flex-direction: column;
 }
-.kmt-console {
+.kmt-console,
+.social-console {
   --kmt-accent: var(--accent);
   --kmt-surface: var(--surface-glass-strong);
   --kmt-surface-raised: var(--surface-raised);
@@ -7530,7 +7530,8 @@ a.fcc-exec-metric:focus-visible {
 }
 
 /* ---- Tab strip ---- */
-.kmt-tabstrip {
+.kmt-tabstrip,
+.social-view-nav {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -7541,7 +7542,8 @@ a.fcc-exec-metric:focus-visible {
   border-radius: var(--radius);
   flex: 0 0 auto;
 }
-.kmt-tab {
+.kmt-tab,
+.social-view-link {
   appearance: none;
   display: inline-flex;
   align-items: center;
@@ -7560,13 +7562,13 @@ a.fcc-exec-metric:focus-visible {
   cursor: pointer;
   transition: color 0.25s ease, background 0.25s ease, border-color 0.25s ease;
 }
-.kmt-tab:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
-.kmt-tab.is-active {
+.kmt-tab:hover, .social-view-link:hover { color: var(--text); background: rgba(255, 255, 255, 0.04); }
+.kmt-tab.is-active, .social-view-link[aria-current="page"] {
   color: var(--kmt-accent);
   border-color: var(--kmt-accent);
   background: color-mix(in srgb, var(--kmt-accent) 12%, transparent);
 }
-.kmt-tab:focus-visible { outline: 2px solid var(--kmt-accent); outline-offset: 2px; }
+.kmt-tab:focus-visible, .social-view-link:focus-visible { outline: 2px solid var(--kmt-accent); outline-offset: 2px; }
 
 /* ---- Panel ---- */
 .kmt-panel {
@@ -8652,7 +8654,7 @@ button.kmt-stat:focus-visible { outline: 2px solid var(--kmt-accent); outline-of
 
 @media (max-width: 768px) {
   .section-custom--kometa .section-content { height: calc(100dvh - 160px); }
-  .kmt-tabstrip {
+  .kmt-tabstrip, .social-view-nav {
     flex-wrap: nowrap;
     justify-content: flex-start;
     gap: 6px;
@@ -8660,7 +8662,7 @@ button.kmt-stat:focus-visible { outline: 2px solid var(--kmt-accent); outline-of
     overflow-x: auto;
     scrollbar-width: thin;
   }
-  .kmt-tab { min-height: 44px; padding: 8px 12px; }
+  .kmt-tab, .social-view-link { min-height: 44px; padding: 8px 12px; }
   .kmt-btn { min-height: 44px; }
   .kmt-workflow {
     grid-template-columns: 1fr;

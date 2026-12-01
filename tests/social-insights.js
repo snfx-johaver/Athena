@@ -15,6 +15,16 @@ const fixture = require('./fixtures/social-insights.cjs');
 async function main() {
   const html = fs.readFileSync(path.join(__dirname, '../public/index.html'), 'utf8');
   const css = fs.readFileSync(path.join(__dirname, '../public/css/style.css'), 'utf8');
+  assert.match(html, /<h2 class="section-title">Blog Scheduler<\/h2>\s*<div class="social-console">\s*<nav class="social-view-nav"/,
+    'Social keeps its title above the shared panel and menu');
+  assert.match(html, /<div id="socialInsights" class="social-insights" hidden><\/div>\s*<\/div>\s*<\/div>\s*<\/section>/,
+    'both Social views stay inside the same panel');
+  assert.match(css, /\.kmt-console,\s*\.social-console\s*\{[^}]*background: var\(--kmt-surface\)/,
+    'Social and Media share the panel background');
+  assert.match(css, /\.kmt-tabstrip,\s*\.social-view-nav\s*\{/,
+    'Social and Media share the menu strip');
+  assert.match(css, /\.kmt-tab\.is-active,\s*\.social-view-link\[aria-current="page"\]\s*\{/,
+    'Social navigation uses the Media active appearance without changing link semantics');
   const overview = /<div class="([^"]+)">\s*<div class="social-calendar" id="socialCalendar">/.exec(html);
   assert.ok(overview, 'the actual scheduler overview wraps the calendar');
   assert.equal(overview[1], 'scheduler-overview');
