@@ -199,7 +199,7 @@ test('Boards, Architecture, Media and Social menus match primary navigation typo
   const declaration = (body, property) => body.match(new RegExp(`(?:^|;)\\s*${property}:\\s*([^;]+);`))?.[1];
   for (const [source, selector] of [[publicCss, 'fcc-tab'], [publicCss, 'kmt-tab'],
     [publicCss, 'social-view-link'], [architectureCss, 'arch-tab']]) {
-    const rules = [...source.matchAll(new RegExp(`\\.${selector}\\s*(?:,\\s*\\.[\\w-]+\\s*)*\\{([^}]+)\\}`, 'g'))];
+    const rules = [...source.matchAll(new RegExp(`(?:^|\\n)\\s*\\.${selector}\\s*(?:,\\s*\\.[\\w-]+\\s*)*\\{([^}]+)\\}`, 'g'))];
     assert(rules.length > 0, `${selector} has a typography rule`);
     for (const property of ['font-family', 'font-size', 'font-weight']) {
       assert.strictEqual(declaration(rules[0][1], property), declaration(primary, property),
