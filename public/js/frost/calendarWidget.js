@@ -1,5 +1,5 @@
 import { assistantText } from './identity.js?v=4';
-import { widgetIconButton } from './widgetIcons.js?v=4';
+import { widgetIconButton } from './widgetIcons.js?v=6';
 import './calendarConfig.js?v=5';
 
 export function calendarPresentationIntent(text) {
@@ -423,7 +423,7 @@ export function createCalendarWidget(options = {}) {
   }
   function createFrame() {
     frame = node('iframe', 'frost-calendar-frame');
-    frame.title = 'Calendar'; frame.src = '/ui/calendar.html?v=7';
+    frame.title = 'Calendar'; frame.src = '/ui/calendar.html?v=8';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     frame.setAttribute('allow', 'fullscreen'); frame.referrerPolicy = 'no-referrer';
     host.append(frame);

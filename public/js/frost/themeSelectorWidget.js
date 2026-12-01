@@ -1,5 +1,5 @@
 import { getVisualMode, setVisualMode } from './visualMode.js?v=1';
-import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=4';
+import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=6';
 
 const QUALITY_MODES = [
   ['eco', 'Eco', 'leaf'],

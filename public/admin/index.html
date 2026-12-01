@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=8" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=63" />
+  <link rel="stylesheet" href="/css/admin.css?v=64" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=4" />
   <link rel="stylesheet" href="/css/wake-configurator.css?v=5" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=9" />
@@ -742,8 +742,8 @@
           </section>
           <div class="content-block" data-integration-section="communication" hidden>
             <h3>Communication</h3>
-            <p class="block-desc">One account connection per provider, shared by full-page sections and Frost widgets. Only personal accounts and supported provider capabilities are offered.</p>
-            <p><a href="#widgets">Linked widget visibility and layout</a> &middot; <a href="#layout">Communication homepage sections</a></p>
+            <p class="block-desc">Personal accounts. Shared pages and widgets.</p>
+            <div class="integration-actions"><a class="btn btn-sm" href="#widgets">Widgets</a><a class="btn btn-sm" href="#layout">Page layout</a></div>
             <div id="communication-admin"></div>
           </div>
           <div class="content-block" id="int-native-architecture" data-integration-section="assistant">
@@ -2453,8 +2453,8 @@
   <script src="/js/frost/wakeProfiles.js?v=5"></script>
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=2"></script>
-  <script src="/js/admin.js?v=159"></script>
-  <script type="module" src="/js/frost/homeThemeSelector.js?v=3"></script>
+  <script src="/js/admin.js?v=161"></script>
+  <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=1"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>

@@ -477,8 +477,10 @@ test('messaging Admin adapter projects no credentials and admits only explicit, 
 });
 function providerAdminFixture() {
   const dom = fixtureDom();
-  const source = fs.readFileSync(path.join(root, 'public', 'js', 'communication', 'providersAdmin.js'), 'utf8');
-  dom.mount = new Function(...Object.keys(dom.globals), source.replace(/^export /gm, '')
+  const source = ['frost/widgetIcons.js', 'communication/adminUi.js', 'communication/providersAdmin.js']
+    .map(file => fs.readFileSync(path.join(root, 'public', 'js', file), 'utf8'))
+    .join('\n').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+  dom.mount = new Function(...Object.keys(dom.globals), source
     + '\nreturn mountCommunicationProvidersAdmin;')(...Object.values(dom.globals));
   return dom;
 }
@@ -503,27 +505,27 @@ test('grouped provider Admin reads native setup only, masks/preserves credential
   assert.equal(host.querySelectorAll('input').filter(item => item.type === 'password').length, 0);
   assert.equal(host.querySelectorAll('img').length, 0);
   assert.match(host.textContent, /existing outbound number: \*\*\*0123/i);
-  assert.match(host.textContent, /no native configuration-write endpoint/);
+  assert.match(host.textContent, /cannot change native calling configuration/);
   assert.match(host.textContent, /Personal Microsoft accounts do not provide/);
   const input = label => host.querySelectorAll('input,textarea').find(item => item.getAttribute('aria-label') === label);
-  input('Owning native agent ID').value = identity.agentId;
+  input('Native agent ID').value = identity.agentId;
   const bindings = [{ sessionKey: identity.sessionKey, sessionId: identity.sessionId, lifecycleRevision: 'current' }];
-  input('Personal caller bindings (JSON array: sessionKey, sessionId, lifecycleRevision)').value = JSON.stringify(bindings);
-  input('Authorize supported native WhatsApp reads').checked = true;
-  dom.button(host, 'Confirm and replace private messaging grant').fire('click'); await settle();
+  input('Personal caller bindings (JSON)').value = JSON.stringify(bindings);
+  input('WhatsApp reads').checked = true;
+  dom.button(host, 'Replace grant').fire('click'); await settle();
   assert.equal(requests.length, 2, 'Cancelled confirmation never writes');
-  allow = true; dom.button(host, 'Confirm and replace private messaging grant').fire('click'); await settle();
+  allow = true; dom.button(host, 'Replace grant').fire('click'); await settle();
   assert.deepEqual(requests.at(-1), { url: '/fixture-settings/update', input: {
     expectedRevision: 'fixture-revision', confirmation: 'REPLACE PRIVATE MESSAGING GRANT',
     grant: { agentId: identity.agentId, callers: bindings, signalSources: [], signalRecipients: [],
       signalRead: false, whatsappRead: true, signalSend: false, whatsappSend: false } } });
-  assert.match(host.textContent, /no message was sent/);
-  failUpdate = true; dom.button(host, 'Revoke private messaging authorization').fire('click'); await settle();
+  assert.match(host.textContent, /No message sent/);
+  failUpdate = true; dom.button(host, 'Revoke grant').fire('click'); await settle();
   assert.match(host.textContent, /Native fixture grant changed/);
-  assert.equal(dom.button(host, 'Confirm and replace private messaging grant').disabled, true);
+  assert.equal(dom.button(host, 'Replace grant').disabled, true);
   const count = requests.length; await settle(); assert.equal(requests.length, count, 'Uncertain writes must not retry automatically');
   controller.stop(); assert.equal(dom.timers.size, 0);
-  assert.equal(dom.button(host, 'Revoke private messaging authorization').disabled, true);
+  assert.equal(dom.button(host, 'Revoke grant').disabled, true);
 });
 test('provider Admin shows native setup failures and discards late grants across an explicit revoke', async () => {
   const dom = providerAdminFixture(), host = dom.document.createElement('div');
@@ -541,12 +543,12 @@ test('provider Admin shows native setup failures and discards late grants across
   } });
   assert.match(host.textContent, /Native fixture plugin unavailable/);
   const pending = controller.refresh(); await settle();
-  rejectWrites = false; dom.button(host, 'Revoke private messaging authorization').fire('click'); await settle();
+  rejectWrites = false; dom.button(host, 'Revoke grant').fire('click'); await settle();
   assert.equal(writes, 1);
   resolveOld({ ok: true, json: async () => projectMessagingSettings(settingsFixture({ callerCount: 31 })) });
   await pending;
-  assert.match(host.textContent, /Native authorization change verified/);
+  assert.match(host.textContent, /Permissions saved/);
   assert.doesNotMatch(host.textContent, /31/);
-  assert.equal(dom.button(host, 'Revoke private messaging authorization').disabled, true);
+  assert.equal(dom.button(host, 'Revoke grant').disabled, true);
   controller.stop(); assert.equal(dom.timers.size, 0);
 });

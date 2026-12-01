@@ -730,7 +730,7 @@ test('public and Admin headers use one shared navigation contract', () => {
     assert.match(source, /class="[^"]*snfx-nav-links/);
     assert.match(source, /class="[^"]*snfx-nav-controls/);
     assert.match(source, /class="nav-controls snfx-nav-controls">\s*<script src="\/ui\/animations\.js\?v=4"><\/script>/);
-    assert.match(source, /src="\/js\/frost\/homeThemeSelector\.js\?v=3"/);
+    assert.match(source, /src="\/js\/frost\/homeThemeSelector\.js\?v=\d+"/);
     const host = {};
     let auxiliary;
     vm.runInNewContext(navigation, {

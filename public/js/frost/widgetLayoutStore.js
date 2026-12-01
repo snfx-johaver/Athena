@@ -1,4 +1,4 @@
-import { validFloatingWidget } from './floatingWidgets.js?v=7';
+import { validFloatingWidget } from './floatingWidgets.js?v=8';
 import './calendarConfig.js?v=5';
 import './todoConfig.js?v=1';
 const endpoint = '/api/frost/widgets/layout';

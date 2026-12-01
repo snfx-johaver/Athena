@@ -1,58 +1,66 @@
+import { communicationAdminUi } from './adminUi.js?v=2';
+
 export async function mountCommunicationProvidersAdmin(host, options = {}) {
   const doc = host.ownerDocument;
+  const ui = communicationAdminUi(doc, options);
   const fetcher = options.fetch || globalThis.fetch.bind(globalThis);
   const win = options.window || globalThis.window;
   const node = (tag, text = '', parent) => {
     const item = doc.createElement(tag); item.textContent = text; parent?.append(item); return item;
   };
   const root = node('section'); root.className = 'communication-providers-admin';
-  node('h3', 'Calls and private messaging', root);
-  node('p', 'These integrations retain their existing OpenClaw channel accounts and official Voice Call lifecycle. No credentials are copied to Athena, imported, rotated or reconnected by this panel.', root);
-  const calls = node('details', '', root); calls.open = true;
-  node('summary', 'Twilio · existing native Voice Call setup', calls);
+  const title = ui.title(root, 'Calls & messaging', 'message', 'h3');
+  ui.help(title, 'Native connections', 'Uses existing OpenClaw channels and Voice Call setup. This panel does not copy, rotate or reconnect provider credentials.');
+  const grid = node('div', '', root); grid.className = 'communication-admin-grid';
+  const { element: calls, heading: callsHeading } = ui.card(grid, 'Twilio', 'phone');
   const callsStatus = node('p', '', calls); callsStatus.setAttribute('role', 'status'); callsStatus.setAttribute('aria-live', 'polite');
-  const number = node('p', '', calls), checks = node('ul', '', calls);
-  node('p', 'Twilio Account SID, auth token/SecretRefs, webhook configuration, destination restrictions and retention remain in the existing native configuration. Secrets are never read or prefilled here, so saved credentials are preserved. This panel has no native configuration-write endpoint; resolve the returned setup checks with the existing runtime owner.', calls);
-  const consoleLink = node('a', 'Open Twilio console', calls);
-  consoleLink.href = 'https://console.twilio.com/'; consoleLink.target = '_blank'; consoleLink.rel = 'noopener noreferrer';
-  const teams = node('details', '', root);
-  node('summary', 'Microsoft personal Teams · capability limits', teams);
-  node('p', 'Personal Microsoft accounts do not provide the organizational Microsoft Graph call-record API. This integration does not expose Teams personal call logs, dialing, recording or messaging controls. Connecting a personal Microsoft account for supported Mail, Calendar, Contacts or To Do services does not grant those Teams capabilities. No Teams credentials or fake Connect/Save controls are requested here.', teams);
-  const messaging = node('details', '', root); messaging.open = true;
-  node('summary', 'WhatsApp and Signal · existing native authorization', messaging);
-  node('p', 'This changes private-message authorization only, never provider/channel login or runtime configuration. Signal reads cover explicitly authorized ingested personal transcripts, not an account inbox. WhatsApp history remains source-specific native reads. Every send still requires subsequent native human approval of the exact target and text.', messaging);
+  const number = node('p', '', calls);
+  const checkDetails = ui.disclosure(calls, 'Setup checks');
+  const checks = node('ul', '', checkDetails);
+  const twilioConsole = node('a', 'Twilio console');
+  twilioConsole.href = 'https://console.twilio.com/';
+  ui.help(callsHeading, 'Twilio setup', 'Credentials, webhooks, allowed destinations and retention stay in the existing native configuration. Resolve failed checks there. This panel cannot change native calling configuration; refresh never places a call.',
+    [twilioConsole]);
+  const { heading: teamsHeading } = ui.card(grid, 'Teams personal', 'grid', 'Unsupported');
+  ui.help(teamsHeading, 'Teams personal limits', 'Personal Microsoft accounts do not provide Graph call records, dialing, recording or Teams messaging here. Mail, Calendar, Contacts and To Do consent does not grant these capabilities.');
+  const { element: messaging, heading: messagingHeading } = ui.card(grid, 'WhatsApp & Signal', 'message');
+  ui.help(messagingHeading, 'Messaging permissions', 'Permissions do not establish channel connectivity or delivery. Signal reads cover authorized ingested transcripts, not an inbox. WhatsApp uses supported native reads. Every send still requires native human approval of the exact recipient and message.');
   const messagingStatus = node('p', '', messaging); messagingStatus.setAttribute('role', 'status'); messagingStatus.setAttribute('aria-live', 'polite');
   const grantSummary = node('dl', '', messaging);
-  const edit = node('details', '', messaging);
-  node('summary', 'Authorize or replace exact personal-session bindings', edit);
-  node('p', 'Existing bindings are deliberately not returned by the native status API. Supply the complete intended replacement; blank binding fields never mean “keep existing.” Use current native session IDs and lifecycle revisions, not conversation UUIDs or guessed values. Replacement invalidates outstanding drafts and never sends a message.', edit);
+  const grantCounts = node('p', '', messaging); grantCounts.className = 'form-hint';
+  const edit = ui.disclosure(messaging, 'Edit authorization');
+  const editHeading = ui.title(edit, 'Replace grant', 'lock', 'span');
+  ui.help(editHeading, 'Replace messaging grant', 'Replaces the entire grant and invalidates outstanding drafts. Existing bindings are not returned. Supply every intended binding using actual native session IDs and lifecycle revisions, never conversation UUIDs or guesses. Blank fields do not keep existing bindings. No message is sent.');
   const form = node('form', '', edit);
   const field = (label, type = 'text', multiline = false) => {
     const wrapper = node('label', label, form);
+    wrapper.className = type === 'checkbox' ? 'communication-toggle' : 'form-group';
     const item = node(multiline ? 'textarea' : 'input', '', wrapper);
     if (!multiline) item.type = type;
+    if (type !== 'checkbox') item.className = 'input';
     item.setAttribute('aria-label', label); item.autocomplete = 'off';
     if (multiline) { item.rows = 4; item.maxLength = 20000; } else item.maxLength = 80;
     return item;
   };
-  const agent = field('Owning native agent ID'); agent.required = true;
-  const callers = field('Personal caller bindings (JSON array: sessionKey, sessionId, lifecycleRevision)', 'text', true);
+  const agent = field('Native agent ID'); agent.required = true;
+  const callers = field('Personal caller bindings (JSON)', 'text', true);
   callers.required = true; callers.placeholder = '[]';
-  const sources = field('Authorized ingested Signal source bindings (JSON array)', 'text', true);
+  const sources = field('Signal source bindings (JSON)', 'text', true);
   sources.value = '[]';
-  const recipients = field('Approved Signal recipients (one exact international telephone number per line)', 'text', true);
+  const recipients = field('Signal recipients (one international number per line)', 'text', true);
   const flags = {};
-  for (const [key, label] of [['signalRead', 'Authorize bounded Signal transcript reads'],
-    ['whatsappRead', 'Authorize supported native WhatsApp reads'], ['signalSend', 'Authorize exact-draft Signal sends'],
-    ['whatsappSend', 'Authorize exact-draft WhatsApp sends']]) flags[key] = field(label, 'checkbox');
+  for (const [key, label] of [['signalRead', 'Signal reads'],
+    ['whatsappRead', 'WhatsApp reads'], ['signalSend', 'Signal sends'],
+    ['whatsappSend', 'WhatsApp sends']]) flags[key] = field(label, 'checkbox');
   let state = null, stopped = false, running = false, generation = 0, callsRead = 0, messagingRead = 0;
   const controllers = new Set();
   const buttons = [];
-  function button(parent, label, action) {
+  function button(parent, label, action, icon = 'refresh', variant = '') {
     const item = node('button', label, parent); item.type = 'button'; item.setAttribute('aria-label', label);
+    ui.action(item, label, icon, variant);
     item.addEventListener('click', () => void action()); buttons.push(item); return item;
   }
-  const replace = button(form, 'Confirm and replace private messaging grant', async () => {
+  const replace = button(form, 'Replace grant', async () => {
     await change(async () => {
       if (!state) throw new Error('Refresh native authorization status before making changes.');
       const grant = { agentId: agent.value.trim(), callers: JSON.parse(callers.value),
@@ -60,16 +68,16 @@ export async function mountCommunicationProvidersAdmin(host, options = {}) {
       for (const [key, input] of Object.entries(flags)) grant[key] = input.checked === true;
       return { expectedRevision: state.revision, grant, confirmation: 'REPLACE PRIVATE MESSAGING GRANT' };
     }, 'Replace the entire native private messaging grant with these exact bindings and permissions? Existing outstanding drafts will be invalidated. Channel accounts, provider credentials and runtime configuration are unchanged.');
-  });
+  }, 'save', 'primary');
   form.addEventListener('submit', event => { event.preventDefault(); if (!running) replace.click?.(); });
-  const revoke = button(messaging, 'Revoke private messaging authorization', async () => {
+  const revoke = button(edit, 'Revoke grant', async () => {
     await change(async () => {
       if (!state?.configured) throw new Error('No current native grant is configured.');
       return { expectedRevision: state.revision, grant: null, confirmation: 'REVOKE PRIVATE MESSAGING GRANT' };
     }, 'Revoke the current private messaging grant and invalidate outstanding drafts? This does not disconnect channels, delete messages or change provider credentials.');
-  });
-  const refreshCalls = button(calls, 'Refresh Twilio setup checks (no call)', () => loadCalls());
-  const refreshMessaging = button(messaging, 'Refresh private messaging authorization', () => loadMessaging());
+  }, 'trash', 'danger');
+  const refreshCalls = button(calls, 'Check setup', () => loadCalls());
+  const refreshMessaging = button(messaging, 'Refresh permissions', () => loadMessaging());
   host.replaceChildren(root);
   function disable() {
     for (const item of buttons) item.disabled = stopped || running;
@@ -91,16 +99,16 @@ export async function mountCommunicationProvidersAdmin(host, options = {}) {
   function showMessaging(result) {
     if (result.source !== 'communications-settings') throw new Error('Unverified native authorization status.');
     state = result; grantSummary.replaceChildren();
-    for (const [label, value] of [['Grant configured', result.configured ? 'Yes' : 'No'],
-      ['Signal transcript read permission', result.signalRead ? 'Authorized' : 'Not authorized'],
-      ['WhatsApp native read permission', result.whatsappRead ? 'Authorized' : 'Not authorized'],
-      ['Signal exact-draft send permission', result.signalSend ? 'Authorized' : 'Not authorized'],
-      ['WhatsApp exact-draft send permission', result.whatsappSend ? 'Authorized' : 'Not authorized'],
-      ['Authorized personal callers', result.callerCount], ['Ingested Signal sources', result.signalSourceCount],
-      ['Approved Signal recipients', result.signalRecipientCount], ['Retained native draft ledger entries', result.draftCount]]) {
+    grantSummary.className = 'communication-permissions';
+    for (const [label, value] of [
+      ['Signal reads', result.signalRead ? 'Authorized' : 'Off'],
+      ['WhatsApp reads', result.whatsappRead ? 'Authorized' : 'Off'],
+      ['Signal sends', result.signalSend ? 'Authorized' : 'Off'],
+      ['WhatsApp sends', result.whatsappSend ? 'Authorized' : 'Off']]) {
       node('dt', label, grantSummary); node('dd', String(value), grantSummary);
     }
-    messagingStatus.textContent = 'Current native grant status loaded. Permission flags are not provider connection or delivery evidence.';
+    messagingStatus.textContent = result.configured ? 'Grant configured; channel status not verified.' : 'Authorization required.';
+    grantCounts.textContent = `${result.callerCount} callers · ${result.signalSourceCount} Signal sources · ${result.signalRecipientCount} recipients · ${result.draftCount} drafts`;
     disable();
   }
   async function loadCalls() {
@@ -113,7 +121,9 @@ export async function mountCommunicationProvidersAdmin(host, options = {}) {
       number.textContent = result.outboundNumber ? `Existing outbound number: ${result.outboundNumber} (masked)` : 'No verified outbound number is configured.';
       checks.replaceChildren();
       for (const check of result.checks) node('li', `${check.ok ? 'OK' : 'Needs setup'} · ${check.message}`, checks);
-      callsStatus.textContent = (result.ready ? 'Configuration checks pass; carrier reachability is not verified. ' : 'Native call setup needs attention. ') + (result.note || '');
+      callsStatus.textContent = result.ready ? 'Setup checks pass. Calling not tested.' : 'Setup needs attention.';
+      checkDetails.open = !result.ready;
+      if (result.note) node('li', result.note, checks);
     } catch (error) { if (!stopped && token === generation && read === callsRead) { callsStatus.textContent = error.message; number.textContent = ''; checks.replaceChildren(); } }
     finally { if (!stopped) refreshCalls.disabled = running; }
   }
@@ -124,7 +134,7 @@ export async function mountCommunicationProvidersAdmin(host, options = {}) {
       const result = await api((options.messagingEndpoint || '/api/admin/communication/messaging') + '/get', {});
       if (!stopped && token === generation && read === messagingRead) showMessaging(result);
     } catch (error) {
-      if (!stopped && token === generation && read === messagingRead) { state = null; grantSummary.replaceChildren(); messagingStatus.textContent = error.message; disable(); }
+      if (!stopped && token === generation && read === messagingRead) { state = null; grantSummary.replaceChildren(); grantCounts.textContent = ''; messagingStatus.textContent = error.message; disable(); }
     } finally { if (!stopped) refreshMessaging.disabled = running; }
   }
   async function change(prepare, confirmation) {
@@ -136,13 +146,14 @@ export async function mountCommunicationProvidersAdmin(host, options = {}) {
       if (!await (options.confirm || (text => win.confirm(text)))(confirmation) || stopped || token !== generation) return;
       const result = await api((options.messagingEndpoint || '/api/admin/communication/messaging') + '/update', input);
       if (!stopped && token === generation) {
-        showMessaging(result); messagingStatus.textContent = 'Native authorization change verified. Existing channel credentials and runtime configuration are unchanged; no message was sent.';
+        showMessaging(result); messagingStatus.textContent = 'Permissions saved. No message sent; channel connection not verified.';
       }
     } catch (error) {
-      if (!stopped && token === generation) { state = null; grantSummary.replaceChildren(); messagingStatus.textContent = error.message + ' Reload before retrying; no automatic retry was made.'; }
+      if (!stopped && token === generation) { state = null; grantSummary.replaceChildren(); grantCounts.textContent = ''; messagingStatus.textContent = error.message + ' Reload before retrying; no automatic retry was made.'; }
     } finally { running = false; disable(); }
   }
   await Promise.all([loadCalls(), loadMessaging()]);
+  ui.enhance(root);
   return { element: root,
     refresh: async () => { if (!stopped && !running) await Promise.all([loadCalls(), loadMessaging()]); },
     stop() { stopped = true; generation++; for (const controller of controllers) controller.abort(); state = null; disable(); },

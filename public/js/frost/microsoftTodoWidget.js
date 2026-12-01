@@ -1,4 +1,4 @@
-import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=4';
+import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=6';
 
 export function sortTodoTasks(tasks, sort) {
   return [...tasks].sort((a, b) => sort === 'title' ? a.title.localeCompare(b.title)

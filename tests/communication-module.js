@@ -16,6 +16,77 @@ let passed = 0;
 const check = async (name, run) => { await run(); console.log('  passed: ' + name); passed++; };
 
 async function main() {
+  function adminView(file, name) {
+    const source = ['frost/widgetIcons.js', 'communication/adminUi.js', 'communication/' + file]
+      .map(value => fs.readFileSync(path.join(__dirname, '..', 'public', 'js', value), 'utf8'))
+      .join('\n').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+    return new Function(source + '\nreturn ' + name + ';')();
+  }
+  await check('compact native setup keeps failed checks visible and never rewrites grants on load', async () => {
+    const { document } = fixtureDom();
+    const host = document.createElement('main'); document.body.append(host);
+    const requests = [];
+    const mount = adminView('providersAdmin.js', 'mountCommunicationProvidersAdmin');
+    const view = await mount(host, {
+      headers: async () => ({ 'X-CSRF-Token': 'fixture-csrf' }), confirm: () => true,
+      fetch: async (url, init) => {
+        requests.push({ url, input: JSON.parse(init.body) });
+        if (url.endsWith('/calls')) return new Response(JSON.stringify({ source: 'frost-calls', ready: false,
+          checks: [{ ok: false, message: 'Fixture webhook requires setup' }] }));
+        if (url.endsWith('/get')) return new Response(JSON.stringify({ source: 'communications-settings',
+          revision: 'fixture-revision', configured: true, signalRead: true, whatsappRead: false,
+          signalSend: false, whatsappSend: false, callerCount: 1, signalSourceCount: 1,
+          signalRecipientCount: 0, draftCount: 0 }));
+        return new Response(JSON.stringify({ message: 'Fixture stale grant' }), { status: 409 });
+      },
+    });
+    assert.equal(requests.length, 2, 'mount performs only the existing read-only status requests');
+    assert.equal(host.querySelectorAll('button').every(button => button.classList.contains('btn')), true);
+    const checks = host.querySelectorAll('details').find(details => details.querySelector('summary')?.textContent === 'Setup checks');
+    assert.equal(checks.open, true, 'configuration failures must not disappear into closed help');
+    assert.match(checks.textContent, /Fixture webhook requires setup/);
+    const grant = host.querySelectorAll('details').find(details => details.querySelector('summary')?.textContent === 'Edit authorization');
+    assert.equal(!!grant.open, false, 'replacement controls start collapsed');
+    const fields = grant.querySelectorAll('textarea');
+    fields[0].value = '[]';
+    const replace = host.querySelector('[aria-label="Replace grant"]');
+    replace.fire('click'); await settle();
+    assert.equal(requests.length, 3);
+    assert.equal(requests[2].input.expectedRevision, 'fixture-revision');
+    assert.equal(requests[2].input.confirmation, 'REPLACE PRIVATE MESSAGING GRANT');
+    assert.equal(replace.disabled, true, 'an unconfirmed replacement requires a fresh read before retry');
+    assert.match(host.textContent, /Fixture stale grant.*no automatic retry/);
+    view.stop();
+  });
+  await check('compact Apple sign-in preserves collapsed setup, failed-save state and secret clearing', async () => {
+    const { document } = fixtureDom();
+    const create = document.createElement;
+    document.createElement = tag => {
+      const element = create(tag);
+      Object.defineProperty(element, 'parentElement', { get: () => element.parent });
+      return element;
+    };
+    const host = document.createElement('main'); document.body.append(host);
+    const writes = [];
+    const mount = adminView('appleAdmin.js', 'mountAppleAuthAdmin');
+    const view = await mount(host, { fetch: async (_url, init) => {
+      if (init.method === 'GET') return new Response(JSON.stringify({ enabled: false, accountLinks: [] }));
+      writes.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ error: 'Fixture missing Apple configuration' }), { status: 400 });
+    } });
+    assert.equal(host.querySelectorAll('.communication-admin-details').every(details => !details.open), true);
+    assert.equal(writes.length, 0, 'rendering must not activate sign-in');
+    host.querySelector('input').checked = true;
+    const key = host.querySelector('textarea'); key.value = 'fixture-private-key';
+    host.querySelector('[aria-label="Save sign-in"]').fire('click'); await settle();
+    assert.equal(writes[0].appleEnabled, true);
+    assert.equal(writes[0].applePrivateKey, 'fixture-private-key');
+    assert.equal(key.value, '');
+    assert.equal(host.querySelector('.communication-state').textContent, 'Not enabled');
+    assert.match(host.textContent, /Fixture missing Apple configuration/);
+    assert.equal(host.textContent.includes('fixture-private-key'), false);
+    view.stop();
+  });
   await check('installation is idempotent, authenticated and preserves existing section objects and content', async () => {
     const existing = { id: 'custom', template: 'html', body: 'Existing content', sortOrder: 3 };
     const once = communication.addCommunicationSections({ sections: [existing], title: 'Unchanged' });

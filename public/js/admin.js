@@ -799,7 +799,7 @@
 
   // ---- INTEGRATION GROUPS ----
   const integrationGroupCopy = {
-    communication: 'Personal Google, Microsoft and Apple account connections, shared Calendar and To Do settings, Calls and native messaging. Frost actions and widget interaction retain OpenClaw.',
+    communication: 'Accounts, calls and private messaging.',
     assistant: 'Native AI Gateway, provider accounts, writing assistance and site knowledge. Service settings and database-backed knowledge use their existing separate save controls.',
     voice: 'Speech providers, local synthesis/transcription endpoints, turn-taking and wake detection.',
     media: 'Plex-backed Curator connections with TMDb people and validated Radarr import-list management.',
@@ -836,8 +836,9 @@
       const host = document.getElementById('communication-admin');
       if (host && !host.dataset.mounting) {
         host.dataset.mounting = 'true';
-        import('/js/communication/admin.js?v=1').then(module => module.mountCommunicationAdmin(host, {
+        import('/js/communication/admin.js?v=3').then(module => module.mountCommunicationAdmin(host, {
           headers: async refresh => { if (refresh || !csrfToken) await fetchCsrf(); return headers(); },
+          createHelp: createAdminHelp, initHelp: initAdminHelp,
         })).catch(error => {
           delete host.dataset.mounting;
           host.textContent = 'Communication setup could not be loaded: ' + error.message;
@@ -3842,7 +3843,7 @@
         if (refresh || !csrfToken) await fetchCsrf();
         return headers();
       });
-      const { mountNavigatorAdmin } = await import('/js/frost/navigatorAdmin.js?v=5');
+      const { mountNavigatorAdmin } = await import('/js/frost/navigatorAdmin.js?v=6');
       mountNavigatorAdmin(list, async refresh => {
         if (refresh || !csrfToken) await fetchCsrf();
         return headers();

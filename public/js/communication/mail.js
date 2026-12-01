@@ -1,4 +1,4 @@
-import { widgetIconButton } from '../frost/widgetIcons.js?v=4';
+import { widgetIconButton } from '../frost/widgetIcons.js?v=6';
 
 const MAX_FILES = 2 * 1024 * 1024;
 const decodedSize = value => value.length / 4 * 3 - (value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0);

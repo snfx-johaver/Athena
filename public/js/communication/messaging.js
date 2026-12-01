@@ -1,4 +1,4 @@
-import { widgetIcon, widgetIconButton } from '../frost/widgetIcons.js?v=4';
+import { widgetIcon, widgetIconButton } from '../frost/widgetIcons.js?v=6';
 import { assistantText } from '../frost/identity.js?v=4';
 
 export function messageInsights(messages) {
