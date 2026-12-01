@@ -270,6 +270,14 @@ archive SHA-256 and exact compressed byte counts, uploads all assets to a draft,
 and only then publishes the release. Failed packaging does not publish an
 incomplete "latest" release. Keep the signing key away from the app and instance.
 
+The production audit temporarily excepts **GHSA-ghv9-86vm-4v8m only on Linux**,
+until **2026-12-03 00:00 UTC**. The approved exception covers the existing MCP
+SDK's `cross-spawn` dependency and its Windows batch-file injection advisory;
+the listed fixed version, 7.1.0, was unavailable when approved. It does not patch
+the dependency or change OpenClaw. Other advisories, non-Linux builds and
+expired exceptions still fail the gate. Full regression and signed publication
+remain mandatory; see `scripts/audit-exceptions.js`.
+
 No local feed, registry, release container or GitHub Actions runner is required
 on installations. Configure the repository API and an independently verified
 public key:

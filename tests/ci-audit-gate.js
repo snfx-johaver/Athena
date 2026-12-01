@@ -29,6 +29,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
+const { EXCEPTIONS, unexcepted } = require('../scripts/audit-exceptions');
 
 let passed = 0, failed = 0, skipped = 0;
 function check(name, cond, detail) {
@@ -41,6 +42,28 @@ function check(name, cond, detail) {
 }
 
 console.log('\nCI dependency-audit gate\n' + '\u2500'.repeat(52));
+
+const acceptedAt = new Date('2026-12-01T10:28:24Z');
+const advisoryId = 'GHSA-ghv9-86vm-4v8m';
+const exception = EXCEPTIONS.find(entry => entry.id === advisoryId);
+const expiry = new Date(`${exception?.expires}T00:00:00Z`);
+const exceptedReport = { vulnerabilities: {
+  'cross-spawn': { severity: 'critical', via: [{ url: `https://github.com/advisories/${advisoryId}` }] },
+  '@modelcontextprotocol/sdk': { severity: 'critical', via: ['cross-spawn'] },
+} };
+check('approved exception covers only its advisory and dependent SDK on Linux',
+  unexcepted(exceptedReport, acceptedAt, 'linux').length === 0);
+check('approved exception never admits Windows or other release platforms',
+  ['win32', 'darwin'].every(platform => unexcepted(exceptedReport, acceptedAt, platform).length === 2));
+check('approved exception expires within 48 hours and fails closed at the boundary',
+  expiry > acceptedAt && expiry - acceptedAt <= 48 * 60 * 60 * 1000
+  && unexcepted(exceptedReport, expiry, 'linux').length === 2);
+const additionalAdvisory = structuredClone(exceptedReport);
+additionalAdvisory.vulnerabilities['cross-spawn'].via.push({ url: 'https://github.com/advisories/GHSA-unapproved' });
+check('an additional advisory in the same dependency is not waived',
+  unexcepted(additionalAdvisory, acceptedAt, 'linux').length === 2);
+check('a missing report remains a failure despite the exception',
+  unexcepted(null, acceptedAt, 'linux').length > 0);
 
 const ymlPath = path.join(__dirname, '..', '.github', 'workflows', 'regression.yml');
 const yml = fs.readFileSync(ymlPath, 'utf8');

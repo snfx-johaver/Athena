@@ -2,11 +2,16 @@
 
 // Time-boxed exceptions for advisories with no published fix. An entry stops
 // applying on its expiry date, so the gate turns red again by itself.
-const EXCEPTIONS = [];
+const EXCEPTIONS = [{
+  id: 'GHSA-ghv9-86vm-4v8m',
+  platform: 'linux',
+  expires: '2026-12-03',
+  reason: 'Approved temporary Linux-only release exception for Windows batch-file command injection; fixed cross-spawn 7.1.0 is not yet published. This does not patch the dependency.',
+}];
 
-function unexcepted(report, now = new Date()) {
+function unexcepted(report, now = new Date(), platform = process.platform) {
   const active = new Set(EXCEPTIONS
-    .filter(entry => new Date(`${entry.expires}T00:00:00Z`) > now)
+    .filter(entry => entry.platform === platform && new Date(`${entry.expires}T00:00:00Z`) > now)
     .map(entry => entry.id));
   const vulnerabilities = report && report.vulnerabilities;
   if (!vulnerabilities || typeof vulnerabilities !== 'object') return ['malformed report'];
