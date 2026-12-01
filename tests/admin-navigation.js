@@ -221,7 +221,7 @@ test('integrations use nine complete categories without a redundant Connections 
   const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Frost Widgets Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
   const blocks = Array.from(integrationPanel[1].matchAll(/<(?:div|section) class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 27, 'Communication and Home Automation join the existing service and provider cards');
+  assert.strictEqual(blocks.length, 26, 'service and provider cards remain after moving wake settings to Sound & Music');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
   assert.doesNotMatch(html, /id="panel-database"/);
   const tabs = html.match(/<nav class="admin-section-tabs"[\s\S]*?<\/nav>/)?.[0];
@@ -241,6 +241,17 @@ test('integrations use nine complete categories without a redundant Connections 
     const card = [...before.matchAll(/<(?:div|section) class="content-block"[^>]*data-integration-section="([^"]+)"/g)].at(-1);
     assert.strictEqual(card?.[1], group, id + ' belongs to its functional category');
     assert.strictEqual(html.split(`id="${id}"`).length, 2, 'field stays unique: ' + id);
+  }
+});
+
+test('Sound & Music owns wake configuration without duplicating integration fields', () => {
+  const musicPanel = html.match(/id="panel-music"([\s\S]*?)(?=<div class="panel"|$)/)?.[1];
+  assert(musicPanel, 'Sound & Music panel is missing');
+  const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Frost Widgets Panel -->/)[1];
+  for (const id of ['int-voice-trigger-mode', 'int-prelistener-silence', 'wake-configurator']) {
+    assert(musicPanel.includes(`id="${id}"`), `${id} belongs to Sound & Music`);
+    assert(!integrationPanel.includes(`id="${id}"`), `${id} must not remain in Integrations`);
+    assert.strictEqual(html.split(`id="${id}"`).length, 2, `field stays unique: ${id}`);
   }
 });
 
