@@ -163,7 +163,8 @@ export function assertCaller(context, state, getEntry, { requireOwner = true } =
   context?.abortSignal?.throwIfAborted();
   const grant = state.grant;
   if (!grant || context?.agentId !== grant.agentId || !text(context.sessionKey, 255)
-      || !uuid(context.sessionId) || requireOwner && context.senderIsOwner !== true) fail('communications-owner-required');
+      || !uuid(context.sessionId) || requireOwner && context.senderIsOwner !== true
+        && context.conversationReadOrigin !== 'direct-operator') fail('communications-owner-required');
   const binding = grant.callers.find(row => row.sessionKey === context.sessionKey);
   const entry = binding && getEntry(grant.agentId, binding.sessionKey);
   if (!binding || !sameBinding(binding, entry) || entry.sessionId !== context.sessionId

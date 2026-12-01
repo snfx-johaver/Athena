@@ -1,7 +1,7 @@
 (function(root) {
   'use strict';
   const defaults = {
-    agentId: 'nexus', googleAgentId: 'nexus', googleAccount: '', sources: ['outlook'],
+    agentId: 'nexus', googleAgentId: 'nexus', googleAccount: '', sources: ['outlook'], accountIds: [],
     view: 'list', days_to_show: 7, first_day_of_week: 'monday',
     show_location: true, show_description: false, show_end_time: true,
     show_empty_days: false, show_past_events: false, filter_duplicates: true,
@@ -37,7 +37,10 @@
         || !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,99}$/.test(config.googleAgentId)
         || typeof config.googleAccount !== 'string' || config.googleAccount.length > 254
         || !/^[A-Za-z0-9._+@-]*$/.test(config.googleAccount)
-        || !Array.isArray(config.sources) || config.sources.length < 1 || config.sources.length > 2
+        || !Array.isArray(config.accountIds) || config.accountIds.length > 20
+        || config.accountIds.some(id => typeof id !== 'string' || !/^[A-Za-z0-9._:-]{1,120}$/.test(id))
+        || new Set(config.accountIds).size !== config.accountIds.length
+        || !Array.isArray(config.sources) || (!config.sources.length && !config.accountIds.length) || config.sources.length > 2
         || new Set(config.sources).size !== config.sources.length
         || config.sources.some(source => !['outlook', 'google'].includes(source))
         || !['list', 'column', 'grid', 'month'].includes(config.view)

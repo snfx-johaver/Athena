@@ -379,8 +379,14 @@ check('legacy Actions links resolve to Executive while Markdown and History reta
     assert.deepStrictEqual(labels, ['Executive', 'Markdown', 'History']);
     assert.match(html, new RegExp(`aria-selected="true"[^>]*data-fcc-view="${selected}"`));
     assert.ok(html.includes(emptyText), `${view} renders its empty state`);
-    assert.match(html, new RegExp(`aria-labelledby="fcc-view-${selected}"`));
+    const tabId = `fcc-${board.slug}-view-${selected}`;
+    assert.match(html, new RegExp(`id="${tabId}"`));
+    assert.match(html, new RegExp(`aria-labelledby="${tabId}"`));
+    assert.match(html, new RegExp(`aria-controls="fcc-${board.slug}-board-view-panel"`));
   }
+  const cards = render(board, 'executive') + render({ ...board, slug: 'other-board' }, 'executive');
+  const ids = [...cards.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]);
+  assert.equal(new Set(ids).size, ids.length, 'simultaneous board cards have distinct tab and panel IDs');
 });
 
 check('Architecture Actions retains both source reports and histories with independent embedded subtabs', () => {

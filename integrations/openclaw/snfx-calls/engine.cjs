@@ -5,6 +5,15 @@ const { UUID, validateRequest, toBrief, allowDestination, APPROVALS, fail } = re
 const TERMINAL = new Set(['completed', 'hangup-user', 'hangup-bot', 'timeout', 'error', 'failed', 'no-answer', 'busy', 'voicemail']);
 const STATES = new Set(['initiated', 'ringing', 'answered', 'active', 'speaking', 'listening', ...TERMINAL]);
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const HISTORY_SCOPE = 'configured-agent-retained-local';
+const PROVIDER_HISTORY = Object.freeze({ available: false, providerWide: false,
+  reason: 'Provider-wide Twilio logs are unavailable through the qualified official Voice Call interface. These are local Athena records only; use the Twilio console for carrier-wide reports.' });
+function transcriptLines(messages, callId) {
+  const full = messages.findLast(text => text.startsWith(`Voice call ${callId}\n`) && text.includes('\nTranscript:\n'));
+  return full ? full.split('\nTranscript:\n')[1].split('\n').filter(line => /^(Assistant|Callee): /.test(line))
+    : messages.filter(text => text.startsWith(`Voice call ${callId}, live transcript:\n`))
+      .flatMap(text => text.slice(text.indexOf('\n') + 1).split('\n').filter(line => /^(Assistant|Callee): /.test(line)));
+}
 function messageText(message) {
   return typeof message.content === 'string' ? message.content
     : (message.content || []).filter(part => part.type === 'text').map(part => part.text).join('\n');
@@ -48,12 +57,13 @@ function projectReport(raw) {
   }
   return result;
 }
-function createCallEngine({ store, rpc, readiness, config, summarize, consulting = () => false, now = Date.now }) {
+function createCallEngine({ store, rpc, readiness, config, summarize, consulting = () => false, now = Date.now,
+  historyAgentId, authorizeHistory, assertHistoryCurrent = () => {} }) {
   const ttlMs = config.retentionDays * 86400000;
   async function change(id, observation, value) {
     const result = await store.compareAndApply(id, observation.comparison,
       { operation: 'update', action: 'set', value,
-        ...(['prepared', 'reconciled'].includes(value.phase) || value.terminalCall ? { ttlMs } : {}) });
+        ...(['prepared', 'reconciled', 'removed'].includes(value.phase) || value.terminalCall ? { ttlMs } : {}) });
     if (!['applied', 'unchanged'].includes(result.status)) fail('call-review-conflict', 'The call changed. Refresh before acting.', 409);
   }
   const matches = (row, identity) => row && row.sessionKey === identity.sessionKey && row.sessionId === identity.sessionId
@@ -61,7 +71,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, consulting
   async function owned(id, identity) {
     if (!UUID.test(id || '')) fail('invalid-call-id', 'Choose a call from this conversation.');
     const observation = await store.observe(id);
-    if (!matches(observation.value, identity)) fail('call-not-found', 'Call not found in this conversation.', 404);
+    if (!matches(observation.value, identity) || observation.value.phase === 'removed') fail('call-not-found', 'Call not found in this conversation.', 404);
     return observation;
   }
   async function prepare(input, identity) {
@@ -79,7 +89,8 @@ function createCallEngine({ store, rpc, readiness, config, summarize, consulting
       state: terminal ? call.state : row.phase === 'dispatching' ? 'unknown'
         : call ? consulting(row.callSessionKey) ? 'consulting' : call.state : row.phase,
       startedAt: call?.startedAt || null, endedAt: call?.endedAt || null,
-      durationSeconds: call ? Math.max(0, Math.floor(((call.endedAt || now()) - call.startedAt) / 1000)) : null,
+      durationSeconds: call && (!terminal || Number.isFinite(call.endedAt))
+        ? Math.max(0, Math.floor(((call.endedAt || now()) - call.startedAt) / 1000)) : null,
       terminal: Boolean(terminal), report: report || null,
       reportStatus: row.reportStatus || 'pending', cancelledByUser: row.cancelledByUser === true };
   }
@@ -127,12 +138,14 @@ function createCallEngine({ store, rpc, readiness, config, summarize, consulting
     if (!await store.deleteIfEqual('dial-lock', id)) fail('call-dispatch-unknown', 'The call started but its admission lock could not be released. Inspect native status.', 502);
     return snapshotOne({ ...dispatched, phase: 'started', callId: result.callId }, identity);
   }
-  async function history(row) {
+  async function history(row, assertAllowed = () => {}) {
     const messages = [];
     let offset = 0;
     for (let page = 0; page < 10; page++) {
+      assertAllowed();
       const result = await rpc('chat.history', { sessionKey: row.sessionKey, agentId: row.agentId,
         sessionId: row.sessionId, limit: 100, maxBytes: 524288, toolResultMaxChars: 2000, offset });
+      assertAllowed();
       if (result?.sessionKey !== row.sessionKey || result.sessionId !== row.sessionId) {
         fail('call-session-retired', 'The call report belongs to a different native session generation.', 409);
       }
@@ -187,13 +200,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, consulting
         row = (await owned(row.id, identity)).value;
       }
     }
-    const transcript = includeTranscript ? messages.filter(text =>
-      text.startsWith(`Voice call ${row.callId}, live transcript:\n`)).flatMap(text =>
-      text.slice(text.indexOf('\n') + 1).split('\n').filter(line => /^(Assistant|Callee): /.test(line))) : [];
-    // Full report supersedes the live batches; do not display both copies.
-    const full = includeTranscript && messages.findLast(text => text.includes('\nTranscript:\n'));
-    return { ...view(row, call), transcript: full ? full.split('\nTranscript:\n')[1].split('\n')
-      .filter(line => /^(Assistant|Callee): /.test(line)) : transcript, transcriptComplete: complete,
+    return { ...view(row, call), transcript: includeTranscript ? transcriptLines(messages, row.callId) : [], transcriptComplete: complete,
       ...(TERMINAL.has(call.state) && !row.report ? {
         fallbackOutcome: row.cancelledByUser ? 'cancelled' : ['error', 'failed'].includes(call.state) ? 'failed'
           : ['no-answer', 'busy', 'voicemail'].includes(call.state) ? 'unavailable' : 'follow-up-needed',
@@ -201,7 +208,7 @@ function createCallEngine({ store, rpc, readiness, config, summarize, consulting
       transcriptNotice: 'Final speech arrives in native batches, not word by word. Missing delivery is not silence.' };
   }
   async function snapshot(identity) {
-    const rows = (await store.entries()).map(entry => entry.value).filter(row => matches(row, identity))
+    const rows = (await store.entries()).map(entry => entry.value).filter(row => matches(row, identity) && row.phase !== 'removed')
       .sort((a, b) => b.createdAt - a.createdAt).slice(0, 20);
     const calls = [];
     for (const row of rows) calls.push(await snapshotOne(row, identity, row.phase === 'started' && !row.terminalCall));
@@ -245,7 +252,153 @@ function createCallEngine({ store, rpc, readiness, config, summarize, consulting
     }
     return view({ ...row, phase: 'reconciled' });
   }
-  return { prepare, start, snapshot, end, steer, reconcile, detail: async (id, identity) =>
+  function retainedScope() {
+    if (!/^[a-z0-9_-]{1,80}$/i.test(historyAgentId || '')) fail('call-owner-unavailable', 'Configure the owning Frost agent before reading deployment call history.', 409);
+    return { kind: HISTORY_SCOPE, agentId: historyAgentId, currentState: 'cached-only', providerWide: false };
+  }
+  const origin = row => ({ agentId: row.agentId, sessionKey: row.sessionKey, sessionId: row.sessionId });
+  function retainedView(row) {
+    return { ...view(row, row.terminalCall), origin: origin(row),
+      ...(row.phase === 'started' && !row.terminalCall ? { state: 'unknown',
+        error: 'This retained record has no confirmed terminal state. Open detail for current native status; no redial is authorized.' } : {}),
+      transcript: [], transcriptComplete: false,
+      transcriptNotice: 'Retained local metadata only. Open this record for an exact-bound native transcript; missing delivery is not silence.' };
+  }
+  async function retainedRow(id) {
+    retainedScope();
+    if (!UUID.test(id || '')) fail('invalid-call-id', 'Choose a retained local call.');
+    const observation = await store.observe(id);
+    if (!observation.value || observation.value.agentId !== historyAgentId || observation.value.phase === 'removed') {
+      fail('call-not-found', 'Retained call not found in the configured owning agent scope.', 404);
+    }
+    return observation;
+  }
+  async function retainedHistory(input = {}) {
+    assertHistoryCurrent();
+    const scope = retainedScope();
+    const allowed = ['search', 'state', 'outcome', 'after', 'before', 'limit', 'cursor'];
+    const invalid = () => fail('invalid-call-history-query', 'Use a bounded history page and valid local-record filters.');
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).some(key => !allowed.includes(key))) invalid();
+    const limit = input.limit ?? 25;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 50
+        || input.search !== undefined && (typeof input.search !== 'string' || input.search.length > 120)
+        || input.state !== undefined && !['prepared', 'unknown', 'reconciled', ...TERMINAL].includes(input.state)
+        || input.outcome !== undefined && !['completed', 'unavailable', 'follow-up-needed', 'failed', 'cancelled', 'pending'].includes(input.outcome)) invalid();
+    const instant = value => typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,3})?Z$/.test(value) && Number.isFinite(Date.parse(value));
+    if (['after', 'before'].some(key => input[key] !== undefined && !instant(input[key]))
+        || input.after && input.before && Date.parse(input.after) >= Date.parse(input.before)) invalid();
+    const filters = { search: (input.search || '').trim().toLowerCase(), state: input.state || '',
+      outcome: input.outcome || '', after: input.after || '', before: input.before || '' };
+    const filterHash = hash([historyAgentId, filters]);
+    let cursor = null;
+    if (input.cursor !== undefined) {
+      if (typeof input.cursor !== 'string' || input.cursor.length > 600 || !/^[A-Za-z0-9_-]+$/.test(input.cursor)) invalid();
+      try { cursor = JSON.parse(Buffer.from(input.cursor, 'base64url').toString('utf8')); } catch { invalid(); }
+      if (!cursor || Object.keys(cursor).some(key => !['id', 'createdAt', 'filterHash'].includes(key))
+          || !UUID.test(cursor.id || '') || !Number.isSafeInteger(cursor.createdAt) || cursor.filterHash !== filterHash) invalid();
+    }
+    const entries = await store.entries();
+    assertHistoryCurrent();
+    if (!Array.isArray(entries) || entries.length > 500) fail('call-history-unavailable', 'The retained-call store exceeds its qualified scan bound.', 502);
+    const rows = entries.map(entry => entry.value).filter(row => row?.agentId === historyAgentId && row.phase !== 'removed')
+      .map(row => retainedView(row)).filter(call => (!filters.search
+        || [call.request.destinationName, call.request.telephoneNumber, call.request.objective, call.report?.summary]
+          .filter(Boolean).join('\n').toLowerCase().includes(filters.search))
+        && (!filters.state || call.state === filters.state)
+        && (!filters.outcome || (call.report?.outcome || 'pending') === filters.outcome)
+        && (!filters.after || call.createdAt >= Date.parse(filters.after))
+        && (!filters.before || call.createdAt < Date.parse(filters.before)))
+      .sort((a, b) => b.createdAt - a.createdAt || b.id.localeCompare(a.id));
+    const afterCursor = rows.filter(row => !cursor || row.createdAt < cursor.createdAt
+      || row.createdAt === cursor.createdAt && row.id.localeCompare(cursor.id) < 0);
+    const calls = afterCursor.slice(0, limit), last = calls.at(-1);
+    const nextCursor = afterCursor.length > limit ? Buffer.from(JSON.stringify({
+      id: last.id, createdAt: last.createdAt, filterHash,
+    })).toString('base64url') : null;
+    return { source: 'frost-calls-history', operation: 'list', scope, provider: PROVIDER_HISTORY, calls,
+      page: { limit, returned: calls.length, matching: rows.length, nextCursor } };
+  }
+  async function retainedDetail(id) {
+    assertHistoryCurrent();
+    const scope = retainedScope(), row = (await retainedRow(id)).value;
+    let call = retainedView(row);
+    if (row.callId) {
+      const raw = await rpc('voicecall.status', { callId: row.callId });
+      assertHistoryCurrent();
+      const status = raw?.found === false ? row.terminalCall : raw?.found === true ? raw.call : null;
+      if (status?.callId === row.callId && STATES.has(status.state) && Number.isFinite(status.startedAt)) {
+        call = { ...call, ...view(row, status) };
+      } else call = { ...call, state: 'unknown', terminal: false, error: 'Current native call status is unavailable. No action or redial is authorized.' };
+      let authorized = false;
+      try {
+        if (typeof authorizeHistory !== 'function') fail('call-history-unavailable', 'Exact source-session authority is unavailable.', 409);
+        await authorizeHistory(origin(row));
+        authorized = true;
+      } catch {
+        call.transcriptNotice = 'The original native session is retired, archived or unavailable. No transcript was read from another session generation.';
+      }
+      if (authorized) {
+        const delivered = await history(row, assertHistoryCurrent);
+        await authorizeHistory(origin(row));
+        assertHistoryCurrent();
+        const lines = transcriptLines(delivered.messages, row.callId);
+        let bytes = 0;
+        call.transcript = [];
+        for (const line of lines) {
+          const length = Buffer.byteLength(line, 'utf8');
+          if (call.transcript.length >= 500 || bytes + length > 128 * 1024) break;
+          call.transcript.push(line); bytes += length;
+        }
+        call.transcriptComplete = delivered.complete && call.transcript.length === lines.length;
+        call.transcriptNotice = 'Delivered native transcript for this exact stored source session, bounded to 500 complete speech lines / 128 KiB. Missing delivery is not silence.'
+          + (call.transcript.length !== lines.length ? ' Transcript output bound reached.' : '');
+      }
+    } else { call.transcriptComplete = true; call.transcriptNotice = 'No carrier call or transcript is attached to this local record.'; }
+    await retainedRow(id);
+    assertHistoryCurrent();
+    return { source: 'frost-calls-history', operation: 'detail', scope, provider: PROVIDER_HISTORY, call };
+  }
+  async function redactRecords(records, resolve, terminalOnly = false) {
+    if (!Array.isArray(records) || !records.length || records.length > 20
+        || new Set(records.map(row => row?.id)).size !== records.length) {
+      fail('invalid-call-removal', 'Select up to twenty reviewed local records.');
+    }
+    const observations = [];
+    for (const record of records) {
+      if (!record || Object.keys(record).some(key => !['id', 'revision'].includes(key))) fail('invalid-call-removal', 'Invalid local record selection.');
+      const observation = await resolve(record.id);
+      const row = observation.value;
+      if (row.revision !== record.revision || await store.lookup('dial-lock') === row.id
+          || !(!terminalOnly && row.phase === 'prepared' && !row.callId || row.phase === 'started'
+            && UUID.test(row.callId || '') && row.terminalCall?.callId === row.callId
+            && Number.isFinite(row.terminalCall.startedAt) && TERMINAL.has(row.terminalCall.state))) {
+        fail('call-removal-blocked', 'Only reviewed unused briefs or confirmed ended calls can be removed. Active and uncertain calls are retained.', 409);
+      }
+      if (row.callId) {
+        const status = await rpc('voicecall.status', { callId: row.callId });
+        if (!(status?.found === false || status?.found === true && status.call?.callId === row.callId
+            && TERMINAL.has(status.call.state))) {
+          fail('call-removal-blocked', 'Native call status is active or uncertain. The local record was retained.', 409);
+        }
+      }
+      observations.push(observation);
+    }
+    for (const observation of observations) {
+      const row = observation.value;
+      // Redact personal history, retaining only admission accounting until its normal expiry.
+      // Deleting that ledger would let clearing history bypass the hourly dial limit.
+      await change(row.id, observation, { id: row.id, ...origin(row), phase: 'removed',
+        ...(row.dispatchedAt ? { dispatchedAt: row.dispatchedAt } : {}), removedAt: now(), terminalCall: null });
+    }
+    return { removed: observations.map(item => item.value.id), providerDeleted: false };
+  }
+  async function removeLocal(records, identity) { return redactRecords(records, id => owned(id, identity)); }
+  async function removeHistory(records) {
+    const scope = retainedScope();
+    return { source: 'frost-calls-history', operation: 'remove-local', scope,
+      ...await redactRecords(records, retainedRow, true) };
+  }
+  return { prepare, start, snapshot, end, steer, reconcile, removeLocal, retainedHistory, retainedDetail, removeHistory, detail: async (id, identity) =>
     snapshotOne((await owned(id, identity)).value, identity, true) };
 }
-module.exports = { createCallEngine, deliveredMessages, projectReport, TERMINAL };
+module.exports = { createCallEngine, deliveredMessages, projectReport, TERMINAL, HISTORY_SCOPE };

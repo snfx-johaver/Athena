@@ -1,0 +1,84 @@
+.communication-dashboard {
+  --communication-accent: var(--native-accent, var(--accent, #8caeff));
+  container: communication-dashboard / inline-size;
+  min-width: 0; color: var(--text); box-sizing: border-box;
+}
+.communication-dashboard :is(h2,h3,h4,p,figure) { margin: 0; }
+.communication-dashboard [hidden] { display: none !important; }
+.communication-dashboard :is(h2,h3,h4) { line-height: 1.4; }
+.communication-heading, .communication-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.communication-heading { justify-content: space-between; }
+.communication-heading h2 { font-size: 1.3rem; }
+.communication-dashboard svg { width: 20px; height: 20px; flex-shrink: 0; vertical-align: middle; }
+.communication-dashboard button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 38px; }
+.communication-dashboard :is(input,textarea,select,button) {
+  font: inherit; color: inherit; border: 1px solid var(--border, #363647); border-radius: 9px;
+  background: var(--surface-control, var(--card-bg, #191923)); padding: 9px 12px; box-sizing: border-box;
+}
+.communication-dashboard :is(input,textarea,select) { min-width: 0; max-width: 100%; }
+.communication-dashboard button { cursor: pointer; }
+.communication-dashboard button:disabled { opacity: .5; cursor: default; }
+.communication-dashboard :is(button,input,textarea,select,summary):focus-visible {
+  outline: 2px solid var(--communication-accent); outline-offset: 3px;
+}
+.communication-dashboard :is(.communication-coverage,small,time,.communication-channel-status) {
+  font-size: max(var(--site-min-font-size), .79rem); line-height: 1.6; color: var(--text-muted, var(--text)); overflow-wrap: anywhere;
+}
+.communication-messaging { display: flex; flex-direction: column; gap: 18px; padding: 18px; }
+.communication-messaging-split { display: grid; grid-template-columns: minmax(0,1fr); gap: 18px; }
+.communication-channel, .communication-reports, .communication-chart {
+  display: flex; flex-direction: column; gap: 12px; min-width: 0;
+  padding: 16px; border: 1px solid var(--border, #363647); border-radius: 14px; background: var(--card-bg, #15151f);
+}
+.communication-channel h3 { display: flex; align-items: center; gap: 8px; }
+.communication-channel h3 svg { color: var(--communication-accent); }
+.communication-messages, .communication-drafts, .communication-insights, .communication-draft-form {
+  display: flex; flex-direction: column; gap: 12px; min-width: 0;
+}
+.communication-messages { max-height: 620px; overflow-y: auto; overscroll-behavior: contain; }
+.communication-message, .communication-draft { border: 1px solid var(--border, #363647); border-radius: 10px; padding: 12px; display: grid; gap: 10px; }
+.communication-message-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.communication-draft-form { border-top: 1px solid var(--border, #363647); padding-top: 14px; }
+.communication-draft-form[hidden] { display: none; }
+.communication-draft-form label { display: flex; flex-direction: column; gap: 6px; font-size: max(var(--site-min-font-size), .85rem); }
+.communication-draft-form textarea { resize: vertical; }
+.communication-chart { background: transparent; gap: 9px; }
+.communication-chart figcaption { font-size: max(var(--site-min-font-size), .82rem); font-weight: 600; }
+.communication-chart-row { display: grid; grid-template-columns: minmax(90px,1fr) minmax(60px,2fr) auto; gap: 10px; align-items: center; font-size: max(var(--site-min-font-size), .8rem); }
+.communication-chart-row meter { width: 100%; height: 16px; accent-color: var(--communication-accent); }
+.communication-calls .frost-calls-body { display: flex; flex-direction: column; gap: 16px; }
+.communication-calls .frost-calls-current { min-width: 0; }
+.communication-history-item { display: flex; align-items: center; gap: 10px; min-width: 0; border-bottom: 1px solid var(--border, #363647); padding-block: 8px; }
+.communication-history-item .frost-calls-history-row { flex: 1; min-width: 0; display: grid; text-align: left; justify-content: start; gap: 4px; overflow-wrap: anywhere; }
+.communication-remove { font-size: max(var(--site-min-font-size), .75rem); }
+.communication-dashboard .frost-native-message[data-state="error"] { color: var(--danger, #f29595); }
+.communication-providers-admin { display: grid; gap: 12px; min-width: 0; }
+.communication-providers-admin details { border: 1px solid var(--border, #363647); border-radius: 10px; padding: 14px; min-width: 0; }
+.communication-providers-admin summary { cursor: pointer; font-weight: 600; }
+.communication-providers-admin p { line-height: 1.65; overflow-wrap: anywhere; }
+.communication-providers-admin form { display: grid; gap: 12px; margin-block: 14px; }
+.communication-providers-admin label { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.communication-providers-admin :is(textarea,input:not([type="checkbox"])) {
+  display: block; flex-basis: 100%; width: 100%; box-sizing: border-box; min-width: 0;
+  font: inherit; background: var(--card-bg, #191923); color: inherit;
+  border: 1px solid var(--border, #363647); border-radius: 6px; padding: 9px;
+}
+.communication-providers-admin textarea { resize: vertical; }
+.communication-providers-admin button { min-height: 38px; margin: 8px 8px 0 0; white-space: normal; }
+.communication-providers-admin :is(button,input,textarea,summary,a):focus-visible {
+  outline: 2px solid var(--accent, #8caeff); outline-offset: 3px;
+}
+.communication-providers-admin dl { display: grid; grid-template-columns: minmax(0,2fr) minmax(0,1fr); gap: 8px; }
+.communication-providers-admin :is(dt,dd) { margin: 0; overflow-wrap: anywhere; }
+@container communication-dashboard (min-width: 800px) {
+  .communication-messaging-split { grid-template-columns: repeat(2,minmax(0,1fr)); align-items: start; }
+  .communication-calls .communication-reports { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
+  .communication-calls .communication-reports > :is(h3,p) { grid-column: 1 / -1; }
+}
+@container communication-dashboard (max-width: 420px) {
+  .communication-history-item { flex-wrap: wrap; }
+  .communication-history-item .frost-calls-history-row { flex-basis: 100%; }
+  .communication-toolbar > :is(input,select) { width: 100%; }
+  .communication-channel { padding: 10px; }
+  .communication-chart-row { grid-template-columns: minmax(75px,1fr) minmax(40px,1fr) auto; gap: 6px; }
+}

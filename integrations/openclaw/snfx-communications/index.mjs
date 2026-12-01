@@ -36,6 +36,34 @@ export default definePluginEntry({
       evaluate: (event, context) => send.evaluate(event, context) });
     api.on('before_prompt_build', createMessagingPromptHook({ store, getEntry, logger: api.logger }));
     api.registerTool({ contextVersion: 2, create: context => ({
+      name: 'messaging_dashboard',
+      description: 'Read this currently authorized personal session’s messaging grants and its unexpired exact drafts. '
+        + 'No inbox/history is read, no message is sent and no approval is granted.',
+      parameters: { type: 'object', additionalProperties: false, properties: {} },
+      async execute(_callId, input, signal) {
+        signal?.throwIfAborted();
+        if (typeof context?.assertInvocationCurrent !== 'function') fail('native-invocation-required');
+        context.assertInvocationCurrent();
+        if (!input || Object.keys(input).length) fail('invalid-communications-request');
+        const state = store.read();
+        const grant = assertCaller(context, state, getEntry);
+        if (context.getRuntimeConfig?.()?.plugins?.entries?.['snfx-communications']?.enabled !== true) {
+          fail('communications-plugin-disabled');
+        }
+        const result = { source: 'communications-dashboard', channels: {
+          signal: { history: grant.signalRead, draft: grant.signalSend },
+          whatsapp: { history: false, draft: grant.whatsappSend },
+        }, drafts: send.drafts(context, signal),
+        notice: 'Signal shows only granted ingested personal transcripts, not an account inbox. '
+          + 'WhatsApp history is available only through the configured native source’s supported read tools. '
+          + 'Sending always requires subsequent native human approval of the exact target and text.' };
+        context.assertInvocationCurrent();
+        if (store.read().revision !== state.revision) fail('communications-grant-changed');
+        assertCaller(context, store.read(), getEntry);
+        return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] };
+      },
+    }) }, { optional: true, names: ['messaging_dashboard'] });
+    api.registerTool({ contextVersion: 2, create: context => ({
       name: 'messaging_readiness',
       description: 'Read only the configured WhatsApp source connection flag for a private session or board refresh. '
         + 'No personal messaging grant required; normal native tool admission and current invocation are required. '

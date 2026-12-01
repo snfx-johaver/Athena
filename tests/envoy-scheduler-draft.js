@@ -304,6 +304,8 @@ async function main() {
         require('../lib/envoyDraftContract').draftTransportReady(gateEnv),
     } : require(name),
     frostActions, frostSlug: value => value, frostActionOwner: () => 'fixture-owner',
+    communicationModule: require('../lib/communicationModule'),
+    productModules: { isEnabled: () => false },
     process: { env: gateEnv },
     dal: { frost: { getBoard: async () => publicBoard }, frostActions: {
       create: async value => { queuedByRoute++; return {

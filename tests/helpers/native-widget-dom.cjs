@@ -27,6 +27,7 @@ class Element {
     };
   }
   get textContent() { return this.text + this.children.map(node => node.textContent).join(''); }
+  get options() { return this.tagName === 'select' ? this.querySelectorAll('option') : undefined; }
   set textContent(value) { this.text = String(value); this.replaceChildren(); }
   append(...nodes) {
     for (const node of nodes) {

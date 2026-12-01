@@ -6,7 +6,7 @@
   "activation": { "onStartup": true },
   "categories": ["tools"],
   "contracts": {
-    "tools": ["signal_history_read", "messaging_help", "messaging_readiness", "messaging_draft", "messaging_send"],
+    "tools": ["signal_history_read", "messaging_help", "messaging_readiness", "messaging_dashboard", "messaging_draft", "messaging_send"],
     "trustedToolPolicies": ["private-communications-draft-approval"],
     "gatewayMethodDispatch": ["authenticated-request"]
   },

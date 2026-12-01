@@ -87,7 +87,7 @@ function configure(data) {
     },
     hassUrl: () => location.origin,
   };
-  const { agentId, googleAgentId, googleAccount, sources, ...config } = data.config;
+  const { agentId, googleAgentId, googleAccount, sources, accountIds, ...config } = data.config;
   card = document.createElement('calendar-card-pro');
   card.setConfig({ ...config, type: 'custom:calendar-card-pro', title: '',
     allow_event_edit: false, allow_event_delete: false,

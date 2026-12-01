@@ -91,6 +91,9 @@ export default definePluginEntry({
     const createEngine = (call, assertCurrent) => engines.createCallEngine({
       store: api.runtime.state.openKeyedStoreV2(storeOptions, { assertCurrent }),
       config, rpc: call, readiness: () => readiness(call),
+      historyAgentId: voiceConfig().agentId,
+      assertHistoryCurrent: assertCurrent,
+      authorizeHistory: async identity => { assertCurrent(); await checkIdentity(identity, call); assertCurrent(); },
       consulting: key => consults.has(key) && Date.now() - consults.get(key).at < 120000,
       summarize: async (report, agentId) => {
         const result = await api.runtime.subagent.complete({ agentId, message: report,
@@ -126,6 +129,41 @@ export default definePluginEntry({
         code: 'UNAVAILABLE', message: 'calls-readiness-unavailable',
       }); }
     }, { scope: 'operator.read' });
+    for (const removal of [false, true]) {
+      api.registerGatewayMethod(removal ? 'snfx.calls.history.remove' : 'snfx.calls.history', async options => {
+        const { params, client, hasCurrentClientAuthority, signal } = options;
+        const assertCurrent = () => {
+          signal?.throwIfAborted();
+          if (client?.connect?.role !== 'operator' || !client.connect.scopes?.includes('operator.admin')
+              || !client.connect.scopes.includes(removal ? 'operator.write' : 'operator.read')
+              || typeof hasCurrentClientAuthority !== 'function' || hasCurrentClientAuthority() !== true) {
+            requests.fail('calls-history-admin-required', 'Current administrator authority is required for deployment call history.', 403);
+          }
+        };
+        try {
+          assertCurrent();
+          if (!params || typeof params !== 'object' || Array.isArray(params)
+              || (removal ? params.operation !== 'remove-local' || params.confirmLocalRemoval !== true
+                || Object.keys(params).some(key => !['operation', 'records', 'confirmLocalRemoval'].includes(key))
+                : !['list', 'detail'].includes(params.operation))) {
+            requests.fail('invalid-call-history-operation', 'Choose an explicit retained-history operation.');
+          }
+          const engine = createEngine(rpc, assertCurrent);
+          const { operation, ...input } = params;
+          if (operation === 'detail' && (Object.keys(input).length !== 1 || !requests.UUID.test(input.id || ''))) {
+            requests.fail('invalid-call-history-operation', 'Choose a retained local call for detail.');
+          }
+          const result = removal ? await engine.removeHistory(params.records)
+            : operation === 'detail' ? await engine.retainedDetail(params.id) : await engine.retainedHistory(input);
+          assertCurrent();
+          options.respond(true, result);
+        } catch (error) {
+          const code = error.code || 'native-call-history-unavailable';
+          api.logger.warn('Frost retained call history failed: ' + code);
+          options.respond(false, undefined, { code: 'UNAVAILABLE', message: code });
+        }
+      }, { scope: removal ? 'operator.admin' : 'operator.read' });
+    }
     api.registerGatewayMethod('snfx.calls.execute', async options => {
       const { params, client, hasCurrentClientAuthority, signal } = options;
       const assertCurrent = () => {
@@ -135,8 +173,8 @@ export default definePluginEntry({
       };
       try {
         assertCurrent();
-        if (!params || Object.keys(params).some(key => !['identity', 'operation', 'request', 'id', 'revision', 'message', 'carrierVerifiedEnded'].includes(key))
-            || !['prepare', 'start', 'snapshot', 'detail', 'end', 'steer', 'reconcile'].includes(params.operation)) {
+        if (!params || Object.keys(params).some(key => !['identity', 'operation', 'request', 'id', 'revision', 'message', 'carrierVerifiedEnded', 'records', 'confirmLocalRemoval'].includes(key))
+            || !['prepare', 'start', 'snapshot', 'detail', 'end', 'steer', 'reconcile', 'remove-local'].includes(params.operation)) {
           requests.fail('invalid-call-operation', 'Choose a supported call operation.');
         }
         await checkIdentity(params.identity || {});
@@ -144,12 +182,15 @@ export default definePluginEntry({
         const engine = createEngine(rpc, assertCurrent);
         const { identity, operation } = params;
         if (operation === 'reconcile' && params.carrierVerifiedEnded !== true) requests.fail('carrier-verification-required', 'Verify in Twilio that no carrier call remains.');
-        const result = operation === 'prepare' ? await engine.prepare(params.request, identity)
+        if (operation === 'remove-local' && params.confirmLocalRemoval !== true) requests.fail('call-removal-confirmation-required', 'Confirm removal of these local Athena records only.');
+        const result = operation === 'remove-local' ? await engine.removeLocal(params.records, identity)
+          : operation === 'prepare' ? await engine.prepare(params.request, identity)
           : operation === 'start' ? await engine.start(params.id, params.revision, identity)
             : operation === 'end' ? await engine.end(params.id, identity)
               : operation === 'steer' ? await engine.steer(params.id, params.message, identity)
                 : operation === 'reconcile' ? await engine.reconcile(params.id, params.revision, identity)
                   : operation === 'detail' ? await engine.detail(params.id, identity) : await engine.snapshot(identity);
+        assertCurrent();
         options.respond(true, { source: 'frost-calls', operation, ...result });
       } catch (error) {
         api.logger.warn('Frost Calls operation failed: ' + (error.code || 'native-call-unavailable'));

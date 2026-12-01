@@ -98,7 +98,7 @@
       image.alt = '';
       image.width = 160;
       image.height = 160;
-      image.src = '/images/modules/' + (['tubeqr', 'social', 'media', 'architecture', 'home-automation'].includes(module.id) ? module.id : 'architecture') + '.svg';
+      image.src = '/images/modules/' + (['tubeqr', 'social', 'media', 'architecture', 'home-automation', 'communication'].includes(module.id) ? module.id : 'architecture') + '.svg';
       artwork.appendChild(image);
       const title = document.createElement('h3');
       title.id = `module-title-${module.id}`;
@@ -200,7 +200,7 @@
       list.appendChild(card);
     }
     document.querySelectorAll('.integration-section-nav [data-integration-group]').forEach(link => {
-      if (['social', 'media', 'home-automation'].includes(link.dataset.integrationGroup)) link.hidden = !moduleInstalled(link.dataset.integrationGroup);
+      if (['social', 'media', 'home-automation', 'communication'].includes(link.dataset.integrationGroup)) link.hidden = !moduleInstalled(link.dataset.integrationGroup);
     });
     document.querySelectorAll('.template-card').forEach(card => {
       const owner = productModuleDefinitions.find(module => module.siteTemplates.includes(card.dataset.template));
@@ -799,6 +799,7 @@
 
   // ---- INTEGRATION GROUPS ----
   const integrationGroupCopy = {
+    communication: 'Personal Google, Microsoft and Apple account connections, shared Calendar and To Do settings, Calls and native messaging. Frost actions and widget interaction retain OpenClaw.',
     assistant: 'Native AI Gateway, provider accounts, writing assistance and site knowledge. Service settings and database-backed knowledge use their existing separate save controls.',
     voice: 'Speech providers, local synthesis/transcription endpoints, turn-taking and wake detection.',
     media: 'Plex-backed Curator connections with TMDb people and validated Radarr import-list management.',
@@ -822,14 +823,26 @@
     });
     document.querySelectorAll('[data-integration-section]').forEach(section => {
       section.hidden = section.dataset.integrationSection !== group
-        || ['social', 'media', 'home-automation'].includes(group) && !moduleInstalled(group);
+        || ['social', 'media', 'home-automation', 'communication'].includes(group) && !moduleInstalled(group);
     });
     const summary = document.getElementById('integration-group-summary');
     if (summary) summary.textContent = assistantText(integrationGroupCopy[group]);
-    document.getElementById('integration-save-actions').hidden = ['database', 'social', 'home-automation'].includes(group);
+    document.getElementById('integration-save-actions').hidden = ['database', 'social', 'home-automation', 'communication'].includes(group);
     document.getElementById('database-save-actions').hidden = !['assistant', 'database', 'social'].includes(group);
     if (updateLocation && document.getElementById('panel-integrations')?.classList.contains('active')) {
       window.history.replaceState(null, '', `#integrations/${group}`);
+    }
+    if (group === 'communication' && moduleInstalled('communication')) {
+      const host = document.getElementById('communication-admin');
+      if (host && !host.dataset.mounting) {
+        host.dataset.mounting = 'true';
+        import('/js/communication/admin.js?v=1').then(module => module.mountCommunicationAdmin(host, {
+          headers: async refresh => { if (refresh || !csrfToken) await fetchCsrf(); return headers(); },
+        })).catch(error => {
+          delete host.dataset.mounting;
+          host.textContent = 'Communication setup could not be loaded: ' + error.message;
+        });
+      }
     }
   }
 
@@ -1750,8 +1763,10 @@
   // the template is the only stable thing about such a section. Architecture is
   // one of those, and a map of one is still the honest place to put it rather
   // than an id that will never match.
-  const pageTemplateIcons = { architecture: '🏗️', heart: '\u2665' };
-  const pageTemplateNames = { architecture: 'Architecture', kometa: 'Media', heart: 'Home' };
+  const pageTemplateIcons = { architecture: '🏗️', heart: '\u2665',
+    ...Object.fromEntries(window.SNFXCommunication.sections.map(section => [section.template, '\u25a6'])) };
+  const pageTemplateNames = { architecture: 'Architecture', kometa: 'Media', heart: 'Home',
+    ...Object.fromEntries(window.SNFXCommunication.sections.map(section => [section.template, section.label])) };
 
   function pageTemplateName(template) {
     return pageTemplateNames[template] || template;
@@ -1794,7 +1809,7 @@
   // their template cards carry no data-builtin-id, so they are created with a
   // generated `page-<timestamp>` id and template is the only way to spot them.
   // architecture is the same shape: its body is served from /api/architecture.
-  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart']);
+  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart', ...window.SNFXCommunication.templates]);
 
   // Templates that may never be made public from this editor.
   //
@@ -1808,7 +1823,7 @@
   // authOnly to true for this template on the way in. What happens here is only
   // that the editor stops offering a switch it would refuse to honour anyway;
   // a disabled button on its own protects nothing.
-  const AUTH_LOCKED_TEMPLATES = new Set(['architecture', 'heart']);
+  const AUTH_LOCKED_TEMPLATES = new Set(['architecture', 'heart', ...window.SNFXCommunication.templates]);
 
   function sectionFields(id, template) {
     if (SELF_RENDERING_TEMPLATES.has(template)) return { title: false, body: false };
@@ -3793,7 +3808,12 @@
         copy.append(heading);
         const configuration = document.createElement('td');
         const settingsTemplate = document.getElementById(`widget-${item.id}-settings-template`);
-        if (settingsTemplate) {
+        if (moduleInstalled('communication') && ['calendar', 'microsoft-todo', 'calls', 'agent-nexus'].includes(item.id)) {
+          const link = document.createElement('a');
+          link.href = '#integrations/communication';
+          link.textContent = 'Communication setup';
+          configuration.append(link);
+        } else if (settingsTemplate) {
           const setup = document.createElement('details');
           setup.className = 'widget-admin-setup';
           const summary = document.createElement('summary');

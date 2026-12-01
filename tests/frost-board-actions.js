@@ -832,7 +832,7 @@ check('board ingestion attaches site-owned action catalogue only when the produc
 
 check('existing boards receive missing catalogue actions at read and queue time', () => {
   assert.match(serverSource, /function withCatalogActionItems\(board\)/);
-  assert.match(serverSource, /const cataloguedBoards = boards\.map\(withCatalogActionItems\)/);
+  assert.match(serverSource, /const cataloguedBoards = boards\.filter\([^;]+\)\.map\(withCatalogActionItems\)/);
   assert.match(serverSource, /withCatalogActionItems\(await dal\.frost\.getBoard\(boardSlug\)\)/);
 });
 

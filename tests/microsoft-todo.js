@@ -9,6 +9,7 @@ const { requireAuth } = require('../lib/sessionGuard');
 const { createTodoClient, validateRequest, validateConfig, projectTask, graphChanges } =
   require('../integrations/openclaw/snfx-todo/client.cjs');
 const { projectTodoReceipt, projectSettings, createMicrosoftTodoRouter } = require('../lib/microsoftTodo');
+const { createCommunicationTodoService, createCommunicationTodoRouter } = require('../lib/communicationTodo');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const config = { clientId: '00000000-0000-0000-0000-000000000001', tenant: 'common', defaultListId: '' };
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
@@ -121,7 +122,7 @@ function fixture(options = {}) {
   const controls = { ignoreWrite: false, failReadback: false, failWrite: false, badPage: '', omitChecklist: false,
     pageTasks: false, listId: 'list-one',
     nextDeviceOAuth: null, nextOAuth: null, saves: 0 };
-  const client = createTodoClient({
+  const clientOptions = {
     rootDir: path.join(__dirname, 'synthetic-private-store-never-created'),
     now: () => clock,
     readFile() { if (!state) throw Object.assign(new Error('missing fixture'), { code: 'ENOENT' }); return JSON.stringify(state); },
@@ -193,9 +194,10 @@ function fixture(options = {}) {
       }
       return method === 'DELETE' ? new Response(null, { status: 204 }) : json({ id: taskId });
     },
-  });
+  };
+  const client = createTodoClient(clientOptions);
   const guard = () => {};
-  return { client, calls, controls, tasks, state: () => state, advance: ms => { clock += ms; },
+  return { client, calls, controls, tasks, fetchImpl: clientOptions.fetchImpl, state: () => state, advance: ms => { clock += ms; },
     execute: input => client.execute(input, undefined, guard),
     settings: (action, input) => client.settings(action, input, undefined, guard) };
 }
@@ -458,7 +460,9 @@ test('real task widget sorts, expands, edits, saves via OpenClaw and clears priv
   dom.button(widget.element, 'Task title').value = 'Unsaved parent';
   dom.button(widget.element, 'Complete subtask').fire('click'); await settle();
   assert.equal(dom.button(widget.element, 'Task title').value, 'Unsaved parent');
-  dom.button(widget.element, 'Save task').fire('click'); await settle();
+  dom.button(widget.element, 'Save task').fire('click');
+  assert.match(widget.prepareTaskDraft({ title: 'Cannot replace an active write' }).error, /in progress/);
+  await settle();
   assert.equal(f.tasks.get('task-one').title, 'Unsaved parent');
   assert.equal(calls.filter(input => input.operation === 'update').length, 1);
   widget.clear();
@@ -552,4 +556,377 @@ test('list picker switches by ID, preserves selection and drafts, and clears acc
   assert.equal(picker.disabled, true);
   assert.equal(navigation.hidden, true);
   assert.doesNotMatch(widget.element.textContent, /Personal|<script>Work/);
+});
+test('page and widget share list navigation, task overlays, guarded writes and retained failed drafts', async () => {
+  for (const surface of ['page', 'widget']) {
+    const dom = fixtureDom();
+    const task = projectTask(rawTask());
+    const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);
+    const calls = [];
+    const widget = createMicrosoftTodoWidget({ document: dom.document, surface,
+      ...(surface === 'page' ? { accountId: sharedAccountId } : {}), fetch: async (_url, init) => {
+      const request = JSON.parse(init.body);
+      calls.push(request);
+      if (request.operation !== 'snapshot') return json({ message: 'Task changed elsewhere; draft retained.' }, 409);
+      const listId = request.listId || 'list-one';
+      return json({ source: 'microsoft-todo', operation: 'snapshot', checkedAt: new Date().toISOString(),
+        listId, lists: [{ id: 'list-one', title: 'Personal' }, { id: 'list-two', title: 'Errands' }],
+        tasks: [task] });
+    } });
+    dom.document.body.append(widget.element);
+    widget.start(); await settle();
+    try {
+      assert.equal(widget.element.dataset.surface, surface);
+      widget.element.querySelector('.frost-todo-menu').fire('click');
+      assert.equal(widget.element.classList.contains('is-navigation-open'), true);
+      const links = widget.element.querySelectorAll('.frost-todo-list-link');
+      links[1].fire('click'); await settle();
+      assert.equal(calls.at(-1).listId, 'list-two');
+      assert.equal(widget.element.classList.contains('is-navigation-open'), false);
+      widget.element.querySelector('.frost-todo-task-copy').fire('click');
+      assert.equal(widget.element.classList.contains('is-detail-open'), true);
+      dom.button(widget.element, 'Task title').value = 'Keep this failed draft';
+      dom.button(widget.element, 'Save task').fire('click'); await settle();
+      assert.equal(calls.at(-1).expectedRevision, task.revision);
+      assert.equal(calls.at(-1).listId, 'list-two');
+      assert.equal(dom.button(widget.element, 'Task title').value, 'Keep this failed draft');
+      assert.equal(dom.button(widget.element, 'Save task').disabled, true);
+      assert.equal(dom.button(widget.element, 'Close task editor').disabled, false);
+      assert.match(widget.element.textContent, /draft retained/);
+      dom.button(widget.element, 'Close task editor').fire('click');
+      assert.equal(widget.element.classList.contains('is-detail-open'), false);
+      assert.equal(widget.element.querySelector('.frost-todo-editor').hidden, true);
+    } finally { widget.clear(); }
+    assert.equal(dom.timers.size, 0);
+    assert.equal(widget.element.querySelectorAll('.frost-todo-list-link').length, 0);
+  }
+});
+const sharedAccountId = '00000000-0000-0000-0000-000000000022';
+function sharedAccounts(overrides = {}) {
+  const uses = [];
+  let enabled = true;
+  const account = { id: sharedAccountId, provider: 'microsoft', accountType: 'personal',
+    capabilities: ['todo'], accessToken: 'fixture-hub-access', ...overrides };
+  return { uses, account, disable() { enabled = false; },
+    async withAccount(id, capability, callback) {
+      uses.push({ id, capability });
+      assert.equal(id, sharedAccountId);
+      assert.equal(capability, 'todo');
+      if (!enabled) throw new Error('communication-account-disabled-private-detail');
+      return callback(account);
+    } };
+}
+test('direct To Do uses shared personal accounts and the same guarded Graph operations without a second token store', async () => {
+  const f = fixture();
+  const accounts = sharedAccounts();
+  const service = createCommunicationTodoService({ accounts, fetchImpl: f.fetchImpl });
+  const execute = operation => service.execute({ accountId: sharedAccountId, ...operation });
+  const initial = await execute({ operation: 'snapshot' });
+  assert.equal(initial.accountId, sharedAccountId);
+  assert.equal(initial.tasks[0].revision, projectTask(f.tasks.get('task-one')).revision);
+  const task = initial.tasks[0];
+  await assert.rejects(execute({ operation: 'update', listId: initial.listId, taskId: task.id,
+    expectedRevision: '0'.repeat(64), changes: { title: 'Wrong revision' } }), /todo-conflict/);
+  assert.equal(f.calls.some(call => call.init.method !== 'GET'), false);
+  const receipt = await execute({ operation: 'update', listId: initial.listId, taskId: task.id,
+    expectedRevision: task.revision, changes: { title: 'Hub update', important: true } });
+  assert.equal(receipt.accepted, true);
+  assert.equal(f.tasks.get(task.id).title, 'Hub update');
+  assert.equal(accounts.uses.length > f.calls.length, true, 'Each Graph request must revalidate the account');
+  assert.equal(f.calls.every(call => call.init.headers.Authorization === 'Bearer fixture-hub-access'), true);
+  assert.equal(f.calls.some(call => call.url.includes('login.microsoftonline.com')), false);
+  assert.equal(f.controls.saves, 0);
+  assert.doesNotMatch(JSON.stringify(receipt), /Token|fixture-hub|Authorization/);
+  await assert.rejects(service.execute({ accountId: sharedAccountId, operation: 'snapshot', accessToken: 'injection' }), /invalid-todo-request/);
+  for (const overrides of [{ provider: 'apple' }, { provider: 'google' }, { accountType: 'organization' }]) {
+    const unavailable = createCommunicationTodoService({ accounts: sharedAccounts(overrides), fetchImpl: f.fetchImpl });
+    await assert.rejects(unavailable.execute({ accountId: sharedAccountId, operation: 'snapshot' }), /todo-provider-unavailable/);
+  }
+});
+test('shared To Do stops disconnected accounts and never confirms ignored writes or retries a create', async () => {
+  const f = fixture();
+  const accounts = sharedAccounts();
+  const service = createCommunicationTodoService({ accounts, fetchImpl: f.fetchImpl });
+  f.controls.ignoreWrite = true;
+  await assert.rejects(service.execute({ accountId: sharedAccountId, operation: 'create',
+    listId: 'list-one', changes: { title: 'Must not appear saved' } }), /todo-write-sent-refresh-required/);
+  assert.equal(f.calls.filter(call => call.init.method === 'POST').length, 1);
+  accounts.disable();
+  const before = f.calls.length;
+  await assert.rejects(service.execute({ accountId: sharedAccountId, operation: 'snapshot' }), /disabled/);
+  assert.equal(f.calls.length, before);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(service.execute({ accountId: sharedAccountId, operation: 'snapshot' }, controller.signal), /abort/i);
+});
+test('shared To Do serializes revisions and revalidates account availability immediately before provider writes', async () => {
+  const f = fixture();
+  const accounts = sharedAccounts();
+  const input = { accountId: sharedAccountId, operation: 'update', listId: 'list-one', taskId: 'task-one',
+    expectedRevision: projectTask(f.tasks.get('task-one')).revision, changes: { title: 'First writer' } };
+  const service = createCommunicationTodoService({ accounts, fetchImpl: f.fetchImpl });
+  const results = await Promise.allSettled([service.execute(input),
+    service.execute({ ...input, changes: { title: 'Second writer' } })]);
+  assert.equal(results[0].status, 'fulfilled');
+  assert.equal(results[1].status, 'rejected');
+  assert.match(results[1].reason.message, /todo-conflict/);
+  assert.equal(f.calls.filter(call => call.init.method === 'PATCH').length, 1);
+  const revoked = fixture();
+  const changing = sharedAccounts();
+  const stopped = createCommunicationTodoService({ accounts: changing, fetchImpl: async (url, init) => {
+    const response = await revoked.fetchImpl(url, init);
+    if (init.method === 'GET' && url.includes('/task-one?')) changing.disable();
+    return response;
+  } });
+  await assert.rejects(stopped.execute({ ...input, expectedRevision: projectTask(revoked.tasks.get('task-one')).revision }),
+    error => /account-disabled/.test(error.message) && !/write-sent/.test(error.message));
+  assert.equal(revoked.calls.some(call => call.init.method !== 'GET'), false);
+  revoked.controls.failWrite = true;
+  const failed = createCommunicationTodoService({ accounts: sharedAccounts(), fetchImpl: revoked.fetchImpl });
+  await assert.rejects(failed.execute({ accountId: sharedAccountId, operation: 'create',
+    listId: 'list-one', changes: { title: 'Unconfirmed create' } }), /todo-write-sent-refresh-required/);
+  assert.equal(revoked.calls.filter(call => call.init.method === 'POST').length, 1);
+});
+test('direct To Do router rejects credential injection and sanitizes disconnected account errors', async () => {
+  const accounts = sharedAccounts();
+  accounts.disable();
+  const app = express(); app.use(express.json());
+  app.use('/todo', createCommunicationTodoRouter({ service: createCommunicationTodoService({
+    accounts, fetchImpl: () => { throw new Error('must-not-fetch'); },
+  }) }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  try {
+    const request = body => fetch('http://127.0.0.1:' + server.address().port + '/todo', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const invalid = await request({ accountId: sharedAccountId, operation: 'snapshot', accessToken: 'injection' });
+    assert.equal(invalid.status, 400);
+    assert.equal(accounts.uses.length, 0);
+    const disconnected = await request({ accountId: sharedAccountId, operation: 'snapshot' });
+    assert.equal(disconnected.status, 409);
+    assert.match(disconnected.headers.get('cache-control'), /no-store/);
+    const body = await disconnected.json();
+    assert.equal(body.code, 'todo-account-unavailable');
+    assert.doesNotMatch(JSON.stringify(body), /private-detail|Token|fixture-hub/);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+test('shared To Do UI injects transport endpoint and account ID while preserving the legacy widget route', async () => {
+  for (const [options, expected] of [[{}, '/api/frost/todo'],
+    [{ surface: 'page', accountId: sharedAccountId }, '/api/communication/todo'],
+    [{ endpoint: '/api/frost/shared-todo', accountId: sharedAccountId }, '/api/frost/shared-todo']]) {
+    const dom = fixtureDom();
+    const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);
+    const calls = [];
+    const widget = createMicrosoftTodoWidget({ document: dom.document, ...options, fetch: async (url, init) => {
+      calls.push({ url, input: JSON.parse(init.body) });
+      return json({ source: 'microsoft-todo', operation: 'snapshot', checkedAt: new Date().toISOString(),
+        lists: [], tasks: [], listId: '' });
+    } });
+    widget.start(); await settle();
+    widget.clear();
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, expected);
+    assert.equal(calls[0].input.accountId, options.accountId);
+  }
+});
+test('widget discovers only supported task accounts, explicitly switches transports, and persists config without replacing drafts', async () => {
+  const dom = fixtureDom();
+  const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);
+  const calls = [], configurations = [];
+  const widget = createMicrosoftTodoWidget({ document: dom.document, onConfig: value => configurations.push(value),
+    fetch: async (url, init) => {
+      if (init.method === 'GET') {
+        assert.equal(url, '/api/communication/accounts');
+        return json({ accounts: [
+          { id: sharedAccountId, provider: 'microsoft', label: '<b>Personal tasks</b>', capabilities: ['todo'] },
+          { id: '00000000-0000-0000-0000-000000000033', provider: 'apple', label: 'No Apple tasks', capabilities: ['contacts'] },
+          { id: '00000000-0000-0000-0000-000000000044', provider: 'google', label: 'No Google tasks', capabilities: ['mail'] },
+        ] });
+      }
+      const input = JSON.parse(init.body);
+      calls.push({ url, input });
+      return json({ source: 'microsoft-todo', operation: 'snapshot', checkedAt: new Date().toISOString(),
+        ...(input.accountId ? { accountId: input.accountId } : {}),
+        lists: [{ id: 'list-one', title: 'Tasks' }], listId: 'list-one', tasks: [projectTask(rawTask())] });
+    } });
+  dom.document.body.append(widget.element);
+  widget.start(); await settle();
+  try {
+    const picker = dom.button(widget.element, 'To Do account');
+    assert.deepEqual(picker.children.map(option => option.value), ['', sharedAccountId]);
+    assert.equal(picker.value, '');
+    assert.equal(calls[0].url, '/api/frost/todo');
+    assert.equal(configurations.length, 0, 'Discovery cannot silently replace the existing connection');
+    dom.button(widget.element, 'Edit task').fire('click');
+    dom.button(widget.element, 'Task title').value = 'Retain my draft';
+    dom.globals.window.confirm = () => false;
+    picker.value = sharedAccountId; picker.fire('change'); await settle();
+    assert.equal(picker.value, '');
+    assert.equal(dom.button(widget.element, 'Task title').value, 'Retain my draft');
+    assert.equal(calls.length, 1);
+    dom.button(widget.element, 'Cancel task edits').fire('click');
+    picker.value = sharedAccountId; picker.fire('change'); await settle();
+    assert.equal(calls.at(-1).url, '/api/frost/communication/todo');
+    assert.deepEqual(calls.at(-1).input, { operation: 'snapshot', accountId: sharedAccountId });
+    assert.deepEqual(configurations, [{ accountId: sharedAccountId }]);
+    assert.deepEqual(widget.getConfig(), { accountId: sharedAccountId });
+    assert.equal(widget.element.querySelectorAll('b').length, 0);
+    picker.value = ''; picker.fire('change'); await settle();
+    assert.equal(calls.at(-1).url, '/api/frost/todo');
+    assert.deepEqual(calls.at(-1).input, { operation: 'snapshot' });
+    assert.deepEqual(configurations.at(-1), { accountId: '' });
+  } finally { widget.clear(); }
+  assert.equal(dom.timers.size, 0);
+  assert.equal(dom.button(widget.element, 'To Do account').children.length, 0);
+});
+test('page account chooser waits for an explicit supported account and restored widget config selects the gateway bridge', async () => {
+  for (const surface of ['page', 'widget']) {
+    const dom = fixtureDom();
+    const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);
+    const calls = [];
+    const widget = createMicrosoftTodoWidget({ document: dom.document, surface,
+      ...(surface === 'widget' ? { config: { accountId: sharedAccountId } } : {}),
+      fetch: async (url, init) => {
+        if (init.method === 'GET') return json({ accounts: [
+          { id: sharedAccountId, label: 'Personal', provider: 'microsoft', capabilities: ['todo'] },
+        ] });
+        calls.push({ url, body: JSON.parse(init.body) });
+        return json({ source: 'microsoft-todo', operation: 'snapshot', checkedAt: new Date().toISOString(),
+          accountId: sharedAccountId, lists: [], tasks: [], listId: '' });
+      } });
+    widget.start(); await settle();
+    try {
+      if (surface === 'page') {
+        assert.equal(calls.length, 0);
+        const picker = dom.button(widget.element, 'To Do account');
+        picker.value = sharedAccountId; picker.fire('change'); await settle();
+      }
+      assert.equal(calls.length, 1);
+      assert.equal(calls[0].url, surface === 'page' ? '/api/communication/todo' : '/api/frost/communication/todo');
+      assert.equal(calls[0].body.accountId, sharedAccountId);
+    } finally { widget.clear(); }
+  }
+});
+test('configure restores saved account selection before start and uses the same unsaved-draft guard without emitting persistence loops', async () => {
+  const dom = fixtureDom();
+  const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);
+  const calls = [], emitted = [];
+  const widget = createMicrosoftTodoWidget({ document: dom.document, onConfig: value => emitted.push(value),
+    fetch: async (url, init) => {
+      if (init.method === 'GET') return json({ accounts: [
+        { id: sharedAccountId, provider: 'microsoft', label: 'Personal', capabilities: ['todo'] },
+      ] });
+      calls.push({ url, input: JSON.parse(init.body) });
+      return json({ source: 'microsoft-todo', operation: 'snapshot', checkedAt: new Date().toISOString(),
+        lists: [{ id: 'list-one', title: 'Tasks' }], listId: 'list-one', tasks: [projectTask(rawTask())] });
+    } });
+  assert.equal(widget.configure({ accountId: sharedAccountId }), true);
+  assert.equal(calls.length, 0);
+  widget.start(); await settle();
+  try {
+    assert.equal(calls[0].url, '/api/frost/communication/todo');
+    dom.button(widget.element, 'Edit task').fire('click');
+    dom.button(widget.element, 'Task title').value = 'Keep configured-account draft';
+    dom.globals.window.confirm = () => false;
+    assert.equal(widget.configure({ accountId: '' }), false);
+    assert.equal(widget.getConfig().accountId, sharedAccountId);
+    assert.equal(dom.button(widget.element, 'Task title').value, 'Keep configured-account draft');
+    assert.equal(widget.configure({ accountId: 'invalid' }), false);
+    assert.equal(widget.configure({ accountId: sharedAccountId, token: 'injection' }), false);
+    dom.button(widget.element, 'Cancel task edits').fire('click');
+    assert.equal(widget.configure({ accountId: '' }), true);
+    await settle();
+    assert.equal(calls.at(-1).url, '/api/frost/todo');
+    assert.deepEqual(widget.getConfig(), { accountId: '' });
+    assert.equal(emitted.length, 0);
+  } finally { widget.clear(); }
+});
+test('configure cancels obsolete account reads without allowing their late snapshot to replace the restored selection', async () => {
+  const dom = fixtureDom();
+  const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);
+  let release, obsoleteSignal;
+  const snapshot = title => json({ source: 'microsoft-todo', operation: 'snapshot', checkedAt: new Date().toISOString(),
+    lists: [{ id: 'list-one', title }], listId: 'list-one', tasks: [] });
+  const widget = createMicrosoftTodoWidget({ document: dom.document, fetch: async (url, init) => {
+    if (init.method === 'GET') return json({ accounts: [] });
+    if (url === '/api/frost/todo') {
+      obsoleteSignal = init.signal;
+      return new Promise(resolve => { release = () => resolve(snapshot('Obsolete account')); });
+    }
+    return snapshot('Restored account');
+  } });
+  widget.start(); await settle();
+  try {
+    assert.equal(widget.configure({ accountId: sharedAccountId }), true);
+    assert.equal(obsoleteSignal.aborted, true);
+    await settle();
+    release(); await settle();
+    assert.match(widget.element.querySelector('.frost-todo-heading').textContent, /Restored account/);
+    assert.doesNotMatch(widget.element.textContent, /Obsolete account/);
+    assert.equal(widget.element.getAttribute('aria-busy'), 'false');
+  } finally { widget.clear(); }
+});
+test('message task preparation opens a reviewable shared create editor and never writes until Save task', async () => {
+  const dom = fixtureDom();
+  const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);
+  const f = fixture(), calls = [];
+  const widget = createMicrosoftTodoWidget({ document: dom.document, fetch: async (_url, init) => {
+    if (init.method === 'GET') return json({ accounts: [] });
+    const operation = JSON.parse(init.body); calls.push(operation);
+    return json(await f.execute(operation));
+  } });
+  widget.start(); await settle();
+  try {
+    assert.deepEqual(widget.prepareTaskDraft({ title: 'Follow up with Alice', body: 'Review the quoted message.',
+      source: { channel: 'signal', timestamp: '2026-11-30T12:00:00Z', transcriptSource: 1 } }), { ok: true });
+    assert.equal(dom.button(widget.element, 'Task title').value, 'Follow up with Alice');
+    assert.match(dom.button(widget.element, 'Description').value, /Review the quoted message\.[\s\S]*Source:.*signal/);
+    assert.equal(calls.some(operation => operation.operation !== 'snapshot'), false);
+    assert.equal(dom.button(widget.element, 'Delete task'), null);
+    assert.equal(dom.button(widget.element, 'New subtask title'), null);
+    assert.equal(widget.prepareTaskDraft({ title: 'Must not replace existing draft' }).ok, false);
+    assert.equal(dom.button(widget.element, 'Task title').value, 'Follow up with Alice');
+    dom.button(widget.element, 'Save task').fire('click'); await settle();
+    const create = calls.find(operation => operation.operation === 'create');
+    assert.equal(create.listId, 'list-one');
+    assert.equal(create.changes.title, 'Follow up with Alice');
+    assert.match(create.changes.description, /Source:.*signal/);
+    assert.equal(Object.hasOwn(create, 'expectedRevision'), false);
+    assert.equal(f.tasks.get('task-new').title, 'Follow up with Alice');
+    assert.equal(widget.element.querySelector('.frost-todo-editor').hidden, true);
+  } finally { widget.clear(); }
+});
+test('prepared message tasks retain notes while waiting for account selection and preserve existing add-row drafts', async () => {
+  const dom = fixtureDom();
+  const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);
+  const writes = [];
+  const widget = createMicrosoftTodoWidget({ document: dom.document, surface: 'page', fetch: async (_url, init) => {
+    if (init.method === 'GET') return json({ accounts: [
+      { id: sharedAccountId, provider: 'microsoft', label: 'Personal', capabilities: ['todo'] },
+    ] });
+    const request = JSON.parse(init.body);
+    writes.push(request);
+    assert.equal(request.operation, 'snapshot', 'Preparing must never mutate task data');
+    return json({ source: 'microsoft-todo', operation: 'snapshot', checkedAt: new Date().toISOString(),
+      accountId: sharedAccountId, lists: [{ id: 'list-one', title: 'Tasks' }], listId: 'list-one', tasks: [] });
+  } });
+  widget.start(); await settle();
+  try {
+    assert.equal(widget.prepareTaskDraft({ title: 'Retained message', body: 'Original notes', source: 'Signal' }).ok, true);
+    assert.equal(writes.length, 0);
+    const picker = dom.button(widget.element, 'To Do account');
+    picker.value = sharedAccountId; picker.fire('change'); await settle();
+    assert.equal(dom.button(widget.element, 'Task title').value, 'Retained message');
+    assert.equal(dom.button(widget.element, 'Description').value, 'Original notes\n\nSource: Signal');
+    assert.equal(writes.length, 1);
+    dom.button(widget.element, 'Cancel task edits').fire('click');
+    const add = dom.button(widget.element, 'New task title');
+    add.value = 'Do not discard';
+    assert.equal(widget.prepareTaskDraft({ title: 'Another message' }).ok, false);
+    assert.equal(add.value, 'Do not discard');
+    add.value = '';
+    assert.equal(widget.prepareTaskDraft({ title: 'x'.repeat(501) }).ok, false);
+    assert.equal(widget.prepareTaskDraft({ title: 'Valid', body: 'x'.repeat(32001) }).ok, false);
+  } finally { widget.clear(); }
 });

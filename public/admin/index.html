@@ -71,6 +71,8 @@
         <svg width="20" height="20" viewBox="0 0 21 21"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
         Sign in with Microsoft
       </button>
+      <button type="button" class="btn" data-apple-login hidden>Sign in with Apple</button>
+      <p class="error-msg" data-apple-auth-error role="status"></p>
     </div>
   </div>
 
@@ -140,6 +142,7 @@
       <div class="admin-section-tablist integration-section-nav" data-admin-tabs="connections" role="group" aria-label="Integration categories" hidden>
         <a href="#integrations/assistant" class="sidebar-link active" data-integration-group="assistant" aria-current="page">AI &amp; Knowledge</a>
         <a href="#integrations/voice" class="sidebar-link" data-integration-group="voice">Voice &amp; Listening</a>
+        <a href="#integrations/communication" class="sidebar-link" data-integration-group="communication">Communication</a>
         <a href="#integrations/media" class="sidebar-link" data-integration-group="media">Media</a>
         <a href="#integrations/home-automation" class="sidebar-link" data-integration-group="home-automation">Home Automation</a>
         <a href="#integrations/tools" class="sidebar-link" data-integration-group="tools">Tools &amp; Network</a>
@@ -736,6 +739,12 @@
             <div id="home-automation-widgets-status" class="status-msg" role="status" aria-live="polite"></div>
             <button type="button" class="btn btn-primary" id="save-home-automation-btn" disabled>Save Home Automation</button>
           </section>
+          <div class="content-block" data-integration-section="communication" hidden>
+            <h3>Communication</h3>
+            <p class="block-desc">One account connection per provider, shared by full-page sections and Frost widgets. Only personal accounts and supported provider capabilities are offered.</p>
+            <p><a href="#widgets">Linked widget visibility and layout</a> &middot; <a href="#layout">Communication homepage sections</a></p>
+            <div id="communication-admin"></div>
+          </div>
           <div class="content-block" id="int-native-architecture" data-integration-section="assistant">
             <h3><span data-assistant-name>Frost</span> native Gateway</h3>
             <p class="block-desc">Connect <span data-assistant-name>Frost</span> to your stock OpenClaw runtime. Manage models, tools and skills in OpenClaw; manage connection settings and speech here.</p>
@@ -1779,12 +1788,12 @@
                 <label class="checkbox-label"><input name="clearKeys" type="checkbox" /> Remove both configured Google keys and disable mapping</label>
                 <div class="btn-group" data-navigator-admin-controls></div>
                 <p class="status-msg" role="status" aria-live="polite">Load native Navigator setup.</p>
-                <p class="block-desc">Audi stays with Home Assistant and calendar stays with the existing OpenClaw Microsoft integration. Saving Google setup does not execute vehicle actions, write calendars, start watchers, grant tools or prove provider readiness.</p>
+                <p class="block-desc">Audi stays with Home Assistant. Calendar commitments use the selected Calendar capability through OpenClaw, including enabled Google, Microsoft or Apple shared accounts. Saving Google mapping setup does not execute vehicle actions, write calendars, start watchers, grant tools or prove provider readiness.</p>
               </div>
             </template>
             <template id="widget-microsoft-todo-settings-template">
               <div class="widget-admin-settings" data-todo-admin>
-                <p class="block-desc">Direct Microsoft Graph integration through native OpenClaw. Register a Microsoft Entra public-client app with delegated Tasks.ReadWrite and offline_access, and enable public client flows. Supports personal or work/school accounts permitted by your app and tenant. No client secret or Microsoft password is required here. Tokens stay in OpenClaw's private local credential store, never in the browser or repository. Install and enable snfx-todo first; grant its microsoft_todo tool to <span data-assistant-name>Frost</span> for chat and voice.</p>
+                <p class="block-desc">Existing Microsoft Graph integration through native OpenClaw. Reuse a compatible Microsoft Entra public-client registration with delegated Tasks.ReadWrite and offline_access; enable public client flows if required. Do not create a replacement application when your current registration can be reused. No client secret or Microsoft password is required here. Tokens stay in OpenClaw's private local credential store, never in the browser or repository. Install and enable snfx-todo first; grant its microsoft_todo tool to <span data-assistant-name>Frost</span> for chat and voice.</p>
                 <div class="form-group">
                   <label for="widget-todo-client-id">Application (client) ID</label>
                   <input id="widget-todo-client-id" name="clientId" type="text" class="input" maxlength="36" autocomplete="off" />
@@ -2431,10 +2440,12 @@
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
   <script src="/js/authSession.js?v=2"></script>
+  <script src="/js/apple-auth.js?v=1"></script>
   <script src="/utils/siteTime.js?v=1"></script>
   <script src="/js/frost/persona.js?v=9"></script>
   <script src="/js/account-security.js?v=3"></script>
-  <script src="/js/admin.js?v=158"></script>
+  <script src="/js/communication/config.js?v=1"></script>
+  <script src="/js/admin.js?v=159"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=3"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=1"></script>
@@ -2585,6 +2596,34 @@
           </div>
           <span class="template-name">Home</span>
           <span class="template-desc">Private household readings, alerts, security and energy from Home Assistant</span>
+        </div>
+        <div class="template-card" data-template="communication">
+          <div class="template-preview template-preview--cards"><div class="tp-card"></div><div class="tp-card"></div></div>
+          <span class="template-name">Communication</span><span class="template-desc">Personal Daily Brief and Communication reports</span>
+        </div>
+        <div class="template-card" data-template="communication-calendar">
+          <div class="template-preview template-preview--cards"><div class="tp-card"></div></div>
+          <span class="template-name">Calendar</span><span class="template-desc">Full agenda shared with the Calendar widget</span>
+        </div>
+        <div class="template-card" data-template="communication-contacts">
+          <div class="template-preview template-preview--cards"><div class="tp-card"></div></div>
+          <span class="template-name">Contacts</span><span class="template-desc">Provider-aware people editor and contact migration</span>
+        </div>
+        <div class="template-card" data-template="communication-todo">
+          <div class="template-preview template-preview--split"><div class="tp-col"></div><div class="tp-col"></div></div>
+          <span class="template-name">To Do</span><span class="template-desc">Responsive lists, tasks and details shared with the widget</span>
+        </div>
+        <div class="template-card" data-template="communication-calls">
+          <div class="template-preview template-preview--cards"><div class="tp-card"></div></div>
+          <span class="template-name">Calls</span><span class="template-desc">Native call reports, transcripts and history controls</span>
+        </div>
+        <div class="template-card" data-template="communication-messaging">
+          <div class="template-preview template-preview--split"><div class="tp-col"></div><div class="tp-col"></div></div>
+          <span class="template-name">Messaging</span><span class="template-desc">WhatsApp and Signal conversations and reviewed actions</span>
+        </div>
+        <div class="template-card" data-template="communication-email">
+          <div class="template-preview template-preview--split"><div class="tp-col"></div><div class="tp-col"></div></div>
+          <span class="template-name">Email</span><span class="template-desc">Accounts, folders, reading pane and reviewed compose</span>
         </div>
         <div class="template-card" data-template="architecture">
           <div class="template-preview template-preview--cards">

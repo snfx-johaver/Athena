@@ -789,7 +789,7 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
     assert.equal(hooks.size, 1);
     assert.equal(hooks.has('message_sending'), false);
     assert.equal(hooks.has('before_tool_call'), false);
-    assert.equal(tools.size, 5);
+    assert.equal(tools.size, 6);
     assert.deepEqual([...tools.keys()].sort(), [...manifest.contracts.tools].sort());
     assert.deepEqual(tools.get('messaging_readiness').parameters,
       { type: 'object', additionalProperties: false, properties: {} });
@@ -837,6 +837,16 @@ test('plugin registers its real tools, scoped hook, trusted contract and native 
     const read = await tools.get('signal_history_read').execute('read', { metadataOnly: true });
     assert.equal(read.structuredContent.count, 0);
     assert.equal(read.structuredContent.coverage.missingHistory, true);
+    Object.assign(f.context, { senderIsOwner: false, conversationReadOrigin: 'direct-operator' });
+    const dashboard = await tools.get('messaging_dashboard').execute('dashboard', {});
+    assert.deepEqual(dashboard.structuredContent.channels, { signal: { history: true, draft: true },
+      whatsapp: { history: false, draft: true } });
+    assert.deepEqual(dashboard.structuredContent.drafts, []);
+    assert.equal(writes, 2, 'Dashboard reads must not stage, send or modify authorization');
+    await assert.rejects(tools.get('messaging_dashboard').execute('dashboard', { channel: 'signal' }),
+      /invalid-communications-request/);
+    f.invalidate();
+    await assert.rejects(tools.get('messaging_dashboard').execute('dashboard', {}), /stale-native-invocation/);
     assert.equal(policies[0].evaluate({ toolName: 'signal__reply', params: {} }, f.context).block, true);
   } finally { delete globalThis[secretKey]; }
 });

@@ -45,6 +45,20 @@ export function createMessagingSender({ store, getEntry, sources, now = Date.now
     return digest([context.agentId, context.sessionKey, context.sessionId, context.runId, context.toolCallId]);
   };
   return {
+    drafts(context, signal) {
+      const { state } = current(context, signal);
+      const results = [];
+      for (const [draftId, draft] of Object.entries(state.drafts)) {
+        if (draft.expiresAt <= now() || draft.grantRevision !== state.revision
+            || draft.agentId !== context.agentId || draft.caller?.sessionKey !== context.sessionKey
+            || draft.caller?.sessionId !== context.sessionId) continue;
+        const checked = readDraft(context, { draftId }, signal);
+        results.push({ draftId, channel: checked.draft.channel, recipientLabel: recipientLabel(checked.draft),
+          message: checked.draft.message, expiresAt: new Date(checked.draft.expiresAt).toISOString() });
+      }
+      current(context, signal);
+      return results;
+    },
     async draft(context, input, signal) {
       if (!object(input) || Object.keys(input).some(key => !['channel', 'recipient', 'message'].includes(key))) fail('invalid-message-draft');
       const { state, grant } = current(context, signal);

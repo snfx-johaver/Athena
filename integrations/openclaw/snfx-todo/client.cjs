@@ -255,12 +255,26 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
         if (!response.ok) fail('microsoft-todo-reconnect-required');
         await tokens(state, data, assertCurrent);
       }
+      return executeTodoOperation(input, { accessToken: state.accessToken,
+        defaultListId: state.values.defaultListId, fetchImpl, now, signal, assertCurrent: () => {
+          assertCurrent();
+          if (read().revision !== state.revision) fail('todo-settings-conflict');
+        } });
+    }, assertCurrent);
+  }
+  return { settings, execute };
+}
+async function executeTodoOperation(input, { accessToken, defaultListId = '', fetchImpl = fetch,
+  now = Date.now, signal, assertCurrent = () => {} }) {
+      validateRequest(input);
       const deadline = AbortSignal.any([AbortSignal.timeout(35000), ...(signal ? [signal] : [])]);
+      let writeAttempted = false;
       async function graph(url, method = 'GET', body, allowMissing = false) {
         assertCurrent();
-        if (read().revision !== state.revision) fail('todo-settings-conflict');
+        deadline.throwIfAborted();
+        if (method !== 'GET') writeAttempted = true;
         const response = await fetchImpl(url, { method, redirect: 'error', signal: deadline,
-          headers: { Authorization: 'Bearer ' + state.accessToken, 'Content-Type': 'application/json',
+          headers: { Authorization: 'Bearer ' + accessToken, 'Content-Type': 'application/json',
             Prefer: 'outlook.body-content-type="text"' }, ...(body !== undefined ? { body: JSON.stringify(body) } : {}) });
         assertCurrent();
         if (allowMissing && response.status === 404) return null;
@@ -272,7 +286,6 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
         }
         const result = await readJson(response);
         assertCurrent();
-        if (read().revision !== state.revision) fail('todo-settings-conflict');
         return result;
       }
       async function collection(url, project) {
@@ -305,7 +318,7 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
         return items;
       }
       const lists = await collection(GRAPH, projectList);
-      const listId = input.listId || state.values.defaultListId || lists[0]?.id || '';
+      const listId = input.listId || defaultListId || lists[0]?.id || '';
       const base = { source: 'microsoft-todo', operation: input.operation, checkedAt: new Date(now()).toISOString() };
       if (input.operation === 'lists') return { ...base, lists };
       if (!listId && input.operation === 'snapshot') return { ...base, lists, listId: '', tasks: [] };
@@ -351,10 +364,18 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
       const url = input.operation === 'create' ? tasksUrl : checklist
         ? taskUrl + '/checklistItems' + (input.checklistId ? '/' + encodeURIComponent(input.checklistId) : '') : taskUrl;
       // No automatic write retry: an interrupted response can follow a committed remote change.
-      const written = await graph(url, create ? 'POST' : remove ? 'DELETE' : 'PATCH',
-        remove ? undefined : graphChanges(input.changes, checklist));
+      let written;
+      try {
+        written = await graph(url, create ? 'POST' : remove ? 'DELETE' : 'PATCH',
+          remove ? undefined : graphChanges(input.changes, checklist));
+      } catch (error) {
+        if (writeAttempted && !error.todoWriteNotSent && !['todo-conflict', 'microsoft-todo-throttled'].includes(error.code)) {
+          fail('todo-write-sent-refresh-required', error);
+        }
+        throw error;
+      }
       const writtenId = remove ? input.checklistId || input.taskId : written?.id;
-      if (!id(writtenId) || !create && writtenId !== (input.checklistId || input.taskId)) fail('unconfirmed-todo-write');
+      if (!id(writtenId) || !create && writtenId !== (input.checklistId || input.taskId)) fail('todo-write-sent-refresh-required');
       try {
         const freshRaw = await graph((input.operation === 'create' ? tasksUrl + '/' + encodeURIComponent(writtenId) : taskUrl)
           + '?$expand=checklistItems', 'GET', undefined, input.operation === 'delete');
@@ -387,9 +408,6 @@ function createTodoClient({ readFile, writeFile, fetchImpl = fetch, now = Date.n
       } catch (error) { fail('todo-write-sent-refresh-required', error); }
       return { ...base, listId, taskId: input.taskId || writtenId, ...(checklist ? { checklistId: writtenId } : {}),
         accepted: true, deleted: remove };
-    }, assertCurrent);
-  }
-  return { settings, execute };
 }
 module.exports = { createTodoClient, validateRequest, validateConfig, projectTask, projectList, graphChanges,
-  OPERATIONS, MAX_ITEMS, id, text };
+  executeTodoOperation, OPERATIONS, MAX_ITEMS, id, text };

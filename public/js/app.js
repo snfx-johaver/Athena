@@ -181,7 +181,7 @@
   // Templates whose body is produced by a loader from an API rather than stored
   // in content.json. renderSections must not paint their stored (empty) body
   // over the rendered UI. See the "Fill custom page content" pass below.
-  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart']);
+  const SELF_RENDERING_TEMPLATES = new Set(['command', 'kometa', 'architecture', 'heart', ...window.SNFXCommunication.templates]);
 
   function prependNavigationImage(link, section) {
     const url = window.SNFXNavigationImages.imageFor(section);
@@ -267,7 +267,32 @@
     return content.sections;
   }
 
+  let communicationView = null;
+  let communicationGeneration = 0;
+  window.resetCommunication = function () {
+    communicationGeneration++;
+    communicationView?.clearCommunicationSections();
+  };
+  window.loadCommunication = async function () {
+    const token = communicationGeneration;
+    try {
+      communicationView = await import('/js/communication/index.js?v=1');
+      if (token !== communicationGeneration) return;
+      communicationView.mountCommunicationSections({
+        authenticated: window.SNFXAuthenticated === true,
+        enabled: window.SNFXProductModules?.communication?.enabled === true,
+        fetch: (...args) => window.snfxCsrfFetch(...args),
+      });
+    } catch (error) {
+      console.warn('[Communication] Unable to mount sections:', error);
+      if (token === communicationGeneration) document.querySelectorAll('.communication-surface').forEach(host => {
+        host.textContent = 'Communication could not be loaded: ' + error.message;
+      });
+    }
+  };
+
   function renderSections(content) {
+    window.resetCommunication?.();
     if (typeof window.resetHeart === 'function') window.resetHeart();
     window.SNFXProductModules = content.productModules || {};
     socialInitialized = false;
@@ -515,6 +540,10 @@
       contactEl.innerHTML = html;
     }
     if (content.authenticated && typeof window.loadHeart === 'function') window.loadHeart();
+    if (content.authenticated) {
+      void window.loadCommunication?.();
+      if (document.querySelector('.custom-body--communication')) void loadFrostCommand(true);
+    }
   }
 
   function renderPosts(posts) {
@@ -660,6 +689,7 @@
     const out = [];
     frostAgentTabs(data).forEach(t => {
       const role = frostRoleOf(t);
+      if (role === 'nexus') return;
       if (seen.has(role)) return;
       seen.add(role);
       out.push(t);
@@ -1144,7 +1174,7 @@
 
   function frostBoardViewTabs(activeView, board) {
     if (activeView === 'actions') activeView = 'executive';
-    const prefix = board?.sourceBoards ? 'architecture' : 'fcc';
+    const prefix = board?.sourceBoards ? 'architecture' : 'fcc-' + escapeHtml(board.slug);
     const tabs = [
       ['executive', 'Executive'],
       ['markdown', 'Markdown'],
@@ -1694,7 +1724,7 @@
       current: [...new Set(parts.map(part => part.current).filter(Boolean))].join('\n'),
       history: [...new Set(parts.map(part => part.history).filter(Boolean))].join('\n'),
     } : frostReportParts(board.body_html || '');
-    const prefix = board.sourceBoards ? 'architecture' : 'fcc';
+    const prefix = board.sourceBoards ? 'architecture' : 'fcc-' + escapeHtml(board.slug);
     const view = ['executive', 'markdown', 'history'].includes(activeView)
       ? activeView : 'executive';
     const content = view === 'executive' ? frostExecutiveView(board, report)
@@ -1890,7 +1920,7 @@
   }
 
   function frostRenderOverview(data) {
-    const boards = window.SNFXExecutiveBoards.visibleBoards(data.boards || []);
+    const boards = window.SNFXExecutiveBoards.visibleBoards(data.boards || []).filter(board => !window.SNFXCommunication.isNexus(board));
     // ONE TILE PER ROLE. Split roles are two agent rows sharing one banner, so
     // rendering per row produced two pixel-identical tiles; the four pairs
     // collapse here and the five unsplit agents are unaffected.
@@ -1981,6 +2011,12 @@
   }
 
   function frostRenderPanel(key, data) {
+    if (key === 'nexus') {
+      const boards = (data.boards || []).filter(window.SNFXCommunication.isPersonalBoard);
+      const board = boards.find(entry => entry.slug === frostState.activeBoard) || boards[0];
+      return board ? frostBoardCard(board, frostState.activeView)
+        : '<p role="status">No personal reports have been published. Existing board content has not been replaced.</p>';
+    }
     if (key === 'grid') return frostRenderIndex(key, data);
     if (key === 'overview' && !frostState.activeBoard) return frostRenderOverview(data);
     if (frostState.activeBoard) {
@@ -2090,7 +2126,9 @@
 
   function frostSetTab(key, boardSlug, boardView, options) {
     frostPaintArchitectureActions();
-    const root = document.querySelector('.fcc-cockpit');
+    const communication = ['nexus', 'nexus-life'].includes(key);
+    const root = document.querySelector(communication
+      ? '.custom-body--communication .fcc-cockpit' : '.custom-body--command .fcc-cockpit');
     if (!root || !frostState.data) return;
     const tabs = frostState.data.tabs || [];
     // A '-life' member no longer has a tab of its own, so resolve any agent key
@@ -2108,10 +2146,14 @@
     frostState.activeView = frostState.activeBoard
       ? (boardView || (boardChanged ? defaultView : frostState.activeView) || defaultView)
       : 'executive';
+    const selection = { activeTab: key, activeBoard: frostState.activeBoard,
+      activeView: frostState.activeView, employeeViews: { ...frostState.employeeViews } };
+    if (!frostState.surfaceSelections) frostState.surfaceSelections = {};
+    frostState.surfaceSelections[communication ? 'communication' : 'command'] = selection;
     const selectedBoard = (frostState.data.boards || []).find(board => board.slug === frostState.activeBoard);
 
     root.querySelectorAll('.fcc-tab').forEach(btn => {
-      const active = btn.dataset.fccTab === key;
+      const active = communication ? btn.dataset.fccBoard === frostState.activeBoard : btn.dataset.fccTab === key;
       btn.setAttribute('aria-selected', active ? 'true' : 'false');
       btn.classList.toggle('is-active', active);
     });
@@ -2163,7 +2205,8 @@
     // Rendering replaces the pressed button. Restore focus without putting
     // untrusted names into a selector (quotes and brackets are valid labels).
     const selector = person !== undefined ? '[data-fcc-person]' : '[data-fcc-view]';
-    const target = Array.from(document.querySelectorAll('.fcc-panel ' + selector))
+    const surface = frostState.activeTab === 'nexus' ? '.custom-body--communication' : '.custom-body--command';
+    const target = Array.from(document.querySelectorAll(surface + ' .fcc-panel ' + selector))
       .find(tab => person !== undefined ? tab.dataset.fccPerson === person : tab.dataset.fccView === view);
     if (target) target.focus({ preventScroll: true });
   }
@@ -2187,8 +2230,8 @@
     // which is the order the server emits and the order the strip has always
     // had. Static tabs are never agents and are always kept.
     const representative = new Set(frostRoleTabs(data).map(t => t.key));
-    const stripTabs = tabs.filter(t =>
-      t.static || t.key === 'overview' || representative.has(t.key));
+    const stripTabs = tabs.filter(t => frostRoleOf(t) !== 'nexus'
+      && (t.static || t.key === 'overview' || representative.has(t.key)));
     const strip = stripTabs.map(t => {
       const isImage = !!t.image_url;
       // The banner is cropped to the character on its right-hand side so the tab
@@ -2215,12 +2258,32 @@
     });
 
     frostWireBoardEvents(container);
-    frostSetTab(frostState.activeTab, frostState.activeBoard);
+    const selected = frostState.surfaceSelections?.command || { activeTab: 'overview', activeBoard: null, activeView: 'executive' };
+    frostSetTab(selected.activeTab, selected.activeBoard, selected.activeView, { updateUrl: false });
+  }
+
+  function frostRenderCommunication(container, data) {
+    const boards = (data.boards || []).filter(window.SNFXCommunication.isPersonalBoard);
+    container.innerHTML = '<div class="fcc-cockpit"><div class="fcc-tabstrip communication-board-tabs" role="tablist" aria-label="Communication reports">'
+      + boards.map(board => '<button class="fcc-tab" type="button" role="tab" aria-selected="false" data-fcc-board="'
+        + escapeHtml(board.slug) + '"><span class="fcc-tab-label">'
+        + escapeHtml(window.SNFXBoardProducts.title(board)) + '</span></button>').join('')
+      + '</div><div class="fcc-panel" role="tabpanel"></div></div>';
+    frostWireBoardEvents(container);
+    const saved = frostState.surfaceSelections?.communication;
+    const selected = boards.some(board => board.slug === saved?.activeBoard) ? saved.activeBoard : boards[0]?.slug;
+    frostSetTab('nexus', selected, saved?.activeView, { updateUrl: false });
   }
 
   function frostWireBoardEvents(container) {
     if (container.dataset.fccBoardWired) return;
     container.dataset.fccBoardWired = '1';
+    container.addEventListener('click', () => {
+      if (container.matches('[data-architecture-actions]')) return;
+      const surface = container.matches('.custom-body--communication') ? 'communication' : 'command';
+      const saved = frostState.surfaceSelections?.[surface];
+      if (saved) Object.assign(frostState, saved, { employeeViews: { ...saved.employeeViews } });
+    }, true);
     container.addEventListener('click', e => {
       const architecture = container.matches('[data-architecture-actions]');
       if (architecture && e.target.closest('[data-architecture-retry]')) {
@@ -2617,7 +2680,8 @@
 
   async function loadFrostCommand(force) {
     const hosts = document.querySelectorAll('.custom-body--command');
-    if (!hosts.length && !document.querySelector('[data-architecture-actions]')) return;
+    const communicationHosts = document.querySelectorAll('.custom-body--communication');
+    if (!hosts.length && !communicationHosts.length && !document.querySelector('[data-architecture-actions]')) return;
     if (frostState.loaded && !force) return;
     const requestState = frostState;
     try {
@@ -2663,9 +2727,17 @@
       }
       frostState.loaded = true;
       frostState.data = data;
+      if (requestedTab) {
+        frostState.surfaceSelections ||= {};
+        frostState.surfaceSelections[requestedTab === 'nexus' ? 'communication' : 'command'] = {
+          activeTab: frostState.activeTab, activeBoard: frostState.activeBoard,
+          activeView: frostState.activeView, employeeViews: { ...frostState.employeeViews },
+        };
+      }
       delete frostState.boardRefreshError;
       delete frostState.actionRefreshError;
       hosts.forEach(host => frostRenderCockpit(host, data));
+      communicationHosts.forEach(host => frostRenderCommunication(host, data));
       frostPaintArchitectureActions();
       hosts.forEach(host => {
         const section = host.closest('section[id]');
@@ -2699,7 +2771,7 @@
         && (!tab.static || tab.persona) && tab.visible !== false)) {
       return { ok: false, error: 'This agent board is unavailable.' };
     }
-    const host = document.querySelector('.custom-body--command');
+    const host = document.querySelector(key === 'nexus' ? '.custom-body--communication' : '.custom-body--command');
     if (!host?.querySelector('.fcc-cockpit')) return { ok: false, error: 'Agent boards are unavailable.' };
     const selectedBoard = boardSlug
       ? frostState.data?.boards?.find(board => board.slug === boardSlug && frostTabOf(board) === key)
@@ -2733,6 +2805,7 @@
       actions: [],
     };
     document.querySelectorAll('.custom-body--command').forEach(h => { h.innerHTML = ''; });
+    document.querySelectorAll('.custom-body--communication').forEach(h => { h.innerHTML = ''; });
     document.querySelectorAll('[data-architecture-actions]').forEach(h => { h.innerHTML = ''; });
   }
   window.resetFrostCommand = resetFrostCommand;
@@ -6299,6 +6372,7 @@
           if (typeof window.loadKometa === 'function') window.loadKometa();
           if (typeof window.loadArchitecture === 'function') window.loadArchitecture();
           if (typeof window.loadHeart === 'function') window.loadHeart();
+          void window.loadCommunication();
         } else {
           // Drop private content so board bodies and the Kometa lists do not
           // linger in the DOM after logout.
@@ -6311,6 +6385,7 @@
           // page.
           if (typeof window.resetArchitecture === 'function') window.resetArchitecture();
           if (typeof window.resetHeart === 'function') window.resetHeart();
+          window.resetCommunication();
         }
       };
       if (authed !== renderedAuthState) {

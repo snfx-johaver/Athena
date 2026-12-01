@@ -252,11 +252,20 @@ function scanHtml(src, file, map) {
 function scanScript(src, file, map, lineOffset = 0) {
   const anchors = [...src.matchAll(/\b(?:const|let|var)\s+([\w$]+)\s*=\s*(?:node|(?:document|doc)\.createElement)\(\s*['"]a['"]/g)]
     .map(match => match[1]);
+  const originOnlyDeclarations = [...src.matchAll(/\b[\w$.]+\.origin\s*(?:===|!==)\s*([\w$]+)\b/g)]
+    .map(match => match[1]).filter(name => {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return [...src.matchAll(new RegExp(`\\b${escaped}\\b`, 'g'))].length === 2;
+    }).map(name => {
+      const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      return new RegExp(`\\b(?:const|let|var)\\s+${escaped}\\s*=\\s*[^;()\x60\\r\\n]+;`, 'g');
+    });
   src.split(/\r?\n/).forEach((line, i) => {
     const trimmed = line.trim();
     if (trimmed.startsWith('//') || trimmed.startsWith('*') || trimmed.startsWith('/*')) return;
     let fetching = line.replace(/\b[A-Za-z_$][\w$.]*\.placeholder\s*=\s*(["'`])https:\/\/[^"'`]*\1/g, '')
       .replace(/\b[A-Za-z_$][\w$.]*\s*(?:===|!==)\s*(["'`])https:\/\/[^"'`]*\1/g, '');
+    for (const declaration of originOnlyDeclarations) fetching = fetching.replace(declaration, '');
     for (const anchor of anchors) {
       const escaped = anchor.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
       fetching = fetching.replace(new RegExp(`\\b${escaped}\\.href\\s*=\\s*(["'\`])https:\\/\\/[^"'\`]*\\1`, 'g'), '');
@@ -282,6 +291,17 @@ const comparisonControl = new Map();
 scanScript("if (url.origin !== 'https://navigation.example') fetch('https://fetch.example');", 'control.js', comparisonControl);
 ok(!comparisonControl.has('navigation.example'), 'a navigation-origin comparison is not a subresource request');
 ok(comparisonControl.has('fetch.example'), 'excluding a comparison must not hide a real fetch on the same line');
+const expectedOriginControl = new Map();
+scanScript("const expected = provider === 'google' ? 'https://google.example' : 'https://microsoft.example'; if (url.origin !== expected) throw Error(); fetch('https://fetch.example');", 'control.js', expectedOriginControl);
+ok(!expectedOriginControl.has('google.example') && !expectedOriginControl.has('microsoft.example'),
+  'a constant used only to compare navigation origins is not a subresource request');
+ok(expectedOriginControl.has('fetch.example'), 'excluding an origin constant must not hide a real fetch on the same line');
+const reusedOriginControl = new Map();
+scanScript("const expected = 'https://fetch.example'; if (url.origin !== expected) throw Error(); fetch(expected);", 'control.js', reusedOriginControl);
+ok(reusedOriginControl.has('fetch.example'), 'an origin constant also used by a fetch must still be checked');
+const fetchedOriginControl = new Map();
+scanScript("const expected = fetch('https://fetch.example'); if (url.origin !== expected) throw Error();", 'control.js', fetchedOriginControl);
+ok(fetchedOriginControl.has('fetch.example'), 'an origin constant initializer cannot conceal a fetch');
 ok(!placeholderControl.has('placeholder.example'), 'a script input placeholder is not a network request');
 ok(placeholderControl.has('fetch.example'), 'excluding a placeholder must not hide a real fetch on the same line');
 const anchorControl = new Map();

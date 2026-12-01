@@ -213,29 +213,30 @@ test('Boards, Architecture, Media and Social menus match primary navigation typo
   }
 });
 
-test('integrations use eight complete categories without a redundant Connections layer', () => {
-  for (const group of ['assistant', 'voice', 'media', 'home-automation', 'tools', 'social', 'analytics', 'database']) {
+test('integrations use nine complete categories without a redundant Connections layer', () => {
+  for (const group of ['assistant', 'voice', 'communication', 'media', 'home-automation', 'tools', 'social', 'analytics', 'database']) {
     assert(html.includes(`data-integration-group="${group}"`), `missing ${group} integration tab`);
     assert(html.includes(`data-integration-section="${group}"`), `missing ${group} integration content`);
   }
   const integrationPanel = html.match(/id="panel-integrations"([\s\S]*?)<!-- Frost Widgets Panel -->/);
   assert(integrationPanel, 'integration panel is missing');
   const blocks = Array.from(integrationPanel[1].matchAll(/<(?:div|section) class="content-block"([^>]*)>/g));
-  assert.strictEqual(blocks.length, 26, 'Home Automation joins the existing service and provider cards');
+  assert.strictEqual(blocks.length, 27, 'Communication and Home Automation join the existing service and provider cards');
   assert(blocks.every(match => /data-integration-section=/.test(match[1])), 'every integration card must be categorized');
   assert.doesNotMatch(html, /id="panel-database"/);
   const tabs = html.match(/<nav class="admin-section-tabs"[\s\S]*?<\/nav>/)?.[0];
   const integrations = tabs?.match(/<div class="admin-section-tablist integration-section-nav"[^>]*data-admin-tabs="connections"[^>]*>([\s\S]*?)<\/div>/)?.[1];
   assert(integrations, 'Integration categories use the shared top submenu bar');
   assert.deepStrictEqual([...integrations.matchAll(/data-integration-group="([^"]+)"/g)].map(match => match[1]),
-    ['assistant', 'voice', 'media', 'home-automation', 'tools', 'social', 'analytics', 'database']);
+    ['assistant', 'voice', 'communication', 'media', 'home-automation', 'tools', 'social', 'analytics', 'database']);
   assert.doesNotMatch(integrationPanel[1], /class="integration-section-nav"/);
   for (const [id, group] of [['int-tts-provider', 'voice'], ['int-elevenlabs-key', 'voice'],
     ['int-elevenlabs-check', 'voice'], ['int-stt-fallback', 'voice'], ['int-azure-speech-key', 'voice'],
     ['int-azure-speech-region', 'voice'], ['int-azure-speech-locales', 'voice'], ['int-writing-url', 'assistant'],
     ['db-emb-enabled', 'assistant'], ['db-li-client-id', 'social'], ['db-ig-client-id', 'social'],
     ['int-ga-id', 'analytics'], ['db-pg-host', 'database'], ['db-redis-host', 'database'],
-    ['int-connections-enabled', 'tools'], ['int-sabnzbd-monitoring', 'media']]) {
+    ['int-connections-enabled', 'tools'], ['int-sabnzbd-monitoring', 'media'],
+    ['communication-admin', 'communication']]) {
     const before = html.slice(0, html.indexOf(`id="${id}"`));
     const card = [...before.matchAll(/<(?:div|section) class="content-block"[^>]*data-integration-section="([^"]+)"/g)].at(-1);
     assert.strictEqual(card?.[1], group, id + ' belongs to its functional category');
@@ -279,12 +280,13 @@ test('all integration tabs preserve field values and legacy links resolve to the
       setAttribute(name, value) { this[name] = value; }, removeAttribute(name) { delete this[name]; } };
   };
   const nodes = new Map([...html.matchAll(/id="([^"]+)"/g)].map(m => [m[1], node()]));
+  nodes.get('communication-admin').dataset.mounting = 'true';
   const fields = [...html.slice(html.indexOf('<!-- Integrations Panel -->'),
     html.indexOf('<!-- Frost Widgets Panel -->')).matchAll(/<(?:input|select|textarea)\b[^>]*id="([^"]+)"/g)]
     .map(m => nodes.get(m[1]));
   fields.forEach((field, i) => { field.value = 'saved-or-unsaved-' + i; field.checked = i % 2 === 0; });
   const before = fields.map(field => [field.value, field.checked]);
-  const groups = ['assistant', 'voice', 'media', 'tools', 'social', 'analytics', 'database'];
+  const groups = ['assistant', 'voice', 'communication', 'media', 'tools', 'social', 'analytics', 'database'];
   const links = groups.map(group => node({ integrationGroup: group }));
   const cards = groups.map(group => node({ integrationSection: group }));
   const tablists = ['content', 'connections', 'operations'].map(adminTabs => node({ adminTabs }));
@@ -337,7 +339,7 @@ test('all integration tabs preserve field values and legacy links resolve to the
     assert(tablists.every(tablist => tablist.hidden));
     assert.strictEqual(nodes.get('admin-dashboard').classList.contains('has-section-tabs'), false);
     assert.strictEqual(nodes.get('database-save-actions').hidden, !['assistant', 'social', 'database'].includes(group));
-    assert.strictEqual(nodes.get('integration-save-actions').hidden, ['social', 'database'].includes(group));
+    assert.strictEqual(nodes.get('integration-save-actions').hidden, ['social', 'database', 'communication'].includes(group));
   }
   hash = '#database';
   context.navigateAdminHash();
@@ -610,7 +612,8 @@ test('template defaults and badges do not override saved section names or stored
   const publicLabel = publicJs.match(/function sectionDisplayLabel\(section\) \{[\s\S]*?\n  \}/);
   const adminLabel = js.match(/function pageDisplayLabel\(label, template\) \{[\s\S]*?\n  \}/);
   assert(publicLabel && adminLabel, 'real display helpers must be found');
-  const context = {};
+  const communication = require('../public/js/communication/config');
+  const context = { window: { SNFXCommunication: communication } };
   vm.runInNewContext(`${publicLabel[0]}\n${adminLabel[0]}`, context);
   for (const [template, oldLabel, expected] of [
     ['command', 'Frost', 'Frost'],
@@ -621,6 +624,7 @@ test('template defaults and badges do not override saved section names or stored
     ['kometa', 'Curator', 'Curator'],
     ['heart', 'Household', 'Household'],
     ['builtin', 'Blog', 'Blog'],
+    ...communication.sections.map(section => [section.template, `Saved ${section.label}`, `Saved ${section.label}`]),
   ]) {
     assert.strictEqual(context.sectionDisplayLabel({ template, label: oldLabel }), expected);
     assert.strictEqual(context.pageDisplayLabel(oldLabel, template), expected);

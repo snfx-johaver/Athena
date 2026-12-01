@@ -1788,6 +1788,18 @@ snfx-online/
     featureDefaults.js        Public feature defaults: one source for read & write
     instanceThemeSettings.js  Theme-scoped visual profiles and legacy settings alignment
     sectionTitleFallbacks.js  Reads index.html's literal headings for the editor hint
+    appleAuth.js              Sign in with Apple verification and separately configured account linking
+    communicationAccounts.js Encrypted personal account hub, registration reuse and scoped provider consent
+    communicationAppleCalendar.js iCloud CalDAV discovery and conditional event operations
+    communicationBridge.js   Scoped optional OpenClaw forwarding to shared Communication services
+    communicationCalendar.js Shared provider Calendar reads, reviewed writes and verification
+    communicationContacts.js Provider-aware contact edits and reviewed cross-provider transfers
+    communicationMail.js     Bounded mailbox operations and one-use reviewed send approval
+    communicationMailApple.js iCloud IMAP and SMTP adapter
+    communicationMailProviders.js Gmail and personal Microsoft mail adapters
+    communicationMessaging.js Native message drafts and reviewed To Do handoff
+    communicationModule.js   Optional module surfaces and transactional personal-board preservation
+    communicationTodo.js     Shared Microsoft To Do provider operations
     contentSections.js        Content sanitisers shared by the whole-doc & per-section PUTs
     speechEvidence.js         Acoustic verdict on a transcript: was there speech behind it?
     turnAcoustics.js          Sanitises per-turn level/tilt for the log; never a gate
@@ -2055,6 +2067,12 @@ snfx-online/
     approval-return-contract.mutations.js Approval bypass, drift, leakage and generic-denial controls
     hearth-messaging-contract.js Signal refusal, preview and closed status projection regressions
     communications-native.js Native message reads, approval and status-only readiness controls
+    apple-integration.js     Personal account consent, existing registration reuse and Apple integration boundaries
+    communication-calendar.js Shared Calendar revisions, bounded discovery and verified writes
+    communication-contacts.js Reviewed contact transfers and durable recovery controls
+    communication-dashboards.js Provider-aware Calls, Messaging and shared To Do behavior
+    communication-mail.js    Mail reads, attachments and one-use reviewed sending
+    communication-module.js Module admission, personal-board retention and history retirement controls
     agent-task-recovery.js   SSE failure reconciliation, polling and exactly-once terminal delivery
     ai-provider-name.js       Configured provider display names and env fallback
     chat-model-selection.js   Stale models, provider mismatch and explicit availability failures

@@ -1,5 +1,6 @@
 import { validFloatingWidget } from './floatingWidgets.js?v=7';
-import './calendarConfig.js?v=4';
+import './calendarConfig.js?v=5';
+import './todoConfig.js?v=1';
 const endpoint = '/api/frost/widgets/layout';
 const cachePrefix = 'frost-widget-account-v1:';
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -11,6 +12,7 @@ const same = (a, b) => {
       && ['rail', 'column', 'order', 'minimized', 'removed', 'span', 'height'].every(key => a.widgets[id][key] === b.widgets[id][key])
       && JSON.stringify(a.widgets[id].floating) === JSON.stringify(b.widgets[id].floating))
     && JSON.stringify(a.widgets.calendar?.calendar) === JSON.stringify(b.widgets.calendar?.calendar)
+    && JSON.stringify(a.widgets['microsoft-todo']?.todo) === JSON.stringify(b.widgets['microsoft-todo']?.todo)
     && JSON.stringify(a.savedLayouts || []) === JSON.stringify(b.savedLayouts || [])
     && (a.activeLayoutId || 'preset:balanced') === (b.activeLayoutId || 'preset:balanced');
 };
@@ -38,7 +40,8 @@ export function validWidgetLayout(layout) {
     && (entry.floating === undefined || validFloatingWidget(entry.floating))
     && (entry.span === undefined || [1, 2, 3, 4, 5, 6, 'full'].includes(entry.span))
     && (entry.height === undefined || Number.isInteger(entry.height) && entry.height >= 120 && entry.height <= 1200)
-    && (entry.calendar === undefined || id === 'calendar' && validCalendarSettings(entry.calendar)))
+    && (entry.calendar === undefined || id === 'calendar' && validCalendarSettings(entry.calendar))
+    && (entry.todo === undefined || id === 'microsoft-todo' && validTodoSettings(entry.todo)))
     && (layout.savedLayouts === undefined || Array.isArray(layout.savedLayouts)
       && layout.savedLayouts.length <= 20 && layout.savedLayouts.every(saved =>
         saved && typeof saved.id === 'string' && /^saved-[a-f0-9-]{36}$/.test(saved.id)
@@ -52,6 +55,9 @@ export function validWidgetLayout(layout) {
 
 function validCalendarSettings(value) {
   try { window.FrostCalendarConfig.validateCalendarConfig(value); return true; } catch { return false; }
+}
+function validTodoSettings(value) {
+  try { window.FrostTodoConfig.validateTodoConfig(value); return true; } catch { return false; }
 }
 
 export function createWidgetLayoutStore({

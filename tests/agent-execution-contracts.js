@@ -170,7 +170,9 @@ check('every canonical Council agent has a bounded execution contract', () => {
 check('runtime aliases resolve without creating duplicate identities', () => {
   assert.strictEqual(contractFor('keeper-life', 'openclaw').id, 'keeper');
   assert.strictEqual(contractFor('main', 'openclaw').id, 'frost');
-  assert.strictEqual(contractFor('nexus', 'copilot').runtime, 'scout');
+  assert.strictEqual(contractFor('sentinel', 'copilot').runtime, 'scout');
+  assert.strictEqual(contractFor('nexus', 'copilot'), null, 'Nexus no longer admits a work runtime');
+  assert.strictEqual(contractFor('nexus', 'openclaw').id, 'nexus');
 });
 
 check('SENTINEL integration audits require the owning namespace rather than unrelated HA probes', () => {
@@ -873,11 +875,12 @@ check('personal mail/calendar declaration belongs to NEXUS without moving other 
   for (const tool of ['onedrive_read', 'onedrive_update', 'microsoft_todo_read', 'microsoft_todo_write']) {
     assert.strictEqual(contracts.agents.nexus.tools.openclaw.includes(tool), false);
   }
-  assert.match(contracts.agents.nexus.decisionBoundary, /corporate M365 remains Scout-only/);
+  assert.match(contracts.agents.nexus.decisionBoundary, /Corporate accounts and Scout publication are not part of Communication/);
+  assert.ok(contracts.agents.nexus.tools.openclaw.includes('communication_read'));
   assert.match(contracts.agents.nexus.decisionBoundary, /Exact mail-send and calendar-write approvals remain mandatory/);
   const routes = new Map(contracts.agents.frost.handoffs.map(handoff => [handoff.to, handoff.when]));
-  assert.match(routes.get('nexus'), /same trust domain/);
-  assert.match(routes.get('nexus'), /only after verified Graph admission/);
+  assert.match(routes.get('nexus'), /personal.*authorized OpenClaw/);
+  assert.match(routes.get('nexus'), /never route corporate accounts or transfer Scout context/);
   assert.match(routes.get('atlas'), /Scout-only/);
   assert.match(routes.get('atlas'), /no private runtime fallback or LinkedIn copywriting/);
   assert.match(routes.get('envoy'), /public-source-only private previews, not scheduler drafts/);
