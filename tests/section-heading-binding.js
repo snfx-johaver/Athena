@@ -603,7 +603,8 @@ async function checkVisibilityFailures() {
   let postsFail = false;
   let warnings = 0;
   const context = {
-    window: { SNFXTime: { ready: Promise.resolve() } }, renderedAuthState: false, renderedCustomIds: new Set(),
+    window: { SNFXTime: { ready: Promise.resolve() }, SNFXCommunication: COMMUNICATION_CONFIG },
+    renderedAuthState: false, renderedCustomIds: new Set(),
     document: { getElementById: id => id === 'scroll-container' ? { appendChild() {} } : nodes[id] },
     renderPosts() {}, console: { warn() { warnings++; } },
     fetch: async url => {

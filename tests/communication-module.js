@@ -11,6 +11,7 @@ const communication = require('../lib/communicationModule');
 const { routeRequirement } = require('../lib/productModuleRoutes');
 const { normaliseKnowledgeDocument } = require('../lib/sharedKnowledge');
 const { createCommunicationBridge } = require('../lib/communicationBridge');
+const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 let passed = 0;
 const check = async (name, run) => { await run(); console.log('  passed: ' + name); passed++; };
 
@@ -20,10 +21,103 @@ async function main() {
     const once = communication.addCommunicationSections({ sections: [existing], title: 'Unchanged' });
     assert.equal(once.sections[0], existing);
     assert.equal(once.title, 'Unchanged');
-    assert.equal(once.sections.length, 8);
+    assert.equal(once.sections.length, 2);
     assert.equal(once.sections.slice(1).every(section => section.authOnly && section.visible), true);
     assert.deepEqual(communication.addCommunicationSections(once), once);
     assert.throws(() => communication.addCommunicationSections({ sections: Array.from({ length: 30 }, (_, id) => ({ id })) }), /maximum/);
+  });
+  await check('legacy workspace pages group under Communication without changing stored content or unrelated navigation', async () => {
+    const root = { id: 'personal', template: 'communication', visible: true };
+    const calendar = { id: 'agenda', template: 'communication-calendar', label: 'My agenda', visible: true };
+    const contacts = { id: 'people', template: 'communication-contacts', visible: false };
+    const unrelated = { id: 'custom', template: 'text', visible: true };
+    const pages = [unrelated, calendar, root, contacts], before = JSON.stringify(pages);
+    const grouped = communication.groupSections(pages);
+    assert.deepEqual(grouped.map(page => page.id), ['custom', 'personal']);
+    assert.equal(grouped[0], unrelated);
+    assert.equal(grouped[1].communicationSections.find(page => page.template === calendar.template).label, 'My agenda');
+    assert.equal(grouped[1].communicationSections.some(page => page.template === contacts.template), false);
+    assert.equal(JSON.stringify(pages), before);
+    assert.deepEqual(communication.groupSections([root])[0].communicationSections.map(page => page.label),
+      ['Calendar', 'To Do', 'Messaging', 'Calls', 'Contacts', 'Email']);
+    assert.equal(communication.addCommunicationSections({ sections: pages }).sections.length, pages.length);
+  });
+  await check('Communication top tabs keep views and task drafts mounted, support keyboard navigation and clean up on sign-out', async () => {
+    const dom = fixtureDom(), { document } = dom, { window } = dom.globals;
+    document.querySelectorAll = document.body.querySelectorAll.bind(document.body);
+    document.querySelector = document.body.querySelector.bind(document.body);
+    window.SNFXCommunication = communication;
+    window._snfxSections = communication.groupSections([{ id: 'personal', template: 'communication', visible: true }]);
+    const host = document.createElement('div');
+    host.className = 'custom-body--communication'; host.id = 'personal-body'; document.body.append(host);
+    const reports = document.createElement('div'); reports.setAttribute('data-communication-reports', '');
+    reports.textContent = 'Existing personal reports'; host.append(reports);
+    const views = new Map(), factories = {};
+    for (const type of ['calendar', 'todo', 'messaging', 'calls', 'contacts', 'email']) {
+      factories[type] = options => {
+        const element = document.createElement('div'), draft = document.createElement('input');
+        element.append(draft);
+        const view = { element, draft, options, starts: 0, stops: 0, active: false,
+          start() { if (!view.active) { view.active = true; view.starts++; } },
+          stop() { view.active = false; view.stops++; },
+          clear() { this.stop(); },
+          prepareTaskDraft(value) { draft.value = value.title; return { ok: true }; } };
+        views.set(type, view); return view;
+      };
+    }
+    const file = fs.readFileSync(path.join(__dirname, '..', 'public/js/communication/index.js'), 'utf8');
+    const source = file.replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '')
+      .replace(/const factories = \{[^]*?\n\};/, 'const factories = testFactories;');
+    assert.notEqual(source, file);
+    const api = new Function('document', 'window', 'testFactories', 'createCalendarWidget', 'createWidgetLayoutStore',
+      source + '\nreturn {mountCommunicationSections,clearCommunicationSections,showCommunicationView};')(
+      document, window, factories, factories.calendar, () => ({ load: async () => ({}), reset() {} }));
+    api.mountCommunicationSections({ authenticated: true, enabled: true });
+    await settle();
+    host.querySelector('.custom-body--communication-todo').scrollIntoView = () => {};
+    const buttons = host.querySelectorAll('[role="tab"]');
+    assert.deepEqual(buttons.map(button => button.textContent),
+      ['Reports', 'Calendar', 'To Do', 'Messaging', 'Calls', 'Contacts', 'Email']);
+    assert.equal(host.contains(reports), true);
+    assert.equal([...views.values()].every(view => view.starts === 0), true);
+    const calendarButton = buttons[1], todoButton = buttons[2];
+    calendarButton.fire('click'); await settle();
+    assert.equal(views.get('calendar').starts, 1);
+    assert.equal(calendarButton.getAttribute('aria-selected'), 'true');
+    assert.equal(host.querySelector('[data-communication-panel="calendar"]').hidden, false);
+    views.get('calendar').draft.value = 'Unsaved appointment';
+    calendarButton.fire('keydown', { key: 'ArrowRight' }); await settle();
+    assert.equal(document.activeElement, todoButton);
+    assert.equal(todoButton.getAttribute('aria-selected'), 'true');
+    assert.equal(host.querySelector('[data-communication-panel="calendar"]').hidden, true);
+    assert.equal(views.get('calendar').stops, 0, 'Tab switches must not clear provider drafts');
+    api.showCommunicationView(host, 'calendar');
+    assert.equal(views.get('calendar').draft.value, 'Unsaved appointment');
+    assert.equal(views.get('calendar').starts, 1);
+    buttons[3].fire('click');
+    views.get('messaging').options.onCreateTodo({ title: 'Review this message' });
+    assert.equal(todoButton.getAttribute('aria-selected'), 'true');
+    assert.equal(views.get('todo').draft.value, 'Review this message');
+    const app = fs.readFileSync(path.join(__dirname, '..', 'public/js/app.js'), 'utf8');
+    assert.match(app, /const sections = window\.SNFXCommunication\.groupSections\(requireContentSections\(content\)\)/);
+    const renderer = app.match(/^  function frostRenderCommunication\(container, data\) \{[^]*?^  \}/m)?.[0];
+    assert(renderer, 'Execute the shipped board refresh renderer');
+    Object.defineProperty(host, 'innerHTML', { set() { this.replaceChildren(); } });
+    const renderReports = new Function('document', 'window', 'frostState', 'frostWireBoardEvents', 'frostSetTab',
+      renderer + '\nreturn frostRenderCommunication;')(document, window, {}, () => {}, () => {});
+    renderReports(host, { boards: [] });
+    assert.equal(host.querySelectorAll('[role="tab"]').length, 7, 'Report refresh cannot replace workspace tabs');
+    assert.equal(host.contains(views.get('todo').draft), true, 'Report refresh cannot discard task drafts');
+    assert.equal(views.get('todo').draft.value, 'Review this message');
+    todoButton.fire('keydown', { key: 'End' });
+    assert.equal(buttons.at(-1).getAttribute('aria-selected'), 'true');
+    buttons.at(-1).fire('keydown', { key: 'Home' });
+    assert.equal(buttons[0].getAttribute('aria-selected'), 'true');
+    api.mountCommunicationSections({ authenticated: true, enabled: true });
+    assert.equal(host.querySelectorAll('[role="tab"]').length, 7);
+    api.mountCommunicationSections({ authenticated: false, enabled: true });
+    assert.equal([...views.values()].every(view => view.stops > 0), true);
+    assert.equal(api.showCommunicationView(host, 'calendar'), false);
   });
   await check('the module gate covers direct, native and widget adapters without withdrawing unrelated services', async () => {
     for (const pathname of ['/api/communication/calendar', '/api/communication/native/mail',

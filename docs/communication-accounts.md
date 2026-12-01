@@ -24,8 +24,13 @@ Request headers are never used to invent a callback origin.
 ## Module, pages and shared widgets
 
 Install/enable **Communication** in Admin's Modules panel. Its authenticated
-Site Editor templates are Communication, Calendar, Contacts, To Do, Calls,
-Messaging and Email. Calendar and To Do share their renderer, account selection
+Site Editor section has a top menu for Reports, Calendar, To Do, Messaging,
+Calls, Contacts and Email, rather than separate entries in the site's main menu.
+Existing standalone workspace entries are grouped into Communication when
+rendered; their saved labels and visibility are retained without rewriting content.
+Workspaces load their provider data when opened; switching tabs keeps their
+views and drafts mounted until sign-out or a content reload.
+Calendar and To Do share their renderer, account selection
 and persisted preferences with the corresponding Frost widgets. Full pages use
 Athena directly; widget requests go through OpenClaw to those same services.
 Navigator's Calendar proposals honor the selected supported provider, including

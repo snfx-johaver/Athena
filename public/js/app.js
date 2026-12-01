@@ -276,7 +276,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=1');
+      communicationView = await import('/js/communication/index.js?v=2');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,
@@ -299,7 +299,7 @@
     if (!window.SNFXProductModules.social?.enabled) window.SNFXSocialInsights?.stop();
     if (!window.SNFXProductModules.media?.enabled && typeof window.resetKometa === 'function') window.resetKometa();
     if (!window.SNFXProductModules.architecture?.enabled && typeof window.resetArchitecture === 'function') window.resetArchitecture();
-    const sections = requireContentSections(content);
+    const sections = window.SNFXCommunication.groupSections(requireContentSections(content));
     // The server only sends authOnly sections to authenticated callers, so
     // remember which view the DOM currently reflects.
     renderedAuthState = !!content.authenticated;
@@ -2264,12 +2264,18 @@
 
   function frostRenderCommunication(container, data) {
     const boards = (data.boards || []).filter(window.SNFXCommunication.isPersonalBoard);
-    container.innerHTML = '<div class="fcc-cockpit"><div class="fcc-tabstrip communication-board-tabs" role="tablist" aria-label="Communication reports">'
+    let reports = container.querySelector('[data-communication-reports]');
+    if (!reports) {
+      reports = document.createElement('div');
+      reports.setAttribute('data-communication-reports', '');
+      container.appendChild(reports);
+    }
+    reports.innerHTML = '<div class="fcc-cockpit"><div class="fcc-tabstrip communication-board-tabs" role="tablist" aria-label="Communication reports">'
       + boards.map(board => '<button class="fcc-tab" type="button" role="tab" aria-selected="false" data-fcc-board="'
         + escapeHtml(board.slug) + '"><span class="fcc-tab-label">'
         + escapeHtml(window.SNFXBoardProducts.title(board)) + '</span></button>').join('')
       + '</div><div class="fcc-panel" role="tabpanel"></div></div>';
-    frostWireBoardEvents(container);
+    frostWireBoardEvents(reports);
     const saved = frostState.surfaceSelections?.communication;
     const selected = boards.some(board => board.slug === saved?.activeBoard) ? saved.activeBoard : boards[0]?.slug;
     frostSetTab('nexus', selected, saved?.activeView, { updateUrl: false });
@@ -2280,7 +2286,7 @@
     container.dataset.fccBoardWired = '1';
     container.addEventListener('click', () => {
       if (container.matches('[data-architecture-actions]')) return;
-      const surface = container.matches('.custom-body--communication') ? 'communication' : 'command';
+      const surface = container.closest('.custom-body--communication') ? 'communication' : 'command';
       const saved = frostState.surfaceSelections?.[surface];
       if (saved) Object.assign(frostState, saved, { employeeViews: { ...saved.employeeViews } });
     }, true);
@@ -2773,6 +2779,7 @@
     }
     const host = document.querySelector(key === 'nexus' ? '.custom-body--communication' : '.custom-body--command');
     if (!host?.querySelector('.fcc-cockpit')) return { ok: false, error: 'Agent boards are unavailable.' };
+    if (key === 'nexus') communicationView?.showCommunicationView(host, 'reports');
     const selectedBoard = boardSlug
       ? frostState.data?.boards?.find(board => board.slug === boardSlug && frostTabOf(board) === key)
       : null;
@@ -2805,7 +2812,7 @@
       actions: [],
     };
     document.querySelectorAll('.custom-body--command').forEach(h => { h.innerHTML = ''; });
-    document.querySelectorAll('.custom-body--communication').forEach(h => { h.innerHTML = ''; });
+    document.querySelectorAll('[data-communication-reports]').forEach(h => { h.innerHTML = ''; });
     document.querySelectorAll('[data-architecture-actions]').forEach(h => { h.innerHTML = ''; });
   }
   window.resetFrostCommand = resetFrostCommand;
