@@ -162,6 +162,12 @@ length, section containers and clipping do not move it outside the viewport.
 
 ## Providers and deliberate limits
 
+Microsoft editor reads use the base contact resource. Graph rejects an unfiltered
+`$expand=extensions` with `ErrorGraphExtensionExpandRequiresFilter`; reading the
+standard fields needs no extension expansion. Existing extension/photo metadata
+is untouched by field-only PATCH requests and remains explicitly nonportable
+in move review. Fresh revisions and conditional writes are still required.
+
 | Provider | Required existing connection | Actions and limits |
 |---|---|---|
 | Google | People API enabled; delegated `https://www.googleapis.com/auth/contacts` | List/get/create/update and reviewed MOVE-source/destination; update sends person/source etags and explicit field mask. No Office field. |

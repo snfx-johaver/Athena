@@ -1,7 +1,7 @@
 import { assistantText } from './identity.js?v=4';
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=5';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
-import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=19';
+import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=20';
 import { createMediaWidget } from './mediaWidgets.js?v=7';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=7';
 import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=11';

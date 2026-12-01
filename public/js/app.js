@@ -276,7 +276,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=4');
+      communicationView = await import('/js/communication/index.js?v=5');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,

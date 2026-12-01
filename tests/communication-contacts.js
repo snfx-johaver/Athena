@@ -98,6 +98,22 @@ test('Google provider sends source etags/update masks, preserves organization da
   assert.throws(() => googleContact({ ...person, etag: '' }), /invalid/);
   assert.equal(googleChanges({ notes: 'Plain text' }).biographies[0].contentType, 'TEXT_PLAIN');
 });
+test('Microsoft editor reads omit unfiltered extension expansion and retain revision and nonportable-data guards', async () => {
+  const calls = [], adapter = createProvider({ account: { provider: 'microsoft', writable: true },
+    credential: { accessToken: 'token' }, assertCurrent: current,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      if (new URL(url).searchParams.has('$expand')) return json({ error: { code: 'ErrorGraphExtensionExpandRequiresFilter' } }, 400);
+      return json(graph);
+    } });
+  const result = await adapter.get('m1');
+  assert.equal(result.contact.data.givenName, 'Ada');
+  assert.equal(result.contact.revision, 'W/"one"');
+  assert(result.contact.extra.includes('photo-and-nonportable-provider-metadata'));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://graph.microsoft.com/v1.0/me/contacts/m1');
+  assert.equal(calls[0].init.method, 'GET');
+});
 test('Microsoft native contact updates use If-Match, preserve email display names, and reject stale edits', async () => {
   const calls = [], adapter = createProvider({ account: { provider: 'microsoft', writable: true }, credential: { accessToken: 'token' }, assertCurrent: current,
     fetchImpl: async (url, init) => { calls.push({ url, init }); return init.method === 'PATCH' ? json({ ...graph, givenName: 'Grace' }) : json(graph); } });
