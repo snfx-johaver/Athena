@@ -31,6 +31,26 @@ function test(name, fn) {
 
 console.log('Admin navigation');
 
+test('Content, Boards, Widgets and Integrations headings keep themed card backgrounds', () => {
+  const assertHeadingCards = (markup, styles) => {
+    for (const id of ['content', 'command', 'widgets', 'integrations']) {
+      const classes = markup.match(new RegExp(`id="panel-${id}">\\s*<div class="([^"]+)"`))?.[1].split(/\s+/);
+      assert(classes?.includes('panel-header-sticky'), `${id} retains its header behavior`);
+      assert(classes.includes('content-block'), `${id} uses the shared card surface`);
+    }
+    assert.match(styles, /\[data-theme="light"\] \.content-block\s*\{[^}]*background:\s*var\(--card-bg\)/);
+    assert.match(styles, /\[data-theme="light"\] \.panel-header-sticky:not\(\.content-block\)\s*\{[^}]*background:\s*transparent/);
+    assert.doesNotMatch(styles, /\[data-theme="light"\] \.panel-header-sticky\s*\{[^}]*background:\s*transparent/);
+  };
+  assertHeadingCards(html, css);
+  const bareHeading = html.replace('panel-header-sticky content-block', 'panel-header-sticky');
+  assert.notStrictEqual(bareHeading, html);
+  assert.throws(() => assertHeadingCards(bareHeading, css), /shared card surface/);
+  const transparentHeading = css.replace('.panel-header-sticky:not(.content-block)', '.panel-header-sticky');
+  assert.notStrictEqual(transparentHeading, css);
+  assert.throws(() => assertHeadingCards(html, transparentHeading), assert.AssertionError);
+});
+
 test('database storage names wrap without colliding with fixed row counts', () => {
   const rule = selector => css.match(new RegExp(selector + '\\s*\\{([^}]+)\\}'))?.[1] || '';
   assert.match(rule('\\.dash-storage-details'), /grid-template-columns:\s*minmax\(0,\s*1fr\)/);

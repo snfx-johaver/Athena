@@ -3884,7 +3884,7 @@ input:checked + .toggle-slider--auth {
   border-color: var(--border);
   box-shadow: var(--shadow-sm);
 }
-[data-theme="light"] .panel-header-sticky {
+[data-theme="light"] .panel-header-sticky:not(.content-block) {
   background: transparent;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
