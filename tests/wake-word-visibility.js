@@ -419,7 +419,11 @@ check('CONTROL: that pattern is not vacuous — resumeListening already uses it'
 console.log('  -- the detector writes down what only it knows --');
 check('an insecure context is recorded, not merely warned about',
   /this\.unsupported = 'insecure-context'/.test(wwdCode));
-check('a failed model download is recorded', (wwdCode.match(/this\.modelsFailed = true/g) || []).length >= 2);
+const detectorInitialization = bodyAfter(wwdCode, 'async initialize() {');
+check('CONTROL: detector initialization is isolated from later inference failures',
+  detectorInitialization !== null && detectorInitialization.length > 100);
+check('runtime and model download failures are both recorded during initialization',
+  (detectorInitialization?.match(/this\.modelsFailed = true/g) || []).length === 2);
 check('both fields are initialised in the constructor, so they read as booleans not undefined',
   /this\.unsupported = null/.test(wwdCode) && /this\.modelsFailed = false/.test(wwdCode));
 // There are now TWO `if (!window.isSecureContext)` sites and they have opposite
