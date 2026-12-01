@@ -1,16 +1,16 @@
-import { createCalendarWidget } from '../frost/calendarWidget.js?v=9';
-import { createWidgetLayoutStore } from '../frost/widgetLayoutStore.js?v=18';
-import { draftNavigatorRequest } from '../frost/navigatorWidget.js?v=23';
+import { createCalendarWidget } from '../frost/calendarWidget.js?v=10';
+import { createWidgetLayoutStore } from '../frost/widgetLayoutStore.js?v=19';
+import { draftNavigatorRequest } from '../frost/navigatorWidget.js?v=24';
 
 const mounted = new Map();
 const navigation = new Map();
 let generation = 0;
 const factories = {
   contacts: async options => (await import('./contacts.js?v=1')).createContactsView(options),
-  todo: async options => (await import('../frost/microsoftTodoWidget.js?v=6')).createMicrosoftTodoWidget(options),
-  calls: async options => (await import('./calls.js?v=1')).createCallsView(options),
-  messaging: async options => (await import('./messaging.js?v=1')).createMessagingView(options),
-  email: async options => (await import('./mail.js?v=1')).createMailView(options),
+  todo: async options => (await import('../frost/microsoftTodoWidget.js?v=7')).createMicrosoftTodoWidget(options),
+  calls: async options => (await import('./calls.js?v=2')).createCallsView(options),
+  messaging: async options => (await import('./messaging.js?v=2')).createMessagingView(options),
+  email: async options => (await import('./mail.js?v=2')).createMailView(options),
 };
 
 function propose(text) {

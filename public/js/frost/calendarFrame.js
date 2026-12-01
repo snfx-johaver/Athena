@@ -1,4 +1,4 @@
-import { widgetIcon } from './widgetIcons.js?v=4';
+import { widgetIcon } from './widgetIcons.js?v=6';
 
 // The third-party renderer's cache is private to this frame, never browser storage.
 const cache = new Map();

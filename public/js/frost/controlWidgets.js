@@ -1,6 +1,6 @@
 import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=5';
 import { getVisualMode } from './visualMode.js?v=1';
-import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=4';
+import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=6';
 import { assistantText } from './identity.js?v=4';
 
 export const CONTROL_WIDGET_IDS = Object.freeze(['frost-awareness', 'autonomous-actions', 'ai-cost-usage', 'network', 'audi']);

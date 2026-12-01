@@ -836,7 +836,7 @@
       const host = document.getElementById('communication-admin');
       if (host && !host.dataset.mounting) {
         host.dataset.mounting = 'true';
-        import('/js/communication/admin.js?v=2').then(module => module.mountCommunicationAdmin(host, {
+        import('/js/communication/admin.js?v=3').then(module => module.mountCommunicationAdmin(host, {
           headers: async refresh => { if (refresh || !csrfToken) await fetchCsrf(); return headers(); },
           createHelp: createAdminHelp, initHelp: initAdminHelp,
         })).catch(error => {
@@ -3843,7 +3843,7 @@
         if (refresh || !csrfToken) await fetchCsrf();
         return headers();
       });
-      const { mountNavigatorAdmin } = await import('/js/frost/navigatorAdmin.js?v=5');
+      const { mountNavigatorAdmin } = await import('/js/frost/navigatorAdmin.js?v=6');
       mountNavigatorAdmin(list, async refresh => {
         if (refresh || !csrfToken) await fetchCsrf();
         return headers();

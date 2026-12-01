@@ -1,4 +1,4 @@
-import { widgetIcon } from '../frost/widgetIcons.js?v=5';
+import { widgetIcon } from '../frost/widgetIcons.js?v=6';
 
 export function communicationAdminUi(document, options = {}) {
   function node(tag, text = '', parent, className = '') {

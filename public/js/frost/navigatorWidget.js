@@ -1,5 +1,5 @@
 import { assistantText } from './identity.js?v=4';
-import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=4';
+import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=6';
 import { getVisualMode } from './visualMode.js?v=1';
 
 export function draftNavigatorRequest(input, text) {

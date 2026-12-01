@@ -1,4 +1,4 @@
-import { widgetIconButton } from './widgetIcons.js?v=4';
+import { widgetIconButton } from './widgetIcons.js?v=6';
 
 export function mountNavigatorAdmin(root, headers) {
   const form = root.querySelector('[data-navigator-admin]');

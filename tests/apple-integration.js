@@ -363,8 +363,8 @@ test('grouped Admin UI reuses a discovered application and completes explicit de
   });
   const fs = require('node:fs');
   const raw = fs.readFileSync(require('node:path').join(__dirname, '..', 'public', 'js', 'communication', 'accountsAdmin.js'), 'utf8');
-  const dependency = "import('./appleAdmin.js?v=2')";
-  assert.equal(raw.includes(dependency), true, 'test substitution targets only the unrelated child component');
+  const dependency = raw.match(/import\('\.\/appleAdmin\.js\?v=\d+'\)/)?.[0];
+  assert.ok(dependency, 'test substitution targets only the unrelated child component');
   const stub = 'data:text/javascript,' + encodeURIComponent('export async function mountAppleAuthAdmin(){return {stop(){}}}');
   const identityUrl = 'data:text/javascript;base64,' + Buffer.from(fs.readFileSync(
     require('node:path').join(__dirname, '..', 'public', 'js', 'frost', 'identity.js'), 'utf8')).toString('base64');

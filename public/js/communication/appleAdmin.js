@@ -1,4 +1,4 @@
-import { communicationAdminUi } from './adminUi.js?v=1';
+import { communicationAdminUi } from './adminUi.js?v=2';
 
 export async function mountAppleAuthAdmin(host, options = {}) {
   const document = host.ownerDocument;

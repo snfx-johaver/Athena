@@ -1,4 +1,4 @@
-import { communicationAdminUi } from './adminUi.js?v=1';
+import { communicationAdminUi } from './adminUi.js?v=2';
 
 export async function mountCommunicationAdmin(host, options) {
   const doc = host.ownerDocument;
@@ -104,11 +104,11 @@ export async function mountCommunicationAdmin(host, options) {
     } finally { submit.disabled = false; }
   });
   try {
-    const { mountAccountsAdmin } = await import('./accountsAdmin.js?v=2');
+    const { mountAccountsAdmin } = await import('./accountsAdmin.js?v=3');
     await mountAccountsAdmin(accounts, options);
   } catch (error) { accounts.textContent = 'Account setup could not be loaded: ' + error.message; }
   try {
-    const { mountCommunicationProvidersAdmin } = await import('./providersAdmin.js?v=2');
+    const { mountCommunicationProvidersAdmin } = await import('./providersAdmin.js?v=3');
     await mountCommunicationProvidersAdmin(providers, options);
   } catch (error) { providers.textContent = 'Native provider setup could not be loaded: ' + error.message; }
   if (legacyTodoTemplate) {

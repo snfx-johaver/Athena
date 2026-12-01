@@ -260,7 +260,7 @@ export async function mountAccountsAdmin(host, options = {}) {
   try { await refresh(); } catch (error) { status.textContent = error.message; }
   const appleAuthHost = document.createElement('div');
   root.append(appleAuthHost);
-  const { mountAppleAuthAdmin } = await import('./appleAdmin.js?v=2');
+  const { mountAppleAuthAdmin } = await import('./appleAdmin.js?v=3');
   const appleAuth = await mountAppleAuthAdmin(appleAuthHost, { ...options,
     endpoint: options.appleAuthEndpoint || '/api/admin/communication/apple-auth' });
   ui.enhance(root);
@@ -268,5 +268,5 @@ export async function mountAccountsAdmin(host, options = {}) {
 }
 import { assistantText } from '../frost/identity.js?v=4';
 
-import { communicationAdminUi } from './adminUi.js?v=1';
+import { communicationAdminUi } from './adminUi.js?v=2';
 
