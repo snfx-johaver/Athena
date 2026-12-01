@@ -628,7 +628,7 @@ check('every catalogue widget has an executable natural-language context', () =>
     'ai-cost-usage': 'show the AI usage widget',
     network: 'show network health',
     audi: 'show Audi',
-    'microsoft-todo': 'show the Microsoft To Do widget',
+    'microsoft-todo': 'show the To Do widget',
     calendar: 'show my calendar',
     navigator: 'show the Navigator widget',
     calls: 'show the Calls widget',

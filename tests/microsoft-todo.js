@@ -450,6 +450,8 @@ test('real task widget sorts, expands, edits, saves via OpenClaw and clears priv
     try { return json(await f.execute(input)); } catch (error) { return json({ message: error.message }, 409); }
   } });
   dom.document.body.appendChild(widget.element);
+  assert.equal(widget.element.getAttribute('aria-label'), 'To Do');
+  assert.equal(widget.element.querySelector('h2').textContent, 'To Do');
   widget.start(); await settle();
   assert.equal(widget.element.querySelectorAll('.frost-todo-row').length, 2);
   assert.equal(widget.element.querySelectorAll('script').length, 0);
