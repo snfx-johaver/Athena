@@ -459,6 +459,11 @@ to 512 KiB. No shell command or model turn is used to browse, read or save.
 Enable the widget in Admin if it was not included in an existing availability
 selection, then add OpenClaw Markdown from the Frost Widgets catalogue.
 
+Network fits its content by default; manually resized cards keep their saved size.
+Network and Frost Awareness use larger, animated decorative particles.
+Pause, Eco and reduced-motion preferences still control visual motion.
+Retained routing connection guides start collapsed with a short explanation.
+
 Unified Spotify music widget:
 Now-playing cards show available album covers, artist/album details and a
 subtle playing indicator. Compact icon buttons retain accessible labels and
@@ -466,6 +471,7 @@ tooltips; motion pauses with widget updates and respects reduced motion.
 One player provides room selection, play/pause, previous/next, volume and
 Sonos mute. Volume applies when the slider changes; no separate button.
 Personal playlists load by default; saved albums have their own browse tab.
+The library starts collapsed; expand it with + while playback controls stay visible.
 Search runs only when submitted, for tracks, albums, playlists and podcasts.
 Play a result on a selected Spotify Connect device or a configured Sonos LAN
 speaker. Connect devices must be available to the authorized Spotify account;

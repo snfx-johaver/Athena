@@ -2,7 +2,7 @@ import { assistantText } from './identity.js?v=4';
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=5';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
 import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=18';
-import { createMediaWidget } from './mediaWidgets.js?v=6';
+import { createMediaWidget } from './mediaWidgets.js?v=7';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=6';
 import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=9';
 import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=23';
@@ -15,7 +15,7 @@ import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=6';
 import { initializeVisualMode } from './visualMode.js?v=1';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=8';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=7';
-import { createVisualWidgets } from './visualWidgets.js?v=21';
+import { createVisualWidgets } from './visualWidgets.js?v=22';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=48';
 import './widgetCoordinator.js?v=35';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
@@ -1016,11 +1016,6 @@ async function setupVoice() {
     pulseTitle.className = 'frost-cc-title frost-text-heading';
     pulseTitle.textContent = 'Stack Pulse';
     pulsePanel.appendChild(pulseTitle);
-
-    const pulseIntro = document.createElement('p');
-    pulseIntro.className = 'frost-text-supporting frost-cc-pulse-intro';
-    pulseIntro.textContent = 'Site, services & live vitals';
-    pulsePanel.appendChild(pulseIntro);
 
     const pulseBody = document.createElement('div');
     pulseBody.className = 'frost-cc-pulse-body';

@@ -203,7 +203,6 @@ async function verifyRefinements(client, capture) {
   assert(await client.evaluate('fixtureTicks>0'),'Trusted touch crossing a detent produces a native oscillator tick');
   const minimized = await client.evaluate(`(()=>{
     const panel=fixtureMusic.element,body=panel.querySelector('.frost-media-library-body');
-    panel.querySelector('[aria-label="Minimize music library"]').click();
     const hidden=body.getBoundingClientRect().height===0 && panel.querySelector('.frost-media-now').getBoundingClientRect().height>0;
     panel.querySelector('[aria-label="Expand music library"]').click();
     const restored=body.getBoundingClientRect().height>0;
@@ -213,7 +212,30 @@ async function verifyRefinements(client, capture) {
   assert(minimized.hidden && minimized.restored && minimized.evidenceVisible);
   await capture('theme-music-evidence-refinements');
   await client.evaluate(`fixtureMusic.stop();fixtureFlow.destroy();document.getElementById('refinements-fixture').remove();window.AudioContext=fixtureOriginalAudio`);
-  return { ...geometry, ...minimized, trustedTouchTick: true, mutedTouchSilent: true };
+  await client.wait(`document.querySelector('[data-widget-id="network"] .frost-control-widget')?.getAttribute('aria-busy')==='false'`, 'network reading');
+  const cleanup = await client.evaluate(`(async()=>{
+    const panel=document.querySelector('[data-widget-id="network"]'),body=panel.querySelector('.frost-cc-visual-body');
+    const original=panel.style.cssText,scale=document.documentElement.style.getPropertyValue('--site-font-scale'),sizes=[];
+    try {
+      for(const width of [280,320,400])for(const fontScale of [1,1.5]){
+        panel.style.width=width+'px';document.documentElement.style.setProperty('--site-font-scale',fontScale);
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        sizes.push({width,fontScale,client:body.clientHeight,scroll:body.scrollHeight,
+          panelClient:panel.clientHeight,panelScroll:panel.scrollHeight});
+      }
+      const text=[...document.querySelectorAll('.frost-control-widget')].map(x=>x.innerText).join(' ');
+      return {sizes,redundant:/Ambient particles, not live traffic|Illustrative vehicle, not live movement|Controller snapshot|Estimated native model cost|Read-only telemetry/.test(text),
+        removedNotes:['network','ai-cost-usage','audi','frost-awareness'].every(id=>!document.querySelector('[data-widget-id="'+id+'"] .frost-control-visual-note'))};
+    } finally {panel.style.cssText=original;if(scale)document.documentElement.style.setProperty('--site-font-scale',scale);else document.documentElement.style.removeProperty('--site-font-scale');}
+  })()`);
+  assert.equal(cleanup.redundant, false);
+  assert.equal(cleanup.removedNotes, true);
+  for (const size of cleanup.sizes) {
+    assert(size.client > 0, 'Measure a rendered Network card');
+    assert(size.scroll <= size.client + 1, 'Default Network body must not scroll: ' + JSON.stringify(size));
+    assert(size.panelScroll <= size.panelClient + 1, 'Default Network card must fit its content: ' + JSON.stringify(size));
+  }
+  return { ...geometry, ...minimized, cleanup, trustedTouchTick: true, mutedTouchSilent: true };
 }
 
 async function verifyClockWeather(client) {
@@ -312,6 +334,7 @@ async function verifyClockWeather(client) {
 }
 
 async function verifySceneSizing(client) {
+  await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   const enlargedIds = ['frost-awareness', 'ai-cost-usage', 'network'];
   const results = [];
   for (const width of [320, 640]) {
@@ -342,6 +365,7 @@ async function verifySceneSizing(client) {
           throw Error('Resized scene did not paint');
         };
         const measure=async()=>{
+          await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
           const canvas=await waitForPaint(),s=scene.getBoundingClientRect(),g=graphic.getBoundingClientRect();
           const button=panel.querySelector('[aria-pressed]').getBoundingClientRect();
           const svg=scene.querySelector('svg'),matrix=svg.getScreenCTM();
@@ -362,14 +386,33 @@ async function verifySceneSizing(client) {
           graphic.style.aspectRatio='5 / 3';scene.style.inset=anchors.style.inset='0';
           const baseline=await measure();
           graphic.style.removeProperty('aspect-ratio');scene.style.removeProperty('inset');anchors.style.removeProperty('inset');
-          return {baseline,enlarged:await measure()};
+          const enlarged=await measure();
+          let motion=null;
+          if(['network','frost-awareness'].includes(${JSON.stringify(id)})){
+            window.dispatchEvent(new CustomEvent('snfx-visual-mode-change',{detail:'balanced'}));
+            const canvas=await waitForPaint(),context=canvas.getContext('2d');
+            await new Promise(resolve=>setTimeout(resolve,250));
+            const before=context.getImageData(0,0,canvas.width,canvas.height).data;
+            await new Promise(resolve=>setTimeout(resolve,600));
+            const after=context.getImageData(0,0,canvas.width,canvas.height).data;
+            let visible=0,changed=0;
+            for(let y=0;y<canvas.height;y++)for(let x=0;x<canvas.width;x++){
+              if(Math.hypot((x-canvas.width/2)/canvas.width,(y-canvas.height/2)/canvas.height)<.24)continue;
+              const i=(y*canvas.width+x)*4;
+              if(after[i+3]>80)visible++;
+              if(Math.abs(after[i+3]-before[i+3])>40)changed++;
+            }
+            motion={visible,changed};
+            window.dispatchEvent(new CustomEvent('snfx-visual-mode-change',{detail:'eco'}));
+          }
+          return {baseline,enlarged,motion};
         }finally{widget.destroy();panel.remove();}
       })()`);
       const check = ({ baseline, enlarged }) => {
         const factor = enlargedIds.includes(id) ? 1.25 : 1;
         for (const dimension of ['width', 'height']) {
           assert(Math.abs(enlarged[dimension] / baseline[dimension] - factor) < .005,
-            `${id} ${width}px: scene ${dimension} must scale by ${factor}`);
+            `${id} ${width}px: scene ${dimension} must scale by ${factor}: ${JSON.stringify({baseline,enlarged})}`);
         }
         for (const key of ['graphicWidth', 'metricSize', 'buttonWidth', 'buttonHeight']) {
           assert.equal(enlarged[key], baseline[key], `${id}: ${key} must stay unchanged`);
@@ -378,11 +421,15 @@ async function verifySceneSizing(client) {
         assert(baseline.painted && enlarged.painted, `${id}: measure rendered visuals, not empty canvases`);
       };
       check(result);
+      if (result.motion) {
+        assert(result.motion.visible >= 150, `${id} ${width}px: particles must be clearly visible outside the core: ${JSON.stringify(result.motion)}`);
+        assert(result.motion.changed >= 150, `${id} ${width}px: substantial visible motion within 600ms: ${JSON.stringify(result.motion)}`);
+      }
       if (enlargedIds.includes(id)) {
         assert.throws(() => check({ baseline: result.baseline, enlarged: result.baseline }),
           /must scale/, 'CONTROL: unchanged visuals must fail the size requirement');
       }
-      results.push({ id, width, widthRatio: result.enlarged.width / result.baseline.width,
+      results.push({ id, width, motion: result.motion, widthRatio: result.enlarged.width / result.baseline.width,
         heightRatio: result.enlarged.height / result.baseline.height });
     }
   }
@@ -477,6 +524,15 @@ async function main() {
       await client.send('Page.navigate', { url: base });
       await client.wait('document.querySelectorAll(".frost-control-widget").length === 5', 'real widget fixture');
       console.log(JSON.stringify({ passed: true, refinements: await verifyRefinements(client, capture) }, null, 2));
+      return;
+    }
+    if (process.env.CONTROL_WIDGET_PRESENTATION_ONLY === 'true') {
+      await client.send('Page.navigate', { url: base });
+      await client.wait('document.querySelectorAll(".frost-control-widget").length === 5', 'real widget fixture');
+      const sceneSizing = await verifySceneSizing(client);
+      const refinements = await verifyRefinements(client, capture);
+      const visuals = await verifyVisuals();
+      console.log(JSON.stringify({ passed: true, sceneSizing, refinements, visuals }, null, 2));
       return;
     }
     await client.send('Page.navigate', { url: base + '?baseline=1' });
@@ -669,7 +725,7 @@ async function main() {
           return {id:root.dataset.kind,width:panel.getBoundingClientRect().width,
             metrics:metrics.length,sceneWidth:graphic.width,
             overlap:metrics.some(x=>overlap(x.getBoundingClientRect(),graphic)),
-            noteOverlap:overlap(root.querySelector('.frost-control-visual-note').getBoundingClientRect(),graphic),
+            noteOverlap:!!root.querySelector('.frost-control-visual-note') && overlap(root.querySelector('.frost-control-visual-note').getBoundingClientRect(),graphic),
             overflow:metrics.some(x=>x.scrollWidth>x.clientWidth+1),
             icons:[...root.querySelectorAll('.frost-control-toolbar button')].every(x=>x.querySelector('svg') && x.getAttribute('aria-label'))};
         });
@@ -789,6 +845,7 @@ async function main() {
       await client.evaluate(`document.querySelector('[data-widget-id="${id}"]').scrollIntoView({block:'center'})`);
       await client.wait(`document.querySelector('[data-widget-id="${id}"] .frost-control-motion').textContent.startsWith('Motion active')
         && !!document.querySelector('[data-widget-id="${id}"] .frost-control-canvas')`, id + ' reports effective animated mode');
+      if (id === 'audi') assert.equal(await client.evaluate(`document.querySelector('[data-widget-id="audi"] .frost-control-motion').hidden`), true);
       const before = await client.evaluate(`document.querySelector('[data-widget-id="${id}"] .frost-control-canvas').toDataURL()`);
       await client.wait(`document.querySelector('[data-widget-id="${id}"] .frost-control-canvas').toDataURL()!==${JSON.stringify(before)}`,
         id + ' actually changes painted pixels');
