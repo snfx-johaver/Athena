@@ -836,7 +836,7 @@
       const host = document.getElementById('communication-admin');
       if (host && !host.dataset.mounting) {
         host.dataset.mounting = 'true';
-        import('/js/communication/admin.js?v=4').then(module => module.mountCommunicationAdmin(host, {
+        import('/js/communication/admin.js?v=5').then(module => module.mountCommunicationAdmin(host, {
           headers: async refresh => { if (refresh || !csrfToken) await fetchCsrf(); return headers(); },
           createHelp: createAdminHelp, initHelp: initAdminHelp,
         })).catch(error => {

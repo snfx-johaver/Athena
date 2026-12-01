@@ -174,7 +174,7 @@ collections require an explicitly configured exact `addressBookUrl` in the share
 account configuration; no speculative address-book management UI is added.
 Resource URLs cannot leave that collection. Weak ETags make existing Apple
 contacts view-only. Unknown vCard properties and grouped labels are retained
-during unrelated edits. Mail, Calendar and site Sign in with Apple are separate
+during unrelated edits. Mail and Calendar are separate
 shared capabilities owned by the account/Apple integration, not claimed here.
 
 ## MOVE safety and uncertainty

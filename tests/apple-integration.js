@@ -3,8 +3,8 @@
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const { createCommunicationAccounts, createAccountsRouter, CONSUMER_TENANT } = require('../lib/communicationAccounts');
-const { createAppleAuthRouter, createOidcVerifier, createAppleClientSecret, sanitizeAppleAuth,
-  getPublicAppleAuthSettings, createAppleSessionGate, linkAppleIdentity } = require('../lib/appleAuth');
+const { createOidcVerifier } = require('../lib/providerOidc');
+const { createAccountSessionGate } = require('../lib/adminAccounts');
 const { createAppleCalendarClient, createAppleCalendarAdapter, icloudUrl, parseMultistatus, projectEvents } = require('../lib/communicationAppleCalendar');
 const ICAL = require('ical.js');
 
@@ -12,16 +12,15 @@ let passed = 0;
 const tests = [];
 const test = (name, fn) => tests.push({ name, fn });
 const rsa = crypto.generateKeyPairSync('rsa', { modulusLength: 2048 });
-const ec = crypto.generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const jwk = { ...rsa.publicKey.export({ format: 'jwk' }), kid: 'fixture-key', alg: 'RS256', use: 'sig' };
 const NOW = 1800000000000;
-const issuer = 'https://appleid.apple.com';
+const issuer = 'https://identity.example';
 const b64 = value => Buffer.from(JSON.stringify(value)).toString('base64url');
 function jwt(claims, header = {}) {
   const body = b64({ alg: 'RS256', kid: jwk.kid, ...header }) + '.' + b64(claims);
   return body + '.' + crypto.sign('RSA-SHA256', Buffer.from(body), rsa.privateKey).toString('base64url');
 }
-const claims = extra => ({ iss: issuer, sub: 'apple-subject', aud: 'example.athena.web',
+const claims = extra => ({ iss: issuer, sub: 'provider-subject', aud: 'fixture-provider-client',
   iat: NOW / 1000, exp: NOW / 1000 + 300, nonce: 'nonce-fixture', ...extra });
 const json = value => new Response(JSON.stringify(value), { headers: { 'Content-Type': 'application/json' } });
 const missingNetwork = async url => { throw new Error('Unexpected provider request: ' + url); };
@@ -58,8 +57,6 @@ function fixtureHub(fetchImpl = missingNetwork, options = {}) {
 }
 const appleInput = { label: 'Fixture iCloud', capabilities: ['calendar', 'contacts', 'mail'],
   apple: { username: 'fixture@icloud.com', password: 'aaaa-bbbb-cccc-dddd' } };
-const appleConfig = { enabled: true, clientId: 'example.athena.web', teamId: 'ABCDEFGHIJ', keyId: 'KLMNOPQRST',
-  privateKey: ec.privateKey.export({ type: 'pkcs8', format: 'pem' }), redirectUri: 'https://athena.example/api/auth/apple/callback' };
 
 test('missing or unsuitable OAuth origins preserve non-OAuth accounts and reject browser consent before network access', async () => {
   for (const canonicalOrigin of [undefined, '', 'not-an-origin', 'http://athena.example', 'https://athena.example/path']) {
@@ -76,26 +73,12 @@ test('missing or unsuitable OAuth origins preserve non-OAuth accounts and reject
   }
 });
 
-test('Apple client secret is ES256 P-256, short-lived, and bound to Services ID and Apple', () => {
-  const token = createAppleClientSecret(appleConfig, NOW);
-  const [head, body, signature] = token.split('.');
-  assert.equal(JSON.parse(Buffer.from(head, 'base64url')).alg, 'ES256');
-  const values = JSON.parse(Buffer.from(body, 'base64url'));
-  assert.equal(values.iss, appleConfig.teamId);
-  assert.equal(values.sub, appleConfig.clientId);
-  assert.equal(values.aud, issuer);
-  assert.equal(values.exp - values.iat, 300);
-  assert.equal(crypto.verify('sha256', Buffer.from(head + '.' + body),
-    { key: ec.publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(signature, 'base64url')), true);
-  assert.throws(() => createAppleClientSecret({ ...appleConfig, privateKey: rsa.privateKey.export({ format: 'pem', type: 'pkcs8' }) }, NOW));
-});
-
 test('OIDC verifies signature and mandatory nonce, issuer, audience, expiry and signing algorithm', async () => {
   let requests = 0;
   const verify = createOidcVerifier({ fetchImpl: async () => { requests++; return json({ keys: [jwk] }); }, now: () => NOW });
-  const options = { audience: appleConfig.clientId, issuer, jwksUri: issuer + '/auth/keys', nonce: 'nonce-fixture' };
-  assert.equal((await verify(jwt(claims()), options)).sub, 'apple-subject');
-  for (const extra of [{ nonce: 'wrong' }, { iss: 'https://evil.example' }, { aud: ['example.athena.web', 'evil'] },
+  const options = { audience: 'fixture-provider-client', issuer, jwksUri: issuer + '/auth/keys', nonce: 'nonce-fixture' };
+  assert.equal((await verify(jwt(claims()), options)).sub, 'provider-subject');
+  for (const extra of [{ nonce: 'wrong' }, { iss: 'https://evil.example' }, { aud: ['fixture-provider-client', 'evil'] },
     { exp: NOW / 1000 }, { exp: undefined }, { iat: undefined }, { iat: NOW / 1000 + 120 }, { sub: '' }]) {
     await assert.rejects(verify(jwt(claims(extra)), options));
   }
@@ -105,16 +88,6 @@ test('OIDC verifies signature and mandatory nonce, issuer, audience, expiry and 
   parts[2] = crypto.sign('sha256', Buffer.from(parts[0] + '.' + parts[1]), other.privateKey).toString('base64url');
   await assert.rejects(verify(parts.join('.'), options));
   assert.equal(requests, 1, 'cached keys do not bypass cryptographic or claim checks');
-});
-
-test('Apple auth config cannot silently enable incomplete config or expose private key', () => {
-  const integrations = sanitizeAppleAuth({}, { appleEnabled: true, appleClientId: appleConfig.clientId,
-    appleTeamId: appleConfig.teamId, appleKeyId: appleConfig.keyId, applePrivateKey: appleConfig.privateKey,
-    appleRedirectUri: appleConfig.redirectUri });
-  assert.deepEqual(getPublicAppleAuthSettings({ integrations }), { appleEnabled: true });
-  assert.deepEqual(getPublicAppleAuthSettings({ integrations: {} }), { appleEnabled: false });
-  assert.throws(() => sanitizeAppleAuth({}, { appleEnabled: true }));
-  assert.throws(() => sanitizeAppleAuth({}, { appleAccountLinks: [{ subject: 'same', username: 'a' }, { subject: 'same', username: 'b' }] }));
 });
 
 test('hub persists only encrypted secrets and returns strict public projections', async () => {
@@ -363,9 +336,6 @@ test('grouped Admin UI reuses a discovered application and completes explicit de
   });
   const fs = require('node:fs');
   const raw = fs.readFileSync(require('node:path').join(__dirname, '..', 'public', 'js', 'communication', 'accountsAdmin.js'), 'utf8');
-  const dependency = raw.match(/import\('\.\/appleAdmin\.js\?v=\d+'\)/)?.[0];
-  assert.ok(dependency, 'test substitution targets only the unrelated child component');
-  const stub = 'data:text/javascript,' + encodeURIComponent('export async function mountAppleAuthAdmin(){return {stop(){}}}');
   const identityUrl = 'data:text/javascript;base64,' + Buffer.from(fs.readFileSync(
     require('node:path').join(__dirname, '..', 'public', 'js', 'frost', 'identity.js'), 'utf8')).toString('base64');
   const iconsUrl = 'data:text/javascript;base64,' + Buffer.from(fs.readFileSync(
@@ -373,7 +343,7 @@ test('grouped Admin UI reuses a discovered application and completes explicit de
   const uiUrl = 'data:text/javascript;base64,' + Buffer.from(fs.readFileSync(
     require('node:path').join(__dirname, '..', 'public', 'js', 'communication', 'adminUi.js'), 'utf8')
     .replace(/'\.\.\/frost\/widgetIcons\.js\?v=\d+'/, JSON.stringify(iconsUrl))).toString('base64');
-  const source = raw.replace(dependency, `import(${JSON.stringify(stub)})`)
+  const source = raw
     .replace(/'\.\/adminUi\.js\?v=\d+'/, JSON.stringify(uiUrl))
     .replace(/'\.\.\/frost\/identity\.js\?v=\d+'/, JSON.stringify(identityUrl));
   const { mountAccountsAdmin } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
@@ -381,6 +351,8 @@ test('grouped Admin UI reuses a discovered application and completes explicit de
   const view = await mountAccountsAdmin(host, { headers: async () => ({ 'X-CSRF-Token': 'fixture-csrf' }),
     window: { location: { assign() { assert.fail('device flow must not replace the Admin page'); } } },
     fetch: async (url, options) => {
+      assert.equal(url.startsWith('/api/admin/communication/accounts'), true,
+        'provider setup must not request website authentication settings');
       if (options.method !== 'GET') assert.equal(options.headers['X-CSRF-Token'], 'fixture-csrf');
       if (url.endsWith('/providers/microsoft')) {
         assert.deepEqual(JSON.parse(options.body), { sourceId: 'athena-microsoft-signin' });
@@ -423,7 +395,7 @@ test('grouped Admin UI reuses a discovered application and completes explicit de
   view.stop();
 });
 
-test('Apple website private key uses the existing encrypted integration secret mechanism', () => {
+test('retired Apple website credentials remain encrypted if present in legacy settings', () => {
   const { protectSettings, runtimeSettings } = require('../lib/instanceSettingsPersistence');
   const saved = new Map();
   const cipher = { isEncrypted: value => String(value).startsWith('enc:'),
@@ -432,10 +404,11 @@ test('Apple website private key uses the existing encrypted integration secret m
       saved.set(envelope, value);
       return envelope;
     }, decrypt: value => saved.get(value) };
-  const result = protectSettings({ integrations: { applePrivateKey: appleConfig.privateKey, appleEnabled: true } }, cipher);
+  const privateKey = crypto.randomBytes(32).toString('hex');
+  const result = protectSettings({ integrations: { applePrivateKey: privateKey } }, cipher);
   assert.equal(result.settings.integrations.applePrivateKey, undefined);
   assert.equal(cipher.isEncrypted(result.secrets.applePrivateKey), true);
-  assert.equal(runtimeSettings(result.settings, result.secrets, cipher).integrations.applePrivateKey, appleConfig.privateKey);
+  assert.equal(runtimeSettings(result.settings, result.secrets, cipher).integrations.applePrivateKey, privateKey);
 });
 
 test('Apple password preservation, target changes, unsupported services and disable/revoke fail closed', async () => {
@@ -870,93 +843,43 @@ async function invoke(handlers, req) {
   return output;
 }
 
-test('Site Apple sign-in never email-links a private relay token and consumes callback state', async () => {
-  const integrations = { appleEnabled: true, appleClientId: appleConfig.clientId, appleTeamId: appleConfig.teamId,
-    appleKeyId: appleConfig.keyId, applePrivateKey: appleConfig.privateKey, appleRedirectUri: appleConfig.redirectUri };
-  const req = { body: {}, query: {}, session: { save: callback => callback() } };
-  let sessions = 0, lookups = 0;
-  const next = (_req, _res, callback) => callback();
-  const router = createAppleAuthRouter({ getSettings: () => ({ integrations }), users: {
-    getByUsername: async () => { lookups++; return { id: 1, username: 'admin' }; },
-  }, limiter: next, verifyCsrf: next, now: () => NOW, establishSession: async () => { sessions++; },
-  fetchImpl: async url => url.endsWith('/keys') ? json({ keys: [jwk] }) : json({
-    id_token: jwt(claims({ nonce: req.session.appleAuth?.nonce || req.usedNonce,
-      email: 'relay@privaterelay.appleid.com', email_verified: true })),
-  }) });
-  const start = await invoke(routeHandlers(router, 'post', '/start'), req);
-  assert.equal(new URL(start.body.url).searchParams.get('response_mode'), 'query');
-  assert.equal(new URL(start.body.url).searchParams.has('scope'), false);
-  req.query = { state: req.session.appleAuth.state, code: 'fixture-code' };
-  req.usedNonce = req.session.appleAuth.nonce;
-  const callback = await invoke(routeHandlers(router, 'get', '/callback'), req);
-  assert.equal(callback.statusCode, 403);
-  assert.equal(sessions, 0);
-  assert.equal(lookups, 0, 'email cannot select an Athena user');
-  assert.equal(req.session.appleAuth, undefined);
-  const replay = await invoke(routeHandlers(router, 'get', '/callback'), req);
-  assert.equal(replay.statusCode, 401);
-});
-
-test('Site Apple sign-in establishes existing account session only from explicit verified subject binding', async () => {
-  const user = { id: 1, username: 'admin', must_change_credentials: false, credential_version: 2 };
-  const integrations = { appleEnabled: true, appleClientId: appleConfig.clientId, appleTeamId: appleConfig.teamId,
-    appleKeyId: appleConfig.keyId, applePrivateKey: appleConfig.privateKey, appleRedirectUri: appleConfig.redirectUri,
-    appleAccountLinks: [{ subject: 'apple-subject', username: 'admin' }] };
-  const req = { body: {}, query: {}, session: { save: callback => callback() } };
-  const next = (_req, _res, callback) => callback();
-  let established = false;
-  const router = createAppleAuthRouter({ getSettings: () => ({ integrations }), users: {
-    getByUsername: async username => username === user.username ? user : null,
-  }, limiter: next, verifyCsrf: next, now: () => NOW, establishSession: async (_req, selected, strong) => {
-    assert.equal(selected, user); assert.equal(strong, false); established = true;
-  }, fetchImpl: async url => url.endsWith('/keys') ? json({ keys: [jwk] }) : json({
-    id_token: jwt(claims({ nonce: req.usedNonce, email: 'untrusted@example.invalid' })),
-  }) });
-  await invoke(routeHandlers(router, 'post', '/start'), req);
-  req.query = { state: req.session.appleAuth.state, code: 'fixture-code' };
-  req.usedNonce = req.session.appleAuth.nonce;
-  const output = await invoke(routeHandlers(router, 'get', '/callback'), req);
-  assert.equal(output.redirect, '/admin/');
-  assert.equal(established, true);
-  assert.deepEqual(req.session.appleIdentity, { issuer, subject: 'apple-subject' });
-});
-
-test('Apple subject linking refuses reassignment and live Apple sessions observe disable/unlink', () => {
-  const initial = linkAppleIdentity({}, { subject: 'apple-subject', username: 'admin' });
-  assert.throws(() => linkAppleIdentity(initial, { subject: 'apple-subject', username: 'another' }), /already linked/);
-  let integrations = { ...initial, appleEnabled: true };
-  const gate = createAppleSessionGate({ getSettings: () => ({ integrations }) });
-  let destroyed = false, admitted = false, status;
-  const req = { session: { username: 'admin', appleIdentity: { issuer, subject: 'apple-subject' },
-    destroy: () => { destroyed = true; } } };
-  const res = { status(value) { status = value; return this; }, json() {} };
-  gate(req, res, () => { admitted = true; });
-  assert.equal(admitted, true);
-  integrations = { ...integrations, appleAccountLinks: [] };
-  admitted = false;
-  gate(req, res, () => { admitted = true; });
-  assert.equal(admitted, false); assert.equal(destroyed, true); assert.equal(status, 401);
-});
-
-test('Apple login initialization distinguishes normal opt-out from safely reported configuration failures', async () => {
-  const vm = require('node:vm');
+test('Apple integration exposes Communication setup, not Athena website authentication', () => {
   const fs = require('node:fs');
   const path = require('node:path');
-  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'apple-auth.js'), 'utf8');
-  for (const mode of ['disabled', 'network-failure', 'invalid-config']) {
-    const warnings = [];
-    const button = { hidden: false, addEventListener() {} };
-    const context = { document: { readyState: 'complete', querySelectorAll: () => [button] },
-      console: { warn: (...values) => warnings.push(values.join(' ')) },
-      fetch: async () => {
-        if (mode === 'network-failure') throw new Error('fixture-private-value');
-        return { ok: true, json: async () => mode === 'disabled' ? { appleEnabled: false } : {} };
-      } };
-    vm.runInNewContext(source, context);
-    await new Promise(resolve => setImmediate(resolve));
-    assert.equal(button.hidden, true);
-    assert.equal(warnings.length, mode === 'disabled' ? 0 : 1);
-    assert.equal(warnings.some(warning => warning.includes('fixture-private-value')), false);
+  for (const page of ['index.html', 'admin/index.html']) {
+    const html = fs.readFileSync(path.join(__dirname, '..', 'public', page), 'utf8');
+    assert.doesNotMatch(html, /data-apple-login|apple-auth\.js|Sign in with Apple/i);
+    assert.match(html, /Sign in with Microsoft/);
+    assert.match(html, /Sign in with a passkey/);
+  }
+  const server = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  assert.doesNotMatch(server, /app\.use\(['"]\/api\/auth\/apple|app\.use\(['"]\/api\/admin\/communication\/apple-auth/);
+});
+
+test('retired Apple website sessions are rejected without affecting local or Microsoft sessions', async () => {
+  const gate = createAccountSessionGate({
+    getByUsername: async () => ({ id: 'fixture', credential_version: 0, must_change_credentials: false }),
+  });
+  for (const identity of ['apple', 'local', 'microsoft', 'anonymous']) {
+    let destroyed = false, admitted = false;
+    const req = { session: {
+      ...(identity === 'anonymous' ? {} : { authenticated: true }),
+      ...(identity === 'local' ? { userId: 'admin:fixture', username: 'fixture' } : {}),
+      ...(identity === 'apple' ? { userId: 'admin:fixture',
+        appleIdentity: { issuer: 'https://appleid.apple.com', subject: 'fixture' } } : {}),
+      ...(identity === 'microsoft' ? { userId: 'microsoft:fixture' } : {}),
+      destroy: () => { destroyed = true; },
+    } };
+    const result = { statusCode: 200 };
+    const res = {
+      status(value) { result.statusCode = value; return this; },
+      json(value) { result.body = value; },
+    };
+    await gate(req, res, () => { admitted = true; });
+    assert.equal(destroyed, identity === 'apple');
+    assert.equal(admitted, identity !== 'apple');
+    assert.equal(result.statusCode, identity === 'apple' ? 401 : 200);
+    if (identity === 'apple') assert.match(result.body.error, /Communication services only/);
   }
 });
 (async () => {
