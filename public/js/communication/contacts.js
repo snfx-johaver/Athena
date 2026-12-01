@@ -84,11 +84,11 @@ export function createContactsView(options = {}) {
     if (change) result.addEventListener('change', change);
     return result;
   }
-  const previous = button('Previous', pagination, () => { state.page--; render(); });
+  const previous = iconButton('Previous', 'previous', pagination, () => { state.page--; render(); });
   const pageStatus = node('span', '', pagination);
   pageStatus.setAttribute('role', 'status');
   pageStatus.setAttribute('aria-live', 'polite');
-  const next = button('Next', pagination, () => { state.page++; render(); });
+  const next = iconButton('Next', 'next', pagination, () => { state.page++; render(); });
   previous.disabled = true; next.disabled = true;
   async function request(body) {
     if (options.request) return options.request(body, { signal: controller?.signal });

@@ -537,7 +537,7 @@ test('Contacts pages use the exact size menu, page globally sorted provider resu
       continuation: !body.continuation && contacts.length > 120 ? 'second-page' : '' };
   } });
   dom.document.body.append(view.element); await view.start();
-  const find = label => view.element.querySelectorAll('button').find(button => button.textContent === label);
+  const find = label => view.element.querySelectorAll('button').find(button => button.textContent === label || button.getAttribute('aria-label') === label);
   const size = () => view.element.querySelectorAll('label').find(label => label.querySelector('span')?.textContent === 'Items per page').querySelector('select');
   const visible = () => view.element.querySelector('tbody').children;
   assert.deepEqual(size().options.map(option => option.value), ['20', '50', '100', '150', '200']);
