@@ -84,7 +84,7 @@ function fixture(threeFactory) {
   }
   class Observer {
     constructor(callback) { this.callback = callback; observers.push(this); }
-    observe() {}
+    observe(target) { (this.targets ||= []).push(target); }
     disconnect() { this.disconnected = true; }
   }
   const orb = element();
@@ -292,6 +292,7 @@ check('enlarged overlapping centerpiece remains bounded by available panel width
 check('corner keeps the full-size visible core instead of shrinking the rendered artwork', () => {
   const corner = fixture();
   corner.panel.classList.remove('open');
+  corner.orb.clientWidth = 216;
   const bounds = corner.hologramBounds(200, 'corner');
   assert.equal(bounds.width, 200);
   assert.equal(bounds.height, 176);
@@ -309,12 +310,29 @@ check('corner keeps the full-size visible core instead of shrinking the rendered
     readState: () => ({ name: 'idle', muted: true }), isIdleStatus: () => true,
   });
   assert.ok(handle);
-  assert.equal(corner.orb.children[0].style.width, '312px');
+  assert.equal(corner.orb.children[0].style.width, '216px',
+    'Reserve the rest of the corner widget width for its controls');
   assert.equal(corner.orb.children[0].style.height, '176px');
+  corner.orb.clientWidth = 152;
+  corner.observers.find(observer => observer.targets?.includes(corner.orb)).callback();
+  assert.equal(corner.orb.children[0].style.width, '152px',
+    'Resize the artwork to its own column on narrow viewports');
   assert.equal(corner.panel.classList.contains('frost-hologram-mounted'), true);
   handle.dispose();
   assert.equal(corner.panel.classList.contains('frost-hologram-mounted'), false);
   assert.ok(corner.observers.every(observer => observer.disconnected));
+});
+check('corner bounds include the controls and keep the wake label above the bottom edge', () => {
+  const launcher = css.match(/\.frost-orb\.frost-hologram-mounted\s*\{([^}]+)\}/)[1];
+  assert.match(launcher, /bottom:\s*max\(8px, env\(safe-area-inset-bottom, 0px\)\)/);
+  assert.match(launcher, /left:\s*max\(8px, env\(safe-area-inset-left, 0px\)\)/);
+  assert.match(launcher, /max-width:\s*calc\(100vw - max\(8px, env\(safe-area-inset-left, 0px\)\) - max\(8px, env\(safe-area-inset-right, 0px\)\)\)/);
+  assert.match(css, /\.frost-orb\.frost-hologram-mounted \.frost-orb-cloud\s*\{[^}]*width:\s*calc\(100% - 72px\)/);
+  assert.match(css, /\.frost-orb\.frost-hologram-mounted \.frost-mute-btn\.frost-mic-mute\s*\{[^}]*left:\s*calc\(100% \+ 40px\)/);
+  const label = css.match(/\.frost-orb\.frost-hologram-mounted \.frost-orb-label\s*\{([^}]+)\}/)[1];
+  assert.match(label, /bottom:\s*100%/);
+  assert.match(label, /max-width:\s*100%/);
+  assert.match(label, /overflow-wrap:\s*anywhere/);
 });
 check('state colors and intensity ease continuously at any frame rate', () => {
   assert.equal(f.smoothState(0, 1, 0), 0);

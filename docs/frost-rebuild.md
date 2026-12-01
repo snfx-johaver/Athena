@@ -123,9 +123,11 @@ microphone capture; voice turns retain their own playback to avoid duplicates.
 Separate microphone and speaker mute controls sit beside the avatar, not in the
 composer. Speaker mute persists in this browser and silences active and future
 HTTP and realtime Frost playback without changing microphone state. The paired
-controls share the same circular style and sit about one centimetre farther
-right than the former microphone-only control. The
-homepage wake label is out of flow so appearing text cannot move the avatar.
+controls share the same circular style. The homepage launcher reserves space
+for both controls inside its viewport-bounded width and sits 8px from the
+bottom-left edges, or farther inward where device safe areas require it. The
+homepage wake label wraps above the launcher, out of flow so appearing text
+cannot move the avatar or extend below the screen.
 The mounted homepage hologram retains the chat renderer's 176px height (about
 96px of visible shell), not merely a 96px hidden legacy wrapper. The native
 conversation drawer is constructed only after authenticated configuration loads,
