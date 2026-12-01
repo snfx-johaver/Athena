@@ -337,7 +337,7 @@ async function verifySceneSizing(client) {
   await client.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
   const enlargedIds = ['frost-awareness', 'ai-cost-usage', 'network'];
   const results = [];
-  for (const width of [320, 640]) {
+  for (const width of [280, 320, 640]) {
     await client.send('Emulation.setDeviceMetricsOverride', {
       width: width === 320 ? 390 : 1920, height: 1200, deviceScaleFactor: 1, mobile: width === 320,
     });
@@ -355,6 +355,10 @@ async function verifySceneSizing(client) {
         const graphic=panel.querySelector('.frost-control-graphic');
         const scene=panel.querySelector('.frost-control-scene');
         const anchors=panel.querySelector('.frost-control-anchors');
+        const composition=panel.querySelector('.frost-control-composition');
+        for(const element of [scene,anchors,graphic,composition])element.style.transitionProperty='none';
+        const savedTheme=document.documentElement.dataset.theme;
+        const savedScale=document.documentElement.style.getPropertyValue('--site-font-scale');
         const waitForPaint=async()=>{
           for(let i=0;i<100;i++){
             const canvas=scene.querySelector('canvas');
@@ -377,16 +381,44 @@ async function verifySceneSizing(client) {
               &&point.x>=g.left&&point.x<=g.right&&point.y>=g.top&&point.y<=g.bottom;
           });
           const pixels=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+          const overlaps=(a,b)=>a.left<b.right-1&&b.left<a.right-1&&a.top<b.bottom-1&&b.top<a.bottom-1;
           return {width:s.width,height:s.height,graphicWidth:g.width,aligned,
+            contained:s.left>=g.left-.5&&s.right<=g.right+.5&&s.top>=g.top-.5&&s.bottom<=g.bottom+.5,
+            overlap:[...panel.querySelectorAll('.frost-control-metric, .frost-control-primary, .frost-control-briefing')]
+              .some(element=>overlaps(element.getBoundingClientRect(),s)),
             metricSize:getComputedStyle(panel.querySelector('.frost-control-metric dd')).fontSize,
             buttonWidth:button.width,buttonHeight:button.height,
             painted:pixels.some((value,index)=>index%4===3&&value>30)};
         };
         try{
-          graphic.style.aspectRatio='5 / 3';scene.style.inset=anchors.style.inset='0';
+          composition.style.gridTemplateColumns='minmax(0,.8fr) minmax(0,${width >= 542 ? 1.7 : 1.4}fr) minmax(0,.8fr)';
           const baseline=await measure();
-          graphic.style.removeProperty('aspect-ratio');scene.style.removeProperty('inset');anchors.style.removeProperty('inset');
+          composition.style.removeProperty('grid-template-columns');
           const enlarged=await measure();
+          const layouts=[];
+          for(const theme of ['dark','light'])for(const scale of [1,1.5]){
+            document.documentElement.dataset.theme=theme;document.documentElement.style.setProperty('--site-font-scale',scale);
+            const layout=await measure();
+            const typography=[...panel.querySelectorAll('.frost-control-metric dt, .frost-control-metric dd, .frost-control-primary')].map(element=>{
+              element.style.transition='none';
+              const actual=parseFloat(getComputedStyle(element).fontSize);
+              element.style.fontSize='max(var(--site-min-font-size),var(--widget-'+(element.tagName==='DT'?'secondary':'text')+'-size))';
+              const original=parseFloat(getComputedStyle(element).fontSize);
+              element.style.removeProperty('font-size');
+              element.style.removeProperty('transition');
+              const reduced=${JSON.stringify(id)}!=='autonomous-actions'&&
+                (!element.classList.contains('frost-control-primary')||['ai-cost-usage','audi'].includes(${JSON.stringify(id)}));
+              return {tag:element.tagName,actual,expected:original-(reduced?2*96/72*scale:0)};
+            });
+            layouts.push({...layout,theme,scale,typography});
+          }
+          if(savedScale)document.documentElement.style.setProperty('--site-font-scale',savedScale);
+          else document.documentElement.style.removeProperty('--site-font-scale');
+          if(savedTheme)document.documentElement.dataset.theme=savedTheme;
+          else delete document.documentElement.dataset.theme;
+          scene.style.inset=anchors.style.inset='0 -12.5%';
+          const clipped=await measure();
+          scene.style.removeProperty('inset');anchors.style.removeProperty('inset');
           let motion=null;
           if(['network','frost-awareness'].includes(${JSON.stringify(id)})){
             window.dispatchEvent(new CustomEvent('snfx-visual-mode-change',{detail:'balanced'}));
@@ -405,8 +437,14 @@ async function verifySceneSizing(client) {
             motion={visible,changed};
             window.dispatchEvent(new CustomEvent('snfx-visual-mode-change',{detail:'eco'}));
           }
-          return {baseline,enlarged,motion};
-        }finally{widget.destroy();panel.remove();}
+          return {baseline,enlarged,layouts,clipped,motion};
+        }finally{
+          widget.destroy();panel.remove();
+          if(savedScale)document.documentElement.style.setProperty('--site-font-scale',savedScale);
+          else document.documentElement.style.removeProperty('--site-font-scale');
+          if(savedTheme)document.documentElement.dataset.theme=savedTheme;
+          else delete document.documentElement.dataset.theme;
+        }
       })()`);
       const check = ({ baseline, enlarged }) => {
         const factor = enlargedIds.includes(id) ? 1.25 : 1;
@@ -414,13 +452,26 @@ async function verifySceneSizing(client) {
           assert(Math.abs(enlarged[dimension] / baseline[dimension] - factor) < .005,
             `${id} ${width}px: scene ${dimension} must scale by ${factor}: ${JSON.stringify({baseline,enlarged})}`);
         }
-        for (const key of ['graphicWidth', 'metricSize', 'buttonWidth', 'buttonHeight']) {
+        for (const key of ['metricSize', 'buttonWidth', 'buttonHeight']) {
           assert.equal(enlarged[key], baseline[key], `${id}: ${key} must stay unchanged`);
         }
         assert(baseline.aligned && enlarged.aligned, `${id}: source nodes and hit targets stay aligned and visible`);
         assert(baseline.painted && enlarged.painted, `${id}: measure rendered visuals, not empty canvases`);
       };
       check(result);
+      const checkLayout = layout => {
+        assert(layout.contained, `${id} ${width}px: the full animation must fit its graphic cell`);
+        assert.equal(layout.overlap, false, `${id} ${width}px: animation must not overlap text`);
+      };
+      for (const layout of result.layouts) {
+        checkLayout(layout);
+        for (const text of layout.typography) {
+          assert(Math.abs(text.actual - text.expected) < .02,
+            `${id} ${width}px ${layout.theme} ${layout.scale}: exact 2pt text reduction: ${JSON.stringify(text)}`);
+        }
+      }
+      assert.throws(() => checkLayout(result.clipped), /full animation/,
+        'CONTROL: overflowing scene bounds must fail even when the canvas paints successfully: '+id+' '+JSON.stringify(result.clipped));
       if (result.motion) {
         assert(result.motion.visible >= 150, `${id} ${width}px: particles must be clearly visible outside the core: ${JSON.stringify(result.motion)}`);
         assert(result.motion.changed >= 150, `${id} ${width}px: substantial visible motion within 600ms: ${JSON.stringify(result.motion)}`);
@@ -517,7 +568,12 @@ async function main() {
     if (process.env.CONTROL_WIDGET_SCENE_SIZE_ONLY === 'true') {
       await client.send('Page.navigate', { url: base });
       await client.wait('document.querySelectorAll(".frost-control-widget").length === 5', 'real widget fixture');
-      console.log(JSON.stringify({ passed: true, sceneSizing: await verifySceneSizing(client) }, null, 2));
+      const sceneSizing = await verifySceneSizing(client);
+      if (directory) {
+        await cardCaptures('dark');
+        await cardCaptures('light');
+      }
+      console.log(JSON.stringify({ passed: true, sceneSizing }, null, 2));
       return;
     }
     if (process.env.CONTROL_WIDGET_REFINEMENTS_ONLY === 'true') {
@@ -591,7 +647,7 @@ async function main() {
         return {
           headings:[...document.querySelectorAll('[data-widget-id] .frost-cc-title, #typography-fixture .frost-cc-title')].map(style),
           primary:[...root.querySelectorAll('.frost-cc-system h3,.frost-cc-github-repo-link,.frost-todo-task-title,.frost-media-result strong,.frost-cc-agent-metric-value,.frost-cc-kv dd')].filter(x=>!x.closest('.frost-cc-agent-briefing')).map(style),
-          controlStatuses:[...document.querySelectorAll('[data-widget-id] .frost-control-primary')].map(style),
+          controlStatuses:[...document.querySelectorAll('[data-widget-id] .frost-control-primary')].map(x=>({...style(x),kind:x.closest('.frost-control-widget').dataset.kind})),
           secondary:[...root.querySelectorAll('.frost-todo-task-copy small,.frost-media-result span,.frost-cc-kv dt,.frost-media-album')].map(style),
           supporting:[...root.querySelectorAll('.frost-request-flow-request,.frost-media-help,.frost-cc-agent-briefing .frost-cc-agent-metric-value')].map(style),
           buttons:[...root.querySelectorAll('.frost-cc-weather-view button,.frost-control-button')].map(style),
@@ -618,6 +674,11 @@ async function main() {
         assert.equal(result.controlStatuses.length, widgetIds.length, 'Measure every mounted control widget status');
         for (const item of result.controlStatuses) {
           for (const key of ['family', 'size', 'weight', 'style', 'line', 'tracking', 'transform']) {
+            if (['ai-cost-usage', 'audi'].includes(item.kind) && ['size', 'line'].includes(key)) {
+              const expected = (13 - 2 * 96 / 72) * (key === 'line' ? 1.5 : 1);
+              assert(Math.abs(parseFloat(item[key]) - expected) < .02, 'Cost and battery totals are 2pt smaller: ' + key);
+              continue;
+            }
             assert.equal(item[key], result.primary[0][key], 'Control statuses use the shared primary text role: ' + key);
           }
         }
