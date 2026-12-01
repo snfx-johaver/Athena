@@ -5,6 +5,8 @@
   min-width: 0;
 }
 .communication-contacts__toolbar,
+.communication-contacts__pagination,
+.communication-contacts__sort-fields,
 .communication-contacts__footer,
 .communication-contacts__tabs,
 .communication-contacts__repeated {
@@ -15,6 +17,11 @@
   margin-block: .75rem;
 }
 .communication-contacts label { display: grid; gap: .3rem; min-width: 0; }
+.communication-contacts__sorting { flex-basis: 100%; }
+.communication-contacts__sorting summary { cursor: pointer; }
+.communication-contacts__sort-fields > label { flex: 1 1 12rem; }
+.communication-contacts__pagination { align-items: center; justify-content: center; }
+.communication-contacts__pagination[hidden] { display: none; }
 .communication-contacts input,
 .communication-contacts textarea,
 .communication-contacts select,
@@ -31,7 +38,7 @@
 .communication-contacts button:disabled { opacity: .6; cursor: default; }
 .communication-contacts :focus-visible { outline: 2px solid var(--native-accent, var(--accent-color, #8cbcff)); outline-offset: 3px; }
 .communication-contacts__tabs [aria-pressed="true"] { border-color: var(--native-accent, var(--accent-color, #8cbcff)); font-weight: 700; }
-.communication-contacts > div:not(.communication-contacts__overlay) { overflow-x: auto; }
+.communication-contacts__table-scroll { overflow-x: auto; }
 .communication-contacts__table { width: 100%; border-collapse: collapse; }
 .communication-contacts__table th,
 .communication-contacts__table td {

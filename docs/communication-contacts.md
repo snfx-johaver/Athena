@@ -135,8 +135,16 @@ works as the page or a widget with injected OpenClaw request transport. Lifecycl
 methods invalidate late reads and stop/clear abort pending client requests;
 aborted mutations are uncertain, not rolled back. The table searches every
 loaded contact across provider pages, with phrases, exclusions, field predicates,
-field/account/provider filters and sortable columns. Bounded/failed pagination is
-explicitly labeled incomplete. The popup exposes supported Contact info, Work,
+field/account/provider filters and sortable columns. The top toolbar offers
+20, 50, 100, 150 or 200 items per page (default 20), with Previous/Next controls
+and a page indicator below the table. Filtering and sorting apply to all loaded
+contacts before paging; changing filters, page size or sorting returns to page
+one. Refresh clamps a page that no longer exists.
+**Advanced sorting** selects primary and secondary fields with independent
+ascending/descending directions, natural numeric ordering and missing values
+last. Column headings remain synchronized with the primary sort.
+Bounded/failed provider pagination is explicitly labeled incomplete.
+The popup exposes supported Contact info, Work,
 Address, Other and Notes fields and adapts repeated-field labels/cardinality.
 Unsupported controls are omitted, not fake-enabled.
 
@@ -174,7 +182,7 @@ collections require an explicitly configured exact `addressBookUrl` in the share
 account configuration; no speculative address-book management UI is added.
 Resource URLs cannot leave that collection. Weak ETags make existing Apple
 contacts view-only. Unknown vCard properties and grouped labels are retained
-during unrelated edits. Mail, Calendar and site Sign in with Apple are separate
+during unrelated edits. Mail and Calendar are separate
 shared capabilities owned by the account/Apple integration, not claimed here.
 
 ## MOVE safety and uncertainty

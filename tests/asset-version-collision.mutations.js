@@ -126,6 +126,18 @@ const MUTATIONS = [
     /const removedRefs = published\.filter\(r => !clmByKey\.has\(r\.key\)\);/,
     'const removedRefs = [];'],
 
+  ['floor 2C admits stranded targets',
+    /const strandedRemovals = removedRefs\r?\n\s*\.filter\(r => !deleted\.has\(r\.target\) && !claimedTargets\.has\(r\.target\)\)\r?\n\s*\.map\(r => r\.key\);/,
+    'const strandedRemovals = [];'],
+
+  ['floor 2C refuses even deleted targets',
+    /!deleted\.has\(r\.target\) && !claimedTargets\.has\(r\.target\)/,
+    '!claimedTargets.has(r.target)'],
+
+  ['floor 2C refuses even still-referenced targets',
+    /!deleted\.has\(r\.target\) && !claimedTargets\.has\(r\.target\)/,
+    '!deleted.has(r.target)'],
+
   // ---- count parity is still REPORTED, just not obeyed ---------------------
   //
   // It left the verdict; it must not leave the output. A field nobody checks
@@ -193,20 +205,20 @@ const MUTATIONS = [
 
   // ---- the verdict --------------------------------------------------------
   ['the verdict ignores collisions, so a caught collision still reports ok',
-    /const ok = addedAdmissible && removed\.length === 0\r?\n\s*&& backward\.length === 0 && collisions\.length === 0;/,
-    'const ok = addedAdmissible && removed.length === 0 && backward.length === 0;'],
+    /const ok = addedAdmissible && strandedRemovals\.length === 0\r?\n\s*&& backward\.length === 0 && collisions\.length === 0;/,
+    'const ok = addedAdmissible && strandedRemovals.length === 0 && backward.length === 0;'],
 
   ['the verdict ignores unexplained additions',
-    /const ok = addedAdmissible && removed\.length === 0\r?\n\s*&& backward\.length === 0 && collisions\.length === 0;/,
-    'const ok = removed.length === 0 && backward.length === 0 && collisions.length === 0;'],
+    /const ok = addedAdmissible && strandedRemovals\.length === 0\r?\n\s*&& backward\.length === 0 && collisions\.length === 0;/,
+    'const ok = strandedRemovals.length === 0 && backward.length === 0 && collisions.length === 0;'],
 
   ['the verdict ignores removals',
-    /const ok = addedAdmissible && removed\.length === 0\r?\n\s*&& backward\.length === 0 && collisions\.length === 0;/,
+    /const ok = addedAdmissible && strandedRemovals\.length === 0\r?\n\s*&& backward\.length === 0 && collisions\.length === 0;/,
     'const ok = addedAdmissible && backward.length === 0 && collisions.length === 0;'],
 
   ['the verdict ignores backward bumps',
-    /const ok = addedAdmissible && removed\.length === 0\r?\n\s*&& backward\.length === 0 && collisions\.length === 0;/,
-    'const ok = addedAdmissible && removed.length === 0 && collisions.length === 0;'],
+    /const ok = addedAdmissible && strandedRemovals\.length === 0\r?\n\s*&& backward\.length === 0 && collisions\.length === 0;/,
+    'const ok = addedAdmissible && strandedRemovals.length === 0 && collisions.length === 0;'],
 
   // ---- supporting machinery ----------------------------------------------
   ['versionsByTarget keeps only the last version seen, losing what else is in service',

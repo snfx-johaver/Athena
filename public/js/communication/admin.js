@@ -104,7 +104,7 @@ export async function mountCommunicationAdmin(host, options) {
     } finally { submit.disabled = false; }
   });
   try {
-    const { mountAccountsAdmin } = await import('./accountsAdmin.js?v=3');
+    const { mountAccountsAdmin } = await import('./accountsAdmin.js?v=4');
     await mountAccountsAdmin(accounts, options);
   } catch (error) { accounts.textContent = 'Account setup could not be loaded: ' + error.message; }
   try {

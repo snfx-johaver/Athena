@@ -44,7 +44,7 @@
   <link rel="stylesheet" href="/ui/styles/frost-native-widgets.css?v=10" />
   <link rel="stylesheet" href="/ui/styles/communication.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/communication-todo.css?v=1" />
-  <link rel="stylesheet" href="/ui/styles/communication-contacts.css?v=1" />
+  <link rel="stylesheet" href="/ui/styles/communication-contacts.css?v=2" />
   <link rel="stylesheet" href="/ui/styles/communication-mail.css?v=1" />
   <link rel="stylesheet" href="/ui/styles/communication-dashboards.css?v=1" />
   <link rel="stylesheet" href="/ui/styles/frost-calls.css?v=2" />
@@ -635,8 +635,6 @@
         <svg width="20" height="20" viewBox="0 0 21 21"><rect x="1" y="1" width="9" height="9" fill="#f25022"/><rect x="11" y="1" width="9" height="9" fill="#7fba00"/><rect x="1" y="11" width="9" height="9" fill="#00a4ef"/><rect x="11" y="11" width="9" height="9" fill="#ffb900"/></svg>
         Sign in with Microsoft
       </button>
-      <button type="button" class="login-modal-btn" data-apple-login hidden>Sign in with Apple</button>
-      <p class="login-modal-error" data-apple-auth-error role="status"></p>
       <div id="loginModalLoggedIn" class="login-modal-loggedin hidden">
         <p>You are logged in.</p>
         <div class="login-modal-countdown" id="loginCountdown">Closing in <span id="loginCountdownNum">5</span>s</div>
@@ -746,7 +744,6 @@
   <script src="/js/frost/experienceEnvelope.js?v=1"></script>
   <script src="/js/frost/codeWorkspace.js?v=7"></script>
   <script src="/js/authSession.js?v=2"></script>
-  <script src="/js/apple-auth.js?v=1"></script>
   <script src="/js/site-analytics.js?v=1"></script>
   <script src="/js/social-insights.js?v=12"></script>
   <script src="/js/curator-pulse.js?v=8"></script>
@@ -757,7 +754,7 @@
   <script src="/js/communication/config.js?v=2"></script>
   <script src="/js/frost/boardProducts.js?v=6"></script>
   <script src="/js/executive-boards.js?v=7"></script>
-  <script src="/js/app.js?v=307"></script>
+  <script src="/js/app.js?v=308"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script type="module" src="/js/frost/chatModeBar.js?v=6"></script>
   <script src="/apps/tubeqr/tubeqr.js?v=4"></script>
@@ -776,7 +773,7 @@
   <script src="/js/frost/AudioHub.js?v=3"></script>
   <script src="/js/frost/FrostState.js?v=8"></script>
   <script src="/js/frost/FrostModes.js?v=2"></script>
-  <script type="module" src="/js/frost/Frost.js?v=322"></script>
+  <script type="module" src="/js/frost/Frost.js?v=323"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
 </body>
 </html>

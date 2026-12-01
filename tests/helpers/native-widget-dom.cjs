@@ -48,7 +48,10 @@ class Element {
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(node => node !== this); this.parent = null; }
   replaceChildren(...nodes) { for (const node of this.children || []) node.parent = null; this.children = []; this.append(...nodes); }
   setAttribute(key, value) { this.attributes[key] = String(value); }
-  getAttribute(key) { return this.attributes[key] ?? null; }
+  getAttribute(key) {
+    const dataKey = key.startsWith('data-') ? key.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()) : null;
+    return this.attributes[key] ?? (dataKey ? this.dataset[dataKey] : undefined) ?? null;
+  }
   removeAttribute(key) { delete this.attributes[key]; if (key === 'src') delete this.src; }
   addEventListener(name, callback) { (this.listeners[name] ||= []).push(callback); }
   contains(node) { return node === this || this.children.some(child => child.contains(node)); }
