@@ -143,16 +143,11 @@
 //       no hunk at all. This is the mechanism the old error text only gestured
 //       at: "say so in the pull request" has no reader, "say so in the diff" is
 //       checkable.
-//   2C. REMOVALS ARE STILL REFUSED. A removal can strand a still-shipped asset
-//       and NOTHING in this repository fails that today:
-//       tests/dead-asset-removal.js locks a hard-coded list of eight files that
-//       were already deleted, plus a public/ui/*.js global-usage rule;
-//       tests/static-asset-versioning.js runs a real reachability walk but only
-//       PRINTS A NOTE for an asset that has become unreachable, deliberately,
-//       because it errs toward demanding a version rather than toward failing
-//       an unreferenced file. Until a removal can be validated, refusing it is
-//       the honest answer. A narrower fix that is sound beats a complete one
-//       that is not.
+//   2C. REMOVALS REQUIRE TARGET EVIDENCE. The target must be deleted from the
+//       claimed tree or still have another claimed reference. A removed last
+//       reference to a still-shipped asset remains refused. Deletions come from
+//       Git's two-tree diff with rename detection disabled, not from authored
+//       removal lines or a failed existence probe.
 //
 // An added reference is EXEMPT FROM NOTHING. It still faces floors 3, 4 and 5
 // unchanged -- and floor 5 already scanned added refs today, it simply never
@@ -241,6 +236,12 @@ function changedTargets(published, claimed, cwd) {
     ok: true,
     targets: run.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean),
   };
+}
+
+function deletedTargets(published, claimed, cwd) {
+  const run = git(['diff', '--no-renames', '--diff-filter=D', '--name-only', published, claimed, '--', ...REF_PATHSPEC], cwd);
+  if (!run.ok) return { ok: false, error: run.stderr.trim() || `git diff exited ${run.status}` };
+  return { ok: true, targets: run.stdout.split(/\r?\n/).map(s => s.trim()).filter(Boolean) };
 }
 
 // FLOOR 2B's fact. Returns the set of `file|spec` bases for which this diff
@@ -357,7 +358,7 @@ function assertKeyDensity(refs, side) {
 }
 
 /**
- * facts = { published: Ref[], claimed: Ref[], changed: string[], addedEvidence: string[] }
+ * facts = { published: Ref[], claimed: Ref[], changed: string[], addedEvidence: string[], deleted?: string[] }
  * Throws VacuousGuard when the comparison cannot mean anything (floors 1 and 2A).
  */
 function collisionVerdict(facts) {
@@ -365,6 +366,7 @@ function collisionVerdict(facts) {
   const claimed = (facts && facts.claimed) || [];
   const changed = new Set((facts && facts.changed) || []);
   const evidence = new Set((facts && facts.addedEvidence) || []);
+  const deleted = new Set((facts && facts.deleted) || []);
 
   // FLOOR 1 -- throw, do not return a verdict. A side that parsed zero refs is
   // a broken instrument, and every clause below would be trivially satisfied by
@@ -412,6 +414,11 @@ function collisionVerdict(facts) {
     .map(r => r.key);
   const addedAdmissible = unexplainedAdded.length === 0;
 
+  const claimedTargets = new Set(claimed.map(r => r.target));
+  const strandedRemovals = removedRefs
+    .filter(r => !deleted.has(r.target) && !claimedTargets.has(r.target))
+    .map(r => r.key);
+
   // FLOOR 3 -- exactly the refs present on both sides with different versions,
   // enumerated rather than counted. Note this is already scoped to the
   // INTERSECTION and always was: a key missing from the other side is skipped,
@@ -457,11 +464,11 @@ function collisionVerdict(facts) {
     }
   }
 
-  const ok = addedAdmissible && removed.length === 0
+  const ok = addedAdmissible && strandedRemovals.length === 0
     && backward.length === 0 && collisions.length === 0;
   return {
     ok,
-    countsMatch, added, removed, unexplainedAdded, addedAdmissible,
+    countsMatch, added, removed, strandedRemovals, unexplainedAdded, addedAdmissible,
     differing, forward, backward, collisions,
     publishedCount: published.length,
     claimedCount: claimed.length,
@@ -470,7 +477,7 @@ function collisionVerdict(facts) {
 }
 
 module.exports = {
-  collectRefs, changedTargets, addedRefEvidence, collisionVerdict, versionsByTarget,
+  collectRefs, changedTargets, deletedTargets, addedRefEvidence, collisionVerdict, versionsByTarget,
   resolveRef, assertKeyDensity, VacuousGuard,
   REF_PATHSPEC, REF_EXTENSIONS, REF_PATTERN, REF_RE,
 };
@@ -514,11 +521,13 @@ if (!chg.ok) die(`could not diff ${PUBLISHED}..${CLAIMED}: ${chg.error}`);
 
 const evd = addedRefEvidence(PUBLISHED, CLAIMED);
 if (!evd.ok) die(`could not read the diff between ${PUBLISHED} and ${CLAIMED}: ${evd.error}`);
+const del = deletedTargets(PUBLISHED, CLAIMED);
+if (!del.ok) die(`could not read deleted targets between ${PUBLISHED} and ${CLAIMED}: ${del.error}`);
 
 let verdict;
 try {
   verdict = collisionVerdict({
-    published: pub.refs, claimed: clm.refs, changed: chg.targets, addedEvidence: evd.bases,
+    published: pub.refs, claimed: clm.refs, changed: chg.targets, addedEvidence: evd.bases, deleted: del.targets,
   });
 } catch (e) {
   if (e instanceof VacuousGuard) die(`VACUOUS: ${e.message}`);
@@ -547,25 +556,11 @@ for (const key of verdict.unexplainedAdded) {
     'top of this file still matches how the reference is written.');
 }
 
-for (const key of verdict.removed) {
+for (const key of verdict.strandedRemovals) {
   failed = true;
-  console.error(`  \u2717 ${key} exists at ${PUBLISHED} and is gone here -- removals are refused`);
-  console.error('      Not because the pairing breaks -- floors 3 and 4 are scoped to the ' +
-    'references present on BOTH sides and are well defined without this one. Because a removal ' +
-    'can strand a still-shipped asset and NOTHING in this repository currently goes red for ' +
-    'that: tests/dead-asset-removal.js locks a hard-coded list of files already deleted plus a ' +
-    'public/ui/*.js rule, and tests/static-asset-versioning.js only PRINTS A NOTE when an asset ' +
-    'becomes unreachable. Until a removal can be validated, refusing it is the honest answer. ' +
-    'KNOWN FALSE POSITIVE -- a RENAME or a one-for-one REPLACEMENT has exactly this shape: ' +
-    'one reference site removed, one added, counts unchanged. Such a change is legitimate and ' +
-    'this check refuses it anyway. Be clear about what will and will not clear it: deleting ' +
-    'the old asset does NOT, and there is deliberately NO override -- no env var, no trailer, ' +
-    'no allowlist -- because an untested escape hatch is the same false-green family this ' +
-    'guard exists to prevent. Today the only route is a human waiver. The rule that would ' +
-    'admit a rename automatically is target existence, NOT authorship: a removal is admissible ' +
-    'if the removed reference\'s target no longer exists in the claimed tree, or if at least ' +
-    'one other claimed reference still points at it. Authorship cannot be the test -- the ' +
-    'dangerous collapse this floor guards is authored by the branch too.');
+  console.error(`  \u2717 ${key} was removed but its target is neither deleted nor referenced elsewhere`);
+  console.error('      Delete the unused target or retain a claimed reference. A removal line ' +
+    'alone is not evidence that the asset is no longer shipped.');
 }
 
 for (const d of verdict.backward) {
@@ -594,7 +589,7 @@ if (failed) {
   process.exit(1);
 }
 
-console.log('  \u2713 every added reference is introduced by the diff, and none was removed');
+console.log('  \u2713 every added reference is introduced by the diff; removed targets are deleted or still referenced');
 console.log(`  \u2713 all ${verdict.differing.length} differing refs are forward bumps`);
 console.log('  \u2713 no claimed value equals a value the published tip already serves');
 console.log('\n  approved\n');
