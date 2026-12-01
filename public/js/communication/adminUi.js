@@ -11,9 +11,9 @@ export function communicationAdminUi(document, options = {}) {
   function help(parent, label, text, links = []) {
     const content = node('div');
     node('p', text, content);
-    for (const [title, href] of links) {
-      const link = node('a', title, node('p', '', content));
-      link.href = href; link.target = '_blank'; link.rel = 'noopener noreferrer';
+    for (const link of links) {
+      link.target = '_blank'; link.rel = 'noopener noreferrer';
+      node('p', '', content).append(link);
     }
     let details;
     if (options.createHelp) details = options.createHelp(label, content);

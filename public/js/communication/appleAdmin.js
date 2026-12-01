@@ -8,8 +8,11 @@ export async function mountAppleAuthAdmin(host, options = {}) {
   const root = document.createElement('section');
   root.className = 'communication-admin-card';
   const heading = ui.title(root, 'Apple website sign-in', 'lock');
+  const developerSetup = document.createElement('a');
+  developerSetup.textContent = 'Apple Developer setup';
+  developerSetup.href = 'https://developer.apple.com/account/resources/identifiers/list/serviceId';
   ui.help(heading, 'Apple website sign-in', 'Website login only, not iCloud access. Requires an Apple Developer membership, Services ID linked to an enabled primary App ID, registered domain, exact HTTPS return URL, Team ID, Key ID and P-256 .p8 key. Identities are explicitly linked, never matched by email.',
-    [['Apple Developer setup', 'https://developer.apple.com/account/resources/identifiers/list/serviceId']]);
+    [developerSetup]);
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
   status.className = 'communication-admin-status';

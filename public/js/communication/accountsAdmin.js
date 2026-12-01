@@ -129,8 +129,10 @@ export async function mountAccountsAdmin(host, options = {}) {
     addressBook.maxLength = 2048;
     const capabilities = capabilityInputs(form, 'apple', account?.capabilities);
     const assistance = ui.title(form, 'App password required', 'lock', 'span');
+    const appleSetup = node('a', 'Apple account');
+    appleSetup.href = 'https://account.apple.com/';
     ui.help(assistance, 'iCloud connection', 'Use an app-specific password with Apple two-factor authentication, never your main Apple password. A blank password keeps the saved one. Website sign-in is separate from iCloud access.',
-      [['Apple account', 'https://account.apple.com/']]);
+      [appleSetup]);
     button(form, account ? 'Save connection' : 'Connect iCloud', async () => {
       const secret = password.value;
       password.value = '';
@@ -150,11 +152,13 @@ export async function mountAccountsAdmin(host, options = {}) {
       const configured = !!settings.clientId || !!settings.sourceId;
       const { element: section, heading: providerHeading } = ui.card(content, LABELS[provider],
         provider === 'google' ? 'connect' : 'grid', configured ? 'Application saved' : 'Setup required');
+      const applicationSetup = node('a', provider === 'google' ? 'Google Cloud setup' : 'Microsoft application setup');
+      if (provider === 'google') applicationSetup.href = 'https://console.cloud.google.com/apis/credentials';
+      else applicationSetup.href = 'https://entra.microsoft.com/';
       ui.help(providerHeading, LABELS[provider], provider === 'microsoft'
         ? 'Use an existing personal-account application. Device code needs public-client flows, but no secret or redirect. Web authorization needs the exact redirect and existing secret. Organization accounts are not supported.'
         : 'Use an existing web OAuth client and secret. Enable Calendar, People and Gmail APIs for selected services. Add the exact redirect below. Workspace accounts are not supported; Google verification may be required.',
-      [[provider === 'google' ? 'Google Cloud setup' : 'Microsoft application setup',
-        provider === 'google' ? 'https://console.cloud.google.com/apis/credentials' : 'https://entra.microsoft.com/']]);
+      [applicationSetup]);
       const form = node('form', '', section);
       form.addEventListener('submit', event => event.preventDefault());
       const setup = ui.disclosure(form, 'Application setup');
@@ -218,8 +222,10 @@ export async function mountAccountsAdmin(host, options = {}) {
     }
     const { element: appleSection, heading: appleHeading } = ui.card(content, LABELS.apple, 'cloud',
       state.accounts.some(account => account.provider === 'apple') ? 'Connection saved' : 'Setup required');
+    const appleSetup = node('a', 'Apple account');
+    appleSetup.href = 'https://account.apple.com/';
     ui.help(appleHeading, 'Apple iCloud', 'One app-specific password for Calendar, Contacts and iCloud Mail. This does not enable website sign-in.',
-      [['Apple account', 'https://account.apple.com/']]);
+      [appleSetup]);
     appleForm(appleSection);
     const list = node('section', '', content);
     list.className = 'communication-admin-wide';

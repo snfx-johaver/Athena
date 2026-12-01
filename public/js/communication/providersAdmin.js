@@ -17,8 +17,10 @@ export async function mountCommunicationProvidersAdmin(host, options = {}) {
   const number = node('p', '', calls);
   const checkDetails = ui.disclosure(calls, 'Setup checks');
   const checks = node('ul', '', checkDetails);
+  const twilioConsole = node('a', 'Twilio console');
+  twilioConsole.href = 'https://console.twilio.com/';
   ui.help(callsHeading, 'Twilio setup', 'Credentials, webhooks, allowed destinations and retention stay in the existing native configuration. Resolve failed checks there. This panel cannot change native calling configuration; refresh never places a call.',
-    [['Twilio console', 'https://console.twilio.com/']]);
+    [twilioConsole]);
   const { heading: teamsHeading } = ui.card(grid, 'Teams personal', 'grid', 'Unsupported');
   ui.help(teamsHeading, 'Teams personal limits', 'Personal Microsoft accounts do not provide Graph call records, dialing, recording or Teams messaging here. Mail, Calendar, Contacts and To Do consent does not grant these capabilities.');
   const { element: messaging, heading: messagingHeading } = ui.card(grid, 'WhatsApp & Signal', 'message');
