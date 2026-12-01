@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.85.0](https://github.com/snfx-johaver/Athena/compare/v5.84.2...v5.85.0) (2026-12-01)
+
+
+### Added
+
+* **communication:** improve Contacts and rich Email interfaces ([df943fc](https://github.com/snfx-johaver/Athena/commit/df943fca1249f186c9ce5a681fd60e0a21643d09))
+
+
+### Fixed
+
+* **communication:** correct Apple scope, Contacts paging and Calendar indicators [skip release] ([a28cd4d](https://github.com/snfx-johaver/Athena/commit/a28cd4df76a2a11213639e7c8e416371936034c7))
+
 ## [5.84.2](https://github.com/snfx-johaver/Athena/compare/v5.84.1...v5.84.2) (2026-12-01)
 
 
