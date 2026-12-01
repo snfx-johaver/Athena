@@ -352,6 +352,83 @@ async function check(name, fn) { await fn(); count++; console.log(`ok ${name}`);
       'Timing events must never include prompt contents');
     assert.doesNotMatch(JSON.stringify(result.nativeTimings), /Original public-only user intent/);
   });
+  await check('runtime routing reports resolved Auto models before dispatch and owned assistant model changes', async () => {
+    const key = sessionKeyFor('official-fixture');
+    const f = fixture({
+      preference: { ok: true, key, entry: { sessionId: 'physical-session' },
+        resolved: { modelProvider: 'vllm', model: 'local-fixture' } },
+      deltaEvents: [
+        { state: 'delta', message: { role: 'assistant', provider: 'vllm', model: 'local-fixture' } },
+        { state: 'delta', sessionKey: 'foreign', message: {
+          role: 'assistant', provider: 'foreign', model: 'must-not-appear' } },
+        { state: 'delta', agentId: 'foreign', message: {
+          role: 'assistant', provider: 'foreign', model: 'must-not-appear' } },
+        { state: 'delta', message: { role: 'user', provider: 'foreign', model: 'must-not-appear' } },
+        { state: 'delta', message: { role: 'assistant', provider: 'bad/provider', model: 'must-not-appear' } },
+        { state: 'delta', message: { role: 'assistant', provider: 'github-copilot', model: 'frontier' } },
+        { state: 'delta', message: { role: 'assistant', provider: 'github-copilot', model: 'frontier' } },
+      ],
+    });
+    const events = [];
+    assert.equal((await f.run(event => events.push(event))).ok, true);
+    const routes = events.filter(event => event.code === 'native_model_selected');
+    assert.deepEqual(routes.map(event => [event.model, event.modelSequence]), [
+      ['vllm/local-fixture', 0], ['github-copilot/frontier', 1],
+    ]);
+    assert(routes.every(event => event.runtimeRunId === 'reserved-run'
+      && event.correlationId === 'reserved-run' && event.purpose === 'interactive_chat'
+      && event.callerComponent === 'openclawConversation'));
+    assert(events.indexOf(routes[0]) < events.findIndex(event => event.code === 'native_request_dispatched'),
+      'Auto resolution must be observable without waiting for the reply');
+    const unknown = [];
+    assert.equal((await fixture().run(event => unknown.push(event))).ok, true);
+    assert.equal(unknown.some(event => event.code === 'native_model_selected'), false,
+      'Missing runtime metadata cannot fabricate a local or frontier receipt');
+  });
+  await check('browser routing events are bound to the current native turn and conversation', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
+    const start = source.indexOf('              var nativeBrowserProgress = eventData && eventData.metadata;');
+    const end = source.indexOf("              if (nativeTurn && eventType === 'task.progress' && ownsConversation()\n"
+      + "                  && nativeBrowserProgress", start);
+    assert(start >= 0 && end > start);
+    const updates = [];
+    const context = vm.createContext({
+      nativeTurn: true, eventType: 'task.progress', ownsConversation: () => true,
+      turn: { generation: 7 }, clientTurnGeneration: 7,
+      task: { repository_context: { nativeAgent: { runId: 'owned-run' } } },
+      eventData: { metadata: { model: 'github-copilot/frontier' } },
+      nativeComposer: { applyRuntimeProgress: (metadata, runId) => updates.push([metadata.model, runId]) },
+    });
+    const run = () => vm.runInContext(source.slice(start, end), context);
+    run();
+    assert.deepEqual(updates, [['github-copilot/frontier', 'owned-run']]);
+    context.turn.generation = 6;
+    run();
+    context.turn.generation = 7;
+    context.ownsConversation = () => false;
+    run();
+    context.ownsConversation = () => true;
+    context.nativeTurn = false;
+    run();
+    context.nativeTurn = true;
+    context.eventType = 'task.completed';
+    run();
+    assert.equal(updates.length, 1, 'Detached, stale and non-native events cannot change the active composer');
+  });
+  await check('opening a conversation clears old routing before applying its effective model', () => {
+    const source = fs.readFileSync(path.join(__dirname, '../public/js/app.js'), 'utf8');
+    const start = source.indexOf('          var conversation = payload.conversation;', source.indexOf('      function openConversation(id)'));
+    const end = source.indexOf('          currentConversationId = conversation.id;', start);
+    assert(start >= 0 && end > start);
+    const models = [];
+    vm.runInNewContext(source.slice(start, end), {
+      payload: { conversation: { native: true, messages: [], agentId: 'main', effectiveModel: 'vllm/current' } },
+      nativeConversationMode: true, nativeAgentSelect: {},
+      nativeComposer: { reset: () => { models.length = 0; } },
+      renderNativeThinking: conversation => models.push(conversation.effectiveModel),
+    });
+    assert.deepEqual(models, ['vllm/current'], 'Reset must not erase the newly loaded conversation model');
+  });
   await check('only owned native chat deltas stream transiently and final reply remains authoritative', async () => {
     const longText = 'x'.repeat(4095) + '🙂' + 'y';
     const f = fixture({ deltaEvents: [

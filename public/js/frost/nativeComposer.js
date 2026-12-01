@@ -70,6 +70,8 @@
     const indicator = doc.createElement('span');
     indicator.className = 'frost-model-indicator';
     indicator.setAttribute('role', 'status');
+    indicator.setAttribute('aria-live', 'polite');
+    indicator.setAttribute('aria-atomic', 'true');
     const modelSwitch = doc.createElement('div');
     modelSwitch.className = 'frost-model-switch';
     modelSwitch.setAttribute('role', 'group');
@@ -107,6 +109,9 @@
     let thinkingDisabled = true;
     let modelContext = { experience: 'chat', models: [], autoModel: '' };
     let effectiveModel = '';
+    let runtimeModel = '';
+    let runtimeModelSequence = -1;
+    let previousSelection = modelSelect.value;
     const manualModels = Object.create(null);
     function report(message) { status.textContent = message; }
     const media = win.SNFXMediaCapture?.mount(panel, {
@@ -128,10 +133,17 @@
       }
     }
     function syncModels(context) {
+      if (modelSelect.value !== previousSelection) {
+        runtimeModel = '';
+        runtimeModelSequence = -1;
+        previousSelection = modelSelect.value;
+      }
       if (context) {
         if (context.accountScope !== undefined && context.accountScope !== modelContext.accountScope) {
           for (const experience of Object.keys(manualModels)) delete manualModels[experience];
           effectiveModel = '';
+          runtimeModel = '';
+          runtimeModelSequence = -1;
         }
         modelContext = { ...modelContext, ...context };
       }
@@ -150,13 +162,14 @@
       singleModel.hidden = !isManual || !modelPicker.hidden;
       singleModel.textContent = selected?.textContent || '';
       singleModel.title = selected?.title || '';
-      const id = modelSelect.value || effectiveModel || modelContext.autoModel;
+      const id = runtimeModel || (busy ? '' : modelSelect.value || effectiveModel || modelContext.autoModel);
       const entry = modelContext.models.find(model => model.id === id);
       const local = entry?.dataBoundary === 'local' || /^(ollama|vllm)\//.test(id);
-      indicator.textContent = id ? local ? 'Local' : 'Frontier' : 'Pending';
+      indicator.textContent = id ? local ? 'Local' : 'Frontier' : busy ? 'Routing...' : 'Pending';
       indicator.setAttribute('data-location', id ? local ? 'local' : 'frontier' : 'pending');
-      indicator.title = id ? (isManual ? 'Selected model: ' : 'Runtime model: ') + (entry?.name || id)
-        : 'The runtime has not reported its automatic model yet';
+      indicator.title = id ? (runtimeModel ? 'Runtime model: ' : isManual ? 'Selected model: ' : 'Runtime model: ')
+        + (entry?.name || id) + (local ? '' : ' - outside local execution')
+        : 'The runtime has not reported the model for this request yet';
       modelSelect.title = modelContext.error || (selected?.title
         ? 'Model for this conversation: ' + selected.title : 'Choose a model for this conversation');
     }
@@ -332,6 +345,10 @@
         }
       },
       setBusy(value) {
+        if (value && !busy) {
+          runtimeModel = '';
+          runtimeModelSequence = -1;
+        }
         busy = value;
         if (busy) closeMenu();
         send.hidden = enabled && busy;
@@ -341,6 +358,17 @@
         syncModels();
       },
       syncModels,
+      applyRuntimeProgress(metadata, runId) {
+        if (!busy || !runId || metadata?.code !== 'native_model_selected'
+            || metadata.purpose !== 'interactive_chat' || metadata.callerComponent !== 'openclawConversation'
+            || metadata.runtimeRunId !== runId || metadata.correlationId !== runId
+            || !Number.isSafeInteger(metadata.modelSequence) || metadata.modelSequence <= runtimeModelSequence
+            || typeof metadata.model !== 'string' || metadata.model.length > 641
+            || !/^[a-zA-Z0-9_.-]{1,128}\/[^\u0000-\u001f\u007f]+$/.test(metadata.model)) return;
+        runtimeModelSequence = metadata.modelSequence;
+        runtimeModel = metadata.model;
+        syncModels();
+      },
       setEffectiveModel(value) { effectiveModel = value; syncModels(); },
       setThinking({ value = '', levels = [], defaultLevel = '', disabled = false } = {}) {
         thinking.replaceChildren();
@@ -377,7 +405,11 @@
         report('');
         render();
       },
-      reset() { closeMenu(); generation++; pending = 0; files = []; media?.stopAll(); dictation?.cancel(); report(''); render(); },
+      reset() {
+        closeMenu(); generation++; pending = 0; files = [];
+        effectiveModel = ''; runtimeModel = ''; runtimeModelSequence = -1;
+        media?.stopAll(); dictation?.cancel(); report(''); render(); syncModels();
+      },
       hasCapture: () => media?.active() === true,
       stopCapture: () => media?.stopAll(),
       cancelDictation: options => dictation?.cancel(options),

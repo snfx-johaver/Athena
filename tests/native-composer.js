@@ -245,6 +245,8 @@ async function main() {
   assert.equal(auto.getAttribute('aria-pressed'), 'true');
   assert.equal(modelPicker.hidden, true);
   assert.equal(indicator.textContent, 'Pending', 'Selection policy is not a model location');
+  assert.equal(indicator.getAttribute('aria-live'), 'polite');
+  assert.equal(indicator.getAttribute('aria-atomic'), 'true');
   composer.setEffectiveModel('github-copilot/frontier');
   assert.equal(indicator.textContent, 'Frontier');
   manual.click();
@@ -308,6 +310,52 @@ async function main() {
   select.replaceChildren(modelOptions[0]);
   select.value = '';
   composer.syncModels({ error: '' });
+  select.value = 'vllm/first';
+  composer.syncModels({ models: [{ id: 'private/local', name: 'Private model', dataBoundary: 'local' }] });
+  composer.setEffectiveModel('vllm/second');
+  composer.setBusy(true);
+  assert.equal(indicator.textContent, 'Routing...', 'A new request cannot inherit a previously reported model');
+  const routing = (model, sequence, overrides = {}) => composer.applyRuntimeProgress({
+    code: 'native_model_selected', purpose: 'interactive_chat', callerComponent: 'openclawConversation',
+    runtimeRunId: 'current-run', correlationId: 'current-run', modelSequence: sequence, model, ...overrides,
+  }, 'current-run');
+  routing('vllm/first', 0);
+  assert.equal(indicator.textContent, 'Local', 'The running request updates before any final reply');
+  assert.equal(indicator.getAttribute('data-location'), 'local');
+  composer.setBusy(true);
+  assert.equal(indicator.textContent, 'Local', 'Repeated busy updates do not erase the current receipt');
+  routing('github-copilot/frontier', 1);
+  assert.equal(indicator.textContent, 'Frontier', 'Actual runtime routing overrides a local manual selection');
+  assert.equal(indicator.getAttribute('data-location'), 'frontier');
+  assert.match(indicator.title, /Runtime model: github-copilot\/frontier.*outside local/);
+  for (const overrides of [
+    { runtimeRunId: 'foreign-run' }, { correlationId: 'foreign-run' },
+    { purpose: 'background' }, { callerComponent: 'untrusted' }, { code: 'tool_started' },
+    { model: 'not-qualified' }, { model: 'vllm/bad\nmodel' }, { modelSequence: 0 },
+    { modelSequence: 1 }, { modelSequence: -1 }, { modelSequence: undefined },
+  ]) {
+    routing('vllm/first', 2, overrides);
+    assert.equal(indicator.textContent, 'Frontier', 'Foreign, malformed and stale updates cannot claim local execution');
+  }
+  composer.setEffectiveModel('vllm/first');
+  assert.equal(indicator.textContent, 'Frontier', 'Conversation metadata cannot overwrite live runtime routing');
+  routing('private/local', 2);
+  assert.equal(indicator.textContent, 'Local', 'Explicit local catalogue boundaries remain supported');
+  composer.setBusy(false);
+  routing('github-copilot/frontier', 3);
+  assert.equal(indicator.textContent, 'Local', 'Late progress cannot change a finished request');
+  select.value = 'github-copilot/frontier';
+  composer.syncModels();
+  assert.equal(indicator.textContent, 'Frontier', 'Changing the manual model clears the old runtime receipt');
+  composer.setBusy(true);
+  assert.equal(indicator.textContent, 'Routing...');
+  routing('github-copilot/frontier', 0);
+  assert.equal(indicator.textContent, 'Frontier', 'Each new request accepts its own first routing receipt');
+  composer.setBusy(false);
+  composer.reset();
+  select.value = '';
+  composer.syncModels({ models: [] });
+  assert.equal(indicator.textContent, 'Pending', 'Conversation reset clears effective and runtime model receipts');
   const picker = box.children.find(child => child.type === 'file');
   const status = panel.querySelector('.frost-composer-status');
   const chips = panel.querySelector('.frost-attachments');
