@@ -110,7 +110,7 @@ async function main() {
     assert.equal(grouped[1].communicationSections.some(page => page.template === contacts.template), false);
     assert.equal(JSON.stringify(pages), before);
     assert.deepEqual(communication.groupSections([root])[0].communicationSections.map(page => page.label),
-      ['Calendar', 'To Do', 'Messaging', 'Calls', 'Contacts', 'Email']);
+      ['Calendar', 'To Do', 'Messaging', 'Calls', 'Contacts', 'Email', 'Search / History']);
     assert.equal(communication.addCommunicationSections({ sections: pages }).sections.length, pages.length);
   });
   await check('Communication top tabs keep views and task drafts mounted, support keyboard navigation and clean up on sign-out', async () => {
@@ -124,7 +124,7 @@ async function main() {
     const reports = document.createElement('div'); reports.setAttribute('data-communication-reports', '');
     reports.textContent = 'Existing personal reports'; host.append(reports);
     const views = new Map(), factories = {};
-    for (const type of ['calendar', 'todo', 'messaging', 'calls', 'contacts', 'email']) {
+    for (const type of ['calendar', 'todo', 'messaging', 'calls', 'contacts', 'email', 'history']) {
       factories[type] = options => {
         const element = document.createElement('div'), draft = document.createElement('input');
         element.append(draft);
@@ -148,7 +148,7 @@ async function main() {
     host.querySelector('.custom-body--communication-todo').scrollIntoView = () => {};
     const buttons = host.querySelectorAll('[role="tab"]');
     assert.deepEqual(buttons.map(button => button.textContent),
-      ['Reports', 'Calendar', 'To Do', 'Messaging', 'Calls', 'Contacts', 'Email']);
+      ['Reports', 'Calendar', 'To Do', 'Messaging', 'Calls', 'Contacts', 'Email', 'Search / History']);
     assert.equal(host.contains(reports), true);
     assert.equal([...views.values()].every(view => view.starts === 0), true);
     const calendarButton = buttons[1], todoButton = buttons[2];
@@ -177,7 +177,7 @@ async function main() {
     const renderReports = new Function('document', 'window', 'frostState', 'frostWireBoardEvents', 'frostSetTab',
       renderer + '\nreturn frostRenderCommunication;')(document, window, {}, () => {}, () => {});
     renderReports(host, { boards: [] });
-    assert.equal(host.querySelectorAll('[role="tab"]').length, 7, 'Report refresh cannot replace workspace tabs');
+    assert.equal(host.querySelectorAll('[role="tab"]').length, 8, 'Report refresh cannot replace workspace tabs');
     assert.equal(host.contains(views.get('todo').draft), true, 'Report refresh cannot discard task drafts');
     assert.equal(views.get('todo').draft.value, 'Review this message');
     todoButton.fire('keydown', { key: 'End' });
@@ -185,7 +185,7 @@ async function main() {
     buttons.at(-1).fire('keydown', { key: 'Home' });
     assert.equal(buttons[0].getAttribute('aria-selected'), 'true');
     api.mountCommunicationSections({ authenticated: true, enabled: true });
-    assert.equal(host.querySelectorAll('[role="tab"]').length, 7);
+    assert.equal(host.querySelectorAll('[role="tab"]').length, 8);
     api.mountCommunicationSections({ authenticated: false, enabled: true });
     assert.equal([...views.values()].every(view => view.stops > 0), true);
     assert.equal(api.showCommunicationView(host, 'calendar'), false);

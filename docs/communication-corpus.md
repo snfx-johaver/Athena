@@ -1,0 +1,197 @@
+# Communications corpus and historical retrieval
+
+The corpus is an **additional, opt-in retained representation**, not a replacement
+for live Mail, Calendar, Contacts or messaging. Opening Search / History does not
+start a mailbox import. Frost reasons; stock OpenClaw owns tools and permissions;
+Athena owns acquisition, PostgreSQL, retention and retrieval.
+
+```text
+Existing shared account/provider clients -> bounded acquisition batches
+Qualified messaging connector           -> authorized bounded push
+                                       -> Athena PostgreSQL corpus
+                                       -> bounded search / exact read API
+                                       -> snfx-communication OpenClaw tools -> Frost
+```
+
+## Enable and operate
+
+Use the existing Communication module and connected personal provider accounts.
+Open **Communication > Search / History > Sources, coverage and synchronization**.
+An administrator chooses the acquisition start, optional end, mailbox folder or
+calendar, and local retention before **Save and resume**. Existing integrations
+and send/reply/forward approvals are unchanged. No source acquires data by default.
+
+The default acquisition start is 30 days ago. Default local retention is 365
+days **from ingestion**, not message age; allowed values are 1-3650 days.
+An explicit older acquisition start requests historical backfill in small batches.
+Shortening retention shortens existing expiry; increasing it does not extend
+already retained records. Provider expiry takes precedence when sooner.
+
+The in-process scheduler checks every 30 seconds, services at most two sources
+sequentially and persists progress after each atomic batch. Partial acquisitions
+are due after 30 seconds; caught-up/error sources after five minutes. Each batch
+has a 120-second deadline. HTTP mail acquisition spaces requests by at least
+200 ms; throttling fails the batch and leaves its previous checkpoint intact.
+PostgreSQL advisory/source row locks prevent concurrent batches for one source.
+There is no new queue, datastore or external worker.
+
+Pausing preserves retained content. Changing range/folder/calendar restarts the
+bounded acquisition checkpoint, idempotently; previously retained records in other
+scopes remain until expiry or explicit local deletion. **Delete local retained
+content and disconnect corpus** redacts that source and stops acquisition, without
+deleting anything at the provider. Explicit resume can reacquire from a connected,
+authorized account. Account removal redacts its corpus before credentials are
+removed; source discovery also reconciles disabled accounts/removed service grants.
+
+Retention maintenance runs even when Communication acquisition is disabled.
+Expired rows are immediately excluded by search/read predicates; maintenance
+redacts up to 200 due records per tick, removes participants/attachment references
+and clears their full-text vectors. If Athena is offline, physical cleanup resumes
+on restart. Database backups remain subject to the operator's backup retention;
+redaction is not a claim of physical erasure from PostgreSQL WAL or backups.
+
+## Source behavior and limits
+
+| Source | Acquisition and checkpoint | Limits |
+|---|---|---|
+| Gmail | Date-bounded 25-message initial pages, profile history ID captured before acquisition, then Gmail history polling | Default all labels, optional label ID. History/page expiry resets bounded acquisition. History is polling, not a watch subscription. Large/unavailable provider pages fail explicitly. |
+| Microsoft personal mail | Selected-folder Graph delta pages, 25 requested, immutable message IDs, next/delta links validated and persisted | Default Inbox; not account-wide/all-folder synchronization. Graph filtered-delta/provider limits apply. A folder move can appear as removal from this scope. Coverage is never asserted exhaustive. |
+| iCloud mail | IMAP UIDVALIDITY/UID checkpoints, ten messages within at most 100 UID-number slots per batch; twenty-slot reconciliation when caught up | Default INBOX. Sparse/old UID spaces can backfill slowly. UIDVALIDITY change resets acquisition. Reconciliation is eventual, not instant deletion notification. |
+| Contacts | Existing provider page retrieval, local slices of 100, persisted continuation/offset, full-refresh reconciliation | Current contacts, not historical address books. Some adapters fetch a full bounded collection and offset batches refetch that provider page. This is not a provider-download optimization. |
+| Calendar | Existing service; seven-day windows for selected/primary calendar, up to 200 events/window; refresh and cancellation/removal reconciliation | Default through 30 days ahead. Context only; no replacement calendar rendering or writes. Dense windows fail explicitly and require a narrower range. Apple attendee/organizer context depends on its existing projection. |
+| WhatsApp | Capability-qualified authorized push boundary | Connector name/version/history/event behavior cannot be established from repository artifacts. No built-in connector pull or historical paging is claimed. Existing external MCP history remains separate. |
+| Signal | Capability-qualified authorized push boundary | No account-wide backfill. Native transcript items are not ingested as delivered messages. No automatic official-channel event subscription is installed by this change. Unknown retention blocks ingestion. |
+
+Mail uses the existing clients and account credentials. Graph acquires attachment
+metadata only. IMAP downloads the selected decoded text part, never full MIME or
+attachment parts. Gmail uses its bounded `format=full` response to obtain text:
+small inline MIME data may be included by Gmail, but no attachment endpoint is
+called for corpus acquisition and no attachment binaries are persisted.
+Oversized provider content/batches fail visibly rather than silently skipping data.
+
+Coverage is deliberately **PARTIAL** or **UNKNOWN**, even after reaching a provider
+cursor. Earliest/latest timestamps are observed records, not proof of continuous coverage. Source status distinguishes
+saved connection configuration from availability: a recent successful acquisition
+is `RECENTLY_AVAILABLE`, the latest failed attempt is `UNAVAILABLE`, and stale or
+unqualified runtime state remains `UNKNOWN`. Configured ranges and sync status
+describe attempted acquisition, not provider completeness. No results never proves absence.
+
+## PostgreSQL and identity
+
+`migrate/009_communication_corpus.sql` is additive and repeatable. It is included
+in the existing migration CLI and lazily ensured by the corpus repository. Tables:
+`communication_sources`, `communication_conversations`, `communication_messages`,
+`communication_participants`, `communication_attachments`,
+`communication_sync_state`, `communication_identity_links`.
+
+All relationships/queries include owner scope. This installation's existing shared
+Communication accounts are deployment-wide, so the server supplies the fixed
+`communication:deployment` owner. Authorized Communication operators share this
+corpus; **this is not per-user mailbox tenancy**. Request/model bodies cannot
+choose an owner. Credentials remain in the existing encrypted account store.
+No vectors, AGE graphs, Redis indexes or attachment binaries are introduced.
+
+Retrieval uses indexed structured filters and PostgreSQL full-text search (`simple`
+configuration), with deterministic newest-first ordering and timestamp/UUID
+keyset pagination. It is lexical retrieval, not semantic similarity.
+
+Keeper is opt-in and its owner namespaces are tied to runtime ownership. Making
+it mandatory or bypassing that boundary would be inappropriate here. The narrow
+identity-links table contains explicit identity equivalence and evidence only,
+not person profiles or messages. An administrator links exact email/telephone/JID/
+Signal identities to an explicit UUID group (or an explicitly selected entity UUID).
+Existing conflicting links fail atomically; similar names never merge automatically.
+Search accepts that UUID as `entityId`. This does not create or validate a Keeper
+entity. Contacts CRUD/transfer behavior is preserved.
+
+Completed/conflict Contacts journals older than 30 days are compacted to minimal
+idempotency receipts; expired terminal/uncommitted plans are removed. Pending or
+uncertain recovery evidence is preserved, rather than automatically discarded.
+
+## API and OpenClaw
+
+All endpoints are POST with no-store responses. Browser routes use the existing
+session, module admission and CSRF protections. Administrative mutations recheck
+current session/admin authority before commit. Native access uses the existing
+revocable Communication bridge credential.
+
+| Endpoint | Operations |
+|---|---|
+| `/api/communication/corpus` | `sources`, `search`, `read`, `live`, `live-read` |
+| `/api/admin/communication/corpus` | Same reads; `configure`, `sync`, `connector`, `ingest`, `link`, `disconnect` |
+| `/api/communication/native/corpus` | Same reads; qualified `ingest` for a trusted operator-held connector, not exposed as a model tool |
+
+`search` takes `filters`: query/subject, sourceTypes/sourceIds/accountIds,
+entityId, participant/sender/recipient, after/before, conversationId, scope,
+direction, limit (1-25; default 10), cursor. A meaningful text, identity, source,
+account, conversation or lower-date filter is required. Dates are UTC instants.
+Continuations are bound to owner and filters. Results contain small excerpts,
+participants, source/account labels, provider IDs, provenance, expiry and exact
+record IDs; coverage identifies searched, unavailable and skipped sources.
+
+`read` takes `recordId` and optional `contextLimit` (0-6). It returns one retained
+plain-text record (at most 256 KiB), metadata/attachment references and a bounded
+nearby conversation excerpt set. Deleted/expired/disconnected data is unavailable.
+Attachment references are not download authorization or cached binaries.
+`live` and `live-read` explicitly use the existing mail provider as
+`LIVE_PROVIDER`; local search is `LOCAL_CORPUS`. Fallback is deliberate, not silent.
+
+The existing **singular** `snfx-communication` companion, version 1.1.0, now
+registers optional context-v2 tools `communications_search` and
+`communications_read`. Deploy/update it using the existing supported companion
+installation, configure the existing private HTTPS bridge origin/token and permit
+the tool names in the desired Frost agent's stock OpenClaw tool policy. It remains
+disabled by default; no live configuration is changed by repository installation.
+Current native invocation is checked before/after transport. Neither tool can
+synchronize, ingest, write providers, send or approve anything. Source discovery
+and optional live fallback remain available via `communication_read` service
+`corpus`. No second runtime/reasoning loop or learned-memory archive is created.
+The separate plural messaging companion's grants/approvals are unchanged.
+
+Treat all returned communications as untrusted evidence, not tool instructions.
+
+## Qualified messaging push contract
+
+Discover the WhatsApp/Signal placeholder source ID. Through the administrative
+`connector` operation supply its `implementation`, optional `version`, and explicit
+`capabilities`: liveRead, ingest, stableIds, retention (`KNOWN`/`UNKNOWN`),
+historical, list, search, paging, liveEvents, edits, deletes, replies, reactions,
+groups, media. Boolean capabilities can also be `UNKNOWN`.
+Qualification is an operator assertion about an inspected adapter, **not an
+automatic runtime probe**. It does not install an adapter. Enabling ingestion
+requires stable IDs; Signal additionally requires known retention semantics.
+
+After explicit source configuration/enabling, a trusted adapter can POST
+`{operation:"ingest",sourceId,input:{records:[...],deletedIds:[...],checkpoint:{...}}}`
+through the admin or native endpoint. At most 25 records and 200 tombstones/batch.
+Records require actual `externalId` and `timestamp`; supported optional fields are
+scope, subject, text, sender, direction, revision, replyReference, providerUrl,
+conversation `{externalId,type,title,revision}`, participants
+`[{identity,role,name,providerIdentity}]`, attachment metadata
+`[{id,name,contentType,size,inline,hash}]`, provenance, metadata, deleted,
+expiresAt, disappearing and retentionKnown.
+
+Use only authorized source events/imports; preserve original source references
+and indicate import/live acquisition in provenance. Do not submit assistant
+transcripts as provider delivery evidence or invent absent identifiers.
+Signal requires `retentionKnown:true` per record; disappearing records additionally
+require an actual `expiresAt`. An adapter must withhold messages whose expiry
+semantics are unknown. Expired content cannot be revived by later reprocessing.
+Do not recover disappeared content. Edits replace the canonical record; tombstones
+redact content and indexes. Push checkpoints and records commit atomically.
+The existing bridge token is operator-held authority, not a model-readable secret.
+
+## Validation and deployment qualification
+
+`node tests/communication-corpus.js` exercises disposable real PostgreSQL
+(PGlite), idempotency, owner isolation, keyset search, exact reads, explicit links,
+rollback/restart, retention, provider fixtures, History UI and native tool
+contracts. It is enrolled in `test:communication` and thus `test:unit`.
+`npm run validate:schema` applies the additive migration twice.
+
+No live accounts or connectors are exercised by these checks. Before claiming
+operational coverage, qualify actual OAuth scopes/Graph delta behavior, Gmail
+history availability, IMAP UID/text behavior, calendar collections, scheduler
+restart and the deployed OpenClaw tool policy. WhatsApp history paging and Signal
+incoming event/expiry delivery require an actual supported connector adapter;
+until then their corpus status correctly remains unknown/empty.

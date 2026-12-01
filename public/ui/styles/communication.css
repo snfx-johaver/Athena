@@ -12,4 +12,10 @@
 .communication-panel{min-width:0;padding:16px}
 .communication-panel[hidden]{display:none}
 .communication-surface dialog{width:min(56rem,calc(100vw - 2rem));max-height:90dvh;overflow:auto}
+.communication-history-controls{display:flex;flex-wrap:wrap;gap:.75rem;align-items:end}
+.communication-history label{display:flex;flex-direction:column;gap:.25rem;margin-block:.5rem}
+.communication-history :is(input,select,button){padding:.5rem}
+.communication-history article{padding-block:.75rem;border-bottom:1px solid var(--border-color,currentColor)}
+.communication-history pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:32rem;overflow:auto}
+.communication-history details{margin-block:1rem}
 @media(max-width:600px){.communication-surface .frost-calendar-frame{min-height:28rem}.communication-surface>section{padding-inline:.5rem}}
