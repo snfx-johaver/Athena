@@ -129,10 +129,11 @@ async function adminContentContract() {
   };
   let pages;
   const ui = vm.createContext({
-    window: { SNFXNavigationImages: require('../public/utils/navigationImages') },
+    window: { SNFXNavigationImages: require('../public/utils/navigationImages'),
+      SNFXCommunication: require('../public/js/communication/config') },
     document: { getElementById: byId }, console,
     sectionTitleFallbacks: {}, sectionVersions: {}, builtinPages: new Set(['about']),
-    currentCustomPages: {}, storedSections: {}, customPageEditors: {},
+    currentCustomPages: {}, storedSections: {}, customPageEditors: {}, groupedCommunicationSections: [],
     heroMainTitleEditor: null, heroTitleEditor: null, heroSubtitleEditor: null, aboutEditor: null,
     renderPageManager: value => { pages = value; }, getPageData: () => pages,
     renderCustomPageEditors() {}, showPublicScrubWarning() {}, headers: () => ({ 'X-CSRF-Token': 'fixture' }),
