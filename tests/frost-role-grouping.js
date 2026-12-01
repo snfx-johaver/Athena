@@ -342,6 +342,30 @@ check('shared board grids fill their available domain or single-runtime column',
   assert.throws(() => assertFullWidth(mutant), assert.AssertionError);
 });
 
+check('Boards and Media menus stay on one horizontally scrollable row at every width', () => {
+  const assertScrollingMenus = source => {
+    for (const selector of ['.fcc-tabstrip', '.kmt-tabstrip']) {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const rule = source.match(new RegExp(`(?:^|\\n)${escaped}\\s*\\{([^}]+)\\}`));
+      assert.ok(rule, `${selector} exists`);
+      assert.match(rule[1], /flex-wrap:\s*nowrap\s*;/);
+      assert.match(rule[1], /min-width:\s*0\s*;/);
+      assert.match(rule[1], /overflow-x:\s*auto\s*;/);
+    }
+    assert.match(source, /\.fcc-tabstrip > \.fcc-tab,\s*\.kmt-tabstrip > \.kmt-tab\s*\{[^}]*flex-shrink:\s*0\s*;/);
+  };
+  assertScrollingMenus(styleCss);
+  for (const [before, after] of [
+    ['flex-wrap: nowrap;', 'flex-wrap: wrap;'],
+    ['overflow-x: auto;', 'overflow-x: hidden;'],
+    ['flex-shrink: 0;', 'flex-shrink: 1;'],
+  ]) {
+    const mutant = styleCss.replaceAll(before, after);
+    assert.notStrictEqual(mutant, styleCss);
+    assert.throws(() => assertScrollingMenus(mutant), assert.AssertionError);
+  }
+});
+
 check('single-runtime agents do not grow an invented empty section', () => {
   const html = F.frostRenderIndex('curator', data);
   assert.doesNotMatch(html, /fcc-role-columns/);
