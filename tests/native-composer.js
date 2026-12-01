@@ -196,6 +196,9 @@ async function main() {
   assert.equal(send.getAttribute('aria-label'), 'Send message');
   const toolbar = panel.querySelector('.frost-composer-toolbar');
   assert.equal(toolbar.parentNode, box);
+  const message = panel.querySelector('.frost-composer-message');
+  assert.equal(message.parentNode, box);
+  assert.equal(input.parentNode, message);
   assert.equal(models.parentNode, toolbar);
   const actionsRow = panel.querySelector('.frost-composer-actions');
   assert.equal(mic.parentNode, actionsRow);
@@ -236,11 +239,12 @@ async function main() {
   const [auto, manual] = panel.querySelector('.frost-model-switch').children;
   const modelPicker = panel.querySelector('.frost-model-picker');
   const indicator = panel.querySelector('.frost-model-indicator');
+  assert.equal(indicator.parentNode, message, 'Model location shares the message row');
   const modelChanges = [];
   select.addEventListener('change', () => modelChanges.push(select.value));
   assert.equal(auto.getAttribute('aria-pressed'), 'true');
   assert.equal(modelPicker.hidden, true);
-  assert.equal(indicator.textContent, 'Auto', 'An unresolved automatic model cannot be labelled Local');
+  assert.equal(indicator.textContent, 'Pending', 'Selection policy is not a model location');
   composer.setEffectiveModel('github-copilot/frontier');
   assert.equal(indicator.textContent, 'Frontier');
   manual.click();
@@ -298,7 +302,7 @@ async function main() {
   select.value = '';
   composer.setEffectiveModel('vllm/second');
   composer.syncModels({ accountScope: 'second', error: '' });
-  assert.equal(indicator.textContent, 'Auto', 'A different account cannot inherit the last runtime model indicator');
+  assert.equal(indicator.textContent, 'Pending', 'A different account cannot inherit the last runtime model indicator');
   manual.click();
   assert.equal(select.value, 'vllm/first', 'A different account cannot inherit remembered manual selections');
   select.replaceChildren(modelOptions[0]);
@@ -350,6 +354,8 @@ async function main() {
   assert.equal(mic.parentNode, row);
   assert.equal(stop.parentNode, mic);
   assert.equal(send.parentNode, box);
+  assert.equal(input.parentNode, box);
+  assert.deepEqual(box.children, [input, send], 'Disabling the composer restores the original message box');
   assert.equal(send.textContent, 'Send');
   assert.equal(input.placeholder, 'Ask Frost');
   assert.equal(input.getAttribute('aria-label'), 'Message to Frost');
