@@ -3,6 +3,24 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.80.0](https://github.com/snfx-johaver/Athena/compare/v5.79.3...v5.80.0) (2026-12-01)
+
+
+### Added
+
+* **home:** isolate Home Automation as an optional module ([1dec4d7](https://github.com/snfx-johaver/Athena/commit/1dec4d717f3b58fd0905502047579e45103aaaf8))
+* **ui:** enforce screenshot-matched minimum text size [skip release] ([d4853ef](https://github.com/snfx-johaver/Athena/commit/d4853ef833d7b54d75a72a32eed6d7439a0b7746))
+
+
+### Fixed
+
+* **admin:** consolidate identity and sound preferences ([#458](https://github.com/snfx-johaver/Athena/issues/458)) ([ef8a4bd](https://github.com/snfx-johaver/Athena/commit/ef8a4bdf77a2cec87207ce9e14e16af5281b6c56))
+* **content:** preserve saved section display labels [skip release] ([a9bae04](https://github.com/snfx-johaver/Athena/commit/a9bae04223bbde175d6652939ff61e1486c1fd8b))
+* **identity:** align deployment branding and assistant display names ([551dc9d](https://github.com/snfx-johaver/Athena/commit/551dc9dcc5cbb761cef57a4906db18004e11b04f))
+* **ui:** align menu typography and integration submenu [skip release] ([1186e85](https://github.com/snfx-johaver/Athena/commit/1186e8505aa9f49d4b163334cc25186ffcde9dcd))
+* **ui:** align Social menus and Systems headings ([1a8f464](https://github.com/snfx-johaver/Athena/commit/1a8f46433dd91aa576d4d6e4b96759903383fef1))
+* **ui:** share front-page navigation controls with admin [skip release] ([2a6928a](https://github.com/snfx-johaver/Athena/commit/2a6928aee3327af5157ff98afd51960bfa960bfe))
+
 ## [5.79.3](https://github.com/snfx-johaver/Athena/compare/v5.79.2...v5.79.3) (2026-11-30)
 
 
