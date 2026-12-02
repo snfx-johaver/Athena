@@ -4215,11 +4215,9 @@ body[data-frost-standalone="true"] .frost-cc-main > .frost-panel.frost-widget-av
   }
   #nav .nav-controls {
     position: fixed;
-    right: 12px;
-    top: calc(100dvh - 70px - env(safe-area-inset-bottom, 0px));
-    bottom: 12px;
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    top: auto;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-    bottom: auto;
     z-index: 9999;
     gap: 5px;
     margin: 0;

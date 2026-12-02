@@ -133,6 +133,28 @@ check('public mobile navigation has 44px targets', () => {
   assert.match(site, /\.mobile-menu a\s*\{[^}]*min-height:\s*44px/);
 });
 
+check('mobile effects dock uses the viewport bottom and leaves Frost in its corner', () => {
+  const navigation = read('public/ui/styles/navigation.css');
+  const mobile = navigation.slice(navigation.indexOf('@media (max-width: 768px)'));
+  const dock = mobile.match(/\.snfx-nav-controls\s*\{([^}]+)\}/)?.[1];
+  assert.ok(dock, 'mobile effects dock exists');
+  assert.match(dock, /top:\s*auto/);
+  assert.match(dock, /bottom:\s*calc\(12px \+ env\(safe-area-inset-bottom, 0px\)\)/);
+  assert.match(dock, /right:\s*calc\(12px \+ env\(safe-area-inset-right, 0px\)\)/);
+  assert.match(dock, /flex-direction:\s*column/);
+  assert.match(dock, /flex-wrap:\s*nowrap/);
+  assert.match(mobile, /#nav\.snfx-nav-shell\s*\{[^}]*backdrop-filter:\s*none/);
+  assert.match(mobile, /\.snfx-nav-shell::before\s*\{[^}]*backdrop-filter:\s*blur\(12px\)/);
+  const publicDock = site.slice(site.indexOf('/* ---- RESPONSIVE ---- */'))
+    .match(/#nav \.nav-controls\s*\{([^}]+)\}/)?.[1];
+  assert.match(publicDock, /top:\s*auto/);
+  assert.match(publicDock, /bottom:\s*calc\(12px \+ env\(safe-area-inset-bottom, 0px\)\)/);
+  assert.doesNotMatch(publicDock, /bottom:\s*auto/);
+  const hologram = read('public/ui/styles/frost-hologram.css');
+  assert.match(hologram, /@media \(max-width: 768px\)[^]*?\.frost-orb\.frost-hologram-mounted\s*\{[^}]*max-width:\s*calc\(100vw - 100px - env\(safe-area-inset-left, 0px\) - env\(safe-area-inset-right, 0px\)\)/);
+  assert.match(hologram, /\.frost-orb\.frost-hologram-mounted\s*\{[^}]*bottom:\s*max\(8px, env\(safe-area-inset-bottom, 0px\)\)[^}]*left:\s*max\(8px, env\(safe-area-inset-left, 0px\)\)/);
+});
+
 check('login and reader controls have 44px targets', () => {
   assert.match(site, /\.login-modal input,[^]*?\.contact-links a\s*\{[^}]*min-height:\s*44px/);
   assert.match(admin, /\.login-back,[^]*?\.login-card \.btn,[^]*?\{[^}]*min-height:\s*44px/);
