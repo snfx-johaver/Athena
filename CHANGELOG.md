@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.88.0](https://github.com/snfx-johaver/Athena/compare/v5.87.2...v5.88.0) (2026-12-02)
+
+
+### Added
+
+* **communications:** add email cache periods and popup controls ([1e55e53](https://github.com/snfx-johaver/Athena/commit/1e55e53a8d5f55f87568d10c939e1d24f6fe5898))
+
 ## [5.87.2](https://github.com/snfx-johaver/Athena/compare/v5.87.1...v5.87.2) (2026-12-02)
 
 
