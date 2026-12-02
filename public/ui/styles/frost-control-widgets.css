@@ -33,12 +33,9 @@
 .frost-control-metrics > .frost-control-metric:nth-child(5) { grid-column: 3; grid-row: 4; }
 .frost-control-graphic { grid-column: 2; grid-row: 2 / 5; position: relative; min-width: 0; width: 100%; aspect-ratio: 5 / 3; overflow: hidden; }
 .frost-control-scene, .frost-control-anchors { position: absolute; inset: 0; }
-/* Keep enlarged scenes and hit targets aligned without stretching the visual. */
-.frost-control-widget:is([data-kind="frost-awareness"], [data-kind="ai-cost-usage"], [data-kind="network"]) .frost-control-graphic {
-  aspect-ratio: 4 / 3;
-}
-.frost-control-widget:is([data-kind="frost-awareness"], [data-kind="ai-cost-usage"], [data-kind="network"]) :is(.frost-control-scene, .frost-control-anchors) {
-  inset: 0 -12.5%;
+/* Reserve the enlarged scene's full width instead of clipping it behind metrics. */
+.frost-control-widget:is([data-kind="frost-awareness"], [data-kind="ai-cost-usage"], [data-kind="network"]) .frost-control-composition {
+  grid-template-columns: minmax(0, .625fr) minmax(0, 1.75fr) minmax(0, .625fr);
 }
 .frost-control-canvas, .frost-control-fallback { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .has-control-webgl .frost-control-fallback { visibility: hidden; }
@@ -68,6 +65,13 @@
 .frost-control-metric dt { font-size: max(var(--site-min-font-size), .61rem); color: var(--text-muted); line-height: 1.4; }
 .frost-control-metric dt svg { width: 18px; height: 18px; display: block; }
 .frost-control-metric dd { font-size: max(var(--site-min-font-size), .76rem); margin: 3px 0 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.frost-cc-widget .frost-control-widget:is([data-kind="frost-awareness"], [data-kind="ai-cost-usage"], [data-kind="network"], [data-kind="audi"]) .frost-control-metric dt {
+  font-size: calc(max(var(--site-min-font-size), var(--widget-secondary-size)) - 2pt * var(--site-font-scale, 1));
+}
+.frost-cc-widget .frost-control-widget:is([data-kind="frost-awareness"], [data-kind="ai-cost-usage"], [data-kind="network"], [data-kind="audi"]) .frost-control-metric dd,
+.frost-cc-widget .frost-control-widget:is([data-kind="ai-cost-usage"], [data-kind="audi"]) .frost-control-primary {
+  font-size: calc(max(var(--site-min-font-size), var(--widget-text-size)) - 2pt * var(--site-font-scale, 1));
+}
 .frost-control-briefing { display: grid; gap: 2px; margin-top: 3px; }
 .frost-cc-widget .frost-control-widget[data-kind] button.frost-control-sentence { border: 0; background: transparent; text-align: left; font-size: max(var(--site-min-font-size), .72rem); line-height: 1.45; padding: 2px 0; }
 .frost-control-sentence[data-type="forecast"]::before { content: "Forecast: "; color: var(--control-attention); }
@@ -93,6 +97,9 @@
 .frost-control-client-list { display: grid; gap: 8px; }
 @container frost-widget (min-width: 510px) {
   .frost-control-composition { grid-template-columns: minmax(0, .8fr) minmax(0, 1.7fr) minmax(0, .8fr); }
+  .frost-control-widget:is([data-kind="frost-awareness"], [data-kind="ai-cost-usage"], [data-kind="network"]) .frost-control-composition {
+    grid-template-columns: minmax(0, .5875fr) minmax(0, 2.125fr) minmax(0, .5875fr);
+  }
   .frost-control-freshness { flex-basis: 140px; }
 }
 @container frost-widget (max-width: 280px) {

@@ -1,6 +1,7 @@
 import { validFloatingWidget } from './floatingWidgets.js?v=8';
 import './calendarConfig.js?v=5';
 import './todoConfig.js?v=1';
+import '../communication/contactsConfig.js?v=1';
 const endpoint = '/api/frost/widgets/layout';
 const cachePrefix = 'frost-widget-account-v1:';
 const clone = value => JSON.parse(JSON.stringify(value));
@@ -13,6 +14,7 @@ const same = (a, b) => {
       && JSON.stringify(a.widgets[id].floating) === JSON.stringify(b.widgets[id].floating))
     && JSON.stringify(a.widgets.calendar?.calendar) === JSON.stringify(b.widgets.calendar?.calendar)
     && JSON.stringify(a.widgets['microsoft-todo']?.todo) === JSON.stringify(b.widgets['microsoft-todo']?.todo)
+    && JSON.stringify(a.contacts) === JSON.stringify(b.contacts)
     && JSON.stringify(a.savedLayouts || []) === JSON.stringify(b.savedLayouts || [])
     && (a.activeLayoutId || 'preset:balanced') === (b.activeLayoutId || 'preset:balanced');
 };
@@ -42,6 +44,7 @@ export function validWidgetLayout(layout) {
     && (entry.height === undefined || Number.isInteger(entry.height) && entry.height >= 120 && entry.height <= 1200)
     && (entry.calendar === undefined || id === 'calendar' && validCalendarSettings(entry.calendar))
     && (entry.todo === undefined || id === 'microsoft-todo' && validTodoSettings(entry.todo)))
+    && (layout.contacts === undefined || validContactsSettings(layout.contacts))
     && (layout.savedLayouts === undefined || Array.isArray(layout.savedLayouts)
       && layout.savedLayouts.length <= 20 && layout.savedLayouts.every(saved =>
         saved && typeof saved.id === 'string' && /^saved-[a-f0-9-]{36}$/.test(saved.id)
@@ -58,6 +61,9 @@ function validCalendarSettings(value) {
 }
 function validTodoSettings(value) {
   try { window.FrostTodoConfig.validateTodoConfig(value); return true; } catch { return false; }
+}
+function validContactsSettings(value) {
+  try { globalThis.CommunicationContactsConfig.validateContactsConfig(value); return true; } catch { return false; }
 }
 
 export function createWidgetLayoutStore({

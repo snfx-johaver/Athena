@@ -2513,7 +2513,10 @@ flags to current and future operator-created direct UI children of that exact
 granted root. It does not widen Signal sources or recipients, authorize workers/groups,
 accept stale explicit caller bindings or remove exact-message send approval.
 Root replacement or revocation withdraws inherited access. Deletion and other
-raw mutations remain denied. A cron/worker is not a personal caller. Signal transcript
+raw mutations remain denied. Standalone native read-policy calls that omit a
+session ID resolve it from public native metadata using their trusted agent and
+session keys; explicit ID mismatches still fail, and tool execution/drafts/sends
+retain their captured-ID requirements. A cron/worker is not a personal caller. Signal transcript
 sources retain the stricter parent-free personal boundary. No generic session
 history or private-recall entitlement is introduced.
 

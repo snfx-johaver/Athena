@@ -4,6 +4,9 @@ Architecture is an authenticated infrastructure view, not another agent runtime.
 OpenClaw continues to own reasoning, native tools, identity and admission.
 Refresh never runs inference, scans subnets or mutates infrastructure.
 
+The **Explore views** menu sits directly below the Grid title, above the status
+summary and metric cards.
+
 **Fabric & Constraints** combines execution flow, ownership, operating limits
 and recovery in one executive view. Saved Agent fabric and Active constraints
 tabs are consolidated on read; local notes are preserved without rewriting

@@ -192,34 +192,11 @@ Apple password resets revoke app-specific passwords. Replace the saved
 app-specific password explicitly; blank password inputs preserve the current
 one, while changing the account username requires a new password.
 
-## Sign in with Apple for the Athena website
-
-Configure separately in the grouped Admin panel. Reuse existing compatible
-Apple Services ID/signing-key configuration when available; iCloud's
-app-specific password cannot replace a website developer key. Apple Developer
-membership and your own Sign in with Apple-enabled primary App ID, associated **Services
-ID**, registered website domain and exact HTTPS return URL are prerequisites:
-
-`https://athena.example/api/auth/apple/callback`
-
-Supply Services ID, Team ID, Key ID and its P-256 `.p8` signing private key. The
-key uses the existing encrypted integration secret field `applePrivateKey`;
-it never belongs in the iCloud provider account or an OpenClaw plugin.
-Client-secret JWTs are ES256, short-lived and scoped to Apple and that Services
-ID. Authorization codes are exchanged server-side and ID tokens are verified
-against Apple's JWKS, including signature, issuer, audience, expiry and nonce.
-
-Sign in locally to an existing Athena account and use **Link Apple** with
-current local credentials/MFA. Linking stores an explicit Apple subject →
-existing Athena username binding in the existing integration settings, not a
-new identity store. No email-based linking is performed, including for verified
-private relay addresses. Unlinking/disabling Apple blocks Apple sessions via
-the Apple session gate. Website sign-in grants no iCloud Calendar/Contacts/Mail
-access.
-
-The flow deliberately requests no email/name scopes and uses the authorization
-code `query` response mode, preserving the existing SameSite=Lax session and
-CSRF handling instead of weakening cookie policy for a cross-site form POST.
+Apple integration is for Communication services only, not for signing in to
+Athena. No Apple Developer membership, Services ID or website signing key is
+required. Existing iCloud connections and encrypted provider credentials are
+preserved. Sessions created by the removed Apple website login must sign in
+again using a supported Athena authentication method.
 
 ## Server integration contracts
 
@@ -291,24 +268,12 @@ CSRF handling instead of weakening cookie policy for a cross-site form POST.
   It maps collection results to `{calendars:[...],complete:true}` or
   `{events:[...],complete:true}`, rejects truncated reads, and passes verified
   detail/mutation results through.
-- `lib/appleAuth.js` exports config/sanitization, `linkAppleIdentity`,
-  `createAppleSessionGate({getSettings})`, and `createAppleAuthRouter({
-  getSettings,users,verifyCsrf,limiter,establishSession,reauthenticate,saveLink,
-  fetchImpl?,now?,onError?})`. Mount the auth router at `/api/auth/apple`, and the
-  session gate after the existing session middleware. `establishSession` is
-  the existing `establishAccountSession`; `reauthenticate` is the existing
-  account-security service function. `saveLink({subject,username})` must
-  persist `linkAppleIdentity(current.integrations,binding)` through the existing
-  encrypted settings writer, refusing a subject already linked to another user.
-- Mount `createAppleAuthAdminRouter({getSettings,saveSettings,requireAdmin,
-  verifyCsrf,limiter})` at `/api/admin/communication/apple-auth`.
-  `saveSettings(settings,req)` must use the existing settings persistence.
+- `lib/providerOidc.js` exports `createOidcVerifier`, `fetchJson` and `digest`
+  for shared Google/Microsoft provider consent. These helpers do not establish
+  Athena website sessions.
 - `mountAccountsAdmin(host,{headers:async()=>headers,...})` is exported by
-  `public/js/communication/accountsAdmin.js`; it includes `appleAdmin.js`.
-  Optional overrides: `fetch`, `endpoint`, `appleAuthEndpoint`, `window`,
-  `confirm`. `public/js/apple-auth.js` progressively enables
-  `[data-apple-login]` buttons; load it after `authSession.js` on each login
-  surface and provide `[data-apple-auth-error]` for errors.
+  `public/js/communication/accountsAdmin.js`.
+  Optional overrides: `fetch`, `endpoint`, `window`, `confirm`.
 
 Protocol dependencies are pinned by the parent app manifest:
 `fast-xml-parser@5.12.1`, `ical.js@2.2.1`; Mail's separate adapter also requires
@@ -316,5 +281,4 @@ its pinned IMAP/SMTP/MIME dependencies. Run `node tests/apple-integration.js`
 for synthetic in-memory checks; no test connects to a real provider.
 
 References: [Apple app-specific passwords](https://support.apple.com/en-us/102654),
-[iCloud Mail settings](https://support.apple.com/en-us/102525),
-[Sign in with Apple authorization](https://developer.apple.com/documentation/signinwithapplerestapi/request-an-authorization-to-the-sign-in-with-apple-server.).
+[iCloud Mail settings](https://support.apple.com/en-us/102525).

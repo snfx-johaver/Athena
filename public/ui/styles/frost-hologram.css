@@ -11,14 +11,37 @@
 }
 
 .frost-orb.frost-hologram-mounted {
-  width: 312px;
-  max-width: calc(100vw - 56px);
+  bottom: max(8px, env(safe-area-inset-bottom, 0px));
+  left: max(8px, env(safe-area-inset-left, 0px));
+  width: 288px;
+  max-width: calc(100vw - max(8px, env(safe-area-inset-left, 0px)) - max(8px, env(safe-area-inset-right, 0px)));
+  align-items: flex-start;
   zoom: 1.25;
 }
 
 .frost-orb.frost-hologram-mounted .frost-orb-cloud {
-  width: 96px;
+  width: calc(100% - 72px);
   height: 176px;
+}
+
+.frost-orb.frost-hologram-mounted .frost-mute-btn {
+  left: calc(100% + 2px);
+}
+
+.frost-orb.frost-hologram-mounted .frost-mute-btn.frost-mic-mute {
+  left: calc(100% + 40px);
+}
+
+.frost-orb.frost-hologram-mounted .frost-orb-label {
+  position: absolute;
+  top: auto;
+  bottom: 100%;
+  left: 0;
+  transform: none;
+  max-width: 100%;
+  margin-top: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .frost-hologram {

@@ -48,7 +48,10 @@ class Element {
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(node => node !== this); this.parent = null; }
   replaceChildren(...nodes) { for (const node of this.children || []) node.parent = null; this.children = []; this.append(...nodes); }
   setAttribute(key, value) { this.attributes[key] = String(value); }
-  getAttribute(key) { return this.attributes[key] ?? null; }
+  getAttribute(key) {
+    const dataKey = key.startsWith('data-') ? key.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase()) : null;
+    return this.attributes[key] ?? (dataKey ? this.dataset[dataKey] : undefined) ?? null;
+  }
   removeAttribute(key) { delete this.attributes[key]; if (key === 'src') delete this.src; }
   addEventListener(name, callback) { (this.listeners[name] ||= []).push(callback); }
   contains(node) { return node === this || this.children.some(child => child.contains(node)); }
@@ -66,6 +69,7 @@ class Element {
   querySelector(selector) { return this.querySelectorAll(selector)[0] || null; }
   closest(selector) { return this.matches(selector) ? this : this.parent?.closest(selector) || null; }
   focus() { this.ownerDocument.activeElement = this; }
+  showModal() { this.open = true; this.setAttribute('open', ''); }
   fire(name, values = {}) {
     if (this.disabled) return;
     const event = { preventDefault() {}, target: this, currentTarget: this, ...values };

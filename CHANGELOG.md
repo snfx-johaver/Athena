@@ -3,6 +3,42 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.85.1](https://github.com/snfx-johaver/Athena/compare/v5.85.0...v5.85.1) (2026-12-02)
+
+
+### Fixed
+
+* **frost:** advance app cache key after rebase ([2909f63](https://github.com/snfx-johaver/Athena/commit/2909f63a64f5ad2402f5f88f7e8b79d54049330f))
+* **frost:** keep widget animations clear of compact metrics ([1e218ee](https://github.com/snfx-johaver/Athena/commit/1e218ee8323218f7034aa70391bdbda0595ac8b7))
+* **frost:** keep widget animations clear of compact metrics ([a9c239b](https://github.com/snfx-johaver/Athena/commit/a9c239b1fba16675be7c6438ff31e8e5cc9d021a))
+* **frost:** show live local and frontier routing ([c2d32f7](https://github.com/snfx-johaver/Athena/commit/c2d32f767c4c747da63663b28749f7d9d05a8142))
+
+## [5.85.0](https://github.com/snfx-johaver/Athena/compare/v5.84.2...v5.85.0) (2026-12-01)
+
+
+### Added
+
+* **communication:** improve Contacts and rich Email interfaces ([df943fc](https://github.com/snfx-johaver/Athena/commit/df943fca1249f186c9ce5a681fd60e0a21643d09))
+
+
+### Fixed
+
+* **communication:** correct Apple scope, Contacts paging and Calendar indicators [skip release] ([a28cd4d](https://github.com/snfx-johaver/Athena/commit/a28cd4df76a2a11213639e7c8e416371936034c7))
+
+## [5.84.2](https://github.com/snfx-johaver/Athena/compare/v5.84.1...v5.84.2) (2026-12-01)
+
+
+### Fixed
+
+* **frost:** keep corner widget and controls within viewport ([868e4c8](https://github.com/snfx-johaver/Athena/commit/868e4c8f1c4d83a7711cc73063c4beb08f9de854))
+
+## [5.84.1](https://github.com/snfx-johaver/Athena/compare/v5.84.0...v5.84.1) (2026-12-01)
+
+
+### Fixed
+
+* **communications:** bind standalone read policy identity ([#482](https://github.com/snfx-johaver/Athena/issues/482)) ([db7b8ff](https://github.com/snfx-johaver/Athena/commit/db7b8ff80fb3f3881bfb1832a43d3de703e713f8))
+
 ## [5.84.0](https://github.com/snfx-johaver/Athena/compare/v5.83.2...v5.84.0) (2026-12-01)
 
 

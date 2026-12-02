@@ -1,10 +1,13 @@
-.communication-contacts {
+.communication-contacts,
+.communication-contacts__overlay {
   --contacts-line: var(--border, var(--border-color, #687080));
   --contacts-surface: var(--card-bg, var(--panel-bg, #18212e));
   color: inherit;
   min-width: 0;
 }
 .communication-contacts__toolbar,
+.communication-contacts__pagination,
+.communication-contacts__sort-fields,
 .communication-contacts__footer,
 .communication-contacts__tabs,
 .communication-contacts__repeated {
@@ -15,6 +18,11 @@
   margin-block: .75rem;
 }
 .communication-contacts label { display: grid; gap: .3rem; min-width: 0; }
+.communication-contacts__sorting { flex-basis: 100%; }
+.communication-contacts__sorting summary { cursor: pointer; }
+.communication-contacts__sort-fields > label { flex: 1 1 12rem; }
+.communication-contacts__pagination { align-items: center; justify-content: center; }
+.communication-contacts__pagination[hidden] { display: none; }
 .communication-contacts input,
 .communication-contacts textarea,
 .communication-contacts select,
@@ -28,32 +36,57 @@
   max-width: 100%;
 }
 .communication-contacts button { cursor: pointer; min-height: 2.5rem; }
+.communication-contacts [hidden] { display: none; }
+.communication-contacts .communication-contacts__icon {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 2rem; min-width: 2rem; height: 2rem; min-height: 2rem; padding: .35rem;
+}
+.communication-contacts svg { width: 1.15rem; height: 1.15rem; flex-shrink: 0; }
+.communication-contacts__toolbar > label:first-child { flex: 1 1 15rem; }
+.communication-contacts__toolbar > label { flex: 0 1 12rem; }
 .communication-contacts button:disabled { opacity: .6; cursor: default; }
 .communication-contacts :focus-visible { outline: 2px solid var(--native-accent, var(--accent-color, #8cbcff)); outline-offset: 3px; }
 .communication-contacts__tabs [aria-pressed="true"] { border-color: var(--native-accent, var(--accent-color, #8cbcff)); font-weight: 700; }
-.communication-contacts > div:not(.communication-contacts__overlay) { overflow-x: auto; }
-.communication-contacts__table { width: 100%; border-collapse: collapse; }
+.communication-contacts__table-scroll { overflow-x: auto; }
+.communication-contacts__table { table-layout: fixed; border-collapse: collapse; }
 .communication-contacts__table th,
 .communication-contacts__table td {
   text-align: start;
-  vertical-align: top;
-  padding: .6rem;
+  vertical-align: middle;
+  padding: .3rem .5rem;
   border-bottom: 1px solid var(--contacts-line);
-  overflow-wrap: anywhere;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.communication-contacts__table td:last-child { min-width: 12rem; }
-.communication-contacts__table td button { margin: .15rem; }
+.communication-contacts__table td > span { display: block; overflow: hidden; text-overflow: ellipsis; }
+.communication-contacts__table th { position: relative; }
+.communication-contacts__table th > button { border: 0; background: transparent; padding: .25rem 0; min-height: 2rem; }
+.communication-contacts__table th[aria-sort="ascending"] > button::after { content: ' \2191'; }
+.communication-contacts__table th[aria-sort="descending"] > button::after { content: ' \2193'; }
+.communication-contacts__actions { display: flex; flex-wrap: nowrap; gap: .15rem; }
+.communication-contacts__resize {
+  position: absolute; right: 0; top: 0; bottom: 0; width: 8px; cursor: col-resize;
+  touch-action: none; border-right: 1px solid var(--contacts-line);
+}
+.communication-contacts__resize:hover { background: var(--contacts-line); }
+.communication-contacts__column-choice { display: flex; align-items: center; gap: .5rem; margin-block: .4rem; }
+.communication-contacts__column-choice > label { display: flex; flex: 1; align-items: center; justify-content: space-between; }
+.communication-contacts__column-choice > input[type="number"] { width: 5rem; }
 .communication-contacts__overlay {
   position: fixed;
-  inset: 0;
-  z-index: 1200;
-  display: grid;
-  place-items: center;
-  padding: 1rem;
-  background: rgb(0 0 0 / 65%);
+  width: min(58rem, calc(100vw - 2rem));
+  max-width: none;
+  max-height: 90dvh;
+  padding: 0;
+  border: 0;
+  background: var(--contacts-surface);
+  color: inherit;
 }
+.communication-contacts__overlay::backdrop { background: rgb(0 0 0 / 65%); }
 .communication-contacts__dialog {
-  width: min(58rem, 100%);
+  box-sizing: border-box;
+  width: 100%;
   max-height: 90dvh;
   overflow: auto;
   overscroll-behavior: contain;
@@ -71,6 +104,6 @@
 .communication-contacts pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 12rem; overflow: auto; }
 @media (max-width: 40rem) {
   .communication-contacts__toolbar > label { flex: 1 1 100%; }
-  .communication-contacts__overlay { padding: .4rem; }
+  .communication-contacts__overlay { width: calc(100vw - .8rem); max-height: 96dvh; }
   .communication-contacts__dialog { padding: .75rem; max-height: 96dvh; }
 }

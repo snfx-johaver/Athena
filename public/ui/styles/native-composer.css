@@ -104,6 +104,11 @@ body .frost-panel[data-native-composer] .frost-model-row {
   background: currentColor;
 }
 .frost-model-indicator[data-location="pending"] { color: var(--muted); }
+.frost-model-indicator[data-location="local"] { color: var(--success, #4ade80); }
+.frost-model-indicator[data-location="frontier"] {
+  color: var(--warning, #fbbf24);
+  font-weight: 700;
+}
 
 .frost-model-switch {
   --frost-model-switch-height: max(22.88px, calc(1em + 4px));

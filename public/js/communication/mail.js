@@ -1,10 +1,21 @@
-import { widgetIconButton } from '../frost/widgetIcons.js?v=6';
+import { widgetIcon, widgetIconButton } from '../frost/widgetIcons.js?v=6';
+import { providerIcon } from './providerIcon.js?v=1';
 
 const MAX_FILES = 2 * 1024 * 1024;
 const decodedSize = value => value.length / 4 * 3 - (value.endsWith('==') ? 2 : value.endsWith('=') ? 1 : 0);
 const addresses = rows => (rows || []).map(row => row.address).filter(Boolean);
 const displayAddresses = rows => (rows || []).map(row => row.name ? `${row.name} <${row.address}>` : row.address).join(', ');
 const recipients = value => value.split(/[;,]/).map(row => row.trim()).filter(Boolean);
+const MAIL_ICONS = {
+  mail: 'M3 5h18v14H3Zm0 0 9 8 9-8',
+  unread: 'M3 5h18v14H3Zm0 0 9 8 9-8M17 3h5v5',
+  reply: 'm9 5-7 7 7 7M2 12h12a7 7 0 0 1 7 7',
+  replyAll: 'm7 5-5 7 5 7m6-14-5 7 5 7M8 12h8a6 6 0 0 1 6 6',
+  forward: 'm15 5 7 7-7 7M22 12H10a7 7 0 0 0-7 7',
+  archive: 'M3 3h18v5H3Zm2 5v13h14V8M9 12h6',
+  folder: 'M3 5h7l2 3h9v13H3Z',
+  download: 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4',
+};
 
 export function replyMailDraft(message, mode, self = '') {
   const omitSelf = rows => [...new Set(rows)].filter(value => value.toLowerCase() !== self.toLowerCase());
@@ -33,7 +44,7 @@ export function createMailView(options = {}) {
   const button = (label, action, icon) => {
     if (icon) {
       const control = widgetIconButton(label, icon, action, doc);
-      control.append(node('span', 'communication-mail-button-label', label));
+      if (MAIL_ICONS[icon]) control.querySelector('path').setAttribute('d', MAIL_ICONS[icon]);
       return control;
     }
     const element = node('button', '', label); element.type = 'button'; element.setAttribute('aria-label', label);
@@ -67,7 +78,8 @@ export function createMailView(options = {}) {
   const closeFolders = button('Close folders', () => { toggleFolders(false); navigationButton.focus(); }, 'close');
   const accountPicker = node('select'); accountPicker.setAttribute('aria-label', 'Email account');
   const folderLinks = node('nav'); folderLinks.setAttribute('aria-label', 'Mail folders');
-  sidebar.append(closeFolders, accountPicker, folderLinks);
+  const accountBrand = node('span', 'communication-mail-provider');
+  sidebar.append(closeFolders, accountBrand, accountPicker, folderLinks);
   const listPane = node('section', 'communication-mail-list');
   listPane.setAttribute('aria-label', 'Messages');
   const folderTitle = node('h2', '', 'Inbox');
@@ -76,7 +88,7 @@ export function createMailView(options = {}) {
   for (const title of ['From', 'Subject', 'Received']) headRow.append(node('th', '', title));
   head.append(headRow);
   const rows = node('tbody'); table.append(head, rows);
-  const more = button('Load more messages', () => void run(current => loadMessages(true, current)));
+  const more = button('Load more messages', () => void run(current => loadMessages(true, current)), 'down');
   more.hidden = true;
   listPane.append(folderTitle, table, more);
   const reading = node('section', 'communication-mail-reading');
@@ -91,7 +103,7 @@ export function createMailView(options = {}) {
   element.append(top, status, content, backdrop, composer);
 
   let active = false, busy = false, generation = 0;
-  let accounts = [], account = null, folderId = '', folderStack = [], messages = [], nextCursor = null;
+  let accounts = [], account = null, folderId = '', messages = [], nextCursor = null;
   const knownFolders = new Map();
   let selected = null, draftState = null, uncertain = false;
   const controllers = new Set();
@@ -162,34 +174,57 @@ export function createMailView(options = {}) {
     }
   });
 
-  async function loadFolders(current = () => active, input = {}) {
+  async function loadFolders(current = () => active, input = {}, target = folderLinks, ancestors = []) {
+    if (ancestors.length > 20) throw new Error('Folder nesting exceeded the supported depth.');
     const result = await accountRequest({ operation: 'folders', ...input });
     if (!current()) return;
-    if (!input.cursor) folderLinks.replaceChildren();
-    if (folderStack.length && !input.cursor) folderLinks.append(button('Back to parent folders', () => void run(async check => {
-      const parent = folderStack.pop(); await loadFolders(check, parent ? { folderId: parent } : {});
-    })));
-    for (const folder of result.folders) {
+    if (!input.cursor) target.replaceChildren();
+    const visited = new Set();
+    const appendFolder = (folder, parent, lineage) => {
+      if (lineage.length > 20 || lineage.includes(folder.id) || visited.has(folder.id)) throw new Error('Provider returned an invalid folder hierarchy.');
+      visited.add(folder.id);
       knownFolders.set(folder.id, folder);
       const group = node('div', 'communication-mail-folder');
-      const open = button(folder.name, () => void run(async check => {
-        folderId = folder.id; folderTitle.textContent = folder.name; selected = null;
-        search.value = ''; toggleFolders(false);
-        await loadMessages(false, check);
-      }));
-      open.setAttribute('aria-label', 'Open folder ' + folder.name);
-      group.append(open);
-      if (folder.childCount > 0) group.append(button('Subfolders of ' + folder.name, () => void run(async check => {
-        folderStack.push(input.folderId || ''); await loadFolders(check, { folderId: folder.id });
-      }), 'next'));
-      folderLinks.append(group);
-    }
-    if (result.nextCursor) {
-      const moreFolders = button('More folders', () => {
-        moreFolders.remove();
-        void run(check => loadFolders(check, { ...input, cursor: result.nextCursor }));
+      const open = button('', event => {
+        event.preventDefault(); event.stopPropagation?.();
+        void run(async check => {
+          folderId = folder.id; folderTitle.textContent = folder.name; selected = null;
+          search.value = ''; toggleFolders(false);
+          reading.replaceChildren(node('p', '', 'Select a message to read.'));
+          await loadMessages(false, check);
+        });
       });
-      folderLinks.append(moreFolders);
+      const folderIcon = widgetIcon('circle', doc); folderIcon.querySelector('path').setAttribute('d', MAIL_ICONS.folder);
+      open.prepend(folderIcon);
+      open.append(node('span', 'communication-mail-folder-name', folder.name));
+      open.setAttribute('aria-label', 'Open folder ' + folder.name);
+      open.title = folder.name;
+      const localChildren = result.folders.filter(item => item.parentId === folder.id);
+      if (folder.childCount > 0 || localChildren.length) {
+        const details = node('details'), summary = node('summary'), children = node('div', 'communication-mail-folder-children');
+        summary.setAttribute('aria-label', 'Subfolders of ' + folder.name);
+        summary.append(open); details.append(summary, children); group.append(details);
+        let loaded = localChildren.length > 0;
+        for (const child of localChildren) appendFolder(child, children, [...lineage, folder.id]);
+        details.addEventListener('toggle', () => {
+          if (!details.open || loaded || !active) return;
+          if (busy) { details.open = false; return; }
+          void run(async check => {
+            try { await loadFolders(check, { folderId: folder.id }, children, [...lineage, folder.id]); loaded = check(); }
+            catch (error) { details.open = false; throw error; }
+          });
+        });
+      } else group.append(open);
+      parent.append(group);
+    };
+    for (const folder of result.folders.filter(item => !item.parentId || !result.folders.some(parent => parent.id === item.parentId))) appendFolder(folder, target, ancestors);
+    if (visited.size !== result.folders.length) throw new Error('Provider returned a circular folder hierarchy.');
+    if (result.nextCursor) {
+      const moreFolders = button('More folders', () => void run(async check => {
+        await loadFolders(check, { ...input, cursor: result.nextCursor }, target, ancestors);
+        if (check()) moreFolders.remove();
+      }), 'down');
+      target.append(moreFolders);
     }
   }
   async function loadMessages(append = false, current = () => active) {
@@ -209,6 +244,7 @@ export function createMailView(options = {}) {
     for (const message of messages) {
       const row = node('tr', message.unread ? 'is-unread' : '');
       const sender = node('td', '', displayAddresses(message.from));
+      sender.title = displayAddresses(message.from);
       const subject = node('td');
       const open = button(message.subject || '(No subject)', () => void run(async current => {
         const result = await accountRequest({ operation: 'read', messageId: message.id,
@@ -217,7 +253,10 @@ export function createMailView(options = {}) {
         selected = result.message; renderMessage(); element.classList.add('reading-open'); backdrop.hidden = false;
       }));
       subject.append(open);
-      row.append(sender, subject, node('td', '', message.date ? new Date(message.date).toLocaleString() : ''));
+      open.title = message.subject || '(No subject)';
+      const received = node('td', '', message.date ? new Date(message.date).toLocaleString() : '');
+      received.title = received.textContent;
+      row.append(sender, subject, received);
       rows.append(row);
     }
   }
@@ -246,13 +285,13 @@ export function createMailView(options = {}) {
     toolbar.append(button('Close message', () => { element.classList.remove('reading-open'); backdrop.hidden = true; }, 'close'));
     if (capabilities().send) for (const [mode, label] of [['reply', 'Reply'], ['replyAll', 'Reply all'], ['forward', 'Forward']]) {
       toolbar.append(button(label, () => editDraft({ ...replyMailDraft(selected, mode, account.address || ''),
-        ...(folderId ? { folderId } : {}) })));
+        ...(folderId ? { folderId } : {}) }), mode));
     }
     if (capabilities().readState) toolbar.append(button(selected.unread ? 'Mark read' : 'Mark unread', () => void run(() =>
-      mutate('mark', { unread: !selected.unread }))));
+      mutate('mark', { unread: !selected.unread })), selected.unread ? 'mail' : 'unread'));
     if (capabilities().move) {
       if (account.provider !== 'apple' || [...knownFolders.values()].some(folder => folder.role === 'archive')) {
-        toolbar.append(button('Archive', () => void run(() => mutate('move', { destination: account.provider === 'microsoft' ? 'archive' : 'ARCHIVE' }))));
+        toolbar.append(button('Archive', () => void run(() => mutate('move', { destination: account.provider === 'microsoft' ? 'archive' : 'ARCHIVE' })), 'archive'));
       }
       if (account.provider !== 'apple' || [...knownFolders.values()].some(folder => folder.role === 'trash')) toolbar.append(button('Move to trash', () => {
         if (confirm('Move this message to Trash?')) void run(() => mutate('move', { destination: account.provider === 'microsoft' ? 'deleteditems' : 'TRASH' }));
@@ -263,17 +302,29 @@ export function createMailView(options = {}) {
         if (folder.canMoveTo === false) continue;
         const option = node('option', '', folder.name); option.value = folder.id; destination.append(option);
       }
-      const move = button('Move to folder', () => { if (destination.value) void run(() => mutate('move', { destination: destination.value })); });
+      const move = button('Move to folder', () => { if (destination.value) void run(() => mutate('move', { destination: destination.value })); }, 'compare');
       toolbar.append(destination, move);
     }
     reading.append(toolbar, node('h3', '', selected.subject || '(No subject)'),
       node('p', '', 'From: ' + displayAddresses(selected.from)), node('p', '', 'To: ' + displayAddresses(selected.to)));
     if (selected.cc?.length) reading.append(node('p', '', 'Cc: ' + displayAddresses(selected.cc)));
-    reading.append(node('p', 'communication-mail-safety', 'Plain-text reading. Scripts, forms, external images and tracking content are never loaded.'),
-      node('pre', 'communication-mail-body', selected.text || '(No text content)'));
+    if (selected.date) reading.append(node('p', '', 'Received: ' + new Date(selected.date).toLocaleString()));
+    reading.append(node('p', 'communication-mail-safety', selected.html
+      ? 'Formatted reading. Scripts, forms, external images and tracking content are blocked.'
+      : 'Plain-text message. Scripts, forms, external images and tracking content are blocked.'));
+    if (selected.html) {
+      const frame = node('iframe', 'communication-mail-rich');
+      frame.title = 'Formatted email message'; frame.setAttribute('sandbox', 'allow-popups allow-popups-to-escape-sandbox');
+      frame.setAttribute('referrerpolicy', 'no-referrer');
+      frame.srcdoc = '<!doctype html><html><head><meta charset="utf-8">'
+        + '<meta http-equiv="Content-Security-Policy" content="default-src \'none\'; style-src \'unsafe-inline\'; img-src \'none\'; base-uri \'none\'; form-action \'none\'">'
+        + '<style>body{font:16px/1.5 system-ui,sans-serif;color:#202124;background:#fff;margin:16px;overflow-wrap:anywhere}table{max-width:100%;border-collapse:collapse}td,th{padding:4px}pre{white-space:pre-wrap}a{color:#1558b0}</style></head><body>'
+        + selected.html + '</body></html>';
+      reading.append(frame);
+    } else reading.append(node('pre', 'communication-mail-body', selected.text || '(No text content)'));
     for (const file of selected.attachments || []) {
       const item = node('div', 'communication-mail-attachment', `${file.name} · ${file.size || 0} bytes`);
-      if (capabilities().attachments && file.downloadable) item.append(button('Download ' + file.name, () => void run(() => download(file))));
+      if (capabilities().attachments && file.downloadable) item.append(button('Download ' + file.name, () => void run(() => download(file)), 'download'));
       else item.append(node('span', '', 'Use provider to download this attachment.'));
       reading.append(item);
     }
@@ -291,7 +342,7 @@ export function createMailView(options = {}) {
         bcc: addresses(selected.bcc), subject: selected.subject, text: selected.text, attachments,
         ...(/^<[^<>\s]+@[^<>\s]+>$/.test(selected.inReplyTo || '') ? { inReplyTo: selected.inReplyTo } : {}),
         draftId: selected.draftId, ...(folderId ? { folderId } : {}) });
-    })));
+    }), 'edit'));
   }
   function editDraft(value) {
     if (!account || !active) return;
@@ -315,7 +366,7 @@ export function createMailView(options = {}) {
       fileList.replaceChildren();
       for (const file of draftState.attachments) fileList.append(button('Remove attachment ' + file.name, () => {
         draftState.attachments = draftState.attachments.filter(item => item !== file); renderFiles();
-      }));
+      }, 'trash'));
     }
     files.addEventListener('change', () => void run(async current => {
       const selectedFiles = [...files.files];
@@ -353,7 +404,7 @@ export function createMailView(options = {}) {
       if (uncertain) throw new Error('Previous write was unconfirmed. Check the provider before another attempt.');
       const result = await accountRequest({ operation: 'review', draft: collect() });
       if (current()) showReview(result);
-    }));
+    }), 'eye');
     actions.append(review, button('Close compose', closeOverlay, 'close'));
     form.addEventListener('submit', event => event.preventDefault());
     form.append(fileLabel, fileList, actions); composer.append(heading, form); renderFiles(); lock(); controls.to.focus();
@@ -399,12 +450,14 @@ export function createMailView(options = {}) {
     if (!account) { notice(accounts.length ? 'Email identity could not be verified. Reconnect or check your provider.'
       : 'Connect a personal Microsoft, Gmail or opted-in iCloud Mail account in Communication settings.'); return; }
     accountPicker.value = account.id;
+    accountBrand.replaceChildren(providerIcon(account.provider, doc)); accountBrand.title = account.provider;
     folderId = account.provider === 'google' ? 'INBOX' : account.provider === 'apple' ? 'INBOX' : 'inbox';
     await loadFolders(current); if (current()) await loadMessages(false, current);
   }
   accountPicker.addEventListener('change', () => void run(async current => {
     account = accounts.find(item => item.id === accountPicker.value) || null;
-    folderId = account?.provider === 'microsoft' ? 'inbox' : 'INBOX'; folderStack = []; knownFolders.clear();
+    folderId = account?.provider === 'microsoft' ? 'inbox' : 'INBOX'; knownFolders.clear();
+    accountBrand.replaceChildren(providerIcon(account?.provider, doc)); accountBrand.title = account?.provider || '';
     selected = null; reading.replaceChildren(node('p', '', 'Select a message to read.')); search.value = ''; sort.value = 'newest';
     await loadFolders(current); if (current()) await loadMessages(false, current);
   }));
@@ -415,7 +468,7 @@ export function createMailView(options = {}) {
     active = false; generation++; busy = false;
     for (const controller of controllers) controller.abort();
     controllers.clear(); accounts = []; account = null; messages = []; selected = null; draftState = null;
-    folderId = ''; folderStack = []; knownFolders.clear(); nextCursor = null; rows.replaceChildren(); folderLinks.replaceChildren();
+    folderId = ''; knownFolders.clear(); nextCursor = null; rows.replaceChildren(); folderLinks.replaceChildren(); accountBrand.replaceChildren();
     accountPicker.replaceChildren(); reading.replaceChildren(); composer.replaceChildren(); composer.hidden = true;
     more.hidden = true; backdrop.hidden = true; search.value = '';
     notice('');

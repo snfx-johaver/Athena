@@ -7,8 +7,11 @@ catalogue choices and account layouts. The normal registry owns collapse,
 expand, close/remove, detach/dock, drag, keyboard movement, resize and reset.
 Both `/` and `/frost` load the same modules and light/dark theme-aware styles.
 Metrics occupy separate grid cells beside the scene at narrow and wide sizes.
-Awareness, AI Cost & Usage and Network visuals are 25% larger; text and controls
-keep their shared sizes.
+Awareness, AI Cost & Usage and Network visuals are 25% larger, with their full
+scene width reserved in the grid so animation is not cropped beside metrics.
+These widgets and Car use metric labels and values 2 points smaller than the
+shared text roles; AI cost and Car battery totals use the same reduction.
+Headings, evidence sentences and controls keep their shared sizes.
 Clock seconds are 40% smaller; gradient separators pulse gently every four
 seconds. Eco and reduced-motion disable the pulse. Weather keeps all five days
 on one row with compact gaps and padding.
@@ -65,12 +68,15 @@ renderer, with Frost colors, icons and shared widget controls:
 - **Agenda**, **Columns**, **Time grid**, and **Month**, including compact layouts.
 - Date paging, calendar filtering, search and event details.
 - Multi-day banners, shared-event deduplication, countdowns and progress.
-- Per-calendar labels/colors, filters, text replacement, privacy masking and typography.
+- Per-calendar names/colors, filters, text replacement, privacy masking and typography.
 - Per-view overrides and supported overlay settings through **All options** JSON.
 
 Visual settings preserve unchanged advanced options, including repeated calendar
 entries. Account layouts retain these settings across devices; event data stays
 in the iframe's memory rather than persistent browser storage.
+Calendar names appear in legends and event details, not as a prefix on every
+event. A calendar's selected color also drives its event accent line and the
+calendar dot in the details popup; saved legacy event labels are not rendered.
 Only `/ui/calendar.html` allows same-origin framing in the server's CSP;
 other pages retain `frame-ancestors 'none'`. Keep that exception and
 `X-Frame-Options: SAMEORIGIN` intact in any reverse-proxy header overrides.

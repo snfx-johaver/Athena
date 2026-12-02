@@ -88,8 +88,15 @@ function configure(data) {
     hassUrl: () => location.origin,
   };
   const { agentId, googleAgentId, googleAccount, sources, accountIds, ...config } = data.config;
+  const colors = new Map(data.calendars.map(calendar => [calendar.entityId, calendar.color]));
+  const entities = config.entities.map(value => {
+    const entry = typeof value === 'string' ? { entity: value } : { ...value };
+    delete entry.label;
+    return { ...entry, accent_color: entry.color || colors.get(entry.entity) || entry.accent_color
+      || config.accent_color || 'var(--primary-color)' };
+  });
   card = document.createElement('calendar-card-pro');
-  card.setConfig({ ...config, type: 'custom:calendar-card-pro', title: '',
+  card.setConfig({ ...config, entities, type: 'custom:calendar-card-pro', title: '',
     allow_event_edit: false, allow_event_delete: false,
     event_tap_action: { action: 'details' }, event_hold_action: { action: 'details' },
     day_tap_action: { action: 'none' }, tap_action: { action: 'expand' }, hold_action: { action: 'none' },

@@ -58,35 +58,6 @@ async function main() {
     assert.match(host.textContent, /Fixture stale grant.*no automatic retry/);
     view.stop();
   });
-  await check('compact Apple sign-in preserves collapsed setup, failed-save state and secret clearing', async () => {
-    const { document } = fixtureDom();
-    const create = document.createElement;
-    document.createElement = tag => {
-      const element = create(tag);
-      Object.defineProperty(element, 'parentElement', { get: () => element.parent });
-      return element;
-    };
-    const host = document.createElement('main'); document.body.append(host);
-    const writes = [];
-    const mount = adminView('appleAdmin.js', 'mountAppleAuthAdmin');
-    const view = await mount(host, { fetch: async (_url, init) => {
-      if (init.method === 'GET') return new Response(JSON.stringify({ enabled: false, accountLinks: [] }));
-      writes.push(JSON.parse(init.body));
-      return new Response(JSON.stringify({ error: 'Fixture missing Apple configuration' }), { status: 400 });
-    } });
-    assert.equal(host.querySelectorAll('.communication-admin-details').every(details => !details.open), true);
-    assert.equal(writes.length, 0, 'rendering must not activate sign-in');
-    host.querySelector('input').checked = true;
-    const key = host.querySelector('textarea'); key.value = 'fixture-private-key';
-    host.querySelector('[aria-label="Save sign-in"]').fire('click'); await settle();
-    assert.equal(writes[0].appleEnabled, true);
-    assert.equal(writes[0].applePrivateKey, 'fixture-private-key');
-    assert.equal(key.value, '');
-    assert.equal(host.querySelector('.communication-state').textContent, 'Not enabled');
-    assert.match(host.textContent, /Fixture missing Apple configuration/);
-    assert.equal(host.textContent.includes('fixture-private-key'), false);
-    view.stop();
-  });
   await check('installation is idempotent, authenticated and preserves existing section objects and content', async () => {
     const existing = { id: 'custom', template: 'html', body: 'Existing content', sortOrder: 3 };
     const once = communication.addCommunicationSections({ sections: [existing], title: 'Unchanged' });

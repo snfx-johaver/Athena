@@ -105,8 +105,8 @@ console.log('\n?v= collision against the published tip -- rule engine\n' + '\u25
 // action gets ignored, and an ignored guard protects nothing.
 //
 // So parity is replaced by three checks that buy the same guarantee on purpose:
-// 2A key density (throws), 2B authorship evidence (refuses), 2C removals stay
-// refused. countsMatch is still REPORTED -- the runner prints both totals -- it
+// 2A key density (throws), 2B authorship evidence (refuses), 2C removals need
+// target evidence. countsMatch is still REPORTED -- the runner prints both totals -- it
 // is simply no longer a term in the verdict.
 // ---------------------------------------------------------------------------
 {
@@ -235,7 +235,7 @@ console.log('\n?v= collision against the published tip -- rule engine\n' + '\u25
   //
   // Counts match, so parity never saw this either. `differing` collapses to
   // empty, so floors 3 and 4 measure nothing. The only thing standing between
-  // this and a green verdict is 2C.
+  // this and an unsafe removal is 2C's target evidence.
 
   const n9 = collisionVerdict({
     published: [ref(IDX, APP, 51), ref(IDX, CSS, 25)],
@@ -247,10 +247,29 @@ console.log('\n?v= collision against the published tip -- rule engine\n' + '\u25
     'N9: the remove-one-add-one shape does collapse -- counts match and NOTHING differs, ' +
     'so floors 3 and 4 measure nothing here',
     JSON.stringify({ counts: n9.countsMatch, differing: n9.differing }));
-  ok(n9.ok === false && n9.removed.length === 1 && n9.addedAdmissible === true,
-    'N9 MUST-FAIL: ...and it is STILL refused, by 2C, with the addition admitted and the ' +
-    'removal carrying the verdict',
+  ok(n9.ok === true && n9.removed.length === 1 && n9.strandedRemovals.length === 0,
+    'N9: a moved reference is admitted because the target remains referenced',
     JSON.stringify({ removed: n9.removed, added: n9.added }));
+
+  const removal = {
+    published: [ref(IDX, APP, 51), ref(IDX, CSS, 25)],
+    claimed: [ref(IDX, APP, 51)], changed: ['public/css/style.css'],
+  };
+  const deleted = collisionVerdict({ ...removal, deleted: ['public/css/style.css'] });
+  ok(deleted.ok && deleted.removed.length === 1 && deleted.strandedRemovals.length === 0,
+    'FLOOR 2C: deleting the exact target admits removal of its final reference');
+  const wrongDeletion = collisionVerdict({ ...removal, deleted: ['public/css/other.css'] });
+  ok(!wrongDeletion.ok && wrongDeletion.strandedRemovals.length === 1,
+    'FLOOR 2C MUST-FAIL: deleting another file cannot authorize a stranded target');
+  const changedNotDeleted = collisionVerdict(removal);
+  ok(!changedNotDeleted.ok && changedNotDeleted.strandedRemovals.length === 1,
+    'FLOOR 2C MUST-FAIL: changing the target without deleting it does not admit removal');
+  const movedCollision = collisionVerdict({ published: [
+    ref(IDX, APP, 51), ref(IDX, CSS, 25),
+  ], claimed: [ref(IDX, APP, 51), ref('public/apps/tubeqr/index.html', CSS, 25)],
+  changed: ['public/css/style.css'], addedEvidence: ['public/apps/tubeqr/index.html|/css/style.css'] });
+  ok(!movedCollision.ok && movedCollision.collisions.length === 1,
+    'FLOOR 2C: a moved reference still faces the cache-key collision check');
 
   // -- the original defect, unchanged ----------------------------------------
 
@@ -503,6 +522,40 @@ console.log('\n?v= collision against the published tip -- rule engine\n' + '\u25
   const m = versionsByTarget([ref(IDX, APP, 50), ref('public/apps/tubeqr/index.html', APP, 52)]);
   ok(m.get('public/js/app.js').size === 2,
     'versionsByTarget collects EVERY version in service for an asset, not just the last one');
+}
+
+{
+  const fs = require('node:fs');
+  const os = require('node:os');
+  const { execFileSync } = require('node:child_process');
+  const { deletedTargets } = require('../scripts/asset-version-collision-guard.js');
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-deleted-assets-'));
+  const git = (...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: 'pipe' }).trim();
+  try {
+    git('init', '--quiet');
+    git('config', 'user.name', 'Fixture');
+    git('config', 'user.email', 'fixture@example.test');
+    fs.mkdirSync(path.join(cwd, 'public'));
+    fs.writeFileSync(path.join(cwd, 'public', 'removed.js'), 'retired asset');
+    fs.writeFileSync(path.join(cwd, 'public', 'renamed.js'), 'renamed asset');
+    fs.writeFileSync(path.join(cwd, 'public', 'retained.js'), 'retained asset');
+    git('add', '.');
+    git('commit', '--quiet', '-m', 'fixture');
+    const published = git('rev-parse', 'HEAD');
+    fs.unlinkSync(path.join(cwd, 'public', 'removed.js'));
+    fs.renameSync(path.join(cwd, 'public', 'renamed.js'), path.join(cwd, 'public', 'replacement.js'));
+    git('add', '-A');
+    git('commit', '--quiet', '-m', 'remove and rename assets');
+    const result = deletedTargets(published, 'HEAD', cwd);
+    ok(result.ok && JSON.stringify(result.targets) === JSON.stringify(['public/removed.js', 'public/renamed.js']),
+      'Git deletion evidence includes deleted and renamed-away targets, but not retained files',
+      JSON.stringify(result));
+    const invalid = deletedTargets('missing-fixture-ref', 'HEAD', cwd);
+    ok(!invalid.ok && Boolean(invalid.error),
+      'Git deletion evidence fails explicitly for an invalid revision instead of reporting an empty success');
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true });
+  }
 }
 
 console.log(`\npassed ${pass}   failed ${fail}\n`);

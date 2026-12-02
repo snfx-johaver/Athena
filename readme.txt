@@ -1794,7 +1794,7 @@ snfx-online/
     featureDefaults.js        Public feature defaults: one source for read & write
     instanceThemeSettings.js  Theme-scoped visual profiles and legacy settings alignment
     sectionTitleFallbacks.js  Reads index.html's literal headings for the editor hint
-    appleAuth.js              Sign in with Apple verification and separately configured account linking
+    providerOidc.js           Shared OIDC verification and bounded JSON requests for Communication providers
     communicationAccounts.js Encrypted personal account hub, registration reuse and scoped provider consent
     communicationAppleCalendar.js iCloud CalDAV discovery and conditional event operations
     communicationBridge.js   Scoped optional OpenClaw forwarding to shared Communication services

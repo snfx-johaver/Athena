@@ -42,7 +42,6 @@ const sessionGuard = require('./lib/sessionGuard');
 const { credentialError, createAccountSessionGate } = require('./lib/adminAccounts');
 const { createAccountSecurity } = require('./lib/accountSecurity');
 const { createAccountSecurityRouter, createPasskeyLoginRouter, establishAccountSession } = require('./lib/accountSecurityRouter');
-const appleAuthentication = require('./lib/appleAuth');
 const { createUpdatesRouter, createUpdateService, updateMaintenance, createAdministratorGuard } = require('./lib/platformUpdates');
 const { product: platformProduct } = require('./lib/platformRelease');
 const { platformSchema } = require('./lib/platformSchema');
@@ -1159,7 +1158,6 @@ app.use(session({
 }));
 
 app.use(createAccountSessionGate(dal.users));
-app.use(appleAuthentication.createAppleSessionGate({ getSettings: () => readJSON('settings.json') }));
 
 function ensureSessionState(req) {
   if (!req.session.csrfToken) {
@@ -1466,17 +1464,6 @@ app.use('/api/admin/security', createAccountSecurityRouter({
 app.use('/api/auth/passkey', createPasskeyLoginRouter({
   security: accountSecurity, verifyCsrf, limiter: authLimiter,
   audit: (...args) => dal.audit.log(...args), logger,
-}));
-app.use('/api/auth/apple', appleAuthentication.createAppleAuthRouter({
-  getSettings: () => readJSON('settings.json'), users: dal.users, verifyCsrf, limiter: authLimiter,
-  establishSession: establishAccountSession,
-  reauthenticate: req => accountSecurity.reauthenticate(req),
-  saveLink: async binding => {
-    const current = readJSON('settings.json');
-    await writeJSON('settings.json', { ...current,
-      integrations: appleAuthentication.linkAppleIdentity(current.integrations, binding) }, binding.username);
-  },
-  onError: details => logger.warn('app', 'Apple website authentication failed', details),
 }));
 
 const platformUpdateService = createUpdateService({
@@ -3445,12 +3432,6 @@ const communicationAdministratorGateway = () => connectGateway({
 });
 app.use('/api/admin/communication/accounts', requireAuth, require('./lib/communicationAccounts').createAccountsRouter({
   accounts: communicationAccounts, requireAdmin: moduleAdministrator, verifyCsrf, limiter: authLimiter, onError: communicationError,
-}));
-app.use('/api/admin/communication/apple-auth', appleAuthentication.createAppleAuthAdminRouter({
-  getSettings: () => readJSON('settings.json'),
-  saveSettings: (settings, req) => writeJSON('settings.json', settings, req.session.username),
-  requireAdmin: (req, res, next) => requireAuth(req, res, () => moduleAdministrator(req, res, next)),
-  verifyCsrf, limiter: authLimiter,
 }));
 app.use('/api/admin/communication/bridge', requireAuth, moduleAdministrator, verifyCsrfUnsafe, communicationBridge.admin);
 app.use('/api/admin/communication/messaging', requireAuth, moduleAdministrator, verifyCsrfUnsafe,

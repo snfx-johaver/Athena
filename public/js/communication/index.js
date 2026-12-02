@@ -1,5 +1,5 @@
-import { createCalendarWidget } from '../frost/calendarWidget.js?v=10';
-import { createWidgetLayoutStore } from '../frost/widgetLayoutStore.js?v=19';
+import { createCalendarWidget } from '../frost/calendarWidget.js?v=11';
+import { createWidgetLayoutStore } from '../frost/widgetLayoutStore.js?v=20';
 import { draftNavigatorRequest } from '../frost/navigatorWidget.js?v=24';
 
 const mounted = new Map();
@@ -7,11 +7,11 @@ const navigation = new Map();
 let generation = 0;
 const factories = {
   history: async options => (await import('./history.js?v=1')).createHistoryView(options),
-  contacts: async options => (await import('./contacts.js?v=1')).createContactsView(options),
+  contacts: async options => (await import('./contacts.js?v=3')).createContactsView(options),
   todo: async options => (await import('../frost/microsoftTodoWidget.js?v=7')).createMicrosoftTodoWidget(options),
   calls: async options => (await import('./calls.js?v=2')).createCallsView(options),
   messaging: async options => (await import('./messaging.js?v=2')).createMessagingView(options),
-  email: async options => (await import('./mail.js?v=2')).createMailView(options),
+  email: async options => (await import('./mail.js?v=3')).createMailView(options),
 };
 
 function propose(text) {
@@ -38,31 +38,35 @@ async function configuredView(options, state, widgetId, field, create) {
     onConfig: async config => {
       try {
         const current = await store.load();
-        if (state.cancelled || current.cancelled || current.signedOut) return;
+        if (state.cancelled || current.cancelled || current.signedOut) return false;
         if (current.conflict || current.needsSave || current.unavailable || current.offline) {
           notice.textContent = 'Settings have not been synchronized. Resolve the saved widget layout before saving these changes.';
-          return;
+          return false;
         }
         const layout = current.layout || { columns: { left: 1, right: 1 }, widgets: {} };
-        layout.widgets[widgetId] = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
+        if (widgetId === 'contacts') layout.contacts = config;
+        else layout.widgets[widgetId] = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
           ...layout.widgets[widgetId], [field]: config };
         if (await store.save(layout)) {
           window.dispatchEvent(new CustomEvent('snfx:communication-config', { detail: { widgetId, source: view } }));
+          return true;
         }
       } catch (error) {
         if (!state.cancelled) notice.textContent = 'Settings were not synchronized: ' + error.message;
       }
+      return false;
     },
   });
   wrapper.append(notice, view.element);
   const saved = await store.load();
   if (state.cancelled) { view.destroy?.(); store.reset(); return null; }
-  if (saved.layout?.widgets?.[widgetId]?.[field]) view.configure(saved.layout.widgets[widgetId][field]);
+  const savedConfig = widgetId === 'contacts' ? saved.layout?.contacts : saved.layout?.widgets?.[widgetId]?.[field];
+  if (savedConfig) view.configure(savedConfig);
   const reconcile = async event => {
     if (event.detail?.widgetId !== widgetId || event.detail.source === view) return;
     const current = await store.load();
     if (state.cancelled || current.cancelled || current.conflict || current.needsSave || current.offline || current.unavailable) return;
-    const config = current.layout?.widgets?.[widgetId]?.[field];
+    const config = widgetId === 'contacts' ? current.layout?.contacts : current.layout?.widgets?.[widgetId]?.[field];
     if (config && view.configure(config) === false) {
       notice.textContent = 'Another surface changed these settings. Finish your current draft, then reload to apply them.';
     }
@@ -82,6 +86,9 @@ function calendarView(options, state) {
 function taskView(options, state) {
   return configuredView({ ...options, endpoint: '/api/communication/todo' },
     state, 'microsoft-todo', 'todo', factories.todo);
+}
+function contactsView(options, state) {
+  return configuredView(options, state, 'contacts', 'contacts', factories.contacts);
 }
 
 function mountNavigation(host, sections) {
@@ -206,7 +213,7 @@ export function mountCommunicationSections({ authenticated, enabled, fetch: fetc
         ...(type === 'calls' ? { historyEndpoint: '/api/communication/calls/history' } : {}),
         ...(document.querySelector('.custom-body--communication-todo') ? { onCreateTodo: prepareTaskDraft } : {}),
         conversation: () => window._frostNavigatorConversation?.() || { id: '' } };
-      const create = type === 'calendar' ? calendarView : type === 'todo' ? taskView : factories[type];
+      const create = type === 'calendar' ? calendarView : type === 'todo' ? taskView : type === 'contacts' ? contactsView : factories[type];
       Promise.resolve().then(() => create(options, state)).then(view => {
         if (!view) return;
         if (state.cancelled || token !== generation || !host.isConnected) { view.clear(); view.destroy?.(); return; }

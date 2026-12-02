@@ -276,7 +276,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=4');
+      communicationView = await import('/js/communication/index.js?v=5');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,
@@ -9365,9 +9365,9 @@
             nativeConversationReadOnly = conversation.readOnly || conversation.active;
             nativeModelWriteError = false;
             nativeLoadedMessages = conversation.messages;
-            renderNativeThinking(conversation);
           }
           nativeComposer.reset();
+          if (nativeConversationMode) renderNativeThinking(conversation);
           currentConversationId = conversation.id;
           rememberExperienceSession();
           if (window._frostNavigatorConversationChanged) window._frostNavigatorConversationChanged();
@@ -12414,6 +12414,10 @@
               }
               if (nativeActivity) nativeActivity.updateLive(eventData);
               var nativeBrowserProgress = eventData && eventData.metadata;
+              if (nativeTurn && eventType === 'task.progress' && ownsConversation()
+                  && turn.generation === clientTurnGeneration) {
+                nativeComposer.applyRuntimeProgress(nativeBrowserProgress, task.repository_context?.nativeAgent?.runId);
+              }
               if (nativeTurn && eventType === 'task.progress' && ownsConversation()
                   && nativeBrowserProgress && nativeBrowserProgress.code === 'tool_result_received'
                   && nativeBrowserProgress.tool === 'browser'

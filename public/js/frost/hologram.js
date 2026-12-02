@@ -416,7 +416,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   host.appendChild(fallback);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/ui/styles/frost-hologram.css?v=15';
+  stylesheet.href = '/ui/styles/frost-hologram.css?v=16';
   stylesheet.onerror = () => dispose();
   document.head.appendChild(stylesheet);
   orb.appendChild(host);
@@ -511,7 +511,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
 
   function resize() {
     if (disposed) return;
-    const bounds = hologramBounds(panel.clientWidth, placement);
+    const bounds = hologramBounds(corner ? orb.clientWidth : panel.clientWidth, placement);
     host.style.width = `${bounds.width}px`;
     host.style.height = `${bounds.height}px`;
     const viewport = bounds.width / bounds.height * 1.22;

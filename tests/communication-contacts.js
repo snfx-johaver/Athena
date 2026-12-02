@@ -98,6 +98,22 @@ test('Google provider sends source etags/update masks, preserves organization da
   assert.throws(() => googleContact({ ...person, etag: '' }), /invalid/);
   assert.equal(googleChanges({ notes: 'Plain text' }).biographies[0].contentType, 'TEXT_PLAIN');
 });
+test('Microsoft editor reads omit unfiltered extension expansion and retain revision and nonportable-data guards', async () => {
+  const calls = [], adapter = createProvider({ account: { provider: 'microsoft', writable: true },
+    credential: { accessToken: 'token' }, assertCurrent: current,
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init });
+      if (new URL(url).searchParams.has('$expand')) return json({ error: { code: 'ErrorGraphExtensionExpandRequiresFilter' } }, 400);
+      return json(graph);
+    } });
+  const result = await adapter.get('m1');
+  assert.equal(result.contact.data.givenName, 'Ada');
+  assert.equal(result.contact.revision, 'W/"one"');
+  assert(result.contact.extra.includes('photo-and-nonportable-provider-metadata'));
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, 'https://graph.microsoft.com/v1.0/me/contacts/m1');
+  assert.equal(calls[0].init.method, 'GET');
+});
 test('Microsoft native contact updates use If-Match, preserve email display names, and reject stale edits', async () => {
   const calls = [], adapter = createProvider({ account: { provider: 'microsoft', writable: true }, credential: { accessToken: 'token' }, assertCurrent: current,
     fetchImpl: async (url, init) => { calls.push({ url, init }); return init.method === 'PATCH' ? json({ ...graph, givenName: 'Grace' }) : json(graph); } });
@@ -493,8 +509,11 @@ test('router accepts verified native owner authority without a fabricated browse
 });
 function browser() {
   const dom = fixtureDom();
-  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'communication', 'contacts.js'), 'utf8').replace(/^export /gm, '');
-  return { ...dom, ...new Function('document', 'window', source + '\nreturn {createContactsView,filterContacts};')(dom.document, dom.globals.window) };
+  const read = file => fs.readFileSync(path.join(__dirname, '..', 'public', 'js', file), 'utf8');
+  const source = (read('frost/widgetIcons.js') + '\n' + read('communication/providerIcon.js') + '\n' + read('communication/contacts.js'))
+    .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+  const globals = { CommunicationContactsConfig: require('../public/js/communication/contactsConfig') };
+  return { ...dom, ...new Function('document', 'window', 'globalThis', source + '\nreturn {createContactsView,filterContacts};')(dom.document, dom.globals.window, globals) };
 }
 test('advanced search supports provider/account filters, field predicates, exclusion, phrase and stable sorting', () => {
   const { filterContacts } = browser(), rows = [
@@ -506,6 +525,88 @@ test('advanced search supports provider/account filters, field predicates, exclu
   assert.equal(filterContacts(rows, { provider: 'apple', query: 'Engine' }).length, 1);
   assert.equal(filterContacts(rows, { accountId: 'a', query: 'Work' }).length, 0);
   assert.equal(filterContacts(rows, { sort: 'name', direction: -1 })[0].contact.id, '2');
+});
+test('Contacts pages use the exact size menu, page globally sorted provider results and reset or clamp after changes', async () => {
+  const dom = browser(), calls = [];
+  const account = { id: 'g', provider: 'google', label: 'Google', capabilities: capabilities('google') };
+  let contacts = Array.from({ length: 215 }, (_, index) => contact(String(index + 1), '"r"', { givenName: `Contact ${index + 1}` })).reverse();
+  const view = dom.createContactsView({ document: dom.document, request: async body => {
+    calls.push(body);
+    if (body.operation === 'accounts') return { accounts: [account] };
+    return { contacts: body.continuation ? contacts.slice(120) : contacts.slice(0, 120),
+      continuation: !body.continuation && contacts.length > 120 ? 'second-page' : '' };
+  } });
+  dom.document.body.append(view.element); await view.start();
+  const find = label => view.element.querySelectorAll('button').find(button => button.textContent === label || button.getAttribute('aria-label') === label);
+  const size = () => view.element.querySelectorAll('label').find(label => label.querySelector('span')?.textContent === 'Items per page').querySelector('select');
+  const visible = () => view.element.querySelector('tbody').children;
+  assert.deepEqual(size().options.map(option => option.value), ['20', '50', '100', '150', '200']);
+  assert.equal(visible().length, 20);
+  assert.equal(visible()[0].children[0].textContent, 'Contact 1', 'sorting applies across provider pages before slicing');
+  assert.equal(find('Previous').disabled, true);
+  const pageCalls = calls.length;
+  find('Next').fire('click');
+  assert.equal(visible()[0].children[0].textContent, 'Contact 21');
+  find('Previous').fire('click');
+  assert.equal(visible()[0].children[0].textContent, 'Contact 1');
+  for (const count of [50, 100, 150, 200, 20]) {
+    size().value = String(count); size().fire('change');
+    assert.equal(visible().length, count);
+    assert.equal(find('Previous').disabled, true);
+  }
+  for (let page = 1; page < 11; page++) find('Next').fire('click');
+  assert.equal(visible().length, 15);
+  assert.equal(find('Next').disabled, true);
+  assert.match(view.element.textContent, /Showing 201-215 of 215/);
+  assert.match(view.element.textContent, /Page 11 of 11/);
+  assert.equal(calls.length, pageCalls, 'local paging never refetches or mutates provider data');
+  find('Name').fire('click');
+  assert.equal(visible()[0].children[0].textContent, 'Contact 215');
+  assert.match(view.element.textContent, /Page 1 of 11/, 'changing sort resets the page before slicing');
+  find('Name').fire('click');
+  const query = view.element.querySelectorAll('input').find(input => input.type === 'search');
+  query.value = '"Contact 215"'; query.fire('input');
+  assert.equal(visible().length, 1);
+  assert.equal(find('Previous').disabled, true);
+  assert.match(view.element.textContent, /Page 1 of 1/);
+  query.value = 'no-matching-contact'; query.fire('input');
+  assert.equal(visible().length, 0);
+  assert.equal(find('Next').disabled, true);
+  assert.match(view.element.textContent, /Showing 0-0 of 0/);
+  query.value = ''; query.fire('input'); find('Next').fire('click');
+  contacts = contacts.slice(-3);
+  find('Refresh').fire('click'); await settle();
+  assert.equal(visible().length, 3);
+  assert.match(view.element.textContent, /Page 1 of 1/);
+  view.clear(); assert.equal(view.element.textContent, '');
+});
+test('Contacts advanced sorting supports two fields, independent directions, missing values last and synchronized headers', async () => {
+  const dom = browser();
+  const account = { id: 'g', provider: 'google', label: 'Google', capabilities: capabilities('google') };
+  const contacts = [
+    contact('1', '"r"', { givenName: 'Ada', company: 'Company 2' }),
+    contact('2', '"r"', { givenName: 'Grace', company: 'Company 2' }),
+    contact('3', '"r"', { givenName: 'Zed', company: 'Company 10' }),
+    contact('4', '"r"', { givenName: 'Bea' }),
+  ];
+  const view = dom.createContactsView({ document: dom.document, request: async body =>
+    body.operation === 'accounts' ? { accounts: [account] } : { contacts, continuation: '' } });
+  dom.document.body.append(view.element); await view.start();
+  const field = label => view.element.querySelectorAll('label').find(node => node.querySelector('span')?.textContent === label).querySelector('select');
+  const change = (label, value) => { const input = field(label); input.value = value; input.fire('change'); };
+  const names = () => view.element.querySelector('tbody').children.map(row => row.children[0].textContent);
+  assert(view.element.querySelectorAll('summary').some(node => node.textContent === 'Advanced sorting'));
+  change('Sort by', 'company');
+  change('Then by', 'givenName'); change('Then direction', '-1');
+  assert.deepEqual(names(), ['Grace', 'Ada', 'Zed', 'Bea']);
+  change('Sort direction', '-1');
+  assert.deepEqual(names(), ['Zed', 'Grace', 'Ada', 'Bea']);
+  view.element.querySelectorAll('button').find(button => button.textContent === 'Company').fire('click');
+  assert.equal(field('Sort by').value, 'company');
+  assert.equal(field('Sort direction').value, '1');
+  assert.deepEqual(names(), ['Grace', 'Ada', 'Zed', 'Bea']);
+  assert.equal(view.element.querySelectorAll('th').find(cell => cell.textContent === 'Company').getAttribute('aria-sort'), 'ascending');
+  view.stop();
 });
 test('shared browser view uses injected widget transport, provider-specific editor and does not retry uncertain submissions', async () => {
   const dom = browser(), calls = [];
@@ -519,8 +620,8 @@ test('shared browser view uses injected widget transport, provider-specific edit
   };
   const view = dom.createContactsView({ document: dom.document, request, randomUUID: () => 'ui-write-one' });
   dom.document.body.append(view.element); await view.start();
-  assert(!view.element.textContent.includes('Move…')); assert(!view.element.textContent.includes('Delete'));
-  const buttons = () => view.element.querySelectorAll('button'), find = label => buttons().find(button => button.textContent === label);
+  assert.equal(view.element.querySelector('[aria-label="Move…"]'), null); assert.equal(view.element.querySelector('[aria-label="Delete"]'), null);
+  const buttons = () => view.element.querySelectorAll('button'), find = label => buttons().find(button => button.textContent === label || button.getAttribute('aria-label') === label);
   find('Edit').fire('click'); await settle();
   assert(find('Contact info')); assert(find('Work')); assert(find('Address')); assert(find('Other')); assert(find('Notes'));
   find('Work').fire('click');
@@ -539,7 +640,7 @@ test('browser MOVE wizard requires explicit mapping/loss and source-delete confi
   const dom = browser(), h = harness(), calls = [];
   const view = dom.createContactsView({ document: dom.document, request: async body => { calls.push(body); return h.run(body); } });
   dom.document.body.append(view.element); await view.start();
-  const find = label => view.element.querySelectorAll('button').find(button => button.textContent === label);
+  const find = label => view.element.querySelectorAll('button').find(button => button.textContent === label || button.getAttribute('aria-label') === label);
   find('Move…').fire('click');
   find('Review fields').fire('click'); await settle();
   const panel = view.element.querySelector('[role="dialog"]');
@@ -573,7 +674,7 @@ test('Google browser wizard displays residual race and cannot commit without sep
     return { confirmed: true, status: 'complete', requestId: 'google-reviewed', nonAtomicSourceDeletion: true, sourceDeletionWarning: warning };
   } });
   dom.document.body.append(view.element); await view.start();
-  const find = label => view.element.querySelectorAll('button').find(button => button.textContent === label);
+  const find = label => view.element.querySelectorAll('button').find(button => button.textContent === label || button.getAttribute('aria-label') === label);
   find('Move…').fire('click');
   find('Review fields').fire('click'); await settle();
   const panel = view.element.querySelector('[role="dialog"]');
@@ -589,4 +690,74 @@ test('Google browser wizard displays residual race and cannot commit without sep
   assert.equal(calls.find(call => call.operation === 'transfer-commit').acknowledgeNonAtomicSourceDeletion, true);
   assert.match(view.element.textContent, /intervening edit can be lost/);
   view.stop();
+});
+test('Microsoft editor opens as a modal, saves changed fields against the fresh revision and refreshes the table', async () => {
+  const dom = browser(), calls = [];
+  const account = { id: 'm', provider: 'microsoft', label: 'Personal', capabilities: capabilities('microsoft') };
+  let value = contact('m1', 'W/"list"', { displayName: 'Ada', emails: [{ value: 'ada@example.test', label: '' }] });
+  const view = dom.createContactsView({ document: dom.document, randomUUID: () => 'editor-update', request: async body => {
+    calls.push(body);
+    if (body.operation === 'accounts') return { accounts: [account] };
+    if (body.operation === 'list') return { contacts: [value] };
+    if (body.operation === 'get') return { contact: { ...value, revision: 'W/"fresh"' } };
+    if (body.operation === 'update') { value = contact('m1', 'W/"saved"', { ...value.data, ...body.data }); return { confirmed: true }; }
+    throw new Error('unexpected operation');
+  } });
+  dom.document.body.append(view.element); await view.start();
+  dom.button(view.element, 'Edit').fire('click'); await settle();
+  assert.equal(view.element.querySelector('dialog').open, true);
+  const input = view.element.querySelector('[role="dialog"]').querySelector('input');
+  assert.equal(input.value, 'Ada'); assert.equal(input.disabled, false);
+  input.value = 'Ada updated'; input.fire('input');
+  dom.button(view.element, 'Save').fire('click'); await settle();
+  const write = calls.find(item => item.operation === 'update');
+  assert.deepEqual(write.data, { displayName: 'Ada updated' });
+  assert.equal(write.expectedRevision, 'W/"fresh"');
+  assert.equal(view.element.querySelector('dialog'), null);
+  assert.match(view.element.querySelector('tbody').textContent, /Ada updated/);
+  assert.equal(calls.filter(item => item.operation === 'update').length, 1);
+  view.clear();
+});
+test('Contacts columns resize, hide, reorder and save as an account default; failed saves retain the draft', async () => {
+  const dom = browser(), configs = [];
+  const account = { id: 'm', provider: 'microsoft', label: 'Personal', capabilities: capabilities('microsoft') };
+  let allowSave = false;
+  const view = dom.createContactsView({ document: dom.document, randomUUID: () => '00000000-0000-4000-8000-000000000001', onConfig: async config => {
+    configs.push(structuredClone(config)); return allowSave;
+  }, request: async body => body.operation === 'accounts' ? { accounts: [account] } : { contacts: [contact('m', 'r', { displayName: 'Ada' })] } });
+  dom.document.body.append(view.element); await view.start();
+  const resize = view.element.querySelector('[aria-label="Resize Name"]');
+  resize.fire('keydown', { key: 'ArrowRight' });
+  assert.equal(resize.getAttribute('aria-valuenow'), '176');
+  dom.button(view.element, 'Columns and layouts').fire('click');
+  const panel = view.element.querySelector('[role="dialog"]'), rows = panel.querySelectorAll('.communication-contacts__column-choice');
+  const email = rows.find(row => row.textContent.includes('Email'));
+  email.querySelector('input').checked = false; email.querySelector('input').fire('change');
+  dom.button(panel, 'Move Phone earlier').fire('click');
+  panel.querySelector('.communication-contacts__column-choice').querySelectorAll('input')[1].value = '240';
+  panel.querySelector('.communication-contacts__column-choice').querySelectorAll('input')[1].fire('input');
+  panel.querySelectorAll('button').find(item => item.textContent === 'Save as default').fire('click'); await settle();
+  assert.equal(view.element.querySelector('[role="dialog"]'), panel);
+  assert.match(panel.textContent, /not saved/);
+  allowSave = true;
+  panel.querySelectorAll('button').find(item => item.textContent === 'Save as default').fire('click'); await settle();
+  assert.equal(view.element.querySelector('dialog'), null);
+  assert.deepEqual(configs.at(-1).columns.slice(0, 2), [{ key: 'phones', width: 240 }, { key: 'name', width: 176 }]);
+  assert(!configs.at(-1).columns.some(item => item.key === 'emails'));
+  const next = dom.createContactsView({ document: dom.document, request: async body => body.operation === 'accounts' ? { accounts: [account] } : { contacts: [] } });
+  next.configure(configs.at(-1)); await next.start();
+  assert.equal(next.element.querySelector('th').textContent, 'Phone');
+  dom.button(view.element, 'Columns and layouts').fire('click');
+  let layoutPanel = view.element.querySelector('[role="dialog"]');
+  layoutPanel.querySelectorAll('label').find(item => item.textContent === 'Layout name').querySelector('input').value = 'Compact';
+  dom.button(layoutPanel, 'Save named layout').fire('click'); await settle();
+  assert.equal(configs.at(-1).savedLayouts[0].name, 'Compact');
+  dom.button(view.element, 'Columns and layouts').fire('click');
+  layoutPanel = view.element.querySelector('[role="dialog"]');
+  layoutPanel.querySelectorAll('select').find(item => item.parent.textContent.startsWith('Saved layouts')).value = configs.at(-1).savedLayouts[0].id;
+  layoutPanel.querySelectorAll('button').find(item => item.textContent === 'Use selected layout by default').fire('click'); await settle();
+  assert.equal(configs.at(-1).defaultLayoutId, configs.at(-1).savedLayouts[0].id);
+  next.configure(configs.at(-1));
+  assert.equal(next.element.querySelector('th').textContent, 'Phone');
+  view.clear(); next.clear();
 });

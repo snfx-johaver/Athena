@@ -240,8 +240,8 @@ export function createCalendarWidget(options = {}) {
       const toggle = node('input'); toggle.type = 'checkbox'; toggle.checked = Boolean(existing);
       toggle.dataset.calendarEntity = calendar.entityId;
       field(`${calendar.name} · ${{ google: 'Google', microsoft: 'Microsoft', outlook: 'Outlook', apple: 'Apple' }[calendar.provider] || calendar.provider}`, toggle, row);
-      const label = node('input'); label.placeholder = 'Label'; label.value = typeof existing?.label === 'string' ? existing.label : '';
-      label.setAttribute('aria-label', `${calendar.name} label`); label.dataset.calendarLabel = calendar.entityId;
+      const label = node('input'); label.placeholder = 'Calendar name'; label.value = typeof existing?.name === 'string' ? existing.name : '';
+      label.setAttribute('aria-label', `${calendar.name} name`); label.dataset.calendarName = calendar.entityId;
       const color = node('input'); color.type = 'color';
       color.value = typeof existing === 'object' && /^#[a-f0-9]{6}$/i.test(existing.color || '') ? existing.color : calendar.color || '#8ccaff';
       color.setAttribute('aria-label', `${calendar.name} color`); color.dataset.calendarColor = calendar.entityId;
@@ -286,11 +286,11 @@ export function createCalendarWidget(options = {}) {
       for (const id of checked) if (!entities.some(entry => entityId(entry) === id)) entities.push({ entity: id });
       next.entities = entities.map(entry => {
         const id = entityId(entry);
-        const label = calendarChoices.querySelector(`[data-calendar-label="${id}"]`);
+        const label = calendarChoices.querySelector(`[data-calendar-name="${id}"]`);
         const color = calendarChoices.querySelector(`[data-calendar-color="${id}"]`);
         if (!label || !color || label.value === label.dataset.initialValue && color.value === color.dataset.initialValue) return entry;
         return { ...(typeof entry === 'object' ? entry : { entity: id }),
-          ...(label.value !== label.dataset.initialValue ? { label: label.value.trim() } : {}),
+          ...(label.value !== label.dataset.initialValue ? { name: label.value.trim() } : {}),
           ...(color.value !== color.dataset.initialValue ? { color: color.value } : {}) };
       });
       if (next.agentId !== config.agentId || next.googleAgentId !== config.googleAgentId
@@ -423,7 +423,7 @@ export function createCalendarWidget(options = {}) {
   }
   function createFrame() {
     frame = node('iframe', 'frost-calendar-frame');
-    frame.title = 'Calendar'; frame.src = '/ui/calendar.html?v=8';
+    frame.title = 'Calendar'; frame.src = '/ui/calendar.html?v=9';
     frame.setAttribute('sandbox', 'allow-scripts allow-same-origin');
     frame.setAttribute('allow', 'fullscreen'); frame.referrerPolicy = 'no-referrer';
     host.append(frame);

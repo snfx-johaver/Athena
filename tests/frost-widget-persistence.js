@@ -69,11 +69,13 @@ async function main() {
   assert.equal(imports?.length, 1, 'floating module substitution must match exactly once');
   const calendarUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/calendarConfig.js')).toString('base64');
   const todoUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/todoConfig.js')).toString('base64');
+  const contactsUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/communication/contactsConfig.js')).toString('base64');
   assert.equal(original.match(/'\.\/calendarConfig\.js\?v=\d+'/g)?.length, 1);
   assert.equal(original.match(/'\.\/todoConfig\.js\?v=\d+'/g)?.length, 1);
   const source = original.replace(imports[0], JSON.stringify(floatingUrl))
     .replace(/'\.\/calendarConfig\.js\?v=\d+'/, JSON.stringify(calendarUrl))
-    .replace(/'\.\/todoConfig\.js\?v=\d+'/, JSON.stringify(todoUrl));
+    .replace(/'\.\/todoConfig\.js\?v=\d+'/, JSON.stringify(todoUrl))
+    .replace(/'\.\.\/communication\/contactsConfig\.js\?v=\d+'/, JSON.stringify(contactsUrl));
   const { createWidgetLayoutStore, validWidgetLayout, pulseWidgetLayout } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   const serverSource = read('server.js');
   const csrfStart = serverSource.indexOf('function verifyCsrfUnsafe(');
@@ -125,6 +127,29 @@ async function main() {
     return { store, states, local, latest: () => states.at(-1) };
   }
   try {
+    await check('Contacts named/default columns round-trip through account storage with strict widths and conflict detection', async () => {
+      const { defaultColumns } = require('../public/js/communication/contactsConfig');
+      const id = 'contacts-' + crypto.randomUUID();
+      const value = { ...layout(), contacts: { columns: defaultColumns(), savedLayouts: [{ id, name: 'Compact', columns: [{ key: 'name', width: 200 }] }], defaultLayoutId: id } };
+      assert.equal(validWidgetLayout(value), true);
+      assert.deepEqual(validateWidgetLayout(value), value);
+      const owner = client();
+      await owner.store.load(); assert.equal(await owner.store.save(value), true);
+      assert.deepEqual((await client().store.load()).layout, value);
+      for (const columns of [[{ key: 'name', width: 47 }], [{ key: 'name', width: 801 }],
+        [{ key: 'name', width: 100 }, { key: 'name', width: 150 }], [{ key: 'notes', width: 200 }],
+        [{ key: 'unknown', width: 200 }]]) {
+        const invalid = { ...value, contacts: { ...value.contacts, columns } };
+        assert.equal(validWidgetLayout(invalid), false); assert.throws(() => validateWidgetLayout(invalid));
+      }
+      const first = client(), second = client();
+      await first.store.load(); await second.store.load();
+      const changed = copy(value); changed.contacts.columns[0].width = 300;
+      assert.equal(await first.store.save(changed), true);
+      assert.equal(await second.store.save(value), false);
+      assert.deepEqual((await client().store.load()).layout.contacts, changed.contacts);
+      pool.rows.clear();
+    });
     await check('canonical widgets persist full spans and named layouts through API and reload', async () => {
       const { CATALOG } = require('../lib/widgetCatalog');
       const floating = { x: 25, y: 30, width: 640, height: 480 };

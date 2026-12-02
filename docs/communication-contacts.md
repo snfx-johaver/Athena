@@ -135,12 +135,38 @@ works as the page or a widget with injected OpenClaw request transport. Lifecycl
 methods invalidate late reads and stop/clear abort pending client requests;
 aborted mutations are uncertain, not rolled back. The table searches every
 loaded contact across provider pages, with phrases, exclusions, field predicates,
-field/account/provider filters and sortable columns. Bounded/failed pagination is
-explicitly labeled incomplete. The popup exposes supported Contact info, Work,
+field/account/provider filters and sortable columns. The top toolbar offers
+20, 50, 100, 150 or 200 items per page (default 20), with Previous/Next controls
+and a page indicator below the table. Filtering and sorting apply to all loaded
+contacts before paging; changing filters, page size or sorting returns to page
+one. Refresh clamps a page that no longer exists.
+**Advanced sorting** selects primary and secondary fields with independent
+ascending/descending directions, natural numeric ordering and missing values
+last. Column headings remain synchronized with the primary sort.
+Bounded/failed provider pagination is explicitly labeled incomplete.
+The popup exposes supported Contact info, Work,
 Address, Other and Notes fields and adapts repeated-field labels/cardinality.
 Unsupported controls are omitted, not fake-enabled.
 
+Provider logos and accessible, labelled icon actions keep rows on one line;
+truncated values retain their full text in hover titles and the editor. Horizontal
+scrolling preserves readable columns on narrow screens. Drag a header separator,
+or focus it and use Left/Right, to resize. **Columns and layouts** selects visible
+fields, order and pixel widths (48–800); Name and the action controls remain
+available. Apply changes for this view, save up to 20 named layouts, or save the
+current/selected layout as the default. Defaults and named layouts use the
+existing account-scoped, revision-checked PostgreSQL layout store, not shared
+browser storage. Failed/conflicting saves retain the open layout draft and do
+not claim success. The contact editor uses a native top-layer modal so table
+length, section containers and clipping do not move it outside the viewport.
+
 ## Providers and deliberate limits
+
+Microsoft editor reads use the base contact resource. Graph rejects an unfiltered
+`$expand=extensions` with `ErrorGraphExtensionExpandRequiresFilter`; reading the
+standard fields needs no extension expansion. Existing extension/photo metadata
+is untouched by field-only PATCH requests and remains explicitly nonportable
+in move review. Fresh revisions and conditional writes are still required.
 
 | Provider | Required existing connection | Actions and limits |
 |---|---|---|
@@ -174,7 +200,7 @@ collections require an explicitly configured exact `addressBookUrl` in the share
 account configuration; no speculative address-book management UI is added.
 Resource URLs cannot leave that collection. Weak ETags make existing Apple
 contacts view-only. Unknown vCard properties and grouped labels are retained
-during unrelated edits. Mail, Calendar and site Sign in with Apple are separate
+during unrelated edits. Mail and Calendar are separate
 shared capabilities owned by the account/Apple integration, not claimed here.
 
 ## MOVE safety and uncertainty
