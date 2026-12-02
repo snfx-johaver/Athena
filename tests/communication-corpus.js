@@ -205,6 +205,8 @@ test('OpenClaw corpus tools use current native invocation and expose search/read
       };
       plugin.default.register({ pluginConfig: { origin: 'https://communication.invalid', token: 'a'.repeat(43) },
         registerTool: (registration, options) => tools.set(options.names[0], registration), registerGatewayMethod() {}, logger: { warn() {} } });
+      const manifest = require('../integrations/openclaw/snfx-communication/openclaw.plugin.json');
+      assert.deepEqual([...tools.keys()].sort(), [...manifest.contracts.tools].sort());
       const context = { agentId: 'main', sessionId: randomUUID(), sessionKey: 'agent:main:fixture',
         assertInvocationCurrent() { if (!current) throw new Error('Revoked'); } };
       const search = tools.get('communications_search').create(context), read = tools.get('communications_read').create(context);
