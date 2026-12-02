@@ -6,7 +6,7 @@ const readOperations = {
   calendar: new Set(['calendars', 'events', 'event']),
   todo: new Set(['status', 'lists', 'tasks']),
   contacts: new Set(['accounts', 'list', 'get', 'receipt']),
-  mail: new Set(['accounts', 'folders', 'list', 'read', 'attachment']),
+  mail: new Set(['accounts', 'folders', 'list', 'read', 'attachment', 'invitation']),
   corpus: new Set(['sources', 'search', 'read', 'live', 'live-read']),
 };
 export function validateRequest(value) {

@@ -11,7 +11,7 @@ const factories = {
   todo: async options => (await import('../frost/microsoftTodoWidget.js?v=8')).createMicrosoftTodoWidget(options),
   calls: async options => (await import('./calls.js?v=2')).createCallsView(options),
   messaging: async options => (await import('./messaging.js?v=2')).createMessagingView(options),
-  email: async options => (await import('./mail.js?v=4')).createMailView(options),
+  email: async options => (await import('./mail.js?v=5')).createMailView(options),
 };
 
 function propose(text) {

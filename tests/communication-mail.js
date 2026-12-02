@@ -176,7 +176,7 @@ test('Graph requests formatted content only for reads while retaining a plain-te
     return json({ id: 'm1', body: { contentType: 'HTML', content: '<h2>Hello</h2><p><strong>World</strong></p><img src="https://tracking.invalid/">' } });
   } });
   const result = await providers.microsoft.execute(mailInput('read', { messageId: 'm1' }), account, context);
-  assert.equal(calls[0].init.headers.Prefer, 'outlook.body-content-type="html"');
+  assert.equal(calls[0].init.headers.Prefer, 'outlook.timezone="UTC", outlook.body-content-type="html"');
   assert.equal(result.message.html, '<h2>Hello</h2><p><strong>World</strong></p>');
   assert.match(result.message.text, /World/); assert.doesNotMatch(result.message.text, /tracking/);
 });
@@ -422,7 +422,7 @@ function mailDom() {
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   const source = (read('public/js/frost/widgetIcons.js') + '\n' + read('public/js/frost/dialogWindow.js') + '\n' + read('public/js/communication/providerIcon.js') + '\n' + read('public/js/communication/mail.js'))
     .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
-  const exports = new Function(...Object.keys(dom.globals), source + '\nreturn { createMailView, replyMailDraft };')(...Object.values(dom.globals));
+  const exports = new Function(...Object.keys(dom.globals), source + '\nreturn { createMailView, replyMailDraft, mailDateGroup };')(...Object.values(dom.globals));
   return { ...dom, ...exports };
 }
 
@@ -506,4 +506,283 @@ test('Email folder dropdowns expand in place, retain siblings and render rich ma
   assert.equal(frame.getAttribute('referrerpolicy'), 'no-referrer');
   assert.equal(dom.button(view.element, 'Reply').textContent, '');
   view.clear(); assert.equal(view.element.querySelector('iframe'), null);
+});
+
+test('folder, flag and RSVP inputs reject unsafe or incomplete mutations', () => {
+  for (const input of [
+    mailInput('flag', { messageId: 'm1', flagged: 'yes' }),
+    mailInput('folderCreate', { name: '../escape' }),
+    mailInput('folderRename', { folderId: 'f1', name: ' \r\n ' }),
+    mailInput('folderMove', { folderId: 'f1', destination: 'f1' }),
+    mailInput('folderDelete'),
+    mailInput('rsvp', { messageId: 'm1', response: 'accept', confirmed: false, revision: '"v1"' }),
+    mailInput('rsvp', { messageId: 'm1', response: 'accept', confirmed: true, revision: 'v1\r\nHeader: injected' }),
+  ]) assert.throws(() => validateMailRequest(input));
+  assert.equal(validateMailRequest(mailInput('folderCreate', { name: 'Projects' })).name, 'Projects');
+});
+
+test('Graph exposes real list status/count metadata and confirms flags and folder edits', async () => {
+  const calls = [];
+  let badReceipt = false;
+  const providers = createMailProviders({ fetchImpl: async (url, init) => {
+    calls.push({ url, init });
+    if (init.method === 'PATCH' && url.endsWith('/messages/m1')) return json({ id: 'm1', flag: { flagStatus: badReceipt ? 'notFlagged' : 'flagged' } });
+    if (init.method === 'POST' && url.endsWith('/childFolders')) return json({ id: 'new-folder', displayName: 'Projects' }, 201);
+    if (init.method === 'PATCH') return json({ id: 'new-folder', displayName: 'Work' });
+    if (init.method === 'DELETE') return new Response(null, { status: 204 });
+    if (url.includes('/messages?')) return json({ value: [{ id: 'm1', hasAttachments: true, importance: 'high',
+      flag: { flagStatus: 'flagged' }, '@odata.type': '#microsoft.graph.eventMessageRequest',
+      singleValueExtendedProperties: [{ id: 'Integer 0x1081', value: '102' }] }] });
+    return json({ value: [{ id: 'inbox', displayName: 'Inbox', totalItemCount: 19, unreadItemCount: 3 }] });
+  } });
+  const folders = await providers.microsoft.execute(mailInput('folders'), account, context);
+  assert.equal(folders.folders[0].total, 19); assert.equal(folders.folders[0].unread, 3);
+  const list = await providers.microsoft.execute(mailInput('list'), account, context);
+  assert.equal(list.messages[0].replied, true); assert.equal(list.messages[0].flagged, true);
+  assert.equal(list.messages[0].invitation, true); assert.equal(list.messages[0].hasAttachments, true);
+  await providers.microsoft.execute(mailInput('flag', { messageId: 'm1', flagged: true }), account, context);
+  badReceipt = true;
+  await assert.rejects(providers.microsoft.execute(mailInput('flag', { messageId: 'm1', flagged: true }), account, context),
+    { code: 'mail-write-not-confirmed' });
+  await providers.microsoft.execute(mailInput('folderCreate', { folderId: 'inbox', name: 'Projects' }), account, context);
+  await providers.microsoft.execute(mailInput('folderRename', { folderId: 'new-folder', name: 'Work' }), account, context);
+  await providers.microsoft.execute(mailInput('folderDelete', { folderId: 'new-folder' }), account, context);
+  assert.deepEqual(JSON.parse(calls.find(call => call.url.endsWith('/childFolders')).init.body), { displayName: 'Projects' });
+  assert(calls.some(call => call.init.method === 'DELETE' && call.url.endsWith('/mailFolders/new-folder')));
+});
+
+test('Gmail list attachments and stars come from full MIME and provider label receipts', async () => {
+  const calls = [];
+  const providers = createMailProviders({ fetchImpl: async (url, init) => {
+    calls.push({ url, init });
+    if (url.includes('/messages?')) return json({ messages: [{ id: 'g1' }] });
+    if (url.endsWith('/modify')) return json({ id: 'g1', labelIds: ['STARRED'] });
+    if (url.endsWith('/labels')) return init.method === 'POST'
+      ? json({ id: 'new', name: 'Projects/Notes' }) : json({ labels: [{ id: 'parent', name: 'Projects', type: 'user' }] });
+    return json({ id: 'g1', labelIds: ['STARRED', 'IMPORTANT'], payload: { headers: [], parts: [
+      { filename: 'note.txt', mimeType: 'text/plain', body: { attachmentId: 'a1', size: 12 } },
+    ] } });
+  } });
+  const google = { ...account, provider: 'google' };
+  const list = await providers.google.execute(mailInput('list'), google, context);
+  assert.equal(list.messages[0].hasAttachments, true); assert.equal(list.messages[0].flagged, true);
+  assert(calls.some(call => call.url.includes('format=full')));
+  await providers.google.execute(mailInput('flag', { messageId: 'g1', flagged: true }), google, context);
+  assert.deepEqual(JSON.parse(calls.find(call => call.url.endsWith('/modify')).init.body), { addLabelIds: ['STARRED'] });
+  await providers.google.execute(mailInput('folderCreate', { folderId: 'parent', name: 'Notes' }), google, context);
+  await assert.rejects(providers.google.execute(mailInput('folderDelete', { folderId: 'INBOX' }), google, context),
+    { code: 'mail-system-folder-protected' });
+});
+
+test('invitation agenda requires Calendar permission and RSVP binds revision and verifies provider state', async () => {
+  const calls = [], grants = [];
+  let revision = 'W/"v1"', response = 'notResponded', badReadback = false, declined = false;
+  const event = () => ({ id: 'event-1', subject: 'Planning', '@odata.etag': revision,
+    start: { dateTime: '2026-12-09T13:00:00', timeZone: 'UTC' }, end: { dateTime: '2026-12-09T13:30:00', timeZone: 'UTC' },
+    responseStatus: { response } });
+  const providers = createMailProviders({ fetchImpl: async (url, init) => {
+    calls.push({ url, init });
+    if (url.endsWith('/accept')) { response = 'accepted'; return new Response(null, { status: 202 }); }
+    if (url.endsWith('/decline')) { declined = true; return new Response(null, { status: 202 }); }
+    if (url.includes('/calendarView?')) return json({ value: [event()] });
+    if (url.includes('/events/event-1?')) return declined ? json({ error: 'gone' }, 404)
+      : json({ id: 'event-1', responseStatus: { response: badReadback ? 'notResponded' : response } });
+    return json(event());
+  } });
+  const service = createMailService({ accounts: { list: async () => [], withAccount: async (_id, grant, work) => {
+    grants.push(grant); return work(account);
+  } }, providers });
+  const invitation = await service.execute(mailInput('invitation', { messageId: 'm1' }), context);
+  assert.deepEqual(grants, ['mail', 'calendar']);
+  assert.equal(invitation.invitation.start, '2026-12-09T13:00:00.000Z');
+  assert.equal(invitation.invitation.agenda.length, 1);
+  const input = mailInput('rsvp', { messageId: 'm1', response: 'accept', revision, confirmed: true });
+  revision = 'W/"v2"';
+  await assert.rejects(service.execute(input, context), { code: 'mail-write-unconfirmed-do-not-retry' });
+  assert.equal(calls.filter(call => call.init.method === 'POST').length, 0);
+  revision = input.revision;
+  await service.execute(input, context);
+  assert.equal(calls.find(call => call.url.endsWith('/accept')).init.headers['If-Match'], revision);
+  badReadback = true;
+  await assert.rejects(service.execute(input, context), { code: 'mail-write-unconfirmed-do-not-retry' });
+  badReadback = false;
+  assert.equal((await service.execute({ ...input, response: 'decline' }, context)).accepted, true,
+    'A declined event may be removed from the calendar; a verified 404 after acceptance is expected');
+  const denied = createMailService({ accounts: { list: async () => [], withAccount: async (_id, grant, work) => {
+    if (grant === 'calendar') throw new Error('Calendar not enabled'); return work(account);
+  } }, providers });
+  await assert.rejects(denied.execute(mailInput('invitation', { messageId: 'm1' }), context), /Calendar not enabled/);
+});
+
+function interactiveMailFixture(overrides = {}) {
+  const dom = mailDom(), calls = [], data = [
+    { id: 'm1', subject: 'Zulu', from: [{ address: 'z@example.test' }], date: '2026-12-02T10:00:00', unread: true, hasAttachments: true, replied: true, importance: 'high' },
+    { id: 'm2', subject: 'Alpha', from: [{ address: 'a@example.test' }], date: '2026-12-01T10:00:00', flagged: true },
+    { id: 'm3', subject: 'Earlier', from: [], date: '2026-11-02T10:00:00' },
+  ];
+  const saved = new Map(), storage = { getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value) };
+  const view = dom.createMailView({ document: dom.document, storage, now: () => new Date('2026-12-02T12:00:00'),
+    confirm: () => true, request: async input => {
+      calls.push(structuredClone(input));
+      const base = { source: 'communication-mail', operation: input.operation };
+      if (overrides.request) {
+        const result = await overrides.request(input, base);
+        if (result) return result;
+      }
+      if (input.operation === 'accounts') return { ...base, accounts: [{ id: account.id, provider: 'microsoft', label: 'Synthetic account',
+        capabilities: { ...CAPABILITIES, invitation: true, rsvp: true } }] };
+      if (input.operation === 'folders') return { ...base, folders: [{ id: 'inbox', name: 'Inbox', unread: 2, total: 3 },
+        { id: 'work', name: 'Work', unread: 1, total: 9 }] };
+      if (input.operation === 'list') return { ...base, messages: structuredClone(data), nextCursor: null };
+      return { ...base, accepted: true, folderId: 'work' };
+    } });
+  dom.document.body.append(view.element);
+  return { ...dom, calls, view, data, saved };
+}
+
+test('mail list groups dates, shows truthful status icons and preserves selection across collapsing and loaded-column sorts', async () => {
+  const dom = interactiveMailFixture(); dom.view.start(); await settle();
+  const panel = dom.view.element;
+  assert(dom.button(panel, 'Collapse Today')); assert(dom.button(panel, 'Collapse Yesterday')); assert(dom.button(panel, 'Collapse Last month'));
+  assert(panel.querySelector('[aria-label="Has attachments"]')); assert(panel.querySelector('[aria-label="Replied"]'));
+  assert(panel.querySelector('[aria-label="High importance"]'));
+  const first = dom.button(panel, 'Select email m1'); first.checked = true; first.fire('click');
+  const last = dom.button(panel, 'Select email m3'); last.checked = true; last.fire('click', { shiftKey: true });
+  assert.equal(panel.querySelector('.communication-mail-selection').textContent, '3 selected');
+  dom.button(panel, 'Collapse Today').fire('click');
+  assert.equal(dom.button(panel, 'Zulu'), null);
+  assert.equal(panel.querySelector('.communication-mail-selection').textContent, '3 selected');
+  dom.button(panel, 'Sort by Subject').fire('click');
+  assert.deepEqual(panel.querySelectorAll('.communication-mail-message').map(row => row.querySelector('.communication-mail-subject').textContent),
+    ['Alpha', 'Earlier', 'Zulu']);
+  assert.equal(dom.calls.filter(call => call.operation === 'list').length, 1, 'Loaded-column sorting must not pretend to be provider sorting');
+  dom.view.stop();
+});
+
+test('bulk actions stop on ambiguous writes, retain unattempted selections and never retry confirmed messages', async () => {
+  const dom = interactiveMailFixture({ request: async input => {
+    if (input.operation === 'move' && input.messageId === 'm2') throw new Error('Synthetic timeout');
+  } });
+  dom.view.start(); await settle();
+  const all = dom.button(dom.view.element, 'Select all loaded emails'); all.checked = true; all.fire('change');
+  dom.button(dom.view.element, 'Archive selected emails').fire('click'); await settle();
+  assert.deepEqual(dom.calls.filter(call => call.operation === 'move').map(call => call.messageId), ['m1', 'm2']);
+  assert.equal(dom.button(dom.view.element, 'Select email m1'), null);
+  assert.equal(dom.button(dom.view.element, 'Select email m3').checked, true);
+  assert.match(dom.view.element.querySelector('[role="status"]').textContent, /1 of 3.*not confirmed/);
+  dom.view.stop();
+});
+
+test('folder menus support right click, real edits, counts and saved local presentation; column widths persist', async () => {
+  const dom = interactiveMailFixture(); dom.view.start(); await settle();
+  const panel = dom.view.element;
+  const work = dom.button(panel, 'Open folder Work');
+  work.parent.fire('contextmenu');
+  assert(dom.button(panel, 'Create subfolder')); assert(dom.button(panel, 'Rename folder'));
+  assert.match(panel.querySelector('.communication-mail-popup').textContent, /9 items.*1 unread/);
+  const count = panel.querySelector('[aria-label="Folder count"]'); count.value = 'total'; count.fire('change');
+  assert.equal(work.querySelector('.communication-mail-folder-count').textContent, '9');
+  dom.button(panel, 'Move up').fire('click');
+  assert.equal(panel.querySelector('nav').children[0].dataset.folderId, 'work');
+  dom.button(panel, 'Folder options for Work').fire('click');
+  dom.button(panel, 'Rename folder').fire('click');
+  const name = panel.querySelector('[aria-label="Folder name"]'); name.value = 'Projects';
+  panel.querySelector('.communication-mail-popup').querySelector('form').fire('submit'); await settle();
+  assert(dom.calls.some(call => call.operation === 'folderRename' && call.folderId === 'work' && call.name === 'Projects'));
+  dom.button(panel, 'Mail list settings').fire('click');
+  const width = panel.querySelector('[aria-label="From column width"]'); width.value = '220'; width.fire('change');
+  const showTo = panel.querySelector('[aria-label="Show To column"]'); showTo.checked = true; showTo.fire('change');
+  const saved = JSON.parse([...dom.saved.values()][0]);
+  assert.equal(saved.widths.from, 220); assert(saved.columns.includes('to'));
+  dom.button(panel, 'Close Mail list settings').fire('click');
+  const divider = panel.querySelector('[aria-label="Resize From column"]');
+  divider.fire('keydown', { key: 'ArrowRight' });
+  assert.equal(JSON.parse([...dom.saved.values()][0]).widths.from, 230);
+  dom.view.stop(); dom.view.start(); await settle();
+  assert.equal(panel.querySelector('[aria-label="Resize From column"]').getAttribute('aria-valuenow'), '230');
+  dom.view.stop();
+});
+
+test('RSVP popover shows real agenda conflicts and sends only the explicitly chosen response', async () => {
+  const dom = interactiveMailFixture({ request: async (input, base) => {
+    if (input.operation === 'list') return { ...base, messages: [{ id: 'invite', subject: 'Planning', invitation: true, from: [], date: '2026-12-02T10:00:00' }] };
+    if (input.operation === 'invitation') return { ...base, invitation: { id: 'event-1', subject: 'Planning', revision: '"v1"', canRespond: true,
+      response: 'notResponded', start: '2026-12-09T13:00:00', end: '2026-12-09T13:30:00', location: 'Room',
+      agenda: [{ id: 'other', subject: 'Existing meeting', start: '2026-12-09T13:15:00', end: '2026-12-09T14:00:00' }] } };
+  } });
+  dom.view.start(); await settle();
+  dom.button(dom.view.element, 'RSVP Planning').fire('click'); await settle();
+  assert.match(dom.view.element.querySelector('.communication-mail-popup').textContent, /Existing meeting.*Overlaps this invitation/);
+  assert.equal(dom.calls.filter(call => call.operation === 'rsvp').length, 0);
+  dom.button(dom.view.element, 'Tentative').fire('click'); await settle();
+  const response = dom.calls.find(call => call.operation === 'rsvp');
+  assert.equal(response.response, 'tentativelyAccept'); assert.equal(response.revision, '"v1"'); assert.equal(response.confirmed, true);
+  assert.equal(dom.view.element.querySelector('.communication-mail-popup').hidden, true);
+  dom.view.stop();
+});
+
+test('date groups follow local calendar boundaries, including week/month overlap and invalid dates', () => {
+  const { mailDateGroup } = mailDom(), now = new Date(2026, 11, 2, 12);
+  for (const [value, expected] of [
+    [new Date(2026, 11, 2, 1), 'Today'], [new Date(2026, 11, 1, 23), 'Yesterday'],
+    [new Date(2026, 10, 30, 8), 'This week'], [new Date(2026, 10, 2), 'Last month'],
+    [new Date(2026, 9, 31), 'Older'], [new Date(2026, 11, 3), 'Future'], ['bad', 'Undated'],
+  ]) assert.equal(mailDateGroup(value, now), expected);
+});
+
+test('iCloud folder changes protect special mailboxes and flag writes require matching readback', async () => {
+  const calls = [];
+  let flagged = false, badReadback = false;
+  class ImapFlow {
+    constructor() { this.mailbox = { uidValidity: 42n }; }
+    async connect() {}
+    async list() { return [{ path: 'INBOX', specialUse: '\\Inbox', delimiter: '/', flags: new Set(), status: { messages: 7, unseen: 2 } },
+      { path: 'Projects', name: 'Projects', delimiter: '/', flags: new Set() }, { path: 'Other', delimiter: '/', flags: new Set() }]; }
+    async mailboxCreate(name) { calls.push(['create', name]); return { path: name }; }
+    async mailboxRename(from, to) { calls.push(['rename', from, to]); return { path: to }; }
+    async mailboxDelete(name) { calls.push(['delete', name]); return { path: name }; }
+    async getMailboxLock() { return { release() {} }; }
+    async messageFlagsAdd(uid, flags) { calls.push(['flag', uid, flags]); flagged = true; return true; }
+    async fetchOne() { return { flags: new Set(flagged && !badReadback ? ['\\Flagged'] : []) }; }
+    async logout() {}
+    close() {}
+  }
+  const apple = createAppleMailProvider({ ImapFlow, nodemailer: {}, simpleParser: async () => ({}) });
+  const value = { ...account, provider: 'apple', apple: { username: 'owner@example.test', password: 'synthetic-only' } };
+  const folders = await apple.execute(mailInput('folders'), value, context);
+  assert.equal(folders.folders[0].total, 7); assert.equal(folders.folders[0].unread, 2);
+  await apple.execute(mailInput('folderCreate', { folderId: 'Projects', name: 'Notes' }), value, context);
+  await apple.execute(mailInput('folderRename', { folderId: 'Projects', name: 'Work' }), value, context);
+  await apple.execute(mailInput('folderMove', { folderId: 'Projects', destination: 'Other' }), value, context);
+  await apple.execute(mailInput('folderDelete', { folderId: 'Projects' }), value, context);
+  assert.deepEqual(calls.slice(0, 4), [['create', 'Projects/Notes'], ['rename', 'Projects', 'Work'],
+    ['rename', 'Projects', 'Other/Projects'], ['delete', 'Projects']]);
+  await assert.rejects(apple.execute(mailInput('folderDelete', { folderId: 'INBOX' }), value, context),
+    { code: 'mail-system-folder-protected' });
+  await apple.execute(mailInput('flag', { messageId: '42:7', flagged: true }), value, context);
+  badReadback = true;
+  await assert.rejects(apple.execute(mailInput('flag', { messageId: '42:7', flagged: true }), value, context),
+    { code: 'mail-write-not-confirmed' });
+});
+
+test('mail scrolling loads real continuations and folder-wide actions refuse repeated pages before any mutation', async () => {
+  let listCalls = 0;
+  const dom = interactiveMailFixture({ request: async (input, base) => {
+    if (input.operation === 'list') {
+      listCalls++;
+      return { ...base, messages: [{ id: 'm' + listCalls, subject: 'Page ' + listCalls, from: [], date: '2026-12-02T10:00:00' }],
+        nextCursor: 'page-token' };
+    }
+  } });
+  dom.view.start(); await settle();
+  const pane = dom.view.element.querySelector('.communication-mail-list');
+  pane.scrollTop = 300; pane.clientHeight = 200; pane.scrollHeight = 600;
+  pane.fire('scroll'); await settle();
+  assert.equal(dom.calls.filter(call => call.operation === 'list')[1].cursor, 'page-token');
+  assert.equal(pane.querySelectorAll('.communication-mail-message').length, 2);
+  dom.button(dom.view.element, 'Folder options for Work').fire('click');
+  dom.button(dom.view.element, 'Mark all as read').fire('click'); await settle();
+  assert.match(dom.view.element.querySelector('[role="status"]').textContent, /repeated a page.*no changes were made/);
+  assert.equal(dom.calls.filter(call => call.operation === 'mark').length, 0);
+  dom.view.stop();
 });

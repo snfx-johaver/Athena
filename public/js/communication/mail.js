@@ -16,7 +16,39 @@ const MAIL_ICONS = {
   archive: 'M3 3h18v5H3Zm2 5v13h14V8M9 12h6',
   folder: 'M3 5h7l2 3h9v13H3Z',
   download: 'M12 3v12m-5-5 5 5 5-5M4 17v4h16v-4',
+  more: 'M5 12h.01M12 12h.01M19 12h.01',
+  attachment: 'm8 12 6-6a3 3 0 0 1 4 4l-8 8a5 5 0 0 1-7-7l9-9M6 14l8-8',
+  flag: 'M5 22V3h14l-3 5 3 5H5',
+  pin: 'm8 3 8 0-1 6 4 4v2h-6v7l-2-2v-5H5v-2l4-4Z',
+  urgent: 'M12 3v12M12 20h.01',
+  up: 'm6 15 6-6 6 6',
+  columns: 'M3 4h18v16H3ZM9 4v16M15 4v16',
+  color: 'M12 3a9 9 0 1 0 0 18h2a2 2 0 0 0 0-4h-1a2 2 0 0 1 0-4h3a5 5 0 0 0 0-10ZM7 9h.01M11 6h.01M16 7h.01',
 };
+const MAIL_COLUMNS = [
+  { key: 'from', label: 'From', width: 135 }, { key: 'subject', label: 'Subject', width: 210 },
+  { key: 'to', label: 'To', width: 135 }, { key: 'date', label: 'Received', width: 120 },
+  { key: 'importance', label: 'Importance', width: 100 },
+];
+
+export function mailDateGroup(value, now = new Date()) {
+  const date = new Date(value);
+  if (!value || !Number.isFinite(date.getTime())) return 'Undated';
+  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const yesterday = new Date(day); yesterday.setDate(day.getDate() - 1);
+  const week = new Date(day); week.setDate(day.getDate() - (day.getDay() + 6) % 7);
+  const lastWeek = new Date(week); lastWeek.setDate(week.getDate() - 7);
+  const month = new Date(day.getFullYear(), day.getMonth(), 1);
+  const lastMonth = new Date(day.getFullYear(), day.getMonth() - 1, 1);
+  if (date >= new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1)) return 'Future';
+  if (date >= day) return 'Today';
+  if (date >= yesterday) return 'Yesterday';
+  if (date >= week) return 'This week';
+  if (date >= lastWeek) return 'Last week';
+  if (date >= month) return 'This month';
+  if (date >= lastMonth) return 'Last month';
+  return 'Older';
+}
 
 export function replyMailDraft(message, mode, self = '') {
   const omitSelf = rows => [...new Set(rows)].filter(value => value.toLowerCase() !== self.toLowerCase());
@@ -39,6 +71,12 @@ export function createMailView(options = {}) {
   const fetcher = options.fetch || ((url, init) => window.snfxCsrfFetch(url, init));
   const endpoint = options.endpoint || '/api/communication/mail';
   const confirm = options.confirm || (text => window.confirm(text));
+  let storage = options.storage;
+  let storageError = false;
+  if (!storage) {
+    try { storage = doc.defaultView?.localStorage; }
+    catch { storageError = true; }
+  }
   const node = (tag, className = '', text = '') => {
     const element = doc.createElement(tag); element.className = className; element.textContent = text; return element;
   };
@@ -58,7 +96,9 @@ export function createMailView(options = {}) {
   const navigationButton = button('Accounts and folders', () => toggleFolders(!element.classList.contains('folders-open')), 'grid');
   navigationButton.setAttribute('aria-expanded', 'false');
   const composeButton = button('New mail', () => editDraft(), 'plus');
-  const refreshButton = button('Refresh email', () => void run(current => loadMessages(false, current)), 'refresh');
+  const refreshButton = button('Refresh email', () => void run(async current => {
+  knownFolders.clear(); await loadFolders(current); if (current()) await loadMessages(false, current);
+  }), 'refresh');
   const searchForm = node('form', 'communication-mail-search');
   const search = node('input'); search.type = 'search'; search.placeholder = 'Search this folder'; search.maxLength = 500;
   search.setAttribute('aria-label', 'Search this folder');
@@ -70,7 +110,13 @@ export function createMailView(options = {}) {
   for (const [value, label] of [['newest', 'Newest first'], ['oldest', 'Oldest first']]) {
     const option = node('option', '', label); option.value = value; sort.append(option);
   }
-  top.append(navigationButton, composeButton, refreshButton, searchForm, unreadLabel, sort);
+  const bulkDelete = button('Delete selected emails', () => bulkMove(trashFolder()), 'trash');
+  const bulkArchive = button('Archive selected emails', () => bulkMove(archiveFolder()), 'archive');
+  const bulkMoveButton = button('Move selected emails', () => chooseDestination('Move selected emails', destination => bulkMove(destination)), 'folder');
+  const selectionCount = node('span', 'communication-mail-selection', '0 selected');
+  const columnsButton = button('Mail list settings', () => showListSettings(), 'columns');
+  top.append(navigationButton, composeButton, refreshButton, bulkDelete, bulkArchive, bulkMoveButton,
+    selectionCount, searchForm, unreadLabel, sort, columnsButton);
   const status = node('p', 'communication-mail-status', 'Connect a personal email account in Communication settings.');
   status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
   const content = node('div', 'communication-mail-layout');
@@ -81,14 +127,17 @@ export function createMailView(options = {}) {
   const folderLinks = node('nav'); folderLinks.setAttribute('aria-label', 'Mail folders');
   const accountBrand = node('span', 'communication-mail-provider');
   sidebar.append(closeFolders, accountBrand, accountPicker, folderLinks);
+  const newFolder = button('Create folder', () => folderEditor('folderCreate'), 'plus');
+  newFolder.classList.add('communication-mail-new-folder');
+  sidebar.append(newFolder);
   const listPane = node('section', 'communication-mail-list');
   listPane.setAttribute('aria-label', 'Messages');
   const folderTitle = node('h2', '', 'Inbox');
   const table = node('table'); table.setAttribute('aria-label', 'Messages');
   const head = node('thead'), headRow = node('tr');
-  for (const title of ['From', 'Subject', 'Received']) headRow.append(node('th', '', title));
   head.append(headRow);
-  const rows = node('tbody'); table.append(head, rows);
+  const colgroup = node('colgroup');
+  const rows = node('tbody'); table.append(colgroup, head, rows);
   const more = button('Load more messages', () => void run(current => loadMessages(true, current)), 'down');
   more.hidden = true;
   listPane.append(folderTitle, table, more);
@@ -96,6 +145,7 @@ export function createMailView(options = {}) {
   reading.setAttribute('aria-label', 'Reading pane');
   reading.append(node('p', '', 'Select a message to read.'));
   const backdrop = button('Close mail overlay', () => closeOverlay());
+  backdrop.textContent = '';
   backdrop.classList.add('communication-mail-backdrop'); backdrop.hidden = true;
   content.append(sidebar, listPane, reading);
   const composer = node('dialog', 'communication-mail-compose');
@@ -105,12 +155,17 @@ export function createMailView(options = {}) {
   const composeWindow = enhanceFrostDialog(composer, { title: 'Compose email', content: composeBody,
     close: () => closeOverlay(), closeLabel: 'Close compose', document: doc });
   composer.addEventListener('cancel', event => { event.preventDefault(); closeOverlay(); });
-  element.append(top, status, content, backdrop, composer);
+  const popup = node('section', 'communication-mail-popup');
+  popup.setAttribute('role', 'dialog'); popup.setAttribute('aria-modal', 'true'); popup.hidden = true;
+  element.append(top, status, content, backdrop, composer, popup);
 
   let active = false, busy = false, generation = 0;
   let accounts = [], account = null, folderId = '', messages = [], nextCursor = null;
   const knownFolders = new Map();
   let selected = null, draftState = null, uncertain = false;
+  let preferences = defaultPreferences(), sortKey = 'date', sortDirection = 'desc', popupAnchor = null;
+  const checked = new Set(), collapsed = new Set();
+  let lastChecked = null, resizeCleanup = null;
   const controllers = new Set();
   const notice = (text, error = false) => { status.textContent = text; status.dataset.state = error ? 'error' : 'ready'; };
   const capabilities = () => account?.capabilities || {};
@@ -123,7 +178,115 @@ export function createMailView(options = {}) {
     sort.hidden = !capabilities().sort;
     sort.disabled = busy || !active || Boolean(search.value.trim());
     unread.disabled = busy || !active || !account;
+    bulkDelete.disabled = busy || !active || !checked.size || !capabilities().move || !trashFolder();
+    bulkArchive.disabled = busy || !active || !checked.size || !capabilities().move || !archiveFolder();
+    bulkMoveButton.disabled = busy || !active || !checked.size || !capabilities().move;
+    newFolder.disabled = busy || !active || !capabilities().folderEdit;
+    selectionCount.textContent = `${checked.size} selected`;
     element.setAttribute('aria-busy', String(busy));
+  }
+  function defaultPreferences() {
+    return { columns: ['from', 'subject', 'date'], widths: {}, folders: {}, pins: [], groupDates: true, compact: true, readingPane: false };
+  }
+  function loadPreferences() {
+    preferences = defaultPreferences();
+    if (!storage) { if (storageError) notice('Browser storage is blocked; mail preferences apply for this view only.', true); return; }
+    try {
+      const saved = JSON.parse(storage.getItem('athena.mail.view.' + account.id) || 'null');
+      if (saved && typeof saved === 'object') {
+        preferences.columns = MAIL_COLUMNS.map(column => column.key).filter(key => key === 'subject' || saved.columns?.includes(key));
+        for (const column of MAIL_COLUMNS) {
+          const width = saved.widths?.[column.key];
+          if (Number.isFinite(width)) preferences.widths[column.key] = Math.max(80, Math.min(800, width));
+        }
+        preferences.folders = saved.folders && typeof saved.folders === 'object' && !Array.isArray(saved.folders) ? saved.folders : {};
+        preferences.pins = Array.isArray(saved.pins) ? saved.pins.filter(id => typeof id === 'string').slice(0, 1000) : [];
+        preferences.groupDates = saved.groupDates !== false;
+        preferences.compact = saved.compact !== false;
+        preferences.readingPane = saved.readingPane === true;
+      }
+    } catch { notice('Saved mail preferences could not be read. Defaults are in use.', true); }
+  }
+  function savePreferences() {
+    if (!storage) { notice('Mail preferences apply for this view only; browser storage is unavailable.', true); return; }
+    try { storage.setItem('athena.mail.view.' + account.id, JSON.stringify(preferences)); }
+    catch { notice('Mail preferences could not be saved in this browser.', true); }
+  }
+  function archiveFolder() {
+    return account?.provider === 'microsoft' ? 'archive'
+      : account?.provider !== 'apple' || [...knownFolders.values()].some(folder => folder.role === 'archive') ? 'ARCHIVE' : '';
+  }
+  function trashFolder() {
+    return account?.provider === 'microsoft' ? 'deleteditems'
+      : account?.provider !== 'apple' || [...knownFolders.values()].some(folder => folder.role === 'trash') ? 'TRASH' : '';
+  }
+  function closePopup() {
+    popup.hidden = true; popup.replaceChildren(); element.classList.remove('has-mail-popup');
+    backdrop.hidden = !element.classList.contains('reading-open') && composer.hidden;
+    popupAnchor?.focus(); popupAnchor = null;
+  }
+  function showPopup(title, anchor, invitation = false) {
+    popup.classList.toggle('communication-mail-invitation', invitation);
+    popupAnchor = anchor || doc.activeElement;
+    popup.replaceChildren();
+    popup.setAttribute('aria-label', title); popup.hidden = false;
+    const heading = node('header', 'communication-mail-popup-heading');
+    heading.append(node('h3', '', title), button('Close ' + title, closePopup, 'close'));
+    popup.append(heading); element.classList.add('has-mail-popup'); backdrop.hidden = false;
+    popup.style.left = ''; popup.style.top = ''; popup.style.right = ''; popup.style.maxHeight = '';
+    if (anchor?.getBoundingClientRect && element.getBoundingClientRect) {
+      const bounds = element.getBoundingClientRect(), target = anchor.getBoundingClientRect();
+      popup.style.left = Math.max(8, Math.min(target.right - bounds.left + 4, bounds.width - popup.getBoundingClientRect().width - 8)) + 'px';
+      const top = Math.max(8, Math.min(target.top - bounds.top, bounds.height - 360));
+      popup.style.top = top + 'px'; popup.style.maxHeight = Math.max(120, bounds.height - top - 8) + 'px';
+      popup.style.right = 'auto';
+    }
+    heading.querySelector('button').focus();
+  }
+  function chooseDestination(title, action, exclude = '') {
+    showPopup(title);
+    const picker = node('select'); picker.setAttribute('aria-label', 'Destination folder');
+    const empty = node('option', '', 'Choose destination folder'); empty.value = ''; picker.append(empty);
+    for (const folder of knownFolders.values()) {
+      if (folder.canMoveTo === false || folder.id === exclude || folder.id === folderId && !exclude) continue;
+      const option = node('option', '', folder.name); option.value = folder.id; picker.append(option);
+    }
+    popup.append(picker, button('Move', () => {
+      if (!picker.value) { notice('Choose a destination folder.', true); return; }
+      const destination = picker.value; closePopup(); action(destination);
+    }, 'folder'));
+    popup.append(node('p', 'communication-mail-safety', 'Expand folders in the sidebar to load additional destinations.'));
+    picker.focus();
+  }
+  function folderEditor(operation, folder) {
+    showPopup(operation === 'folderCreate' ? 'Create folder' : 'Rename folder');
+    const form = node('form'), name = node('input');
+    name.setAttribute('aria-label', 'Folder name'); name.maxLength = 200;
+    name.value = operation === 'folderRename' ? folder.name.split('/').at(-1) : '';
+    const submit = button('Save folder', () => {}, 'check'); submit.type = 'submit';
+    form.append(name, submit);
+    form.addEventListener('submit', event => {
+      event.preventDefault();
+      if (!name.value.trim()) { notice('Enter a folder name.', true); return; }
+      const value = name.value.trim(); closePopup();
+      void run(current => changeFolder({ operation, ...(folder ? { folderId: folder.id } : {}), name: value }, current));
+    });
+    popup.append(form); name.focus();
+  }
+  async function changeFolder(input, current) {
+    const result = await accountRequest(input);
+    if (!current()) return;
+    if (folderId === input.folderId) {
+      if (input.operation === 'folderDelete') {
+        folderId = account.provider === 'microsoft' ? 'inbox' : 'INBOX'; folderTitle.textContent = 'Inbox';
+      } else if (input.operation !== 'folderCreate') {
+        folderId = result.folderId;
+        if (input.name) folderTitle.textContent = input.name;
+      }
+      checked.clear(); selected = null; reading.replaceChildren(node('p', '', 'Select a message to read.'));
+    }
+    knownFolders.clear(); await loadFolders(current);
+    if (current()) await loadMessages(false, current);
   }
   async function request(input) {
     const version = generation;
@@ -164,6 +327,7 @@ export function createMailView(options = {}) {
   }
   function closeOverlay() {
     if (busy) return;
+    if (!popup.hidden) { closePopup(); return; }
     if (!composer.hidden && !confirm('Close this unsent draft? Save it first to keep it.')) return;
     if (composer.open) composer.close();
     composer.hidden = true; composeBody.replaceChildren(); draftState = null;
@@ -172,13 +336,128 @@ export function createMailView(options = {}) {
   }
   element.addEventListener('keydown', event => {
     if (event.key === 'Escape') { event.preventDefault(); closeOverlay(); }
-    if (event.key === 'Tab' && !composer.hidden) {
-      const inputs = [...composer.querySelectorAll('button,input,textarea,select')].filter(input => !input.disabled && !input.closest('[hidden]'));
+    if (event.key === 'Tab' && (!popup.hidden || !composer.hidden)) {
+      const inputs = [...(popup.hidden ? composer : popup).querySelectorAll('button,input,textarea,select')].filter(input => !input.disabled && !input.closest('[hidden]'));
       if (!inputs.length) { event.preventDefault(); return; }
       if (event.shiftKey && doc.activeElement === inputs[0]) { event.preventDefault(); inputs[inputs.length - 1].focus(); }
       else if (!event.shiftKey && doc.activeElement === inputs[inputs.length - 1]) { event.preventDefault(); inputs[0].focus(); }
     }
   });
+
+  function folderPreference(folder) {
+    return Object.hasOwn(preferences.folders, folder.id) && preferences.folders[folder.id]
+      && typeof preferences.folders[folder.id] === 'object' ? preferences.folders[folder.id] : {};
+  }
+  function styleFolder(folder, group, count) {
+    const preference = folderPreference(folder);
+    const colors = { blue: '#5c9ded', green: '#52b788', amber: '#dca23a', rose: '#df7997', violet: '#aa88df' };
+    group.style.setProperty('--folder-color', colors[preference.color] || 'currentColor');
+    group.classList.toggle('is-favorite', preference.favorite === true);
+    const value = preference.count === 'total' ? folder.total : folder.unread;
+    count.textContent = Number.isInteger(value) && value > 0 ? String(value) : '';
+    count.title = preference.count === 'total' ? 'Total items' : 'Unread items';
+  }
+  function compareFolders(a, b) {
+    const left = folderPreference(a), right = folderPreference(b);
+    return Number(right.favorite === true) - Number(left.favorite === true)
+      || (Number.isFinite(left.order) ? left.order : 10000) - (Number.isFinite(right.order) ? right.order : 10000);
+  }
+  function showFolderMenu(folder, group, count, anchor) {
+    showPopup(folder.name, anchor);
+    const counts = [];
+    if (Number.isInteger(folder.total)) counts.push(`${folder.total} items`);
+    if (Number.isInteger(folder.unread)) counts.push(`${folder.unread} unread`);
+    if (counts.length) popup.append(node('p', 'communication-mail-safety', counts.join(' · ')));
+    const actions = node('div', 'communication-mail-menu');
+    const item = (label, icon, action) => {
+      const control = button(label, action, icon); control.append(node('span', '', label)); actions.append(control);
+    };
+    if (capabilities().folderEdit) {
+      item('Create subfolder', 'plus', () => folderEditor('folderCreate', folder));
+      item('Rename folder', 'edit', () => folderEditor('folderRename', folder));
+      if (capabilities().folderMove) item('Move folder', 'folder', () => chooseDestination('Move folder', destination => {
+        void run(current => changeFolder({ operation: 'folderMove', folderId: folder.id, destination }, current));
+      }, folder.id));
+      item('Delete folder', 'trash', () => {
+        if (!confirm(account.provider === 'google'
+          ? `Delete label "${folder.name}"? Messages will remain in All mail.`
+          : `Delete folder "${folder.name}" and its contents, including subfolders?`)) return;
+        closePopup(); void run(current => changeFolder({ operation: 'folderDelete', folderId: folder.id }, current));
+      });
+    }
+    if (capabilities().readState) item('Mark all as read', 'mail', () => {
+      if (!confirm(`Mark all unread messages in "${folder.name}" as read?`)) return;
+      closePopup(); void run(current => folderMessages(folder, 'mark', current));
+    });
+    if (capabilities().move && trashFolder() && folder.role !== 'trash' && !['TRASH', 'deleteditems'].includes(folder.id)) item('Empty folder to Trash', 'trash', () => {
+      if (!confirm(`Move all messages in "${folder.name}" to Trash? This does not empty subfolders.`)) return;
+      closePopup(); void run(current => folderMessages(folder, 'move', current));
+    });
+    const update = changes => {
+      Object.defineProperty(preferences.folders, folder.id, { value: { ...folderPreference(folder), ...changes },
+        enumerable: true, writable: true, configurable: true });
+      savePreferences(); styleFolder(folder, group, count);
+    };
+    item(folderPreference(folder).favorite ? 'Remove from Favorites' : 'Add to Favorites', 'star', () => {
+      update({ favorite: !folderPreference(folder).favorite }); closePopup();
+      const parent = group.parentElement || group.parent;
+      if (parent) {
+        const siblings = [...parent.children].filter(child => child.classList.contains('communication-mail-folder'));
+        siblings.sort((a, b) => compareFolders(knownFolders.get(a.dataset.folderId), knownFolders.get(b.dataset.folderId)));
+        parent.replaceChildren(...siblings, ...[...parent.children].filter(child => !siblings.includes(child)));
+      }
+    });
+    for (const [label, delta, icon] of [['Move up', -1, 'up'], ['Move down', 1, 'down']]) item(label, icon, () => {
+      const parent = group.parentElement || group.parent;
+      if (!parent) return;
+      const siblings = [...parent.children].filter(child => child.classList.contains('communication-mail-folder'));
+      const index = siblings.indexOf(group), next = index + delta;
+      if (next < 0 || next >= siblings.length) { notice('This folder is already at the end of its group.'); return; }
+      if (siblings[index].classList.contains('is-favorite') !== siblings[next].classList.contains('is-favorite')) {
+        notice('Favorite folders stay above other folders. Change Favorites to move between groups.'); return;
+      }
+      [siblings[index], siblings[next]] = [siblings[next], siblings[index]];
+      for (const [order, sibling] of siblings.entries()) {
+        const id = sibling.dataset.folderId;
+        Object.defineProperty(preferences.folders, id, { value: { ...folderPreference({ id }), order },
+          enumerable: true, writable: true, configurable: true });
+      }
+      parent.replaceChildren(...siblings, ...[...parent.children].filter(child => !siblings.includes(child)));
+      savePreferences(); closePopup();
+    });
+    popup.append(actions);
+    const colorLabel = node('label', '', 'Folder color'), color = node('select');
+    color.setAttribute('aria-label', 'Folder color');
+    for (const value of ['default', 'blue', 'green', 'amber', 'rose', 'violet']) {
+      const option = node('option', '', value); option.value = value; color.append(option);
+    }
+    color.value = folderPreference(folder).color || 'default';
+    color.addEventListener('change', () => update({ color: color.value })); colorLabel.append(color);
+    const countLabel = node('label', '', 'Folder count'), counter = node('select');
+    counter.setAttribute('aria-label', 'Folder count');
+    for (const [value, label] of [['unread', 'Unread items'], ['total', 'Total items']]) {
+      const option = node('option', '', label); option.value = value; counter.append(option);
+    }
+    counter.value = folderPreference(folder).count || 'unread';
+    counter.addEventListener('change', () => update({ count: counter.value })); countLabel.append(counter);
+    popup.append(colorLabel, countLabel, node('p', 'communication-mail-safety', 'Colors, favorites and count display are saved in this browser. Counts appear when supplied by the provider.'));
+  }
+  async function folderMessages(folder, operation, current) {
+    const found = [], seen = new Set();
+    let cursor = null, pages = 0;
+    do {
+      if (++pages > 50) throw new Error('Folder exceeded the 50-page action limit. Use the provider application; no changes were made.');
+      const result = await accountRequest({ operation: 'list', folderId: folder.id, query: '', unread: operation === 'mark', sort: 'newest',
+        ...(cursor ? { cursor } : {}) });
+      if (!current()) return;
+      found.push(...result.messages);
+      cursor = result.nextCursor;
+      if (found.length > 500 || cursor && seen.has(cursor)) throw new Error('Folder exceeds the 500-message action limit or repeated a page. Use the provider application; no changes were made.');
+      if (cursor) seen.add(cursor);
+    } while (cursor);
+    await changeMessages(found, operation, operation === 'mark' ? { unread: false } : { destination: trashFolder() }, current, folder.id);
+    if (current()) { knownFolders.clear(); await loadFolders(current); await loadMessages(false, current); }
+  }
 
   async function loadFolders(current = () => active, input = {}, target = folderLinks, ancestors = []) {
     if (ancestors.length > 20) throw new Error('Folder nesting exceeded the supported depth.');
@@ -191,10 +470,11 @@ export function createMailView(options = {}) {
       visited.add(folder.id);
       knownFolders.set(folder.id, folder);
       const group = node('div', 'communication-mail-folder');
+      group.dataset.folderId = folder.id;
       const open = button('', event => {
         event.preventDefault(); event.stopPropagation?.();
         void run(async check => {
-          folderId = folder.id; folderTitle.textContent = folder.name; selected = null;
+          folderId = folder.id; folderTitle.textContent = folder.name; selected = null; checked.clear(); collapsed.clear();
           search.value = ''; toggleFolders(false);
           reading.replaceChildren(node('p', '', 'Select a message to read.'));
           await loadMessages(false, check);
@@ -203,15 +483,25 @@ export function createMailView(options = {}) {
       const folderIcon = widgetIcon('circle', doc); folderIcon.querySelector('path').setAttribute('d', MAIL_ICONS.folder);
       open.prepend(folderIcon);
       open.append(node('span', 'communication-mail-folder-name', folder.name));
+      const count = node('span', 'communication-mail-folder-count');
+      open.append(count); styleFolder(folder, group, count);
       open.setAttribute('aria-label', 'Open folder ' + folder.name);
       open.title = folder.name;
+      const menu = button('Folder options for ' + folder.name, event => {
+        event.preventDefault(); event.stopPropagation?.(); showFolderMenu(folder, group, count, menu);
+      }, 'more');
+      menu.classList.add('communication-mail-folder-more');
+      const line = node('div', 'communication-mail-folder-line'); line.append(open, menu);
+      line.addEventListener('contextmenu', event => {
+        event.preventDefault(); showFolderMenu(folder, group, count, menu);
+      });
       const localChildren = result.folders.filter(item => item.parentId === folder.id);
       if (folder.childCount > 0 || localChildren.length) {
         const details = node('details'), summary = node('summary'), children = node('div', 'communication-mail-folder-children');
         summary.setAttribute('aria-label', 'Subfolders of ' + folder.name);
-        summary.append(open); details.append(summary, children); group.append(details);
+        summary.append(line); details.append(summary, children); group.append(details);
         let loaded = localChildren.length > 0;
-        for (const child of localChildren) appendFolder(child, children, [...lineage, folder.id]);
+        for (const child of localChildren.sort(compareFolders)) appendFolder(child, children, [...lineage, folder.id]);
         details.addEventListener('toggle', () => {
           if (!details.open || loaded || !active) return;
           if (busy) { details.open = false; return; }
@@ -220,10 +510,11 @@ export function createMailView(options = {}) {
             catch (error) { details.open = false; throw error; }
           });
         });
-      } else group.append(open);
+      } else group.append(line);
       parent.append(group);
     };
-    for (const folder of result.folders.filter(item => !item.parentId || !result.folders.some(parent => parent.id === item.parentId))) appendFolder(folder, target, ancestors);
+    for (const folder of result.folders.filter(item => !item.parentId || !result.folders.some(parent => parent.id === item.parentId))
+      .sort(compareFolders)) appendFolder(folder, target, ancestors);
     if (visited.size !== result.folders.length) throw new Error('Provider returned a circular folder hierarchy.');
     if (result.nextCursor) {
       const moreFolders = button('More folders', () => void run(async check => {
@@ -240,31 +531,300 @@ export function createMailView(options = {}) {
       ...(append && nextCursor ? { cursor: nextCursor } : {}) });
     if (!current()) return;
     messages = append ? [...messages, ...result.messages.filter(row => !messages.some(item => item.id === row.id))] : result.messages;
+    if (!append) { checked.clear(); lastChecked = null; listPane.scrollTop = 0; }
     nextCursor = result.nextCursor; more.hidden = !nextCursor;
     renderRows();
     lock();
-    notice(messages.length ? `${messages.length} messages loaded${nextCursor ? ' · more available' : ''}.` : 'No messages in this result.');
+    notice(messages.length ? `${messages.length} messages loaded${nextCursor ? ' · scroll for more' : ''}${sortKey !== 'date' ? ' · column sorting applies to loaded messages' : ''}.` : 'No messages in this result.');
+  }
+  listPane.addEventListener('scroll', () => {
+    if (!busy && active && nextCursor && listPane.scrollTop + listPane.clientHeight >= listPane.scrollHeight - 160) {
+      void run(current => loadMessages(true, current));
+    }
+  });
+  function showListSettings() {
+    showPopup('Mail list settings', columnsButton);
+    for (const column of MAIL_COLUMNS) {
+      const label = node('label', 'communication-mail-setting'), visible = node('input');
+      visible.type = 'checkbox'; visible.checked = preferences.columns.includes(column.key);
+      visible.setAttribute('aria-label', 'Show ' + column.label + ' column');
+      const width = node('input'); width.type = 'number'; width.min = 80; width.max = 800; width.step = 10;
+      width.value = String(preferences.widths[column.key] || column.width);
+      width.setAttribute('aria-label', column.label + ' column width');
+      visible.addEventListener('change', () => {
+        if (column.key === 'subject') { visible.checked = true; notice('The Subject column is always visible.'); return; }
+        preferences.columns = MAIL_COLUMNS.filter(item => item.key === column.key ? visible.checked : preferences.columns.includes(item.key)).map(item => item.key);
+        savePreferences(); renderRows(); lock();
+      });
+      width.addEventListener('change', () => {
+        const value = Number(width.value);
+        if (!Number.isFinite(value) || value < 80 || value > 800) { notice('Column widths must be between 80 and 800 pixels.', true); return; }
+        preferences.widths[column.key] = value; savePreferences(); renderRows(); lock();
+      });
+      label.append(visible, node('span', '', column.label), width); popup.append(label);
+    }
+    for (const [key, title] of [['groupDates', 'Group received dates'], ['compact', 'Compact rows'], ['readingPane', 'Show reading pane beside list']]) {
+      const label = node('label', 'communication-mail-setting'), input = node('input'); input.type = 'checkbox';
+      input.checked = preferences[key]; input.setAttribute('aria-label', title);
+      input.addEventListener('change', () => { preferences[key] = input.checked; savePreferences(); renderRows(); lock(); });
+      label.append(input, node('span', '', title)); popup.append(label);
+    }
+    popup.append(button('Reset mail list settings', () => {
+      const { folders, pins } = preferences; preferences = { ...defaultPreferences(), folders, pins };
+      savePreferences(); renderRows(); showListSettings(); lock();
+    }, 'refresh'), node('p', 'communication-mail-safety',
+      'Saved per account in this browser. Drag column dividers or focus one and use arrow keys. Sender, subject and importance sort loaded messages; Received uses provider order where supported. Pins are local to this browser.'));
+  }
+  function orderedMessages() {
+    const value = (message, key) => key === 'from' || key === 'to' ? displayAddresses(message[key])
+      : key === 'date' ? Date.parse(message.date) || 0 : key === 'importance' ? (message.importance === 'high' ? 2 : message.importance === 'low' ? 0 : 1)
+        : message[key] || '';
+    return [...messages].sort((a, b) => {
+      const pins = Number(preferences.pins.includes(b.id)) - Number(preferences.pins.includes(a.id));
+      if (pins) return pins;
+      const left = value(a, sortKey), right = value(b, sortKey);
+      return (typeof left === 'number' ? left - right : left.localeCompare(right, undefined, { sensitivity: 'base' }))
+        * (sortDirection === 'asc' ? 1 : -1);
+    });
+  }
+  function renderHeader(columns) {
+    headRow.replaceChildren(); colgroup.replaceChildren();
+    const column = width => { const col = node('col'); col.style.width = width + 'px'; colgroup.append(col); return col; };
+    column(32);
+    const selection = node('th'), all = node('input'); all.type = 'checkbox'; all.setAttribute('aria-label', 'Select all loaded emails');
+    all.checked = messages.length > 0 && checked.size === messages.length; all.indeterminate = checked.size > 0 && checked.size < messages.length;
+    all.addEventListener('change', () => { checked.clear(); if (all.checked) for (const message of messages) checked.add(message.id); renderRows(); lock(); });
+    selection.append(all); headRow.append(selection);
+    column(68); const statusHeader = node('th', '', 'Status'); statusHeader.setAttribute('scope', 'col'); headRow.append(statusHeader);
+    for (const field of columns) {
+      const col = column(preferences.widths[field.key] || field.width);
+      const th = node('th'); th.setAttribute('scope', 'col');
+      th.setAttribute('aria-sort', sortKey === field.key ? sortDirection === 'asc' ? 'ascending' : 'descending' : 'none');
+      const order = button('Sort by ' + field.label, () => {
+        sortDirection = sortKey === field.key ? sortDirection === 'asc' ? 'desc' : 'asc' : field.key === 'date' ? 'desc' : 'asc';
+        sortKey = field.key;
+        if (sortKey === 'date' && capabilities().sort && !search.value.trim()) {
+          sort.value = sortDirection === 'asc' ? 'oldest' : 'newest';
+          void run(current => loadMessages(false, current));
+        } else {
+          renderRows(); lock();
+          notice(nextCursor ? 'Sorted loaded messages. Scroll to load more; this is not a whole-mailbox column sort.'
+            : 'Messages sorted by ' + field.label + '.');
+        }
+      });
+      order.textContent = '';
+      order.append(node('span', '', field.label));
+      if (sortKey === field.key) {
+        const arrow = widgetIcon('down', doc);
+        if (sortDirection === 'asc') arrow.querySelector('path').setAttribute('d', MAIL_ICONS.up);
+        order.append(arrow);
+      }
+      const divider = node('span', 'communication-mail-column-divider'); divider.tabIndex = 0;
+      divider.setAttribute('role', 'separator'); divider.setAttribute('aria-orientation', 'vertical');
+      divider.setAttribute('aria-label', 'Resize ' + field.label + ' column'); divider.setAttribute('aria-valuemin', '80'); divider.setAttribute('aria-valuemax', '800');
+      const width = () => preferences.widths[field.key] || field.width;
+      divider.setAttribute('aria-valuenow', String(width()));
+      const resize = value => {
+        preferences.widths[field.key] = Math.round(Math.max(80, Math.min(800, value)));
+        col.style.width = width() + 'px'; divider.setAttribute('aria-valuenow', String(width())); setTableWidth(columns);
+      };
+      divider.addEventListener('keydown', event => {
+        if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+        event.preventDefault(); resize(width() + (event.key === 'ArrowRight' ? 10 : -10)); savePreferences();
+      });
+      divider.addEventListener('pointerdown', event => {
+        if (event.button !== 0 || busy) return;
+        event.preventDefault(); resizeCleanup?.();
+        const start = event.clientX, original = width();
+        divider.setPointerCapture?.(event.pointerId);
+        const move = next => resize(original + next.clientX - start);
+        const end = () => { resizeCleanup?.(); savePreferences(); };
+        divider.addEventListener('pointermove', move); divider.addEventListener('pointerup', end); divider.addEventListener('pointercancel', end);
+        resizeCleanup = () => {
+          divider.removeEventListener('pointermove', move); divider.removeEventListener('pointerup', end); divider.removeEventListener('pointercancel', end);
+          resizeCleanup = null;
+        };
+      });
+      th.append(order, divider); headRow.append(th);
+    }
+    column(92); const actions = node('th', '', 'Actions'); actions.className = 'communication-mail-actions-header'; actions.setAttribute('scope', 'col'); headRow.append(actions);
+    setTableWidth(columns);
+  }
+  function setTableWidth(columns) {
+    table.style.width = (192 + columns.reduce((total, field) => total + (preferences.widths[field.key] || field.width), 0)) + 'px';
   }
   function renderRows() {
+    const focused = doc.activeElement;
+    const restoreLabel = rows.contains(focused) || headRow.contains(focused) ? focused.getAttribute('aria-label') : null;
     rows.replaceChildren();
-    for (const message of messages) {
-      const row = node('tr', message.unread ? 'is-unread' : '');
-      const sender = node('td', '', displayAddresses(message.from));
-      sender.title = displayAddresses(message.from);
-      const subject = node('td');
+    element.classList.toggle('mail-compact', preferences.compact);
+    element.classList.toggle('mail-list-wide', !preferences.readingPane);
+    const columns = MAIL_COLUMNS.filter(column => preferences.columns.includes(column.key));
+    renderHeader(columns);
+    const ordered = orderedMessages();
+    let previousGroup = null;
+    for (const message of ordered) {
+      const pinned = preferences.pins.includes(message.id);
+      const group = pinned ? 'Pinned' : sortKey === 'date' && preferences.groupDates ? mailDateGroup(message.date, options.now?.() || new Date()) : null;
+      if (group && group !== previousGroup) {
+        const section = node('tr', 'communication-mail-date-group'), cell = node('td');
+        cell.colSpan = columns.length + 3;
+        const toggle = button((collapsed.has(group) ? 'Expand ' : 'Collapse ') + group, () => {
+          if (collapsed.has(group)) collapsed.delete(group); else collapsed.add(group);
+          renderRows(); lock();
+          rows.querySelector(`[aria-label="${collapsed.has(group) ? 'Expand ' : 'Collapse '}${group}"]`)?.focus();
+        });
+        toggle.textContent = '';
+        toggle.setAttribute('aria-expanded', String(!collapsed.has(group)));
+        toggle.append(widgetIcon(collapsed.has(group) ? 'next' : 'down', doc), node('span', '', group));
+        cell.append(toggle); section.append(cell); rows.append(section);
+      }
+      previousGroup = group;
+      if (group && collapsed.has(group)) continue;
+      const row = node('tr', 'communication-mail-message' + (message.unread ? ' is-unread' : '') + (checked.has(message.id) ? ' is-checked' : ''));
+      row.classList.toggle('is-current', selected?.id === message.id);
+      const selection = node('td'), checkbox = node('input'); checkbox.type = 'checkbox'; checkbox.checked = checked.has(message.id);
+      checkbox.setAttribute('aria-label', 'Select email ' + message.id);
+      checkbox.title = 'Select ' + (message.subject || '(No subject)');
+      checkbox.addEventListener('click', event => {
+        const start = ordered.findIndex(item => item.id === lastChecked), end = ordered.indexOf(message);
+        const targets = event.shiftKey && start >= 0 ? ordered.slice(Math.min(start, end), Math.max(start, end) + 1) : [message];
+        for (const target of targets) { if (checkbox.checked) checked.add(target.id); else checked.delete(target.id); }
+        lastChecked = message.id; renderRows(); lock();
+      });
+      selection.append(checkbox);
+      const flags = node('td', 'communication-mail-status-icons');
+      const indicator = (label, icon, className = '') => {
+        const badge = node('span', className); badge.title = label; badge.setAttribute('role', 'img'); badge.setAttribute('aria-label', label);
+        const svg = widgetIcon(icon, doc); if (MAIL_ICONS[icon]) svg.querySelector('path').setAttribute('d', MAIL_ICONS[icon]);
+        badge.append(svg); flags.append(badge);
+      };
+      if (message.unread) indicator('Unread', 'unread');
+      if (message.importance === 'high') indicator('High importance', 'urgent', 'is-urgent');
+      if (message.hasAttachments) indicator('Has attachments', 'attachment');
+      if (message.replied) indicator('Replied', 'reply');
+      if (message.forwarded) indicator('Forwarded', 'forward');
+      if (['private', 'confidential'].includes(message.sensitivity)) indicator(message.sensitivity === 'private' ? 'Private' : 'Confidential', 'lock');
+      if (message.draftId) indicator('Draft', 'edit');
+      if (message.invitation) indicator('Meeting invitation', 'calendar');
       const open = button(message.subject || '(No subject)', () => void run(async current => {
         const result = await accountRequest({ operation: 'read', messageId: message.id,
           ...(folderId ? { folderId } : {}), ...(message.draftId ? { draftId: message.draftId } : {}) });
         if (!current()) return;
-        selected = result.message; renderMessage(); element.classList.add('reading-open'); backdrop.hidden = false;
+        selected = result.message; renderMessage(); renderRows(); element.classList.add('reading-open'); backdrop.hidden = false;
       }));
-      subject.append(open);
       open.title = message.subject || '(No subject)';
-      const received = node('td', '', message.date ? new Date(message.date).toLocaleString() : '');
-      received.title = received.textContent;
-      row.append(sender, subject, received);
+      row.append(selection, flags);
+      for (const field of columns) {
+        const cell = node('td');
+        if (field.key === 'subject') {
+          const subject = node('div', 'communication-mail-subject'); subject.append(open);
+          if (message.invitation && capabilities().invitation) {
+            const rsvp = button('RSVP ' + (message.subject || '(No subject)'), event => { void showInvitation(message, event.currentTarget); });
+            rsvp.textContent = 'RSVP'; subject.append(rsvp);
+          }
+          cell.append(subject);
+        } else cell.textContent = field.key === 'from' || field.key === 'to' ? displayAddresses(message[field.key])
+          : field.key === 'date' ? message.date && Number.isFinite(Date.parse(message.date)) ? new Date(message.date).toLocaleString([], {
+            month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '' : message.importance || 'normal';
+        cell.title = field.key === 'date' && message.date ? new Date(message.date).toLocaleString() : cell.textContent;
+        row.append(cell);
+      }
+      const actions = node('td', 'communication-mail-row-actions');
+      const pin = button((pinned ? 'Unpin ' : 'Pin ') + message.id, () => {
+        if (pinned) preferences.pins = preferences.pins.filter(id => id !== message.id);
+        else preferences.pins = [...preferences.pins, message.id].slice(-1000);
+        savePreferences(); renderRows(); lock();
+      }, 'pin');
+      pin.setAttribute('aria-pressed', String(pinned)); pin.title = (pinned ? 'Unpin' : 'Pin') + ' in this browser';
+      actions.append(pin);
+      if (capabilities().flag) {
+        const flag = button((message.flagged ? 'Unflag ' : 'Flag ') + message.id, () => void run(async current => {
+          await changeMessages([message], 'flag', { flagged: !message.flagged }, current); if (current()) { renderRows(); lock(); }
+        }), 'flag');
+        flag.setAttribute('aria-pressed', String(message.flagged === true)); flag.title = message.flagged ? 'Remove flag / star' : 'Flag / star';
+        actions.append(flag);
+      }
+      if (capabilities().move && trashFolder()) actions.append(button('Delete ' + message.id, () => {
+        if (!confirm('Move this message to Trash?')) return;
+        void run(async current => { await changeMessages([message], 'move', { destination: trashFolder() }, current); });
+      }, 'trash'));
+      row.append(actions);
       rows.append(row);
     }
+    if (restoreLabel) [...element.querySelectorAll('button,input,span')].find(input => input.getAttribute('aria-label') === restoreLabel)?.focus();
+  }
+  async function changeMessages(targets, operation, extra, current, sourceFolder = folderId) {
+    let completed = 0;
+    for (const message of targets) {
+      if (!current()) return;
+      try {
+        const receipt = await accountRequest({ operation, messageId: message.id, ...(sourceFolder ? { folderId: sourceFolder } : {}), ...extra });
+        if (receipt.accepted !== true) throw new Error('Provider did not confirm the change.');
+      } catch (error) {
+        if (current()) { renderRows(); lock(); }
+        throw new Error(`${completed} of ${targets.length} changes confirmed. The next change was not confirmed; check your provider before retrying. ${error.message}`);
+      }
+      if (!current()) return;
+      completed++;
+      checked.delete(message.id);
+      if (operation === 'move') {
+        messages = messages.filter(item => item.id !== message.id);
+        if (selected?.id === message.id) { selected = null; reading.replaceChildren(node('p', '', 'Message moved.')); }
+      } else {
+        Object.assign(message, extra);
+        if (selected?.id === message.id) { Object.assign(selected, extra); renderMessage(); }
+      }
+      notice(`${completed} of ${targets.length} changed.`);
+    }
+    if (current()) { renderRows(); lock(); notice(`${completed} ${completed === 1 ? 'message' : 'messages'} changed.`); }
+  }
+  function bulkMove(destination) {
+    if (!destination || !checked.size) return;
+    const targets = messages.filter(message => checked.has(message.id));
+    if (!confirm(`Move ${targets.length} selected emails ${destination === trashFolder() ? 'to Trash' : destination === archiveFolder() ? 'to Archive' : 'to the selected folder'}?`)) return;
+    void run(current => changeMessages(targets, 'move', { destination }, current));
+  }
+  async function showInvitation(message, anchor) {
+    await run(async current => {
+      const result = await accountRequest({ operation: 'invitation', messageId: message.id });
+      if (!current()) return;
+      const invitation = result.invitation;
+      showPopup('RSVP · ' + invitation.subject, anchor, true);
+      popup.append(node('p', '', new Date(invitation.start).toLocaleString() + ' – ' + new Date(invitation.end).toLocaleTimeString()),
+        node('p', '', invitation.location), node('p', 'communication-mail-safety', 'Response: ' + invitation.response));
+      const agenda = node('div', 'communication-mail-agenda');
+      agenda.append(node('h4', '', 'Agenda · ' + new Date(invitation.start).toLocaleDateString()));
+      const start = Date.parse(invitation.start), end = Date.parse(invitation.end);
+      const dayStart = new Date(invitation.start); dayStart.setHours(0, 0, 0, 0);
+      const dayEnd = new Date(dayStart); dayEnd.setDate(dayStart.getDate() + 1);
+      const events = invitation.agenda.filter(event => Date.parse(event.start) < dayEnd.getTime() && Date.parse(event.end) > dayStart.getTime());
+      for (const event of events.sort((a, b) => Date.parse(a.start) - Date.parse(b.start))) {
+        const overlap = event.id !== invitation.id && event.showAs !== 'free' && Date.parse(event.start) < end && Date.parse(event.end) > start;
+        const item = node('div', 'communication-mail-agenda-event' + (overlap ? ' is-conflict' : '') + (event.id === invitation.id ? ' is-invitation' : ''));
+        item.append(node('time', '', event.allDay ? 'All day' : new Date(event.start).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          + ' – ' + new Date(event.end).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })),
+        node('span', '', event.subject), node('small', '', overlap ? 'Overlaps this invitation' : ''));
+        agenda.append(item);
+      }
+      if (!events.length) agenda.append(node('p', '', 'No events on your default calendar for this day.'));
+      popup.append(agenda);
+      if (invitation.canRespond && capabilities().rsvp) {
+        const actions = node('div', 'communication-mail-actions');
+        for (const [response, label, icon] of [['accept', 'Accept', 'check'], ['tentativelyAccept', 'Tentative', 'clock'], ['decline', 'Decline', 'close']]) {
+          const control = button(label, () => {
+            if (!confirm(`${label} "${invitation.subject}" and notify the organizer?`)) return;
+            closePopup(); void run(async check => {
+              await accountRequest({ operation: 'rsvp', messageId: message.id, response, revision: invitation.revision, confirmed: true });
+              if (check()) notice('Meeting response accepted by the provider.');
+            });
+          }, icon);
+          control.append(node('span', '', label)); actions.append(control);
+        }
+        popup.append(actions);
+      }
+      popup.append(node('p', 'communication-mail-safety', 'Default calendar only. Calendar access must be enabled for this account. Responses notify the organizer and are never retried automatically.'));
+    });
   }
   async function mutate(operation, extra = {}) {
     if (!selected) return;
@@ -315,6 +875,11 @@ export function createMailView(options = {}) {
       node('p', '', 'From: ' + displayAddresses(selected.from)), node('p', '', 'To: ' + displayAddresses(selected.to)));
     if (selected.cc?.length) reading.append(node('p', '', 'Cc: ' + displayAddresses(selected.cc)));
     if (selected.date) reading.append(node('p', '', 'Received: ' + new Date(selected.date).toLocaleString()));
+    if (selected.invitation && capabilities().invitation) reading.append(button('RSVP ' + (selected.subject || '(No subject)'), event => {
+      void showInvitation(selected, event.currentTarget);
+    }));
+    if (selected.invitation && !capabilities().invitation) reading.append(node('p', 'communication-mail-safety',
+      'Enable Calendar access for this Microsoft account to preview your agenda and respond here.'));
     reading.append(node('p', 'communication-mail-safety', selected.html
       ? 'Formatted reading. Scripts, forms, external images and tracking content are blocked.'
       : 'Plain-text message. Scripts, forms, external images and tracking content are blocked.'));
@@ -457,27 +1022,38 @@ export function createMailView(options = {}) {
     if (!account) { notice(accounts.length ? 'Email identity could not be verified. Reconnect or check your provider.'
       : 'Connect a personal Microsoft, Gmail or opted-in iCloud Mail account in Communication settings.'); return; }
     accountPicker.value = account.id;
+    loadPreferences();
     accountBrand.replaceChildren(providerIcon(account.provider, doc)); accountBrand.title = account.provider;
     folderId = account.provider === 'google' ? 'INBOX' : account.provider === 'apple' ? 'INBOX' : 'inbox';
     await loadFolders(current); if (current()) await loadMessages(false, current);
   }
   accountPicker.addEventListener('change', () => void run(async current => {
     account = accounts.find(item => item.id === accountPicker.value) || null;
+    if (!account) throw new Error('Select an available email account.');
+    loadPreferences(); checked.clear(); collapsed.clear(); sortKey = 'date'; sortDirection = 'desc';
     folderId = account?.provider === 'microsoft' ? 'inbox' : 'INBOX'; knownFolders.clear();
     accountBrand.replaceChildren(providerIcon(account?.provider, doc)); accountBrand.title = account?.provider || '';
     selected = null; reading.replaceChildren(node('p', '', 'Select a message to read.')); search.value = ''; sort.value = 'newest';
+    folderTitle.textContent = 'Inbox';
     await loadFolders(current); if (current()) await loadMessages(false, current);
   }));
   searchForm.addEventListener('submit', event => { event.preventDefault(); void run(current => loadMessages(false, current)); });
   unread.addEventListener('change', () => void run(current => loadMessages(false, current)));
-  sort.addEventListener('change', () => void run(current => loadMessages(false, current)));
+  sort.addEventListener('change', () => {
+    sortKey = 'date'; sortDirection = sort.value === 'oldest' ? 'asc' : 'desc';
+    collapsed.clear(); void run(current => loadMessages(false, current));
+  });
   function clear() {
     active = false; generation++; busy = false;
     for (const controller of controllers) controller.abort();
     controllers.clear(); accounts = []; account = null; messages = []; selected = null; draftState = null;
+    checked.clear(); collapsed.clear(); lastChecked = null; resizeCleanup?.();
+    popup.replaceChildren(); popup.hidden = true; popupAnchor = null; element.classList.remove('has-mail-popup');
+    preferences = defaultPreferences(); sortKey = 'date'; sortDirection = 'desc';
     folderId = ''; knownFolders.clear(); nextCursor = null; rows.replaceChildren(); folderLinks.replaceChildren(); accountBrand.replaceChildren();
     accountPicker.replaceChildren(); reading.replaceChildren(); if (composer.open) composer.close(); composeBody.replaceChildren(); composer.hidden = true;
-    more.hidden = true; backdrop.hidden = true; search.value = '';
+    more.hidden = true; backdrop.hidden = true; search.value = ''; sort.value = 'newest'; unread.checked = false;
+    folderTitle.textContent = 'Inbox';
     notice('');
     element.classList.remove('reading-open'); element.classList.remove('is-composing'); toggleFolders(false); lock();
   }
