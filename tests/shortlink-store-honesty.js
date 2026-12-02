@@ -284,7 +284,7 @@ async function checkTinyTubeQR() {
       focus() {},
     });
   }
-  const tabs = ['downloader', 'qrcode', 'shortlinks'].map(tab => ({
+  const tabs = ['downloader', 'qrcode', 'shortlinks', 'memes'].map(tab => ({
     dataset: { tab }, classList: { add() {}, remove() {} },
     addEventListener(_type, handler) { this.click = handler; },
   }));
@@ -296,14 +296,14 @@ async function checkTinyTubeQR() {
     document: {
       getElementById: id => nodes.get(id),
       querySelectorAll: selector => selector === '.tubeqr-tab' ? tabs
-        : selector === '.tubeqr-panel' ? ['downloader', 'qrcode', 'shortlinks'].map(id => nodes.get('panel-' + id)) : [],
+        : selector === '.tubeqr-panel' ? ['downloader', 'qrcode', 'shortlinks', 'memes'].map(id => nodes.get('panel-' + id)) : [],
       addEventListener: (type, handler) => { events[type] = handler; },
     },
     window: { SNFXTime: { ready: Promise.resolve(), dateTime: value => value.toISOString() },
       snfxCsrfToken: () => 'live-token', location: { origin: 'https://example.com', host: 'example.com' } },
     fetch: async (url, init) => { requests.push({ url, ...init }); return reply; },
     navigator: { clipboard: { writeText: async () => {} } },
-    prompt: () => nextTarget, confirm: () => true,
+    prompt: () => nextTarget, confirm: () => true, AbortSignal,
   };
   vm.runInNewContext(adminSrc, context);
   assert.strictEqual(requests.length, 0, 'loading either page must not fetch private inventory');
@@ -377,6 +377,28 @@ async function checkTinyTubeQR() {
   resolveRead({ ok: true, json: async () => ({ links: [{ slug: 'private' }] }) });
   await new Promise(resolve => setImmediate(resolve));
   assert.strictEqual(nodes.get('sl-list').innerHTML, '', 'an in-flight read must not restore private rows after logout');
+  context.fetch = async (url, init) => {
+    requests.push({ url, ...init });
+    return { ok: true, json: async () => url.endsWith('/templates')
+      ? { configured: true, templates: [
+        { id: '1', name: 'First template', url: 'https://i.imgflip.com/first.jpg', box_count: 2 },
+        { id: '2', name: 'Second template', url: 'https://i.imgflip.com/second.jpg', box_count: 3 },
+      ] } : { url: 'https://i.imgflip.com/result.jpg' } };
+  };
+  tabs[3].click();
+  await new Promise(resolve => setImmediate(resolve));
+  const selectMeme = id => nodes.get('meme-templates').handlers.click({
+    target: { closest: () => ({ dataset: { memeId: id } }) },
+  });
+  selectMeme('1');
+  nodes.get('meme-captions').querySelectorAll = () => [{ value: 'Original caption' }, { value: '' }];
+  const generation = nodes.get('meme-form').handlers.submit({ preventDefault() {} });
+  selectMeme('2');
+  await generation;
+  const generated = requests.find(request => request.url.endsWith('/memes/generate'));
+  assert.equal(JSON.parse(generated.body).templateId, '1',
+    'changing selection during CSRF preparation must not attach old captions to the new template');
+  assert(nodes.get('meme-result').classList.contains('hidden'), 'an old result must not replace the new selection');
   console.log('  ok  TinyTubeQR tab placement, authenticated CRUD, errors and logout race');
   console.log(`\n  ${checks + 1} checks passed\n`);
 }
