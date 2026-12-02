@@ -3,6 +3,16 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.85.1](https://github.com/snfx-johaver/Athena/compare/v5.85.0...v5.85.1) (2026-12-02)
+
+
+### Fixed
+
+* **frost:** advance app cache key after rebase ([2909f63](https://github.com/snfx-johaver/Athena/commit/2909f63a64f5ad2402f5f88f7e8b79d54049330f))
+* **frost:** keep widget animations clear of compact metrics ([1e218ee](https://github.com/snfx-johaver/Athena/commit/1e218ee8323218f7034aa70391bdbda0595ac8b7))
+* **frost:** keep widget animations clear of compact metrics ([a9c239b](https://github.com/snfx-johaver/Athena/commit/a9c239b1fba16675be7c6438ff31e8e5cc9d021a))
+* **frost:** show live local and frontier routing ([c2d32f7](https://github.com/snfx-johaver/Athena/commit/c2d32f767c4c747da63663b28749f7d9d05a8142))
+
 ## [5.85.0](https://github.com/snfx-johaver/Athena/compare/v5.84.2...v5.85.0) (2026-12-01)
 
 
