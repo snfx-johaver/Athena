@@ -1,6 +1,7 @@
 import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=5';
 import { getVisualMode } from './visualMode.js?v=1';
 import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=6';
+import { enhanceFrostDialog } from './dialogWindow.js?v=1';
 import { assistantText } from './identity.js?v=4';
 
 export const CONTROL_WIDGET_IDS = Object.freeze(['frost-awareness', 'autonomous-actions', 'ai-cost-usage', 'network', 'audi']);
@@ -326,20 +327,20 @@ export async function mountControlWidget(host, signal, id) {
       for (const note of data.limitations || []) detailText('Scope', note);
     }
   }
+  let detailWindow;
   function openDetails(selection) {
     if (selection && ['network', 'frost-awareness', 'autonomous-actions'].includes(id)) selectedLine = selection;
     if (!dialog) {
       dialog = node('dialog', 'frost-control-detail frost-native-widget');
       dialog.setAttribute('aria-label', titles[id] + ' evidence');
-      const heading = node('header', 'frost-control-detail-header');
-      heading.append(node('h2', '', titles[id]), button('Close', () => dialog.close()));
       detailBody = node('div', 'frost-control-detail-body');
-      dialog.append(heading, detailBody);
+      detailWindow = enhanceFrostDialog(dialog, { title: titles[id], content: detailBody,
+        close: () => dialog.close(), document: root.ownerDocument });
       root.append(dialog);
       dialog.addEventListener('close', () => detailsButton.focus());
     }
     renderDetails();
-    if (!dialog.open) dialog.showModal();
+    if (!dialog.open) detailWindow.show();
   }
   function scheduleRead() {
     clearTimeout(timer);

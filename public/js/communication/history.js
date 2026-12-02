@@ -146,19 +146,22 @@ export function createHistoryView(options = {}) {
       node('p', `${source.implementation}${source.version ? ' ' + source.version : ''}. ` + source.sync.map(s => s.status + (s.errorCode ? ': ' + s.errorCode : '')).join('; '), row);
       if (source.connectorLimitation) node('p', source.connectorLimitation, row);
       const settings = node('details', undefined, row); node('summary', 'Acquisition settings', settings);
+      if (source.type === 'email') node('p', 'Email cache period is configured in Admin > Communication > Email cache.', settings);
       const since = input('Acquire from', 'date', settings);
       since.value = (source.config.since || new Date(Date.now() - 30 * 86400000).toISOString()).slice(0, 10);
       const until = input('Acquire before (optional)', 'date', settings); until.value = source.config.until?.slice(0, 10) || '';
-      since.closest('label').hidden = until.closest('label').hidden = !['email','calendar'].includes(source.type);
+      since.closest('label').hidden = until.closest('label').hidden = source.type !== 'calendar';
       const retention = input('Local retention, days (1-3650)', 'number', settings);
       retention.value = source.config.retentionDays || 365; retention.min = '1'; retention.max = '3650';
+      retention.closest('label').hidden = source.type === 'email';
       const scope = input(source.type === 'calendar' ? 'Calendar ID (optional)' : 'Folder ID (optional)', 'text', settings);
       scope.closest('label').hidden = !['email','calendar'].includes(source.type);
       scope.value = source.config.folderId || source.config.calendarId || '';
       const save = async enable => {
         await request({ operation: 'configure', sourceId: source.id, config: {
-          enabled: enable, since: new Date(since.value).toISOString(),
-          until: until.value ? new Date(until.value).toISOString() : null, retentionDays: Number(retention.value),
+          enabled: enable,
+          ...(source.type !== 'email' ? { since: new Date(since.value).toISOString(),
+            until: until.value ? new Date(until.value).toISOString() : null, retentionDays: Number(retention.value) } : {}),
           ...(source.type === 'email' ? { folderId: scope.value } : {}),
           ...(source.type === 'calendar' ? { calendarId: scope.value } : {}),
         } }, true);

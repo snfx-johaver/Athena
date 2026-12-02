@@ -17,15 +17,27 @@ Qualified messaging connector           -> authorized bounded push
 
 Use the existing Communication module and connected personal provider accounts.
 Open **Communication > Search / History > Sources, coverage and synchronization**.
-An administrator chooses the acquisition start, optional end, mailbox folder or
-calendar, and local retention before **Save and resume**. Existing integrations
+An administrator chooses the mailbox folder or calendar and enables acquisition
+with **Save and resume**. Email cache periods are configured per source in
+**Admin > Communication > Email cache**. Existing integrations
 and send/reply/forward approvals are unchanged. No source acquires data by default.
 
-The default acquisition start is 30 days ago. Default local retention is 365
-days **from ingestion**, not message age; allowed values are 1-3650 days.
-An explicit older acquisition start requests historical backfill in small batches.
-Shortening retention shortens existing expiry; increasing it does not extend
-already retained records. Provider expiry takes precedence when sooner.
+Email defaults to **Forever** for existing and new sources: initial acquisition
+has no provider date lower bound, and retained messages have no local expiry.
+The other choices are 6 months (183 days), 1 year (365 days), 2 years
+(730 days), and 3 years (1095 days). A finite choice requests messages from
+within that rolling number of days and retains each local copy for that
+many days **from ingestion**, not message age. Changing a period recalculates
+the expiry of still-retained copies; the setting itself does not restore expired
+or deleted content. An enabled source may reacquire provider items under the
+existing synchronization rules. Provider expiry takes precedence when sooner. The setting does not
+delete provider data or resume a paused source. An enabled source backfills in
+small batches, subject to provider and selected-folder limits.
+
+Other sources retain their existing defaults: acquisition starts 30 days ago
+and local retention is 365 days from ingestion (configurable from 1 to 3650
+days). Shortening that retention shortens existing expiry; increasing it does
+not extend already retained records.
 
 The in-process scheduler checks every 30 seconds, services at most two sources
 sequentially and persists progress after each atomic batch. Partial acquisitions
@@ -54,7 +66,7 @@ redaction is not a claim of physical erasure from PostgreSQL WAL or backups.
 
 | Source | Acquisition and checkpoint | Limits |
 |---|---|---|
-| Gmail | Date-bounded 25-message initial pages, profile history ID captured before acquisition, then Gmail history polling | Default all labels, optional label ID. History/page expiry resets bounded acquisition. History is polling, not a watch subscription. Large/unavailable provider pages fail explicitly. |
+| Gmail | 25-message initial pages, optionally date-bounded, profile history ID captured before acquisition, then Gmail history polling | Default all labels, optional label ID. History/page expiry resets bounded acquisition. History is polling, not a watch subscription. Large/unavailable provider pages fail explicitly. |
 | Microsoft personal mail | Selected-folder Graph delta pages, 25 requested, immutable message IDs, next/delta links validated and persisted | Default Inbox; not account-wide/all-folder synchronization. Graph filtered-delta/provider limits apply. A folder move can appear as removal from this scope. Coverage is never asserted exhaustive. |
 | iCloud mail | IMAP UIDVALIDITY/UID checkpoints, ten messages within at most 100 UID-number slots per batch; twenty-slot reconciliation when caught up | Default INBOX. Sparse/old UID spaces can backfill slowly. UIDVALIDITY change resets acquisition. Reconciliation is eventual, not instant deletion notification. |
 | Contacts | Existing provider page retrieval, local slices of 100, persisted continuation/offset, full-refresh reconciliation | Current contacts, not historical address books. Some adapters fetch a full bounded collection and offset batches refetch that provider page. This is not a provider-download optimization. |
@@ -78,8 +90,10 @@ describe attempted acquisition, not provider completeness. No results never prov
 
 ## PostgreSQL and identity
 
-`migrate/009_communication_corpus.sql` is additive and repeatable. It is included
-in the existing migration CLI and lazily ensured by the corpus repository. Tables:
+`migrate/009_communication_corpus.sql` and `migrate/010_email_cache_period.sql`
+are repeatable and included in the migration CLI and lazy repository setup.
+The latter applies the Forever default once to existing email sources without
+changing enabled state or other source settings. Tables:
 `communication_sources`, `communication_conversations`, `communication_messages`,
 `communication_participants`, `communication_attachments`,
 `communication_sync_state`, `communication_identity_links`.

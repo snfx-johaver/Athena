@@ -12,7 +12,7 @@ async function fixture(work) {
   const db = new PGlite();
   await db.waitReady;
   const query = async (sql, params) => {
-    if (sql.startsWith('CREATE TABLE')) { await db.exec(sql); return { rows: [] }; }
+    if (sql.startsWith('CREATE TABLE') || sql.startsWith('ALTER TABLE')) { await db.exec(sql); return { rows: [] }; }
     return db.query(sql, params);
   };
   const pool = { query, connect: async () => ({ query, release() {} }) };
@@ -98,6 +98,92 @@ test('Signal expiry excludes immediately, redacts indexes/attachments, rejects u
   });
 });
 
+test('email cache migration defaults existing sources once without reviving expired content', async () => {
+  await fixture(async (r, db) => {
+    const s = await source(r);
+    const live = await r.transaction(OWNER, s.id, repo => repo.upsert(OWNER, s.id, message('live')));
+    const expired = await r.transaction(OWNER, s.id, repo => repo.upsert(OWNER, s.id, message('expired')));
+    await r.query("UPDATE communication_messages SET expires_at=now()+interval '1 day' WHERE id=$1", [live.id]);
+    await r.query("UPDATE communication_attachments SET expires_at=now()+interval '1 day' WHERE message_id=$1", [live.id]);
+    await r.query("UPDATE communication_messages SET expires_at=now()-interval '1 second' WHERE id=$1", [expired.id]);
+    await r.query("UPDATE communication_sources SET enabled=false,config=(config-'emailCachePeriod') || '{\"folderId\":\"saved\"}'::jsonb WHERE id=$1", [s.id]);
+    const migration = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'migrate', '010_email_cache_period.sql'), 'utf8');
+    await db.exec(migration);
+    const updated = await r.source(OWNER, s.id);
+    assert.equal(updated.enabled, false); assert.equal(updated.config.folderId, 'saved');
+    assert.equal(updated.config.emailCachePeriod, 'forever'); assert.equal(updated.config.since, null);
+    assert.equal(updated.config.retentionDays, null);
+    assert.equal((await r.read(OWNER, live.id)).record.expires_at, null);
+    assert.equal((await r.query('SELECT expires_at FROM communication_attachments WHERE message_id=$1', [live.id])).rows[0].expires_at, null);
+    await assert.rejects(r.read(OWNER, expired.id), { code: 'corpus-record-not-found' });
+    await r.configure(OWNER, s.id, { emailCachePeriod: '1year' });
+    await db.exec(migration);
+    assert.equal((await r.source(OWNER, s.id)).config.emailCachePeriod, '1year');
+  });
+});
+
+test('email cache periods reset bounded checkpoints, retain provider expiry and preserve source state', async () => {
+  await fixture(async r => {
+    const calls = [];
+    const accounts = { list: async () => [{ id: 'fixture-account', provider: 'google', label: 'Fixture', capabilities: ['mail'] }],
+      withAccount: async (_id, _cap, work) => work({ provider: 'google' }) };
+    const corpus = createCommunicationCorpus({ repository: r, accounts, providers: { google: { syncPage: async input => {
+      calls.push(input);
+      return { messages: [], checkpoint: { page: 1 }, caughtUp: false, method: 'fixture' };
+    } } } });
+    const s = (await corpus.discover(OWNER)).find(v => v.type === 'email');
+    assert.equal(s.config.emailCachePeriod, 'forever'); assert.equal(s.config.since, null);
+    await corpus.configure(OWNER, s.id, { emailCachePeriod: '6months' });
+    assert.equal((await r.source(OWNER, s.id)).enabled, false);
+    await corpus.configure(OWNER, s.id, { enabled: true, folderId: 'saved' });
+    for (const [period, days] of [['6months',183], ['1year',365], ['2years',730], ['3years',1095]]) {
+      const before = Date.now();
+      const updated = await corpus.configure(OWNER, s.id, { emailCachePeriod: period });
+      assert.equal(updated.config.retentionDays, days);
+      assert(Math.abs(Date.parse(updated.config.since) - (before - days * 86400000)) < 10000);
+      assert.equal(updated.config.folderId, 'saved');
+    }
+    const live = await r.transaction(OWNER, s.id, repo => repo.upsert(OWNER, s.id, message('live')));
+    const providerEnd = new Date(Date.now() + 60000).toISOString();
+    const providerLimited = await r.transaction(OWNER, s.id, repo => repo.upsert(OWNER, s.id, message('provider', { expiresAt: providerEnd })));
+    const expired = await r.transaction(OWNER, s.id, repo => repo.upsert(OWNER, s.id, message('expired')));
+    await r.query("UPDATE communication_messages SET expires_at=now()-interval '1 second' WHERE id=$1", [expired.id]);
+    await corpus.sync(OWNER, s.id); await corpus.sync(OWNER, s.id);
+    assert.deepEqual(calls[1].checkpoint, { page: 1 });
+    await corpus.configure(OWNER, s.id, { emailCachePeriod: 'forever' });
+    await corpus.sync(OWNER, s.id);
+    assert.deepEqual(calls[2].checkpoint, {}); assert.equal(calls[2].since, null);
+    assert.equal((await r.read(OWNER, live.id)).record.expires_at, null);
+    assert.equal(new Date((await r.read(OWNER, providerLimited.id)).record.expires_at).toISOString(), providerEnd);
+    await assert.rejects(r.read(OWNER, expired.id), { code: 'corpus-record-not-found' });
+    await assert.rejects(corpus.configure(OWNER, s.id, { emailCachePeriod: 'invalid' }), { code: 'corpus-invalid-configuration' });
+  });
+});
+
+test('email cache admin saves only the chosen period and reports errors', async () => {
+  const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+  const fs = require('node:fs'), path = require('node:path');
+  const mount = new Function(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'communication', 'emailCacheAdmin.js'), 'utf8')
+    .replace(/^export /gm, '') + '\nreturn mountEmailCacheAdmin;')();
+  const { document } = fixtureDom(), host = document.createElement('div'), id = randomUUID(), calls = [];
+  document.body.append(host);
+  let reject = false;
+  await mount(host, { headers: async () => ({ 'X-CSRF-Token': 'fixture' }), fetch: async (url, init) => {
+    calls.push({ url, init, body: JSON.parse(init.body) });
+    if (reject) return new Response(JSON.stringify({ error: 'corpus-administrator-required' }), { status: 403 });
+    return new Response(JSON.stringify(calls.at(-1).body.operation === 'sources'
+      ? { sources: [{ id, type: 'email', label: 'Fixture', enabled: false, config: { emailCachePeriod: 'forever' } }] } : {}));
+  } });
+  const select = host.querySelector('select');
+  assert.deepEqual(select.options.map(o => o.textContent), ['6 months', '1 year', '2 years', '3 years', 'Forever']);
+  assert.equal(select.value, 'forever'); assert.match(host.textContent, /Synchronization paused/);
+  select.value = '2years'; host.querySelector('form').fire('submit'); await settle();
+  assert.deepEqual(calls[1].body, { operation: 'configure', sourceId: id, config: { emailCachePeriod: '2years' } });
+  assert.equal(calls[1].init.headers['X-CSRF-Token'], 'fixture');
+  reject = true; host.querySelector('form').fire('submit'); await settle();
+  assert.match(host.textContent, /corpus-administrator-required/);
+});
+
 test('iCloud corpus uses UID checkpoints and selected text-part downloads, never full MIME or attachment downloads', async () => {
     const { createAppleMailProvider } = require('../lib/communicationMailApple');
     const downloads = [];
@@ -106,7 +192,7 @@ test('iCloud corpus uses UID checkpoints and selected text-part downloads, never
       async connect() {}
       async list() { return [{ path: 'INBOX' }]; }
       async getMailboxLock() { return { release() {} }; }
-      async search() { return [3]; }
+      async search(criteria) { searches.push(criteria); return [3]; }
       async *fetch(_range, fields) {
         assert.equal(fields.source, undefined);
         yield { uid: 3, envelope: { date: new Date('2023-01-01T00:00:00Z'), subject: 'Scout' },
@@ -121,12 +207,15 @@ test('iCloud corpus uses UID checkpoints and selected text-part downloads, never
       async logout() {}
       close() {}
     }
+    const searches = [];
     const provider = createAppleMailProvider({ ImapFlow, nodemailer: {}, simpleParser: () => { throw new Error('No MIME parsing'); } });
     const account = { apple: { username: 'fixture@icloud.com', password: 'synthetic-only' } };
     const input = { operation: 'corpus-page', since: '2022-01-01T00:00:00Z', folderId: 'INBOX', checkpoint: {} };
     const page = await provider.execute(input, account, { assertCurrent() {} });
     assert.equal(page.messages[0].text, 'Plain body'); assert.equal(page.messages[0].attachments[0].id, '2');
     assert.deepEqual(downloads.map(d => d.part), ['1']); assert.equal(page.checkpoint.uid, 3);
+    await provider.execute({ ...input, since: null }, account, { assertCurrent() {} });
+    assert(searches[0].since instanceof Date); assert.equal(Object.hasOwn(searches[1], 'since'), false);
     await assert.rejects(provider.execute({ ...input, checkpoint: { validity: '41' } }, account, { assertCurrent() {} }),
       { code: 'mail-corpus-cursor-expired' });
   });
@@ -279,6 +368,14 @@ test('existing provider clients acquire Gmail history and Graph delta without at
     provider: 'microsoft', accountType: 'personal', tenantId: PERSONAL_TENANT, accessToken: 'synthetic-only',
   }, ctx);
   assert.equal(graph.messages[0].attachments[0].name, 'notes.pdf'); assert.equal(graph.caughtUp, true);
+  await providers.google.syncPage({ ...input, since: null }, google, ctx);
+  await providers.microsoft.syncPage({ ...input, since: null, folderId: 'inbox' }, {
+    provider: 'microsoft', accountType: 'personal', tenantId: PERSONAL_TENANT, accessToken: 'synthetic-only',
+  }, ctx);
+  const gmailLists = seen.filter(r => r.url.includes('/messages?')).map(r => new URL(r.url));
+  assert(gmailLists[0].searchParams.has('q')); assert.equal(gmailLists[1].searchParams.has('q'), false);
+  const graphLists = seen.filter(r => r.url.includes('/messages/delta?')).map(r => new URL(r.url));
+  assert(graphLists[0].searchParams.has('$filter')); assert.equal(graphLists[1].searchParams.has('$filter'), false);
   assert(seen.filter(r => r.url.includes('graph.microsoft')).every(r => r.init.headers.Prefer.includes('ImmutableId')));
   const before = seen.length;
   await assert.rejects(providers.microsoft.syncPage({ ...input, checkpoint: { next: 'https://other.invalid/?token=x' } }, {

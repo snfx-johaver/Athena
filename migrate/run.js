@@ -77,7 +77,7 @@ async function applySchema() {
   const schemaSQL = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
   
   if (DRY_RUN) {
-    info('[DRY RUN] Would apply schema.sql and 009_communication_corpus.sql');
+    info('[DRY RUN] Would apply schema.sql, 009_communication_corpus.sql and 010_email_cache_period.sql');
     return;
   }
 
@@ -119,6 +119,7 @@ async function applySchema() {
     info('Schema applied (statement-by-statement)');
   }
   await pool.query(fs.readFileSync(path.join(__dirname, '009_communication_corpus.sql'), 'utf8'));
+  await pool.query(fs.readFileSync(path.join(__dirname, '010_email_cache_period.sql'), 'utf8'));
   info('Communications corpus schema applied');
 }
 

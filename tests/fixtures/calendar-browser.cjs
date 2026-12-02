@@ -31,7 +31,7 @@ async function handleRequest(req, res) {
     const url = new URL(req.url, 'http://fixture.invalid');
     if (url.pathname === '/fixture') {
       res.setHeader('Content-Type', 'text/html');
-      res.end(`<!doctype html><html lang="en"><head><link rel="stylesheet" href="/ui/styles/frost-native-widgets.css">
+      res.end(`<!doctype html><html lang="en"><head><link rel="stylesheet" href="/ui/styles/frost-native-widgets.css"><link rel="stylesheet" href="/ui/styles/frost-dialog.css">
       <style>:root{--accent:#8ccaff;--text:#e6edf3;--text-muted:#9aa9b8;--border:#344252;--card-bg:#161d27;--surface-control:#202a36;--font-mono:ui-monospace,monospace}body{background:#101720;color:var(--text);font:13px system-ui;margin:20px}.frost-calendar-widget{width:min(950px,calc(100vw - 64px));padding:16px;border:1px solid var(--border);border-radius:16px}.frost-input{width:80%;margin-top:20px}</style>
       <script type="module" src="/fixture.js"></script></head><body><main id="host"></main><textarea class="frost-input" aria-label="Frost draft"></textarea></body></html>`);
       return;
