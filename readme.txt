@@ -1800,6 +1800,8 @@ snfx-online/
     communicationBridge.js   Scoped optional OpenClaw forwarding to shared Communication services
     communicationCalendar.js Shared provider Calendar reads, reviewed writes and verification
     communicationContacts.js Provider-aware contact edits and reviewed cross-provider transfers
+    communicationCorpus.js   Bounded source synchronization and historical retrieval service
+    communicationCorpusRepository.js PostgreSQL corpus storage, scoped search and retention
     communicationMail.js     Bounded mailbox operations and one-use reviewed send approval
     communicationMailApple.js iCloud IMAP and SMTP adapter
     communicationMailProviders.js Gmail and personal Microsoft mail adapters
@@ -2078,6 +2080,7 @@ snfx-online/
     apple-integration.js     Personal account consent, existing registration reuse and Apple integration boundaries
     communication-calendar.js Shared Calendar revisions, bounded discovery and verified writes
     communication-contacts.js Reviewed contact transfers and durable recovery controls
+    communication-corpus.js Bounded synchronization, retention and historical retrieval
     communication-dashboards.js Provider-aware Calls, Messaging and shared To Do behavior
     communication-mail.js    Mail reads, attachments and one-use reviewed sending
     communication-module.js Module admission, personal-board retention and history retirement controls
