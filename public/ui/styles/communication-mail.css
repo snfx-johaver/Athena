@@ -118,7 +118,7 @@
 .communication-mail-invitation .communication-mail-actions button{width:auto;flex:0 1 auto;gap:.35rem}
 .communication-mail-invitation .communication-mail-actions button span{font-size:max(var(--site-min-font-size),.8rem)}
 .communication-mail-agenda{border:1px solid var(--mail-border);border-radius:.35rem;max-height:18rem;overflow:auto;margin:.7rem 0}
-.communication-mail-agenda h4{margin:.5rem;font-size:.85rem}
+.communication-mail-agenda h4{margin:.5rem;font-size:max(var(--site-min-font-size),.85rem)}
 .communication-mail-agenda-event{display:grid;grid-template-columns:7rem 1fr;gap:.3rem;padding:.5rem;border-top:1px solid var(--mail-border);font-size:max(var(--site-min-font-size),.8rem)}
 .communication-mail-agenda-event time{font-variant-numeric:tabular-nums;opacity:.75}
 .communication-mail-agenda-event small{grid-column:2}
