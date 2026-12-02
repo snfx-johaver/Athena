@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.87.1](https://github.com/snfx-johaver/Athena/compare/v5.87.0...v5.87.1) (2026-12-02)
+
+
+### Fixed
+
+* **ui:** anchor mobile effects controls at bottom right ([#494](https://github.com/snfx-johaver/Athena/issues/494)) ([ada7b6d](https://github.com/snfx-johaver/Athena/commit/ada7b6db79c1ce6fc1791a9b5085b3a117c51f0d))
+
 ## [5.87.0](https://github.com/snfx-johaver/Athena/compare/v5.86.0...v5.87.0) (2026-12-02)
 
 
