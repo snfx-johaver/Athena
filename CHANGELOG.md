@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.89.0](https://github.com/snfx-johaver/Athena/compare/v5.88.0...v5.89.0) (2026-12-02)
+
+
+### Added
+
+* **mail:** add folder and message list controls ([#497](https://github.com/snfx-johaver/Athena/issues/497)) ([45ac053](https://github.com/snfx-johaver/Athena/commit/45ac0536bcc6484c4ed8e482315398292394f819))
+
+
+### Fixed
+
+* **mail:** preserve agenda heading font floor ([#498](https://github.com/snfx-johaver/Athena/issues/498)) ([d8ec6c0](https://github.com/snfx-johaver/Athena/commit/d8ec6c0969c6ec5c3e70a97d7e6ee49bc550756e))
+
 ## [5.88.0](https://github.com/snfx-johaver/Athena/compare/v5.87.2...v5.88.0) (2026-12-02)
 
 
