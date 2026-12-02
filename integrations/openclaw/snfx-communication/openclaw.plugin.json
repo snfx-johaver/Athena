@@ -5,6 +5,9 @@
   "enabledByDefault": false,
   "activation": { "onStartup": true },
   "categories": ["productivity"],
+  "contracts": {
+    "tools": ["communications_search", "communications_read", "communication_read"]
+  },
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
