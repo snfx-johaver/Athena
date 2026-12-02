@@ -329,6 +329,7 @@
     }
     clearMemeResult();
     const revision = memeRevision;
+    const templateId = memeSelected.id;
     memeGenerating = true;
     memeGenerate.disabled = true;
     memeGenerate.textContent = 'Generating...';
@@ -336,7 +337,7 @@
     try {
       const response = await fetch(`${API_BASE}/api/memes/generate`, {
         method: 'POST', credentials: 'same-origin', headers: await jsonHeaders(),
-        body: JSON.stringify({ templateId: memeSelected.id, captions }),
+        body: JSON.stringify({ templateId, captions }),
         signal: AbortSignal.timeout(45000),
       });
       const data = await response.json();

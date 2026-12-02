@@ -585,7 +585,7 @@
   background: var(--surface-control, rgba(10, 10, 30, 0.6));
   color: var(--text);
   font: inherit;
-  font-size: 0.85rem;
+  font-size: max(var(--site-min-font-size), 0.85rem);
   cursor: pointer;
   overflow-wrap: anywhere;
 }
