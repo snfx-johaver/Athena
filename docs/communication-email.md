@@ -45,6 +45,13 @@ All requests are POST JSON:
 | `attachment` | `messageId`, `attachmentId`, optional `folderId` |
 | `mark` | `messageId`, boolean `unread`, optional `folderId` |
 | `move` | `messageId`, `destination`, optional `folderId` |
+| `flag` | `messageId`, boolean `flagged`, optional `folderId` |
+| `folderCreate` | `name`, optional parent `folderId` |
+| `folderRename` | `folderId`, `name` |
+| `folderMove` | `folderId`, `destination` (Microsoft/iCloud) |
+| `folderDelete` | `folderId` |
+| `invitation` | `messageId` (Microsoft; Calendar access required) |
+| `rsvp` | `messageId`, `response` (`accept`/`tentativelyAccept`/`decline`), provider `revision`, `confirmed:true` |
 | `saveDraft` / `review` | `draft` |
 | `send` | one-use `reviewId`; never a replacement draft |
 
@@ -73,7 +80,7 @@ mutation has an automatic retry. An unconfirmed write requires checking the
 provider before another attempt. Process restart invalidates outstanding reviews.
 
 `public/js/communication/mail.js` exports
-`createMailView({document?,surface?,endpoint?,fetch?,request?,confirm?,
+`createMailView({document?,surface?,endpoint?,fetch?,request?,confirm?,storage?,now?,
 downloadAttachment?})` returning `{element,start,stop,clear}`. Default transport
 is the existing CSRF fetch to the page endpoint. `request(input,{signal})`
 overrides transport completely: the Frost widget must inject its OpenClaw
@@ -87,8 +94,12 @@ Load `public/ui/styles/communication-mail.css` for page and widget surfaces.
 
 - Gmail uses the Gmail HTTPS API and the hub's delegated Gmail modify/send
   scopes. Folder labels, 25-item pages, search, drafts, read state, moves and
-  MIME sends are real provider operations. Gmail has no oldest-first API sort;
-  that control is not offered. Reply MIME includes original Message-ID/thread.
+  MIME sends are real provider operations. List metadata uses full bounded MIME
+  responses so attachment indicators reflect real parts. Gmail has no oldest-first
+  API sort; date-header sorting is local to loaded messages. Reply MIME includes
+  original Message-ID/thread. Flags use Gmail stars; folder edits use labels.
+  Deleting a label does not delete its messages. Renaming a label with nested
+  children must be done in Gmail, and label moves are not offered.
 - Graph uses delegated Mail.ReadWrite and Mail.Send (hub User.Read identifies
   the sender), fixed `/v1.0/me` routes, 25-item pages and bounded signed
   continuations. Search uses provider order; oldest-first is unavailable during
@@ -115,6 +126,44 @@ Toolbar and message actions use labelled icons with hover titles. Folder names
 stay readable on single rows, with expandable in-place dropdowns for nested
 folders rather than replacing the folder list. Graph children load on first
 expansion; nested Gmail labels and iCloud mailbox paths retain their hierarchy.
+
+Right-click a folder or use its hover/focus ellipsis for subfolder creation,
+rename, supported moves, deletion, mark-all-read and empty-to-Trash. Folder color,
+favorites, sibling ordering and unread/total count display are local presentation preferences.
+Counts are shown only when the provider supplies them. Gmail system labels and
+iCloud special-use folders cannot be renamed or deleted. Folder-wide message
+actions collect at most 500 messages before any write, then report partial or
+unconfirmed progress explicitly; emptying never permanently purges Trash.
+
+The list has per-message and select-all-loaded checkboxes, Shift-range selection,
+and top-level bulk Trash, Archive and Move actions. Confirmed mutations are removed
+from the selection; an unconfirmed mutation stops the batch without automatic
+retry. Status indicators use provider metadata for attachments, replies/forwards
+where available, importance, drafts and meetings. Row-end pin, flag/star and Trash
+icons are clickable. Pins affect loaded messages only and are local, not an
+Outlook pin synchronization feature.
+
+Mail list settings control default visible columns, widths, compact density,
+date grouping and a side-by-side reading pane. The wide list is the default;
+opening a message then uses an overlay. Column dividers support dragging and
+Left/Right keys. These preferences, folder presentation and pins persist per
+account in this browser (or only for the current view if storage is unavailable);
+no message bodies are stored. Sender, subject, recipients and importance sort
+loaded messages, with an explicit partial-results notice. Received follows
+provider date order where supported and otherwise sorts loaded rows. Date groups
+use browser-local calendar boundaries: Today, Yesterday, This week, Last week,
+This month, Last month, Older, plus Future/Undated when needed. Groups collapse
+independently; scrolling loads the next provider page, with a Load more fallback.
+
+Microsoft meeting messages have an RSVP popover with event times, location,
+current response and the default calendar's agenda for that browser-local day,
+including overlapping events. Calendar must be enabled for the same connected
+account. Invitation and agenda reads use Calendar authority, not Mail permissions
+alone. Accept, Tentative and Decline require explicit confirmation, bind the
+provider event revision, notify the organizer and verify response-state readback.
+An ambiguous response is not retried. Gmail/iCloud inline RSVP is not exposed;
+use their provider applications for meeting responses. Other calendars are not
+included in the agenda/conflict preview.
 
 ## Operator prerequisites and validation
 
