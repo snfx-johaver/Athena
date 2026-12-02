@@ -267,7 +267,7 @@ async function checkTinyTubeQR() {
   assert.doesNotMatch(admin, /data-panel="shortlinks"|id="sl-list"/);
   for (const html of [standalone, embedded]) {
     assert.deepStrictEqual([...html.matchAll(/class="tubeqr-tab[^"]*" data-tab="([^"]+)"/g)]
-      .map(match => match[1]), ['downloader', 'qrcode', 'shortlinks']);
+      .map(match => match[1]), ['downloader', 'qrcode', 'shortlinks', 'memes']);
     assert.match(html, /id="panel-shortlinks"/);
     assert.match(html, /TinyTubeQR/);
     assert.match(html, /src="\/utils\/siteTime\.js/);

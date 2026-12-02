@@ -635,6 +635,84 @@ router.post('/api/qr/generate', async (req, res) => {
   }
 });
 
+// Imgflip owns the template library, caption layout and rendered images.
+let memeTemplates = [];
+let memeTemplatesExpireAt = 0;
+
+function isImgflipImage(value) {
+  return typeof value === 'string' && /^https:\/\/i\.imgflip\.com\/[a-z0-9]+\.(jpg|png)$/.test(value);
+}
+
+async function imgflipRequest(endpoint, options = {}) {
+  const response = await fetch(`https://api.imgflip.com/${endpoint}`, {
+    ...options,
+    redirect: 'error',
+    signal: AbortSignal.any([activityController.signal, AbortSignal.timeout(20000)]),
+  });
+  if (!response.ok) throw new Error('Imgflip is unavailable.');
+  const result = await response.json();
+  if (result.success !== true || !result.data) throw new Error('Imgflip rejected the request.');
+  return result.data;
+}
+
+async function loadMemeTemplates() {
+  if (Date.now() < memeTemplatesExpireAt) return memeTemplates;
+  const { memes } = await imgflipRequest('get_memes');
+  if (!Array.isArray(memes) || !memes.length || memes.some(template =>
+    !/^\d+$/.test(template.id) || typeof template.name !== 'string' ||
+    !isImgflipImage(template.url) || !Number.isInteger(template.box_count) ||
+    template.box_count < 1 || template.box_count > 20)) {
+    throw new Error('Imgflip returned an invalid template library.');
+  }
+  memeTemplates = memes.map(({ id, name, url, box_count }) => ({ id, name, url, box_count }));
+  memeTemplatesExpireAt = Date.now() + 60 * 60 * 1000;
+  return memeTemplates;
+}
+
+router.get('/api/memes/templates', async (req, res) => {
+  try {
+    const templates = await loadMemeTemplates();
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ templates, configured: Boolean(process.env.IMGFLIP_API_KEY?.trim()) });
+  } catch {
+    res.status(502).json({ error: 'Could not load Imgflip templates. Please try again.' });
+  }
+});
+
+router.post('/api/memes/generate', async (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const key = process.env.IMGFLIP_API_KEY?.trim();
+  if (!key) return res.status(503).json({
+    error: 'Meme generation is not configured. Set IMGFLIP_API_KEY in the private app runtime environment.',
+  });
+  const { templateId, captions } = req.body || {};
+  if (typeof templateId !== 'string' || !/^\d+$/.test(templateId) ||
+    !Array.isArray(captions) || captions.length < 1 || captions.length > 20 ||
+    captions.some(text => typeof text !== 'string' || text.length > 500) ||
+    !captions.some(text => text.trim())) {
+    return res.status(400).json({ error: 'Choose a template and enter at least one caption (up to 500 characters each).' });
+  }
+  try {
+    const template = (await loadMemeTemplates()).find(item => item.id === templateId);
+    if (!template || captions.length !== template.box_count) {
+      return res.status(400).json({ error: 'Choose a current template and use its caption fields.' });
+    }
+    const body = new URLSearchParams({ template_id: templateId });
+    captions.forEach((text, index) => body.set(`boxes[${index}][text]`, text));
+    const result = await imgflipRequest('caption_image', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/x-www-form-urlencoded' },
+      body,
+    });
+    if (!isImgflipImage(result.url)) throw new Error('Invalid Imgflip image.');
+    res.json({ url: result.url });
+  } catch {
+    res.status(502).json({
+      error: 'Imgflip could not confirm generation. Check the API key and Imgflip account before trying again; an image may already have been created.',
+    });
+  }
+});
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 function formatDuration(seconds) {
   if (!seconds || isNaN(seconds)) return 'N/A';

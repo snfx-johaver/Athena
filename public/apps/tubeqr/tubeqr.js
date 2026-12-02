@@ -34,6 +34,7 @@
       tab.classList.add('active');
       document.getElementById(`panel-${tab.dataset.tab}`).classList.add('active');
       if (tab.dataset.tab === 'shortlinks') loadShortLinks();
+      if (tab.dataset.tab === 'memes' && !memeTemplates.length) loadMemes();
     });
   });
 
@@ -236,6 +237,164 @@
     }
   });
 
+  const memeGrid = document.getElementById('meme-templates');
+  const memeSearch = document.getElementById('meme-search');
+  const memeForm = document.getElementById('meme-form');
+  const memeCaptions = document.getElementById('meme-captions');
+  const memeGenerate = document.getElementById('meme-generate');
+  const memeResult = document.getElementById('meme-result');
+  const memeStatus = document.getElementById('meme-status');
+  let memeTemplates = [];
+  let memeSelected = null;
+  let memeConfigured = false;
+  let memeLoading = false;
+  let memeGenerating = false;
+  let memeRevision = 0;
+  let memeUrl = '';
+
+  function renderMemes() {
+    const query = memeSearch.value.trim().toLowerCase();
+    const matches = memeTemplates.filter(template => template.name.toLowerCase().includes(query));
+    memeGrid.innerHTML = matches.map(template => `
+      <button type="button" class="tubeqr-meme-template" data-meme-id="${escapeHtml(template.id)}"
+        aria-pressed="${template.id === memeSelected?.id}">
+        <img src="${escapeHtml(template.url)}" alt="" loading="lazy" decoding="async" />
+        <span>${escapeHtml(template.name)}</span>
+      </button>`).join('') || '<p class="tubeqr-help">No matching templates.</p>';
+  }
+
+  async function loadMemes() {
+    if (memeLoading) return;
+    memeLoading = true;
+    document.getElementById('meme-reload').disabled = true;
+    slSetStatus(memeStatus, 'Loading Imgflip templates...');
+    try {
+      const response = await fetch(`${API_BASE}/api/memes/templates`, {
+        credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(25000),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || `Could not load templates (HTTP ${response.status}).`);
+      if (!Array.isArray(data.templates) || !data.templates.length) throw new Error('No templates returned by Imgflip.');
+      memeTemplates = data.templates;
+      memeConfigured = data.configured === true;
+      document.getElementById('meme-setup').textContent = memeConfigured ? ''
+        : 'Templates are available. To generate memes, the administrator must configure IMGFLIP_API_KEY in the private app runtime environment.';
+      memeGenerate.disabled = !memeConfigured || memeGenerating;
+      renderMemes();
+      slSetStatus(memeStatus, '');
+    } catch (error) {
+      slSetStatus(memeStatus, error.message || 'Could not load Imgflip templates.', 'error');
+    } finally {
+      memeLoading = false;
+      document.getElementById('meme-reload').disabled = false;
+    }
+  }
+
+  function clearMemeResult() {
+    ++memeRevision;
+    memeUrl = '';
+    memeResult.classList.add('hidden');
+    slSetStatus(memeStatus, '');
+  }
+
+  memeSearch.addEventListener('input', renderMemes);
+  document.getElementById('meme-reload').addEventListener('click', loadMemes);
+  memeGrid.addEventListener('click', event => {
+    const button = event.target.closest('[data-meme-id]');
+    if (!button) return;
+    const template = memeTemplates.find(item => item.id === button.dataset.memeId);
+    if (!template) return;
+    memeSelected = template;
+    clearMemeResult();
+    document.getElementById('meme-name').textContent = template.name;
+    const preview = document.getElementById('meme-preview');
+    preview.src = template.url;
+    preview.alt = template.name;
+    memeCaptions.innerHTML = Array.from({ length: template.box_count }, (_, index) => `
+      <div class="tubeqr-input-group vertical">
+        <label for="meme-caption-${index}">Caption ${index + 1}</label>
+        <textarea id="meme-caption-${index}" rows="2" maxlength="500" placeholder="Caption ${index + 1}"></textarea>
+      </div>`).join('');
+    memeForm.classList.remove('hidden');
+    renderMemes();
+  });
+  memeCaptions.addEventListener('input', clearMemeResult);
+  memeForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!memeSelected || !memeConfigured || memeGenerating) return;
+    const captions = Array.from(memeCaptions.querySelectorAll('textarea'), input => input.value);
+    if (!captions.some(text => text.trim())) {
+      slSetStatus(memeStatus, 'Enter at least one caption.', 'error');
+      return;
+    }
+    clearMemeResult();
+    const revision = memeRevision;
+    memeGenerating = true;
+    memeGenerate.disabled = true;
+    memeGenerate.textContent = 'Generating...';
+    slSetStatus(memeStatus, 'Generating with Imgflip...');
+    try {
+      const response = await fetch(`${API_BASE}/api/memes/generate`, {
+        method: 'POST', credentials: 'same-origin', headers: await jsonHeaders(),
+        body: JSON.stringify({ templateId: memeSelected.id, captions }),
+        signal: AbortSignal.timeout(45000),
+      });
+      const data = await response.json();
+      if (revision !== memeRevision) return;
+      if (!response.ok) throw new Error(data.error || `Generation failed (HTTP ${response.status}).`);
+      if (typeof data.url !== 'string' || !/^https:\/\/i\.imgflip\.com\/[a-z0-9]+\.(jpg|png)$/.test(data.url)) {
+        throw new Error('Imgflip returned an invalid image URL.');
+      }
+      memeUrl = data.url;
+      document.getElementById('meme-image').src = memeUrl;
+      document.getElementById('meme-open').href = memeUrl;
+      memeResult.classList.remove('hidden');
+      slSetStatus(memeStatus, 'Meme generated.', 'success');
+    } catch (error) {
+      if (revision === memeRevision) slSetStatus(memeStatus,
+        error.name === 'TimeoutError'
+          ? 'Generation timed out; an image may already exist on Imgflip. Check your account before trying again.'
+          : error.message || 'Could not confirm meme generation.', 'error');
+    } finally {
+      memeGenerating = false;
+      memeGenerate.disabled = !memeConfigured;
+      memeGenerate.textContent = 'Generate Meme';
+    }
+  });
+  document.getElementById('meme-copy').addEventListener('click', async () => {
+    if (!memeUrl) return;
+    try {
+      await navigator.clipboard.writeText(memeUrl);
+      slSetStatus(memeStatus, 'Image link copied.', 'success');
+    } catch {
+      slSetStatus(memeStatus, 'Could not copy automatically. Use Open image and copy its address.', 'error');
+    }
+  });
+  document.getElementById('meme-download').addEventListener('click', async () => {
+    if (!memeUrl) return;
+    const url = memeUrl;
+    const button = document.getElementById('meme-download');
+    button.disabled = true;
+    try {
+      const response = await fetch(url, { credentials: 'omit', signal: AbortSignal.timeout(20000) });
+      if (!response.ok) throw new Error('Image download failed.');
+      const blob = await response.blob();
+      if (!blob.type.startsWith('image/')) throw new Error('Imgflip did not return an image.');
+      const objectUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = objectUrl;
+      link.download = `meme.${url.split('.').pop()}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+    } catch {
+      slSetStatus(memeStatus, 'Could not download automatically. Use Open image, then save the image.', 'error');
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   // ─── Video Downloader ─────────────────────────────────────────────────────────
   const fetchBtn = document.getElementById('fetch-info-btn');
   const videoUrlInput = document.getElementById('video-url');
@@ -244,9 +403,9 @@
   let selectedType = 'video';
 
   // Format toggle
-  document.querySelectorAll('.tubeqr-format-btn').forEach(btn => {
+  document.querySelectorAll('.tubeqr-format-btn[data-type]').forEach(btn => {
     btn.addEventListener('click', () => {
-      document.querySelectorAll('.tubeqr-format-btn').forEach(b => b.classList.remove('active'));
+      document.querySelectorAll('.tubeqr-format-btn[data-type]').forEach(b => b.classList.remove('active'));
       btn.classList.add('active');
       selectedType = btn.dataset.type;
     });
