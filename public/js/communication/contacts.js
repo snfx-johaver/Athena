@@ -1,4 +1,5 @@
 import { widgetIconButton } from '../frost/widgetIcons.js?v=6';
+import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=1';
 import { providerIcon } from './providerIcon.js?v=1';
 import './contactsConfig.js?v=1';
 
@@ -110,21 +111,21 @@ export function createContactsView(options = {}) {
     closeDialog();
     returnFocus = doc.activeElement;
     const overlay = node('dialog', undefined, element); overlay.className = 'communication-contacts__overlay';
-    const panel = node('section', undefined, overlay); panel.className = 'communication-contacts__dialog';
-    panel.setAttribute('role', 'dialog'); panel.setAttribute('aria-modal', 'true'); panel.setAttribute('aria-label', title);
-    node('h2', title, panel);
-    const close = iconButton('Close contact dialog', 'close', panel, closeDialog);
+    const panel = node('section'); panel.className = 'communication-contacts__dialog';
+    overlay.setAttribute('role', 'dialog'); overlay.setAttribute('aria-modal', 'true'); overlay.setAttribute('aria-label', title);
+    const window = enhanceFrostDialog(overlay, { title, content: panel, close: closeDialog,
+      closeLabel: 'Close contact dialog', document: doc });
     overlay.addEventListener('cancel', event => { event.preventDefault(); closeDialog(); });
     overlay.addEventListener('keydown', event => {
       if (event.key === 'Escape') { event.preventDefault(); closeDialog(); }
       if (event.key === 'Tab') {
-        const focusable = [...panel.querySelectorAll('button,input,select,textarea,a')].filter(item => !item.disabled && !item.closest('[hidden]'));
+        const focusable = [...overlay.querySelectorAll('button,input,select,textarea,a')].filter(item => !item.disabled && !item.closest('[hidden]'));
         const first = focusable[0], last = focusable[focusable.length - 1];
         if (event.shiftKey && doc.activeElement === first) { event.preventDefault(); last?.focus(); }
         else if (!event.shiftKey && doc.activeElement === last) { event.preventDefault(); first?.focus(); }
       }
     });
-    dialog = overlay; overlay.showModal(); close.focus();
+    dialog = overlay; window.show(); window.closeButton.focus();
     return panel;
   }
   function receiptMessage(result, target) {

@@ -1,0 +1,57 @@
+dialog.frost-dialog {
+  position: fixed;
+  inset: 0;
+  box-sizing: border-box;
+  width: min(56rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 1rem);
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--card-bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 12px);
+  box-shadow: 0 1rem 4rem rgb(0 0 0 / 45%);
+  container-type: inline-size;
+  container-name: frost-dialog;
+}
+dialog.frost-dialog[open] { display: flex; flex-direction: column; }
+dialog.frost-dialog::backdrop { background: rgb(0 0 0 / 65%); }
+.frost-dialog-heading {
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  flex: 0 0 auto;
+  padding: .8rem 1rem;
+  border-bottom: 1px solid var(--border);
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+.frost-dialog-heading:active { cursor: grabbing; }
+.frost-dialog-heading > svg { width: 14px; height: 14px; flex: 0 0 14px; color: var(--accent); }
+.frost-dialog-heading h2 { flex: 1; min-width: 0; margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.frost-dialog-controls { display: flex; gap: .25rem; }
+dialog.frost-dialog :is(.frost-dialog-controls button, .frost-dialog-resize) {
+  display: grid; place-items: center; width: 28px; height: 28px; min-width: 28px; min-height: 28px;
+  padding: 5px; border: 1px solid var(--border); border-radius: 7px;
+  color: var(--text); background: var(--surface-control, var(--card-bg)); cursor: pointer;
+}
+dialog.frost-dialog :is(.frost-dialog-controls button, .frost-dialog-resize):hover {
+  color: var(--accent); border-color: var(--accent);
+}
+.frost-dialog-controls svg, .frost-dialog-resize svg { width: 100%; height: 100%; }
+.frost-dialog-body { box-sizing: border-box; flex: 1 1 auto; min-height: 0; padding: 1rem; overflow: auto; overscroll-behavior: contain; }
+.frost-dialog-body[hidden] { display: none; }
+dialog.frost-dialog .frost-dialog-resize {
+  position: absolute; right: 0; bottom: 0; z-index: 2; border: 0; background: transparent;
+  cursor: nwse-resize; touch-action: none;
+}
+dialog.frost-dialog.is-minimized { height: auto !important; }
+dialog.frost-dialog.is-minimized .frost-dialog-resize { display: none; }
+dialog.frost-dialog :focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: -2px; }
+@media (max-width: 40rem) {
+  dialog.frost-dialog { width: calc(100vw - 1rem); max-height: calc(100dvh - 1rem); }
+  .frost-dialog-body { padding: .75rem; }
+}

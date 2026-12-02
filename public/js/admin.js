@@ -836,7 +836,7 @@
       const host = document.getElementById('communication-admin');
       if (host && !host.dataset.mounting) {
         host.dataset.mounting = 'true';
-        import('/js/communication/admin.js?v=5').then(module => module.mountCommunicationAdmin(host, {
+        import('/js/communication/admin.js?v=6').then(module => module.mountCommunicationAdmin(host, {
           headers: async refresh => { if (refresh || !csrfToken) await fetchCsrf(); return headers(); },
           createHelp: createAdminHelp, initHelp: initAdminHelp,
         })).catch(error => {
@@ -1974,7 +1974,13 @@
     // Wire up drag-and-drop
     initPageDrag(container, pages);
     container.querySelectorAll('[data-image-page]').forEach(button => {
-      button.addEventListener('click', () => openPageImagePicker(button.dataset.imagePage));
+      button.addEventListener('click', () => {
+        openPageImagePicker(button.dataset.imagePage).catch(error => {
+          const status = document.getElementById('layout-status');
+          status.className = 'status-msg error';
+          status.textContent = 'Image picker could not be opened: ' + error.message;
+        });
+      });
     });
 
     // Wire click-to-scroll on page labels
@@ -2080,11 +2086,13 @@
   async function openPageImagePicker(pageId) {
     const page = getPageData().find(item => item.id === pageId);
     if (!page) return;
+    const { enhanceFrostDialog } = await import('/js/frost/dialogWindow.js?v=1');
     const dialog = document.createElement('dialog');
     dialog.className = 'page-image-dialog';
-    dialog.setAttribute('aria-labelledby', 'page-image-title');
-    dialog.innerHTML = `
-      <h3 id="page-image-title"></h3>
+    const title = 'Menu image - ' + page.label;
+    dialog.setAttribute('aria-label', title);
+    const body = document.createElement('div');
+    body.innerHTML = `
       <p class="form-hint">Choose from the shared agent image library, upload a PNG, JPEG or WebP (up to 5 MB), or remove the image. Save Layout &amp; Content to publish.</p>
       <div class="page-image-options" role="group" aria-label="Menu images"></div>
       <p class="status-msg" role="status"></p>
@@ -2094,7 +2102,7 @@
         <button type="button" class="btn btn-secondary" data-cancel>Cancel</button>
         <button type="button" class="btn btn-primary" data-apply>Use image</button>
       </div>`;
-    dialog.querySelector('h3').textContent = 'Menu image - ' + page.label;
+    const popup = enhanceFrostDialog(dialog, { title, content: body, close: () => dialog.close(), document });
     const options = dialog.querySelector('.page-image-options');
     const status = dialog.querySelector('[role="status"]');
     const upload = dialog.querySelector('[data-upload]');
@@ -2195,7 +2203,7 @@
       }
     });
     document.body.appendChild(dialog);
-    dialog.showModal();
+    popup.show();
     message('Loading image library...');
     try {
       const response = await fetch('/api/instance/admin/navigation/images', { cache: 'no-store' });

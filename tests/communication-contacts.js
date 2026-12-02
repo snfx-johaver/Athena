@@ -510,7 +510,7 @@ test('router accepts verified native owner authority without a fabricated browse
 function browser() {
   const dom = fixtureDom();
   const read = file => fs.readFileSync(path.join(__dirname, '..', 'public', 'js', file), 'utf8');
-  const source = (read('frost/widgetIcons.js') + '\n' + read('communication/providerIcon.js') + '\n' + read('communication/contacts.js'))
+  const source = (read('frost/widgetIcons.js') + '\n' + read('frost/dialogWindow.js') + '\n' + read('communication/providerIcon.js') + '\n' + read('communication/contacts.js'))
     .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
   const globals = { CommunicationContactsConfig: require('../public/js/communication/contactsConfig') };
   return { ...dom, ...new Function('document', 'window', 'globalThis', source + '\nreturn {createContactsView,filterContacts};')(dom.document, dom.globals.window, globals) };

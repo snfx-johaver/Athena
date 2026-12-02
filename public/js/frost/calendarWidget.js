@@ -1,5 +1,6 @@
 import { assistantText } from './identity.js?v=4';
 import { widgetIconButton } from './widgetIcons.js?v=6';
+import { enhanceFrostDialog } from './dialogWindow.js?v=1';
 import './calendarConfig.js?v=5';
 
 export function calendarPresentationIntent(text) {
@@ -42,13 +43,13 @@ export function createCalendarWidget(options = {}) {
   const settings = node('form', 'frost-calendar-settings');
   const settingsDialog = node('dialog', 'frost-calendar-settings-dialog');
   settingsDialog.setAttribute('aria-label', 'Calendar settings');
-  const settingsHeading = node('div', 'frost-native-toolbar');
-  settingsHeading.append(node('strong', '', 'Calendar settings'),
-    widgetIconButton('Close calendar settings', 'close', () => settingsDialog.close(), doc));
   const settingsStatus = node('p', 'frost-native-message');
   settingsStatus.setAttribute('role', 'status');
   settingsStatus.setAttribute('aria-live', 'polite');
-  settingsDialog.append(settingsHeading, settingsStatus, settings);
+  const settingsContent = node('div', 'frost-calendar-dialog-content');
+  settingsContent.append(settingsStatus, settings);
+  const settingsWindow = enhanceFrostDialog(settingsDialog, { title: 'Calendar settings',
+    content: settingsContent, close: () => settingsDialog.close(), closeLabel: 'Close calendar settings', document: doc });
   const fields = new Map();
   let config = validate({}), calendars = [], frame = null, active = false, generation = 0, selected = null;
   let ready = false, discoveryPending = false, readsPending = 0, readFailures = [], discoveryFailures = [];
@@ -111,7 +112,7 @@ export function createCalendarWidget(options = {}) {
   settingsButton.type = 'button'; settingsButton.title = 'Calendar settings';
   settingsButton.setAttribute('aria-label', 'Calendar settings');
   settingsButton.addEventListener('click', () => {
-    renderSettings(); settingsDialog.showModal(); settingsButton.setAttribute('aria-expanded', 'true');
+    renderSettings(); settingsWindow.show(); settingsButton.setAttribute('aria-expanded', 'true');
   });
   settingsButton.setAttribute('aria-haspopup', 'dialog');
   settingsButton.setAttribute('aria-expanded', 'false');
@@ -371,9 +372,10 @@ export function createCalendarWidget(options = {}) {
       const dialog = node('dialog', 'frost-calendar-settings-dialog');
       dialog.setAttribute('aria-label', action === 'delete' ? 'Review event deletion' : 'Event editor');
       const form = node('form');
-      const heading = node('div', 'frost-native-toolbar');
-      heading.append(node('h3', '', action === 'delete' ? 'Delete event' : action === 'create' ? 'New event' : 'Edit event'),
-        widgetIconButton('Close event editor', 'close', () => dialog.close(), doc));
+      const eventWindow = enhanceFrostDialog(dialog, {
+        title: action === 'delete' ? 'Delete event' : action === 'create' ? 'New event' : 'Edit event',
+        content: form, close: () => dialog.close(), closeLabel: 'Close event editor', document: doc,
+      });
       const choice = node('select');
       for (const entry of action === 'create' ? writable : [calendar]) {
         const option = node('option', '', entry.name); option.value = entry.entityId; choice.append(option);
@@ -401,7 +403,7 @@ export function createCalendarWidget(options = {}) {
       const message = node('p', '', 'Review the account, calendar and exact event details before applying this change.');
       message.setAttribute('role', 'status');
       const submit = node('button', '', action === 'delete' ? 'Confirm deletion' : 'Save event'); submit.type = 'submit';
-      form.append(message, submit); dialog.append(heading, form); panel.append(dialog);
+      form.append(message, submit); panel.append(dialog);
       eventDialogs.add(dialog);
       dialog.addEventListener('close', () => { eventDialogs.delete(dialog); dialog.remove(); });
       form.addEventListener('submit', async event => {
@@ -418,7 +420,7 @@ export function createCalendarWidget(options = {}) {
           dialog.close(); selected = null; post('refresh'); notice('Calendar change confirmed.');
         } catch (failure) { message.textContent = failure.message + ' Close and reload before another attempt. No automatic retry was made.'; }
       });
-      dialog.showModal();
+      eventWindow.show();
     } catch (failure) { if (active && token === generation) notice(failure.message, true); }
   }
   function createFrame() {

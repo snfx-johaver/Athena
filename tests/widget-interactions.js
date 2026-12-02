@@ -7,6 +7,29 @@ const path = require('node:path');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 
+test('popup window moves, resizes and minimizes without changing widget docking', () => {
+  const dom = fixtureDom();
+  dom.globals.window.innerWidth = 1000; dom.globals.window.innerHeight = 800;
+  const { enhanceFrostDialog } = dom.load('dockedResize.js', ['enhanceFrostDialog']);
+  const dialog = dom.document.createElement('dialog'), body = dom.document.createElement('div');
+  dialog.getBoundingClientRect = () => ({ left: parseFloat(dialog.style.left) || 100, top: parseFloat(dialog.style.top) || 100,
+    width: parseFloat(dialog.style.width) || 500, height: parseFloat(dialog.style.height) || 300 });
+  let closed = false;
+  const window = enhanceFrostDialog(dialog, { title: 'Fixture', content: body, close: () => { closed = true; }, document: dom.document });
+  window.show();
+  const heading = dialog.querySelector('.frost-dialog-heading'), resize = dialog.querySelector('.frost-dialog-resize');
+  const event = { preventDefault() {}, stopPropagation() {} };
+  heading.fire('keydown', { ...event, key: 'ArrowRight', altKey: true });
+  assert.equal(dialog.style.left, '120px');
+  resize.fire('keydown', { ...event, key: 'ArrowDown' });
+  assert.equal(dialog.style.height, '320px');
+  const minimize = dialog.querySelector('[aria-label="Minimize window"]');
+  minimize.fire('click'); assert.equal(body.hidden, true); assert.equal(minimize.getAttribute('aria-label'), 'Restore window');
+  minimize.fire('click'); assert.equal(body.hidden, false);
+  assert.equal(dialog.querySelector('[data-widget-action="detach"]'), null);
+  window.closeButton.fire('click'); assert.equal(closed, true);
+});
+
 test('docked dragging snaps to available columns, resizes height, persists once and cancels without changing saved geometry', () => {
   const dom = fixtureDom();
   const surface = dom.document.createElement('div');

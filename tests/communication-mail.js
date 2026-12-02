@@ -420,7 +420,7 @@ test('explicit Email owner resolver admits authenticated native actors without c
 function mailDom() {
   const dom = fixtureDom();
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-  const source = (read('public/js/frost/widgetIcons.js') + '\n' + read('public/js/communication/providerIcon.js') + '\n' + read('public/js/communication/mail.js'))
+  const source = (read('public/js/frost/widgetIcons.js') + '\n' + read('public/js/frost/dialogWindow.js') + '\n' + read('public/js/communication/providerIcon.js') + '\n' + read('public/js/communication/mail.js'))
     .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
   const exports = new Function(...Object.keys(dom.globals), source + '\nreturn { createMailView, replyMailDraft };')(...Object.values(dom.globals));
   return { ...dom, ...exports };

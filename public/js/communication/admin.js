@@ -5,6 +5,7 @@ export async function mountCommunicationAdmin(host, options) {
   const ui = communicationAdminUi(doc, options);
   host.classList.add('communication-admin');
   const accounts = doc.createElement('div');
+  const emailCache = doc.createElement('div');
   const providers = doc.createElement('div');
   const legacyTodo = doc.createElement('details');
   const legacyTodoSummary = doc.createElement('summary');
@@ -85,7 +86,7 @@ export async function mountCommunicationAdmin(host, options) {
   status.setAttribute('role', 'status');
   form.append(label, submit, status);
   maintenance.append(summary, explanation, form);
-  host.replaceChildren(accounts, providers, legacyTodo, native, maintenance);
+  host.replaceChildren(accounts, emailCache, providers, legacyTodo, native, maintenance);
   form.addEventListener('submit', async event => {
     event.preventDefault();
     submit.disabled = true;
@@ -107,6 +108,10 @@ export async function mountCommunicationAdmin(host, options) {
     const { mountAccountsAdmin } = await import('./accountsAdmin.js?v=4');
     await mountAccountsAdmin(accounts, options);
   } catch (error) { accounts.textContent = 'Account setup could not be loaded: ' + error.message; }
+  try {
+    const { mountEmailCacheAdmin } = await import('./emailCacheAdmin.js?v=1');
+    await mountEmailCacheAdmin(emailCache, options);
+  } catch (error) { emailCache.textContent = 'Email cache settings could not be loaded: ' + error.message; }
   try {
     const { mountCommunicationProvidersAdmin } = await import('./providersAdmin.js?v=4');
     await mountCommunicationProvidersAdmin(providers, options);

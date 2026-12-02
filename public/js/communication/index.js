@@ -1,4 +1,4 @@
-import { createCalendarWidget } from '../frost/calendarWidget.js?v=11';
+import { createCalendarWidget } from '../frost/calendarWidget.js?v=12';
 import { createWidgetLayoutStore } from '../frost/widgetLayoutStore.js?v=20';
 import { draftNavigatorRequest } from '../frost/navigatorWidget.js?v=24';
 
@@ -6,12 +6,12 @@ const mounted = new Map();
 const navigation = new Map();
 let generation = 0;
 const factories = {
-  history: async options => (await import('./history.js?v=1')).createHistoryView(options),
-  contacts: async options => (await import('./contacts.js?v=3')).createContactsView(options),
+  history: async options => (await import('./history.js?v=2')).createHistoryView(options),
+  contacts: async options => (await import('./contacts.js?v=4')).createContactsView(options),
   todo: async options => (await import('../frost/microsoftTodoWidget.js?v=8')).createMicrosoftTodoWidget(options),
   calls: async options => (await import('./calls.js?v=2')).createCallsView(options),
   messaging: async options => (await import('./messaging.js?v=2')).createMessagingView(options),
-  email: async options => (await import('./mail.js?v=3')).createMailView(options),
+  email: async options => (await import('./mail.js?v=4')).createMailView(options),
 };
 
 function propose(text) {

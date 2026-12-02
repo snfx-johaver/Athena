@@ -70,6 +70,7 @@ class Element {
   closest(selector) { return this.matches(selector) ? this : this.parent?.closest(selector) || null; }
   focus() { this.ownerDocument.activeElement = this; }
   showModal() { this.open = true; this.setAttribute('open', ''); }
+  close() { this.open = false; this.removeAttribute('open'); this.fire('close'); }
   fire(name, values = {}) {
     if (this.disabled) return;
     const event = { preventDefault() {}, target: this, currentTarget: this, ...values };
@@ -97,7 +98,7 @@ function fixtureDom() {
     clearTimeout: id => timers.delete(id) };
   const read = file => fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'js', 'frost', file), 'utf8');
   function load(file, names) {
-    const source = (read('widgetIcons.js') + '\n' + read(file)).replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+    const source = (read('widgetIcons.js') + '\n' + read('dialogWindow.js') + '\n' + read(file)).replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
     return new Function(...Object.keys(globals), source + '\nreturn {' + names.join(',') + '};')(...Object.values(globals));
   }
   return { document, globals, timers, load, button: (panel, label) => panel.querySelector(`[aria-label="${label}"]`),

@@ -51,7 +51,8 @@
 .communication-mail-safety{opacity:.65;font-size:max(var(--site-min-font-size), .75rem)!important}
 .communication-mail-attachment{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap;border-top:1px solid var(--mail-border);padding:.5rem 0;overflow-wrap:anywhere}
 .communication-mail-compose{position:absolute;z-index:6;inset:1rem;max-width:54rem;margin:auto;background:var(--background-color,#142035);border:1px solid var(--mail-border);border-radius:.8rem;box-shadow:0 1rem 5rem #0008;padding:1.2rem;overflow:auto}
-.communication-mail-compose form>label{display:flex;flex-direction:column;gap:.3rem;margin-bottom:.6rem}
+.communication-mail-compose form>label{display:grid;grid-template-columns:8rem minmax(0,1fr);align-items:center;gap:.5rem;margin-bottom:.6rem}
+.communication-mail-compose form>label :is(input,textarea){box-sizing:border-box;width:100%;min-width:0}
 .communication-mail-compose textarea{min-height:12rem;resize:vertical}
 .communication-mail-backdrop{display:none;position:absolute;inset:0;z-index:3;background:#0008!important;border:0!important;border-radius:0!important}
 .communication-mail.is-composing>.communication-mail-backdrop{display:block;z-index:5}
@@ -59,3 +60,4 @@
 @container (max-width:650px){.communication-mail-layout{grid-template-columns:minmax(0,1fr)}.communication-mail-folders{display:none}.communication-mail.folders-open>.communication-mail-backdrop{display:block}.communication-mail.folders-open .communication-mail-folders{display:block;position:absolute;inset:.5rem auto .5rem .5rem;width:min(19rem,calc(100% - 1rem));z-index:5;background:var(--background-color,#142035);border:1px solid var(--mail-border);border-radius:.7rem}.communication-mail-folders>button{display:block;margin-left:auto;margin-bottom:.5rem}.communication-mail-compose{inset:.35rem;padding:.8rem}.communication-mail-list th:first-child{width:25%}.communication-mail-list th:last-child{width:22%}.communication-mail-toolbar{gap:.35rem;padding:.5rem}.communication-mail-toolbar>label{font-size:max(var(--site-min-font-size), .8rem)}}
 @container (max-width:650px){.communication-mail-folders>.frost-native-icon-button{display:flex}}
 @media(prefers-reduced-motion:reduce){.communication-mail *{scroll-behavior:auto!important}}
+@container frost-dialog (max-width:32rem){.communication-mail-compose form>label{grid-template-columns:1fr}}

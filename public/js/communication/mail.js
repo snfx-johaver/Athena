@@ -1,4 +1,5 @@
 import { widgetIcon, widgetIconButton } from '../frost/widgetIcons.js?v=6';
+import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=1';
 import { providerIcon } from './providerIcon.js?v=1';
 
 const MAX_FILES = 2 * 1024 * 1024;
@@ -97,9 +98,13 @@ export function createMailView(options = {}) {
   const backdrop = button('Close mail overlay', () => closeOverlay());
   backdrop.classList.add('communication-mail-backdrop'); backdrop.hidden = true;
   content.append(sidebar, listPane, reading);
-  const composer = node('section', 'communication-mail-compose');
+  const composer = node('dialog', 'communication-mail-compose');
   composer.setAttribute('role', 'dialog'); composer.setAttribute('aria-modal', 'true');
   composer.setAttribute('aria-label', 'Compose email'); composer.hidden = true;
+  const composeBody = node('div');
+  const composeWindow = enhanceFrostDialog(composer, { title: 'Compose email', content: composeBody,
+    close: () => closeOverlay(), closeLabel: 'Close compose', document: doc });
+  composer.addEventListener('cancel', event => { event.preventDefault(); closeOverlay(); });
   element.append(top, status, content, backdrop, composer);
 
   let active = false, busy = false, generation = 0;
@@ -160,14 +165,15 @@ export function createMailView(options = {}) {
   function closeOverlay() {
     if (busy) return;
     if (!composer.hidden && !confirm('Close this unsent draft? Save it first to keep it.')) return;
-    composer.hidden = true; composer.replaceChildren(); draftState = null;
+    if (composer.open) composer.close();
+    composer.hidden = true; composeBody.replaceChildren(); draftState = null;
     element.classList.remove('is-composing');
     element.classList.remove('reading-open'); toggleFolders(false); lock();
   }
   element.addEventListener('keydown', event => {
-    if (event.key === 'Escape') closeOverlay();
+    if (event.key === 'Escape') { event.preventDefault(); closeOverlay(); }
     if (event.key === 'Tab' && !composer.hidden) {
-      const inputs = [...composer.querySelectorAll('button,input,textarea,select')].filter(input => !input.disabled && !input.hidden);
+      const inputs = [...composer.querySelectorAll('button,input,textarea,select')].filter(input => !input.disabled && !input.closest('[hidden]'));
       if (!inputs.length) { event.preventDefault(); return; }
       if (event.shiftKey && doc.activeElement === inputs[0]) { event.preventDefault(); inputs[inputs.length - 1].focus(); }
       else if (!event.shiftKey && doc.activeElement === inputs[inputs.length - 1]) { event.preventDefault(); inputs[0].focus(); }
@@ -347,11 +353,12 @@ export function createMailView(options = {}) {
   function editDraft(value) {
     if (!account || !active) return;
     draftState = value || { mode: 'new', to: [], cc: [], bcc: [], subject: '', text: '', attachments: [] };
-    uncertain = false; composer.hidden = false; backdrop.hidden = false; composer.replaceChildren();
+    uncertain = false; composer.hidden = false; backdrop.hidden = false; composeBody.replaceChildren();
+    if (!composer.open) composeWindow.show();
     element.classList.add('is-composing');
     const heading = node('h2', '', 'Compose · ' + account.label);
     const form = node('form'), controls = {};
-    if (draftState.mode === 'forward') composer.append(node('p', '', 'Attachments are not forwarded automatically. Add any files explicitly before review.'));
+    if (draftState.mode === 'forward') composeBody.append(node('p', '', 'Attachments are not forwarded automatically. Add any files explicitly before review.'));
     for (const [key, title] of [['to', 'To'], ['cc', 'Cc'], ['bcc', 'Bcc'], ['subject', 'Subject'], ['text', 'Message']]) {
       const label = node('label', '', title), input = node(key === 'text' ? 'textarea' : 'input');
       input.setAttribute('aria-label', title); input.maxLength = key === 'text' ? 262144 : key === 'subject' ? 998 : 16000;
@@ -405,18 +412,18 @@ export function createMailView(options = {}) {
       const result = await accountRequest({ operation: 'review', draft: collect() });
       if (current()) showReview(result);
     }), 'eye');
-    actions.append(review, button('Close compose', closeOverlay, 'close'));
+    actions.append(review);
     form.addEventListener('submit', event => event.preventDefault());
-    form.append(fileLabel, fileList, actions); composer.append(heading, form); renderFiles(); lock(); controls.to.focus();
+    form.append(fileLabel, fileList, actions); composeBody.append(heading, form); renderFiles(); lock(); controls.to.focus();
   }
   function showReview(result) {
-    composer.replaceChildren(node('h2', '', 'Review exact email'));
-    composer.append(node('p', '', 'Account: ' + account.label), node('p', '', 'From: ' + result.from));
+    composeBody.replaceChildren(node('h2', '', 'Review exact email'));
+    composeBody.append(node('p', '', 'Account: ' + account.label), node('p', '', 'From: ' + result.from));
     const draft = result.draft;
-    for (const [key, title] of [['to', 'To'], ['cc', 'Cc'], ['bcc', 'Bcc']]) composer.append(node('p', '', title + ': ' + draft[key].join(', ')));
-    composer.append(node('h3', '', draft.subject || '(No subject)'), node('pre', 'communication-mail-body', draft.text));
-    for (const file of draft.attachments) composer.append(node('p', '', `Attachment: ${file.name} · ${file.contentType} · ${decodedSize(file.content)} bytes`));
-    composer.append(node('p', '', 'This approval expires in five minutes and can be used once. Sending is never retried automatically.'));
+    for (const [key, title] of [['to', 'To'], ['cc', 'Cc'], ['bcc', 'Bcc']]) composeBody.append(node('p', '', title + ': ' + draft[key].join(', ')));
+    composeBody.append(node('h3', '', draft.subject || '(No subject)'), node('pre', 'communication-mail-body', draft.text));
+    for (const file of draft.attachments) composeBody.append(node('p', '', `Attachment: ${file.name} · ${file.contentType} · ${decodedSize(file.content)} bytes`));
+    composeBody.append(node('p', '', 'This approval expires in five minutes and can be used once. Sending is never retried automatically.'));
     let consumed = false;
     const send = button('Send this exact email', () => void run(async current => {
       if (consumed) throw new Error('This send approval is already used. Check the provider; do not resend.');
@@ -424,20 +431,20 @@ export function createMailView(options = {}) {
       try {
         const receipt = await accountRequest({ operation: 'send', reviewId: result.reviewId });
         if (!current()) return;
-        draftState = null; composer.hidden = true; composer.replaceChildren(); backdrop.hidden = true;
+        draftState = null; composer.close(); composer.hidden = true; composeBody.replaceChildren(); backdrop.hidden = true;
         element.classList.remove('is-composing');
         await loadMessages();
         notice(receipt.note || 'Provider accepted the email. Delivery is not guaranteed.');
       } catch {
         if (!current()) return;
-        composer.replaceChildren(node('h2', '', 'Send not confirmed'),
+        composeBody.replaceChildren(node('h2', '', 'Send not confirmed'),
           node('p', '', 'Do not resend. Check Sent and Drafts in your provider before creating another email.'),
           button('Close', closeOverlay));
         uncertain = true;
         throw new Error('Email dispatch was not confirmed. No automatic retry was made.');
       }
     }));
-    composer.append(send, button('Back to editing', () => editDraft(draftState)));
+    composeBody.append(send, button('Back to editing', () => editDraft(draftState)));
   }
   async function initialize(current) {
     const result = await request({ operation: 'accounts' });
@@ -469,7 +476,7 @@ export function createMailView(options = {}) {
     for (const controller of controllers) controller.abort();
     controllers.clear(); accounts = []; account = null; messages = []; selected = null; draftState = null;
     folderId = ''; knownFolders.clear(); nextCursor = null; rows.replaceChildren(); folderLinks.replaceChildren(); accountBrand.replaceChildren();
-    accountPicker.replaceChildren(); reading.replaceChildren(); composer.replaceChildren(); composer.hidden = true;
+    accountPicker.replaceChildren(); reading.replaceChildren(); if (composer.open) composer.close(); composeBody.replaceChildren(); composer.hidden = true;
     more.hidden = true; backdrop.hidden = true; search.value = '';
     notice('');
     element.classList.remove('reading-open'); element.classList.remove('is-composing'); toggleFolders(false); lock();
