@@ -330,7 +330,7 @@ receipts, follows complete bounded pagination and projects calendar data.
 See [Calendar settings and authorization](../../docs/control-widgets.md#calendar)
 for widget setup and separate Microsoft recovery.
 
-## Microsoft To Do widget and native AI control
+## To Do widget and native AI control
 
 Install the complete `snfx-todo/` directory into the persistent native extensions
 directory, add its absolute installed path to `plugins.load.paths`, include
@@ -357,7 +357,7 @@ operations merely to match the compatibility tool. Widget edits continue to
 use the bridge's revision checks and readback. Keep this provider choice in
 private deployment configuration, not reusable defaults.
 
-In **Admin > Widgets > Microsoft To Do**, load native status, enter a Microsoft
+In **Admin > Widgets > To Do**, load native status, enter a Microsoft
 Entra application/client ID and tenant (`common`, `consumers`, `organizations`,
 or a tenant UUID), then **Save Microsoft setup**. Register the application as a
 public client with account types matching the desired Microsoft account, enable
@@ -423,7 +423,8 @@ choosing Disconnect removes native tokens. Disconnect does not revoke consent
 at Microsoft; revoke that separately in the Microsoft account/tenant if needed.
 Frost's normal voice conversation can discover/use `microsoft_todo` just like
 chat, for example “Add a task to my personal list” or “Mark that task complete.”
-“Open the Microsoft To Do widget” uses the existing widget voice commands.
+“Open the To Do widget” uses the existing widget voice commands. The Microsoft
+To Do name remains supported as an alias.
 These are capabilities, not authorization for an agent to invent task changes.
 
 ## Frost Navigator

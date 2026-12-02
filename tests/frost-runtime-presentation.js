@@ -612,7 +612,7 @@ async function main() {
       'A caller or user identity is not a valid Council board selector');
   }
   for (const [widgetId, title] of [
-    ['microsoft-todo', 'Microsoft To Do'], ['unifi-cameras', 'Cameras'],
+    ['microsoft-todo', 'To Do'], ['unifi-cameras', 'Cameras'],
     ['section-metrics', 'Social'], ['clock', 'Clock'],
   ]) {
     assert.equal(validatePresentation({ widgetId, behavior: ['open'] }), true);
