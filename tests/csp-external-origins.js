@@ -448,6 +448,9 @@ serialiseCsp((header, responses) => {
   const imgTokens = directiveTokens(header, 'img-src') || [];
   // Maps loads its resource/tile host internally, outside the static scanner.
   for (const [label, tokens] of [['connect-src', connectTokens], ['img-src', imgTokens]]) {
+    ok(tokens.includes('https://i.imgflip.com'), `${label} permits Imgflip meme previews and downloads`);
+    ok(!tokens.some(t => sourcePermits(t, 'i.imgflip.com.evil.example')),
+      `${label} still refuses Imgflip lookalike domains`);
     ok(tokens.some(t => sourcePermits(t, 'mapsresources-pa.googleapis.com')),
       `${label} permits Google Maps resources and tiles on the wire`);
     for (const denied of ['mapsresources-pa.googleapis.com.evil.example', 'unrelated.googleapis.com']) {

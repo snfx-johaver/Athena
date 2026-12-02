@@ -675,7 +675,7 @@ async function tubeqrCases() {
   const nativeRequire = createRequire(filename);
   const context = {
     module: { exports: {} }, __dirname: path.dirname(filename),
-    process: { env: process.env, platform: 'win32', execPath: process.execPath },
+    process: { env: { ...process.env, IMGFLIP_API_KEY: '' }, platform: 'win32', execPath: process.execPath },
     require(name) {
       if (name === 'express') return { Router: () => router };
       if (name === 'qrcode') return { toDataURL: async () => 'data:image/png;base64,test' };
@@ -698,7 +698,7 @@ async function tubeqrCases() {
       };
       return nativeRequire(name);
     },
-    console, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, URL, AbortSignal, AbortController, Buffer,
+    console, setTimeout, clearTimeout, setInterval, clearInterval, setImmediate, URL, URLSearchParams, AbortSignal, AbortController, Buffer,
   };
   const before = { TEMP: process.env.TEMP, TMP: process.env.TMP };
   vm.runInNewContext(source, context, { filename });
@@ -709,6 +709,31 @@ async function tubeqrCases() {
   api.start();
   assert.equal(mutations.length, 2);
   const response = { status(code) { this.code = code; return this; }, json(value) { this.value = value; } };
+  response.setHeader = () => {};
+  const memeRequests = [];
+  context.fetch = async (url, options) => {
+    memeRequests.push({ url, options });
+    return { ok: true, json: async () => ({ success: true, data: url.endsWith('get_memes')
+      ? { memes: [{ id: '123', name: 'Template', url: 'https://i.imgflip.com/example.jpg', box_count: 3 }] }
+      : { url: 'https://i.imgflip.com/result.jpg' } }) };
+  };
+  await routes.get('GET /api/memes/templates')({}, response);
+  assert.equal(response.value.templates[0].box_count, 3);
+  assert.equal(response.value.configured, false);
+  const memeRequest = { body: { templateId: '123', captions: ['First', '', 'Third'] } };
+  await routes.get('POST /api/memes/generate')(memeRequest, response);
+  assert.equal(response.code, 503, 'missing credentials fail explicitly');
+  context.process.env.IMGFLIP_API_KEY = 'fixture-only';
+  await routes.get('POST /api/memes/generate')(memeRequest, response);
+  assert.equal(response.value.url, 'https://i.imgflip.com/result.jpg');
+  assert.equal(memeRequests.length, 2, 'templates are cached and generation is sent once');
+  assert.equal(memeRequests[1].options.headers.Authorization, 'Bearer fixture-only');
+  assert.equal(memeRequests[1].options.body.get('boxes[2][text]'), 'Third');
+  await routes.get('POST /api/memes/generate')({ body: { templateId: '123', captions: ['Wrong count'] } }, response);
+  assert.equal(response.code, 400);
+  context.fetch = async () => ({ ok: true, json: async () => ({ success: false }) });
+  await routes.get('POST /api/memes/generate')(memeRequest, response);
+  assert.equal(response.code, 502, 'an Imgflip success:false must never appear successful');
   await routes.get('POST /api/video/download/start')({ body: { url: 'https://www.youtube.com/watch?v=test' } }, response);
   assert.ok(response.value.jobId);
   const jobId = response.value.jobId;
