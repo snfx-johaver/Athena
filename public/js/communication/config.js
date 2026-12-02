@@ -8,6 +8,7 @@
     ['communication-calls', 'Calls', 'phone'],
     ['communication-contacts', 'Contacts', 'users'],
     ['communication-email', 'Email', 'mail'],
+    ['communication-history', 'Search / History', 'search'],
   ].map(([template, label, icon]) => Object.freeze({ template, label, icon })));
   const templates = Object.freeze(sections.map(section => section.template));
   function groupSections(pages) {

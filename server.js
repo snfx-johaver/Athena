@@ -3383,6 +3383,7 @@ const communicationAccounts = require('./lib/communicationAccounts').createCommu
     } finally { gateway.stop(); }
   },
   canonicalOrigin: process.env.AUTH_ORIGIN || require('./lib/canonicalHost').CANONICAL_ORIGIN,
+  onDisconnect: id => communicationCorpus.disconnectAccount(id),
 });
 const communicationBridge = require('./lib/communicationBridge').createCommunicationBridge({
   repository: instanceSettingsRepository,
@@ -3391,7 +3392,7 @@ const productModules = createProductModuleLifecycle({
   repository: instanceSettingsRepository,
   hooks: {
     'home-automation': { stop: () => cameraLiveStreams.close() },
-    communication: { install: async () => {
+    communication: { start: () => communicationCorpus.start(), stop: () => communicationCorpus.pause(), install: async () => {
       const current = readJSON('content.json');
       const next = communicationModule.addCommunicationSections(current);
       if (JSON.stringify(next) !== JSON.stringify(current)) writeJSON('content.json', next);
@@ -3453,11 +3454,34 @@ const communicationCalendarService = require('./lib/communicationCalendar').crea
   apple: require('./lib/communicationAppleCalendar').createAppleCalendarAdapter({ accounts: communicationAccounts }),
 });
 const communicationTodoService = require('./lib/communicationTodo').createCommunicationTodoService({ accounts: communicationAccounts });
+const communicationContactsJournal = require('./lib/communicationContacts').createContactsJournal(path.join(DATA_DIR, 'communication-contacts'));
 const communicationContactsService = require('./lib/communicationContacts').createContactsService({
   accounts: communicationAccounts,
-  journal: require('./lib/communicationContacts').createContactsJournal(path.join(DATA_DIR, 'communication-contacts')),
+  journal: communicationContactsJournal,
 });
+const communicationCorpusRepository = require('./lib/communicationCorpusRepository').createCommunicationCorpusRepository(dal.getPool());
+const communicationCorpus = require('./lib/communicationCorpus').createCommunicationCorpus({
+  repository: communicationCorpusRepository, accounts: communicationAccounts,
+  calendar: communicationCalendarService, contacts: communicationContactsService, journal: communicationContactsJournal,
+  enabled: () => productModules.isEnabled('communication'), onError: communicationError,
+});
+const corpusAuthorization = (req, writable = false) => ({
+  owner: require('./lib/communicationCorpus').OWNER, writable, native: req.communicationActor === 'openclaw',
+  assertCurrent: async () => productModules.isEnabled('communication') && !req.aborted && !req.socket.destroyed
+    && (req.communicationActor === 'openclaw' ? req.communicationAuthority?.() === true
+      : sessionGuard.evaluateSession(req) === sessionGuard.SESSION_OK
+        && (!writable || await require('./lib/platformUpdates').isAdministrator(req, {
+          users: dal.users, microsoftConfig: () => getMicrosoftAuthConfig(readJSON('settings.json')),
+        }))),
+});
+app.use('/api/admin/communication/corpus', requireAuth, moduleAdministrator, verifyCsrfUnsafe,
+  require('./lib/communicationCorpus').createCorpusRouter({
+    corpus: communicationCorpus, authorize: req => corpusAuthorization(req, true), onError: communicationError,
+  }));
 const communicationRouters = {
+  corpus: require('./lib/communicationCorpus').createCorpusRouter({
+    corpus: communicationCorpus, authorize: req => corpusAuthorization(req), onError: communicationError,
+  }),
   accounts: express.Router().post('/', async (req, res) => {
     if (req.body?.operation !== 'list' || Object.keys(req.body).length !== 1) {
       return res.status(400).json({ error: 'Choose the connected account list operation.' });
@@ -11350,6 +11374,8 @@ initData().then(async () => {
     console.log(`Athena server running at http://localhost:${PORT}`);
     platformUpdateService.start();
     server.once('close', () => platformUpdateService.stop());
+    communicationCorpus.start();
+    server.once('close', () => { void communicationCorpus.stop(); });
 
     // A census of the voice pipelines, printed once at boot.
     //

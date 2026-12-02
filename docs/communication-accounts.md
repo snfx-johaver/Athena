@@ -14,6 +14,9 @@ or **Configure sign-in** for Apple website login. The standard **?** controls
 contain setup guidance and provider-console links. Service selections still
 require provider consent; a saved application or permission grant is not a
 verified live connection.
+
+For retained, opt-in historical search alongside these live services, see
+[Communications corpus and historical retrieval](communication-corpus.md).
 Connections are opt-in. **Reuse existing application registrations first**:
 Admin identifies supported configuration sources and their precise missing
 prerequisites. Existing OpenClaw accounts/tokens are neither copied nor modified.
@@ -69,9 +72,12 @@ Native installation/reload uses the existing supported OpenClaw lifecycle; an
 Athena app update does not independently replace or upgrade that runtime.
 
 Widgets invoke `snfx.communication.request` for the supported shared services.
-The optional `communication_read` AI tool is read-only and requires current
-trusted invocation authority. Creating/changing/sending records requires human
-review in the shared UI; an AI-supplied confirmation does not grant approval.
+The optional `communication_read`, `communications_search` and
+`communications_read` AI tools require explicit native plugin/tool-policy
+activation and current trusted invocation authority; the last two are bounded
+corpus search and exact-record retrieval. Creating/changing/sending records
+requires human review in the shared UI; an AI-supplied confirmation does not
+grant approval.
 Ambiguous provider writes are not retried automatically.
 
 ## Database and security
