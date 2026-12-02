@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.86.0](https://github.com/snfx-johaver/Athena/compare/v5.85.1...v5.86.0) (2026-12-02)
+
+
+### Added
+
+* **frost:** add GeoCities paperclip avatar ([5a4546a](https://github.com/snfx-johaver/Athena/commit/5a4546a23a749a8b0c1f3abbe44ff7805096b4ca))
+* **frost:** rename Microsoft To Do widget [skip release] ([4b227b4](https://github.com/snfx-johaver/Athena/commit/4b227b4be22e8dcbe2f271c8c11e461ea3bb20ee))
+
 ## [5.85.1](https://github.com/snfx-johaver/Athena/compare/v5.85.0...v5.85.1) (2026-12-02)
 
 

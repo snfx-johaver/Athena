@@ -3,7 +3,7 @@ import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=5';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
 import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=20';
 import { createMediaWidget } from './mediaWidgets.js?v=7';
-import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=7';
+import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=8';
 import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=11';
 import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=24';
 import { createCallsWidget } from './callsWidget.js?v=6';
@@ -16,7 +16,7 @@ import { initializeVisualMode } from './visualMode.js?v=1';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=9';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=8';
 import { createVisualWidgets } from './visualWidgets.js?v=23';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=48';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=49';
 import './widgetCoordinator.js?v=35';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=27';
@@ -27,7 +27,7 @@ import { VoiceController } from './VoiceController.js?v=117';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=20';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
-import { mountFrostHologram } from './hologram.js?v=26';
+import { mountFrostHologram } from './hologram.js?v=27';
 
 initializeVisualMode();
 

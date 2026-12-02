@@ -334,6 +334,7 @@ test('voice opens both widget targets while camera selection, grid and privacy r
   const source = read('public/js/frost/widgetContext.js').replace(/^export /gm, '');
   const { parseWidgetCommand, contextualWidgetIds } = new Function(source + '\nreturn {parseWidgetCommand, contextualWidgetIds};')();
   assert.deepEqual(parseWidgetCommand('Open the Microsoft To Do widget').ids, ['microsoft-todo']);
+  assert.deepEqual(parseWidgetCommand('Open the To Do widget').ids, ['microsoft-todo']);
   assert.deepEqual(parseWidgetCommand('Open cameras').ids, ['unifi-cameras']);
   assert.deepEqual(parseWidgetCommand('Close the UniFi cameras widget').ids, ['unifi-cameras']);
   for (const text of ['Show all cameras in a grid', 'Show front door camera', 'Turn camera privacy off', 'Switch to the next camera']) {

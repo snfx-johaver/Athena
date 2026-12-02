@@ -14,7 +14,7 @@ export function createMicrosoftTodoWidget(options = {}) {
     : accountId ? options.accountEndpoint || '/api/frost/communication/todo' : '/api/frost/todo');
   const transport = pageSurface ? 'Athena' : 'OpenClaw';
   const connectMessage = pageSurface || accountId ? 'Connect a personal Microsoft account in Communication settings.'
-    : 'Connect Microsoft To Do in Admin > Widgets.';
+    : 'Connect To Do in Admin > Widgets.';
   const node = (tag, className = '', text = '') => {
     const element = doc.createElement(tag);
     element.className = className;
@@ -23,8 +23,8 @@ export function createMicrosoftTodoWidget(options = {}) {
   };
   const panel = node('section', 'frost-cc-panel frost-native-widget frost-todo-widget');
   panel.dataset.surface = options.surface === 'page' ? 'page' : 'widget';
-  panel.setAttribute('aria-label', 'Microsoft To Do');
-  const title = node('h2', 'frost-cc-title', 'Microsoft To Do');
+  panel.setAttribute('aria-label', 'To Do');
+  const title = node('h2', 'frost-cc-title', 'To Do');
   const body = node('div', 'frost-todo-content');
   const sidebar = node('aside', 'frost-todo-sidebar');
   sidebar.setAttribute('aria-label', 'Lists and options');

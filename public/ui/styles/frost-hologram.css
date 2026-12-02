@@ -69,12 +69,34 @@
   background: transparent;
 }
 
+.frost-hologram-fallback { z-index: 0; }
+.frost-hologram-canvas { z-index: 1; }
+
 .frost-hologram-fallback {
   fill: none;
   stroke: #9beaff;
   stroke-width: .012;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.frost-hologram-paperclip {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  visibility: hidden;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  shape-rendering: geometricPrecision;
+}
+
+.frost-hologram-geocities .frost-hologram-paperclip {
+  visibility: visible;
+}
+
+.frost-hologram-geocities [data-hologram-part="particle"] rect {
+  shape-rendering: crispEdges;
 }
 
 .frost-hologram-ready .frost-hologram-fallback {
