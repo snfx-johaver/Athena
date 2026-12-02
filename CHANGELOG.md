@@ -3,6 +3,19 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.87.0](https://github.com/snfx-johaver/Athena/compare/v5.86.0...v5.87.0) (2026-12-02)
+
+
+### Added
+
+* **communications:** add durable communications corpus and unified retrieval ([4f571b6](https://github.com/snfx-johaver/Athena/commit/4f571b66cebf93eac9130451e145558a05f56eb0))
+
+
+### Fixed
+
+* **communications:** document corpus files in project layout ([bf480ca](https://github.com/snfx-johaver/Athena/commit/bf480cab23ed022609fdff0f987f5c55681f1059))
+* expose shared administrator authority check ([e60dfcb](https://github.com/snfx-johaver/Athena/commit/e60dfcbedc47fed9dd3c3ffac0ee9a7047710350))
+
 ## [5.86.0](https://github.com/snfx-johaver/Athena/compare/v5.85.1...v5.86.0) (2026-12-02)
 
 
