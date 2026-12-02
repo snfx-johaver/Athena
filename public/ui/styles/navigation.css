@@ -420,6 +420,23 @@
 }
 
 @media (max-width: 768px) {
+  /* Keep fixed controls viewport-bound, not inside the blurred header. */
+  .snfx-nav-shell,
+  #nav.snfx-nav-shell {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .snfx-nav-shell::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    pointer-events: none;
+  }
+
   .snfx-nav-shell {
     min-height: 76px;
     padding:
@@ -440,12 +457,13 @@
 
   .snfx-nav-controls {
     position: fixed;
-    top: calc(100dvh - 70px - env(safe-area-inset-bottom, 0px));
-    right: 12px;
-    bottom: auto;
+    top: auto;
+    right: calc(12px + env(safe-area-inset-right, 0px));
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     z-index: 9999;
     gap: 5px;
-    flex-wrap: wrap;
+    flex-direction: column;
+    flex-wrap: nowrap;
     justify-content: center;
     max-width: calc(100vw - 24px);
     margin: 0;

@@ -24,6 +24,12 @@
   height: 176px;
 }
 
+@media (max-width: 768px) {
+  .frost-orb.frost-hologram-mounted {
+    max-width: calc(100vw - 100px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+  }
+}
+
 .frost-orb.frost-hologram-mounted .frost-mute-btn {
   left: calc(100% + 2px);
 }
