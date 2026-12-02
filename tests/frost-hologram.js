@@ -52,7 +52,7 @@ check('text submission uses working avatar hooks without mounting a legacy rende
     'Removing the real bridge must reproduce the production submission failure');
 });
 
-function fixture(threeFactory) {
+function fixture(threeFactory, presentation) {
   const observers = [];
   const listeners = new Map();
   const frames = new Map();
@@ -79,7 +79,7 @@ function fixture(threeFactory) {
         return child;
       },
       remove() { this.isConnected = false; },
-      getBoundingClientRect: () => ({ width: 800, height: 64 }),
+      getBoundingClientRect: () => ({ left: 0, top: 0, width: 800, height: 64 }),
     };
   }
   class Observer {
@@ -104,13 +104,18 @@ function fixture(threeFactory) {
     addEventListener: name => listeners.set(name, true),
     removeEventListener: name => listeners.delete(name),
   };
+  const window = {
+    matchMedia: () => motion, devicePixelRatio: 2, SNFXInstancePresentation: presentation,
+    addEventListener: (name, callback) => listeners.set(`window:${name}`, callback),
+    removeEventListener: name => listeners.delete(`window:${name}`),
+  };
   const motion = {
     matches: false,
     addEventListener: name => listeners.set(`motion:${name}`, true),
     removeEventListener: name => listeners.delete(`motion:${name}`),
   };
   const context = {
-    document, window: { matchMedia: () => motion, devicePixelRatio: 2 },
+    document, window,
     ResizeObserver: Observer, IntersectionObserver: Observer, MutationObserver: Observer,
     Float32Array, performance: { now: () => 100 },
     requestAnimationFrame: callback => { frames.set(++nextFrame, callback); return nextFrame; },
@@ -122,6 +127,7 @@ function fixture(threeFactory) {
     '\nglobalThis.api = { normalizeLevel, interpolateFrequencyBands, smoothLevel, smoothState, invitationAvailable, hologramBounds, presentationMode, avatarStyle, avatarColor, avatarOutput, hasRenderedAvatar, mountFrostHologram };',
   context, { importModuleDynamically() { imports++; return Promise.reject(new Error('offline fallback')); } });
   return { ...context.api, document, motion, panel, orb, icon, status, observers, listeners, frames,
+    window,
     tick(now) { const callbacks = [...frames.values()]; frames.clear(); callbacks.forEach(callback => callback(now)); },
     imports: () => imports };
 }
@@ -189,7 +195,7 @@ check('GPU readiness requires visible avatar pixels, not only a successful rende
     'An explicit framebuffer must still reject truly transparent shader output');
 });
 check('GPU draws and verifies the same unblended target, copies it once, and releases both passes', () => {
-  function gpuFixture(alpha) {
+  function gpuFixture(alpha, presentation) {
     const trace = [], disposed = [];
     let currentTarget = null, targetFrame = false;
     const g = fixture(element => ({
@@ -246,7 +252,7 @@ check('GPU draws and verifies the same unblended target, copies it once, and rel
       Mesh: class { constructor(geometry, material) { Object.assign(this, { geometry, material }); } },
       Vector2: class { set(x, y) { Object.assign(this, { x, y }); } },
       Color: class { setRGB() { return this; } },
-    }));
+    }), presentation);
     let target;
     const handle = g.mountFrostHologram({ panel: g.panel, readState: () => ({ name: 'idle' }), isIdleStatus: () => true });
     return { g, handle, trace, disposed };
@@ -257,6 +263,21 @@ check('GPU draws and verifies the same unblended target, copies it once, and rel
   assert.equal(visible.g.orb.children[0].classList.contains('frost-hologram-ready'), true);
   visible.handle.dispose();
   assert.deepEqual(visible.disposed.sort(), ['context', 'copy', 'geometry', 'renderer', 'shader', 'target']);
+  const geo = gpuFixture(255, { theme: { id: 'geocities' } });
+  geo.g.tick(100);
+  const root = geo.g.orb.children[0].children[1].children[0];
+  const wire = root.children[0], eye = root.children[3].children[0];
+  const initialWire = wire.attributes.d;
+  assert.equal(geo.g.orb.children[0].classList.contains('frost-hologram-ready'), true);
+  geo.g.listeners.get('window:pointermove')({ clientX: 799, clientY: 32 });
+  geo.g.tick(200);
+  assert.notEqual(wire.attributes.d, initialWire, 'paperclip bends after GPU readiness');
+  assert.equal(eye.children[1].attributes.cx, '0.045', 'pupils track after GPU readiness');
+  assert.equal(eye.attributes.transform, 'scale(1 .08)');
+  geo.g.tick(400);
+  geo.g.tick(500);
+  assert.equal(eye.attributes.transform, '', 'blink completes after GPU readiness');
+  geo.handle.dispose();
   const transparent = gpuFixture(0);
   for (const time of [100, 200, 300]) transparent.g.tick(time);
   assert.equal(transparent.g.orb.children[0].classList.contains('frost-hologram-ready'), false);
@@ -664,8 +685,14 @@ check('themes change only center icon and colors while retaining shared animatio
   for (const theme of listThemes()) {
     const style = f.avatarStyle({ theme });
     assert.equal(style.icon, expectedIcons[theme.id], theme.id);
+    assert.equal(style.geocities, theme.id === 'geocities', `${theme.id} paperclip gating`);
     if (theme.id !== 'frost') assert.equal(style.idle, theme.colors.dark.accent);
   }
+  assert.match(source, /uniform float uGeo;/);
+  assert.match(source, /pixelPoint = floor\(point\*72\.\)\/72\./);
+  assert.match(source, /paperclipRoot\.setAttribute\('transform'/);
+  assert.match(source, /window\.addEventListener\?\.\('pointermove', trackPointer/);
+  assert.match(css, /\.frost-hologram-geocities \.frost-hologram-paperclip/);
   assert.match(source, /window\.addEventListener\?\.\('snfx:instance-presentation', syncAvatarStyle\)/);
   assert.match(source, /const height = uniforms\.uBars\.value\[index\]/);
   const failure = source.slice(source.indexOf('  function fail(error)'), source.indexOf('  function contextLost'));
@@ -675,6 +702,40 @@ check('themes change only center icon and colors while retaining shared animatio
   assert.equal(f.avatarStyle({ theme: { id: 'space' } }).idle, '#098cff');
   assert.deepEqual(Array.from(f.avatarColor(f.avatarStyle(), 'idle')), [.035, .55, 1]);
   assert.deepEqual(Array.from(f.avatarColor(f.avatarStyle(), 'working')), [.65, .18, 1]);
+});
+check('GeoCities alone gets the animated paperclip overlay and pointer-tracking eyes', () => {
+  const g = fixture(undefined, { theme: { id: 'geocities' } });
+  const handle = g.mountFrostHologram({
+    panel: g.panel, readState: () => ({ name: 'idle', muted: true }), isIdleStatus: () => true,
+  });
+  const host = g.orb.children[0];
+  const paperclip = host.children.find(node => node.classList.contains('frost-hologram-paperclip'));
+  const root = paperclip.children[0];
+  const wire = root.children.find(node => node.attributes['data-hologram-part'] === 'paperclip-wire');
+  const eyes = root.children.filter(node => node.children.some(child => child.children.some(grandchild => grandchild.attributes.r === '.035')));
+  assert.equal(host.classList.contains('frost-hologram-geocities'), true);
+  assert.equal(eyes.length, 2);
+  g.listeners.get('window:pointermove')({ clientX: 799, clientY: 32 });
+  g.tick(100);
+  assert.match(wire.attributes.d, /^M -0\.16 -0\.31/);
+  assert.equal(eyes[0].children[0].attributes.transform, 'scale(1 .08)', 'the eyes blink while the avatar animates');
+  assert.equal(eyes[0].children[0].children[1].attributes.cx, '0.045', 'pupils follow the pointer');
+  assert.notEqual(wire.attributes.d, '', 'the paperclip wire remains rendered');
+  handle.dispose();
+
+  const other = fixture(undefined, { theme: { id: 'space' } });
+  const otherHandle = other.mountFrostHologram({
+    panel: other.panel, readState: () => ({ name: 'idle', muted: true }), isIdleStatus: () => true,
+  });
+  const otherHost = other.orb.children[0];
+  assert.equal(otherHost.classList.contains('frost-hologram-geocities'), false);
+  assert.equal(otherHost.children[1].classList.contains('frost-hologram-paperclip'), true);
+  other.tick(100);
+  const otherStage = otherHost.children[0].children.find(node => node.attributes.filter).children;
+  const otherParticle = otherStage.find(node => node.attributes['data-hologram-part'] === 'particle');
+  assert.equal(otherParticle.children[0].attributes.visibility, '');
+  assert.equal(otherParticle.children[2].attributes.visibility, 'hidden');
+  otherHandle.dispose();
 });
 check('software avatar keeps its core geometry steady while following measured bands', () => {
   const g = fixture();

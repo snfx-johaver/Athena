@@ -27,7 +27,7 @@ import { VoiceController } from './VoiceController.js?v=117';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=20';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
-import { mountFrostHologram } from './hologram.js?v=26';
+import { mountFrostHologram } from './hologram.js?v=27';
 
 initializeVisualMode();
 

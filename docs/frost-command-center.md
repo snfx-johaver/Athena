@@ -35,6 +35,9 @@ The Netscape/800x600 badge is decorative nostalgia, not a browser or viewport
 requirement. The homepage fox is a deliberately low-color, pixelated animated
 GIF. Reduced motion and Eco visuals show its still frame and stop the
 decorative marquee.
+In GeoCities, Frost's hologram uses a paperclip character with blinking eyes
+that follow the pointer, bending motion and pixel-style particles. The shared
+spinning rings and voice response remain; other themes retain their artwork.
 
 ## Chat, Agent and Code experiences
 

@@ -18,6 +18,7 @@ uniform float uListening;
 uniform float uSpeaking;
 uniform float uError;
 uniform float uInvite;
+uniform float uGeo;
 uniform vec3 uIdleColor;
 uniform vec3 uWorkingColor;
 uniform vec3 uSpeakingColor;
@@ -94,8 +95,8 @@ void main() {
     }
   float snow = light(edge,.014);
   float glow = light(edge,.055+uLevel*.025)*(.48+uLevel*.9+uListening*.12+uProcessing*.4+invitationPulse*.65);
-  vec3 color = white*snow*(.9+uLevel*.6)+ice*glow;
-  color += ice*facet*(.14+uLevel*.25);
+  vec3 color = (white*snow*(.9+uLevel*.6)+ice*glow)*(1.-uGeo);
+  color += ice*facet*(.14+uLevel*.25)*(1.-uGeo);
 
   float shellRadius = .665;
   float rim = light(abs(radius-shellRadius),.012);
@@ -159,11 +160,13 @@ void main() {
     float glint = .55+.75*pow(sin(index*5.+uTime*1.4)*.5+.5,8.);
     float distance = length(p-point);
     float brightness = life*(glint+uLevel*.4+uProcessing*.65);
-    color += white*light(distance,.027+mod(index,3.)*.006)*brightness;
-    color += ice*light(distance,.08)*brightness*.4;
+    vec2 pixelPoint = floor(point*72.)/72.;
+    float pixel = step(abs(p.x-pixelPoint.x),.028)*step(abs(p.y-pixelPoint.y),.028);
+    color += white*mix(light(distance,.027+mod(index,3.)*.006),pixel,uGeo)*brightness;
+    color += ice*light(distance,.08)*brightness*.4*(1.-uGeo);
     vec2 tangent = normalize(vec2(-sin(phase)*reach,cos(phase)*.36));
     float streak = segment(p,point,point-tangent*(.02+uProcessing*.09));
-    color += ice*light(streak,.012)*brightness*(.25+uProcessing*.4);
+    color += ice*light(streak,.012)*brightness*(.25+uProcessing*.4)*(1.-uGeo);
   }
 
   // Mirrored measured frequency bands; callback-only callers use amplitude history.
@@ -259,6 +262,7 @@ export function avatarStyle(presentation) {
   const colors = theme?.colors?.dark || {};
   return {
     icon: icons[theme?.icons?.center] || 0,
+    geocities: theme?.id === 'geocities',
     idle: theme?.id && theme.id !== 'frost' ? presentation.accentColor || colors.accent || '#098cff' : '#098cff',
     working: theme?.id && theme.id !== 'frost' ? colors.accent2 || '#a62eff' : '#a62eff',
     speaking: theme?.id && theme.id !== 'frost' ? colors.accent3 || '#ff0e18' : '#ff0e18',
@@ -406,17 +410,52 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   svgNode('circle', { r: '.12', fill: glintFill, stroke: 'none', opacity: '.8' }, stage);
   const particles = Array.from({ length: 42 }, (_, index) => {
     const node = svgNode('g', { 'data-hologram-part': 'particle' }, stage);
-    svgNode('circle', { r: .08 + index % 3 * .006, fill: glintFill, stroke: 'none' }, node);
+    const circle = svgNode('circle', { r: .08 + index % 3 * .006, fill: glintFill, stroke: 'none' }, node);
     const streak = svgNode('path', { 'stroke-width': '.008', opacity: '.45' }, node);
-    return { node, streak };
+    const pixel = svgNode('rect', { x: '-.028', y: '-.028', width: '.056', height: '.056',
+      fill: 'currentColor', stroke: 'none', visibility: 'hidden' }, node);
+    return { node, circle, streak, pixel };
   });
   const spectrum = svgNode('g', { 'data-hologram-part': 'spectrum', 'stroke-width': '.012', stroke: '#fff' }, stage);
   const bars = Array.from({ length: 24 }, () => [-1, 1].map(() => svgNode('path', {}, spectrum)));
   let fallbackReach = 1, fallbackBarEnd = 2.32;
   host.appendChild(fallback);
+  const paperclip = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  paperclip.setAttribute('viewBox', '-0.6 -0.58 1.2 1.2');
+  paperclip.classList.add('frost-hologram-paperclip');
+  paperclip.setAttribute('aria-hidden', 'true');
+  const clipNode = (name, attributes, parent = paperclip) => {
+    const node = document.createElementNS('http://www.w3.org/2000/svg', name);
+    for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value);
+    parent.appendChild(node);
+    return node;
+  };
+  const paperclipRoot = clipNode('g', { 'data-hologram-part': 'paperclip' });
+  const paperclipBody = clipNode('path', {
+    fill: 'none', stroke: '#778696', 'stroke-width': '.07', 'stroke-linecap': 'round',
+    'stroke-linejoin': 'round', 'data-hologram-part': 'paperclip-wire',
+  }, paperclipRoot);
+  clipNode('path', {
+    fill: 'none', stroke: '#e7eef6', 'stroke-width': '.022', 'stroke-linecap': 'round',
+    'stroke-linejoin': 'round', opacity: '.95', 'data-hologram-part': 'paperclip-highlight',
+  }, paperclipRoot);
+  const paperclipHighlight = paperclipRoot.children[1];
+  const eyes = [-.12, .12].map(x => {
+    clipNode('path', {
+      d: `M${x - .09} -.455 Q${x} -.51 ${x + .09} -.455`,
+      fill: 'none', stroke: '#283747', 'stroke-width': '.025', 'stroke-linecap': 'round',
+    }, paperclipRoot);
+    const group = clipNode('g', { transform: `translate(${x} -.36)` }, paperclipRoot);
+    const eyeball = clipNode('g', {}, group);
+    clipNode('ellipse', { cx: 0, cy: 0, rx: '.09', ry: '.075', fill: '#fff', stroke: '#536477', 'stroke-width': '.018' }, eyeball);
+    const pupil = clipNode('circle', { cx: 0, cy: 0, r: '.035', fill: '#101b2c' }, eyeball);
+    const highlight = clipNode('circle', { cx: '-.009', cy: '-.012', r: '.01', fill: '#fff' }, eyeball);
+    return { eyeball, pupil, highlight };
+  });
+  host.appendChild(paperclip);
   const stylesheet = document.createElement('link');
   stylesheet.rel = 'stylesheet';
-  stylesheet.href = '/ui/styles/frost-hologram.css?v=16';
+  stylesheet.href = '/ui/styles/frost-hologram.css?v=17';
   stylesheet.onerror = () => dispose();
   document.head.appendChild(stylesheet);
   orb.appendChild(host);
@@ -432,11 +471,13 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     uSize: { value: null }, uTime: { value: 0 }, uLevel: { value: 0 },
     uProcessing: { value: 0 }, uListening: { value: 0 }, uSpeaking: { value: 0 }, uError: { value: 0 },
     uInvite: { value: 0 },
+    uGeo: { value: 0 },
     uBars: { value: new Float32Array(24) },
     uIdleColor: { value: null }, uWorkingColor: { value: null }, uSpeakingColor: { value: null },
     uIcon: { value: 0 },
   };
   let visualStyle;
+  let pointer = null;
   const centerPaths = [
     '',
     'M0-24L7-10L24 0L7 10L0 24L-7 10L-24 0L-7-10Z',
@@ -447,10 +488,13 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     if (disposed) return;
     visualStyle = avatarStyle(window.SNFXInstancePresentation);
     uniforms.uIcon.value = visualStyle.icon;
+    uniforms.uGeo.value = visualStyle.geocities ? 1 : 0;
+    host.classList.toggle('frost-hologram-geocities', visualStyle.geocities);
     uniforms.uIdleColor.value?.setRGB(...avatarColor(visualStyle, 'idle'));
     uniforms.uWorkingColor.value?.setRGB(...avatarColor(visualStyle, 'working'));
     uniforms.uSpeakingColor.value?.setRGB(...avatarColor(visualStyle, 'speaking'));
-    for (let arm = 0; arm < 6; arm++) crystal.children[arm].style.visibility = visualStyle.icon ? 'hidden' : '';
+    for (let arm = 0; arm < 6; arm++) crystal.children[arm].style.visibility =
+      visualStyle.icon || visualStyle.geocities ? 'hidden' : '';
     themeCenter.setAttribute('d', centerPaths[visualStyle.icon]);
   }
   syncAvatarStyle();
@@ -486,14 +530,23 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
       glint.setAttribute('cx', Math.cos(angle) * 1.72 * fallbackReach);
       glint.setAttribute('cy', Math.sin(angle) * (.38 + index * .07));
     });
-    particles.forEach(({ node, streak }, index) => {
+    particles.forEach(({ node, circle, streak, pixel }, index) => {
       const angle = index * 2.39996 + time * (.13 + index % 3 * .045);
       const drift = (index * .618 + time * .045) % 1;
       const radius = .73 + drift * 1.45;
       const life = Math.min(1, drift / .15) * Math.min(1, (1 - drift) / .25);
       const glint = .55 + .75 * Math.pow(Math.sin(index * 5 + time * 1.4) * .5 + .5, 8);
-      node.setAttribute('transform', `translate(${Math.cos(angle) * fallbackReach * radius} ${Math.sin(angle) * .36 * radius})`);
-      node.setAttribute('opacity', Math.min(1, life * (glint + level * .4 + uniforms.uProcessing.value * .65)));
+      const x = Math.cos(angle) * fallbackReach * radius;
+      const y = Math.sin(angle) * .36 * radius;
+      const px = visualStyle.geocities ? Math.floor(x * 72) / 72 : x;
+      const py = visualStyle.geocities ? Math.floor(y * 72) / 72 : y;
+      node.setAttribute('transform', `translate(${px} ${py})`);
+      const brightness = Math.min(1, life * (glint + level * .4 + uniforms.uProcessing.value * .65));
+      node.setAttribute('opacity', brightness);
+      circle.setAttribute('visibility', visualStyle.geocities ? 'hidden' : '');
+      streak.setAttribute('visibility', visualStyle.geocities ? 'hidden' : '');
+      pixel.setAttribute('visibility', visualStyle.geocities ? '' : 'hidden');
+      if (visualStyle.geocities) pixel.setAttribute('opacity', brightness);
       const trail = .02 + uniforms.uProcessing.value * .09;
       const tx = -Math.sin(angle) * fallbackReach, ty = Math.cos(angle) * .36;
       const length = Math.hypot(tx, ty);
@@ -507,6 +560,31 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
       bar.setAttribute('d', `M${x} ${-height}V${height}`);
       bar.setAttribute('opacity', Math.min(1, Math.max(0, (height - .001) / .014)) * Math.sqrt(taper));
     }));
+  }
+
+  function drawPaperclip() {
+    if (!visualStyle.geocities) return;
+    const rect = host.getBoundingClientRect();
+    const gazeX = pointer ? Math.max(-1, Math.min(1, (pointer.x - rect.left - rect.width / 2) / Math.max(1, rect.height))) : 0;
+    const gazeY = pointer ? Math.max(-1, Math.min(1, (pointer.y - rect.top - rect.height / 2) / Math.max(1, rect.height))) : 0;
+    const sway = Math.sin(elapsed * 1.4);
+    const bend = Math.max(-.07, Math.min(.07, gazeX * .035 + sway * .018 + level * .025));
+    const leftTop = -.29 + bend, leftBottom = -.29 - bend;
+    const rightTop = .29 + bend, rightBottom = .29 - bend;
+    const wirePath = `M -0.16 -0.31 C ${leftTop} -0.36 ${leftTop} -0.26 ${leftTop} -0.17 L ${leftBottom} 0.27 C ${leftBottom} 0.47 ${rightBottom} 0.47 ${rightBottom} 0.27 L ${rightTop} -0.2 C ${rightTop} -0.36 0.12 -0.36 0.12 -0.2 V 0.2 C 0.12 0.32 -0.12 0.32 -0.12 0.2 V -0.12`;
+    paperclipBody.setAttribute('d', wirePath);
+    paperclipHighlight.setAttribute('d', wirePath);
+    paperclipRoot.setAttribute('transform', `rotate(${gazeX * 4 + sway * 2 + level * 2}) scale(.7 1)`);
+    const blinkPhase = elapsed % 3.7;
+    const blink = blinkPhase < .12 || (blinkPhase > .18 && blinkPhase < .25);
+    eyes.forEach(({ eyeball, pupil, highlight }) => {
+      eyeball.setAttribute('transform', blink ? 'scale(1 .08)' : '');
+      const x = gazeX * .045, y = gazeY * .035;
+      pupil.setAttribute('cx', x.toFixed(3));
+      pupil.setAttribute('cy', y.toFixed(3));
+      highlight.setAttribute('cx', (x - .009).toFixed(3));
+      highlight.setAttribute('cy', (y - .012).toFixed(3));
+    });
   }
 
   function resize() {
@@ -574,6 +652,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     uniforms.uLevel.value = level;
     uniforms.uError.value = Math.max(0, 1-(now-errorAt)/900);
     status.classList.toggle('frost-hologram-idle-label', isIdleStatus());
+    drawPaperclip();
     drawFallback();
     if (!renderer) {
       frame = requestAnimationFrame(draw);
@@ -641,6 +720,10 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     event.preventDefault();
     fail();
   }
+  function trackPointer(event) {
+    if (!visualStyle.geocities) return;
+    pointer = { x: event.clientX, y: event.clientY };
+  }
 
   const resizeObserver = new ResizeObserver(() => { resize(); wake(); });
   resizeObserver.observe(orb);
@@ -661,6 +744,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
   });
   removalObserver.observe(document.body, { childList: true, subtree: true });
   document.addEventListener('visibilitychange', wake);
+  window.addEventListener?.('pointermove', trackPointer, { passive: true });
   resize();
   wake();
 
@@ -715,6 +799,7 @@ export function mountFrostHologram({ panel, readState, isIdleStatus, readAudio, 
     mutations.disconnect();
     removalObserver.disconnect();
     document.removeEventListener('visibilitychange', wake);
+    window.removeEventListener?.('pointermove', trackPointer);
     window.removeEventListener?.('snfx:instance-presentation', syncAvatarStyle);
     canvas?.removeEventListener('webglcontextlost', contextLost);
     releaseWebGL();
