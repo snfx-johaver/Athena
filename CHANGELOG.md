@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.90.0](https://github.com/snfx-johaver/Athena/compare/v5.89.0...v5.90.0) (2026-12-02)
+
+
+### Added
+
+* **tubeqr:** add Imgflip meme generator tab ([#499](https://github.com/snfx-johaver/Athena/issues/499)) ([6ab6dc8](https://github.com/snfx-johaver/Athena/commit/6ab6dc8b3c11e9f9d1393b2acbcf8c2746b4cb70))
+
+
+### Fixed
+
+* **tubeqr:** preserve meme caption selection and readable thumbnails ([#500](https://github.com/snfx-johaver/Athena/issues/500)) ([d464f1b](https://github.com/snfx-johaver/Athena/commit/d464f1bf46d56f4d83600dcf9e01d7d98fa2a190))
+
 ## [5.89.0](https://github.com/snfx-johaver/Athena/compare/v5.88.0...v5.89.0) (2026-12-02)
 
 
