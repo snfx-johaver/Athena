@@ -2086,7 +2086,7 @@
   async function openPageImagePicker(pageId) {
     const page = getPageData().find(item => item.id === pageId);
     if (!page) return;
-    const { enhanceFrostDialog } = await import('/js/frost/dialogWindow.js?v=1');
+    const { enhanceFrostDialog } = await import('/js/frost/dialogWindow.js?v=2');
     const dialog = document.createElement('dialog');
     dialog.className = 'page-image-dialog';
     const title = 'Menu image - ' + page.label;

@@ -510,7 +510,7 @@ test('router accepts verified native owner authority without a fabricated browse
 function browser() {
   const dom = fixtureDom();
   const read = file => fs.readFileSync(path.join(__dirname, '..', 'public', 'js', file), 'utf8');
-  const source = (read('frost/widgetIcons.js') + '\n' + read('frost/dialogWindow.js') + '\n' + read('communication/providerIcon.js') + '\n' + read('communication/contacts.js'))
+  const source = (read('frost/widgetIcons.js') + '\n' + read('frost/resizeIcon.js') + '\n' + read('frost/dialogWindow.js') + '\n' + read('communication/providerIcon.js') + '\n' + read('communication/contacts.js'))
     .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
   const globals = { CommunicationContactsConfig: require('../public/js/communication/contactsConfig') };
   return { ...dom, ...new Function('document', 'window', 'globalThis', source + '\nreturn {createContactsView,filterContacts};')(dom.document, dom.globals.window, globals) };
@@ -526,7 +526,7 @@ test('advanced search supports provider/account filters, field predicates, exclu
   assert.equal(filterContacts(rows, { accountId: 'a', query: 'Work' }).length, 0);
   assert.equal(filterContacts(rows, { sort: 'name', direction: -1 })[0].contact.id, '2');
 });
-test('Contacts pages use the exact size menu, page globally sorted provider results and reset or clamp after changes', async () => {
+test('Contacts scroll through globally sorted provider results without refetching', async () => {
   const dom = browser(), calls = [];
   const account = { id: 'g', provider: 'google', label: 'Google', capabilities: capabilities('google') };
   let contacts = Array.from({ length: 215 }, (_, index) => contact(String(index + 1), '"r"', { givenName: `Contact ${index + 1}` })).reverse();
@@ -538,46 +538,31 @@ test('Contacts pages use the exact size menu, page globally sorted provider resu
   } });
   dom.document.body.append(view.element); await view.start();
   const find = label => view.element.querySelectorAll('button').find(button => button.textContent === label || button.getAttribute('aria-label') === label);
-  const size = () => view.element.querySelectorAll('label').find(label => label.querySelector('span')?.textContent === 'Items per page').querySelector('select');
   const visible = () => view.element.querySelector('tbody').children;
-  assert.deepEqual(size().options.map(option => option.value), ['20', '50', '100', '150', '200']);
-  assert.equal(visible().length, 20);
-  assert.equal(visible()[0].children[0].textContent, 'Contact 1', 'sorting applies across provider pages before slicing');
-  assert.equal(find('Previous').disabled, true);
+  assert.equal(visible().length, 50);
+  assert.equal(visible()[0].children[1].textContent, 'Contact 1', 'sorting applies across provider pages before rendering');
   const pageCalls = calls.length;
-  find('Next').fire('click');
-  assert.equal(visible()[0].children[0].textContent, 'Contact 21');
-  find('Previous').fire('click');
-  assert.equal(visible()[0].children[0].textContent, 'Contact 1');
-  for (const count of [50, 100, 150, 200, 20]) {
-    size().value = String(count); size().fire('change');
-    assert.equal(visible().length, count);
-    assert.equal(find('Previous').disabled, true);
-  }
-  for (let page = 1; page < 11; page++) find('Next').fire('click');
-  assert.equal(visible().length, 15);
-  assert.equal(find('Next').disabled, true);
-  assert.match(view.element.textContent, /Showing 201-215 of 215/);
-  assert.match(view.element.textContent, /Page 11 of 11/);
-  assert.equal(calls.length, pageCalls, 'local paging never refetches or mutates provider data');
+  const pane = view.element.querySelector('.communication-contacts__table-scroll');
+  pane.clientHeight = 200; pane.scrollHeight = 600; pane.scrollTop = 500;
+  pane.getBoundingClientRect = () => ({ top: 0 });
+  for (const row of visible()) row.getBoundingClientRect = () => ({ bottom: 60 });
+  pane.fire('scroll');
+  assert.equal(visible().length, 100);
+  assert.equal(visible()[50].children[1].textContent, 'Contact 51');
+  assert.equal(calls.length, pageCalls, 'local scrolling never refetches provider data');
   find('Name').fire('click');
-  assert.equal(visible()[0].children[0].textContent, 'Contact 215');
-  assert.match(view.element.textContent, /Page 1 of 11/, 'changing sort resets the page before slicing');
+  assert.equal(visible()[0].children[1].textContent, 'Contact 215');
   find('Name').fire('click');
   const query = view.element.querySelectorAll('input').find(input => input.type === 'search');
   query.value = '"Contact 215"'; query.fire('input');
   assert.equal(visible().length, 1);
-  assert.equal(find('Previous').disabled, true);
-  assert.match(view.element.textContent, /Page 1 of 1/);
   query.value = 'no-matching-contact'; query.fire('input');
   assert.equal(visible().length, 0);
-  assert.equal(find('Next').disabled, true);
-  assert.match(view.element.textContent, /Showing 0-0 of 0/);
-  query.value = ''; query.fire('input'); find('Next').fire('click');
+  assert.match(view.element.textContent, /0 matching contacts/);
+  query.value = ''; query.fire('input');
   contacts = contacts.slice(-3);
   find('Refresh').fire('click'); await settle();
   assert.equal(visible().length, 3);
-  assert.match(view.element.textContent, /Page 1 of 1/);
   view.clear(); assert.equal(view.element.textContent, '');
 });
 test('Contacts advanced sorting supports two fields, independent directions, missing values last and synchronized headers', async () => {
@@ -594,7 +579,7 @@ test('Contacts advanced sorting supports two fields, independent directions, mis
   dom.document.body.append(view.element); await view.start();
   const field = label => view.element.querySelectorAll('label').find(node => node.querySelector('span')?.textContent === label).querySelector('select');
   const change = (label, value) => { const input = field(label); input.value = value; input.fire('change'); };
-  const names = () => view.element.querySelector('tbody').children.map(row => row.children[0].textContent);
+  const names = () => view.element.querySelector('tbody').children.map(row => row.children[1].textContent);
   assert(view.element.querySelectorAll('summary').some(node => node.textContent === 'Advanced sorting'));
   change('Sort by', 'company');
   change('Then by', 'givenName'); change('Then direction', '-1');
@@ -606,6 +591,72 @@ test('Contacts advanced sorting supports two fields, independent directions, mis
   assert.equal(field('Sort direction').value, '1');
   assert.deepEqual(names(), ['Grace', 'Ada', 'Zed', 'Bea']);
   assert.equal(view.element.querySelectorAll('th').find(cell => cell.textContent === 'Company').getAttribute('aria-sort'), 'ascending');
+  view.stop();
+});
+test('contact cells open a fresh read-only viewer including fields outside the editor capabilities', async () => {
+  const dom = browser(), calls = [];
+  const account = { id: 'm', provider: 'microsoft', label: 'Personal', capabilities: capabilities('microsoft') };
+  const item = contact('one', '"r"', { givenName: 'Ada', notes: 'All details', company: 'Engine' });
+  const view = dom.createContactsView({ document: dom.document, request: async body => {
+    calls.push(body);
+    if (body.operation === 'accounts') return { accounts: [account] };
+    if (body.operation === 'get') return { contact: item };
+    return { contacts: [item], continuation: '' };
+  } });
+  dom.document.body.append(view.element); await view.start();
+  dom.button(view.element, 'Open Ada: Name Ada').fire('click'); await settle();
+  assert.equal(calls.filter(item => item.operation === 'get').length, 1);
+  assert.match(view.element.querySelector('[role="dialog"]').textContent, /All details/);
+  assert.match(view.element.querySelector('[role="dialog"]').textContent, /Engine/);
+  view.stop();
+});
+test('bulk delete stops at an uncertain result and never attempts later selected contacts', async () => {
+  const dom = browser(), calls = [];
+  const account = { id: 'a', provider: 'apple', label: 'Personal', capabilities: capabilities('apple') };
+  const contacts = ['Ada', 'Bea', 'Cora'].map((name, index) => contact('c' + index, '"r"', { givenName: name }));
+  const view = dom.createContactsView({ document: dom.document, randomUUID: () => 'request-one', request: async body => {
+    calls.push(body);
+    if (body.operation === 'accounts') return { accounts: [account] };
+    if (body.operation === 'list') return { contacts, continuation: '' };
+    if (body.operation === 'delete') return { confirmed: body.contactId === 'c0', status: 'uncertain', requestId: body.requestId };
+    throw new Error('Unexpected request');
+  } });
+  dom.document.body.append(view.element); await view.start();
+  const all = view.element.querySelector('[aria-label="Select all matching contacts"]'); all.checked = true; all.fire('change');
+  dom.button(view.element, 'Delete selected contacts').fire('click');
+  assert.equal(calls.filter(call => call.operation === 'delete').length, 0);
+  view.element.querySelectorAll('button').find(button => button.textContent === 'Delete selected permanently').fire('click'); await settle();
+  assert.deepEqual(calls.filter(call => call.operation === 'delete').map(call => call.contactId), ['c0', 'c1']);
+  assert.match(view.element.textContent, /not confirmed.*Remaining contacts were not attempted/);
+  view.stop();
+});
+test('bulk move reviews every mapping before committing and stops after an unconfirmed move', async () => {
+  const dom = browser(), calls = [];
+  const source = { id: 'a', provider: 'apple', label: 'Personal', capabilities: capabilities('apple') };
+  const destination = { id: 'b', provider: 'microsoft', label: 'Other', capabilities: capabilities('microsoft') };
+  const contacts = ['Ada', 'Bea', 'Cora'].map((name, index) => contact('c' + index, '"r"', { givenName: name }));
+  const view = dom.createContactsView({ document: dom.document, request: async body => {
+    calls.push(body);
+    if (body.operation === 'accounts') return { accounts: [source, destination] };
+    if (body.operation === 'list') return { contacts: body.accountId === 'a' ? contacts : [], continuation: '' };
+    if (body.operation === 'transfer-plan') return { planId: body.contactId, issues: [{ field: 'notes', reason: 'Unsupported', value: 'Example' }],
+      capabilities: destination.capabilities };
+    if (body.operation === 'transfer-commit') return { confirmed: body.planId === 'c0', status: 'uncertain', requestId: body.planId };
+    throw new Error('Unexpected request');
+  } });
+  dom.document.body.append(view.element); await view.start();
+  const all = view.element.querySelector('[aria-label="Select all matching contacts"]'); all.checked = true; all.fire('change');
+  dom.button(view.element, 'Move selected contacts').fire('click');
+  view.element.querySelectorAll('button').find(button => button.textContent === 'Review fields').fire('click'); await settle();
+  const panel = view.element.querySelector('[role="dialog"]');
+  const commit = panel.querySelectorAll('button').find(button => button.textContent === 'Move contact');
+  const consent = panel.querySelectorAll('input').find(input => input.type === 'checkbox'); consent.checked = true;
+  commit.fire('click'); await settle();
+  assert.equal(calls.filter(call => call.operation === 'transfer-commit').length, 0);
+  for (const choice of panel.querySelectorAll('select')) { choice.value = 'discard'; choice.fire('change'); }
+  commit.fire('click'); await settle();
+  assert.deepEqual(calls.filter(call => call.operation === 'transfer-commit').map(call => call.planId), ['c0', 'c1']);
+  assert.match(view.element.textContent, /remaining contacts were not attempted/i);
   view.stop();
 });
 test('shared browser view uses injected widget transport, provider-specific editor and does not retry uncertain submissions', async () => {
@@ -746,7 +797,7 @@ test('Contacts columns resize, hide, reorder and save as an account default; fai
   assert(!configs.at(-1).columns.some(item => item.key === 'emails'));
   const next = dom.createContactsView({ document: dom.document, request: async body => body.operation === 'accounts' ? { accounts: [account] } : { contacts: [] } });
   next.configure(configs.at(-1)); await next.start();
-  assert.equal(next.element.querySelector('th').textContent, 'Phone');
+  assert.equal(next.element.querySelectorAll('th')[1].textContent, 'Phone');
   dom.button(view.element, 'Columns and layouts').fire('click');
   let layoutPanel = view.element.querySelector('[role="dialog"]');
   layoutPanel.querySelectorAll('label').find(item => item.textContent === 'Layout name').querySelector('input').value = 'Compact';
@@ -758,6 +809,6 @@ test('Contacts columns resize, hide, reorder and save as an account default; fai
   layoutPanel.querySelectorAll('button').find(item => item.textContent === 'Use selected layout by default').fire('click'); await settle();
   assert.equal(configs.at(-1).defaultLayoutId, configs.at(-1).savedLayouts[0].id);
   next.configure(configs.at(-1));
-  assert.equal(next.element.querySelector('th').textContent, 'Phone');
+  assert.equal(next.element.querySelectorAll('th')[1].textContent, 'Phone');
   view.clear(); next.clear();
 });

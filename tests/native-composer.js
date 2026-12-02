@@ -269,8 +269,8 @@ async function main() {
   select.replaceChildren(modelOptions[0], modelOptions[2]);
   select.value = 'github-copilot/frontier';
   composer.syncModels();
-  assert.equal(modelPicker.hidden, true, 'A single usable model must not expose a false dropdown choice');
-  assert.equal(panel.querySelector('.frost-single-model').hidden, false);
+  assert.equal(modelPicker.hidden, false, 'Manual keeps its model selector in the switch');
+  assert.equal(panel.querySelector('.frost-single-model').hidden, true);
   composer.setBusy(true);
   assert.equal(manual.disabled, true);
   assert.equal(auto.disabled, true);

@@ -35,7 +35,7 @@ async function checkComposerModes(client) {
     &&document.querySelector('.frost-model-switch button:first-child').getAttribute('aria-pressed')==='true'`,
   'Auto follows the native effective model, not an old manual override');
   assert.equal(await client.evaluate('document.querySelector(".frost-model-picker").hidden'), true);
-  await client.evaluate('document.querySelector(".frost-model-switch button:last-child").click()');
+  await client.evaluate('document.querySelector(".frost-model-switch button:nth-child(2)").click()');
   assert.equal(await client.evaluate('document.querySelector(".frost-model-picker").hidden'), false);
   assert.deepEqual(await client.evaluate(`[...document.querySelector('.frost-model-select').options].filter(option=>!option.hidden).map(option=>option.value)`),
     [model.id, visionModel.id, localModel.id], 'Manual contains every Chat model without a hidden provider filter');
@@ -45,7 +45,7 @@ async function checkComposerModes(client) {
   await client.evaluate('document.querySelector(".frost-model-switch button:first-child").click()');
   await client.wait(`document.querySelector('.frost-model-switch button:first-child').getAttribute('aria-pressed')==='true'`,
     'Auto remains a runtime choice');
-  await client.evaluate('document.querySelector(".frost-model-switch button:last-child").click()');
+  await client.evaluate('document.querySelector(".frost-model-switch button:nth-child(2)").click()');
   assert.equal(await client.evaluate('document.querySelector(".frost-model-select").value'), localModel.id);
   await choose(visionModel.id);
   await client.wait(`document.querySelector('.frost-model-indicator').textContent==='Frontier'
@@ -55,18 +55,18 @@ async function checkComposerModes(client) {
     document.querySelector('.frost-thinking-select').dispatchEvent(new Event('change'))`);
   await client.wait(`!document.querySelector('.frost-thinking-select').disabled`, 'reasoning save confirmed');
   await switchMode(2, 'agent');
-  assert.equal(await client.evaluate('document.querySelector(".frost-model-switch button:last-child").getAttribute("aria-pressed")'), 'true',
+  assert.equal(await client.evaluate('document.querySelector(".frost-model-switch button:nth-child(2)").getAttribute("aria-pressed")'), 'true',
     'Agent preserves the existing shared native model preference');
   assert.equal(await client.evaluate('document.querySelector(".frost-model-select").value'), visionModel.id);
   assert.equal(await client.evaluate('document.querySelector(".frost-thinking-select").hidden'), true);
-  await client.evaluate('document.querySelector(".frost-model-switch button:last-child").click()');
+  await client.evaluate('document.querySelector(".frost-model-switch button:nth-child(2)").click()');
   await choose(localModel.id);
   assert.deepEqual(await client.evaluate('({experience:SNFXFrostChatRouteSelection.experience,model:SNFXFrostChatRouteSelection.model})'),
     { experience: 'agent', model: localModel.id }, 'Agent retains the existing native model-selection route');
   await switchMode(3, 'code');
   assert.equal(await client.evaluate('document.querySelector(".frost-model-switch button:first-child").getAttribute("aria-pressed")'), 'true');
   assert.equal(await client.evaluate('document.querySelector(".frost-model-indicator").textContent'), 'Frontier');
-  await client.evaluate('document.querySelector(".frost-model-switch button:last-child").click()');
+  await client.evaluate('document.querySelector(".frost-model-switch button:nth-child(2)").click()');
   assert.deepEqual(await client.evaluate(`[...document.querySelector('.frost-model-select').options].filter(option=>!option.hidden).map(option=>option.value)`),
     [model.id, visionModel.id], 'Code uses its Code catalogue, not Chat-only entries');
   await choose(visionModel.id);
@@ -170,6 +170,23 @@ async function checkSharingMenuLayout(client, menuKey) {
         })()`);
         assert(controls.every(control => control.fits && control.visible && control.accessible && control.rect.height >= 44),
           `Composer controls at ${theme}/${width}/${scale}: ` + JSON.stringify(controls));
+        const row = await client.evaluate(`(()=>{
+          const box=document.querySelector('.frost-input-box').getBoundingClientRect();
+          const attach=document.querySelector('.frost-attach-btn').getBoundingClientRect();
+          const toggle=document.querySelector('.frost-model-switch').getBoundingClientRect();
+          const picker=document.querySelector('.frost-model-select').getBoundingClientRect();
+          const actions=document.querySelector('.frost-composer-actions').getBoundingClientRect();
+          const thinking=document.querySelector('.frost-thinking-select');
+          return {box:box.toJSON(),attach:attach.toJSON(),toggle:toggle.toJSON(),picker:picker.toJSON(),actions:actions.toJSON(),
+            thinking:thinking.hidden?null:thinking.getBoundingClientRect().toJSON()};
+        })()`);
+        assert(Math.abs((row.attach.top + row.attach.bottom - row.actions.top - row.actions.bottom) / 2) < 1
+          && Math.abs((row.toggle.top + row.toggle.bottom - row.actions.top - row.actions.bottom) / 2) < 1
+          && row.picker.right <= row.actions.left + 1 && row.picker.left >= row.toggle.left,
+        `Model switch must share the icon row without overlap: ${theme}/${width}/${scale} ` + JSON.stringify(row));
+        const nextControl = row.thinking && Math.abs((row.thinking.top + row.thinking.bottom - row.toggle.top - row.toggle.bottom) / 2) < 1 ? row.thinking : row.actions;
+        assert(row.toggle.right >= nextControl.left - 10,
+          `Model switch uses available space before the icons: ${theme}/${width}/${scale} ` + JSON.stringify(row));
         const toggle = await client.evaluate(`(()=>{
           const toggle=document.querySelector('.frost-model-switch'),track=getComputedStyle(toggle,'::after');
           const icon=document.querySelector('.frost-send-btn .frost-control-icon').getBoundingClientRect();

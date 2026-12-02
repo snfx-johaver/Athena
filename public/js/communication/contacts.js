@@ -1,5 +1,5 @@
 import { widgetIconButton } from '../frost/widgetIcons.js?v=6';
-import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=1';
+import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=2';
 import { providerIcon } from './providerIcon.js?v=1';
 import './contactsConfig.js?v=1';
 
@@ -50,17 +50,16 @@ export function createContactsView(options = {}) {
   element.setAttribute('aria-label', 'Contacts');
   let running = false, generation = 0, controller, accounts = [], rows = [], dialog = null, returnFocus = null;
   const search = {}, state = { query: '', field: '', provider: '', accountId: '', sort: 'name', direction: 1,
-    thenSort: '', thenDirection: 1, page: 1, pageSize: 20 };
+    thenSort: '', thenDirection: 1 };
+  const selected = new Set();
+  const rowKey = row => JSON.stringify([row.account.id, row.contact.id]);
+  const writable = row => !row.account.capabilities.requiresStrongEtag || !row.contact.revision.startsWith('W/');
   const { columns: columnCatalog, defaultColumns, validateContactsConfig } = globalThis.CommunicationContactsConfig;
   let config = { columns: defaultColumns(), savedLayouts: [], defaultLayoutId: '' }, savingLayout = false;
   const controls = doc.createElement('div'), status = doc.createElement('p'), content = doc.createElement('div');
-  const pagination = doc.createElement('nav');
-  pagination.className = 'communication-contacts__pagination';
-  pagination.setAttribute('aria-label', 'Contacts pages');
-  pagination.hidden = true;
   controls.className = 'communication-contacts__toolbar';
   status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
-  element.append(controls, status, content, pagination);
+  element.append(controls, status, content);
   const node = (tag, text, parent) => {
     const result = doc.createElement(tag); if (text !== undefined) result.textContent = text;
     parent?.append(result); return result;
@@ -85,12 +84,16 @@ export function createContactsView(options = {}) {
     if (change) result.addEventListener('change', change);
     return result;
   }
-  const previous = iconButton('Previous', 'previous', pagination, () => { state.page--; render(); });
-  const pageStatus = node('span', '', pagination);
-  pageStatus.setAttribute('role', 'status');
-  pageStatus.setAttribute('aria-live', 'polite');
-  const next = iconButton('Next', 'next', pagination, () => { state.page++; render(); });
-  previous.disabled = true; next.disabled = true;
+  let bulkDelete, bulkMove, selectionStatus;
+  function selectedRows() { return rows.filter(row => selected.has(rowKey(row))); }
+  function updateSelection() {
+    const chosen = selectedRows();
+    if (!selectionStatus) return;
+    selectionStatus.textContent = `${chosen.length} selected`;
+    bulkDelete.disabled = !chosen.length || chosen.some(row => !row.account.capabilities.delete || !writable(row));
+    bulkMove.disabled = !chosen.length || chosen.some(row => !row.account.capabilities.moveSource || !writable(row))
+      || !accounts.some(account => account.capabilities.create && chosen.every(row => row.account.id !== account.id));
+  }
   async function request(body) {
     if (options.request) return options.request(body, { signal: controller?.signal });
     const transport = options.fetch || window.snfxCsrfFetch;
@@ -147,30 +150,35 @@ export function createContactsView(options = {}) {
   function render() {
     content.replaceChildren();
     const filtered = filterContacts(rows, state);
-    const pages = Math.max(1, Math.ceil(filtered.length / state.pageSize));
-    state.page = Math.max(1, Math.min(state.page, pages));
-    const start = (state.page - 1) * state.pageSize, end = Math.min(start + state.pageSize, filtered.length);
-    node('p', `Showing ${filtered.length ? start + 1 : 0}-${end} of ${filtered.length} matching contacts (${rows.length} loaded)`, content);
-    if (!element.contains(pagination)) element.append(pagination);
-    pagination.hidden = false;
-    previous.disabled = state.page === 1; next.disabled = state.page === pages;
-    pageStatus.textContent = `Page ${state.page} of ${pages}`;
+    node('p', `${filtered.length} matching contacts (${rows.length} loaded)`, content);
     for (const key of ['sort', 'direction', 'thenSort', 'thenDirection']) {
       if (search[key]) search[key].value = String(state[key]);
     }
     const scroll = node('div', undefined, content); scroll.className = 'communication-contacts__table-scroll';
+    scroll.tabIndex = 0; scroll.setAttribute('aria-label', 'Contacts list');
+    const letter = node('span', '', scroll); letter.className = 'communication-contacts__letter';
+    letter.setAttribute('aria-hidden', 'true');
     const table = node('table', undefined, scroll), colgroup = node('colgroup', undefined, table);
-    const total = config.columns.reduce((sum, item) => sum + item.width, 112);
+    const total = config.columns.reduce((sum, item) => sum + item.width, 152);
     table.style.width = `max(100%, ${total}px)`;
     const head = node('tr', undefined, node('thead', undefined, table));
     table.className = 'communication-contacts__table';
+    node('col', undefined, colgroup).style.width = '40px';
+    const selectHead = node('th', undefined, head), selectAll = node('input', undefined, selectHead);
+    selectAll.type = 'checkbox'; selectAll.setAttribute('aria-label', 'Select all matching contacts');
+    selectAll.checked = filtered.length > 0 && filtered.every(row => selected.has(rowKey(row)));
+    selectAll.addEventListener('change', () => {
+      for (const row of filtered) selectAll.checked ? selected.add(rowKey(row)) : selected.delete(rowKey(row));
+      for (const box of tbody.querySelectorAll('input')) box.checked = selected.has(box.dataset.key);
+      updateSelection();
+    });
     for (const column of config.columns) {
       const { key, width } = column, title = columnCatalog[key][0], col = node('col', undefined, colgroup);
       col.style.width = `${width}px`;
       const cell = node('th', undefined, head); cell.scope = 'col';
       cell.setAttribute('aria-sort', state.sort === key ? state.direction === 1 ? 'ascending' : 'descending' : 'none');
       button(title, cell, () => {
-        state.direction = state.sort === key ? -state.direction : 1; state.sort = key; state.page = 1; render();
+        state.direction = state.sort === key ? -state.direction : 1; state.sort = key; render();
       });
       const resize = node('span', undefined, cell); resize.className = 'communication-contacts__resize';
       resize.tabIndex = 0; resize.setAttribute('role', 'separator'); resize.setAttribute('aria-orientation', 'vertical');
@@ -179,7 +187,7 @@ export function createContactsView(options = {}) {
       const setWidth = value => {
         column.width = Math.max(48, Math.min(800, Math.round(value)));
         col.style.width = `${column.width}px`;
-        table.style.width = `max(100%, ${config.columns.reduce((sum, item) => sum + item.width, 112)}px)`;
+        table.style.width = `max(100%, ${config.columns.reduce((sum, item) => sum + item.width, 152)}px)`;
         resize.setAttribute('aria-valuenow', String(column.width));
       };
       resize.addEventListener('keydown', event => {
@@ -201,18 +209,30 @@ export function createContactsView(options = {}) {
     node('col', undefined, colgroup).style.width = '112px';
     node('th', 'Actions', head).scope = 'col';
     const tbody = node('tbody', undefined, table);
-    for (const row of filtered.slice(start, end)) {
+    let rendered = 0;
+    function appendBatch() {
+    for (const row of filtered.slice(rendered, rendered + 50)) {
       const tr = node('tr', undefined, tbody), data = row.contact.data;
-      const currentWritable = !row.account.capabilities.requiresStrongEtag || !row.contact.revision.startsWith('W/');
+      const currentWritable = writable(row);
+      tr.dataset.letter = (contactName(row.contact).trim().charAt(0).toLocaleUpperCase() || '#');
+      const checkbox = node('input', undefined, node('td', undefined, tr));
+      checkbox.type = 'checkbox'; checkbox.dataset.key = rowKey(row); checkbox.checked = selected.has(rowKey(row));
+      checkbox.setAttribute('aria-label', 'Select ' + contactName(row.contact) + ' from ' + row.account.label);
+      checkbox.addEventListener('change', () => {
+        checkbox.checked ? selected.add(rowKey(row)) : selected.delete(rowKey(row));
+        selectAll.checked = filtered.length > 0 && filtered.every(item => selected.has(rowKey(item)));
+        updateSelection();
+      });
       for (const { key } of config.columns) {
         const text = key === 'name' ? contactName(row.contact) : key === 'account' ? row.account.label
           : key === 'provider' ? row.account.provider : ['emails', 'phones', 'websites'].includes(key)
             ? (data[key] || []).map(item => item.value).join(', ') : flatten(data[key]);
         const cell = node('td', undefined, tr); cell.title = text;
-        if (key === 'provider') {
-          cell.setAttribute('aria-label', text); cell.append(providerIcon(text, doc));
-          cell.className = 'communication-contacts__provider';
-        } else node('span', text, cell);
+        const open = button('', cell, () => openContact(row, true));
+        open.className = 'communication-contacts__cell';
+        open.setAttribute('aria-label', `Open ${contactName(row.contact)}: ${columnCatalog[key][0]}${text ? ' ' + text : ''}`);
+        if (key === 'provider') open.append(providerIcon(text, doc));
+        else node('span', text, open);
       }
       const actions = node('td', undefined, tr);
       const group = node('div', undefined, actions); group.className = 'communication-contacts__actions';
@@ -223,6 +243,17 @@ export function createContactsView(options = {}) {
         iconButton('Move…', 'compare', group, () => transfer(row));
       }
     }
+    rendered = Math.min(rendered + 50, filtered.length);
+    }
+    appendBatch();
+    letter.textContent = filtered.length ? (contactName(filtered[0].contact).trim().charAt(0).toLocaleUpperCase() || '#') : '';
+    scroll.addEventListener('scroll', () => {
+      if (scroll.scrollTop + scroll.clientHeight >= scroll.scrollHeight - 160 && rendered < filtered.length) appendBatch();
+      const top = scroll.getBoundingClientRect().top;
+      const visible = [...tbody.children].find(tr => tr.getBoundingClientRect().bottom > top + 32);
+      if (visible) letter.textContent = visible.dataset.letter;
+    });
+    updateSelection();
     if (!filtered.length) node('p', 'No contacts match the current filters.', content);
   }
   function toolbar() {
@@ -230,18 +261,15 @@ export function createContactsView(options = {}) {
     const query = node('input'); query.type = 'search'; query.value = state.query;
     query.placeholder = 'Words, "phrase", -exclude, company:example';
     labelled('Search contacts', query, controls);
-    query.addEventListener('input', () => { state.query = query.value; state.page = 1; render(); });
+    query.addEventListener('input', () => { state.query = query.value; render(); });
     search.field = select('Search field', [['', 'All fields'], ...Object.entries(CONTACT_FIELDS)
       .filter(([key]) => accounts.some(account => account.capabilities.fields.includes(key))).map(([key, value]) => [key, value[0]])],
-      controls, () => { state.field = search.field.value; state.page = 1; render(); });
+      controls, () => { state.field = search.field.value; render(); });
     search.provider = select('Provider', [['', 'All providers'], ...[...new Set(accounts.map(account => account.provider))].map(provider => [provider, provider])],
-      controls, () => { state.provider = search.provider.value; state.page = 1; render(); });
+      controls, () => { state.provider = search.provider.value; render(); });
     search.account = select('Account', [['', 'All accounts'], ...accounts.map(account => [account.id, account.label])],
-      controls, () => { state.accountId = search.account.value; state.page = 1; render(); });
+      controls, () => { state.accountId = search.account.value; render(); });
     search.field.value = state.field; search.provider.value = state.provider; search.account.value = state.accountId;
-    search.pageSize = select('Items per page', [20, 50, 100, 150, 200].map(size => [String(size), String(size)]),
-      controls, () => { state.pageSize = Number(search.pageSize.value); state.page = 1; render(); });
-    search.pageSize.value = String(state.pageSize);
     const sorting = node('details', undefined, controls); sorting.className = 'communication-contacts__sorting';
     node('summary', 'Advanced sorting', sorting);
     const sortControls = node('div', undefined, sorting); sortControls.className = 'communication-contacts__sort-fields';
@@ -250,19 +278,23 @@ export function createContactsView(options = {}) {
       .map(([key, value]) => [key, value[0]]), ['account', 'Account'], ['provider', 'Provider']];
     const directions = [['1', 'Ascending (A-Z, 0-9)'], ['-1', 'Descending (Z-A, 9-0)']];
     search.sort = select('Sort by', sortFields, sortControls, () => {
-      state.sort = search.sort.value; state.page = 1; render();
+      state.sort = search.sort.value; render();
     });
     search.direction = select('Sort direction', directions, sortControls, () => {
-      state.direction = Number(search.direction.value); state.page = 1; render();
+      state.direction = Number(search.direction.value); render();
     });
     search.thenSort = select('Then by', [['', 'None'], ...sortFields], sortControls, () => {
-      state.thenSort = search.thenSort.value; state.page = 1; render();
+      state.thenSort = search.thenSort.value; render();
     });
     search.thenDirection = select('Then direction', directions, sortControls, () => {
-      state.thenDirection = Number(search.thenDirection.value); state.page = 1; render();
+      state.thenDirection = Number(search.thenDirection.value); render();
     });
     node('p', 'Missing values sort last. Use Then by to order contacts with the same primary value.', sorting);
     iconButton('Refresh', 'refresh', controls, load);
+    bulkDelete = iconButton('Delete selected contacts', 'trash', controls, () => deleteSelected());
+    bulkMove = iconButton('Move selected contacts', 'compare', controls, () => transfer(selectedRows()));
+    selectionStatus = node('span', '', controls);
+    updateSelection();
     if (accounts.some(account => account.capabilities.create)) iconButton('New contact', 'plus', controls, () => newContact());
     iconButton('Columns and layouts', 'grid', controls, layoutEditor);
     if (typeof options.openAccounts === 'function') iconButton('Manage connections', 'connect', controls, options.openAccounts);
@@ -368,7 +400,11 @@ export function createContactsView(options = {}) {
       accounts = nextAccounts; rows = nextRows;
       toolbar(); render();
       status.textContent = failures.length ? `Incomplete results. ${failures.join(' ')}` : `${rows.length} contacts loaded from ${accounts.length} connected accounts.`;
-    } catch (error) { if (running && current === generation) status.textContent = error.message; }
+      return !failures.length;
+    } catch (error) {
+      if (running && current === generation) status.textContent = error.message;
+      return false;
+    }
   }
   function newContact() {
     const available = accounts.filter(account => account.capabilities.create);
@@ -376,13 +412,33 @@ export function createContactsView(options = {}) {
     const account = select('Destination account', available.map(item => [item.id, item.label]), panel);
     button('Continue', panel, () => editor(accounts.find(item => item.id === account.value), null));
   }
-  async function openContact(row) {
+  async function openContact(row, viewOnly = false) {
     const panel = modal('Loading contact'), message = node('p', 'Reading current revision…', panel), opened = dialog;
     try {
       const result = await request({ operation: 'get', accountId: row.account.id, contactId: row.contact.id });
       if (!running || dialog !== opened) return;
-      editor(row.account, result.contact);
+      if (viewOnly) contactViewer(row.account, result.contact);
+      else editor(row.account, result.contact);
     } catch (error) { if (dialog === opened) message.textContent = error.message; }
+  }
+  function contactViewer(account, contact) {
+    const panel = modal('Contact — ' + contactName(contact));
+    node('p', `${account.label} · ${account.provider}`, panel);
+    const fields = node('dl', undefined, panel); fields.className = 'communication-contacts__viewer';
+    for (const [key, value] of Object.entries(contact.data)) {
+      if (!meaningful(value)) continue;
+      node('dt', CONTACT_FIELDS[key]?.[0] || key, fields);
+      const description = node('dd', undefined, fields);
+      if (Array.isArray(value)) {
+        for (const item of value) node('div', typeof item === 'object'
+          ? Object.entries(item).filter(([, part]) => part).map(([name, part]) => `${name}: ${part}`).join(' · ')
+          : String(item), description);
+      } else description.textContent = typeof value === 'object' ? flatten(value) : String(value);
+    }
+    if (contact.extra?.length) node('p', 'Additional provider data (preserved but not exposed): ' + contact.extra.join(', '), panel);
+    if (account.capabilities.update && (!account.capabilities.requiresStrongEtag || !contact.revision.startsWith('W/'))) {
+      button('Edit contact', panel, () => editor(account, contact));
+    }
   }
   function editor(account, contact) {
     const panel = modal((contact ? 'Contact — ' : 'New contact — ') + account.label), opened = dialog;
@@ -486,67 +542,133 @@ export function createContactsView(options = {}) {
       } catch (error) { if (dialog === opened) message.textContent = `Not confirmed. Do not retry. Request: ${requestId}. ${error.message}`; }
     });
   }
-  function transfer(row) {
+  function deleteSelected() {
+    const chosen = selectedRows();
+    if (!chosen.length || chosen.some(row => !row.account.capabilities.delete || !writable(row))) return;
+    const panel = modal('Delete selected contacts'), opened = dialog;
+    node('p', `Permanently delete ${chosen.length} selected contacts from their respective providers? This cannot be undone.`, panel);
+    const message = node('p', '', panel); message.setAttribute('role', 'status');
+    const confirm = button('Delete selected permanently', panel, async () => {
+      confirm.disabled = true;
+      let completed = 0;
+      for (const row of chosen) {
+        if (!running || dialog !== opened) break;
+        const requestId = (options.randomUUID || (() => globalThis.crypto.randomUUID()))();
+        try {
+          const result = await request({ operation: 'delete', accountId: row.account.id, contactId: row.contact.id,
+            expectedRevision: row.contact.revision, requestId });
+          selected.delete(rowKey(row));
+          if (!result.confirmed) {
+            message.textContent = `${completed} deleted. ${contactName(row.contact)} was not confirmed. Do not retry; check request ${requestId}. Remaining contacts were not attempted.`;
+            status.textContent = message.textContent; render(); return;
+          }
+          completed++;
+          rows = rows.filter(item => rowKey(item) !== rowKey(row));
+        } catch (error) {
+          selected.delete(rowKey(row));
+          message.textContent = `${completed} deleted. ${contactName(row.contact)} was not confirmed. Do not retry; check request ${requestId}. Remaining contacts were not attempted. ${error.message}`;
+          status.textContent = message.textContent; render(); return;
+        }
+      }
+      render();
+      let refreshWarning = '';
+      if (completed === chosen.length && running && dialog === opened) {
+        closeDialog();
+        if (!await load()) refreshWarning = ' Refresh: ' + status.textContent;
+      }
+      if (running) status.textContent = `${completed} of ${chosen.length} selected contacts deleted and verified.${refreshWarning}`;
+    });
+  }
+  function transfer(input) {
+    const chosen = Array.isArray(input) ? input : [input];
+    if (!chosen.length) return;
     const panel = modal('Move contact — destination'), opened = dialog;
     node('p', 'Move creates and verifies the destination before a fresh source check and source deletion. Google requires an additional explicit non-atomic deletion review.', panel);
-    const dest = select('Destination', accounts.filter(account => account.id !== row.account.id && account.capabilities.create)
+    if (chosen.length > 1) node('p', `${chosen.length} contacts selected. Each contact will be checked and moved separately.`, panel);
+    const dest = select('Destination', accounts.filter(account => chosen.every(row => account.id !== row.account.id) && account.capabilities.create)
       .map(account => [account.id, account.label]), panel);
     const message = node('p', '', panel);
     const next = button('Review fields', panel, async () => {
       next.disabled = true;
       try {
-        const plan = await request({ operation: 'transfer-plan', accountId: row.account.id, contactId: row.contact.id,
-          expectedRevision: row.contact.revision, destinationId: dest.value });
-        if (!running || dialog !== opened) return;
-        transferReview(plan);
+        const plans = [];
+        for (const row of chosen) {
+          const plan = await request({ operation: 'transfer-plan', accountId: row.account.id, contactId: row.contact.id,
+            expectedRevision: row.contact.revision, destinationId: dest.value });
+          if (!running || dialog !== opened) return;
+          plans.push({ row, plan });
+        }
+        transferReview(plans);
       } catch (error) { if (dialog === opened) { message.textContent = error.message; next.disabled = false; } }
     });
   }
-  function transferReview(plan) {
-    const panel = modal('Move contact — field mapping and confirmation'), opened = dialog, decisions = {};
+  function transferReview(plans) {
+    const panel = modal('Move contact — field mapping and confirmation'), opened = dialog;
     node('p', 'Every incompatible field must be mapped or explicitly discarded. The source remains if destination verification fails. Expired plans cannot be submitted.', panel);
+    const decisions = plans.map(() => ({}));
+    for (const [index, { row, plan }] of plans.entries()) {
+    const card = node('section', undefined, panel); card.className = 'communication-contacts__mapping-card';
+    node('h3', `${contactName(row.contact)} · ${row.account.label}`, card);
+    if (!plan.issues.length) node('p', 'All supported fields map directly to the destination.', card);
     for (const issue of plan.issues) {
-      const group = node('fieldset', undefined, panel); node('legend', issue.field, group);
+      const group = node('fieldset', undefined, card); group.className = 'communication-contacts__mapping';
+      node('legend', CONTACT_FIELDS[issue.field]?.[0] || issue.field, group);
       node('p', issue.reason, group);
       if (issue.value !== undefined) node('pre', typeof issue.value === 'string' ? issue.value : JSON.stringify(issue.value, null, 2), group);
       const choices = [['', 'Choose explicitly…'], ...(!issue.lossOnly ? plan.capabilities.fields
         .filter(field => !REPEATED.includes(field) && field !== 'birthday').map(field => [field, 'Map to ' + CONTACT_FIELDS[field][0]]) : []),
       ['discard', 'Discard this field — I acknowledge its loss']];
       const target = select('Action for ' + issue.field, choices, group);
-      target.addEventListener('change', () => { decisions[issue.field] = target.value; });
+      target.addEventListener('change', () => { decisions[index][issue.field] = target.value; });
+    }
     }
     let nonAtomicConsent;
-    if (plan.nonAtomicSourceDeletion) {
+    if (plans.some(({ plan }) => plan.nonAtomicSourceDeletion)) {
       node('h3', 'Google source deletion is non-atomic', panel);
-      node('p', plan.sourceDeletionWarning, panel);
+      node('p', plans.find(({ plan }) => plan.nonAtomicSourceDeletion).plan.sourceDeletionWarning, panel);
       nonAtomicConsent = node('input'); nonAtomicConsent.type = 'checkbox';
       labelled('I have stopped concurrent edits and explicitly accept the remaining Google comparison-to-deletion race. Destination verification and source 404 cannot prove that no intervening edit was lost.', nonAtomicConsent, panel);
     }
     const consent = node('input'); consent.type = 'checkbox';
-    labelled('I confirm moving this contact and deleting its source only after destination verification.', consent, panel);
+    labelled('I confirm moving the selected contact(s) and deleting each source only after destination verification.', consent, panel);
     const message = node('p', '', panel); message.setAttribute('role', 'status');
     const commit = button('Move contact', panel, async () => {
-      if (!consent.checked || plan.issues.some(issue => !decisions[issue.field])) {
+      if (!consent.checked || plans.some(({ plan }, index) => plan.issues.some(issue => !decisions[index][issue.field]))) {
         message.textContent = 'Choose an action for every field and confirm the move.'; return;
       }
-      if (plan.nonAtomicSourceDeletion && !nonAtomicConsent.checked) {
+      if (nonAtomicConsent && !nonAtomicConsent.checked) {
         message.textContent = 'Review and explicitly acknowledge Google’s non-atomic source deletion before continuing.'; return;
       }
       commit.disabled = true;
-      try {
-        const result = await request({ operation: 'transfer-commit', planId: plan.planId, decisions,
-          ...(plan.nonAtomicSourceDeletion ? { acknowledgeNonAtomicSourceDeletion: true } : {}) });
-        if (!running) return;
-        if (dialog === opened) receiptMessage(result, message);
-        if (result.confirmed) {
-          closeDialog(); await load();
-          if (result.sourceDeletionWarning) status.textContent = 'Move destination and source absence were verified. ' + result.sourceDeletionWarning;
+      let completed = 0, warning = '';
+      for (const [index, { row, plan }] of plans.entries()) {
+        if (!running || dialog !== opened) break;
+        try {
+          const result = await request({ operation: 'transfer-commit', planId: plan.planId, decisions: decisions[index],
+            ...(plan.nonAtomicSourceDeletion ? { acknowledgeNonAtomicSourceDeletion: true } : {}) });
+          if (!running) return;
+          selected.delete(rowKey(row));
+          if (!result.confirmed) {
+            if (dialog === opened) receiptMessage(result, message);
+            status.textContent = `${completed} moved. ${contactName(row.contact)} was not confirmed; remaining contacts were not attempted. Request: ${plan.planId}. Do not retry.`;
+            render(); return;
+          }
+          completed++; warning = result.sourceDeletionWarning || warning;
+          rows = rows.filter(item => rowKey(item) !== rowKey(row));
+        } catch (error) {
+          selected.delete(rowKey(row));
+          const failure = `${completed} moved. Move not confirmed for ${contactName(row.contact)}. Do not repeat it. Request: ${plan.planId}. Remaining contacts were not attempted. ${error.message}`;
+          if (dialog === opened) message.textContent = failure;
+          status.textContent = failure; render(); return;
         }
-      } catch (error) {
-        const warning = `Move not confirmed. Do not repeat it. Request: ${plan.planId}. ${error.message}`;
-        if (dialog === opened) message.textContent = warning;
-        status.textContent = warning;
       }
+      render();
+      let refreshWarning = '';
+      if (completed === plans.length && running && dialog === opened) {
+        closeDialog();
+        if (!await load()) refreshWarning = ' Refresh: ' + status.textContent;
+      }
+      if (running) status.textContent = `${completed} of ${plans.length} contacts moved and verified.${warning ? ' ' + warning : ''}${refreshWarning}`;
     });
   }
   return {
@@ -562,8 +684,8 @@ export function createContactsView(options = {}) {
     async start() { if (running) return; running = true; controller = new AbortController(); await load(); },
     stop() { running = false; generation++; controller?.abort(); closeDialog(); },
     clear() {
-      running = false; generation++; controller?.abort(); rows = []; accounts = []; state.page = 1;
-      closeDialog(); controls.replaceChildren(); content.replaceChildren(); pagination.remove(); status.textContent = '';
+      running = false; generation++; controller?.abort(); rows = []; accounts = []; selected.clear();
+      closeDialog(); controls.replaceChildren(); content.replaceChildren(); status.textContent = '';
     },
   };
 }

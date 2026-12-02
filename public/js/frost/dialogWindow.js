@@ -1,4 +1,5 @@
 import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=6';
+import { resizeIcon } from './resizeIcon.js?v=2';
 
 export function enhanceFrostDialog(dialog, { title, content, close, closeLabel = 'Close window', document: doc = document }) {
   const win = doc.defaultView || window;
@@ -27,6 +28,7 @@ export function enhanceFrostDialog(dialog, { title, content, close, closeLabel =
   header.append(controls);
   content.classList.add('frost-dialog-body');
   const resize = widgetIconButton('Resize window. Use arrow keys.', 'expand', () => {}, doc);
+  resize.replaceChildren(resizeIcon(name => widgetIcon(name, doc)));
   resize.className = 'frost-dialog-resize';
   resize.title = 'Drag or use arrow keys to resize.';
   resize.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown ArrowLeft ArrowRight');

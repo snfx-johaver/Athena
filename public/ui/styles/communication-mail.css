@@ -1,4 +1,5 @@
 .communication-mail{--mail-border:var(--border-color,rgba(127,147,180,.22));--mail-panel:var(--surface-color,rgba(16,26,45,.8));display:flex;flex-direction:column;position:relative;min-height:32rem;height:100%;min-width:0;color:inherit;container-type:inline-size}
+.communication-mail[data-surface="page"]{height:max(32rem,75dvh)}
 .communication-mail [hidden]{display:none!important}
 .communication-mail button,.communication-mail input,.communication-mail textarea,.communication-mail select{font:inherit;color:inherit;border:1px solid var(--mail-border);border-radius:.5rem;background:var(--mail-panel);padding:.55rem .7rem;max-width:100%}
 .communication-mail button{cursor:pointer;min-height:2.5rem}

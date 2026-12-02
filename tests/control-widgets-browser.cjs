@@ -235,7 +235,56 @@ async function verifyRefinements(client, capture) {
     assert(size.scroll <= size.client + 1, 'Default Network body must not scroll: ' + JSON.stringify(size));
     assert(size.panelScroll <= size.panelClient + 1, 'Default Network card must fit its content: ' + JSON.stringify(size));
   }
-  return { ...geometry, ...minimized, cleanup, trustedTouchTick: true, mutedTouchSilent: true };
+  const footerLayout = await client.evaluate(`(async()=>{
+    const result=[];
+    for (const id of ['ai-cost-usage','network','frost-awareness','audi']) {
+      const panel=document.querySelector('[data-widget-id="'+id+'"]'), original=panel.style.cssText;
+      try {
+        panel.style.width='320px';
+        await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+        const footer=panel.querySelector('.frost-control-footer'), refresh=footer.querySelector('[aria-label^="Refresh"]');
+        const details=footer.lastElementChild, fallback=panel.querySelector('.frost-cc-visual-refresh');
+        const rect=element=>element.getBoundingClientRect();
+        const hidden=getComputedStyle(fallback).display;
+        fallback.hidden=false; const retry=getComputedStyle(fallback).display; fallback.hidden=true;
+        result.push({id,refresh:!!refresh,aligned:!!refresh && Math.abs((rect(refresh).top+rect(refresh).bottom-rect(details).top-rect(details).bottom)/2)<1,
+          bottomGap:rect(panel).bottom-rect(footer).bottom,hidden,retry});
+      } finally { panel.style.cssText=original; }
+    }
+    return result;
+  })()`);
+  for (const item of footerLayout) {
+    assert(item.refresh && item.aligned, 'Refresh and details share a footer row: ' + JSON.stringify(item));
+    assert(item.bottomGap >= 0 && item.bottomGap <= 18, 'Default card ends after its footer: ' + JSON.stringify(item));
+    assert.equal(item.hidden, 'none', 'Loaded cards hide their fallback retry control');
+    assert.notEqual(item.retry, 'none', 'Failed cards can still show their retry control');
+  }
+  const journey = await client.evaluate(`(()=>{
+    const panel=document.createElement('section');
+    panel.className='frost-cc-widget frost-cc-panel';
+    panel.innerHTML='<div class="frost-request-flow" data-native="true"><div class="frost-request-flow-track" style="width:220px"><div class="frost-request-flow-node" style="box-sizing:border-box"><span class="frost-request-flow-icon">x</span><div class="frost-request-flow-copy"><span class="frost-request-flow-label">whatsapp_search_messages_in_long_history</span><span class="frost-request-flow-time">+35.6 s</span></div></div></div></div>';
+    document.querySelector('.frost-cc-surface').append(panel);
+    try {
+      const label=panel.querySelector('.frost-request-flow-label'), time=panel.querySelector('.frost-request-flow-time');
+      const node=panel.querySelector('.frost-request-flow-node');
+      const labelSize=parseFloat(getComputedStyle(label).fontSize),timeSize=parseFloat(getComputedStyle(time).fontSize),
+        compact=node.offsetHeight,clipped=label.scrollHeight>label.clientHeight+1;
+      const baseline=panel.querySelector('.frost-request-flow').cloneNode(true);
+      baseline.dataset.native='false';panel.append(baseline);
+      const baseLabel=parseFloat(getComputedStyle(baseline.querySelector('.frost-request-flow-label')).fontSize),
+        baseTime=parseFloat(getComputedStyle(baseline.querySelector('.frost-request-flow-time')).fontSize);
+      label.style.transition='none';time.style.transition='none';
+      label.style.setProperty('font-size',baseLabel+'px','important');label.style.lineHeight='1.5';
+      time.style.setProperty('font-size',baseTime+'px','important');time.style.lineHeight='1.5';
+      return {labelSize,timeSize,baseLabel,baseTime,compact,original:node.offsetHeight,clipped,
+        overriddenLabel:parseFloat(getComputedStyle(label).fontSize),labelHeight:label.offsetHeight};
+    } finally {panel.remove();}
+  })()`);
+  assert(Math.abs(journey.labelSize - journey.baseLabel * .6) < .02, JSON.stringify(journey));
+  assert(Math.abs(journey.timeSize - (journey.baseTime - 2 * 96 / 72)) < .02, JSON.stringify(journey));
+  assert.equal(journey.clipped, false, 'Long request labels must not be clipped');
+  assert(journey.compact < journey.original, 'Smaller text reduces a wrapped request tile: ' + JSON.stringify(journey));
+  return { ...geometry, ...minimized, cleanup, footerLayout, journey, trustedTouchTick: true, mutedTouchSilent: true };
 }
 
 async function verifyClockWeather(client) {
@@ -560,6 +609,100 @@ async function main() {
       await client.evaluate(`[...document.querySelectorAll('.frost-control-widget')].forEach(x=>x.closest('[data-widget-id]').parentElement.scrollTop=0)`);
     };
     const badge = `let badge=document.getElementById('fixture-badge'); if(!badge){badge=document.createElement('span');badge.id='fixture-badge';badge.style.cssText='position:fixed;right:16px;bottom:12px;z-index:99999;background:#202a3c;color:white;font:12px sans-serif;padding:8px;border-radius:6px';badge.textContent='Synthetic fixture data · not live';document.body.append(badge)}`;
+    if (process.env.CONTROL_WIDGET_CONTACTS_ONLY === 'true') {
+      await client.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
+      await client.send('Page.navigate', { url: base });
+      await client.wait('document.readyState === "complete"', 'fixture page');
+      await client.evaluate(`(async()=>{
+        const css=document.createElement('link');css.rel='stylesheet';css.href='/ui/styles/communication-contacts.css';
+        document.head.append(css);await new Promise((resolve,reject)=>{css.onload=resolve;css.onerror=reject});
+        const {createContactsView}=await import('/js/communication/contacts.js');
+        const host=document.createElement('div');host.id='contacts-fixture';
+        host.style.cssText='position:fixed;inset:0;z-index:99999;overflow:auto;background:#111';document.body.append(host);
+        const caps={fields:['givenName','company'],create:true,update:true,delete:true,moveSource:true,limits:{}};
+        const accounts=[{id:'one',provider:'apple',label:'One',capabilities:caps},{id:'two',provider:'microsoft',label:'Two',capabilities:caps}];
+        const contacts=Array.from({length:120},(_,i)=>({id:'c'+i,revision:'"r"',data:{givenName:(i<60?'A':'B')+String(i).padStart(3,'0'),company:'Fixture company'}}));
+        window.contactFixtureCalls=[];
+        const view=createContactsView({document,request:async input=>{
+          contactFixtureCalls.push(input);
+          if(input.operation==='accounts')return {accounts};
+          if(input.operation==='list')return {contacts:input.accountId==='one'?contacts:[],continuation:''};
+          if(input.operation==='get')return {contact:contacts.find(item=>item.id===input.contactId)};
+          if(input.operation==='transfer-plan')return {planId:input.contactId,issues:[],capabilities:caps};
+          throw Error('Unexpected request '+input.operation);
+        }});
+        host.append(view.element);window.contactFixture=view;await view.start();
+      })()`);
+      const before = await client.evaluate(`(()=>{const pane=document.querySelector('#contacts-fixture .communication-contacts__table-scroll');
+        return {height:pane.clientHeight,scrollHeight:pane.scrollHeight,rows:pane.querySelectorAll('tbody tr').length,
+          requests:contactFixtureCalls.filter(x=>x.operation==='list').length}})()`);
+      assert(before.height > 0 && before.scrollHeight > before.height && before.rows === 50, JSON.stringify(before));
+      await client.evaluate(`(()=>{const pane=document.querySelector('#contacts-fixture .communication-contacts__table-scroll');pane.scrollTop=pane.scrollHeight})()`);
+      await client.wait(`document.querySelectorAll('#contacts-fixture tbody tr').length===100`, 'contacts append while scrolling');
+      await client.evaluate(`(()=>{const pane=document.querySelector('#contacts-fixture .communication-contacts__table-scroll');pane.scrollTop=pane.scrollHeight})()`);
+      await client.wait(`document.querySelector('#contacts-fixture .communication-contacts__letter').textContent==='B'`, 'scroll letter follows visible contact');
+      assert.equal(await client.evaluate(`contactFixtureCalls.filter(x=>x.operation==='list').length`), before.requests);
+      await client.evaluate(`document.querySelector('#contacts-fixture .communication-contacts__cell').click()`);
+      await client.wait(`document.querySelector('#contacts-fixture [role="dialog"]')?.textContent.includes('Fixture company')`, 'contact details viewer');
+      await client.wait(`Math.abs(parseFloat(getComputedStyle(document.querySelector('#contacts-fixture .frost-dialog-resize')).width)-14)<.02`,
+        'resize grip transition settles');
+      const resize = await client.evaluate(`(()=>{const button=document.querySelector('#contacts-fixture .frost-dialog-resize'),style=getComputedStyle(button);
+        return {width:parseFloat(style.width),height:parseFloat(style.height),path:button.querySelector('path').getAttribute('d')}})()`);
+      assert.equal(resize.path, 'M4 4 20 20 M4 11V4h7 M13 20h7v-7');
+      assert(Math.abs(resize.width - 14) < .02 && Math.abs(resize.height - 14) < .02, JSON.stringify(resize));
+      await client.evaluate('window.contactFixture.stop()');
+      console.log(JSON.stringify({passed:true,before,resize},null,2));
+      return;
+    }
+    if (process.env.CONTROL_WIDGET_MAIL_SCROLL_ONLY === 'true') {
+      await client.send('Emulation.setDeviceMetricsOverride', { width: 1200, height: 800, deviceScaleFactor: 1, mobile: false });
+      await client.send('Page.navigate', { url: base });
+      await client.wait('document.readyState === "complete"', 'fixture page');
+      await client.evaluate(`(async()=>{
+        const css=document.createElement('link'); css.rel='stylesheet'; css.href='/ui/styles/communication-mail.css';
+        document.head.append(css); await new Promise((resolve,reject)=>{css.onload=resolve;css.onerror=reject});
+        const {createMailView}=await import('/js/communication/mail.js');
+        const host=document.createElement('div'); host.id='mail-scroll-fixture';
+        host.style.cssText='position:fixed;inset:0;z-index:99999;overflow:auto;background:#111';
+        document.body.append(host); window.mailFixtureCalls=[];
+        window.makeMailFixture=firstCount=>{
+          window.mailFixture?.stop();host.replaceChildren();window.mailFixtureCalls=[];
+          const view=createMailView({surface:'page',request:async input=>{
+            window.mailFixtureCalls.push(input);
+            const base={source:'communication-mail',operation:input.operation};
+            if(input.operation==='accounts')return {...base,accounts:[{id:'fixture',provider:'google',label:'Fixture',
+              capabilities:{list:true,search:true,sort:true}}]};
+            if(input.operation==='folders')return {...base,folders:[]};
+            if(input.operation==='list'){
+              const start=input.cursor?firstCount:0,count=input.cursor?25:firstCount;
+              return {...base,messages:Array.from({length:count},(_,i)=>({id:'m'+(start+i),
+                subject:'Fixture '+(start+i),from:[],date:'2026-12-02T10:00:00Z'})),nextCursor:input.cursor?null:'next-page'};
+            }
+            throw Error('Unexpected request '+input.operation);
+          }});
+          host.append(view.element);window.mailFixture=view;view.start();
+        };
+        window.makeMailFixture(25);
+      })()`);
+      await client.wait(`document.querySelectorAll('#mail-scroll-fixture .communication-mail-message').length===25`, 'first email page');
+      const before = await client.evaluate(`(()=>{const pane=document.querySelector('#mail-scroll-fixture .communication-mail-list');
+        return {height:pane.clientHeight,scrollHeight:pane.scrollHeight,requests:mailFixtureCalls.filter(x=>x.operation==='list').length}})()`);
+      assert(before.height > 0 && before.scrollHeight > before.height, 'Email list must have real overflow: ' + JSON.stringify(before));
+      assert.equal(before.requests, 1, 'Opening does not download the full mailbox');
+      await client.evaluate(`(()=>{const pane=document.querySelector('#mail-scroll-fixture .communication-mail-list');pane.scrollTop=pane.scrollHeight})()`);
+      await client.wait(`document.querySelectorAll('#mail-scroll-fixture .communication-mail-message').length===50`, 'scroll loads next page');
+      assert.equal(await client.evaluate(`mailFixtureCalls.filter(x=>x.operation==='list')[1].cursor`), 'next-page');
+      await client.send('Emulation.setDeviceMetricsOverride', { width: 440, height: 700, deviceScaleFactor: 1, mobile: false });
+      const mobile = await client.evaluate(`(()=>{const pane=document.querySelector('#mail-scroll-fixture .communication-mail-list');
+        return {height:pane.clientHeight,scrollHeight:pane.scrollHeight}})()`);
+      assert(mobile.height > 0 && mobile.scrollHeight > mobile.height, 'Narrow email list remains scrollable: ' + JSON.stringify(mobile));
+      await client.evaluate('window.makeMailFixture(2)');
+      await client.wait(`document.querySelectorAll('#mail-scroll-fixture .communication-mail-message').length===27`, 'short first page fills viewport');
+      assert.equal(await client.evaluate(`mailFixtureCalls.filter(x=>x.operation==='list').length`), 2);
+      await client.evaluate('window.mailFixture.stop()');
+      console.log(JSON.stringify({ passed: true, before, mobile }, null, 2));
+      return;
+    }
     if (process.env.CONTROL_WIDGET_CLOCK_WEATHER_ONLY === 'true') {
       await client.send('Page.navigate', { url: base });
       console.log(JSON.stringify({ passed: true, clockWeather: await verifyClockWeather(client) }, null, 2));
@@ -917,7 +1060,7 @@ async function main() {
     for (const id of widgetIds) await mountedMotion(id);
     await cardCaptures('dark');
     state = 'unavailable-vehicle';
-    await client.evaluate(`document.querySelector('[data-widget-id="audi"] .frost-control-toolbar button[aria-label^="Refresh"]').click()`);
+    await client.evaluate(`document.querySelector('[data-widget-id="audi"] .frost-control-footer button[aria-label^="Refresh"]').click()`);
     await client.wait(`document.querySelector('[data-widget-id="audi"] .frost-control-widget').dataset.state==='unavailable'`, 'no vehicle readings remain unavailable');
     assert.equal(await client.evaluate(`document.querySelector('[data-widget-id="audi"] .frost-control-primary').textContent`), 'Unavailable');
     await mountedMotion('audi');
@@ -927,7 +1070,7 @@ async function main() {
     await capture('audi-unavailable-dark', await client.evaluate(`(()=>{const r=document.querySelector('[data-widget-id="audi"]').getBoundingClientRect();return {x:r.x,y:r.y,width:r.width,height:r.height,scale:1}})()`));
     await client.evaluate(`document.getElementById('unavailable-fixture').remove()`);
     state = 'current';
-    await client.evaluate(`document.querySelector('[data-widget-id="audi"] .frost-control-toolbar button[aria-label^="Refresh"]').click()`);
+    await client.evaluate(`document.querySelector('[data-widget-id="audi"] .frost-control-footer button[aria-label^="Refresh"]').click()`);
     await client.wait(`document.querySelector('[data-widget-id="audi"] .frost-control-widget').dataset.state!=='unavailable'`, 'vehicle fixture restored');
     await client.evaluate(`localStorage.setItem('snfx-visual-mode','eco');
       window.dispatchEvent(new CustomEvent('snfx-visual-mode-change',{detail:'eco'}))`);
@@ -977,14 +1120,14 @@ async function main() {
         'Reduced motion freezes actual cinematic pixels: ' + id);
     }
     state = 'offline';
-    await client.evaluate(`[...document.querySelectorAll('.frost-control-toolbar button')].filter(x=>x.getAttribute('aria-label')?.startsWith('Refresh')).forEach(x=>x.click())`);
+    await client.evaluate(`[...document.querySelectorAll('.frost-control-widget button')].filter(x=>x.getAttribute('aria-label')?.startsWith('Refresh')).forEach(x=>x.click())`);
     await client.wait(`[...document.querySelectorAll('.frost-control-widget')].every(x=>x.dataset.state==='unavailable')`, 'failed refresh visibly retains last-known state');
     await capture('dashboard-offline-light');
     state = 'current';
-    await client.evaluate(`[...document.querySelectorAll('.frost-control-toolbar button')].filter(x=>x.getAttribute('aria-label')?.startsWith('Refresh')).forEach(x=>x.click())`);
+    await client.evaluate(`[...document.querySelectorAll('.frost-control-widget button')].filter(x=>x.getAttribute('aria-label')?.startsWith('Refresh')).forEach(x=>x.click())`);
     await client.wait(`[...document.querySelectorAll('.frost-control-widget')].every(x=>x.dataset.state!=='unavailable' && x.getAttribute('aria-busy')==='false')`, 'refresh recovery');
     state = 'stale';
-    await client.evaluate(`[...document.querySelectorAll('.frost-control-toolbar button')].filter(x=>x.getAttribute('aria-label')?.startsWith('Refresh')).forEach(x=>x.click())`);
+    await client.evaluate(`[...document.querySelectorAll('.frost-control-widget button')].filter(x=>x.getAttribute('aria-label')?.startsWith('Refresh')).forEach(x=>x.click())`);
     await client.wait(`document.querySelector('[data-widget-id="audi"] .frost-control-widget').dataset.state==='stale'`, 'stale telemetry never current');
     await capture('dashboard-stale-light');
     state = 'current';

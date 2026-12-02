@@ -68,6 +68,7 @@ html[data-visual-mode="eco"] .frost-media-widget * {
   width: var(--widget-icon-size, 18px);
   height: var(--widget-icon-size, 18px);
 }
+.frost-cc-widget button.frost-cc-visual-refresh[hidden] { display: none; }
 .frost-cc-widget .kmt-galaxy-controls button[data-kmt-galaxy-control] { font-size: 0; }
 button[data-widget-icon]::before,
 .frost-cc-widget button[data-kmt-galaxy-control]::before {
@@ -575,6 +576,14 @@ html[data-visual-mode="eco"] .frost-cc-clock-colon { animation: none; }
   letter-spacing: normal;
   text-transform: none;
   opacity: 1;
+}
+.frost-cc-widget .frost-request-flow[data-native="true"] .frost-request-flow-label {
+  font-size: calc(max(var(--site-min-font-size), var(--widget-text-size)) * .6);
+  line-height: 1.15;
+}
+.frost-cc-widget .frost-request-flow[data-native="true"] .frost-request-flow-time {
+  font-size: max(1px, calc(max(var(--site-min-font-size), var(--widget-secondary-size)) - 2pt));
+  line-height: 1.15;
 }
 .frost-cc-widget .frost-cc-agent-briefing .frost-cc-agent-metric-value,
 .frost-cc-widget.frost-cc-agent-card .frost-cc-empty-state,

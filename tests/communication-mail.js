@@ -420,7 +420,7 @@ test('explicit Email owner resolver admits authenticated native actors without c
 function mailDom() {
   const dom = fixtureDom();
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
-  const source = (read('public/js/frost/widgetIcons.js') + '\n' + read('public/js/frost/dialogWindow.js') + '\n' + read('public/js/communication/providerIcon.js') + '\n' + read('public/js/communication/mail.js'))
+  const source = (read('public/js/frost/widgetIcons.js') + '\n' + read('public/js/frost/resizeIcon.js') + '\n' + read('public/js/frost/dialogWindow.js') + '\n' + read('public/js/communication/providerIcon.js') + '\n' + read('public/js/communication/mail.js'))
     .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
   const exports = new Function(...Object.keys(dom.globals), source + '\nreturn { createMailView, replyMailDraft, mailDateGroup };')(...Object.values(dom.globals));
   return { ...dom, ...exports };
@@ -551,7 +551,7 @@ test('Graph exposes real list status/count metadata and confirms flags and folde
   assert(calls.some(call => call.init.method === 'DELETE' && call.url.endsWith('/mailFolders/new-folder')));
 });
 
-test('Gmail list attachments and stars come from full MIME and provider label receipts', async () => {
+test('Gmail list requests MIME metadata without attachment or body bytes', async () => {
   const calls = [];
   const providers = createMailProviders({ fetchImpl: async (url, init) => {
     calls.push({ url, init });
@@ -561,12 +561,17 @@ test('Gmail list attachments and stars come from full MIME and provider label re
       ? json({ id: 'new', name: 'Projects/Notes' }) : json({ labels: [{ id: 'parent', name: 'Projects', type: 'user' }] });
     return json({ id: 'g1', labelIds: ['STARRED', 'IMPORTANT'], payload: { headers: [], parts: [
       { filename: 'note.txt', mimeType: 'text/plain', body: { attachmentId: 'a1', size: 12 } },
+      { partId: '2', filename: 'inline.txt', mimeType: 'text/plain', body: { size: 4 } },
     ] } });
   } });
   const google = { ...account, provider: 'google' };
   const list = await providers.google.execute(mailInput('list'), google, context);
   assert.equal(list.messages[0].hasAttachments, true); assert.equal(list.messages[0].flagged, true);
-  assert(calls.some(call => call.url.includes('format=full')));
+  assert.equal(list.messages[0].attachments[1].id, 'part:2');
+  const messageRequest = new URL(calls.find(call => call.url.includes('/messages/g1?')).url);
+  assert.equal(messageRequest.searchParams.get('format'), 'full');
+  assert.match(messageRequest.searchParams.get('fields'), /body\(size,attachmentId\)/);
+  assert.doesNotMatch(messageRequest.searchParams.get('fields'), /\bdata\b/);
   await providers.google.execute(mailInput('flag', { messageId: 'g1', flagged: true }), google, context);
   assert.deepEqual(JSON.parse(calls.find(call => call.url.endsWith('/modify')).init.body), { addLabelIds: ['STARRED'] });
   await providers.google.execute(mailInput('folderCreate', { folderId: 'parent', name: 'Notes' }), google, context);
@@ -784,5 +789,26 @@ test('mail scrolling loads real continuations and folder-wide actions refuse rep
   dom.button(dom.view.element, 'Mark all as read').fire('click'); await settle();
   assert.match(dom.view.element.querySelector('[role="status"]').textContent, /repeated a page.*no changes were made/);
   assert.equal(dom.calls.filter(call => call.operation === 'mark').length, 0);
+  dom.view.stop();
+});
+
+test('mail fills a short visible list incrementally and stops on a repeated cursor', async () => {
+  const dom = interactiveMailFixture({ request: async (input, base) => {
+    if (input.operation === 'list') {
+      const page = input.cursor ? 2 : 1;
+      return { ...base, messages: [{ id: 'm' + page, subject: 'Page ' + page, from: [], date: '2026-12-02T10:00:00' }],
+        nextCursor: 'same-cursor' };
+    }
+  } });
+  const pane = dom.view.element.querySelector('.communication-mail-list');
+  pane.clientHeight = 400; pane.scrollHeight = 300; pane.scrollTop = 0;
+  dom.view.start(); await settle();
+  const timer = [...dom.timers.entries()].find(([, task]) => task.delay === 0);
+  assert(timer, 'A visible, underfilled list requests its next page');
+  dom.timers.delete(timer[0]); timer[1].callback(); await settle();
+  assert.deepEqual(dom.calls.filter(call => call.operation === 'list').map(call => call.cursor), [undefined, 'same-cursor']);
+  assert.equal(pane.querySelectorAll('.communication-mail-message').length, 2);
+  assert.equal([...dom.timers.values()].some(task => task.delay === 0), false,
+    'A repeated provider cursor must not cause an automatic request loop');
   dom.view.stop();
 });

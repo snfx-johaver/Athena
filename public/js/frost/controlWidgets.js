@@ -1,7 +1,7 @@
 import { mountControlScene, sceneNodes } from './controlWidgetScene.js?v=5';
 import { getVisualMode } from './visualMode.js?v=1';
 import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=6';
-import { enhanceFrostDialog } from './dialogWindow.js?v=1';
+import { enhanceFrostDialog } from './dialogWindow.js?v=2';
 import { assistantText } from './identity.js?v=4';
 
 export const CONTROL_WIDGET_IDS = Object.freeze(['frost-awareness', 'autonomous-actions', 'ai-cost-usage', 'network', 'audi']);
@@ -81,7 +81,9 @@ export async function mountControlWidget(host, signal, id) {
   }
   const refresh = widgetIconButton('Refresh ' + titles[id], 'refresh', () => read(id === 'frost-awareness'));
   refresh.setAttribute('aria-label', 'Refresh ' + titles[id]);
-  toolbar.append(freshness, ...(id === 'ai-cost-usage' ? [period] : []), pause, refresh, motionStatus);
+  const footerRefresh = id !== 'autonomous-actions';
+  toolbar.append(freshness, ...(id === 'ai-cost-usage' ? [period] : []), pause,
+    ...(!footerRefresh ? [refresh] : []), motionStatus);
   const composition = node('div', 'frost-control-composition');
   const graphic = node('div', 'frost-control-graphic');
   const anchors = node('div', 'frost-control-anchors');
@@ -101,7 +103,7 @@ export async function mountControlWidget(host, signal, id) {
     () => { selectedLine = null; usagePath = []; openDetails(); });
   detailsButton.setAttribute('aria-haspopup', 'dialog');
   const footer = node('div', 'frost-control-footer');
-  footer.append(status, detailsButton);
+  footer.append(...(footerRefresh ? [refresh] : []), status, detailsButton);
   root.append(toolbar, composition, summary, footer);
   host.replaceChildren(root);
   let data = {}, settings = {}, scene = mountControlScene(sceneHost, id, data, {

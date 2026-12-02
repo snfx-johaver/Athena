@@ -384,6 +384,32 @@ test('existing provider clients acquire Gmail history and Graph delta without at
   assert.equal(seen.length, before);
 });
 
+test('Gmail history redacts trashed messages in all mail and reacquires them on restore', async () => {
+  let labels = ['TRASH'], historyId = 11;
+  const json = body => new Response(JSON.stringify(body));
+  const providers = createMailProviders({ fetchImpl: async url => {
+    if (url.includes('/history?')) return json({ historyId: String(historyId),
+      history: [{ labelsAdded: [{ message: { id: 'mail-one' } }] }] });
+    if (url.includes('/messages/mail-one')) return json({ id: 'mail-one', internalDate: '1672531200000',
+      historyId: String(historyId), labelIds: labels, payload: { mimeType: 'text/plain',
+        body: { data: Buffer.from('Archive body').toString('base64url') } } });
+    throw new Error('Unexpected provider request: ' + url);
+  } });
+  const account = { provider: 'google', accessToken: 'synthetic-only' };
+  const ctx = { assertCurrent() {}, signal: new AbortController().signal };
+  const input = { folderId: 'ALL', checkpoint: { phase: 'history', historyId: '10' } };
+  const trashed = await providers.google.syncPage(input, account, ctx);
+  assert.deepEqual(trashed.deleted, ['mail-one']);
+  assert.deepEqual(trashed.messages, []);
+  const trashFolder = await providers.google.syncPage({ ...input, folderId: 'TRASH' }, account, ctx);
+  assert.equal(trashFolder.messages[0].id, 'mail-one');
+  assert.deepEqual(trashFolder.deleted, []);
+  labels = ['INBOX']; historyId++;
+  const restored = await providers.google.syncPage({ ...input, checkpoint: trashed.checkpoint }, account, ctx);
+  assert.deepEqual(restored.deleted, []);
+  assert.equal(restored.messages[0].id, 'mail-one');
+});
+
 test('messaging ingestion requires qualified stable IDs and known Signal retention; source grants are revalidated', async () => {
   await fixture(async r => {
     let capabilities = ['mail'];

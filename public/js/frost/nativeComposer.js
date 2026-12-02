@@ -84,9 +84,9 @@
     manual.type = 'button';
     manual.textContent = 'Manual';
     manual.title = 'Choose a model for this conversation';
-    modelSwitch.append(auto, manual);
     const modelPicker = doc.createElement('div');
     modelPicker.className = 'frost-model-picker';
+    modelSwitch.append(auto, manual, modelPicker);
     const singleModel = doc.createElement('span');
     singleModel.className = 'frost-single-model';
     const actions = doc.createElement('div');
@@ -100,7 +100,7 @@
     thinking.addEventListener('change', () => {
       if (onThinkingChange) onThinkingChange(thinking.value);
     });
-    toolbar.append(attachWrap, modelSwitch, modelPicker, singleModel);
+    toolbar.append(attachWrap, modelSwitch, singleModel);
     let enabled = false;
     let generation = 0;
     let pending = 0;
@@ -158,8 +158,9 @@
       auto.disabled = busy || modelSelect.disabled;
       manual.disabled = busy || modelSelect.disabled || !available.length;
       for (const option of options) if (!option.value) option.hidden = enabled;
-      modelPicker.hidden = !isManual || (available.length <= 1 && selected && !selected.disabled);
-      singleModel.hidden = !isManual || !modelPicker.hidden;
+      modelPicker.hidden = !isManual;
+      manual.hidden = isManual;
+      singleModel.hidden = true;
       singleModel.textContent = selected?.textContent || '';
       singleModel.title = selected?.title || '';
       const id = runtimeModel || (busy ? '' : modelSelect.value || effectiveModel || modelContext.autoModel);
@@ -183,7 +184,17 @@
       if (manual.disabled || modelSelect.value) return;
       const available = Array.from(modelSelect.options || []).filter(option => option.value && !option.disabled);
       const remembered = available.find(option => option.value === manualModels[modelContext.experience]);
-      if (available.length) selectModel((remembered || available[0]).value);
+      if (available.length) {
+        selectModel((remembered || available[0]).value);
+        modelSelect.focus();
+        if (!modelSelect.disabled && win.navigator?.userActivation?.isActive && typeof modelSelect.showPicker === 'function') {
+          try { modelSelect.showPicker(); }
+          catch (error) {
+            if (!['NotAllowedError', 'InvalidStateError', 'NotSupportedError'].includes(error.name)) throw error;
+            report('Open the model selector to choose a model.');
+          }
+        }
+      }
     });
     function menuItems() { return Array.from(menu.querySelectorAll('button')).filter(button => !button.disabled); }
     function closeMenu(restoreFocus = false) {
