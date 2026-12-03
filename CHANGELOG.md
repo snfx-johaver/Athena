@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.91.0](https://github.com/snfx-johaver/Athena/compare/v5.90.0...v5.91.0) (2026-12-03)
+
+
+### Added
+
+* **home:** add paired Home Automation widgets and settings ([065119c](https://github.com/snfx-johaver/Athena/commit/065119ca69a36c10209a57655d769366ef3695e7))
+* refine communications and Frost controls ([cc3035f](https://github.com/snfx-johaver/Athena/commit/cc3035f3bf5021fabef470e29d0785af7829182f))
+
 ## [5.90.0](https://github.com/snfx-johaver/Athena/compare/v5.89.0...v5.90.0) (2026-12-02)
 
 
