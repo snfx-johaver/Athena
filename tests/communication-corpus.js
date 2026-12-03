@@ -646,13 +646,25 @@ test('WhatsApp snapshot import is isolated, resumable, expiry-honest and tombsto
         provenance: { acquisition: 'backup-import', snapshotSha256, sourceRowId: '33',
           providerRetention: { known: false }, archiveIdentity: { kind: 'snapshot-row',
             collectionId, snapshotSha256, sourceRowId: '33' } },
-        metadata: { lifecycle: { status: 'view-once', actor: 'unknown' } },
+        metadata: { lifecycle: { status: 'view-once', actor: 'unknown' }, actionType: 7 },
       }];
       const manifest = { schema: connectorModule.SNAPSHOT_SCHEMA, type: 'manifest', channel: 'whatsapp',
         accountId: collectionId, snapshotSha256, backupAsOf: null, backupAsOfEvidence: 'unknown',
         exportObservedAt: '2024-01-03T00:00:00.000Z',
         coverage: { messageTimestampStart: '2022-04-03T00:00:00.000Z',
           messageTimestampEnd: '2024-01-02T03:04:05.000Z', recordCount: records.length, accountComplete: false } };
+      for (const actionType of [0, 7, Number.MAX_SAFE_INTEGER]) {
+        const record = { ...records[2], metadata: { ...records[2].metadata, actionType } };
+        assert.deepEqual(connectorModule.validateSnapshotRecord(record, manifest).metadata, record.metadata);
+      }
+      for (const actionType of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, '7', null, true, {}, NaN, Infinity]) {
+        const record = { ...records[2], metadata: { ...records[2].metadata, actionType } };
+        assert.throws(() => connectorModule.validateSnapshotRecord(record, manifest),
+          { code: 'connector-invalid-snapshot-metadata' });
+      }
+      assert.throws(() => connectorModule.validateSnapshotRecord({
+        ...records[2], metadata: { ...records[2].metadata, unexpected: 7 },
+      }, manifest), { code: 'connector-invalid-snapshot-metadata' });
       const config = { mode: 'whatsapp-backup-archive', channel: 'whatsapp', accountId: collectionId,
         sourceId: archive.id, tokenFile: path.join(root, 'token'), spool: path.join(root, 'spool'),
         endpoint: 'https://fixture.invalid/api/communication/native/corpus',
@@ -703,7 +715,11 @@ test('WhatsApp snapshot import is isolated, resumable, expiry-honest and tombsto
       assert.equal(mediaRead.record.disappearing, null, 'unknown provider retention is not represented as false');
       const lifecycleRow = metadataOnly.results.find(row => row.external_id === records[2].externalId);
       assert.deepEqual(lifecycleRow.metadata.lifecycle, { status: 'view-once', actor: 'unknown' });
-      assert.equal((await r.read(OWNER, lifecycleRow.id)).record.deleted, false,
+      assert.equal(lifecycleRow.metadata.actionType, 7);
+      const lifecycleRead = await r.read(OWNER, lifecycleRow.id);
+      assert.equal(lifecycleRead.record.metadata.actionType, 7);
+      assert.deepEqual(lifecycleRead.record.metadata.lifecycle, { status: 'view-once', actor: 'unknown' });
+      assert.equal(lifecycleRead.record.deleted, false,
         'snapshot lifecycle metadata is not a deletion tombstone');
 
       await r.upsert(OWNER, archive.id, { ...records[0], deleted: true });

@@ -390,6 +390,11 @@ authoritative corpus boundary persists records. Replays of the same snapshot
 are idempotent; changed snapshots use distinct snapshot-row identities where a
 complete live provider tuple cannot be established.
 
+Snapshot record metadata accepts `messageType`, `media`, `lifecycle` and optional
+native `actionType`. When present, `actionType` must be a nonnegative safe integer;
+it is retained unchanged as metadata, not interpreted as a deletion command or
+evidence of a human-manual actor. Other metadata keys remain unsupported.
+
 Provider expiry, disappearing, ephemeral-duration and after-read facts remain
 provenance metadata; they never become local archive expiry. Unknown expiry
 stays unknown. Available media-only, revoked, view-once and system records may
