@@ -11,6 +11,8 @@ const { createKeeperRouter } = require('../lib/keeperRouter');
 const { createKeeperNativeRouter } = require('../lib/keeperNativeRouter');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { createKeeperExtensions } = require('../lib/keeperExtensions');
+const { createKeeperGraphSyncService } = require('../lib/keeperGraphSyncService');
+const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
 const { CATALOG, WIDGET_CATALOG_VERSION, normalizeEnabledForCatalog: normalizeWidgetIdsForCatalog } = require('../lib/widgetCatalog');
 const { resolveWeatherConfig } = require('../lib/weather');
 const coordinator = require('../public/js/frost/widgetCoordinator');
@@ -411,6 +413,7 @@ async function main() {
     process: fixtureProcess, app, createFrostPresentationRouter, createKeeperRouter,
     productModules: { widgetEnabled: () => true },
     createKeeperNativeRouter, createKeeperRepository, createKeeperExtensions,
+    createKeeperGraphSyncService, PRIVATE_KEEPER_OWNER,
     requireFrostKnowledgeAccess: readAuth,
     requireFrostToken: requireToken, frostIngestLimiter: (_req, _res, next) => next(),
     frostEnabledWidgetIds: () => { reads++; return ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']; },
