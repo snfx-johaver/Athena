@@ -440,7 +440,7 @@ services:
   # publishing the port. tests/redis-defaults.js fails the build if this comes
   # back.
   redis:
-    image: redis:7-alpine
+    image: redis:8.12.0-alpine
     container_name: snfx-redis
     restart: unless-stopped
     volumes:

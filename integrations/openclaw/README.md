@@ -2421,9 +2421,16 @@ WhatsApp candidate distribution above. Its complete directory is the source
 closure: retain all sibling modules, `openclaw.plugin.json`, `package.json`
 and `package-lock.json`. The standalone package pins
 `@modelcontextprotocol/sdk` to `1.32.0`, with public registry URLs and integrity
-hashes. Root application dependencies do not install this extension's SDK.
+hashes. Its `cross-spawn` override uses the same fixed upstream 7.1.2 source
+archive as Athena, preserving the SDK's CommonJS API while fixing Windows
+batch argument injection. Root application dependencies do not install this
+extension's SDK.
 Install dependencies in the copied extension directory with
 `npm ci --omit=dev --ignore-scripts --no-audit --no-fund`.
+From the repository root, run
+`node tests/cross-spawn-backport.js integrations/openclaw/snfx-communications`
+after installing that closure to check literal Windows batch arguments and
+the extension's actual MCP stdio transport.
 Copy the tracked source directory rather than relying on `npm pack`: npm
 tarballs omit `package-lock.json`, so a tarball alone is not this locked closure.
 

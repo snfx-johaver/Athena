@@ -4,5 +4,8 @@
   "private": true,
   "type": "module",
   "openclaw": { "extensions": ["./index.mjs"] },
-  "dependencies": { "@modelcontextprotocol/sdk": "1.32.0" }
+  "dependencies": { "@modelcontextprotocol/sdk": "1.32.0" },
+  "overrides": {
+    "cross-spawn": "https://codeload.github.com/moxystudio/node-cross-spawn/tar.gz/9bfd202a902078177b7e80d5eed4514ee6efc2d0"
+  }
 }

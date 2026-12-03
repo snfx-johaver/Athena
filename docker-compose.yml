@@ -63,7 +63,7 @@
       }
     },
     "redis": {
-      "image": "redis:7.4.2-alpine",
+      "image": "redis:8.12.0-alpine",
       "labels": {
         "org.athena.product": "athena",
         "org.athena.component": "redis",
