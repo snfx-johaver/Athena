@@ -879,8 +879,13 @@
           combine(data);
         }
         if (view === 'timeline') {
-          const data = await request('/timeline', { limit: 100,
-            timestamp_kind: ['observed_at', 'recorded_at', 'valid_from', 'valid_until'].includes(timeKind) ? timeKind : 'observed_at' }, controller.signal);
+          if (['created_at', 'updated_at'].includes(timeKind)) {
+            render();
+            const dated = graph.nodes.filter(node => !node.aggregate && timeOf(node, timeKind) !== null).length;
+            message(`${dated} loaded ${dated === 1 ? 'entity' : 'entities'} with ${timeKind.replace(/_/g, ' ')} dates · relationship observation dates were not substituted`);
+            return;
+          }
+          const data = await request('/timeline', { limit: 100, timestamp_kind: timeKind }, controller.signal);
           if (controller.signal.aborted) return;
           if (data.nodes) combine(data);
           combine(recordsGraph(data.events || []));

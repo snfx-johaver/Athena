@@ -44,6 +44,8 @@ entities and visual entity edges, or aggregate objects, represented entities and
 bundled connections, as well as truncated results.
 Loaded-scope diagnostics are not a whole-graph census. No-path results refer only
 to the requested direction, depth and scope.
+Creation and update dates, when available, use loaded entity metadata only.
+They do not query or relabel relationship observation dates.
 
 ## Evidence and authority
 
