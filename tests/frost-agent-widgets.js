@@ -108,6 +108,8 @@ function taskWidgetHarness(source, storage = new Map()) {
     calendarWidget: dataWidget('calendar'),
     navigatorWidget: dataWidget('navigator'),
     callsWidget: dataWidget('calls'),
+    homeAssistantWidget: dataWidget('home'), homeSecurityWidget: dataWidget('security'),
+    homeAutomationDomains: [dataWidget('lights'), dataWidget('energy'), dataWidget('car')],
     setWidgetEditing() {}, applyWidgetPreferences() {},
     setTimeout: () => 1, clearTimeout() {},
   };
@@ -116,7 +118,7 @@ function taskWidgetHarness(source, storage = new Map()) {
   const refresh = source.match(/    async function refreshAgentTasks\(\) \{[\s\S]*?\n    \}/);
   const render = source.match(/    function renderAgentTasks\(allTasks, scope\) \{[\s\S]*?\n    \}/);
   const reset = source.match(/    function clearAccountWidgets\(\) \{[\s\S]*?\n    \}/);
-  const dataWidgets = source.match(/^    const nativeDataWidgets = \[[^\n]+\];$/m);
+  const dataWidgets = source.match(/^    const nativeDataWidgets = \[[\s\S]*?\];$/m);
   assert(start >= 0 && end > start && refresh && reset && dataWidgets, 'actual task widget functions and data widgets must be extracted');
   vm.createContext(sandbox);
   vm.runInContext(read('public/js/frost/nativeActivity.js').replace(/^export /gm, ''), sandbox);
@@ -1462,7 +1464,8 @@ const snapshot = {
       const oldRefresh = widget.refreshAgentTasks();
       widget.layoutStore.accountScope = null;
       widget.clearAccountWidgets();
-      assert.deepEqual(widget.widgetClears, ['media-1', 'media-2', 'todo', 'calendar', 'cameras', 'navigator', 'calls']);
+      assert.deepEqual(widget.widgetClears, ['media-1', 'media-2', 'todo', 'calendar', 'cameras', 'navigator', 'calls',
+        'security', 'lights', 'energy', 'car', 'home']);
       resolveFetch({ ok: true, json: async () => ({ tasks: widget.tasks }) });
       await oldRefresh;
       assert.equal(widget.agentTasksList.children.length, 0);
