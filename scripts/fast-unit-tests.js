@@ -33,6 +33,7 @@ const suites = [
   'keeper-source-boards.js',
   'social-insights.js',
   'social-insights-admin.js',
+  'communication-messaging-supervisor.js',
   'whisper-clean-source.js',
   'navigator.js',
 ];

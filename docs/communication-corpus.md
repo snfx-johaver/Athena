@@ -258,7 +258,21 @@ not evidence of an empty inbox. Remove an abandoned `.drain.lock` only after
 verifying that its original worker has stopped. A websocket disconnection exits
 nonzero and requires operator/supervisor restart; it makes no replay guarantee.
 
-For Signal run `node scripts/messaging-corpus-connector.cjs PRIVATE_CONFIG`.
+The production Signal receiver runs inside the existing Athena app process and
+Communication lifecycle; it adds no container or separate runtime and does not
+modify OpenClaw. Set `ATHENA_SIGNAL_CORPUS_CONFIG` to an absolute path for a
+private, readable config file and mount its token file privately into that app
+container. The receiver starts only while Communication is enabled and that
+config path is present. It requires the exact `signalAccount` and a non-empty
+`allowedChats` list of actual provider chat IDs; do not use a wildcard or infer
+scope from contacts. The native source must separately be enabled and qualified
+for ingestion. Missing config is reported as `not-configured`, not as an empty
+inbox. Failed receives retry with capped 1–60 second backoff and report explicit
+partial coverage; pause and app shutdown abort the receiver and wait at most
+2.5 seconds. No reconnect, cursor, or history replay guarantees are implied.
+The CLI below is for controlled local use, not production supervision.
+
+For local Signal runs use `node scripts/messaging-corpus-connector.cjs PRIVATE_CONFIG`.
 Additionally configure `receiveMode:"json-rpc"`, exact `signalAccount` and
 `receiveUrl` for `/v1/receive/<encoded account>`. This must be the inspected
 `bbernhard/signal-cli-rest-api` **JSON-RPC fan-out websocket**, not the normal-mode
@@ -330,6 +344,8 @@ revoke or replace native grants, delete provider content or reset imports.
 (PGlite), idempotency, owner isolation, keyset search, exact reads, explicit links,
 rollback/restart, retention, provider fixtures, History UI and native tool
 contracts. It is enrolled in `test:communication` and thus `test:unit`.
+`node tests/communication-messaging-supervisor.js` covers private-config gating,
+retry/backoff, abort and bounded shutdown without provider traffic.
 `npm run validate:schema` applies the additive migration twice.
 
 No live accounts or connectors are exercised by these checks. Before claiming

@@ -335,6 +335,14 @@ if (fs.existsSync(DOCKERFILE_PATH) && fs.existsSync(DOCKERIGNORE_PATH)) {
   // so this cannot stay green on a ruleset that silently failed to parse.
   eq(guardRules.length >= 34, true, 'the archive/backup rules are parsed');
   eq(guardCopies.length >= 5, true, 'context COPY instructions are parsed for the walk');
+  eq(guardCopies.some(copy => copy.sources.includes('lib/') && copy.dest === './lib/'), true,
+    'production image copies the runtime library directory');
+  for (const file of ['communicationMessagingConnector.cjs', 'communicationMessagingSignalWorker.cjs',
+    'communicationMessagingSupervisor.cjs']) {
+    const relative = `lib/${file}`;
+    eq(fs.existsSync(path.join(ROOT, relative)), true, `runtime connector file exists: ${relative}`);
+    eq(isExcluded(relative, guardRules), false, `runtime connector file is not excluded: ${relative}`);
+  }
 
   // -- The classes that were actually found in the context ------------------
   eq(isExcluded('backup-public-20260828-151525.tar.gz', guardRules), true,
