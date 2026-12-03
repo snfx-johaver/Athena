@@ -206,13 +206,14 @@ async function pagingControls(pool) {
   [owner, inserted.rows[0].id, inserted.rows[1].id]);
   await pool.query(`INSERT INTO keeper.revisions(owner,observation_id,revision,value,status,source_system,source_key,observed_at,valid_from)
     SELECT owner,id,1,'null','asserted','fixture','fixture',now(),now() FROM keeper.observations WHERE owner=$1`, [owner]);
-  let entities = [], relations = [], fail = false;
+  let entities = [], relations = [], fail = false, mismatch = false, graphWrites = 0;
   const query = async (sql, params) => {
     if (sql.includes('FROM pg_extension')) return { rows: [{ extname: 'age', nspname: 'ag_catalog' }] };
     if (sql.includes("to_regclass('keeper.revision_embeddings')")) return { rows: [{ vectors: false }] };
     if (sql.includes('FROM pg_settings')) return { rows: [{ loaded: true }] };
-    if (sql.includes('FROM ag_catalog.ag_graph')) return { rows: [{ graphid: 1, namespace_oid: 1, namespace_name: graphName(owner) }] };
+    if (sql.includes('FROM ag_catalog.ag_graph')) return { rows: [{ graphid: 1, namespace_oid: mismatch ? 2 : 1, namespace_name: graphName(owner) }] };
     if (sql.includes('ag_catalog.cypher')) {
+      graphWrites++;
       const payload = JSON.parse(params[0]);
       if (payload.entities) { assert(payload.entities.length <= 500); entities.push(...payload.entities); }
       if (payload.relations) {
@@ -237,6 +238,12 @@ async function pagingControls(pool) {
   await assert.rejects(fixture.syncGraph(owner), /planted AGE write failure/);
   const retained = (await pool.query('SELECT revision,last_succeeded_at FROM keeper.graph_sync_state WHERE owner=$1', [owner])).rows[0];
   assert.equal(retained.revision, receipt.revision);
+  mismatch = true;
+  const writesBefore = graphWrites;
+  await assert.rejects(fixture.syncGraph(owner), /Keeper graph namespace identity mismatch/);
+  await assert.rejects(fixture.traverse(owner, { entity_id: inserted.rows[0].id }), /Keeper graph namespace identity mismatch/);
+  assert.equal(graphWrites, writesBefore, 'a namespace mismatch must reject before any AGE mutation or automatic repair');
+  assert.deepEqual((await pool.query('SELECT revision,last_succeeded_at FROM keeper.graph_sync_state WHERE owner=$1', [owner])).rows[0], retained);
 }
 
 async function main() {
@@ -292,6 +299,6 @@ async function main() {
 }
 
 main().catch(error => {
-  console.error(`Keeper extension acceptance failed: ${error.message}`);
+  console.error(`Keeper extension acceptance failed: ${error.stack || error.message}`);
   process.exitCode = 1;
 });

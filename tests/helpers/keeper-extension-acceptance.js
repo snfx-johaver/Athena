@@ -285,23 +285,26 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.equal((await service.traverse(owner, { entity_id: a.id, predicate: 'related_to' })).paths.length, 0);
     assert.equal((await service.traverse(owner, { entity_id: a.id, depth: 2, limit: 1 })).truncated, true);
   });
-  await check('a restored derived graph OID is rebuilt transactionally without rewriting canonical records', async () => {
+  await check('a restored graph namespace mismatch fails closed without destructive automatic repair', async () => {
     const graph = graphName(owner);
     const oldSchema = 'fixture_restored_' + graph.slice(2, 30);
+    const before = (await pool.query(
+      'SELECT revision,source_fingerprint,last_succeeded_at FROM keeper.graph_sync_state WHERE owner=$1', [owner])).rows[0];
+    let tables, sequences;
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       // Recreate the namespace while retaining graph/label IDs, as a logical restore does.
       await client.query(`ALTER SCHEMA "${graph}" RENAME TO "${oldSchema}"`);
       await client.query(`CREATE SCHEMA "${graph}"`);
-      const tables = (await client.query(
+      tables = (await client.query(
         `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
          WHERE n.nspname=$1 AND c.relkind='r'`, [oldSchema])).rows;
       for (const table of tables) {
         assert.match(table.relname, /^[_A-Za-z0-9]+$/);
         await client.query(`ALTER TABLE "${oldSchema}"."${table.relname}" SET SCHEMA "${graph}"`);
       }
-      const sequences = (await client.query(
+      sequences = (await client.query(
         `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
          WHERE n.nspname=$1 AND c.relkind='S'`, [oldSchema])).rows;
       for (const sequence of sequences) {
@@ -316,13 +319,40 @@ async function runKeeperExtensionAcceptance(pool) {
     } finally {
       client.release();
     }
-    const repaired = await service.traverse(owner, { entity_id: a.id, depth: 2 });
-    assert.deepEqual(repaired.paths[1].relationships.map(row => row.id), [ab.id, bc.id]);
-    const catalog = (await pool.query(
-      'SELECT graphid,namespace::oid AS namespace FROM ag_catalog.ag_graph WHERE name=$1', [graph])).rows[0];
-    assert.equal(String(catalog.graphid), String(catalog.namespace));
-    assert.equal((await repository.history(owner, ab.id)).length, 1);
-    await pool.query(`DROP SCHEMA "${oldSchema}"`);
+    try {
+      const damaged = (await pool.query(
+        'SELECT graphid,namespace::oid AS namespace FROM ag_catalog.ag_graph WHERE name=$1', [graph])).rows[0];
+      assert.notEqual(String(damaged.graphid), String(damaged.namespace), 'The fixture must actually corrupt namespace identity');
+      await assert.rejects(service.syncGraph(owner), /Keeper graph namespace identity mismatch/);
+      await assert.rejects(service.traverse(owner, { entity_id: a.id, depth: 2 }), /Keeper graph namespace identity mismatch/);
+      const explorer = createKeeperGraphExplorer(pool, { requireGraph: service.requireGraph });
+      await assert.rejects(explorer.overview(owner), /Keeper graph namespace identity mismatch/);
+      assert.deepEqual((await pool.query(
+        'SELECT revision,source_fingerprint,last_succeeded_at FROM keeper.graph_sync_state WHERE owner=$1', [owner])).rows[0], before);
+      assert.deepEqual((await pool.query(
+        'SELECT graphid,namespace::oid AS namespace FROM ag_catalog.ag_graph WHERE name=$1', [graph])).rows[0], damaged,
+      'Rejected reads/sync must not rewrite the graph catalogue');
+      assert.equal((await repository.history(owner, ab.id)).length, 1);
+      const retained = (await pool.query(`SELECT count(*)::int AS total FROM "${graph}"."Entity"`)).rows[0].total;
+      assert.equal(retained, 3, 'Rejected operations preserve existing projection rows');
+    } finally {
+      // Undo only this fixture's namespace move; this is not application repair.
+      const cleanup = await pool.connect();
+      try {
+        await cleanup.query('BEGIN');
+        for (const table of tables) await cleanup.query(`ALTER TABLE "${graph}"."${table.relname}" SET SCHEMA "${oldSchema}"`);
+        for (const sequence of sequences) await cleanup.query(`ALTER SEQUENCE "${graph}"."${sequence.relname}" SET SCHEMA "${oldSchema}"`);
+        await cleanup.query(`DROP SCHEMA "${graph}"`);
+        await cleanup.query(`ALTER SCHEMA "${oldSchema}" RENAME TO "${graph}"`);
+        await cleanup.query('UPDATE ag_catalog.ag_graph SET namespace=$1::regnamespace WHERE name=$1', [graph]);
+        await cleanup.query('COMMIT');
+      } catch (error) {
+        await cleanup.query('ROLLBACK');
+        throw error;
+      } finally { cleanup.release(); }
+    }
+    const restored = await service.traverse(owner, { entity_id: a.id, depth: 2 });
+    assert.deepEqual(restored.paths[1].relationships.map(row => row.id), [ab.id, bc.id]);
   });
   await check('exact AGE observation proof is not hidden by neighborhood limits and can inspect a self-reference', async () => {
     const scope = 'fixture-proof-' + randomUUID();
