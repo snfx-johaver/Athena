@@ -376,7 +376,8 @@ button[data-widget-icon="up"] { --widget-icon: url("data:image/svg+xml,%3Csvg xm
   gap: 4px;
 }
 .frost-cc-active .frost-request-flow[data-native="true"] .frost-request-flow-node {
-  padding: 4px;
+  min-height: 36px;
+  padding: 1px 4px;
 }
 .frost-cc-clock-colon {
   background: linear-gradient(160deg, var(--accent), var(--accent2, var(--accent)), var(--text));
@@ -634,7 +635,7 @@ html[data-visual-mode="eco"] .frost-cc-clock-colon { animation: none; }
   opacity: 1;
 }
 .frost-cc-widget .frost-request-flow[data-native="true"] .frost-request-flow-label {
-  font-size: calc(max(var(--site-min-font-size), var(--widget-text-size)) * .6);
+  font-size: calc(max(var(--site-min-font-size), var(--widget-text-size)) * .6 + 2pt);
   line-height: 1.15;
 }
 .frost-cc-widget .frost-request-flow[data-native="true"] .frost-request-flow-time {
