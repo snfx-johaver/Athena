@@ -178,7 +178,7 @@ export function createHistoryView(options = {}) {
     sourceSelect.replaceChildren(all); sourceRows.replaceChildren();
     for (const source of result.sources) {
       const archive = source.archive?.kind === 'whatsapp-backup';
-      const foreverMessage = ['whatsapp', 'signal'].includes(source.type);
+      const foreverMessage = source.type === 'whatsapp' && source.config.retentionDays === null;
       const option = node('option', source.label, sourceSelect); option.value = source.id;
       const row = node('article', undefined, sourceRows);
       node('h3', source.label, row);

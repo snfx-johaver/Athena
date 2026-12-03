@@ -59,7 +59,7 @@ test('messaging matches only exact international contact phones, exposes ambigui
   });
 });
 
-test('new WhatsApp and Signal sources default to Forever while provider expiry remains metadata', async () => {
+test('new WhatsApp sources default to Forever without changing Signal retention behavior', async () => {
   await fixture(async r => {
     const whatsapp = await source(r, OWNER, 'whatsapp'), signal = await source(r, OWNER, 'signal');
     assert.equal(whatsapp.config.retentionDays, null);
@@ -74,6 +74,21 @@ test('new WhatsApp and Signal sources default to Forever while provider expiry r
     assert.equal(read.record.expires_at, null);
     assert.equal(new Date(read.record.provider_expires_at).toISOString(), expiredAt);
     assert.equal(read.record.disappearing, true);
+
+    const signalRecord = await r.upsert(OWNER, signal.id, message('signal-default-retention', {
+      disappearing: false, retentionKnown: true,
+    }));
+    const signalRead = await r.read(OWNER, signalRecord.id);
+    assert.equal(signalRead.record.provider_expires_at, null);
+    assert(Date.parse(signalRead.record.expires_at) - Date.now() > 364 * 86400000);
+
+    const signalExpiry = new Date(Date.now() + 3600000).toISOString();
+    const disappearingSignal = await r.upsert(OWNER, signal.id, message('signal-provider-expiry', {
+      disappearing: true, expiresAt: signalExpiry, retentionKnown: true,
+    }));
+    const disappearingSignalRead = await r.read(OWNER, disappearingSignal.id);
+    assert.equal(new Date(disappearingSignalRead.record.expires_at).toISOString(), signalExpiry);
+    assert.equal(new Date(disappearingSignalRead.record.provider_expires_at).toISOString(), signalExpiry);
   });
 });
 

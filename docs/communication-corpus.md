@@ -34,9 +34,10 @@ existing synchronization rules. Provider expiry takes precedence when sooner. Th
 delete provider data or resume a paused source. An enabled source backfills in
 small batches, subject to provider and selected-folder limits.
 
-New WhatsApp and Signal message sources default to **Forever local retention**.
-Provider expiry is preserved as provider metadata and does not expire the local
-message copy. Signal's live connector still requires known provider-retention
+New WhatsApp message sources default to **Forever local retention**. Provider
+expiry is preserved as provider metadata and does not expire that local message
+copy. Signal retains its existing 365-day local-retention default and provider
+expiry behavior; its live connector still requires known provider-retention
 evidence before accepting a record. Existing saved source settings are not
 silently rewritten. Calendar and Contacts retain their existing defaults:
 acquisition starts 30 days ago and local retention is 365 days from ingestion
