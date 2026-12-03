@@ -293,6 +293,7 @@ const { listMusicTracks, songFilename, createMusicAdmission } = require('./lib/i
 const { switchDesign, rememberDesign, effectiveModels } = require('./lib/instanceThemeSettings');
 const { loadHomeAssistantSnapshot, loadHomeAssistantStates } = require('./lib/homeAssistantWidget');
 const { createHomeAutomationService, createHomeAutomationRouter } = require('./lib/homeAutomationService');
+const { homeWidgetUpdate, preserveHomeWidgetSettings } = require('./lib/homeAutomationConfig');
 const { controlWidgetSettings } = require('./lib/controlWidgetModels');
 const { createControlWidgets, createControlWidgetRouter } = require('./lib/controlWidgets');
 const { validateHomeAssistantWidgetConfig } = require('./lib/homeAssistantWidgetConfig');
@@ -3001,25 +3002,18 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
   const normalized = normalizeSettingsStore(readJSON('settings.json'));
   const currentWidgetSettings = normalized.settings.frostWidgets || {};
   const scope = req.body.scope;
-  if (scope === 'home-automation' && !productModules.isEnabled('home-automation')) {
-    return res.status(409).json({ error: 'Enable Home Automation before changing its configuration' });
+  let enabled, writeHome;
+  try {
+    ({ enabled, writeHome } = homeWidgetUpdate(req.body, currentWidgetSettings, productModules, normalizeWidgetIds));
+  } catch (error) {
+    return res.status(error.status || 400).json({ error: error.message });
   }
-  if (scope !== undefined && !['widgets', 'home-automation'].includes(scope)) {
-    return res.status(400).json({ error: 'Unknown widget settings scope' });
-  }
-  const inScope = id => scope === undefined
-    || (scope === 'home-automation') === (productModules.widgetModule(id) === 'home-automation');
-  if (req.body.enabled.some(id => !inScope(id))) {
-    return res.status(400).json({ error: 'Widget does not belong to this settings group' });
-  }
-  const enabled = normalizeWidgetIds([...req.body.enabled,
-    ...normalizeWidgetIds(currentWidgetSettings.enabled).filter(id => !inScope(id) || !productModules.widgetInstalled(id))]);
   let controlWidgets;
   try {
     if (req.body.controlWidgets != null) controlWidgetSettings(req.body.controlWidgets);
     controlWidgets = controlWidgetSettings({
       ...(currentWidgetSettings.controlWidgets || {}), ...(req.body.controlWidgets || {}),
-      ...(scope === 'widgets' ? { vehicleMapping: currentWidgetSettings.controlWidgets?.vehicleMapping || {} } : {}),
+      ...(!writeHome ? { vehicleMapping: currentWidgetSettings.controlWidgets?.vehicleMapping || {} } : {}),
     });
   } catch (error) {
     return res.status(400).json({ error: error.message });
@@ -3133,6 +3127,7 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
   delete normalized.settings.frostWidgets.githubToken;
   delete normalized.settings.frostWidgets.homeAssistantMcpUrl;
   delete normalized.settings.frostWidgets.homeAssistantMcpToken;
+  if (!writeHome) preserveHomeWidgetSettings(normalized.settings.frostWidgets, currentWidgetSettings);
   normalized.settings.integrations = integrations;
   if (!await persistSettingsForRequest(req, res, normalized.settings, 'Frost widget settings')) return;
   clearMcpCatalogueCache();
