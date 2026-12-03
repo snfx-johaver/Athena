@@ -414,6 +414,26 @@ authoritative corpus boundary persists records. Replays of the same snapshot
 are idempotent; changed snapshots use distinct snapshot-row identities where a
 complete live provider tuple cannot be established.
 
+Archive imports use at most 250 records and 1 MiB of serialized records per
+atomic batch; the existing 2 MiB request envelope limit still applies. Live
+WhatsApp and Signal batches remain capped at 25. Archive-mode requests retry
+HTTP 429 at most three times, waiting the server's positive `Retry-After`
+seconds or HTTP date, up to 15 minutes per wait. Missing, invalid, elapsed,
+zero or longer delays fail explicitly without retry, as do all other errors.
+Authentication, source enablement and admission are rechecked by the API on
+every attempt; throttling is not bypassed.
+
+On failure, rerun with the **same unchanged input, configuration and private
+state file**. The state advances only after a confirmed atomic batch receipt;
+an acknowledged server batch whose local state was not saved is replayed
+idempotently. Completion means the supplied snapshot was exhausted, not that
+account history is complete. Keep operator scripts and their imported library
+at the same reviewed source revision. The app runtime image does not include
+the source operator CLI: when running it there, provide the reviewed script
+read-only at `/app/scripts/import-messaging-corpus.cjs` alongside the matching
+installed `/app/lib`; updating an image alone does not replace a separately
+mounted script.
+
 Snapshot record metadata accepts `messageType`, `media`, `lifecycle` and optional
 native `actionType`. When present, `actionType` must be a nonnegative safe integer;
 it is retained unchanged as metadata, not interpreted as a deletion command or
