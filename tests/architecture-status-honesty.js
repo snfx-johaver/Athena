@@ -701,7 +701,8 @@ async function main() {
       };
       const before = structuredClone(instance);
       const projected = topology.getTopology({ instance });
-      assert.deepStrictEqual(projected.tabs.map(tab => tab.id), ['agent-fabric', 'evidence', 'actions', 'ollama']);
+      assert.deepStrictEqual(projected.tabs.map(tab => tab.id),
+        ['agent-fabric', 'evidence', 'actions', 'ollama', 'graph-explorer']);
       assert.match(projected.tabs[0].html, /Local capacity note/);
       if (includeFabric) assert.match(projected.tabs[0].html, /Local execution note/);
       else assert.match(projected.tabs[0].html, /Operating constraints/);

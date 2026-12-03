@@ -62,6 +62,73 @@ module.exports = async function architectureDiscoveryContracts() {
     assert.ok(section.topology.system.nodes.some(node => node.id === 'unraid'));
     assert.deepEqual(section.topology.system.inventory, imported.system.inventory);
   });
+  await check('pre-Graph persisted instances gain a working Explorer without resetting private configuration', async () => {
+    const stored = {
+      version: 1, instance: migrateLegacyInstance(topology.getTopology()),
+      discovery: { unifi: true, portainer: false }, endpoints: { lokiUrl: 'http://retained.invalid' },
+    };
+    stored.instance.tabs = ['now', 'flow', 'actions', 'agent-fabric', 'evidence', 'ollama'].map(id => ({
+      id, label: 'Local ' + id, html: '<p>Local ' + id + ' body.</p>',
+    }));
+    stored.instance.tabs.push({ id: 'custom', label: 'Custom', html: '<p>Custom instance view.</p>' });
+    stored.instance.notes.local = 'Retained note';
+    const before = structuredClone(stored);
+    const config = createArchitectureConfig({
+      get: async () => structuredClone(stored),
+      setIfAbsent: async () => assert.fail('Read must not initialize stored configuration'),
+      set: async () => assert.fail('Projection must not write stored configuration'),
+    });
+    const current = await config.read();
+    const projected = topology.getTopology({ instance: current.instance });
+    assert.deepEqual(projected.tabs.map(tab => tab.id),
+      [...before.instance.tabs.map(tab => tab.id), 'graph-explorer']);
+    assert.match(projected.tabs.at(-1).html, /data-architecture-graph-explorer/);
+    for (const id of ['now', 'custom']) {
+      assert.equal(projected.tabs.find(tab => tab.id === id).html,
+        before.instance.tabs.find(tab => tab.id === id).html);
+    }
+    assert.deepEqual(projected.system.inventory, before.instance.system.inventory);
+    assert.deepEqual(projected.notes, before.instance.notes);
+    assert.deepEqual(await config.read(), before);
+    assert.deepEqual(stored, before);
+    assert.deepEqual(topology.getTopology({ instance: { ...current.instance, tabs: projected.tabs } }).tabs,
+      projected.tabs, 'Projection must not duplicate the Graph tab');
+  });
+  await check('fresh generic and exact former generic Graph placeholders expose the real mount', async () => {
+    const base = topology.getTopology();
+    const fresh = genericInstance(base);
+    const shipped = base.tabs.find(tab => tab.id === 'graph-explorer').html;
+    assert.equal(fresh.tabs.find(tab => tab.id === 'graph-explorer').html, shipped);
+    const placeholder = '<div class="zone"><h2>Graph Explorer</h2><p>'
+      + 'Platform configuration and discovery evidence for this instance. '
+      + 'OpenClaw owns reasoning and native tools; this view does not grant execution authority.</p></div>';
+    for (const html of [placeholder, '\r\n' + placeholder + '\r\n']) {
+      const instance = structuredClone(fresh);
+      Object.assign(instance.tabs.find(tab => tab.id === 'graph-explorer'), { label: 'Local graph label', html });
+      const before = structuredClone(instance);
+      const projected = topology.getTopology({ instance });
+      const graph = projected.tabs.find(tab => tab.id === 'graph-explorer');
+      assert.equal(graph.html, shipped);
+      assert.equal(graph.label, 'Local graph label');
+      assert.deepEqual(instance, before);
+      assert.deepEqual(topology.getTopology({ instance: { ...instance, tabs: projected.tabs } }).tabs, projected.tabs);
+    }
+  });
+  await check('custom Graph bodies and tab positions remain instance-owned', async () => {
+    const instance = genericInstance(topology.getTopology());
+    const graph = instance.tabs.find(tab => tab.id === 'graph-explorer');
+    graph.html = '<p>Locally maintained graph view.</p>';
+    graph.label = 'Local graph';
+    instance.tabs = instance.tabs.filter(tab => tab.id !== graph.id);
+    instance.tabs.push(graph);
+    const before = structuredClone(instance);
+    const projected = topology.getTopology({ instance });
+    assert.deepEqual(projected.tabs.map(tab => tab.id), before.tabs.map(tab => tab.id));
+    assert.equal(projected.tabs.at(-1).html, graph.html);
+    assert.equal(projected.tabs.at(-1).label, graph.label);
+    assert.equal(projected.tabs.filter(tab => tab.id === graph.id).length, 1);
+    assert.deepEqual(instance, before);
+  });
   await check('persisted catalogues receive platform additions without overwriting private inventory or tabs', async () => {
     const imported = migrateLegacyInstance(topology.getTopology());
     const additions = new Set(['pgvector', 'apache-age', 'personas']);
