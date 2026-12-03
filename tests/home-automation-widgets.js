@@ -189,6 +189,18 @@ async function checkMap() {
     update: (journey, places) => calls.push({ journey, places }),
     zoom: delta => calls.push({ zoom: delta }), destroy: () => calls.push('destroy'),
   };
+  let stagedTargets = [];
+  const document = { createElement: () => {
+    const staging = { childNodes: [], querySelectorAll: () => stagedTargets };
+    Object.defineProperty(staging, 'innerHTML', { set: html => {
+      stagedTargets = html.includes('data-ha-map="position"') ? [{
+        dataset: { haMap: 'position', latitude: '52.1', longitude: '5.1', mapLabel: 'Updated vehicle' },
+        parentElement: { querySelector: selector => selector === '.frost-ha-map' ? { replaceWith: value => calls.push({ movedHost: value === host }) } : null },
+        hidden: false,
+      }] : [];
+    } });
+    return staging;
+  } };
   const cleanup = widgets.bind(root, {
     getMapConfiguration: async () => { calls.push('configuration'); return { provider: 'google', configured: true, browserKey: 'test-only-key' }; },
     loadMapModule: async () => ({ createNavigatorMap: async () => map }),
@@ -199,15 +211,22 @@ async function checkMap() {
     matches: () => false, disabled: false, isConnected: true,
     parentElement: { querySelector: () => host },
   };
+  root.ownerDocument = document;
+  root.replaceChildren = (...nodes) => calls.push({ replaceChildren: nodes.length });
   target.closest = () => target;
   await listeners.get('click')({ type: 'click', target, preventDefault() {} });
   assert.equal(calls[0], 'configuration');
   assert.deepEqual(calls[2], { journey: null, places: [{ id: 'position', name: 'Vehicle', coordinates: { latitude: 52, longitude: 5 } }] });
   assert.equal(target.hidden, true);
+  cleanup.render('<section><button data-ha-map="position"></button></section>');
+  assert.ok(calls.some(item => item.movedHost === true));
+  assert.deepEqual(calls.at(-1), { journey: null, places: [{ id: 'position', name: 'Updated vehicle',
+    coordinates: { latitude: 52.1, longitude: 5.1 } }] });
+  cleanup.render('<section></section>');
+  assert.equal(calls.filter(item => item === 'destroy').length, 1);
   cleanup();
-  assert.equal(calls.at(-1), 'destroy');
   checks++;
-  console.log('  passed: map provider loads only after explicit click and receives only exposed vehicle location, not journey data');
+  console.log('  passed: explicit map load, live-location update, stale-source teardown and stop cleanup; no journey data is shared');
 }
 checkControls().then(checkMap).then(() => console.log(`${checks} native Home Automation widget checks passed.`)).catch(error => {
   console.error(error);

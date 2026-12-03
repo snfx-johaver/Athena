@@ -521,18 +521,18 @@
   function bind(root, { onAction, onNavigate, onError, getMapConfiguration, loadMapModule } = {}) {
     let destroyed = false;
     const inFlight = new Set();
-    const maps = new Set();
+    const maps = new Map();
     async function showMap(target, feedback) {
       if (typeof getMapConfiguration !== 'function') throw new Error('Select a conversation and configure the restricted browser mapping key in Admin > Widgets > Navigator.');
       const configuration = await getMapConfiguration();
-      if (destroyed) return;
+      if (destroyed || !target.isConnected || !root.contains(target)) return;
       if (configuration?.provider !== 'google' || !configuration.configured || !configuration.browserKey) {
         throw new Error('Configure the restricted browser mapping key in Admin > Widgets > Navigator.');
       }
       const latitude = Number(target.dataset.latitude), longitude = Number(target.dataset.longitude);
       if (!finite(latitude) || !finite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('Location unavailable.');
       const module = await (loadMapModule ? loadMapModule() : import('./navigatorMap.js?v=13'));
-      if (destroyed) return;
+      if (destroyed || !target.isConnected || !root.contains(target)) return;
       const host = target.parentElement.querySelector('.frost-ha-map');
       if (!host) throw new Error('Map container unavailable.');
       host.replaceChildren();
@@ -544,10 +544,11 @@
             map.zoom(Number(target.dataset.mapZoom) - view.zoom);
           }
         } });
-      if (destroyed) { map.destroy(); return; }
-      maps.add(map);
-      map.update(null, [{ id: target.dataset.haMap, name: target.dataset.mapLabel || 'Vehicle',
-        coordinates: { latitude, longitude } }]);
+      if (destroyed || !target.isConnected || !root.contains(target)) { map.destroy(); return; }
+      const location = { id: target.dataset.haMap, name: target.dataset.mapLabel || 'Vehicle',
+        coordinates: { latitude, longitude } };
+      maps.set(target.dataset.haMap, { map, host, target, location, mapConfiguration: configuration });
+      map.update(null, [location]);
       if (target.dataset.mapInteraction === 'false') map.drivingSafe(true, 0);
       target.hidden = true;
       if (feedback) feedback.textContent = 'Vehicle map loaded using the existing configured provider.';
@@ -627,14 +628,39 @@
     root.addEventListener('click', handle);
     root.addEventListener('change', handle);
     root.addEventListener('error', imageError, true);
-    return () => {
+    function cleanup() {
       destroyed = true;
-      for (const map of maps) map.destroy();
+      for (const { map } of maps.values()) map.destroy();
       maps.clear();
       root.removeEventListener('click', handle);
       root.removeEventListener('change', handle);
       root.removeEventListener('error', imageError, true);
+    }
+    cleanup.render = html => {
+      if (destroyed) return;
+      const staging = root.ownerDocument.createElement('div');
+      staging.innerHTML = String(html);
+      for (const [id, entry] of maps) {
+        const target = [...staging.querySelectorAll('[data-ha-map]')].find(item => item.dataset.haMap === id);
+        const placeholder = target?.parentElement?.querySelector('.frost-ha-map');
+        const latitude = Number(target?.dataset.latitude), longitude = Number(target?.dataset.longitude);
+        if (!target || !placeholder || !finite(latitude) || !finite(longitude)
+            || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+          entry.map.destroy();
+          maps.delete(id);
+          continue;
+        }
+        placeholder.replaceWith(entry.host);
+        target.hidden = true;
+        const note = target.parentElement.querySelector('.frost-ha-note');
+        if (note) note.remove();
+        entry.location = { id, name: target.dataset.mapLabel || 'Vehicle', coordinates: { latitude, longitude } };
+        entry.target = target;
+      }
+      root.replaceChildren(...staging.childNodes);
+      for (const entry of maps.values()) entry.map.update(null, [entry.location]);
     };
+    return cleanup;
   }
   const api = Object.freeze({ renderLights, renderEnergy, renderCar, bind, normalizeConfig, fieldsFor, sectionsFor,
     energyModel, energyReading, vehicleModels, locationModel, health, numeric, mushroomLightRgb, localUrl });
