@@ -45,12 +45,15 @@
       const tone = ['current', 'succeeded', 'ready'].includes(state) ? 'current'
         : ['stale', 'failed', 'error'].includes(state) ? 'concern' : 'unknown';
       const checkpoint = discovery?.checkpoint;
+      const sourceName = { 'athena:configuration': 'Configuration', 'athena:communications': 'Retained communications',
+        'athena:events': 'Linked task outcomes' }[receipt.source_system];
       return `<div class="kd-source" data-state="${tone}"><span class="kd-status-dot" aria-hidden="true"></span>`
-        + `<strong>${escape(receipt.name || receipt.source || receipt.id || 'Source')}</strong><span>${escape(state)}</span>`
+        + `<strong>${escape(receipt.name || sourceName || receipt.source_system || receipt.source || receipt.id || 'Source')}</strong><span>${escape(state)}</span>`
         + (checkpoint ? `<small>${escape(checkpoint.processed ?? 'Unknown')} processed · ${escape(checkpoint.coverage || 'coverage unknown')}</small>` : '')
-        + (discovery ? `<small>${['concepts', 'patterns', 'episodes', 'processes'].filter(key => Number.isFinite(discovery.counts?.[key]))
+        + (discovery ? `<small>${['concepts', 'patterns', 'episodes', 'processes', 'events'].filter(key => Number.isFinite(discovery.counts?.[key]))
           .map(key => `${discovery.counts[key]} ${key}`).join(' · ') || 'No discovery counts reported'}</small>`
-          + `<small>Semantic: ${escape(discovery.semantic?.status || 'not reported')} · Pipeline ${escape(discovery.pipeline_version || 'unknown')}</small>` : '')
+          + `<small>${Number.isFinite(discovery.unresolved_candidates) ? discovery.unresolved_candidates : 'Unknown'} unresolved candidates · Semantic: ${escape((discovery.semantic?.status || 'not reported').replace(/_/g, ' '))} · Pipeline ${escape(discovery.pipeline_version || 'unknown')}</small>`
+          : '<small>Discovery counts and checkpoint unknown</small>')
         + '</div>';
     }).join('') : '<span class="kd-unknown">No source receipts reported</span>';
     field('sync').textContent = `AGE sync ${data.sync?.status || 'unknown'}`;
@@ -87,12 +90,18 @@
           || !Number.isInteger(minSupport) || minSupport < 3 || minSupport > 20) {
           throw new Error('Batch size must be 25-250; repeated support must be 3-20.');
         }
-        await request('/api/admin/architecture/config', { knowledgeDiscovery: {
+        const requested = {
           enabled: field('enabled').checked, sources: { configuration: field('configuration').checked,
             communications: field('communications').checked, events: field('events').checked },
           batchSize, minSupport,
-        } });
-        showSettings(await request('/api/admin/architecture/config'));
+        };
+        await request('/api/admin/architecture/config', { knowledgeDiscovery: requested });
+        const saved = await request('/api/admin/architecture/config'), actual = saved.knowledgeDiscovery;
+        if (!actual || actual.enabled !== requested.enabled || actual.batchSize !== batchSize || actual.minSupport !== minSupport
+          || Object.keys(requested.sources).some(key => actual.sources?.[key] !== requested.sources[key])) {
+          throw new Error('Saved settings did not match the requested values. Reload saved settings before trying again.');
+        }
+        showSettings(saved);
         message('Discovery settings saved. Applied by the existing reconciliation cycle.');
       } else {
         showStatus(await request('/api/frost/keeper/graph-explorer/overview')); message('Source status refreshed. Unsaved controls were left unchanged.');

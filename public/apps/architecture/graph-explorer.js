@@ -183,7 +183,8 @@
         radius += Math.min(10, Math.sqrt(topology.degree.get(node.id)));
         const duplicateGroups = (state.health?.findings || []).find(finding => finding.key === 'duplicate_candidates')?.groups || [];
         for (const [groupIndex, group] of duplicateGroups.entries()) {
-          const ids = (group.members || []).map(member => typeof member === 'string' ? member : member.id);
+          const members = Array.isArray(group.members) ? group.members : Array.isArray(group.nodes) ? group.nodes : [];
+          const ids = members.map(member => typeof member === 'string' ? member : member.id);
           const memberIndex = ids.indexOf(node.id);
           if (memberIndex >= 0) {
             x = (groupIndex - duplicateGroups.length / 2) * 260 + memberIndex * 35;
@@ -317,13 +318,13 @@
         }
         const pathEdges = new Set(state.path?.relationships || []);
         const route = state.path?.entities || [];
-        const drawEdge = (a, b, tone, opacity, pulse, phase = 0, dashed = false, weight = 1) => {
+        const drawEdge = (a, b, tone, opacity, pulse, phase = 0, evidence = 'observed', weight = 1) => {
           if (!a?.visible || !b?.visible || opacity < .015) return;
           const control = curve(a, b);
           context.beginPath(); context.moveTo(a.x, a.y); context.quadraticCurveTo(control.x, control.y, b.x, b.y);
           context.globalAlpha = opacity; context.strokeStyle = tone;
           context.lineWidth = pulse ? 1.6 : .7 + Math.min(1.6, Math.log2(Math.max(1, weight)) * .24);
-          context.setLineDash(dashed ? [3, 5] : []);
+          context.setLineDash(evidence === 'derived' ? [7, 4] : evidence === 'inferred' ? [2, 5] : evidence === 'unknown' ? [1, 8] : []);
           context.stroke(); context.setLineDash([]);
           if (pulse && !media.matches && !paused && quality > .5) {
             const p = pointOn(a, b, control, ((now / 3200 + phase) % 1));
@@ -364,7 +365,8 @@
             * (filtered ? 1 : .08);
           const reverse = onPath && route.indexOf(edge.source) > route.indexOf(edge.target);
           drawEdge(reverse ? b : a, reverse ? a : b, state.view === 'provenance' ? color(edge.source_system || 'unknown') : onPath ? '#a9efff' : '#7499b8',
-            opacity, onPath || (focused && state.view === 'neighborhood'), seed(edgeId(edge)), edge.derivation_status === 'derived', edge.count || 1);
+            opacity, onPath || (focused && state.view === 'neighborhood'), seed(edgeId(edge)),
+            edge.predicate === 'aggregate' ? 'aggregate' : edge.evidence_class || edge.derivation_status || 'unknown', edge.count || 1);
         });
         for (const reference of model?.references || []) {
           const p = renderPoint(reference);
@@ -557,7 +559,7 @@
     let pathStart = null, pathEnd = null, paths = [], pathIndex = 0, searchTarget = 'selection', searchResults = [];
     let searchIndex = -1, searchTimer, searchController, detailController, viewController, refreshController, searchScope = false;
     let paused = false, health = null, history = [], forward = [], recent = [];
-    let neighborhoodOffset = 0, domainLoading = false, originId = null;
+    let neighborhoodOffset = null, domainLoading = false, originId = null;
     const nodeCache = new Map(), edgeCache = new Map();
     host.classList.add('arch-graph-explorer');
     host.innerHTML = `<section class="ge-shell${options.compact ? ' ge-shell--widget' : ''}" aria-label="Graph Explorer">`
@@ -618,7 +620,8 @@
         const id = record[side]; if (!id) continue;
         const previous = nodeCache.get(id);
         endpoints.set(id, { ...previous, id, name: record[`${side}_name`] || previous?.name,
-          type: record[`${side}_type`] || previous?.type });
+          type: record[`${side}_type`] || previous?.type,
+          evidence_class: record[`${side}_evidence_class`] || previous?.evidence_class });
       }
       return { nodes: [...endpoints.values()], relationships: records };
     }
@@ -676,6 +679,7 @@
       const actualCount = graph.nodes.length - aggregateCount;
       const aggregateConnections = graph.relationships.filter(edge => edge.predicate === 'aggregate').length;
       const relationshipRecords = graph.relationships.length - aggregateConnections;
+      const representedEntities = graph.nodes.filter(node => node.aggregate).reduce((total, node) => total + node.count, 0);
       const counts = overview?.counts;
       summary.textContent = counts ? `${counts.entities.toLocaleString()} entities · ${counts.relationships.toLocaleString()} Explorer relationship records`
         + ` · ${overview.timestamp_coverage?.timestamped ?? 'Unknown'} timestamped`
@@ -690,9 +694,9 @@
         provenance: model.references.length ? 'Follow the evidence to its source' : 'Provenance incomplete in this scope',
         health: 'Structure, not a health score',
       };
-      caption.innerHTML = `<strong>${escape(descriptions[view])}</strong><span>${aggregateCount ? `${aggregateCount} aggregates · ` : ''}`
-        + `${aggregateConnections ? `${aggregateConnections} aggregate connections · ` : ''}`
-        + `${actualCount} loaded entities · ${relationshipRecords} loaded relationship records`
+      caption.innerHTML = `<strong>${escape(descriptions[view])}</strong><span>`
+        + (actualCount ? `${actualCount} loaded entities · ${relationshipRecords} visual entity edges${aggregateCount ? ` · ${aggregateCount} context aggregates` : ''}`
+          : `${aggregateCount} aggregates · ${representedEntities} represented entities · ${aggregateConnections} bundled connections`)
         + `${graph.truncated ? ' · bounded result' : ''}</span>`;
       renderContext(model); renderInspector();
     }
@@ -710,7 +714,7 @@
           `<option value="${value}"${direction === value ? ' selected' : ''}>${title}</option>`).join('') + '</select></label>'
         + `<label><span class="ge-sr">Relationship type</span><select data-ge-filter="predicate">${selectOptions(types, predicate, 'All relationships')}</select></label>`
         + `<label><span class="ge-sr">Evidence source</span><select data-ge-filter="source">${selectOptions(sources, source, 'All sources')}</select></label>`
-        + '<button data-ge-action="more" type="button">Show more</button></div>';
+        + `<button data-ge-action="more" type="button"${neighborhoodOffset === null ? ' disabled' : ''}>Show more</button></div>`;
       else if (view === 'paths') context.innerHTML = '<div class="ge-path-controls">'
         + `<button data-ge-action="path-start" type="button" title="Search path source">From: ${escape(pathStart ? name(pathStart) : 'Choose source')}</button>`
         + (pathStart ? icon('clear-start', '&#215;', 'Clear path source') : '')
@@ -819,9 +823,9 @@
         const data = await request('/neighborhood', { entity_id: id, depth: hops,
           direction: direction === 'in' ? 'incoming' : direction === 'out' ? 'outgoing' : 'any',
           ...(predicate ? { predicate } : {}), ...(source ? { source } : {}),
-          limit: 100, offset: append ? neighborhoodOffset : 0 }, controller.signal);
+          limit: 100, offset: append ? neighborhoodOffset || 0 : 0 }, controller.signal);
         if (controller.signal.aborted || selected !== id) return;
-        neighborhoodOffset = (append ? neighborhoodOffset : 0) + data.relationships.length;
+        neighborhoodOffset = Number.isSafeInteger(data.next_offset) ? data.next_offset : null;
         combine(data); level = 'neighborhood';
         render(); message(`${data.relationships.length} loaded relationship records · ${data.truncated ? 'bounded neighbourhood; use Show more' : `${hops} hop scope`}`);
       } catch (error) { if (error.name !== 'AbortError') message(`Neighbourhood failed: ${error.message}`, true); }
@@ -829,7 +833,7 @@
     async function selectNode(id, fromSearch = false) {
       const node = nodeCache.get(id); if (!node) return;
       if (node.aggregate) { await enterDomain(node); return; }
-      checkpoint(); selected = id; neighborhoodOffset = 0; originId = null;
+      checkpoint(); selected = id; neighborhoodOffset = null; originId = null;
       if (view === 'paths') {
         if (!pathStart) pathStart = node; else pathEnd = node;
         paths = [];
@@ -1003,7 +1007,7 @@
       if (filter === 'route') pathIndex = Number(event.target.value);
       if (filter === 'direction' && view === 'paths') paths = [];
       render();
-      if (view === 'neighborhood' && selected) { neighborhoodOffset = 0; void loadNeighborhood(selected, false); }
+      if (view === 'neighborhood' && selected) { neighborhoodOffset = null; void loadNeighborhood(selected, false); }
       if (view === 'timeline' && filter === 'timeKind') void loadPerspective();
     });
     listen(host, 'input', event => {
@@ -1026,13 +1030,16 @@
       const globalFinding = event.target.closest('[data-ge-health]');
       if (globalFinding) {
         const finding = health.findings[Number(globalFinding.dataset.geHealth)];
-        const findingNodes = finding.nodes || (finding.groups || []).flatMap(group => group.members || []);
+        const findingNodes = finding.nodes || (finding.groups || []).flatMap(group =>
+          Array.isArray(group.members) ? group.members : Array.isArray(group.nodes) ? group.nodes : []);
         for (const node of findingNodes) if (typeof node === 'object' && node.id) nodeCache.set(node.id, { ...nodeCache.get(node.id), ...node });
         const ids = finding.entity_ids || finding.affected_entity_ids || findingNodes.map(node => typeof node === 'string' ? node : node.id);
         combine({ nodes: ids.map(id => nodeCache.get(id)).filter(Boolean), relationships: finding.relationships || [] });
         render();
         openSheet('Graph finding', `<p>${escape((finding.key || finding.type || '').replace(/_/g, ' '))} · ${escape(finding.status || 'Measured')}</p>`
-          + ids.map(id => `<button type="button" data-ge-node="${escape(id)}" data-ge-stay>${escape(name(nodeCache.get(id) || { type: 'Entity outside loaded scope' }))}</button>`).join(''));
+          + (finding.reason ? `<p>${escape(finding.reason)}</p>` : '')
+          + ids.map(id => `<button type="button" data-ge-node="${escape(id)}" data-ge-stay>${escape(name(nodeCache.get(id) || { type: 'Entity outside loaded scope' }))}</button>`).join('')
+          + (!ids.length && finding.groups?.length ? finding.groups.map(group => `<p>${escape(group.name)} · ${escape(group.type)} · ${Number.isFinite(group.count) ? group.count : Number.isFinite(group.members) ? group.members : 'Unknown'} candidates</p>`).join('') : ''));
         return;
       }
       const finding = event.target.closest('[data-ge-finding]');
@@ -1062,7 +1069,7 @@
       if (action === 'close-inspector') { inspector.hidden = true; canvas.focus(); }
       if (action === 'neighbors') { if (view === 'neighborhood') void loadNeighborhood(selected); else void changeView('neighborhood'); }
       if (action === 'hops' || action === 'more') {
-        checkpoint(); if (action === 'hops') { hops = hops === 1 ? 2 : 1; neighborhoodOffset = 0; }
+        checkpoint(); if (action === 'hops') { hops = hops === 1 ? 2 : 1; neighborhoodOffset = null; }
         render(); if (selected) void loadNeighborhood(selected, false, action === 'more');
       }
       if (action === 'path-start') openSearch('start');

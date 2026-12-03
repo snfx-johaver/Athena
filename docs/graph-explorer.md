@@ -40,7 +40,8 @@ size and camera interpolate with cubic easing over 1.45 seconds.
 
 The compact summary distinguishes total Explorer entities/relationship records
 from canonical Keeper relationships. The scene caption separately reports loaded
-entities, aggregate objects, loaded relationships and truncated results.
+entities and visual entity edges, or aggregate objects, represented entities and
+bundled connections, as well as truncated results.
 Loaded-scope diagnostics are not a whole-graph census. No-path results refer only
 to the requested direction, depth and scope.
 
@@ -59,13 +60,15 @@ as confirmed delivery. Explorer adds no graph editing or autonomous reasoning.
 Observed/stored records use circles, deterministic derivations use diamonds,
 inferences use dashed diamonds, confirmed records use double rings, and unknown
 classification uses an outline. Retractions use a strike; stale records dim.
+Derived edges use long dashes, inferences short dashes, and unclassified edges
+faint dots; relationship evidence remains available behind an explicit action.
 New knowledge classes use the existing type/source grouping without a new view.
 
 ## Discovery controls
 
 The existing Admin Architecture discovery area contains a compact Knowledge
-discovery group. Saved settings govern enabled state, configuration and retained
-communications inclusion; processing limits are progressive detail. Settings
+discovery group. Saved settings govern enabled state, configuration, retained
+communications and linked task outcomes; processing limits are progressive detail. Settings
 save separately through the existing Architecture configuration endpoint and
 are read back before confirmation. Source receipts show measured counts,
 checkpoint coverage, pipeline version and semantic availability. Missing source

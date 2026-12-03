@@ -78,6 +78,18 @@ check('health components and degree are measured, and aggregates do not become o
   assert.equal(model.topology.components.length, 2);
   assert.equal(model.positions.get('d').caption, 'Isolated in loaded scope');
 });
+check('bounded duplicate counts cannot masquerade as hydrated candidate identities', () => {
+  const model = layout(graph, { ...state, view: 'health', health: { findings: [
+    { key: 'duplicate_candidates', groups: [{ name: 'Application', type: 'Service', members: 2 }] },
+  ] } });
+  assert.equal(model.positions.size, graph.nodes.length);
+  assert.notEqual(model.positions.get('a').caption, 'Duplicate candidate, not confirmed');
+  const hydrated = layout(graph, { ...state, view: 'health', health: { findings: [
+    { key: 'duplicate_candidates', groups: [{ members: [{ id: 'a' }, { id: 'b' }] }] },
+  ] } });
+  assert.equal(hydrated.positions.get('a').caption, 'Duplicate candidate, not confirmed');
+  assert.equal(hydrated.positions.get('a').y, hydrated.positions.get('b').y);
+});
 check('paths form an ordered spatial route while preserving faint unrelated context', () => {
   const model = layout(graph, { ...state, view: 'paths', path: { entities: ['a', 'b', 'c'], relationships: ['ab', 'bc'] } });
   assert.ok(model.positions.get('a').x < model.positions.get('b').x);

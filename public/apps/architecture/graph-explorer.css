@@ -1,4 +1,4 @@
-.arch-graph-explorer { min-width: 0; color: var(--f-ink, #e0edf7); }
+.arch-graph-explorer { min-width: 0; container: graph-explorer / inline-size; color: var(--f-ink, #e0edf7); }
 .arch-graph-explorer *, .arch-graph-explorer *::before, .arch-graph-explorer *::after { box-sizing: border-box; }
 .arch-graph-explorer button, .arch-graph-explorer input, .arch-graph-explorer select {
   min-height: 42px; border: 1px solid #ffffff20; border-radius: 9px; color: #d7e9f7;
@@ -94,7 +94,7 @@
 .ge-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .ge-shell--widget .ge-stage { height: 720px; min-height: 600px; }
 @keyframes ge-inspector-in { from { opacity: 0; translate: 0 12px; } to { opacity: 1; translate: 0 0; } }
-@media (max-width: 900px) {
+@container graph-explorer (max-width: 900px) {
   .ge-heading { padding: 20px; }
   .ge-tools { max-width: 235px; }
   .ge-heading > div:first-child { max-width: 55%; }
@@ -102,7 +102,7 @@
   .ge-perspectives { justify-content: flex-start; }
   .arch-graph-explorer .ge-perspectives button { padding-inline: 12px; }
 }
-@media (max-width: 600px) {
+@container graph-explorer (max-width: 600px) {
   .ge-stage, .ge-shell--widget .ge-stage { min-height: 760px; height: 90svh; border-radius: 12px; }
   .ge-heading { padding: 16px; display: block; }
   .ge-heading > div:first-child { max-width: none; padding-right: 40px; }
