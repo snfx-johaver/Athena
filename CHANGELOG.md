@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.94.0](https://github.com/snfx-johaver/Athena/compare/v5.93.4...v5.94.0) (2026-12-03)
+
+
+### Added
+
+* redesign home automation status ([b43f306](https://github.com/snfx-johaver/Athena/commit/b43f30669390b5fe4fff37829c8c7536dce7b68e))
+
 ## [5.93.4](https://github.com/snfx-johaver/Athena/compare/v5.93.3...v5.93.4) (2026-12-03)
 
 
