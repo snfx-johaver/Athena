@@ -1,0 +1,208 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const widgets = require('../public/js/frost/homeAutomationWidgets');
+const now = Date.now();
+const capability = (id, kind, state, extra = {}) => ({
+  id, kind, state, label: id, available: true, observedAt: new Date(now).toISOString(),
+  attributes: {}, controls: [], ...extra,
+});
+const energy = (role, state, unit = 'kW', attributes = {}) =>
+  capability(role, 'energy.' + role, state, { unit, attributes });
+const absent = role => energy(role, null, '', { absent: true });
+const snapshot = capabilities => ({ revision: 'exposure-1', capabilities });
+let checks = 0;
+function check(name, run) {
+  run();
+  checks++;
+  console.log('  passed: ' + name);
+}
+
+check('portable numeric and light color behavior is preserved', () => {
+  assert.equal(widgets.numeric('1,25'), 1.25);
+  assert.equal(widgets.numeric(' '), undefined);
+  assert.equal(widgets.numeric('1,2,3'), undefined);
+  assert.deepEqual(widgets.mushroomLightRgb([0, 0, 0]), [225, 225, 225]);
+  assert.deepEqual(widgets.mushroomLightRgb([255, 0, 0]), [255, 0, 0]);
+  assert.deepEqual(widgets.mushroomLightRgb([50, 50, 50]), [225, 225, 225]);
+  assert.equal(widgets.mushroomLightRgb([256, 0, 0]), undefined);
+});
+check('widget options validate meaningful limits and retain common presentation', () => {
+  assert.equal(widgets.normalizeConfig('lights', { membersPerRow: 0 }).membersPerRow, 4);
+  assert.equal(widgets.normalizeConfig('lights', { membersPerRow: 30 }).membersPerRow, 12);
+  assert.equal(widgets.normalizeConfig('lights', { membersPerRow: 2.8 }).membersPerRow, 2);
+  assert.throws(() => widgets.normalizeConfig('energy', { maxContentWidth: 399 }), /width/);
+  assert.throws(() => widgets.normalizeConfig('energy', { maxAgeMinutes: 0 }), /age/);
+  assert.throws(() => widgets.normalizeConfig('car', { mapZoom: 14.5 }), /integer/);
+  assert.equal(widgets.normalizeConfig('audi', { density: 'compact' }).preset, 'compact');
+  assert.equal(widgets.normalizeConfig('car', { sections: [] }).sections.length, 0);
+  assert.throws(() => widgets.normalizeConfig('car', { sections: [{ id: 'secret' }] }), /Unknown/);
+  assert.throws(() => widgets.normalizeConfig('car', { images: [{ id: 'remote', url: '//tracker.invalid/image' }] }), /same-origin/);
+});
+check('light members and scene selection use adapter association without raw IDs', () => {
+  const group = capability('group', 'light.group', 'on', {
+    attributes: { memberIds: ['member', 'member'], sceneIds: ['scene'] },
+    controls: [{ action: 'turn_on' }, { action: 'turn_off' }, { action: 'set_brightness' }],
+  });
+  const member = capability('member', 'light.member', 'off', { controls: [{ action: 'turn_on' }] });
+  const scene = capability('scene', 'light.scene', 'ready', { controls: [{ action: 'activate_scene' }] });
+  const data = snapshot([group, member, scene]);
+  const html = widgets.renderLights(data);
+  assert.match(html, /Group members \(1\)/);
+  assert.match(html, /data-ha-action="activate_scene"/);
+  assert.equal((html.match(/class="frost-ha-light"/g) || []).length, 1);
+  assert.doesNotMatch(widgets.renderLights(data, { sceneItems: [] }), /data-ha-action="activate_scene"/);
+  assert.match(widgets.renderLights(data, { sceneItems: [], discoverScenes: true }), /data-ha-action="activate_scene"/);
+  assert.doesNotMatch(widgets.renderLights(data, { sections: [] }), /data-ha-action=/);
+  assert.doesNotMatch(widgets.renderLights(snapshot([{ ...group, state: 'off' }, member, scene]),
+    { fullCollapseControls: true }), /Group members|activate_scene|type="range"/);
+});
+check('stale envelopes and unknown selected lights disable all exposed light controls', () => {
+  const data = snapshot([capability('lamp', 'light.member', 'on', {
+    attributes: { brightness: 128 }, controls: [{ action: 'set_brightness' }, { action: 'turn_off' }],
+  })]);
+  assert.match(widgets.renderLights({ ...data, stale: true }), /data-ha-action="set_brightness"[^>]* disabled/);
+  const stale = widgets.renderLights(snapshot([{ ...data.capabilities[0], observedAt: new Date(now - 3600000).toISOString() }]));
+  assert.match(stale, /Stale data source/);
+  assert.match(stale, /data-ha-action="turn_off"[^>]* disabled/);
+});
+check('signed power units, optional absent equipment and balance calculation match reference', () => {
+  const data = snapshot([energy('grid', '-2000', 'W', { gridPositive: 'export' }),
+    energy('solar', 1, 'kW'), absent('battery'), absent('ev'),
+    energy('home', null, 'kW', { deriveHome: true, homeBoundary: 'excludes_battery_charging' })]);
+  const model = widgets.energyModel(data, {}, now);
+  assert.equal(model.grid.value, 2);
+  assert.equal(model.home.value, 3);
+  assert.equal(model.battery.absent, true);
+  assert.equal(model.mismatch, false);
+  assert.doesNotMatch(widgets.renderEnergy(data, {}, now), /data-flow="battery"|data-flow="ev"/);
+  const noSolar = widgets.energyModel(snapshot([energy('grid', 2, 'kW', { gridPositive: 'import' }),
+    absent('solar'), absent('battery'), energy('home', 2)]), {}, now);
+  assert.equal(noSolar.residual, 0);
+  const discharge = widgets.energyModel(snapshot([energy('battery', 1, 'kW', { batteryPositive: 'discharge' })]), {}, now);
+  assert.equal(discharge.battery.value, -1);
+  assert.equal(widgets.energyReading(energy('solar', .001, 'MW'), now, 15).value, 1);
+});
+check('missing power is unknown, bad units and unconfirmed directions never become flows', () => {
+  assert.equal(widgets.energyReading(undefined, now, 15).error, 'Source missing');
+  assert.match(widgets.energyReading(energy('home', 2, 'kWh'), now, 15).error, /Invalid/);
+  assert.match(widgets.energyReading(energy('battery_soc', 101, '%'), now, 15, true).error, /Invalid/);
+  assert.match(widgets.energyModel(snapshot([energy('grid', 1)]), {}, now).grid.error, /not confirmed/);
+  assert.match(widgets.energyModel(snapshot([energy('ev', -1)]), {}, now).ev.error, /Invalid/);
+  const stale = energy('grid', 1, 'kW', { gridPositive: 'import' });
+  stale.observedAt = new Date(now - 16 * 60000).toISOString();
+  assert.match(widgets.energyModel(snapshot([stale]), {}, now).grid.error, /Stale/);
+  assert.match(widgets.energyModel(snapshot([energy('home', 1), energy('home', 2)]), {}, now).home.error, /Ambiguous/);
+});
+check('EV dedicated routes do not change household balance and cannot join absent equipment', () => {
+  const common = [energy('solar', 3), energy('grid', 1, 'kW', { gridPositive: 'import' }),
+    energy('battery', 1, 'kW', { batteryPositive: 'charge' }), energy('home', 3)];
+  const model = widgets.energyModel(snapshot([...common, energy('ev', 2),
+    energy('solarToEv', 1.5), energy('batteryToEv', .5)]), {}, now);
+  assert.equal(model.residual, 0);
+  assert.equal(model.solarToEv.value, 1.5);
+  assert.equal(model.batteryToEv.value, .5);
+  assert.match(widgets.energyModel(snapshot([absent('solar'), energy('ev', 2), energy('solarToEv', 1)]), {}, now).solarToEv.error, /Not installed/);
+  const mismatch = widgets.energyModel(snapshot([...common.filter(item => item.id !== 'home'), energy('home', 8)]), {}, now);
+  assert.equal(mismatch.mismatch, true);
+});
+check('calculated household power requires a verified boundary and no measured home source', () => {
+  const common = [energy('solar', 0), energy('grid', 1, 'kW', { gridPositive: 'import' }), absent('battery')];
+  assert.match(widgets.energyModel(snapshot([...common, energy('home', null, 'kW', { deriveHome: true })]), {}, now).home.error, /boundary/);
+  assert.match(widgets.energyModel(snapshot([...common, energy('home', 2, 'kW',
+    { deriveHome: true, homeBoundary: 'excludes_battery_charging' })]), {}, now).home.error, /boundary/);
+});
+check('generic vehicles stay separate, preserve section order and escape presentation', () => {
+  const data = snapshot([
+    capability('battery-a', 'vehicle.battery', 55, { unit: '%', attributes: { vehicleId: 'a', vehicleLabel: 'Vehicle A' } }),
+    capability('range-a', 'vehicle.range', 250, { unit: 'km', attributes: { vehicleId: 'a' } }),
+    capability('battery-b', 'vehicle.battery', 70, { unit: '%', attributes: { vehicleId: 'b', vehicleLabel: 'Vehicle B' } }),
+    capability('lock-a', 'vehicle.lock_state', 'locked', { attributes: { vehicleId: 'a' } }),
+  ]);
+  assert.equal(widgets.vehicleModels(data).length, 2);
+  const html = widgets.renderCar(data, { vehicleId: 'a', preset: 'advanced',
+    sections: [{ id: 'range_info' }, { id: 'indicators', label: '<script>bad()</script>' }] });
+  assert.ok(html.indexOf('data-section="range_info"') < html.indexOf('data-section="indicators"'));
+  assert.match(html, /Vehicle A/);
+  assert.doesNotMatch(html, /Vehicle B|<script>/);
+  assert.match(html, /&lt;script&gt;/);
+  assert.match(html, /value="55"/);
+  assert.doesNotMatch(widgets.renderCar(data, { sections: [] }), /data-section=/);
+  assert.ok(widgets.fieldsFor('car', data).some(item => item.key === 'indicatorItems' && item.type === 'items'));
+});
+check('vehicle location is checked and images stay same-origin with explicit state selection', () => {
+  const location = capability('position', 'vehicle.location', 'Parked', { attributes: { latitude: 52, longitude: 5 } });
+  assert.equal(widgets.locationModel(location).latitude, 52);
+  assert.equal(widgets.locationModel({ ...location, attributes: { latitude: 91, longitude: 5 } }), null);
+  assert.equal(widgets.locationModel({ ...location, available: false }), null);
+  const data = snapshot([location, capability('lock', 'vehicle.lock_state', 'locked')]);
+  const config = { images: [{ id: 'one', url: '/images/vehicle.png', stateCapabilityId: 'lock', stateValue: 'locked' }] };
+  assert.match(widgets.renderCar(data, config), /src="\/images\/vehicle.png"/);
+  assert.doesNotMatch(widgets.renderCar(data, { ...config, images: [{ ...config.images[0], stateValue: 'unlocked' }] }), /src="\/images\/vehicle.png"/);
+  assert.doesNotMatch(widgets.renderCar(data), /https?:\/\//);
+});
+
+async function checkControls() {
+  const listeners = new Map(), feedback = { textContent: '' }, errors = [], actions = [];
+  const root = {
+    addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name),
+    querySelector: () => feedback, contains: () => true,
+  };
+  const cleanup = widgets.bind(root, { onAction: async action => { actions.push(action); return { success: true }; }, onError: error => errors.push(error) });
+  const input = {
+    dataset: { haCapability: 'lamp', haAction: 'set_rgb_color', haRevision: 'exposure-1' },
+    value: '#12abef', disabled: false, isConnected: true,
+    matches: selector => selector === 'input',
+  };
+  input.closest = () => input;
+  await listeners.get('change')({ type: 'change', target: input, preventDefault() {} });
+  assert.deepEqual(actions, [{ capabilityId: 'lamp', action: 'set_rgb_color',
+    parameters: { rgb_color: [18, 171, 239] }, expectedRevision: 'exposure-1' }]);
+  assert.match(feedback.textContent, /Waiting for confirmed/);
+  assert.equal(input.disabled, false);
+  assert.equal(errors.length, 0);
+  cleanup();
+  assert.equal(listeners.size, 0);
+  const failed = widgets.bind(root, { onAction: async () => { throw new Error('Rejected capability'); }, onError: error => errors.push(error) });
+  await listeners.get('change')({ type: 'change', target: input, preventDefault() {} });
+  assert.equal(feedback.textContent, 'Rejected capability');
+  assert.equal(errors.length, 1);
+  failed();
+  checks++;
+  console.log('  passed: delegated controls carry explicit revision and parameter shape; errors remain visible; cleanup removes handlers');
+}
+async function checkMap() {
+  const listeners = new Map(), feedback = { textContent: '' }, calls = [];
+  const host = { replaceChildren() { calls.push('clear'); } };
+  const root = {
+    addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name),
+    querySelector: () => feedback, contains: () => true,
+  };
+  const map = {
+    update: (journey, places) => calls.push({ journey, places }),
+    zoom: delta => calls.push({ zoom: delta }), destroy: () => calls.push('destroy'),
+  };
+  const cleanup = widgets.bind(root, {
+    getMapConfiguration: async () => { calls.push('configuration'); return { provider: 'google', configured: true, browserKey: 'test-only-key' }; },
+    loadMapModule: async () => ({ createNavigatorMap: async () => map }),
+  });
+  assert.equal(calls.length, 0, 'map must not load automatically');
+  const target = {
+    dataset: { haMap: 'position', latitude: '52', longitude: '5', mapZoom: '14', mapInteraction: 'true', mapLabel: 'Vehicle' },
+    matches: () => false, disabled: false, isConnected: true,
+    parentElement: { querySelector: () => host },
+  };
+  target.closest = () => target;
+  await listeners.get('click')({ type: 'click', target, preventDefault() {} });
+  assert.equal(calls[0], 'configuration');
+  assert.deepEqual(calls[2], { journey: null, places: [{ id: 'position', name: 'Vehicle', coordinates: { latitude: 52, longitude: 5 } }] });
+  assert.equal(target.hidden, true);
+  cleanup();
+  assert.equal(calls.at(-1), 'destroy');
+  checks++;
+  console.log('  passed: map provider loads only after explicit click and receives only exposed vehicle location, not journey data');
+}
+checkControls().then(checkMap).then(() => console.log(`${checks} native Home Automation widget checks passed.`)).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
