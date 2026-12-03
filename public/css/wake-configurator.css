@@ -33,6 +33,9 @@
 .wake-reply-conditions { display: flex; align-items: center; gap: .4rem; margin-bottom: .4rem; }
 .wake-reply-conditions > select { flex: 1; font-size: max(var(--site-min-font-size), .75rem); }
 .wake-card-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+.wake-repositories { display: grid; gap: .5rem; min-width: 0; }
+.wake-repository-row { display: flex; align-items: center; gap: .5rem; min-width: 0; }
+.wake-repository-row > .input { flex: 1; }
 .wake-preview { position: sticky; top: 5rem; text-align: center; background: radial-gradient(ellipse at top, color-mix(in srgb, var(--wake-accent) 12%, transparent), transparent 70%); }
 .wake-preview-orb { width: 6rem; height: 6rem; margin: 1.5rem auto; border-radius: 50%; display: grid; place-items: center; border: 1px solid color-mix(in srgb, var(--wake-accent) 50%, transparent); box-shadow: 0 0 3rem color-mix(in srgb, var(--wake-accent) 18%, transparent), inset 0 0 1.5rem color-mix(in srgb, var(--wake-accent) 15%, transparent); }
 .wake-preview-orb .wake-icon { width: 3rem; height: 3rem; flex-basis: 3rem; }

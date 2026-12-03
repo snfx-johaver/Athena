@@ -64,20 +64,22 @@ test('messaging replay preserves live edits, permanent tombstones, stream checkp
     const corpus = createCommunicationCorpus({ repository: r, accounts: { list: async () => [] } });
     const s = (await corpus.discover(OWNER)).find(v => v.type === 'whatsapp');
     await corpus.connector(OWNER, s.id, { implementation: 'fixture-qualified',
-      capabilities: { ingest: true, stableIds: true, retention: 'KNOWN' } });
+      capabilities: { ingest: true, stableIds: true, retention: 'KNOWN', historical: true } });
     await corpus.configure(OWNER, s.id, { enabled: true });
     const push = (record, stream) => corpus.ingest(OWNER, s.id, { records: [record], stream, checkpoint: { offset: 1 } });
     const live = message('canonical', { revision: '1796240000000', text: 'Current provider edit',
       provenance: { acquisition: 'provider-live' }, expiresAt: new Date(Date.now() + 60000).toISOString() });
     const first = await push(live, 'live');
-    await push({ ...live, text: 'Stale backup', provenance: { acquisition: 'backup-import' } }, 'import:fixture');
+    await assert.rejects(push({ ...live, text: 'Stale backup', provenance: { acquisition: 'backup-import' } }, 'import:fixture'),
+      { code: 'corpus-messaging-history-unqualified' });
     assert.equal((await r.read(OWNER, first.results[0].id)).record.body, 'Current provider edit');
+    assert.equal(await r.state(OWNER, s.id, 'connector:import:fixture'), null);
     await push({ ...live, revision: '1796230000000', text: 'Older edit' }, 'live');
     assert.equal((await r.read(OWNER, first.results[0].id)).record.body, 'Current provider edit');
     await assert.rejects(push({ ...live, text: 'Conflicting same revision' }, 'live'), { code: 'corpus-messaging-revision-conflict' });
     await push({ ...live, revision: '1796250000000', text: 'Newer provider edit' }, 'live');
     assert.equal((await r.read(OWNER, first.results[0].id)).record.body, 'Newer provider edit');
-    assert.equal((await r.state(OWNER, s.id, 'connector:import:fixture')).checkpoint.offset, 1);
+    assert.equal(await r.state(OWNER, s.id, 'connector:import:fixture'), null);
     assert.equal((await r.state(OWNER, s.id, 'connector:live')).checkpoint.offset, 1);
     await push(message('second', { provenance: { acquisition: 'provider-live' } }), 'live');
     await r.query("UPDATE communication_conversations SET expires_at=now()-interval '1 second' WHERE source_id=$1", [s.id]);
@@ -87,6 +89,50 @@ test('messaging replay preserves live edits, permanent tombstones, stream checkp
     await push({ ...live, deleted: true }, 'live');
     await push({ ...live, text: 'Must not revive' }, 'live');
     await assert.rejects(r.read(OWNER, first.results[0].id), { code: 'corpus-record-not-found' });
+  });
+});
+
+test('historical WhatsApp and Signal records are rejected atomically while provider-live pushes remain accepted', async () => {
+  await fixture(async r => {
+    const corpus = createCommunicationCorpus({ repository: r, accounts: { list: async () => [] } });
+    const sources = await corpus.discover(OWNER);
+    for (const type of ['whatsapp', 'signal']) {
+      const source = sources.find(row => row.type === type);
+      await corpus.connector(OWNER, source.id, { implementation: 'fixture-qualified',
+        capabilities: { ingest: true, stableIds: true, retention: 'KNOWN', historical: true } });
+      await corpus.configure(OWNER, source.id, { enabled: true });
+      const chat = type === 'whatsapp' ? '15555550123@s.whatsapp.net' : 'signal-chat-fixture';
+      const makeRecord = (id, acquisition, text) => message(type === 'whatsapp'
+        ? connectorModule.whatsappExternalId(chat, id, 'received') : 'signal-' + id, {
+        text, conversation: { externalId: chat, type: 'direct' }, retentionKnown: true, disappearing: true,
+        expiresAt: new Date(Date.now() + 60000).toISOString(),
+        provenance: { acquisition, providerMessageId: id },
+      });
+      const backup = makeRecord('backup', 'backup-import', 'Synthetic backup body');
+      await assert.rejects(corpus.ingest(OWNER, source.id, {
+        records: [backup], stream: 'import:fixture', checkpoint: { offset: 1 },
+      }), { code: 'corpus-messaging-history-unqualified' });
+      await assert.rejects(corpus.ingest(OWNER, source.id, {
+        records: [makeRecord('history', 'provider-history', 'Synthetic provider history')],
+        stream: 'live', checkpoint: { offset: 2 },
+      }), { code: 'corpus-messaging-history-unqualified' });
+      await assert.rejects(corpus.ingest(OWNER, source.id, {
+        records: [makeRecord('live-first', 'provider-live', 'Synthetic live body'),
+          makeRecord('history-second', 'backup-import', 'Synthetic backup body')],
+        stream: 'live', checkpoint: { offset: 3 },
+      }), { code: 'corpus-messaging-history-unqualified' });
+      assert.equal((await r.query('SELECT id FROM communication_messages WHERE source_id=$1', [source.id])).rows.length, 0,
+        'rejected historical or mixed batches must not persist any records');
+      assert.equal(await r.state(OWNER, source.id, 'connector:import:fixture'), null);
+      assert.equal(await r.state(OWNER, source.id, 'connector:live'), null);
+
+      const live = await corpus.ingest(OWNER, source.id, {
+        records: [makeRecord('live', 'provider-live', 'Synthetic verified live body')],
+        stream: 'live', checkpoint: { offset: 4 },
+      });
+      assert.equal(live.results.length, 1);
+      assert.equal((await r.query('SELECT id FROM communication_messages WHERE source_id=$1', [source.id])).rows.length, 1);
+    }
   });
 });
 
@@ -350,6 +396,8 @@ test('durable connector filters before spooling, rejects disabled scope, bounds 
     await assert.rejects(connector.capture(raw), /source-not-authorized/);
     assert.equal(fs.existsSync(config.spool), false);
     enabled = true;
+    assert.equal((await connector.capture(raw, true)).withheld, 'historical-unqualified');
+    assert.equal(fs.existsSync(config.spool), false, 'provider history events must not enter the local outbox');
     await connector.capture(raw);
     corrupt = true;
     await assert.rejects(connector.drain(), /invalid-receipt/);
@@ -365,7 +413,118 @@ test('durable connector filters before spooling, rejects disabled scope, bounds 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('historical NDJSON import resumes after uncertain commit, retains actual expiry and refuses changed input', async () => {
+test('unsupported historical retry copies are discarded while later live records drain', async () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-history-spool-'));
+  try {
+    const config = { channel: 'whatsapp', accountId: 'external:whatsapp', sourceId: randomUUID(),
+      tokenFile: path.join(root, 'token'), spool: path.join(root, 'outbox'),
+      allowedChats: ['15555550123@s.whatsapp.net'], endpoint: 'https://fixture.invalid/api/communication/native/corpus' };
+    fs.writeFileSync(config.tokenFile, 'x'.repeat(43));
+    let enabled = true, clock = Date.now();
+    const ingested = [], operations = [];
+    const backupPath = path.join(root, 'provider-export.ndjson');
+    fs.writeFileSync(backupPath, 'operator-owned export fixture');
+    const connector = connectorModule.createConnector(config, { now: () => clock, fetchImpl: async (_url, init) => {
+      const input = JSON.parse(init.body);
+      operations.push(input.operation);
+      if (input.operation === 'sources') return new Response(JSON.stringify({ sources: [{
+        id: config.sourceId, accountId: config.accountId, type: 'whatsapp', enabled,
+        ingestionEnabled: true, corpusEnabled: true, config: { retentionDays: 30 },
+        capabilities: { ingest: true, stableIds: true }
+      }] }));
+      assert.equal(input.input.stream, 'live');
+      assert.ok(input.input.records.every(record => record.provenance.acquisition === 'provider-live'));
+      ingested.push(...input.input.records);
+      return new Response(JSON.stringify({ origin: 'LOCAL_CORPUS', complete: false,
+        results: input.input.records.map(record => ({ externalId: record.externalId, id: randomUUID() })),
+        checkpoint: input.input.checkpoint }));
+    } });
+    const base = { info: { chat: config.allowedChats[0], sender: config.allowedChats[0],
+      isFromMe: false, timestamp: Math.floor(Date.now() / 1000) },
+    athenaRetention: { schema: 1, known: true, disappearing: false, viewOnce: false } };
+    const sampleHistory = connectorModule.whatsappEvent({ ...base,
+      info: { ...base.info, id: 'legacy-sample' }, message: { conversation: 'Legacy history fixture' } },
+    { ...connector.config, history: true });
+    assert.equal(sampleHistory.record.provenance.acquisition, 'provider-history');
+    assert.equal(connector.stage(sampleHistory).withheld, 'historical-unqualified');
+    fs.mkdirSync(config.spool, { recursive: true, mode: 0o700 });
+    const quarantine = path.join(config.spool, 'history-quarantine');
+    fs.mkdirSync(quarantine, { recursive: true, mode: 0o700 });
+    const spoolFilename = order => `${String(clock - 1000 + order).padStart(13, '0')}-${randomUUID()}.json`;
+    for (let index = 0; index < 3; index++) {
+      const envelope = structuredClone(sampleHistory);
+      envelope.record.text = `Previously quarantined history ${index}`;
+      fs.writeFileSync(path.join(quarantine, spoolFilename(index)), JSON.stringify(envelope), { mode: 0o600 });
+    }
+    const withheldEnvelopes = [
+      ['expired', structuredClone(sampleHistory)],
+      ['view-once', structuredClone(sampleHistory)],
+      ['retention-unknown', structuredClone(sampleHistory)],
+      ['outside-authorized-scope', structuredClone(sampleHistory)],
+      ['historical-deletion', structuredClone(sampleHistory)],
+    ];
+    withheldEnvelopes[0][1].record.disappearing = true;
+    withheldEnvelopes[0][1].record.expiresAt = new Date(Date.now() - 1000).toISOString();
+    withheldEnvelopes[1][1].record.metadata = { viewOnce: true };
+    delete withheldEnvelopes[2][1].record.retentionKnown;
+    withheldEnvelopes[3][1].record.conversation.externalId = '15555550999@s.whatsapp.net';
+    withheldEnvelopes[4][1].record.deleted = true;
+    withheldEnvelopes[4][1].record.text = 'Sensitive active history body';
+    for (let index = 0; index < withheldEnvelopes.length; index++) {
+      const [reason, envelope] = withheldEnvelopes[index];
+      envelope.record.text = `Withheld ${reason} fixture`;
+      fs.writeFileSync(path.join(config.spool, spoolFilename(index + 1)), JSON.stringify(envelope), { mode: 0o600 });
+    }
+    for (let index = 0; index < 26; index++) {
+      const envelope = connectorModule.whatsappEvent({ ...base,
+        info: { ...base.info, id: `legacy-${index}` },
+        message: { conversation: `Legacy history fixture ${index}` } },
+      { ...connector.config, history: true });
+      fs.writeFileSync(path.join(config.spool, spoolFilename(index + 10)), JSON.stringify(envelope), { mode: 0o600 });
+    }
+    const live = { ...base, info: { ...base.info, id: 'live-after-history' },
+      message: { conversation: 'Live event after legacy history' } };
+    assert.equal((await connector.capture(live)).staged, true);
+
+    const first = await connector.drain();
+    assert.equal(first.delivered, 0);
+    assert.equal(first.discardedHistory, 28);
+    assert.deepEqual(first.withheld, {
+      expired: 1, 'view-once': 1, 'retention-unknown': 1, 'outside-authorized-scope': 1,
+      'historical-deletion': 1, 'historical-unqualified': 23
+    });
+    assert.equal(first.pending, 7);
+    assert.equal(fs.readdirSync(quarantine).length, 0, 'Legacy quarantine copies must not be retained');
+    clock += 1000;
+    const second = await connector.drain();
+    assert.equal(second.delivered, 1);
+    assert.equal(second.discardedHistory, 6);
+    assert.deepEqual(second.withheld, { 'historical-unqualified': 6 });
+    assert.equal(second.pending, 0);
+    assert.equal(ingested.length, 1);
+    assert.equal(ingested[0].text, 'Live event after legacy history');
+    assert.equal(ingested[0].provenance.acquisition, 'provider-live');
+    assert.equal(fs.readdirSync(quarantine).length, 0);
+    assert.equal(fs.readFileSync(backupPath, 'utf8'), 'operator-owned export fixture',
+      'Discarding connector retries must not touch the original provider export');
+    assert.deepEqual(operations.filter(operation => !['sources', 'ingest'].includes(operation)), [],
+      'The connector must not read or mutate provider state');
+
+    assert.equal((await connector.capture({ ...live, info: { ...live.info, id: 'live-before-revoke' } })).staged, true);
+    fs.writeFileSync(path.join(quarantine, spoolFilename(100)), JSON.stringify(sampleHistory), { mode: 0o600 });
+    enabled = false;
+    await assert.rejects(connector.authorized(), error => {
+      assert.deepEqual(error.purged, { active: 1, quarantined: 1 });
+      return true;
+    });
+    assert.equal(fs.readdirSync(config.spool).filter(name => /^\d{13}-[a-f0-9-]{36}\.json$/.test(name)).length, 0);
+    assert.equal(fs.readdirSync(quarantine).filter(name => /^\d{13}-[a-f0-9-]{36}\.json$/.test(name)).length, 0,
+      'Disabling the source must remove connector-owned quarantine copies too');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('historical NDJSON backup import is rejected before persistence by the corpus boundary', async () => {
   await fixture(async r => {
     const fs = require('node:fs'), path = require('node:path');
     const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-import-'));
@@ -373,7 +532,7 @@ test('historical NDJSON import resumes after uncertain commit, retains actual ex
       const corpus = createCommunicationCorpus({ repository: r, accounts: { list: async () => [] } });
       const s = (await corpus.discover(OWNER)).find(row => row.type === 'whatsapp');
       await corpus.connector(OWNER, s.id, { implementation: 'qualified-fixture',
-        capabilities: { ingest: true, stableIds: true, retention: 'KNOWN' } });
+        capabilities: { ingest: true, stableIds: true, retention: 'KNOWN', historical: true } });
       await corpus.configure(OWNER, s.id, { enabled: true });
       const config = { channel: 'whatsapp', accountId: 'external:whatsapp', sourceId: s.id,
         tokenFile: path.join(root, 'token'), spool: path.join(root, 'outbox'),
@@ -381,28 +540,20 @@ test('historical NDJSON import resumes after uncertain commit, retains actual ex
         file: path.join(root, 'input.ndjson'), stateFile: path.join(root, 'state.json') };
       fs.writeFileSync(config.tokenFile, 'x'.repeat(43));
       const expiry = new Date(Date.now() + 600000).toISOString();
-      const records = Array.from({ length: 27 }, (_, i) => ({ schema: connectorModule.SCHEMA, channel: 'whatsapp',
-        accountId: config.accountId, record: { externalId: connectorModule.whatsappExternalId(config.allowedChats[0], String(i), 'received'),
+      const records = [{ schema: connectorModule.SCHEMA, channel: 'whatsapp',
+        accountId: config.accountId, record: { externalId: connectorModule.whatsappExternalId(config.allowedChats[0], 'backup-1', 'received'),
           conversation: { externalId: config.allowedChats[0] }, direction: 'received', timestamp: new Date().toISOString(),
           text: 'Synthetic imported body', expiresAt: expiry, disappearing: true, retentionKnown: true,
-          provenance: { acquisition: 'backup-import', providerMessageId: String(i) } } }));
-      records.push({ ...records[0], record: { ...records[0].record, retentionKnown: false } });
+          provenance: { acquisition: 'backup-import', providerMessageId: 'backup-1' } } }];
       fs.writeFileSync(config.file, records.map(row => JSON.stringify(row)).join('\n') + '\n');
-      let loseResponse = true;
       const connector = connectorModule.createConnector(config, { fetchImpl: async (_url, init) => {
-        const input = JSON.parse(init.body), result = await corpus.execute(OWNER, input, { native: true });
-        if (input.operation === 'ingest' && loseResponse) { loseResponse = false; throw new Error('fixture-lost-response'); }
-        return new Response(JSON.stringify(result));
+        return new Response(JSON.stringify(await corpus.execute(OWNER, JSON.parse(init.body), { native: true })));
       } });
       const { importFile } = require('../scripts/import-messaging-corpus.cjs');
-      await assert.rejects(importFile(config, { connector }), /fixture-lost-response/);
-      const result = await importFile(config, { connector });
-      assert.equal(result.accepted, 27); assert.equal(result.withheld['retention-unknown'], 1);
-      assert.equal(result.accountHistoryComplete, false);
-      const rows = (await r.query('SELECT expires_at FROM communication_messages WHERE source_id=$1', [s.id])).rows;
-      assert.equal(rows.length, 27); assert(rows.every(row => new Date(row.expires_at).toISOString() === expiry));
-      fs.appendFileSync(config.file, JSON.stringify(records[0]) + '\n');
-      await assert.rejects(importFile(config, { connector }), /checkpoint-mismatch/);
+      await assert.rejects(importFile(config, { connector }), { code: 'corpus-messaging-history-unqualified' });
+      assert.equal((await r.query('SELECT id FROM communication_messages WHERE source_id=$1', [s.id])).rows.length, 0);
+      assert.equal((await r.query('SELECT scope FROM communication_sync_state WHERE source_id=$1', [s.id])).rows.length, 0);
+      assert.equal(fs.existsSync(config.stateFile), false, 'a rejected batch must not advance its local checkpoint');
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   });
 
@@ -880,11 +1031,12 @@ test('messaging ingestion requires qualified stable IDs and known Signal retenti
       assert.equal(qualified.ingestionEnabled, true);
       await corpus.execute(OWNER, { operation: 'ingest', sourceId: s.id, input: { records: [message('provider-id', {
         retentionKnown: true, disappearing: true, expiresAt: new Date(Date.now() + 60000).toISOString(),
-      })], checkpoint: { batch: 1 } } }, { native: true });
+        provenance: { acquisition: 'provider-live' },
+      })], stream: 'live', checkpoint: { batch: 1 } } }, { native: true });
       const read = await r.search(OWNER, { sourceIds: [s.id], query: 'Scout' });
       assert.equal(read.results.length, 1);
       assert.equal(read.results[0].provenance.implementation, 'qualified-fixture');
-      await corpus.ingest(OWNER, s.id, { records: [], deletedIds: ['provider-id'] });
+      await corpus.ingest(OWNER, s.id, { records: [], deletedIds: ['provider-id'], stream: 'live' });
       assert.equal((await r.search(OWNER, { sourceIds: [s.id], query: 'Scout' })).results.length, 0);
     }
     await corpus.configure(OWNER, email.id, { enabled: true });

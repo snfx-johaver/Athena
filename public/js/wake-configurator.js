@@ -273,17 +273,72 @@
     const label = node('label', 'checkbox-label');
     label.append(toggle, node('span', '', 'Mention newly opened GitHub issues'));
     box.append(label);
-    box.append(field('Repositories (up to 5, separated by commas)', input(state.config.github.repositories.join(', '),
-      'Briefing repositories', value => { state.config.github.repositories = value.split(',').map(item => item.trim()).filter(Boolean); }, 1000)));
-    box.lastChild.querySelector('input').placeholder = 'owner/repository (empty uses the connected repository)';
+    const repositories = node('div', 'wake-repositories');
+    repositories.append(node('p', 'wake-field-label', 'Repositories (up to 5)'));
+    const accessStatus = node('p', 'wake-caption');
+    accessStatus.setAttribute('role', 'status');
+    function changed() { accessStatus.textContent = 'Repository settings changed. Check GitHub access again.'; }
+    state.config.github.repositories.forEach((repository, index) => {
+      const row = node('div', 'wake-repository-row');
+      const control = input(repository, `Briefing repository ${index + 1}`, value => {
+        state.config.github.repositories[index] = value;
+        control.setCustomValidity('');
+        changed();
+      }, 240);
+      control.placeholder = 'owner/repository or https://github.com/owner/repository';
+      control.spellcheck = false;
+      control.autocomplete = 'off';
+      control.addEventListener('change', () => {
+        try {
+          control.value = api.repositoryName(control.value);
+          state.config.github.repositories[index] = control.value;
+          control.setCustomValidity('');
+          preview();
+        } catch (error) {
+          control.setCustomValidity(error.message);
+          control.reportValidity();
+        }
+      });
+      row.append(control, removeButton(`Remove repository ${index + 1}`, () => {
+        state.config.github.repositories.splice(index, 1);
+        render();
+      }));
+      repositories.append(row);
+    });
+    const add = button('Add repository', 'plus', () => {
+      state.config.github.repositories.push('');
+      render();
+      root.querySelector('.wake-repository-row:last-child input')?.focus();
+    });
+    add.disabled = state.config.github.repositories.length >= 5;
+    box.append(repositories, add);
+    box.append(node('p', 'wake-caption', 'Add one repository per field, or paste its GitHub URL. Remove all entries to use the connected repository from Admin Widgets.'));
     const hours = node('input', 'input');
     hours.type = 'number';
     hours.min = '1';
     hours.max = '168';
     hours.value = String(state.config.github.hours);
-    hours.addEventListener('input', () => { state.config.github.hours = Number(hours.value); preview(); });
+    hours.addEventListener('input', () => { state.config.github.hours = Number(hours.value); changed(); preview(); });
     box.append(field('New within the last hours', hours));
-    box.append(node('p', 'wake-caption', 'Uses the existing GitHub connection in Admin Widgets. Read-only, on wake only; no idle interruptions. New means created within this window and still open, not unread since your last visit. A failed check is reported, never called zero issues.'));
+    const check = button('Check GitHub access', 'github', async () => {
+      check.disabled = true;
+      accessStatus.textContent = 'Checking repository access and new issues...';
+      accessStatus.className = 'wake-caption';
+      const selected = JSON.stringify(state.config.github);
+      try {
+        const github = api.normalize({ ...api.defaults(), github: state.config.github }).github;
+        const result = await request(base + '/admin/github/check', { method: 'POST',
+          headers: { ...csrf(), 'Content-Type': 'application/json' }, body: JSON.stringify({ github }) });
+        accessStatus.textContent = selected === JSON.stringify(state.config.github)
+          ? `Access verified for ${result.github.repositories.join(', ')}. ${result.github.issueCount} new open issues in the last ${github.hours} hours. Save to apply these settings.`
+          : 'Repository settings changed. Check GitHub access again.';
+      } catch (error) {
+        accessStatus.textContent = error.message;
+        accessStatus.className = 'wake-caption error';
+      } finally { check.disabled = false; }
+    });
+    box.append(check, accessStatus);
+    box.append(node('p', 'wake-caption', 'Public repositories can be read without a token, with lower GitHub rate limits. Private repositories use the saved GitHub token in Admin Widgets: select every briefing repository and grant read-only Issues and Metadata access (plus organization approval if required). Check access before saving. Read-only, on wake only; no idle interruptions. New means created within this window and still open, not unread since your last visit. A failed check is reported, never called zero issues.'));
     return box;
   }
 

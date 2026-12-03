@@ -337,13 +337,21 @@ Test real speech and room noise before relying on your model. The built-in Frost
 model remains available; save another selection before deleting an active custom
 model. Reload other open assistant tabs after changing wake settings.
 
-The optional GitHub briefing reuses Admin Widgets' existing connection and reads
-up to five configured repositories, or that connection's default repository.
+The optional GitHub briefing reads up to five configured repositories, or Admin
+Widgets' default repository. Add repositories individually using `owner/repository`
+or a GitHub repository URL; existing saved lists remain supported. Public
+repositories work without a token (with lower GitHub rate limits). Private
+repositories reuse Admin Widgets' encrypted token: select every briefing
+repository and grant read-only Issues and Metadata permissions, including
+organization approval where required. **Check GitHub access** checks the current
+form without saving it, verifies every repository and reports actionable
+authentication, repository-access, network or rate-limit failures. Save the wake
+experience after a successful check.
 It counts issues created within the selected 1–168-hour window that are still
 open, excludes pull requests and reports unavailable checks rather than zero.
-This is not an unread/since-last-visit count. Checks occur only when a matching
-wake card needs them, with a short cache; they never interrupt an idle assistant
-or write to GitHub. All wake configuration stays in PostgreSQL and uploaded
+This is not an unread/since-last-visit count. Apart from the explicit Admin check,
+checks occur only when a matching wake card needs them, with a short cache; they
+never interrupt an idle assistant or write to GitHub. All wake configuration stays in PostgreSQL and uploaded
 models stay in the durable uploads mount.
 
 Admin separates personal MFA/passkeys/recovery from **system access tokens**.
