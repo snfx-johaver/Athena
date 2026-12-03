@@ -1605,6 +1605,8 @@ snfx-online/
     instanceSettingsRepository.js Instance settings repository
     instanceThemes.js         Instance theme profiles
     keeperExtensions.js       Keeper graph and vector extensions
+    keeperGraphExplorer.js    Bounded private graph exploration
+    keeperGraphSyncService.js Scheduled Keeper graph projection synchronization
     keeperInventory.js        Keeper inventory
     keeperInventorySources.js Keeper inventory sources
     keeperKnowledge.js        Keeper knowledge
@@ -2040,6 +2042,7 @@ snfx-online/
     instance-settings-persistence.js Instance settings migration and persistence
     keeper-composed-acceptance.js Disposable composed Keeper integration
     keeper-extensions.js    Keeper graph/vector contracts
+    keeper-graph-sync.js    Keeper graph synchronization lifecycle controls
     keeper-image-compatibility.js Disposable database image compatibility
     keeper-inventory-sources.js Keeper inventory source controls
     keeper-inventory.js     Keeper inventory contracts
