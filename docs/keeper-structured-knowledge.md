@@ -300,6 +300,14 @@ Universe requests return at most 100 entities and 200 relationships. Search,
 neighbourhood and path operations have explicit result limits; the browser
 does not download an unbounded graph or raw property maps.
 
+Existing saved Architecture instances receive a missing Graph Explorer tab at
+the end of their tab list when rendered, without rewriting stored configuration.
+Fresh generic instances use the live Explorer mount; the exact formerly shipped
+generic Graph placeholder is refreshed on read. Custom Graph bodies, labels and
+positions remain instance-owned. No database edit or tab configuration switch
+is needed; delivery uses the normal signed Athena app update. The Architecture
+section (which an instance may label Grid) and Keeper endpoints remain private.
+
 The Explorer read endpoints use read-only repeatable-read transactions and
 parameterized, fixed AGE queries. Their authority scope is assigned by the
 authenticated service as `private`; request bodies cannot choose an owner,
