@@ -1,3 +1,61 @@
+.frost-infra-identity { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.frost-infra-identity h3 { overflow-wrap: anywhere; }
+.frost-infra-device-icon { color: var(--accent); font-size: 24px; }
+.frost-infra-kind, .frost-infra-label, .frost-infra-status {
+  color: var(--muted);
+  font-size: max(var(--site-min-font-size), .62rem);
+}
+.frost-infra-update {
+  display: grid; place-items: center; flex: 0 0 44px; width: 44px; height: 44px;
+  border: 0; border-radius: 50%; color: var(--muted); background: transparent; cursor: pointer;
+}
+.frost-infra-update svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+.frost-infra-update[data-state="available"] { color: var(--accent); animation: frost-infra-beacon 3s ease-in-out infinite; }
+.frost-infra-update[data-state="installing"] svg { animation: frost-infra-beacon 1.5s ease-in-out infinite; }
+.frost-infra-update:disabled { cursor: default; opacity: .5; }
+.frost-infra-update:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.frost-infra-update:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.frost-infra-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(52px, 1fr)); gap: 8px; }
+.frost-infra-resource { display: grid; justify-items: center; gap: 3px; min-width: 0; }
+.frost-infra-resource[hidden] { display: none; }
+.frost-infra-dial { display: grid; place-items: center; width: min(100%, 64px); aspect-ratio: 1; }
+.frost-infra-dial > * { grid-area: 1 / 1; }
+.frost-infra-dial svg { width: 100%; overflow: visible; fill: none; stroke-width: 3; }
+.frost-infra-track { stroke: color-mix(in srgb, var(--muted) 18%, transparent); }
+.frost-infra-arc {
+  stroke: var(--accent); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: 100;
+  transform: rotate(-90deg); transform-origin: center; transition: stroke-dashoffset 1.1s ease;
+}
+.frost-infra-value { font-size: max(var(--site-min-font-size), .78rem); font-variant-numeric: tabular-nums; }
+.frost-infra-history { width: 100%; height: 18px; color: var(--accent); }
+.frost-infra-history path { stroke: currentColor; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.frost-infra-resource[data-available="false"] { opacity: .5; }
+.frost-infra-status { display: flex; justify-content: space-between; gap: 6px; }
+.frost-infra-status:empty { display: none; }
+.frost-infra-confirm {
+  width: min(420px, calc(100vw - 32px)); padding: 22px; border: 1px solid var(--border);
+  border-radius: 16px; background: var(--bg); color: var(--text);
+}
+.frost-infra-confirm::backdrop { background: rgb(0 0 0 / .6); }
+.frost-infra-confirm h3 { margin-top: 0; }
+.frost-infra-confirm p { color: var(--muted); line-height: 1.6; }
+.frost-infra-confirm-actions { display: flex; justify-content: flex-end; gap: 12px; }
+.frost-infra-confirm-actions :is(a, button) {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 14px; border: 1px solid var(--border);
+  border-radius: 8px; background: transparent; color: var(--text); font: inherit; text-decoration: none; cursor: pointer;
+}
+.frost-infra-confirm-actions a { color: var(--accent); border-color: var(--accent); }
+@keyframes frost-infra-beacon {
+  50% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 12%, transparent); opacity: .65; }
+}
+:root[data-visual-mode="cinematic"] .frost-infra-arc { transition-duration: 1.8s; }
+:root[data-visual-mode="cinematic"] .frost-infra-update[data-state="available"] { animation-duration: 2s; }
+:root[data-visual-mode="eco"] :is(.frost-infra-arc, .frost-infra-update, .frost-infra-update svg),
+.is-minimized :is(.frost-infra-update, .frost-infra-update svg) { animation: none; transition: none; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.frost-infra-arc, .frost-infra-update, .frost-infra-update svg) { animation: none !important; transition: none !important; }
+}
+
 html[data-visual-mode="eco"] .frost-cc-widget,
 html[data-visual-mode="eco"] .frost-native-widget,
 html[data-visual-mode="eco"] .frost-media-widget,
