@@ -86,6 +86,9 @@ async function main() {
   });
   await check('Communication top tabs keep views and task drafts mounted, support keyboard navigation and clean up on sign-out', async () => {
     const dom = fixtureDom(), { document } = dom, { window } = dom.globals;
+    const events = new EventTarget();
+    window.addEventListener = events.addEventListener.bind(events);
+    window.dispatchEvent = events.dispatchEvent.bind(events);
     document.querySelectorAll = document.body.querySelectorAll.bind(document.body);
     document.querySelector = document.body.querySelector.bind(document.body);
     window.SNFXCommunication = communication;
@@ -103,6 +106,7 @@ async function main() {
           start() { if (!view.active) { view.active = true; view.starts++; } },
           stop() { view.active = false; view.stops++; },
           clear() { this.stop(); },
+          conversationChanged() { view.conversationChanges = (view.conversationChanges || 0) + 1; },
           prepareTaskDraft(value) { draft.value = value.title; return { ok: true }; } };
         views.set(type, view); return view;
       };
@@ -122,6 +126,8 @@ async function main() {
       ['Reports', 'Calendar', 'To Do', 'Messaging', 'Calls', 'Contacts', 'Email', 'Search / History']);
     assert.equal(host.contains(reports), true);
     assert.equal([...views.values()].every(view => view.starts === 0), true);
+    window.dispatchEvent(new Event('snfx:native-conversation-changed'));
+    assert.equal(views.get('messaging').conversationChanges, 1);
     const calendarButton = buttons[1], todoButton = buttons[2];
     calendarButton.fire('click'); await settle();
     assert.equal(views.get('calendar').starts, 1);
@@ -158,6 +164,8 @@ async function main() {
     api.mountCommunicationSections({ authenticated: true, enabled: true });
     assert.equal(host.querySelectorAll('[role="tab"]').length, 8);
     api.mountCommunicationSections({ authenticated: false, enabled: true });
+    window.dispatchEvent(new Event('snfx:native-conversation-changed'));
+    assert.equal(views.get('messaging').conversationChanges, 1, 'Sign-out removes native conversation listeners');
     assert.equal([...views.values()].every(view => view.stops > 0), true);
     assert.equal(api.showCommunicationView(host, 'calendar'), false);
   });

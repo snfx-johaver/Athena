@@ -1,0 +1,92 @@
+'use strict';
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { createHash } = require('node:crypto');
+const { createConnector, validateEnvelope, MAX_BYTES, hash, errorCode } = require('../lib/communicationMessagingConnector.cjs');
+
+async function fileDigest(file) {
+  const digest = createHash('sha256');
+  for await (const chunk of fs.createReadStream(file)) digest.update(chunk);
+  return digest.digest('hex');
+}
+async function* lines(file, offset = 0) {
+  let pending = Buffer.alloc(0), position = offset;
+  for await (const chunk of fs.createReadStream(file, { start: offset })) {
+    pending = Buffer.concat([pending, chunk]);
+    let newline;
+    while ((newline = pending.indexOf(10)) !== -1) {
+      if (newline > MAX_BYTES) throw new Error('connector-line-too-large');
+      const line = new TextDecoder('utf-8', { fatal: true }).decode(pending.subarray(0, newline));
+      position += newline + 1; pending = pending.subarray(newline + 1);
+      yield { line, offset: position };
+    }
+    if (pending.length > MAX_BYTES) throw new Error('connector-line-too-large');
+  }
+  if (pending.length) yield { line: new TextDecoder('utf-8', { fatal: true }).decode(pending), offset: position + pending.length };
+}
+function saveState(file, value) {
+  const temporary = file + '.pending';
+  const fd = fs.openSync(temporary, 'w', 0o600);
+  try { fs.writeFileSync(fd, JSON.stringify(value)); fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+  fs.renameSync(temporary, file);
+}
+async function importFile(config, { connector = createConnector(config) } = {}) {
+  if (!path.isAbsolute(config.file || '') || !path.isAbsolute(config.stateFile || '')
+      || path.resolve(config.file) === path.resolve(config.stateFile)) throw new Error('connector-private-files-required');
+  const fingerprint = await fileDigest(config.file);
+  const binding = hash(JSON.stringify([config.sourceId, config.accountId, config.channel, config.endpoint,
+    [...config.allowedChats].sort(), fingerprint]));
+  const lock = fs.openSync(config.stateFile + '.lock', 'wx', 0o600);
+  try {
+    let state = { binding, fingerprint, offset: 0, accepted: 0, withheld: {}, complete: false };
+    if (fs.existsSync(config.stateFile)) {
+      state = JSON.parse(fs.readFileSync(config.stateFile, 'utf8'));
+      if (state.binding !== binding || state.fingerprint !== fingerprint || !Number.isSafeInteger(state.offset)
+          || state.offset < 0 || state.offset > fs.statSync(config.file).size
+          || !Number.isSafeInteger(state.accepted) || state.accepted < 0 || !state.withheld
+          || typeof state.withheld !== 'object' || Array.isArray(state.withheld)
+          || Object.values(state.withheld).some(value => !Number.isSafeInteger(value) || value < 0)) {
+        throw new Error('connector-checkpoint-mismatch');
+      }
+    }
+    await connector.authorized();
+    let records = [], checkpoint = structuredClone(state);
+    async function flush() {
+      if (records.length) {
+        await connector.send(records, { fingerprint, offset: checkpoint.offset, accepted: checkpoint.accepted,
+          withheld: checkpoint.withheld }, 'import:' + fingerprint);
+      }
+      saveState(config.stateFile, checkpoint);
+      state = structuredClone(checkpoint); records = [];
+    }
+    let sinceFlush = 0;
+    for await (const entry of lines(config.file, state.offset)) {
+      if (!entry.line.trim()) throw new Error('connector-empty-record');
+      const result = validateEnvelope(JSON.parse(entry.line), config);
+      if (!result.withheld && records.length
+          && Buffer.byteLength(JSON.stringify([...records, result.record])) > MAX_BYTES) await flush();
+      checkpoint.offset = entry.offset;
+      if (result.withheld) checkpoint.withheld[result.withheld] = (checkpoint.withheld[result.withheld] || 0) + 1;
+      else { records.push(result.record); checkpoint.accepted++; }
+      sinceFlush++;
+      if (records.length === 25 || sinceFlush === 25) {
+        await flush(); sinceFlush = 0;
+      }
+    }
+    await flush();
+    if (await fileDigest(config.file) !== fingerprint) throw new Error('connector-input-changed');
+    checkpoint.complete = true;
+    saveState(config.stateFile, checkpoint);
+    return { accepted: checkpoint.accepted, withheld: checkpoint.withheld, inputExhausted: true,
+      accountHistoryComplete: false, fingerprint };
+  } finally { fs.closeSync(lock); fs.unlinkSync(config.stateFile + '.lock'); }
+}
+if (require.main === module) {
+  Promise.resolve().then(async () => {
+    if (process.argv.length !== 3) throw new Error('usage: node scripts/import-messaging-corpus.cjs PRIVATE_CONFIG');
+    const config = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+    console.log(JSON.stringify(await importFile(config)));
+  }).catch(error => { console.error(errorCode(error)); process.exitCode = 1; });
+}
+module.exports = { importFile, lines, saveState };

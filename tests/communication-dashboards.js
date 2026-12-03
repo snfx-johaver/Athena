@@ -443,6 +443,37 @@ test('Messaging conversation changes reject late history/draft projections from 
 const settingsFixture = (overrides = {}) => ({ revision: 'fixture-revision', configured: true,
   signalRead: true, whatsappRead: false, signalSend: true, whatsappSend: false, personalChats: false,
   callerCount: 1, signalSourceCount: 1, signalRecipientCount: 1, draftCount: 0, attemptCount: 0, ...overrides });
+test('Messaging loads genuine configuration without a conversation and rebinds when an active page gains one', async () => {
+  const dom = domFixture(), requests = [];
+  let id = '';
+  const view = dom.messaging.createMessagingView({ document: dom.document, window: dom.globals.window,
+    conversation: () => ({ id }), fetch: async (url, init) => {
+      requests.push({ url, body: JSON.parse(init.body) });
+      return { ok: true, json: async () => url.endsWith('/get')
+        ? { source: 'communications-settings', ...settingsFixture({ whatsappRead: true }) } : dashboard() };
+    } });
+  view.start(); await settle();
+  assert.deepEqual(requests, [{ url: '/api/admin/communication/messaging/get', body: {} }]);
+  assert.match(view.element.textContent, /Read enabled/);
+  assert.match(view.element.textContent, /Conversation authorization not yet checked/);
+  assert.equal(view.element.querySelectorAll('form').every(form => form.hidden), true);
+  id = randomUUID(); view.start(); await settle();
+  assert.equal(requests[1].body.operation, 'dashboard');
+  assert.equal(requests[1].body.conversationId, id);
+  assert.match(view.element.textContent, /Exact drafts authorized/);
+  view.clear();
+});
+test('Messaging does not mistake failed configuration reads for disabled grants', async () => {
+  const dom = domFixture();
+  const view = dom.messaging.createMessagingView({ document: dom.document, window: dom.globals.window,
+    fetch: async () => ({ ok: false, json: async () => ({ message: 'Administrator access required' }) }) });
+  view.start(); await settle();
+  assert.match(view.element.textContent, /Administrator access required/);
+  assert.match(view.element.textContent, /configuration unavailable/);
+  assert.doesNotMatch(view.element.textContent, /Read disabled|Send disabled/);
+  assert.equal(view.element.querySelectorAll('form').every(form => form.hidden), true);
+  view.clear();
+});
 test('messaging Admin adapter projects no credentials and admits only explicit, revision-bound native grant updates', async () => {
   const requests = [];
   let native = settingsFixture();

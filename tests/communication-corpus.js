@@ -7,6 +7,7 @@ const { PGlite } = require('@electric-sql/pglite');
 const { createCommunicationCorpusRepository } = require('../lib/communicationCorpusRepository');
 const { createCommunicationCorpus, OWNER } = require('../lib/communicationCorpus');
 const { createMailProviders, PERSONAL_TENANT } = require('../lib/communicationMailProviders');
+const connectorModule = require('../lib/communicationMessagingConnector.cjs');
 
 async function fixture(work) {
   const db = new PGlite();
@@ -31,6 +32,221 @@ const message = (id, rest = {}) => ({ externalId: id, timestamp: '2023-02-01T12:
   conversation: { externalId: 'thread-1' },
   participants: [{ identity: 'Niels@Example.Test', role: 'sender' }, { identity: 'me@example.test', role: 'recipient' }],
   attachments: [{ id: 'attachment-1', name: 'notes.pdf', size: 12, contentType: 'application/pdf' }], ...rest });
+
+test('messaging matches only exact international contact phones, exposes ambiguity and withdraws disconnected matches', async () => {
+  await fixture(async r => {
+    const contactSource = await source(r, OWNER, 'contacts'), messagingSource = await source(r, OWNER, 'whatsapp');
+    const contact = await r.upsert(OWNER, contactSource.id, message('contact-one', {
+      subject: 'Contact fixture', participants: [{ identity: '+1 (555) 555-0123', role: 'identity' }],
+    }));
+    const item = await r.upsert(OWNER, messagingSource.id, message('phone-message', { participants: [
+      { identity: '15555550123@s.whatsapp.net', role: 'sender', name: 'Untrusted source label' },
+      { identity: '15555550123@lid', role: 'recipient' }, { identity: '5555550123', role: 'recipient' },
+    ] }));
+    const read = await r.read(OWNER, item.id);
+    const matched = read.record.participants.find(p => p.identity.endsWith('@s.whatsapp.net')).contactMatch;
+    assert.equal(matched.status, 'MATCHED'); assert.equal(matched.contacts[0].recordId, contact.id);
+    assert.equal(matched.contacts[0].name, 'Contact fixture');
+    assert.equal(read.record.participants.find(p => p.identity.endsWith('@lid')).contactMatch.status, 'UNMATCHED');
+    assert.equal(read.record.participants.find(p => p.identity === '5555550123').contactMatch.status, 'UNMATCHED');
+    await r.upsert(OWNER, contactSource.id, message('contact-two', {
+      participants: [{ identity: '0015555550123', role: 'identity' }],
+    }));
+    const search = await r.search(OWNER, { sourceIds: [messagingSource.id] });
+    assert.equal(search.results[0].participants.find(p => p.role === 'sender').contactMatch.status, 'AMBIGUOUS');
+    await r.disconnect(OWNER, contactSource.id);
+    assert.equal((await r.read(OWNER, item.id)).record.participants.find(p => p.role === 'sender').contactMatch.status, 'UNMATCHED');
+  });
+});
+
+test('messaging replay preserves live edits, permanent tombstones, stream checkpoints and conversation lifetime', async () => {
+  await fixture(async r => {
+    const corpus = createCommunicationCorpus({ repository: r, accounts: { list: async () => [] } });
+    const s = (await corpus.discover(OWNER)).find(v => v.type === 'whatsapp');
+    await corpus.connector(OWNER, s.id, { implementation: 'fixture-qualified',
+      capabilities: { ingest: true, stableIds: true, retention: 'KNOWN' } });
+    await corpus.configure(OWNER, s.id, { enabled: true });
+    const push = (record, stream) => corpus.ingest(OWNER, s.id, { records: [record], stream, checkpoint: { offset: 1 } });
+    const live = message('canonical', { revision: '1796240000000', text: 'Current provider edit',
+      provenance: { acquisition: 'provider-live' }, expiresAt: new Date(Date.now() + 60000).toISOString() });
+    const first = await push(live, 'live');
+    await push({ ...live, text: 'Stale backup', provenance: { acquisition: 'backup-import' } }, 'import:fixture');
+    assert.equal((await r.read(OWNER, first.results[0].id)).record.body, 'Current provider edit');
+    await push({ ...live, revision: '1796230000000', text: 'Older edit' }, 'live');
+    assert.equal((await r.read(OWNER, first.results[0].id)).record.body, 'Current provider edit');
+    await assert.rejects(push({ ...live, text: 'Conflicting same revision' }, 'live'), { code: 'corpus-messaging-revision-conflict' });
+    await push({ ...live, revision: '1796250000000', text: 'Newer provider edit' }, 'live');
+    assert.equal((await r.read(OWNER, first.results[0].id)).record.body, 'Newer provider edit');
+    assert.equal((await r.state(OWNER, s.id, 'connector:import:fixture')).checkpoint.offset, 1);
+    assert.equal((await r.state(OWNER, s.id, 'connector:live')).checkpoint.offset, 1);
+    await push(message('second', { provenance: { acquisition: 'provider-live' } }), 'live');
+    await r.query("UPDATE communication_conversations SET expires_at=now()-interval '1 second' WHERE source_id=$1", [s.id]);
+    await push(message('third', { provenance: { acquisition: 'provider-live' } }), 'live');
+    const conversation = (await r.query('SELECT expires_at FROM communication_conversations WHERE source_id=$1', [s.id])).rows[0];
+    assert(Date.parse(conversation.expires_at) > Date.now());
+    await push({ ...live, deleted: true }, 'live');
+    await push({ ...live, text: 'Must not revive' }, 'live');
+    await assert.rejects(r.read(OWNER, first.results[0].id), { code: 'corpus-record-not-found' });
+  });
+});
+
+test('raw messaging adapters require provider identities/retention, preserve aliases and canonicalize group revocations', () => {
+  const { whatsappEvent, signalEvent, whatsappExternalId } = connectorModule;
+  const config = { channel: 'whatsapp', accountId: 'external:whatsapp', allowedChats: ['123456789@g.us'] };
+  const event = { info: { chat: config.allowedChats[0], id: 'provider-id', sender: '15555550123@s.whatsapp.net',
+    timestamp: Math.floor(Date.now() / 1000), isFromMe: false }, message: { conversation: 'Full provider body' } };
+  assert.equal(whatsappEvent(event, config).withheld, 'retention-unknown');
+  event.athenaRetention = { schema: 1, known: true, disappearing: false, viewOnce: false };
+  const item = whatsappEvent(event, config);
+  assert.equal(item.record.externalId, whatsappExternalId(event.info.chat, 'provider-id', 'received', event.info.sender));
+  assert.equal(item.record.text, 'Full provider body');
+  assert.equal(whatsappEvent({ ...event, athenaRetention: { ...event.athenaRetention, known: false } }, config).withheld, 'retention-unknown');
+  assert.equal(whatsappEvent({ ...event, athenaRetention: { ...event.athenaRetention, disappearing: true } }, config).withheld, 'retention-unknown');
+  assert.equal(whatsappEvent({ ...event, message: { viewOnceMessage: { message: event.message } } }, config).withheld, 'view-once');
+  const revoked = whatsappEvent({ ...event, message: { protocolMessage: { type: 'REVOKE',
+    key: { id: 'provider-id', fromMe: false, participant: event.info.sender } } } }, config);
+  assert.equal(revoked.record.deleted, true); assert.equal(revoked.record.externalId, item.record.externalId);
+  assert.equal(revoked.record.text, undefined);
+  assert.equal(connectorModule.validateEnvelope(revoked, config).record.deleted, true, 'Group tombstones survive spool revalidation');
+  assert.throws(() => whatsappEvent({ ...event, info: { ...event.info, id: undefined } }, config), /identity-required/);
+  const sender = randomUUID(), at = Date.now(), signalConfig = {
+    channel: 'signal', accountId: 'external:signal', signalAccount: '+15555550124', allowedChats: [sender],
+  };
+  const signal = { account: signalConfig.signalAccount, envelope: { sourceUuid: sender, sourceNumber: '+15555550123',
+    dataMessage: { timestamp: at, message: 'Whole Signal body', expiresInSeconds: 0, viewOnce: false } } };
+  const received = signalEvent(signal, signalConfig);
+  assert.equal(received.record.retentionKnown, true);
+  assert.equal(received.record.participants[1].identity, '+15555550123');
+  signal.envelope.dataMessage.expiresInSeconds = 600;
+  assert.equal(signalEvent(signal, signalConfig).withheld, 'retention-unknown');
+  delete signal.envelope.dataMessage.expiresInSeconds;
+  assert.equal(signalEvent(signal, signalConfig).withheld, 'retention-unknown');
+  signal.envelope.dataMessage = { timestamp: at + 1, remoteDelete: { targetTimestamp: at } };
+  assert.equal(signalEvent(signal, signalConfig).record.externalId, received.record.externalId);
+  assert.equal(signalEvent(signal, signalConfig).record.deleted, true);
+});
+
+test('durable connector filters before spooling, rejects disabled scope, bounds batches and checks actual receipts', async () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-messaging-'));
+  try {
+    const config = { channel: 'whatsapp', accountId: 'external:whatsapp', sourceId: randomUUID(),
+      tokenFile: path.join(root, 'token'), spool: path.join(root, 'outbox'),
+      allowedChats: ['15555550123@s.whatsapp.net'], endpoint: 'https://fixture.invalid/api/communication/native/corpus' };
+    fs.writeFileSync(config.tokenFile, 'x'.repeat(43));
+    let enabled = true, corrupt = false;
+    const requests = [];
+    const connector = connectorModule.createConnector(config, { fetchImpl: async (_url, init) => {
+      const input = JSON.parse(init.body); requests.push(input);
+      return new Response(JSON.stringify(input.operation === 'sources' ? { sources: [{ id: config.sourceId,
+        accountId: config.accountId, type: 'whatsapp', enabled, ingestionEnabled: true, capabilities: { stableIds: true } }] }
+        : { origin: 'LOCAL_CORPUS', complete: false, results: input.input.records.map(record => ({
+          externalId: record.externalId, id: randomUUID() })), checkpoint: corrupt ? {} : input.input.checkpoint }));
+    } });
+    const raw = { info: { chat: config.allowedChats[0], id: 'one', sender: config.allowedChats[0],
+      isFromMe: false, timestamp: Math.floor(Date.now() / 1000) }, message: { conversation: 'Private fixture' } };
+    assert.equal((await connector.capture(raw)).withheld, 'retention-unknown');
+    assert.equal(fs.existsSync(config.spool), false, 'Unknown content must not enter even a temporary outbox');
+    raw.athenaRetention = { schema: 1, known: true, disappearing: false, viewOnce: false };
+    enabled = false;
+    await assert.rejects(connector.capture(raw), /source-not-authorized/);
+    assert.equal(fs.existsSync(config.spool), false);
+    enabled = true;
+    await connector.capture(raw);
+    corrupt = true;
+    await assert.rejects(connector.drain(), /invalid-receipt/);
+    assert.equal(fs.readdirSync(config.spool).length, 1, 'Unconfirmed delivery must retain the event for idempotent retry');
+    corrupt = false;
+    assert.equal((await connector.drain()).delivered, 1);
+    assert.equal(fs.readdirSync(config.spool).length, 0);
+    assert.equal(requests.some(r => ['send', 'mark-read'].includes(r.operation)), false);
+    const { patched } = require('../scripts/install-whatsapp-corpus-hook.cjs');
+    const boundary = "import { createRequire } from 'node:module';\nconst info = evt.info;";
+    assert.match(patched(boundary, connectorModule.hash(boundary), path.join(root, 'hook.cjs')), /capture\(evt, isHistorySync\)/);
+    assert.throws(() => patched(boundary + ' drift', connectorModule.hash(boundary), path.join(root, 'hook.cjs')), /digest-mismatch/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('historical NDJSON import resumes after uncertain commit, retains actual expiry and refuses changed input', async () => {
+  await fixture(async r => {
+    const fs = require('node:fs'), path = require('node:path');
+    const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-import-'));
+    try {
+      const corpus = createCommunicationCorpus({ repository: r, accounts: { list: async () => [] } });
+      const s = (await corpus.discover(OWNER)).find(row => row.type === 'whatsapp');
+      await corpus.connector(OWNER, s.id, { implementation: 'qualified-fixture',
+        capabilities: { ingest: true, stableIds: true, retention: 'KNOWN' } });
+      await corpus.configure(OWNER, s.id, { enabled: true });
+      const config = { channel: 'whatsapp', accountId: 'external:whatsapp', sourceId: s.id,
+        tokenFile: path.join(root, 'token'), spool: path.join(root, 'outbox'),
+        allowedChats: ['15555550123@s.whatsapp.net'], endpoint: 'https://fixture.invalid/api/communication/native/corpus',
+        file: path.join(root, 'input.ndjson'), stateFile: path.join(root, 'state.json') };
+      fs.writeFileSync(config.tokenFile, 'x'.repeat(43));
+      const expiry = new Date(Date.now() + 600000).toISOString();
+      const records = Array.from({ length: 27 }, (_, i) => ({ schema: connectorModule.SCHEMA, channel: 'whatsapp',
+        accountId: config.accountId, record: { externalId: connectorModule.whatsappExternalId(config.allowedChats[0], String(i), 'received'),
+          conversation: { externalId: config.allowedChats[0] }, direction: 'received', timestamp: new Date().toISOString(),
+          text: 'Synthetic imported body', expiresAt: expiry, disappearing: true, retentionKnown: true,
+          provenance: { acquisition: 'backup-import', providerMessageId: String(i) } } }));
+      records.push({ ...records[0], record: { ...records[0].record, retentionKnown: false } });
+      fs.writeFileSync(config.file, records.map(row => JSON.stringify(row)).join('\n') + '\n');
+      let loseResponse = true;
+      const connector = connectorModule.createConnector(config, { fetchImpl: async (_url, init) => {
+        const input = JSON.parse(init.body), result = await corpus.execute(OWNER, input, { native: true });
+        if (input.operation === 'ingest' && loseResponse) { loseResponse = false; throw new Error('fixture-lost-response'); }
+        return new Response(JSON.stringify(result));
+      } });
+      const { importFile } = require('../scripts/import-messaging-corpus.cjs');
+      await assert.rejects(importFile(config, { connector }), /fixture-lost-response/);
+      const result = await importFile(config, { connector });
+      assert.equal(result.accepted, 27); assert.equal(result.withheld['retention-unknown'], 1);
+      assert.equal(result.accountHistoryComplete, false);
+      const rows = (await r.query('SELECT expires_at FROM communication_messages WHERE source_id=$1', [s.id])).rows;
+      assert.equal(rows.length, 27); assert(rows.every(row => new Date(row.expires_at).toISOString() === expiry));
+      fs.appendFileSync(config.file, JSON.stringify(records[0]) + '\n');
+      await assert.rejects(importFile(config, { connector }), /checkpoint-mismatch/);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+
+});
+
+test('Signal live connector passively subscribes and durably stages before shutdown without sending protocol actions', async () => {
+  const { EventEmitter } = require('node:events'), fs = require('node:fs'), path = require('node:path');
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-signal-'));
+  try {
+    const sender = randomUUID(), sourceId = randomUUID(), controller = new AbortController();
+    const config = { channel: 'signal', accountId: 'external:signal', sourceId, signalAccount: '+15555550124',
+      receiveMode: 'json-rpc', receiveUrl: 'ws://fixture.invalid/v1/receive/%2B15555550124',
+      endpoint: 'https://fixture.invalid/api/communication/native/corpus', allowedChats: [sender],
+      spool: path.join(root, 'spool'), tokenFile: path.join(root, 'token') };
+    fs.writeFileSync(config.tokenFile, 'x'.repeat(43));
+    const envelope = { account: config.signalAccount, envelope: { sourceUuid: sender,
+      dataMessage: { timestamp: Date.now(), expiresInSeconds: 0, viewOnce: false, message: 'Synthetic passive event' } } };
+    class Socket extends EventEmitter {
+      constructor(url) {
+        super(); assert.equal(url.href, config.receiveUrl);
+        queueMicrotask(() => { this.emit('open'); this.emit('message', Buffer.from(JSON.stringify(envelope))); });
+      }
+      close() { this.emit('close'); }
+      terminate() {}
+      send() { throw new Error('No Signal sends or read receipts are permitted'); }
+    }
+    const reports = [];
+    await require('../scripts/messaging-corpus-connector.cjs').run(config, {
+      signal: controller.signal, WebSocket: Socket,
+      fetchImpl: async (_url, init) => {
+        assert.equal(JSON.parse(init.body).operation, 'sources');
+        return new Response(JSON.stringify({ sources: [{ id: sourceId, accountId: config.accountId,
+          type: 'signal', enabled: true, ingestionEnabled: true, capabilities: { stableIds: true } }] }));
+      },
+      report: value => { reports.push(value.state); if (value.state === 'observed') controller.abort(); },
+    });
+    assert.deepEqual(reports, ['subscribed', 'observed']);
+    const files = fs.readdirSync(config.spool);
+    assert.equal(files.length, 1);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(config.spool, files[0]), 'utf8')).record.text, 'Synthetic passive event');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
 
 test('real PostgreSQL corpus: idempotency, scoped FTS, continuation, exact/context and explicit identities', async () => {
   await fixture(async (r, db) => {
@@ -263,6 +479,10 @@ test('History UI uses bounded local search, separates exact reads and refuses la
       requests.push(body);
       if (body.operation === 'sources') return { sources: [] };
       if (body.operation === 'search') return { results: [{ id, subject: '<img onerror=bad>', excerpt: '<script>untrusted</script>',
+        sender: '15555550123@s.whatsapp.net', participants: [{ role: 'sender', identity: '15555550123@s.whatsapp.net',
+          contactMatch: { status: 'MATCHED', contacts: [{ recordId: 'contact-one', name: 'Verified contact fixture' }] } }],
+        origin: 'LOCAL_CORPUS' }, { id: randomUUID(), subject: 'Ambiguous fixture', sender: '+15555550124',
+        participants: [{ role: 'sender', identity: '+15555550124', contactMatch: { status: 'AMBIGUOUS', contacts: [] } }],
         origin: 'LOCAL_CORPUS' }], nextCursor: null, coverage: { message: 'Partial coverage', sourcesSearched: [], sourcesUnavailable: [] } };
       if (body.operation === 'read') return new Promise(resolve => { release = resolve; });
       throw new Error('Unexpected request');
@@ -272,6 +492,8 @@ test('History UI uses bounded local search, separates exact reads and refuses la
     view.element.querySelectorAll('input')[0].value = 'Scout';
     view.element.querySelector('form').fire('submit'); await settle();
     assert.equal(requests[1].filters.limit, 10); assert.equal(requests[1].operation, 'search');
+    assert.match(view.element.textContent, /Verified contact fixture \(15555550123@s.whatsapp.net\)/);
+    assert.match(view.element.textContent, /\+15555550124 \(ambiguous contact matches\)/);
     assert.equal(view.element.querySelector('img'), null); assert.equal(view.element.querySelector('script'), null);
     view.element.querySelectorAll('button').find(b => b.textContent === '<img onerror=bad>').fire('click');
     await settle(); assert.equal(requests[2].recordId, id);

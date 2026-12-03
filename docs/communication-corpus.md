@@ -71,8 +71,8 @@ redaction is not a claim of physical erasure from PostgreSQL WAL or backups.
 | iCloud mail | IMAP UIDVALIDITY/UID checkpoints, ten messages within at most 100 UID-number slots per batch; twenty-slot reconciliation when caught up | Default INBOX. Sparse/old UID spaces can backfill slowly. UIDVALIDITY change resets acquisition. Reconciliation is eventual, not instant deletion notification. |
 | Contacts | Existing provider page retrieval, local slices of 100, persisted continuation/offset, full-refresh reconciliation | Current contacts, not historical address books. Some adapters fetch a full bounded collection and offset batches refetch that provider page. This is not a provider-download optimization. |
 | Calendar | Existing service; seven-day windows for selected/primary calendar, up to 200 events/window; refresh and cancellation/removal reconciliation | Default through 30 days ahead. Context only; no replacement calendar rendering or writes. Dense windows fail explicitly and require a narrower range. Apple attendee/organizer context depends on its existing projection. |
-| WhatsApp | Capability-qualified authorized push boundary | Connector name/version/history/event behavior cannot be established from repository artifacts. No built-in connector pull or historical paging is claimed. Existing external MCP history remains separate. |
-| Signal | Capability-qualified authorized push boundary | No account-wide backfill. Native transcript items are not ingested as delivered messages. No automatic official-channel event subscription is installed by this change. Unknown retention blocks ingestion. |
+| WhatsApp | Qualified raw-provider event hook and canonical NDJSON import into the existing authorized push boundary | Opt-in source overlay; requires versioned provider retention evidence before any content is spooled. Existing unwrapped events without that evidence are withheld. Backup coverage depends on the independently qualified export, not formatted MCP excerpts. |
+| Signal | Passive JSON-RPC receive websocket subscriber into the existing authorized push boundary | Incoming `signal-cli` envelopes with explicit zero expiry only. View-once and positive/missing expiry are withheld: duration alone does not establish an actual expiry instant. No account-wide backfill or transcript substitution. |
 
 Mail uses the existing clients and account credentials. Graph acquires attachment
 metadata only. IMAP downloads the selected decoded text part, never full MIME or
@@ -122,6 +122,21 @@ Signal identities to an explicit UUID group (or an explicitly selected entity UU
 Existing conflicting links fail atomically; similar names never merge automatically.
 Search accepts that UUID as `entityId`. This does not create or validate a Keeper
 entity. Contacts CRUD/transfer behavior is preserved.
+
+Search/exact reads also annotate participant `contactMatch` from current retained
+Contacts records on connected sources. Synchronize those sources first using the
+existing Contacts acquisition; the matcher does not create another address book
+or fetch every provider contact on each message. Only explicit international
+telephone numbers (including `00` international notation) and phone-number
+WhatsApp JIDs normalize to an exact phone key. Local numbers, group JIDs and LIDs
+are not guessed. A qualified provider's explicit LID-to-phone mapping can supply
+an additional participant identity while preserving the original in
+`providerIdentity`. One matching contact is `MATCHED`; multiple distinct contacts
+are `AMBIGUOUS`; none is `UNMATCHED`. Display names never establish identity.
+These are current contact references, not automatic Keeper entities or new
+identity-link assertions. Disconnection/redaction withdraws matches on the next
+read. Matching fails explicitly beyond 10,000 retained contact phone rows rather
+than declaring a partially scanned set unambiguous.
 
 Completed/conflict Contacts journals older than 30 days are compacted to minimal
 idempotency receipts; expired terminal/uncommitted plans are removed. Pending or
@@ -181,7 +196,7 @@ automatic runtime probe**. It does not install an adapter. Enabling ingestion
 requires stable IDs; Signal additionally requires known retention semantics.
 
 After explicit source configuration/enabling, a trusted adapter can POST
-`{operation:"ingest",sourceId,input:{records:[...],deletedIds:[...],checkpoint:{...}}}`
+`{operation:"ingest",sourceId,input:{records:[...],deletedIds:[...],checkpoint:{...},stream:"..."}}`
 through the admin or native endpoint. At most 25 records and 200 tombstones/batch.
 Records require actual `externalId` and `timestamp`; supported optional fields are
 scope, subject, text, sender, direction, revision, replyReference, providerUrl,
@@ -198,7 +213,116 @@ require an actual `expiresAt`. An adapter must withhold messages whose expiry
 semantics are unknown. Expired content cannot be revived by later reprocessing.
 Do not recover disappeared content. Edits replace the canonical record; tombstones
 redact content and indexes. Push checkpoints and records commit atomically.
+The optional bounded `stream` separates live and snapshot-import checkpoints;
+omitting it preserves the original checkpoint scope. Successful receipts echo
+the committed checkpoint. Replayed messaging tombstones cannot revive content;
+an older historical import cannot overwrite a retained live record, and numeric
+millisecond revisions reject older edits. Different bodies without comparable
+newer revision evidence fail explicitly rather than guessing which is current.
+Actual backup `editedTimestampMs` evidence supplies a comparable revision when
+present. Raw provider identifiers and acquisition
+provenance remain present; transport is recorded separately.
 The existing bridge token is operator-held authority, not a model-readable secret.
+
+## Opt-in incoming connectors and backup imports
+
+These are deterministic provider acquisition adapters, not an OpenClaw fork,
+reasoning runtime, new database or replacement permission system. OpenClaw core,
+stock mode, native read/send grants and approval flows are unchanged. Neither
+adapter sends messages, marks read, reconnects an account or changes grants.
+The Messaging page can read genuine administrator configuration without a
+conversation, but labels conversation authorization unchecked and keeps native
+actions unavailable until an owned current conversation has been verified.
+
+The private connector JSON uses `channel`, existing `sourceId`, `accountId`,
+`endpoint` (the HTTPS native corpus URL), absolute `tokenFile` and `spool` paths,
+and an explicit `allowedChats` list of actual provider chat IDs. Reuse the
+operator-held native Communication bridge credential; never put it in model
+context, source control, command arguments or diagnostics. Bind the account/source
+to the inspected provider and its existing read restrictions. A separate account
+must not be pointed at the same source merely to make identifiers coincide.
+Connector capture checks current enabled/qualified corpus scope before staging
+each event. Native ingest rechecks scope at commit. A paused source rejects
+capture and clears its pending connector outbox on the next observed check;
+disabling capture does not delete already retained corpus data.
+
+The private spool is a bounded delivery checkpoint, not a second message archive:
+at most 1,000 normalized records, one private file per accepted event, and at
+most 25 records/about 1 MiB per push. Files are flushed before acknowledgment;
+unconfirmed pushes remain for idempotent retry. Unknown retention, expired,
+view-once and out-of-scope bodies never enter it. Expiry is rechecked before
+delivery. Worker downtime can delay physical cleanup; protect the spool and
+include its cleanup in operator backup/retention policy. Failed authorization,
+queue overflow, malformed records and transport gaps are explicit failures,
+not evidence of an empty inbox. Remove an abandoned `.drain.lock` only after
+verifying that its original worker has stopped. A websocket disconnection exits
+nonzero and requires operator/supervisor restart; it makes no replay guarantee.
+
+For Signal run `node scripts/messaging-corpus-connector.cjs PRIVATE_CONFIG`.
+Additionally configure `receiveMode:"json-rpc"`, exact `signalAccount` and
+`receiveUrl` for `/v1/receive/<encoded account>`. This must be the inspected
+`bbernhard/signal-cli-rest-api` **JSON-RPC fan-out websocket**, not the normal-mode
+GET/polling endpoint that could compete with an existing receiver. It uses
+`signal-cli` 0.14.10's actual `sourceUuid`, `dataMessage.timestamp`,
+`expiresInSeconds`, `viewOnce`, edit target timestamp and remote-delete target.
+Zero expiry is explicit non-disappearing evidence. Positive duration is withheld
+because the read/start instant is not supplied. Story/sync/unsupported events are
+not substituted for delivery records. UUIDs establish stable sender identity;
+an actual `sourceNumber` adds an exact phone alias for Contacts.
+
+For WhatsApp, independently qualify/rebuild the existing provider bridge first.
+The v0.8.0 `@whatsmeow-node` event projection loses wrapper flags before JavaScript;
+an unmodified bridge **cannot** establish non-expiring semantics. The consumer
+requires an additional `athenaRetention:{schema:1,known,disappearing,viewOnce,expiresAt?}`
+on both live/history events. Missing/unknown metadata is withheld, not interpreted
+as false; disappearing content also requires a provider-evidenced absolute expiry.
+This is a consumer contract, not a claim that the upstream patch has shipped.
+
+`node scripts/install-whatsapp-corpus-hook.cjs PRIVATE_OVERLAY_CONFIG` builds a
+new no-clobber client overlay from `clientPath`, `expectedClientSha256`,
+`modulePath` (absolute deployed `lib/whatsappCorpusHook.cjs`) and a distinct
+`outputPath`. It refuses drift or an already patched boundary. Mount the overlay
+over the inspected MCP client's JavaScript and mount the connector library files
+read-only. Set `ATHENA_WHATSAPP_CORPUS_CONFIG` to the private connector JSON path.
+This taps the original `_persistMessage` event before truncation, normalization
+or synthetic-ID fallbacks. It does not create another WhatsApp connection or
+modify the source store. Hook/transport failure reports a gap without breaking
+the source's existing message processing.
+
+WhatsApp canonical external IDs are the JSON string
+`[chatJid,providerMessageId,direction,receivedGroupSenderJidOrEmptyString]`.
+Only received group messages need the fourth member. The raw original IDs also
+remain in provenance. This deduplicates exact provider tuples only. PN/LID
+cross-alias overlap remains unqualified until an authorized live readback proves
+same-message equivalence; a contact alias alone must not rewrite canonical IDs.
+Qualified backup exports use one
+`{schema:"athena.messaging.v1",channel,accountId,record}` per NDJSON line,
+with the same canonical tuple, UTC timestamps, current full text/captions and
+actual expiry evidence. Names are not imported as identity assertions.
+
+Run `node scripts/import-messaging-corpus.cjs PRIVATE_CONFIG`, adding absolute
+`file` and `stateFile` to the common connector JSON. It fingerprints the entire
+immutable input, binds progress to source/account/endpoint, checks every record's
+expiry at import, and saves byte-offset progress after each acknowledged batch.
+The file lock prevents concurrent local importers. A lost acknowledgment replays
+the batch idempotently; changed input or destination refuses the old checkpoint.
+Each snapshot has an independent server checkpoint. `inputExhausted` means only
+that export was consumed, never that account history is complete. Compare export
+eligibility/withheld categories, committed source counts, observed date range and
+the live/import overlap before reporting coverage. Do not recover disappeared or
+revoked bodies, or call missing retention evidence non-expiring.
+
+Activation is an **independent source deployment**, not an Athena app-only update.
+Before runtime changes: record immutable source image IDs/digests, original client
+SHA-256 and exact provider binary/package SHA-256; verify supported event fields,
+fan-out mode, read restrictions, scope and private mounts; obtain exclusive
+source/runtime custody. Back up operator Compose/configuration without exposing
+credentials. Qualify only the inspected adapter, enable its existing corpus
+source explicitly, then observe an actual authorized incoming event and read back
+its PostgreSQL record/IDs/expiry and coverage. No qualification flag alone proves
+that ingestion works. Roll back by stopping the adapter, disabling that corpus
+source and restoring the original pinned image/overlay/configuration; do not
+revoke or replace native grants, delete provider content or reset imports.
 
 ## Validation and deployment qualification
 
@@ -213,4 +337,5 @@ operational coverage, qualify actual OAuth scopes/Graph delta behavior, Gmail
 history availability, IMAP UID/text behavior, calendar collections, scheduler
 restart and the deployed OpenClaw tool policy. WhatsApp history paging and Signal
 incoming event/expiry delivery require an actual supported connector adapter;
-until then their corpus status correctly remains unknown/empty.
+until actual deployment/readback, corpus availability remains unknown regardless
+of these local adapter tests.

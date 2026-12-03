@@ -6,11 +6,11 @@ const mounted = new Map();
 const navigation = new Map();
 let generation = 0;
 const factories = {
-  history: async options => (await import('./history.js?v=2')).createHistoryView(options),
+  history: async options => (await import('./history.js?v=3')).createHistoryView(options),
   contacts: async options => (await import('./contacts.js?v=5')).createContactsView(options),
   todo: async options => (await import('../frost/microsoftTodoWidget.js?v=8')).createMicrosoftTodoWidget(options),
   calls: async options => (await import('./calls.js?v=2')).createCallsView(options),
-  messaging: async options => (await import('./messaging.js?v=2')).createMessagingView(options),
+  messaging: async options => (await import('./messaging.js?v=3')).createMessagingView(options),
   email: async options => (await import('./mail.js?v=7')).createMailView(options),
 };
 
@@ -218,6 +218,8 @@ export function mountCommunicationSections({ authenticated, enabled, fetch: fetc
         if (!view) return;
         if (state.cancelled || token !== generation || !host.isConnected) { view.clear(); view.destroy?.(); return; }
         state.view = view; host.replaceChildren(view.element);
+        window.addEventListener('snfx:native-conversation-changed', () => view.conversationChanged?.(),
+          { signal: state.abort.signal });
         const panel = host.closest('[data-communication-panel]');
         if (panel) {
           if (!panel.hidden) view.start();
