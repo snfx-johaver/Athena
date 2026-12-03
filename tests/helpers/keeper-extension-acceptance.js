@@ -98,6 +98,8 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.equal(universe.truncated, true);
     assert.equal(universe.selection, 'degree');
     assert.equal(universe.nodes[0].degree, 1);
+    assert.equal(universe.nodes[0].evidence_class, 'unknown');
+    assert.equal((await explorer.universe(scope, { limit: 2 })).relationships[0].evidence_class, 'unknown');
     const landscape = await explorer.landscape(scope);
     assert.deepEqual(landscape.totals, { entities: 2, relationships: 1 });
     assert.equal(landscape.aggregates[0].count, 2);
@@ -107,7 +109,10 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.deepEqual(search.results.map(item => item.id), [first.id]);
     assert.equal(search.results[0].name, 'Explorer alpha "quoted"');
     assert.deepEqual((await explorer.search(scope, { query: 'private' })).results, []);
-    assert.equal((await explorer.neighborhood(scope, { entity_id: first.id })).relationships[0].observation_id, edge.id);
+    const neighbors = await explorer.neighborhood(scope, { entity_id: first.id });
+    assert.equal(neighbors.relationships[0].observation_id, edge.id);
+    assert.equal(neighbors.relationships[0].evidence_class, 'unknown');
+    assert.equal(neighbors.relationships[0].stale, false);
     assert.equal((await explorer.neighborhood(scope, { entity_id: first.id, direction: 'incoming' })).relationships.length, 0);
     assert.equal((await explorer.neighborhood(scope, { entity_id: second.id, direction: 'incoming', offset: 1 })).relationships.length, 0);
     const paths = await explorer.paths(scope, { start_id: first.id, end_id: second.id, direction: 'outgoing' });
@@ -115,10 +120,14 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.deepEqual(paths.paths[0].relationships, [edge.id]);
     assert.deepEqual(paths.nodes.map(node => node.id).sort(), [first.id, second.id].sort());
     assert.equal(paths.edges[0].observation_id, edge.id);
+    assert.equal(paths.edges[0].evidence_class, 'unknown');
     assert.equal((await explorer.timeline(scope)).events[0].observation_id, edge.id);
     assert.equal((await explorer.timeline(scope, { timestamp_kind: 'recorded_at' })).timestamp_kind, 'recorded_at');
     const provenance = await explorer.provenance(scope, { observation_id: edge.id });
     assert.equal(provenance.records[0].source_key, source.key);
+    assert.equal(provenance.records[0].source, first.id);
+    assert.equal(provenance.records[0].target, second.id);
+    assert.equal(provenance.records[0].evidence_class, 'unknown');
     await assert.rejects(explorer.neighborhood(scope, { entity_id: stranger.id }), /Entity not found/);
     await assert.rejects(explorer.universe(scope, { limit: 101 }), /limit/);
 
@@ -130,6 +139,15 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.equal((await explorer.overview(scope)).counts.relationships, 0);
     assert.deepEqual((await explorer.paths(scope, { start_id: first.id, end_id: second.id })).paths, []);
     assert.equal((await explorer.timeline(scope)).available, false);
+    const duplicate = await repository.resolveEntity(scope, {
+      idempotency_key: randomUUID(), kind: 'service', name: 'Explorer beta', observed_at: time(-10000),
+      identities: [{ namespace: 'fixture', key: 'duplicate-beta' }],
+    });
+    await service.syncGraph(scope);
+    const candidates = (await explorer.health(scope)).findings.find(finding => finding.key === 'duplicate_candidates');
+    assert.equal(candidates.groups[0].count, 2);
+    assert.deepEqual(candidates.groups[0].members.map(member => member.id).sort(), [second.id, duplicate.id].sort());
+    assert.equal(candidates.groups[0].members_truncated, false);
   });
   await check('graph synchronization removes only disconnected stale Keeper vertices', async () => {
     const scope = 'fixture-orphans-' + randomUUID();

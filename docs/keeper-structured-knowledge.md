@@ -349,8 +349,10 @@ Athena metadata into Keeper, then projects active canonical revisions to AGE.
 service or source-acquisition framework. Each source commits independently
 under Keeper's owner lock, uses stable source identities, appends immutable
 correction/retraction revisions, and reports a receipt in `keeper.operations`.
-An unchanged source produces no new observation revisions. Complete successful
-snapshots retract absent metadata and relationships; a failed/unavailable source
+An unchanged source produces no new observation revisions. Complete configuration
+snapshots retract absent metadata and relationships; bounded corpus/event pages
+replace only the selected source groups, preserving other accepted pages and
+shared address/channel identities. A failed/unavailable source
 preserves its accepted evidence and records a failed/unavailable checkpoint.
 Reappearance can reassert an earlier snapshot without replaying an obsolete receipt.
 Native runtime ownership, grants and explicit Knowledge publication remain unchanged.
@@ -361,9 +363,10 @@ Native runtime ownership, grants and explicit Knowledge publication remain uncha
 | Architecture, topology, dependencies, media, voice, storage and hosts | The operator's stored instance nodes, manual overlays and explicit configured connections. No historical default topology, secret endpoint, telemetry or claim of current discovery/health. |
 | MCP, model providers and Home Assistant | Enabled configured MCP server names/provider identities and explicitly mapped HA entities. Configuration is not proof of registered tools, available models or caller grants. |
 | Keeper, native Knowledge, user-authored documents and curated facts | Existing canonical records and the existing explicit stock Knowledge metadata publication workflow; no new native vault acquisition, body copying or inference. |
-| Tools, skills, runtime models, automations and durable outcomes | Existing canonical references only. Unacquired runtime families are explicitly classified as not acquired, not absent or unhealthy. |
+| Tools, skills, runtime models and automations | Existing canonical references only. Unacquired runtime families are explicitly classified as not acquired, not absent or unhealthy. |
+| Linked task outcomes | Existing `frost_agent_tasks`/`frost_agent_events` records with exact Keeper-owner equality and private sensitivity. No operator-owner remapping, native session acquisition, transcript or task-summary import. |
 | Contacts, identity links, calendar and projects | Existing intentional Keeper records only; no fuzzy person merge, speculative project inference or account-wide document import. |
-| Communications | Source-scoped address concepts and conversations with at least three retained records, plus aggregated `participated_in` and `retained_in` evidence. No message nodes, bodies, inferred topics or assertions from message content. |
+| Communications | Source-scoped address concepts and conversations meeting the configured retained-record support threshold (default three), plus aggregated participation/retention evidence and deterministic recurring-participation patterns. No message nodes, bodies, inferred topics or assertions from message content. |
 | Signal history | External prerequisite, nonblocking. Existing retained live/sent-sync evidence is not presented as complete historical coverage. |
 
 Communications use the corpus read predicate: connected sources, nondeleted
@@ -375,6 +378,62 @@ equivalence. Before graph, canonical Keeper or semantic reads, current source
 connection, deletion and retention state is rechecked. This hides withdrawn
 evidence before the next projection reconciliation. Immutable canonical history
 is retained internally, not returned as a workaround for revoked source access.
+
+#### Incremental Knowledge Discovery
+
+The existing Admin Architecture controls use the existing authenticated/CSRF
+protected `GET`/`PUT /api/admin/architecture/config` mechanism. The
+`knowledgeDiscovery` object contains `enabled` (default true),
+`sources: {configuration, communications, events}` (boolean switches, default
+true), `batchSize` (25-250, default 100) and `minSupport` (3-20, default 3).
+Partial settings updates preserve omitted switches and unrelated Architecture
+settings. Disabling discovery or excluding a source stops its reads and preserves
+accepted canonical knowledge; it does not purge it or bypass current access checks.
+
+Each existing timer run reads at most one UUID-keyset page of conversations and
+one page of eligible task records, rather than looping over the complete
+communications corpus. Aggregation reads only the selected conversations;
+participant query results are keyset-paged at 250 records. Successful source
+receipts in `keeper.operations` persist the cursor and processed-group count
+atomically with the canonical changes. Restarts resume the last successful page;
+failures do not advance it. `coverage: "partial"` means historical processing is
+unfinished. Completing a scan resets the cursor for the next bounded refresh
+cycle. Changing the support threshold starts a new scan. Existing statement
+deadlines fail explicitly and retain the prior accepted page/projection.
+
+Observed configuration/address/event metadata, deterministic derived patterns
+and episodes, inferred process candidates, explicitly confirmed evidence and
+unknown legacy classifications remain distinct. No automatic confirmation or
+semantic/model call is made. A recurring-participation pattern requires at least
+`minSupport` distinct retained messages for the exact source/conversation/address
+identity. Episodes require an explicitly linked, chronologically ordered
+`task.created` -> `task.started` -> `task.completed` sequence in the same admitted
+task. Time proximity alone, incomplete stages, foreign owners and work-sensitive
+records do not qualify. Repeated runtime/agent/stage signatures across at least
+`minSupport` episodes can yield an **inferred process candidate**, not a confirmed
+business process or causal explanation. When no eligible source exists, these
+classes can correctly have zero members; no sample knowledge is inserted.
+
+Canonical metadata retains pipeline/method version, source fingerprint and scope,
+support counts, source identity references, available first/last source times,
+and bounded event references (three stages per episode, up to 20 supporting task
+IDs per process candidate). Canonical entity creation and identity observation
+timestamps preserve first-seen and last-supported times without creating a new
+fact revision merely because the timer ran. Source revocation or loss of required
+retained/event support hides the derived objects on graph, Keeper and semantic
+read paths before the next page is reconciled. Corrections and withdrawals append
+revisions rather than editing accepted history.
+
+`overview.sources` is an array of per-source receipts. Successful receipts add
+`discovery: {pipeline_version, counts, checkpoint, semantic, unresolved_candidates}`.
+`counts` contains cumulative accepted canonical `concepts`, `patterns`, `events`,
+`episodes` and `processes`; receipt `entities`/`relationships` are cumulative
+source totals, whereas `batch` counts only the last accepted page.
+`checkpoint` contains `cursor`, `processed`, `coverage` and a settings fingerprint.
+These are source reconciliation receipts, not live-source completeness or
+rendered-object counts. Semantic status is `not_requested`; the existing explicit
+pgvector indexing path is unchanged. Failed, unavailable and disabled receipts
+omit unmeasured discovery counts: clients must show unknown, not a fabricated zero.
 
 `overview.counts` preserves the top-level Explorer entity/relationship fields
 and separately reports `canonical`, `projected` and `explorer` pairs. Canonical
@@ -404,6 +463,12 @@ Timeline distinguishes `observed_at`, `recorded_at`, `valid_from` and
 types. Health reports measured orphans, degree, provenance gaps and unresolved
 same-name/type candidates. A complete connected-component census is explicitly
 unknown, not manufactured from a sampled scene.
+Duplicate groups expose their exact matching count plus up to ten hydrated
+members for alignment/focus, within a 500-member query budget, and report
+`members_truncated` when incomplete. Matching names/categories are candidates,
+never automatic identity merges. Entity and relationship responses carry
+`evidence_class`; provenance additionally exposes derivation status, method and
+pipeline version without returning arbitrary source property maps.
 
 Operator reconciliation uses the normal application update and enabled
 Architecture/native-mode startup; the existing timer retries every five

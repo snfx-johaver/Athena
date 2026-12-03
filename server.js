@@ -63,7 +63,7 @@ const postGallery = require('./lib/postGallery');
 const uploadsMount = require('./lib/uploadsMount');
 const architectureService = require('./lib/architectureService');
 const architectureTopology = require('./lib/architecture/topology');
-const { createArchitectureConfig } = require('./lib/architecture/config');
+const { createArchitectureConfig, knowledgeDiscoverySettings } = require('./lib/architecture/config');
 const curatorServices = require('./lib/curatorServices');
 const mediaWorkbench = require('./lib/mediaWorkbench').createWorkbench();
 const mediaProcessing = require('./lib/mediaProcessing');
@@ -1567,6 +1567,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   const keeperExtensions = createKeeperExtensions(keeperPool, { embeddingConfig: getKeeperEmbeddingConfig });
   const enrichKeeper = createKeeperAthenaEnrichment({
     pool: keeperPool,
+    readDiscoverySettings: async () => knowledgeDiscoverySettings((await architectureConfig.read()).knowledgeDiscovery),
     readConfiguration: async () => ({
       selection: productModules.snapshot(),
       sections: readJSON('content.json').sections || [],
@@ -4020,6 +4021,7 @@ app.get('/api/admin/architecture/config', requireAuth, async (req, res) => {
   try {
     const config = await architectureConfig.read();
     res.json({ profile: config.instance.profile, discovery: config.discovery, endpoints: config.endpoints,
+      knowledgeDiscovery: knowledgeDiscoverySettings(config.knowledgeDiscovery),
       overlays: { manualNodes: config.instance.manualNodes, manualEdges: config.instance.manualEdges } });
   } catch (error) {
     logger.error('app', 'Architecture configuration read failed', { message: error.message });
