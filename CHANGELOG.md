@@ -3,6 +3,26 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.93.0](https://github.com/snfx-johaver/Athena/compare/v5.92.0...v5.93.0) (2026-12-03)
+
+
+### Added
+
+* add private Keeper Graph Explorer ([#506](https://github.com/snfx-johaver/Athena/issues/506)) ([dccc51d](https://github.com/snfx-johaver/Athena/commit/dccc51d6c362dd57bc7f55215b50a1c6c3a3d97c))
+* **communication:** support Signal account-wide capture ([#509](https://github.com/snfx-johaver/Athena/issues/509)) ([4cddecb](https://github.com/snfx-johaver/Athena/commit/4cddecbf751f561d2fa6b09e1dcabc2c6d3bcb29))
+* **frost:** add configurable infrastructure devices ([#504](https://github.com/snfx-johaver/Athena/issues/504)) ([f38460e](https://github.com/snfx-johaver/Athena/commit/f38460e12697de8c4fd6d75e7ed10921a867ccc6))
+
+
+### Fixed
+
+* isolate infrastructure widget styles ([#508](https://github.com/snfx-johaver/Athena/issues/508)) ([f30c1bd](https://github.com/snfx-johaver/Athena/commit/f30c1bd3072fd40b0aa0b272c319d7233a90e51c))
+* respect graph explorer minimum text size ([#507](https://github.com/snfx-johaver/Athena/issues/507)) ([a230886](https://github.com/snfx-johaver/Athena/commit/a2308861917f3ab3caae6b6b4c702f0bba604121))
+
+
+### Documentation
+
+* list Signal supervisor test in project tree ([#510](https://github.com/snfx-johaver/Athena/issues/510)) ([418cf8c](https://github.com/snfx-johaver/Athena/commit/418cf8ca5830f1366ed034e449743a1615b6833a))
+
 ## [5.92.0](https://github.com/snfx-johaver/Athena/compare/v5.91.0...v5.92.0) (2026-12-03)
 
 
