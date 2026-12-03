@@ -15,6 +15,7 @@ import { resizeIcon } from './resizeIcon.js?v=2';
 import { createDockedResize } from './dockedResize.js?v=1';
 import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=7';
 import { initializeVisualMode } from './visualMode.js?v=1';
+import { createInfrastructureRenderer } from './infrastructureWidget.js?v=1';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=10';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=8';
 import { createVisualWidgets } from './visualWidgets.js?v=26';
@@ -2082,32 +2083,7 @@ async function setupVoice() {
       githubBody.append(profileRow, status, list);
     }
 
-    function renderInfrastructure(infrastructure) {
-      infrastructureBody.replaceChildren();
-      for (const [key, label] of [['unraid', 'Unraid'], ['synology', 'Synology']]) {
-        const data = infrastructure && infrastructure[key] || {};
-        const system = document.createElement('div');
-        system.className = 'frost-cc-system';
-        const systemHeader = document.createElement('div');
-        systemHeader.className = 'frost-cc-system-heading';
-        const heading = document.createElement('h3');
-        heading.textContent = label;
-        const uptime = document.createElement('div');
-        uptime.className = 'frost-cc-system-uptime';
-        uptime.textContent = `Uptime: ${formatUptime(data.uptimeSeconds) || 'Unavailable'}`;
-        systemHeader.append(heading, uptime);
-        const metrics = document.createElement('div');
-        metrics.className = 'frost-cc-resource-list frost-cc-metric-grid';
-        const definitions = key === 'unraid'
-          ? [['CPU', data.cpuPercent], ['GPU', data.gpuPercent], ['GPU memory', data.gpuMemoryPercent], ['Disk', data.diskPercent]]
-          : [['CPU', data.cpuPercent], ['Memory', data.memoryPercent], ['Disk', data.diskPercent]];
-        for (const [metricLabel, raw] of definitions) {
-          metrics.appendChild(createMetricRing(metricLabel, Math.round(raw), raw, '%'));
-        }
-        system.append(systemHeader, metrics);
-        infrastructureBody.appendChild(system);
-      }
-    }
+    const renderInfrastructure = createInfrastructureRenderer(infrastructureBody, formatUptime);
 
     function renderSectionMetrics(sections) {
       sectionMetricsBody.replaceChildren();

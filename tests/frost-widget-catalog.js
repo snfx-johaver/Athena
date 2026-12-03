@@ -1079,9 +1079,8 @@ check('catalogue styling supports a mobile sheet and reduced motion', () => {
   assert.match(css, /\.frost-cc-ha-badge\s*\{[^}]*height:\s*36px/);
 });
 
-check('Infrastructure and Social use truthful shared metric rings', () => {
-  assert.match(frost, /createMetricRing\(metricLabel, Math\.round\(raw\), raw, '%'\)/);
-  assert.match(frost, /systemHeader\.append\(heading, uptime\)/);
+check('Infrastructure uses its measured device renderer and Social retains shared metric rings', () => {
+  assert.match(frost, /createInfrastructureRenderer\(infrastructureBody, formatUptime\)/);
   assert.match(frost, /infrastructureHeader\.append\(infrastructureTitle, widgetDataChecked\)/);
   assert.match(frost, /ring\.dataset\.unavailable = 'true'/);
   assert.match(frost, /measured \? `\$\{sectionMetricValue\(value\)\}\$\{suffix \|\| ''\}` : '—'/);

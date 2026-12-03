@@ -245,6 +245,8 @@ async function widgetAdminContract() {
   const navigatorImports = loadWidgets.match(/await import\('\/js\/frost\/navigatorAdmin\.js\?v=\d+'\)/g) || [];
   assert.equal(navigatorImports.length, 1, 'Inject only the versioned Navigator module-loader boundary');
   const [navigatorImport] = navigatorImports;
+  const infrastructureImport = "await import('/js/frost/infrastructureAdmin.js?v=1')";
+  assert(loadWidgets.includes(infrastructureImport));
   let todoMounts = 0;
   let navigatorMounts = 0;
   let todoHeaders;
@@ -259,9 +261,11 @@ async function widgetAdminContract() {
     navigatorHeaders = headers;
     navigatorMounts++;
   } };
+  ui.infrastructureAdminModule = { mountInfrastructureAdmin() {} };
   vm.runInContext(shippedFunction(admin, 'createAdminHelp') + '\n'
     + shippedFunction(admin, 'initAdminHelp') + '\n'
-    + loadWidgets.replace(todoImport, 'todoAdminModule').replace(navigatorImport, 'navigatorAdminModule'), ui);
+    + loadWidgets.replace(todoImport, 'todoAdminModule').replace(navigatorImport, 'navigatorAdminModule')
+      .replace(infrastructureImport, 'infrastructureAdminModule'), ui);
   const start = admin.indexOf("  document.getElementById('save-widgets-btn').addEventListener");
   const end = admin.indexOf("\n  document.querySelectorAll('.sidebar-link", start);
   assert.ok(end > start);

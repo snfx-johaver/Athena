@@ -3972,6 +3972,11 @@
         if (refresh || !csrfToken) await fetchCsrf();
         return headers();
       });
+      const { mountInfrastructureAdmin } = await import('/js/frost/infrastructureAdmin.js?v=1');
+      await mountInfrastructureAdmin(document.getElementById('widget-infrastructure-setup'), async () => {
+        if (!csrfToken) await fetchCsrf();
+        return headers();
+      });
       const setValue = (id, value) => {
         const input = document.getElementById(id);
         if (input) input.value = value == null ? '' : value;

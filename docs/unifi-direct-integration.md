@@ -19,6 +19,11 @@ Health also retains finite nonnegative `www.latency` (ms) and WAN
 Missing measurements stay absent; speed-test values and cumulative byte counts
 are not live latency or throughput. This extends the existing field projection,
 not the operation set, stock runtime or connection/credential ownership.
+Device reads also project finite 0–100 `system-stats.cpu` / `system-stats.mem`
+as `cpuPercent` / `memoryPercent` for the configurable Infrastructure widget.
+Only the selected connected, adopted `UDW` device supplies Dream Wall readings.
+Network device versions do not establish console OS update availability or
+grant firmware-update authority.
 
 Read executors require a current native GRID invocation, including the trusted
 agent and session identity supplied by a version-2 factory. MAIN retains tool
