@@ -2931,6 +2931,7 @@ snfx-online/
                              no report behind it is an instrument failure, not a
                              clean audit
     ci-fast.js                Split-workflow contract and failing lint/syntax/offline/secret controls
+    cross-spawn-backport.js    Patched Windows batch escaping and real MCP stdio compatibility
     deploy-script.mutations.js  Mutation harness for the deploy script's front-door,
                              backup-retention and wake-word checks; 39 defects,
                              all caught.

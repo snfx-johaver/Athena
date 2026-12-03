@@ -11,7 +11,7 @@
     "check:server-js": "node scripts/check-server-js.js",
     "lint": "eslint . && git diff --check && node tests/release-version-monotonic.js && node tests/release-workflow-guard.js",
     "test:fast": "node scripts/fast-unit-tests.js",
-    "test:ci-controls": "node tests/ci-fast.js",
+    "test:ci-controls": "node tests/ci-fast.js && node tests/cross-spawn-backport.js",
     "test:board-framework": "node tests/board-framework.js && node tests/curator-pulse.js && node tests/media-executive.js && node tests/media-workbench.js && node tests/media-processing.js --integration && node tests/executive-boards.js && node tests/council-board-evidence.js",
     "validate:schema": "node scripts/validate-schema.js",
     "scan:secrets": "node scripts/scan-secrets.js",
@@ -196,6 +196,7 @@
     "yaml": "^2.9.1"
   },
   "overrides": {
+    "cross-spawn": "https://codeload.github.com/moxystudio/node-cross-spawn/tar.gz/9bfd202a902078177b7e80d5eed4514ee6efc2d0",
     "@openclaw/gateway-client": {
       "ws": "^8.23.0"
     }
