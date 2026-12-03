@@ -80,6 +80,12 @@ certificate trust, refuse redirects, limit responses to 256 KiB and time out
 after six seconds per request. Install the appropriate CA in the app trust
 store for private certificates; do not disable certificate validation.
 
+For direct Unraid and Synology connections, a blank update-page URL uses the
+current device origin without saving a second copy; an explicit URL overrides
+it. Clear an earlier saved URL to use this automatic fallback. Other sources
+need an explicit update-page URL, since their telemetry endpoint is not
+necessarily the device console.
+
 The small arrow pulses only for a **confirmed OS/firmware update**. A check
 means current; `?` means unknown, not current. Map an optional Home Assistant
 `update.*` or `binary_sensor.*` **OS/firmware-only** entity to any device;
@@ -91,12 +97,13 @@ as OS update availability.
 Pressing the indicator opens a warning with **Cancel** focused first.
 It explains storage/apps/VM interruption or, for Dream Wall, loss of network,
 internet, Wi-Fi and remote access, plus backup/release-note precautions.
-**Open updater** opens the configured device update page with no opener access.
+**Open device page** opens the configured update page or direct NAS console with
+no opener access.
 **Athena does not install firmware or claim an update succeeded.** This is the
 chosen fallback for unsupported remote OS update APIs, not a simulated
 one-click installation. Review and start the update in the vendor UI.
 An unknown/current indicator can open that same page to check manually.
-Without a console URL, the control is disabled.
+Without an explicit or inherited console URL, the control is disabled.
 
 Rings interpolate actual readings. Missing/stale readings stay unavailable.
 Eco and reduced-motion are static; Balanced interpolates gently; Cinematic

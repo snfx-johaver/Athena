@@ -202,8 +202,8 @@ body .frost-panel[data-native-composer] .frost-model-select,
 .frost-model-trigger::after { content: ' \2304'; }
 body .frost-panel[data-native-composer] .frost-model-picker .frost-model-select {
   position: absolute; z-index: 4; bottom: calc(50% + var(--frost-model-switch-height) / 2 - 3px);
-  inset-inline-start: 2px; width: max(calc(100% - 4px), min(220px, calc(100vw - 80px)));
-  max-width: calc(100vw - 80px); max-height: min(45dvh, 320px);
+  inset-inline-start: 2px; box-sizing: border-box; width: calc(100% - 4px);
+  max-height: min(45dvh, 320px);
   padding: 5px; border: 1px solid var(--border); border-bottom: 0;
   border-radius: 12px 12px 0 0; background: var(--bg); overflow-y: auto;
 }

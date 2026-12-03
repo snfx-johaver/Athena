@@ -109,6 +109,13 @@ explicitly confirm ambiguous electrical roles, sign directions and measurement
 boundaries. Vehicle location is separately selected; absence of a tracker is
 not permission to find another one.
 
+Legacy Home Assistant widget telemetry uses Athena's configured shared MCP
+servers, including their own credentials, when no dedicated widget endpoint is
+configured. A dedicated endpoint remains an explicit override. The widget's
+Home Assistant link likewise falls back to the shared URL. These Athena-owned
+connections do not reuse or change Companion pairing or native OpenClaw
+authorization.
+
 Companion pairing uses a short-lived single-use code issued through HA's
 administrator UI. Athena exchanges it server-side for a Companion token.
 HA stores a token hash; Athena stores its connection/provider/token encrypted

@@ -51,7 +51,10 @@ export async function mountInfrastructureAdmin(root, headers) {
     name.addEventListener('input', () => { title.textContent = name.value || 'New device'; });
     const type = field('type', 'Device type', device.type || 'unraid', TYPES);
     const source = field('source', 'Read connection', device.source || 'existing', SOURCES);
-    field('consoleUrl', 'Device OS/firmware update page URL', device.consoleUrl, null, 'url');
+    const sourceHint = element('p', '', 'form-hint');
+    fields.append(sourceHint);
+    const consoleUrl = field('consoleUrl', 'Device OS/firmware update page URL (optional)', device.consoleUrl, null, 'url');
+    consoleUrl.placeholder = 'Direct NAS connections use their device origin if blank';
     field('apiUrl', 'HTTPS device origin / metrics adapter URL', device.apiUrl, null, 'url');
     field('username', 'DSM username', device.username);
     field('password', 'DSM password (blank keeps saved)', '', null, 'password').placeholder = device.passwordConfigured ? 'Configured' : 'Not configured';
@@ -98,6 +101,12 @@ export async function mountInfrastructureAdmin(root, headers) {
     fields.append(remove);
     function visibility() {
       const selected = source.value;
+      sourceHint.textContent = {
+        existing: 'Uses the existing NAS telemetry and Home Assistant mappings; no credentials are needed here.',
+        'unifi-native': 'Uses the UniFi connection already configured in Admin. Select the Dream Wall; its credentials stay there.',
+        'home-assistant': 'Uses the existing Home Assistant telemetry connection. Map only the sensors for this device.',
+      }[selected] || '';
+      sourceHint.hidden = !sourceHint.textContent;
       for (const [key, input] of controls) {
         const show = key.startsWith('mapping.') ? selected === 'home-assistant'
           : key === 'apiUrl' ? ['unraid-api', 'synology-api', 'metrics-json'].includes(selected)

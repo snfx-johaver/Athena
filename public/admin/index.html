@@ -1744,7 +1744,7 @@
                     <input type="number" id="widget-weather-refresh" class="input" min="5" max="180" step="5" />
                   </div>
                 </div>
-                <small class="form-hint">Configure your location and coordinates before enabling forecasts. Allowed refresh range: 5–180 minutes. Forecasts use Open-Meteo and are requested only while the assistant is open.</small>
+                <small class="form-hint">These location settings are shared with Athena weather. Configure coordinates before enabling forecasts. Allowed refresh range: 5–180 minutes. Forecasts use Open-Meteo and are requested only while the assistant is open.</small>
               </div>
             </template>
             <template id="widget-github-settings-template">
@@ -1842,12 +1842,12 @@
                 <div class="form-group">
                   <label for="widget-home-assistant-url">Home Assistant URL</label>
                   <input type="url" id="widget-home-assistant-url" class="input" maxlength="500" autocomplete="off" placeholder="https://home.example.com/…" />
-                  <p class="block-desc">Used only by the “Open Home Assistant” button.</p>
+                  <p class="block-desc">Optional override for the “Open Home Assistant” button. If blank, the shared Home Assistant URL is used when configured.</p>
                 </div>
                 <div class="form-group">
                   <label for="widget-home-assistant-mcp-url">Home Assistant MCP endpoint</label>
-                  <input type="password" id="widget-home-assistant-mcp-url" class="input" maxlength="500" autocomplete="new-password" placeholder="Not configured" />
-                  <p class="block-desc">Dedicated streamable-HTTP endpoint used only for bounded read-only widget snapshots. The saved URL is encrypted server-side and never returned to the browser.</p>
+                  <input type="password" id="widget-home-assistant-mcp-url" class="input" maxlength="500" autocomplete="new-password" placeholder="No dedicated override" />
+                  <p class="block-desc">Optional dedicated endpoint for bounded read-only widget snapshots. Without one, Athena uses its configured shared MCP servers that expose Home Assistant tools. This is separate from Companion and OpenClaw's native connection. A saved override is encrypted and never returned to the browser; leave blank to keep it.</p>
                   <label class="checkbox-label">
                     <input type="checkbox" id="widget-home-assistant-mcp-url-clear" />
                     Remove the stored Home Assistant MCP endpoint
@@ -1855,8 +1855,8 @@
                 </div>
                 <div class="form-group">
                   <label for="widget-home-assistant-mcp-token">Home Assistant MCP token</label>
-                  <input type="password" id="widget-home-assistant-mcp-token" class="input" maxlength="4096" autocomplete="new-password" placeholder="Not configured" />
-                  <p class="block-desc">Optional bearer credential for the dedicated MCP endpoint. It is encrypted server-side and never returned to the browser.</p>
+                  <input type="password" id="widget-home-assistant-mcp-token" class="input" maxlength="4096" autocomplete="new-password" placeholder="No dedicated token" />
+                  <p class="block-desc">Optional bearer credential for the dedicated endpoint only. Shared MCP servers use their own saved credentials. A saved token is encrypted and never returned to the browser; leave blank to keep it.</p>
                   <label class="checkbox-label">
                     <input type="checkbox" id="widget-home-assistant-mcp-token-clear" />
                     Remove the stored Home Assistant MCP token
@@ -2483,7 +2483,7 @@
   <script src="/js/frost/wakeProfiles.js?v=5"></script>
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=3"></script>
-  <script src="/js/admin.js?v=169"></script>
+  <script src="/js/admin.js?v=170"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=1"></script>

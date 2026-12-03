@@ -428,6 +428,14 @@ async function main() {
   assert.equal(send.getAttribute('aria-label'), 'Send message');
 
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const pickerCss = read('public/ui/styles/native-composer.css').match(
+    /body \.frost-panel\[data-native-composer\] \.frost-model-picker \.frost-model-select\s*\{([^}]+)\}/
+  );
+  assert(pickerCss, 'The manual model list must have its own layout rule');
+  assert.match(pickerCss[1], /inset-inline-start:\s*2px/);
+  assert.match(pickerCss[1], /box-sizing:\s*border-box/);
+  assert.match(pickerCss[1], /width:\s*calc\(100% - 4px\)/,
+    'The expanded list must fit the manual segment rather than overflow narrow screens');
   for (const file of ['public/index.html', 'public/frost/index.html']) {
     const html = read(file);
     assert(html.indexOf('/js/frost/nativeAttachments.js') < html.indexOf('/js/frost/nativeComposer.js'));

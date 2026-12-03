@@ -21,7 +21,7 @@ export function updateWarning(device) {
     ? 'Network, internet, Wi-Fi and remote access may disconnect. Athena may become unreachable.'
     : 'Storage shares, apps, containers, VMs and active transfers may stop. The NAS may reboot; Athena may become unreachable if it runs there.';
   return `${effect} Check backups, finish active work and review the vendor release notes first. `
-    + 'This opens the device updater. Nothing is installed by Athena; review and start the OS/firmware update there.';
+    + 'This opens the device console. Nothing is installed by Athena; find and start the OS/firmware update there.';
 }
 
 export function safeConsoleUrl(value) {
@@ -44,7 +44,7 @@ function openUpdateWarning(device, trigger) {
   const actions = node('div', 'frost-infra-confirm-actions');
   const cancel = node('button', '', 'Cancel');
   cancel.type = 'button';
-  const proceed = node('a', '', 'Open updater');
+  const proceed = node('a', '', 'Open device page');
   proceed.href = target;
   proceed.target = '_blank';
   proceed.rel = 'noopener noreferrer';
@@ -129,7 +129,7 @@ export function createInfrastructureRenderer(container, formatUptime) {
       const label = `${value.name}: ${state === 'available' ? 'OS/firmware update available'
         : state === 'current' ? 'OS/firmware is current' : state === 'installing' ? 'Update in progress'
           : 'OS/firmware update status unknown'}${value.update?.latest ? ' (' + value.update.latest + ')' : ''}. `
-        + (value.consoleUrl ? 'Open updater with warning.' : 'Configure the console URL in Admin.');
+        + (value.consoleUrl ? 'Open device page with warning.' : 'Configure the console URL in Admin.');
       update.title = label;
       update.setAttribute('aria-label', label);
       update.disabled = !safeConsoleUrl(value.consoleUrl) || state === 'installing';
