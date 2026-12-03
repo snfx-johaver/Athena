@@ -429,6 +429,16 @@ No live source, job, credential or schedule is altered by editing this repo.
    CURATOR media maintenance or unrelated ATLAS work jobs. Consolidate output
    targets, not source history. A scoped one-job listing is not proof of the
    complete Gateway inventory; report uninspected schedules as unknown.
+   An `ok` scheduler status only establishes that its agent turn finished:
+   inspect the actual target receipts and blocked/partial outcomes. Do not
+   restore retired targets to make an obsolete job pass.
+   NEXUS `communication_read` uses `{service,input:{operation,...}}`:
+   Calendar reads `calendars`/`events`, To Do reads `lists`/`snapshot`, and
+   Email reads `folders`/`list`/`read` after account discovery. An unsupported
+   operation is not evidence that a read requires human approval. Keep the
+   mutation review boundary intact. ENVOY's private draft queue represents
+   source-bound LinkedIn scheduler drafts/actions, never Outlook email drafts
+   or unrelated tasks; missing queue access remains an explicit source gap.
 5. Run each intended refresh once in its real scheduled execution context.
    Read back every exact persona/boardId, checksum, observation times, sources,
    meaningful findings and publication receipt. Native main remains the

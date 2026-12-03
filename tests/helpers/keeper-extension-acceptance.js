@@ -81,7 +81,9 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.equal(absent.sync.status, 'uninitialized');
     await service.syncGraph(scope);
     const overview = await explorer.overview(scope);
-    assert.deepEqual(overview.counts, { entities: 2, relationships: 1 });
+    assert.deepEqual(overview.counts, { entities: 2, relationships: 1,
+      canonical: { entities: 2, relationships: 1 }, projected: { entities: 2, relationships: 1 },
+      explorer: { entities: 2, relationships: 1 } });
     assert.deepEqual(overview.entity_types, [{ name: 'service', count: 2 }]);
     assert.deepEqual(overview.relationship_types, [{ name: 'depends_on', count: 1 }]);
     assert.equal(overview.labels.nodes[0].count, 2);
@@ -94,17 +96,38 @@ async function runKeeperExtensionAcceptance(pool) {
     const universe = await explorer.universe(scope, { limit: 1 });
     assert.equal(universe.nodes.length, 1);
     assert.equal(universe.truncated, true);
+    assert.equal(universe.selection, 'degree');
+    assert.equal(universe.nodes[0].degree, 1);
+    assert.equal(universe.nodes[0].evidence_class, 'unknown');
+    assert.equal((await explorer.universe(scope, { limit: 2 })).relationships[0].evidence_class, 'unknown');
+    const landscape = await explorer.landscape(scope);
+    assert.deepEqual(landscape.totals, { entities: 2, relationships: 1 });
+    assert.equal(landscape.aggregates[0].count, 2);
+    assert.equal(landscape.relationships[0].count, 1);
+    assert.equal((await explorer.landscape(scope, { type: 'not-present', dimension: 'source' })).aggregates.length, 0);
     const search = await explorer.search(scope, { query: 'alpha' });
     assert.deepEqual(search.results.map(item => item.id), [first.id]);
     assert.equal(search.results[0].name, 'Explorer alpha "quoted"');
     assert.deepEqual((await explorer.search(scope, { query: 'private' })).results, []);
-    assert.equal((await explorer.neighborhood(scope, { entity_id: first.id })).relationships[0].observation_id, edge.id);
+    const neighbors = await explorer.neighborhood(scope, { entity_id: first.id });
+    assert.equal(neighbors.relationships[0].observation_id, edge.id);
+    assert.equal(neighbors.relationships[0].evidence_class, 'unknown');
+    assert.equal(neighbors.relationships[0].stale, false);
+    assert.equal((await explorer.neighborhood(scope, { entity_id: first.id, direction: 'incoming' })).relationships.length, 0);
+    assert.equal((await explorer.neighborhood(scope, { entity_id: second.id, direction: 'incoming', offset: 1 })).relationships.length, 0);
     const paths = await explorer.paths(scope, { start_id: first.id, end_id: second.id, direction: 'outgoing' });
     assert.deepEqual(paths.paths[0].entities, [first.id, second.id]);
     assert.deepEqual(paths.paths[0].relationships, [edge.id]);
+    assert.deepEqual(paths.nodes.map(node => node.id).sort(), [first.id, second.id].sort());
+    assert.equal(paths.edges[0].observation_id, edge.id);
+    assert.equal(paths.edges[0].evidence_class, 'unknown');
     assert.equal((await explorer.timeline(scope)).events[0].observation_id, edge.id);
+    assert.equal((await explorer.timeline(scope, { timestamp_kind: 'recorded_at' })).timestamp_kind, 'recorded_at');
     const provenance = await explorer.provenance(scope, { observation_id: edge.id });
     assert.equal(provenance.records[0].source_key, source.key);
+    assert.equal(provenance.records[0].source, first.id);
+    assert.equal(provenance.records[0].target, second.id);
+    assert.equal(provenance.records[0].evidence_class, 'unknown');
     await assert.rejects(explorer.neighborhood(scope, { entity_id: stranger.id }), /Entity not found/);
     await assert.rejects(explorer.universe(scope, { limit: 101 }), /limit/);
 
@@ -116,6 +139,15 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.equal((await explorer.overview(scope)).counts.relationships, 0);
     assert.deepEqual((await explorer.paths(scope, { start_id: first.id, end_id: second.id })).paths, []);
     assert.equal((await explorer.timeline(scope)).available, false);
+    const duplicate = await repository.resolveEntity(scope, {
+      idempotency_key: randomUUID(), kind: 'service', name: 'Explorer beta', observed_at: time(-10000),
+      identities: [{ namespace: 'fixture', key: 'duplicate-beta' }],
+    });
+    await service.syncGraph(scope);
+    const candidates = (await explorer.health(scope)).findings.find(finding => finding.key === 'duplicate_candidates');
+    assert.equal(candidates.groups[0].count, 2);
+    assert.deepEqual(candidates.groups[0].members.map(member => member.id).sort(), [second.id, duplicate.id].sort());
+    assert.equal(candidates.groups[0].members_truncated, false);
   });
   await check('graph synchronization removes only disconnected stale Keeper vertices', async () => {
     const scope = 'fixture-orphans-' + randomUUID();
@@ -253,23 +285,26 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.equal((await service.traverse(owner, { entity_id: a.id, predicate: 'related_to' })).paths.length, 0);
     assert.equal((await service.traverse(owner, { entity_id: a.id, depth: 2, limit: 1 })).truncated, true);
   });
-  await check('a restored derived graph OID is rebuilt transactionally without rewriting canonical records', async () => {
+  await check('a restored graph namespace mismatch fails closed without destructive automatic repair', async () => {
     const graph = graphName(owner);
     const oldSchema = 'fixture_restored_' + graph.slice(2, 30);
+    const before = (await pool.query(
+      'SELECT revision,source_fingerprint,last_succeeded_at FROM keeper.graph_sync_state WHERE owner=$1', [owner])).rows[0];
+    let tables, sequences;
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
       // Recreate the namespace while retaining graph/label IDs, as a logical restore does.
       await client.query(`ALTER SCHEMA "${graph}" RENAME TO "${oldSchema}"`);
       await client.query(`CREATE SCHEMA "${graph}"`);
-      const tables = (await client.query(
+      tables = (await client.query(
         `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
          WHERE n.nspname=$1 AND c.relkind='r'`, [oldSchema])).rows;
       for (const table of tables) {
         assert.match(table.relname, /^[_A-Za-z0-9]+$/);
         await client.query(`ALTER TABLE "${oldSchema}"."${table.relname}" SET SCHEMA "${graph}"`);
       }
-      const sequences = (await client.query(
+      sequences = (await client.query(
         `SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
          WHERE n.nspname=$1 AND c.relkind='S'`, [oldSchema])).rows;
       for (const sequence of sequences) {
@@ -284,13 +319,41 @@ async function runKeeperExtensionAcceptance(pool) {
     } finally {
       client.release();
     }
-    const repaired = await service.traverse(owner, { entity_id: a.id, depth: 2 });
-    assert.deepEqual(repaired.paths[1].relationships.map(row => row.id), [ab.id, bc.id]);
-    const catalog = (await pool.query(
-      'SELECT graphid,namespace::oid AS namespace FROM ag_catalog.ag_graph WHERE name=$1', [graph])).rows[0];
-    assert.equal(String(catalog.graphid), String(catalog.namespace));
-    assert.equal((await repository.history(owner, ab.id)).length, 1);
-    await pool.query(`DROP SCHEMA "${oldSchema}"`);
+    try {
+      const damaged = (await pool.query(
+        'SELECT graphid,namespace::oid AS namespace FROM ag_catalog.ag_graph WHERE name=$1', [graph])).rows[0];
+      assert.notEqual(String(damaged.graphid), String(damaged.namespace), 'The fixture must actually corrupt namespace identity');
+      await assert.rejects(service.syncGraph(owner), /Keeper graph namespace identity mismatch/);
+      await assert.rejects(service.traverse(owner, { entity_id: a.id, depth: 2 }), /Keeper graph namespace identity mismatch/);
+      const explorer = createKeeperGraphExplorer(pool, { requireGraph: service.requireGraph });
+      await assert.rejects(explorer.overview(owner), /Keeper graph namespace identity mismatch/);
+      assert.deepEqual((await pool.query(
+        'SELECT revision,source_fingerprint,last_succeeded_at FROM keeper.graph_sync_state WHERE owner=$1', [owner])).rows[0], before);
+      assert.deepEqual((await pool.query(
+        'SELECT graphid,namespace::oid AS namespace FROM ag_catalog.ag_graph WHERE name=$1', [graph])).rows[0], damaged,
+      'Rejected reads/sync must not rewrite the graph catalogue');
+      assert.equal((await repository.history(owner, ab.id)).length, 1);
+      const retained = (await pool.query(`SELECT count(*)::int AS total FROM "${graph}"."Entity"`)).rows[0].total;
+      assert.equal(retained, 3, 'Rejected operations preserve existing projection rows');
+    } finally {
+      // Undo only this fixture's namespace move; this is not application repair.
+      const cleanup = await pool.connect();
+      try {
+        await cleanup.query('BEGIN');
+        for (const table of tables) await cleanup.query(`ALTER TABLE "${graph}"."${table.relname}" SET SCHEMA "${oldSchema}"`);
+        for (const sequence of sequences) await cleanup.query(`ALTER SEQUENCE "${graph}"."${sequence.relname}" SET SCHEMA "${oldSchema}"`);
+        // Release the temporary namespace from AGE before dropping its empty schema.
+        await cleanup.query('UPDATE ag_catalog.ag_graph SET namespace=$2::regnamespace WHERE name=$1', [graph, oldSchema]);
+        await cleanup.query(`DROP SCHEMA "${graph}"`);
+        await cleanup.query(`ALTER SCHEMA "${oldSchema}" RENAME TO "${graph}"`);
+        await cleanup.query('COMMIT');
+      } catch (error) {
+        await cleanup.query('ROLLBACK');
+        throw error;
+      } finally { cleanup.release(); }
+    }
+    const restored = await service.traverse(owner, { entity_id: a.id, depth: 2 });
+    assert.deepEqual(restored.paths[1].relationships.map(row => row.id), [ab.id, bc.id]);
   });
   await check('exact AGE observation proof is not hidden by neighborhood limits and can inspect a self-reference', async () => {
     const scope = 'fixture-proof-' + randomUUID();
@@ -481,15 +544,15 @@ async function runKeeperExtensionAcceptance(pool) {
        VALUES ($1,$2,1,'[1,0]'::public.vector,'bad-dimension',3,$3)`,
       [owner, fact.id, '0'.repeat(64)]), /check constraint/);
   });
-  await check('actual AGE snapshot bounds reject oversized owners before building a partial graph', async () => {
+  await check('actual AGE reconciliation pages beyond batch bounds while Explorer remains bounded', async () => {
     const bigOwner = 'fixture-large-' + randomUUID();
     await pool.query('INSERT INTO keeper.owners(owner) VALUES ($1)', [bigOwner]);
     const inserted = await pool.query(
       `INSERT INTO keeper.entities(owner,id,kind,name)
        SELECT $1,gen_random_uuid(),'service','Bound fixture '||i FROM generate_series(1,501) AS i RETURNING id`, [bigOwner]);
-    await assert.rejects(service.traverse(bigOwner, { entity_id: inserted.rows[0].id }), /entity bound exceeded/);
-    const graph = await pool.query('SELECT graphid FROM ag_catalog.ag_graph WHERE name=$1', [graphName(bigOwner)]);
-    assert.equal(graph.rows.length, 0);
+    const large = await service.syncGraph(bigOwner);
+    assert.equal(Number(large.entity_count), 501);
+    assert.equal((await service.traverse(bigOwner, { entity_id: inserted.rows[0].id })).paths.length, 0);
     const edgeOwner = 'fixture-edges-' + randomUUID();
     const left = await entity(edgeOwner, 'left');
     const right = await entity(edgeOwner, 'right');
@@ -501,8 +564,17 @@ async function runKeeperExtensionAcceptance(pool) {
       `INSERT INTO keeper.revisions(owner,observation_id,revision,value,status,source_system,source_key,observed_at,valid_from)
        SELECT owner,id,1,'null'::jsonb,'asserted','fixture','bounded-edges',now()-interval '1 minute',now()-interval '1 minute'
        FROM keeper.observations WHERE owner=$1`, [edgeOwner]);
-    await assert.rejects(service.traverse(edgeOwner, { entity_id: left.id }), /relationship bound exceeded/);
-    assert.equal((await pool.query('SELECT graphid FROM ag_catalog.ag_graph WHERE name=$1', [graphName(edgeOwner)])).rows.length, 0);
+    const receipt = await service.syncGraph(edgeOwner);
+    assert.equal(Number(receipt.relationship_count), 1001);
+    assert.equal((await service.syncGraph(edgeOwner)).source_fingerprint, receipt.source_fingerprint);
+    const explorer = createKeeperGraphExplorer(pool, { requireGraph: service.requireGraph });
+    assert.equal((await explorer.overview(edgeOwner)).counts.projected.relationships, 1001);
+    const neighborhood = await explorer.neighborhood(edgeOwner, { entity_id: left.id, limit: 25 });
+    assert.equal(neighborhood.relationships.length, 25);
+    assert.equal(neighborhood.truncated, true);
+    const next = await explorer.neighborhood(edgeOwner, { entity_id: left.id, limit: 25, offset: neighborhood.next_offset });
+    assert(!next.relationships.some(edge => neighborhood.relationships.some(prior => edge.observation_id === prior.observation_id)));
+    assert.equal((await service.traverse(edgeOwner, { entity_id: left.id, limit: 5 })).paths.length, 5);
   });
   return checks;
 }

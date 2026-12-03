@@ -12,6 +12,7 @@ const { createKeeperNativeRouter } = require('../lib/keeperNativeRouter');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { createKeeperExtensions } = require('../lib/keeperExtensions');
 const { createKeeperGraphSyncService } = require('../lib/keeperGraphSyncService');
+const { createKeeperAthenaEnrichment } = require('../lib/keeperAthenaEnrichment');
 const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
 const { CATALOG, WIDGET_CATALOG_VERSION, normalizeEnabledForCatalog: normalizeWidgetIdsForCatalog } = require('../lib/widgetCatalog');
 const { resolveWeatherConfig } = require('../lib/weather');
@@ -413,13 +414,14 @@ async function main() {
     process: fixtureProcess, app, createFrostPresentationRouter, createKeeperRouter,
     productModules: { widgetEnabled: () => true },
     createKeeperNativeRouter, createKeeperRepository, createKeeperExtensions,
-    createKeeperGraphSyncService, PRIVATE_KEEPER_OWNER,
+    createKeeperGraphSyncService, createKeeperAthenaEnrichment, PRIVATE_KEEPER_OWNER,
     requireFrostKnowledgeAccess: readAuth,
     requireFrostToken: requireToken, frostIngestLimiter: (_req, _res, next) => next(),
     frostEnabledWidgetIds: () => { reads++; return ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']; },
     dal: { getPool: () => pool }, getKeeperEmbeddingConfig: embeddingConfig,
     architecture: architectureFixture,
     require: name => {
+      if (name === './lib/communicationCorpus') return { OWNER: 'communication:deployment' };
       assert.equal(name, './lib/councilBoardEvidence');
       return { architectureEvidence: async instance => {
         assert.equal(instance, architectureFixture);

@@ -276,15 +276,15 @@ SQL labeled as AGE and never caller-supplied Cypher. Results include paths with
 owned canonical entities, immutable relationship revision IDs and full provenance.
 
 A SHA-256-derived private graph namespace is built from the authenticated owner.
-Each traversal locks that owner's same write-serialization row and transactionally
-rebuilds a bounded graph from the latest asserted, within-validity relationship
-revisions. The snapshot is limited to 500 entities and 1000 active relationships;
-larger owners return 413, not a silently incomplete graph. Fixed Cypher statements
+Each traversal first reconciles the derived graph through the same transactional
+synchronization path, then locks that owner's write-serialization row and reads
+bounded paths. Reconciliation uses UUID-keyset pages of 500 entities and 1,000
+active relationships; these are batch sizes, not whole-graph ceilings. Fixed Cypher statements
 bind values through AGE's `agtype` parameter map, check the owner of every node
 and edge, reject repeated nodes in paths, and hydrate IDs against the authorized
 canonical snapshot. There is no raw graph-name, arbitrary Cypher or SQL endpoint.
 Queries have five-second statement and three-second lock deadlines. Snapshot
-rebuilds eliminate stale correction/retraction edges without relying on a
+reconciliation eliminates stale correction/retraction edges without relying on a
 background worker. Returned relationships remain remembered observations, not
 live state. `snapshot.as_of` explicitly names the database time used for edge
 validity and returned relationship validity labels; it is not a live-state probe.
@@ -293,9 +293,12 @@ validity and returned relationship validity labels; it is not a live-state probe
 
 The Architecture section's Graph Explorer is a read-only client over the same
 authenticated private Keeper graph. It provides Universe, Neighbourhood, Paths,
-Timeline, Provenance and Graph Health perspectives. The 3D renderer reuses the
-existing Architecture Universe interaction and groups nodes only by their
-stored concept type; it does not infer a taxonomy or parent-child hierarchy.
+Timeline, Provenance and Graph Health perspectives. A dedicated persistent,
+hand-projected Canvas scene is shared by the Architecture tab and Frost widget;
+the existing Grid Universe renderer is unchanged. Perspectives morph the same
+visual identities and camera over 1,450 milliseconds, with reduced-motion
+support. Grouping uses stored source
+metadata categories or concept types; it does not infer a taxonomy.
 Universe requests return at most 100 entities and 200 relationships. Search,
 neighbourhood and path operations have explicit result limits; the browser
 does not download an unbounded graph or raw property maps.
@@ -319,13 +322,14 @@ existing Frost conversation composer; it does not grant another tool or graph
 write authority.
 
 Frost also exposes a companion Graph Explorer widget. It calls the same mount
-function and shared Architecture Universe renderer as the Architecture tab,
+function and dedicated Explorer Canvas scene as the Architecture tab,
 and is governed by the Architecture product module and admin widget catalogue.
 The first widget-catalogue upgrade enables it by default; subsequent admin
 choices, including disabling it, are persisted.
 
 The server-side Keeper projection sync is separate from `/graph/traverse`.
-It snapshots no more than 500 entities and 1,000 active relationships, updates
+It keyset-pages the complete canonical input in batches of at most 500 entities
+and 1,000 active relationships, updates
 only Keeper-owned projection records in one transaction, and records the
 snapshot fingerprint, counts and last successful sync in
 `keeper.graph_sync_state`. A failed transaction leaves the previous graph and
@@ -336,6 +340,142 @@ Frost widget does not stop synchronization for the Architecture view.
 Overlapping runs are coalesced, failures are logged and retried on the next
 interval, and graceful shutdown drains the active sync before closing the
 database pool. Graph Explorer has no client-facing graph mutation endpoint.
+
+### Athena metadata enrichment and bounded reads
+
+The same startup/five-minute reconciliation first imports useful structured
+Athena metadata into Keeper, then projects active canonical revisions to AGE.
+`lib/keeperAthenaEnrichment.js` is a source-specific adapter, not another sync
+service or source-acquisition framework. Each source commits independently
+under Keeper's owner lock, uses stable source identities, appends immutable
+correction/retraction revisions, and reports a receipt in `keeper.operations`.
+An unchanged source produces no new observation revisions. Complete configuration
+snapshots retract absent metadata and relationships; bounded corpus/event pages
+replace only the selected source groups, preserving other accepted pages and
+shared address/channel identities. A failed/unavailable source
+preserves its accepted evidence and records a failed/unavailable checkpoint.
+Reappearance can reassert an earlier snapshot without replaying an obsolete receipt.
+Native runtime ownership, grants and explicit Knowledge publication remain unchanged.
+
+| Source family | Included scope |
+|---|---|
+| Modules, sections, widgets and application capabilities | Installed module definitions, visible configured section labels and explicit module membership. |
+| Architecture, topology, dependencies, media, voice, storage and hosts | The operator's stored instance nodes, manual overlays and explicit configured connections. No historical default topology, secret endpoint, telemetry or claim of current discovery/health. |
+| MCP, model providers and Home Assistant | Enabled configured MCP server names/provider identities and explicitly mapped HA entities. Configuration is not proof of registered tools, available models or caller grants. |
+| Keeper, native Knowledge, user-authored documents and curated facts | Existing canonical records and the existing explicit stock Knowledge metadata publication workflow; no new native vault acquisition, body copying or inference. |
+| Tools, skills, runtime models and automations | Existing canonical references only. Unacquired runtime families are explicitly classified as not acquired, not absent or unhealthy. |
+| Linked task outcomes | Existing `frost_agent_tasks`/`frost_agent_events` records with exact Keeper-owner equality and private sensitivity. No operator-owner remapping, native session acquisition, transcript or task-summary import. |
+| Contacts, identity links, calendar and projects | Existing intentional Keeper records only; no fuzzy person merge, speculative project inference or account-wide document import. |
+| Communications | Source-scoped address concepts and conversations meeting the configured retained-record support threshold (default three), plus aggregated participation/retention evidence and deterministic recurring-participation patterns. No message nodes, bodies, inferred topics or assertions from message content. |
+| Signal history | External prerequisite, nonblocking. Existing retained live/sent-sync evidence is not presented as complete historical coverage. |
+
+Communications use the corpus read predicate: connected sources, nondeleted
+records and null-or-future expiry. Acquisition enablement is not read authority:
+a paused connected source remains eligible; a disconnected archive does not.
+Archive/source namespaces remain distinct and unknown disappearing-message
+metadata stays unknown. Address concepts are not people or automatic identity
+equivalence. Before graph, canonical Keeper or semantic reads, current source
+connection, deletion and retention state is rechecked. This hides withdrawn
+evidence before the next projection reconciliation. Immutable canonical history
+is retained internally, not returned as a workaround for revoked source access.
+
+#### Incremental Knowledge Discovery
+
+The existing Admin Architecture controls use the existing authenticated/CSRF
+protected `GET`/`PUT /api/admin/architecture/config` mechanism. The
+`knowledgeDiscovery` object contains `enabled` (default true),
+`sources: {configuration, communications, events}` (boolean switches, default
+true), `batchSize` (25-250, default 100) and `minSupport` (3-20, default 3).
+Partial settings updates preserve omitted switches and unrelated Architecture
+settings. Disabling discovery or excluding a source stops its reads and preserves
+accepted canonical knowledge; it does not purge it or bypass current access checks.
+
+Each existing timer run reads at most one UUID-keyset page of conversations and
+one page of eligible task records, rather than looping over the complete
+communications corpus. Aggregation reads only the selected conversations;
+participant query results are keyset-paged at 250 records. Successful source
+receipts in `keeper.operations` persist the cursor and processed-group count
+atomically with the canonical changes. Restarts resume the last successful page;
+failures do not advance it. `coverage: "partial"` means historical processing is
+unfinished. Completing a scan resets the cursor for the next bounded refresh
+cycle. Changing the support threshold starts a new scan. Existing statement
+deadlines fail explicitly and retain the prior accepted page/projection.
+
+Observed configuration/address/event metadata, deterministic derived patterns
+and episodes, inferred process candidates, explicitly confirmed evidence and
+unknown legacy classifications remain distinct. No automatic confirmation or
+semantic/model call is made. A recurring-participation pattern requires at least
+`minSupport` distinct retained messages for the exact source/conversation/address
+identity. Episodes require an explicitly linked, chronologically ordered
+`task.created` -> `task.started` -> `task.completed` sequence in the same admitted
+task. Time proximity alone, incomplete stages, foreign owners and work-sensitive
+records do not qualify. Repeated runtime/agent/stage signatures across at least
+`minSupport` episodes can yield an **inferred process candidate**, not a confirmed
+business process or causal explanation. When no eligible source exists, these
+classes can correctly have zero members; no sample knowledge is inserted.
+
+Canonical metadata retains pipeline/method version, source fingerprint and scope,
+support counts, source identity references, available first/last source times,
+and bounded event references (three stages per episode, up to 20 supporting task
+IDs per process candidate). Canonical entity creation and identity observation
+timestamps preserve first-seen and last-supported times without creating a new
+fact revision merely because the timer ran. Source revocation or loss of required
+retained/event support hides the derived objects on graph, Keeper and semantic
+read paths before the next page is reconciled. Corrections and withdrawals append
+revisions rather than editing accepted history.
+
+`overview.sources` is an array of per-source receipts. Successful receipts add
+`discovery: {pipeline_version, counts, checkpoint, semantic, unresolved_candidates}`.
+`counts` contains cumulative accepted canonical `concepts`, `patterns`, `events`,
+`episodes` and `processes`; receipt `entities`/`relationships` are cumulative
+source totals, whereas `batch` counts only the last accepted page.
+`checkpoint` contains `cursor`, `processed`, `coverage` and a settings fingerprint.
+These are source reconciliation receipts, not live-source completeness or
+rendered-object counts. Semantic status is `not_requested`; the existing explicit
+pgvector indexing path is unchanged. Failed, unavailable and disabled receipts
+omit unmeasured discovery counts: clients must show unknown, not a fabricated zero.
+
+`overview.counts` preserves the top-level Explorer entity/relationship fields
+and separately reports `canonical`, `projected` and `explorer` pairs. Canonical
+entities include retained historical identity records; active projection
+entities exclude withdrawn source-only metadata. Projected counts describe
+Keeper-owned AGE records, whereas Explorer counts can include independently
+supplied records and are retention-filtered. Browser-rendered objects and
+aggregates are separate client counts. Exact legacy edges lacking a projection
+source are removed only when their endpoints, observation ID and revision match
+the current Keeper projection; unrelated external edges remain untouched.
+
+`POST /graph-explorer/landscape` accepts `dimension: "type" | "source"` and
+optional exact `type`/`source` filters. It returns up to 100 real aggregates,
+200 aggregate connections, exact domain totals, incident-record counts,
+truncation and revision. Type-domain then source-domain filtering supplies
+hierarchical detail without a whole-graph browser response.
+`universe` accepts the same domain filters and ranks bounded entity anchors by
+incident relationship-record degree, with deterministic ID tie-breaking.
+It does not call degree “importance.”
+Neighbourhood accepts `direction`, `predicate`, `source`, `limit` (1–100),
+`offset` (0–10,000), and returns `next_offset` for bounded high-degree pages.
+Offsets page the first-hop frontier; deeper levels remain bounded by the same
+per-response relationship budget, and repeated edges are excluded.
+Paths retain their ID sequences and add bounded hydrated `nodes`/`edges`.
+Timeline distinguishes `observed_at`, `recorded_at`, `valid_from` and
+`valid_until` via `timestamp_kind`; provenance and timeline include endpoint
+types. Health reports measured orphans, degree, provenance gaps and unresolved
+same-name/type candidates. A complete connected-component census is explicitly
+unknown, not manufactured from a sampled scene.
+Duplicate groups expose their exact matching count plus up to ten hydrated
+members for alignment/focus, within a 500-member query budget, and report
+`members_truncated` when incomplete. Matching names/categories are candidates,
+never automatic identity merges. Entity and relationship responses carry
+`evidence_class`; provenance additionally exposes derivation status, method and
+pipeline version without returning arbitrary source property maps.
+
+Operator reconciliation uses the normal application update and enabled
+Architecture/native-mode startup; the existing timer retries every five
+minutes. No new manual import command, migration, embedding generation,
+container or service is required. Native Knowledge still requires its existing
+explicit operator publication workflow. Inspect source receipts in overview
+and successful AGE revision/counts before treating enrichment as current.
 
 ### Actual pgvector semantic retrieval
 

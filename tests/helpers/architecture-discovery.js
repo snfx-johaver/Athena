@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const { mock } = require('node:test');
 const { createArchitectureService, applyEndpointUpdates } = require('../../lib/architectureService');
 const { genericInstance, migrateLegacyInstance, validateOverlays } = require('../../lib/architecture/instance');
-const { createArchitectureConfig } = require('../../lib/architecture/config');
+const { createArchitectureConfig, knowledgeDiscoverySettings } = require('../../lib/architecture/config');
 const { discoverInfrastructure } = require('../../lib/architecture/discovery');
 const topology = require('../../lib/architecture/topology');
 const status = require('../../lib/architectureStatus');
@@ -37,6 +37,32 @@ function deferred() {
 module.exports = async function architectureDiscoveryContracts() {
   let count = 0;
   async function check(name, fn) { await fn(); count++; console.log('  ok  discovery: ' + name); }
+  await check('Knowledge Discovery switches are validated, persisted and independent of existing Architecture settings', async () => {
+    let stored;
+    const config = createArchitectureConfig({
+      get: async () => structuredClone(stored),
+      setIfAbsent: async (_owner, _key, value) => { stored ||= structuredClone(value); },
+      set: async (_owner, _key, value) => { stored = structuredClone(value); },
+    });
+    await config.initialize();
+    const original = structuredClone(stored);
+    assert.deepEqual(knowledgeDiscoverySettings(), { enabled: true,
+      sources: { configuration: true, communications: true, events: true }, batchSize: 100, minSupport: 3 });
+    await config.save({ knowledgeDiscovery: { enabled: false, sources: { communications: false }, batchSize: 25, minSupport: 4 } }, 'fixture');
+    await config.save({ knowledgeDiscovery: { enabled: true } }, 'fixture');
+    assert.deepEqual((await config.read()).knowledgeDiscovery, { enabled: true,
+      sources: { configuration: true, communications: false, events: true }, batchSize: 25, minSupport: 4 });
+    assert.deepEqual(stored.instance, original.instance);
+    assert.deepEqual(stored.discovery, original.discovery);
+    assert.deepEqual(stored.endpoints, original.endpoints);
+    const beforeInvalid = structuredClone(stored);
+    for (const invalid of [null, [], { enabled: 'true' }, { enabled: null }, { sources: null },
+      { sources: { communications: 1 } }, { sources: { unknown: true } }, { batchSize: 24 }, { batchSize: 251 },
+      { batchSize: 25.5 }, { minSupport: 2 }, { minSupport: 21 }, { execute: true }]) {
+      await assert.rejects(config.save({ knowledgeDiscovery: invalid }, 'fixture'), error => error.status === 400);
+      assert.deepEqual(stored, beforeInvalid);
+    }
+  });
   await check('fresh defaults never carry personal hosts, network facts or implicit endpoint probes', async () => {
     const service = createArchitectureService(options({
       endpointsFromApp: () => ({ ollamaUrl: 'http://personal.invalid', xttsUrl: 'http://personal.invalid' }),
