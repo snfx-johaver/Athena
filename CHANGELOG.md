@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.95.7](https://github.com/snfx-johaver/Athena/compare/v5.95.6...v5.95.7) (2026-12-03)
+
+
+### Fixed
+
+* align calendar scrollbar and patch compatible stack dependencies ([331c32c](https://github.com/snfx-johaver/Athena/commit/331c32c9d42b241aee7329613cc9d537d183da19))
+* tighten To Do rows and improve activity tile readability ([#524](https://github.com/snfx-johaver/Athena/issues/524)) ([0289744](https://github.com/snfx-johaver/Athena/commit/0289744baeefe1d492d9433f6b1507460f7df5ad))
+
 ## [5.95.6](https://github.com/snfx-johaver/Athena/compare/v5.95.5...v5.95.6) (2026-12-03)
 
 
