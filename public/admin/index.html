@@ -21,6 +21,7 @@
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
   <link rel="stylesheet" href="/css/admin.css?v=66" />
+  <link rel="stylesheet" href="/css/keeper-discovery-admin.css?v=1" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=5" />
   <link rel="stylesheet" href="/css/wake-configurator.css?v=6" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=10" />
@@ -1301,6 +1302,24 @@
           <!-- Architecture discovery -->
           <div class="content-block" id="int-architecture-discovery" data-integration-section="tools">
             <h3>🏗️ Architecture discovery and probes</h3>
+            <section data-keeper-discovery aria-label="Knowledge discovery">
+              <header><h4>Knowledge discovery</h4><div class="kd-pipeline" aria-label="Authorized sources to Keeper to derived graph"><span>Sources</span><span aria-hidden="true">&#8594;</span><span>Keeper</span><span aria-hidden="true">&#8594;</span><span data-kd="sync">AGE sync unknown</span></div></header>
+              <fieldset disabled>
+                <label class="kd-switch"><input type="checkbox" data-kd="enabled" /><strong data-kd="enabled-label">Loading saved settings</strong></label>
+                <div class="kd-source-controls" role="group" aria-label="Included authorized sources">
+                  <label><input type="checkbox" data-kd="configuration" /><span aria-hidden="true">&#9671;</span> Configuration</label>
+                  <label><input type="checkbox" data-kd="communications" /><span aria-hidden="true">&#9993;</span> Retained communications</label>
+                  <label><input type="checkbox" data-kd="events" /><span aria-hidden="true">&#10003;</span> Linked task outcomes</label>
+                </div>
+                <details><summary>Processing limits</summary><div class="kd-advanced">
+                  <label>Batch size<input class="input" type="number" min="25" max="250" step="1" data-kd="batch" /></label>
+                  <label>Repeated support<input class="input" type="number" min="3" max="20" step="1" data-kd="support" /></label>
+                </div></details>
+              </fieldset>
+              <div class="kd-sources" data-kd="sources" aria-label="Measured source checkpoints"></div>
+              <div class="kd-actions"><button type="button" class="btn btn-primary" data-kd-action="save" disabled>Save discovery</button><button type="button" class="btn btn-secondary" data-kd-action="status" aria-label="Refresh discovery status" title="Refresh discovery status" disabled>&#8635;</button><button type="button" class="btn btn-secondary" data-kd-action="load">Reload saved</button></div>
+              <p data-kd="status" role="status" aria-live="polite">Approved retained sources only. Existing chat admission and authority remain unchanged.</p>
+            </section>
             <p class="block-desc">Refresh rebuilds all Architecture views from one versioned snapshot of configured read-only sources. Inventory, capability discovery, reachability and log observations are separate evidence. Discovery does not scan subnets, run inference or change infrastructure.</p>
             <p class="block-desc">Leave a field blank to use the <code>.env</code> value. An endpoint that is not configured is <strong>not probed</strong>, and its nodes read <em>unknown</em> — never <em>down</em>. "Down" is reserved for a probe that ran and failed.</p>
             <div class="integration-status" id="int-arch-status"></div>
@@ -2486,6 +2505,7 @@
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=3"></script>
   <script src="/js/admin.js?v=172"></script>
+  <script src="/js/keeper-discovery-admin.js?v=1"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=1"></script>
