@@ -1,5 +1,5 @@
 import { widgetIcon, widgetIconButton } from '../frost/widgetIcons.js?v=6';
-import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=1';
+import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=2';
 import { providerIcon } from './providerIcon.js?v=1';
 
 const MAX_FILES = 2 * 1024 * 1024;
@@ -526,6 +526,8 @@ export function createMailView(options = {}) {
   }
   async function loadMessages(append = false, current = () => active) {
     if (!account) return;
+    const previousCursor = append ? nextCursor : null;
+    const previousCount = append ? messages.length : 0;
     const result = await accountRequest({ operation: 'list', ...(folderId ? { folderId } : {}),
       query: search.value.trim(), unread: unread.checked === true, sort: search.value.trim() ? 'newest' : sort.value || 'newest',
       ...(append && nextCursor ? { cursor: nextCursor } : {}) });
@@ -536,6 +538,15 @@ export function createMailView(options = {}) {
     renderRows();
     lock();
     notice(messages.length ? `${messages.length} messages loaded${nextCursor ? ' · scroll for more' : ''}${sortKey !== 'date' ? ' · column sorting applies to loaded messages' : ''}.` : 'No messages in this result.');
+    if (nextCursor && nextCursor !== previousCursor && messages.length > previousCount) {
+      const cursor = nextCursor;
+      setTimeout(() => {
+        if (current() && !busy && nextCursor === cursor && listPane.clientHeight > 0
+          && listPane.scrollHeight <= listPane.clientHeight + 1) {
+          void run(check => loadMessages(true, check));
+        }
+      }, 0);
+    }
   }
   listPane.addEventListener('scroll', () => {
     if (!busy && active && nextCursor && listPane.scrollTop + listPane.clientHeight >= listPane.scrollHeight - 160) {

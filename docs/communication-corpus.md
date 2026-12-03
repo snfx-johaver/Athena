@@ -66,7 +66,7 @@ redaction is not a claim of physical erasure from PostgreSQL WAL or backups.
 
 | Source | Acquisition and checkpoint | Limits |
 |---|---|---|
-| Gmail | 25-message initial pages, optionally date-bounded, profile history ID captured before acquisition, then Gmail history polling | Default all labels, optional label ID. History/page expiry resets bounded acquisition. History is polling, not a watch subscription. Large/unavailable provider pages fail explicitly. |
+| Gmail | 25-message initial pages, optionally date-bounded, profile history ID captured before acquisition, then Gmail history polling | Default all mail excludes Trash; a move to Trash redacts the cached record and restoring it can reacquire it. An explicitly selected Trash label remains in scope. History/page expiry resets bounded acquisition, but does not reconcile all previously cached deletions. History is polling, not a watch subscription. Large/unavailable provider pages fail explicitly. |
 | Microsoft personal mail | Selected-folder Graph delta pages, 25 requested, immutable message IDs, next/delta links validated and persisted | Default Inbox; not account-wide/all-folder synchronization. Graph filtered-delta/provider limits apply. A folder move can appear as removal from this scope. Coverage is never asserted exhaustive. |
 | iCloud mail | IMAP UIDVALIDITY/UID checkpoints, ten messages within at most 100 UID-number slots per batch; twenty-slot reconciliation when caught up | Default INBOX. Sparse/old UID spaces can backfill slowly. UIDVALIDITY change resets acquisition. Reconciliation is eventual, not instant deletion notification. |
 | Contacts | Existing provider page retrieval, local slices of 100, persisted continuation/offset, full-refresh reconciliation | Current contacts, not historical address books. Some adapters fetch a full bounded collection and offset batches refetch that provider page. This is not a provider-download optimization. |
@@ -80,6 +80,11 @@ attachment parts. Gmail uses its bounded `format=full` response to obtain text:
 small inline MIME data may be included by Gmail, but no attachment endpoint is
 called for corpus acquisition and no attachment binaries are persisted.
 Oversized provider content/batches fail visibly rather than silently skipping data.
+The Gmail mail list requests message and attachment metadata without MIME body
+data. Opening a message still requests Gmail's full representation, which may
+include small inline attachment data. The iCloud mail reader currently fetches
+the whole MIME message. Received attachment downloads are currently limited to
+2 MiB in Athena; the reader does not yet meet an on-demand-only policy.
 
 Coverage is deliberately **PARTIAL** or **UNKNOWN**, even after reaching a provider
 cursor. Earliest/latest timestamps are observed records, not proof of continuous coverage. Source status distinguishes
