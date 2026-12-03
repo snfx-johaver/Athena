@@ -316,6 +316,20 @@ captures identities/configuration
 for each operation, not as permanent independent-integration approval rules.
 Existing database identity, app configuration and native-readiness checks remain.
 
+The Redis Compose recipes and regression service pin `redis:8.12.0-alpine`,
+including the RediShell (CVE-2025-49844) fix and subsequent security fixes.
+Keep Lua scripting enabled for BullMQ. Before replacing an existing Redis
+container, preserve its persistence configuration and pending Social and
+agent-dispatch jobs; the fresh core recipe disables persistence, so a restart
+alone does not preserve its queued work. Existing 7.x installations require
+an operator-reviewed major-version upgrade, not a blind image replacement.
+App updates do not apply this Redis version to an existing installation.
+
+The core PostgreSQL recipe pins `postgres:16.16-alpine`, a same-major security
+update within its existing PostgreSQL 16 line. This default does not replace or
+downgrade an existing database; newer major versions and extension-bearing
+images remain the database operator's separately reviewed responsibility.
+
 GitHub schema-version 2 manifests bind `repository`, immutable Docker
 `image` (`sha256:...`), and `archive` (`name`, `bytes`, `sha256`), plus the
 optional operator image/archive. Names are fixed `athena-app.tar.gz` and

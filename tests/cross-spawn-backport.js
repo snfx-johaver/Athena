@@ -4,9 +4,11 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const spawn = require('cross-spawn');
-const { Client } = require('@modelcontextprotocol/sdk/client/index.js');
-const { StdioClientTransport } = require('@modelcontextprotocol/sdk/client/stdio.js');
+const { createRequire } = require('node:module');
+const dependencyRequire = createRequire(path.resolve(process.argv[2] || path.join(__dirname, '..'), 'package.json'));
+const spawn = dependencyRequire('cross-spawn');
+const { Client } = dependencyRequire('@modelcontextprotocol/sdk/client/index.js');
+const { StdioClientTransport } = dependencyRequire('@modelcontextprotocol/sdk/client/stdio.js');
 
 async function main() {
   const args = ['space value', '%PATH%', '!PATH!', '" & echo INJECTION_PROBE & "', 'C:\\directory\\', ''];

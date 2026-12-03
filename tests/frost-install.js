@@ -21,7 +21,7 @@ try {
   const native = compose.services.gateway;
   assert.equal(native.container_name, `${compose.name}-openclaw-1`, 'Visible native container names identify OpenClaw');
   assert.deepEqual(Object.keys(compose.services).sort(), ['app', 'db', 'gateway', 'redis']);
-  assert.equal(compose.services.db.image, 'postgres:16.6-alpine', 'no database topology upgrade');
+  assert.equal(compose.services.db.image, 'postgres:16.16-alpine', 'patched PostgreSQL 16 without a database topology upgrade');
   assert.equal(compose.services.app.depends_on.gateway.condition, 'service_healthy');
   assert.equal(native.ports, undefined, 'Gateway is not exposed on the host');
   assert.deepEqual(native.volumes, ['./native/state:/home/node/.openclaw',

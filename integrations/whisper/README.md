@@ -15,6 +15,11 @@ previous Whisper container.
 | Model snapshots | large-v3 `edaa852ec7e145841d8ffdb056a99866b5f0a478`; small `536b0662742c02347bc0e980a01041f333bce120` |
 | Python dependencies | Exact versions and SHA-256 hashes in `requirements.lock` |
 
+`python-multipart` is pinned to 0.0.31 for the multipart parsing security fixes
+while retaining Python 3.10 compatibility. The separate `filelock` 4.2.1 fix
+requires Python 3.11 or later; upgrading that dependency requires a qualified
+Python/CUDA runtime migration rather than ignoring its Python requirement.
+
 Model loading is local-only and accepts only the two pinned cached snapshots.
 The deployment must mount the preserved Hugging Face cache at
 `/home/whisper/.cache/huggingface`. Startup validates the CUDA device and local

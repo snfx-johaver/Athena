@@ -186,7 +186,7 @@ if (fs.existsSync(COMPOSE_PATH)) {
     'the parser reads scalar values out of a service (restart: unless-stopped is visible)',
     'if values were being dropped, an empty stop_grace_period below would look identical\n'
     + '      to a correctly read one, and hazard 2 would be unguarded.');
-  eq(Boolean(services.redis) && services.redis.scalars.image === 'redis:7-alpine', true,
+  eq(Boolean(services.redis) && services.redis.scalars.image === 'redis:8.12.0-alpine', true,
     'the parser reads scalar values out of the redis service too (image: is visible)');
 
   for (const name of SERVICES) {

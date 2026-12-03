@@ -4,7 +4,7 @@
 # ============================================================================
 
 # Stage 1: Install Node.js dependencies
-FROM node:24.22.1-alpine AS deps
+FROM node:24.23.0-alpine AS deps
 WORKDIR /app
 ENV NODE_ENV=production
 COPY package.json package-lock.json ./
@@ -15,7 +15,7 @@ COPY scripts/ ./scripts/
 RUN npm ci --omit=dev --ignore-scripts && npm rebuild --omit=dev bcrypt msgpackr-extract && npm run prepare
 
 # Stage 2: Production image
-FROM node:24.22.1-alpine
+FROM node:24.23.0-alpine
 ENV NODE_ENV=production \
     YTDLP_BINARY_PATH=/usr/local/bin/yt-dlp
 
@@ -30,7 +30,7 @@ ENV NODE_ENV=production \
 #
 # Update this pin through a reviewed image build. No private host updater is
 # required, and the container does not mutate its packaged executable.
-ARG YTDLP_VERSION=2026.10.26
+ARG YTDLP_VERSION=2026.11.23
 RUN apk add --no-cache python3 py3-pip ffmpeg wget \
     && pip3 install --break-system-packages "yt-dlp==${YTDLP_VERSION}" \
     && test -x /usr/bin/yt-dlp \
