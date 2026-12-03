@@ -114,7 +114,7 @@ async function main() {
       assert.throws(() => existing.composeInvariant(compose + '  native: {image: duplicate}\n', ['native']),
         /Invalid reviewed Compose/);
       const recipe = await fs.readFile(path.join(root, 'apps/operator/Dockerfile'), 'utf8');
-      assert.match(recipe, /FROM node:24\.22\.1-bookworm-slim/);
+      assert.match(recipe, /FROM node:24\.23\.0-bookworm-slim/);
       assert.match(recipe, /cli-plugins/);
       assert.doesNotMatch(recipe, /^COPY \. /m);
       assert.match(recipe, /COPY apps\/operator\/package\*\.json \/tmp\/athena-operator-dependencies\//);

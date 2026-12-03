@@ -11,6 +11,50 @@ const read = name => fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 
 globalThis.FrostHomeAutomationConfig = config;
 globalThis.FrostHomeSecurity = require('../public/js/frost/homeSecurityModel');
 
+test('Home lifecycle registers one presentation listener before opening a domain and removes it on stop', async () => {
+  const { document } = fixtureDom();
+  const listeners = new Set();
+  let requests = 0, resets = 0;
+  const widget = () => ({ element: document.createElement('section'), sections: () => [], fields: () => [],
+    cameraChoices: () => [], config: () => ({}), configure() {}, start() {}, stop() {}, clear() {} });
+  const store = { dirty: false, load: async () => ({ layout: { widgets: {} } }), reset() { resets++; } };
+  const dependencies = {
+    document, localStorage: {}, window: {
+      addEventListener(name, listener) { assert.equal(name, 'snfx:home-automation-config'); listeners.add(listener); },
+      removeEventListener(name, listener) { assert.equal(name, 'snfx:home-automation-config'); listeners.delete(listener); },
+    },
+    fetch: async () => { requests++; return Response.json({ catalog: [], enabled: ['home-assistant'] }); },
+    createHomeAutomationSource: () => ({}),
+    createHomeAutomationDomainWidget: widget, createHomeSecurityWidget: widget, createUnifiCameraWidget: widget,
+    createWidgetLayoutStore: () => store, attachHomeAutomationEditor: () => ({ close() {} }),
+  };
+  const create = new Function(...Object.keys(dependencies),
+    read('homeAutomationHeart.js').replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '')
+      + '\nreturn createHomeAutomationHeart;')(...Object.values(dependencies));
+  const heart = create({ homeWidget: widget() });
+  assert.doesNotThrow(() => heart.start(), 'A successful login must not fail in the Home initializer');
+  await settle();
+  heart.start();
+  assert.equal(listeners.size, 1);
+  assert.equal(requests, 1);
+  const listener = [...listeners][0];
+  listener({ detail: { source: 'widget' } });
+  await settle();
+  assert.equal(requests, 2, 'External presentation changes refresh the current Home layout');
+  listener({ detail: { source: 'home' } });
+  store.dirty = true;
+  listener({ detail: { source: 'widget' } });
+  await settle();
+  assert.equal(requests, 2, 'Own events and unsaved edits must not be overwritten');
+  assert.match(heart.element.textContent, /Finish saving/);
+  heart.stop();
+  assert.equal(listeners.size, 0);
+  assert.equal(resets, 1);
+  listener({ detail: { source: 'widget' } });
+  await settle();
+  assert.equal(requests, 2, 'A retired Home view cannot start another load');
+});
+
 test('presentation round-trips with legacy placement, labels, hidden items and extra domain options', () => {
   const homeAutomation = config.normalizePresentation('cameras', {
     density: 'compact', layout: 'grid', cameraItems: [{ id: 'opaque-camera', label: 'Garden', visible: false }],

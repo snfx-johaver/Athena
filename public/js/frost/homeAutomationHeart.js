@@ -80,15 +80,15 @@ export function createHomeAutomationHeart({ homeWidget }) {
     })();
     return loading;
   }
+  function externalPresentation(event) {
+    if (!active || event.detail?.source === 'home') return;
+    if (store.dirty) { status.textContent = 'Presentation changed in another view. Finish saving, then reopen Home to reconcile.'; return; }
+    void load(true);
+  }
   function open(id) {
     if (id !== 'home-assistant' && !catalogIds.has(id)) {
       status.textContent = 'This Home Automation widget is disabled or not available.';
       return;
-    }
-    function externalPresentation(event) {
-      if (!active || event.detail?.source === 'home') return;
-      if (store.dirty) { status.textContent = 'Presentation changed in another view. Finish saving, then reopen Home to reconcile.'; return; }
-      void load(true);
     }
     for (const widget of widgets.values()) widget.stop();
     view.replaceChildren();
