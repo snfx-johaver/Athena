@@ -35,6 +35,7 @@ async function serve(req, res) {
   const url = new URL(req.url, 'http://fixture.invalid');
   const json = (value, status = 200) => { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(value)); };
   if (url.pathname.startsWith('/api/')) {
+    const popupFixture = new URL(req.headers.referer || 'http://fixture.invalid').searchParams.has('popup-fixture');
     const baseline = new URL(req.headers.referer || 'http://fixture.invalid').searchParams.has('baseline');
     const enabled = baseline ? baseIds : [...baseIds, ...widgetIds];
     if (url.pathname === '/api/auth/check') return json({ authenticated: true, username: 'Browser fixture', accountScope: scope });
@@ -84,8 +85,16 @@ async function serve(req, res) {
     if (url.pathname === '/api/frost/runtimes') return json({ runtimes: [] });
     if (url.pathname === '/api/frost/capabilities') return json({ profiles: [], tools: [] });
     if (url.pathname === '/api/frost/conversations') return json({ conversations: [], accountScope: scope });
-    if (url.pathname === '/api/content') return json({ sections: [] });
-    if (url.pathname === '/api/posts') return json([]);
+    if (url.pathname === '/api/content') return json({ authenticated: true,
+      sections: popupFixture ? [{ id: 'blog', label: 'Articles', visible: true },
+        { id: 'household', template: 'heart', label: 'Home', visible: true, authOnly: true }] : [] });
+    if (url.pathname === '/api/posts') return json(popupFixture ? [{ id: 'synthetic-article', title: 'Example article',
+      date: '2026-11-14', content: Array(100).fill('Synthetic article text for scrolling.').join('\n'), published: true }] : []);
+    if (/^\/api\/frost\/home-automation\/vehicle-images\//.test(url.pathname)) {
+      res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'private, no-store' });
+      res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYZkAAAAASUVORK5CYII=', 'base64'));
+      return;
+    }
     return json({ error: 'No live service in browser fixture' }, 503);
   }
   const relative = decodeURIComponent(url.pathname === '/frost' || url.pathname === '/frost/' ? '/frost/index.html' : url.pathname).replace(/^\/+/, '');
@@ -536,6 +545,221 @@ async function verifySceneSizing(client) {
   return results;
 }
 
+async function checkPopupLayouts(client, capture) {
+  await client.evaluate(`(async()=>{
+    const {attachHomeAutomationEditor}=await import('/js/frost/homeAutomationEditor.js');
+    window.popupSaves=[];
+    const host=document.createElement('main'); host.id='popup-fixture'; document.body.append(host);
+    for(const kind of ['home','lights','energy','car','security','cameras']){
+      const panel=document.createElement('section'),title=document.createElement('h2');
+      title.textContent=kind;panel.append(title);host.append(panel);
+      const editor=attachHomeAutomationEditor({element:panel,kind,
+        sections:Array.from({length:25},(_,i)=>({id:'section-'+i,label:'Section '+i})),
+        getConfig:()=>({}),onSave:value=>popupSaves.push({kind,value})});
+      editor.button.dataset.popupKind=kind;
+    }
+  })()`);
+  const evidence = [];
+  for (const [width, height] of [[1440, 1000], [390, 844]]) {
+    await client.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+    for (const kind of ['home', 'lights', 'energy', 'car', 'security', 'cameras']) {
+      await client.evaluate(`document.querySelector('[data-popup-kind="${kind}"]').click()`);
+      await client.wait(`!!document.querySelector('.frost-ha-editor[open]')`, kind + ' editor opens');
+      const layout = await client.evaluate(`(()=>{
+        const dialog=document.querySelector('.frost-ha-editor[open]'),body=dialog.querySelector('.frost-dialog-body'),
+          header=dialog.querySelector('.frost-dialog-heading'),footer=dialog.querySelector('.frost-dialog-footer');
+        const r=dialog.getBoundingClientRect(),h=header.getBoundingClientRect(),f=footer.getBoundingClientRect();
+        body.scrollTop=body.scrollHeight;
+        const after=footer.getBoundingClientRect();
+        return {x:r.x,y:r.y,width:r.width,height:r.height,viewport:innerWidth,
+          bodyScrolls:body.scrollHeight>body.clientHeight,outerScrolls:dialog.scrollHeight>dialog.clientHeight+1,
+          footerVisible:f.bottom<=r.bottom&&f.top>=h.bottom,footerStable:Math.abs(after.y-f.y)<1,
+          fontSize:parseFloat(getComputedStyle(dialog.querySelector('input')).fontSize),
+          named:!!document.getElementById(dialog.getAttribute('aria-labelledby')),
+          min:dialog.querySelector('[aria-label="Minimize window"]')!==null};
+      })()`);
+      assert(layout.x >= 0 && layout.y >= 0 && layout.x + layout.width <= width + 1
+        && layout.y + layout.height <= height + 1, JSON.stringify(layout));
+      assert(Math.abs(layout.x - (width - layout.width) / 2) <= 1, 'Editor is centered: ' + JSON.stringify(layout));
+      assert(layout.bodyScrolls && !layout.outerScrolls && layout.footerVisible && layout.footerStable,
+        'Only the body scrolls; header/footer remain reachable: ' + JSON.stringify(layout));
+      assert(layout.fontSize >= 13 && layout.named && layout.min, JSON.stringify(layout));
+      if (width === 1440 && kind === 'home') {
+        await client.evaluate(`document.querySelector('.frost-ha-editor[open] .frost-dialog-heading')
+          .dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',altKey:true,bubbles:true}))`);
+        await client.evaluate(`new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))`);
+        const moved = await client.evaluate(`(()=>{
+          const dialog=document.querySelector('.frost-ha-editor[open]'),r=dialog.getBoundingClientRect(),css=getComputedStyle(dialog);
+          return {x:r.x,width:r.width,height:r.height,style:dialog.style.cssText,left:css.left,top:css.top,zoom:css.zoom,
+            offsetWidth:dialog.offsetWidth,position:css.position,transform:css.transform,
+            area:css.positionArea,anchor:css.positionAnchor,animation:css.animationName,transition:css.transitionProperty,
+            inline:css.insetInline,block:css.insetBlock};
+        })()`);
+        assert(Math.abs(moved.x - layout.x - 20) <= 1 && Math.abs(moved.width - layout.width) <= 1
+          && Math.abs(moved.height - layout.height) <= 1, 'Moving a density-scaled dialog does not shrink it: ' + JSON.stringify({layout,moved}));
+      }
+      if (kind === 'security') await capture('shared-popup-security-' + width);
+      await client.evaluate(`document.querySelector('.frost-ha-editor[open] [aria-label="Minimize window"]').click()`);
+      assert.equal(await client.evaluate(`document.querySelector('.frost-ha-editor[open] .frost-dialog-footer').hidden`), true);
+      await client.evaluate(`document.querySelector('.frost-ha-editor[open] [aria-label="Restore window"]').click();
+        document.querySelector('.frost-ha-editor[open] button[type="submit"]').click()`);
+      await client.wait(`!document.querySelector('.frost-ha-editor[open]')`, 'Apply submits the external form');
+      await client.wait(`document.activeElement.dataset.popupKind==="${kind}"`, 'Focus returns to the editor launcher');
+      evidence.push({ kind, width, ...layout });
+    }
+  }
+  assert.equal(await client.evaluate('popupSaves.length'), 12);
+  const origin = await client.evaluate('location.origin');
+  await client.send('Page.navigate', { url: origin + '/admin/index.html' });
+  await client.wait(`document.readyState === 'complete' && !!document.querySelector('#add-page-btn')`,
+    'Actual site Admin template launcher and module controller');
+  for (const [width, height] of [[1440, 1000], [390, 844]]) {
+    await client.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+    await client.evaluate(`document.querySelector('#add-page-btn').click()`);
+    await client.wait(`document.querySelector('#template-modal').open`, 'Actual template controller opens the popup');
+    const site = await client.evaluate(`(()=>{
+      const dialog=document.querySelector('#template-modal'),r=dialog.getBoundingClientRect(),
+        body=dialog.querySelector('.frost-dialog-body');
+      return {x:r.x,y:r.y,width:r.width,height:r.height,viewport:document.documentElement.clientWidth,bodyScrolls:body.scrollHeight>body.clientHeight,
+        border:getComputedStyle(dialog).borderRadius,background:getComputedStyle(dialog).backgroundColor};
+    })()`);
+    assert(site.x >= 0 && site.y >= 0 && site.x + site.width <= width + 1 && site.y + site.height <= height + 1,
+      'Site dialog also uses the shared viewport bounds: ' + JSON.stringify(site));
+    assert(Math.abs(site.x - (site.viewport - site.width) / 2) <= 1, 'Site dialog is centered: ' + JSON.stringify(site));
+    await capture('shared-popup-site-' + width);
+    await client.send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await client.send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    await client.wait(`!document.querySelector('#template-modal').open`, 'Native Escape closes the site popup');
+    await client.evaluate(`(()=>{
+      if(!window.writingFixture){
+        const field=document.createElement('textarea');field.value='Synthetic editable draft';
+        document.body.append(field);
+        window.writingFixture=snfxWritingAssistant.attachTextControl(field,{label:'Synthetic draft'});
+      }
+      writingFixture.host.querySelector('.writing-assistant-trigger').click();
+    })()`);
+    const writing = await client.evaluate(`(()=>{
+      const dialog=writingFixture.host.querySelector('.writing-assistant-panel'),r=dialog.getBoundingClientRect();
+      return {open:dialog.open,x:r.x,y:r.y,right:r.right,bottom:r.bottom,
+        header:!!dialog.querySelector('.frost-dialog-heading'),footer:!!dialog.querySelector('.frost-dialog-footer')};
+    })()`);
+    assert(writing.open && writing.header && writing.footer && writing.x >= 0 && writing.y >= 0
+      && writing.right <= width && writing.bottom <= height, 'Writing uses the common bounded shell: ' + JSON.stringify(writing));
+    await client.evaluate(`writingFixture.host.querySelector('.writing-assistant-cancel').click()`);
+  }
+  await client.send('Page.navigate', { url: origin + '/index.html?popup-fixture' });
+  await client.wait(`document.readyState === 'complete' && !!document.querySelector('.blog-card')`, 'Actual article reader launcher');
+  await client.wait(`window.SNFXAuthenticated===true && !!document.querySelector('.heart-domain-experience')`,
+    'Authenticated homepage initializes the real Home integration');
+  await client.evaluate(`window.loadHeart();window.resetHeart();window.loadHeart()`);
+  assert.equal(await client.evaluate('window.SNFXAuthenticated'), true, 'Home startup and teardown cannot turn a verified login anonymous');
+  await client.evaluate(`window.articleClosed=0;document.addEventListener('snfx-article-close',()=>articleClosed++)`);
+  for (const [width, height] of [[1440, 1000], [390, 844]]) {
+    await client.send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 600 });
+    await client.evaluate(`document.querySelector('.blog-card').click()`);
+    await client.wait(`document.querySelector('#blogReaderOverlay').open`, 'Actual article opens a native modal');
+    const article = await client.evaluate(`(()=>{
+      const dialog=document.querySelector('#blogReaderOverlay'),body=dialog.querySelector('.frost-dialog-body'),
+        footer=dialog.querySelector('.frost-dialog-footer'),r=dialog.getBoundingClientRect(),f=footer.getBoundingClientRect();
+      body.scrollTop=body.scrollHeight;
+      return {x:r.x,y:r.y,right:r.right,bottom:r.bottom,scrolls:body.scrollHeight>body.clientHeight,
+        footerVisible:f.top>=r.top&&f.bottom<=r.bottom,footerStable:Math.abs(footer.getBoundingClientRect().y-f.y)<1};
+    })()`);
+    assert(article.x >= 0 && article.y >= 0 && article.right <= width && article.bottom <= height
+      && article.scrolls && article.footerVisible && article.footerStable, 'Article shares bounded shell and fixed footer: ' + JSON.stringify(article));
+    await capture('shared-popup-article-' + width);
+    await client.evaluate(`document.querySelector('#blogReaderBack').click()`);
+    await client.wait(`!document.querySelector('#blogReaderOverlay').open`, 'Article closes through its normal Back action');
+  }
+  assert.equal(await client.evaluate('articleClosed'), 2, 'Article analytics receive one close event per dismissal');
+  return evidence;
+}
+
+async function checkHomeAutomationLayouts(client, capture) {
+  await client.evaluate(`(async()=>{
+    const {createHomeAutomationDomainWidget,createHomeSecurityWidget}=await import('/js/frost/homeAutomationRuntime.js?v=4');
+    const attrs={vehicleId:'synthetic-vehicle',vehicleLabel:'Example vehicle',stale:false};
+    const cap=(id,kind,state,unit=null,attributes={})=>({id,kind,label:id.replace(/-/g,' '),state,unit,
+      available:true,observedAt:new Date().toISOString(),attributes:{stale:false,...attributes},controls:[]});
+    const vehicles=[
+      ['mileage','mileage',12345,'km'],['movement','movement','off'],['locks','lock_state','locked'],
+      ['charging','charging','on'],['charge-time','charging_time','1:20'],['openings','opening','off'],
+      ['battery','battery',60,'%'],['range','range',250,'km'],['climate','climate','off'],
+      ['tyres','indicator','Normal'],['location','location','home'],['picture','image',null]
+    ].map(([id,role,state,unit])=>cap(id,'vehicle.'+role,state,unit??null,
+      {...attrs,...(role==='location'?{latitude:0,longitude:0}:{})}));
+    const coverage={configured:1,total:1,available:1};
+    const security=[
+      cap('alarm','security.alarm','disarmed'),cap('front-door','security.lock','locked'),
+      cap('door','security.opening','on',null,{deviceClass:'door',coverage}),
+      cap('window','security.opening','off',null,{deviceClass:'window',coverage}),
+      cap('hall','security.motion','off'),cap('entry','security.motion','on'),
+      cap('camera-one','security.camera_privacy','on'),cap('camera-two','security.camera_privacy','off')
+    ];
+    window.haFixture={version:1,revision:'synthetic-exposure',generatedAt:new Date().toISOString(),
+      capabilities:[...vehicles,...security],groups:{vehicles:vehicles.map(x=>x.id),security:security.map(x=>x.id)},stale:false};
+    const listeners=new Set(),source={subscribe(fn){listeners.add(fn);fn(haFixture,'','');return()=>listeners.delete(fn)},refresh(){}};
+    window.haPublish=()=>listeners.forEach(fn=>fn(haFixture,'',''));
+    for(const node of [...document.body.children]) node.hidden=true;
+    const host=document.createElement('main');host.id='ha-layout-fixture';
+    host.style.cssText='position:fixed;inset:0;z-index:2147483640;overflow:auto;background:var(--bg);display:flex;gap:16px;flex-wrap:wrap;align-content:start;align-items:flex-start;padding:16px';
+    document.body.append(host);window.haViews=[];
+    for(const kind of ['car','security']){
+      const card=document.createElement('article');card.className='frost-cc-widget';card.dataset.haFixture=kind;
+      card.style.cssText='position:relative;inset:auto;display:block;width:440px;height:auto;flex:none;container-type:inline-size;padding:12px;border:1px solid var(--border);border-radius:var(--radius)';
+      const view=kind==='car'?createHomeAutomationDomainWidget(kind,{source}):createHomeSecurityWidget({source});
+      card.append(view.element);host.append(card);view.configure({});view.start();haViews.push(view);
+    }
+  })()`);
+  const evidence = [];
+  for (const [width, cardWidth] of [[1200, 440], [390, 332]]) {
+    await client.send('Emulation.setDeviceMetricsOverride', { width, height: 1100, deviceScaleFactor: 1, mobile: width < 600 });
+    await client.evaluate(`document.querySelectorAll('[data-ha-fixture]').forEach(x=>x.style.width='${cardWidth}px')`);
+    await client.wait(`document.querySelector('.frost-ha-vehicle-image img').complete`, 'Configured Companion picture');
+    const layout = await client.evaluate(`(()=>{
+      const car=document.querySelector('[data-ha-fixture="car"]'),security=document.querySelector('[data-ha-fixture="security"]'),
+        indicators=car.querySelector('.frost-ha-indicators'),buttons=car.querySelector('.frost-ha-button-grid');
+      return {carHeight:car.clientHeight,carOverflow:car.scrollWidth>car.clientWidth,
+        sections:[...car.querySelectorAll('.frost-ha-section')].map(x=>[x.dataset.section,x.offsetHeight]),
+        securityOverflow:security.scrollWidth>security.clientWidth,securityHeight:security.clientHeight,
+        indicators:getComputedStyle(indicators).gridTemplateColumns.split(' ').length,
+        tiles:getComputedStyle(buttons).gridTemplateColumns.split(' ').length,
+        readings:indicators.children.length,pills:car.querySelectorAll('.frost-ha-range-pill').length,
+        redundantStatus:car.textContent.includes('Companion connected. Readings refresh automatically.'),
+        image:car.querySelector('img').getAttribute('src'),imageLoaded:car.querySelector('img').naturalWidth>0,
+        counts:[...security.querySelectorAll('.frost-ha-opening-chip')].map(x=>x.textContent),
+        unauthorized:[...security.querySelectorAll('.frost-ha-security-controls button')].some(x=>!x.disabled)};
+    })()`);
+    await capture('home-automation-layout-' + width);
+    assert(!layout.carOverflow && !layout.securityOverflow, JSON.stringify(layout));
+    assert(layout.carHeight < (width > 600 ? 800 : 1000) && layout.securityHeight < 950,
+      'Reference composition stays compact: ' + JSON.stringify(layout));
+    assert.equal(layout.indicators, width > 600 ? 3 : 2);
+    assert.equal(layout.tiles, width > 600 ? 3 : 2);
+    assert.equal(layout.readings, 6);
+    assert.equal(layout.pills, 1);
+    assert(!layout.redundantStatus && !layout.unauthorized);
+    assert(layout.imageLoaded, 'The authenticated picture must decode, not merely finish an error load');
+    assert.deepEqual(layout.counts, ['1', '0']);
+    assert.match(layout.image, /^\/api\/frost\/home-automation\/vehicle-images\/picture\?revision=/);
+    await client.evaluate(`document.querySelector('[data-ha-fixture="car"]').scrollIntoView({block:'start'})`);
+    await capture('home-automation-car-' + width);
+    await client.evaluate(`document.querySelector('[data-ha-fixture="security"]').scrollIntoView({block:'start'})`);
+    await capture('home-automation-security-' + width);
+    evidence.push({ width, ...layout });
+  }
+  await client.evaluate(`document.querySelector('[data-ha-vehicle-detail="charging"]').click()`);
+  await client.wait(`!!document.querySelector('.frost-ha-capability-detail[open]')`, 'Vehicle tile opens the shared details modal');
+  assert.equal(await client.evaluate(`document.querySelector('.frost-ha-capability-detail').textContent.includes('60 %')`), true);
+  await client.evaluate(`haFixture.capabilities.find(x=>x.id==='battery').state=61;haPublish()`);
+  assert.equal(await client.evaluate(`document.querySelector('.frost-ha-capability-detail').textContent.includes('61 %')`), true);
+  await client.evaluate(`haFixture.groups.vehicles=[];haPublish()`);
+  assert.equal(await client.evaluate(`!!document.querySelector('.frost-ha-capability-detail[open]')`), false,
+    'Removing exposure clears the private detail modal');
+  await client.evaluate(`haViews.forEach(view=>view.clear());document.querySelector('#ha-layout-fixture').remove()`);
+  return evidence;
+}
+
 async function main() {
   const browserPath = process.env.CONTROL_WIDGET_BROWSER || (process.platform === 'win32'
     ? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe' : '/usr/bin/chromium');
@@ -584,6 +808,14 @@ async function main() {
       const shot = await client.send('Page.captureScreenshot', { format: 'png', captureBeyondViewport: false, ...(clip ? { clip } : {}) });
       await fs.writeFile(path.join(directory, name + '.png'), Buffer.from(shot.data, 'base64'));
     };
+    if (process.argv.includes('--popup-layout') || process.argv.includes('--home-automation-layout')) {
+      await client.send('Page.navigate', { url: base });
+      await client.wait('document.readyState === "complete"', 'offline popup fixture page');
+      const result = process.argv.includes('--popup-layout')
+        ? await checkPopupLayouts(client, capture) : await checkHomeAutomationLayouts(client, capture);
+      console.log(JSON.stringify({ passed: true, result, captures: directory }, null, 2));
+      return;
+    }
     const measure = () => client.evaluate(`(async()=>{
       const samples=[]; let previous=performance.now(); const start=previous;
       await new Promise(resolve=>{function frame(now){samples.push(now-previous);previous=now;if(now-start<3000)requestAnimationFrame(frame);else resolve()}requestAnimationFrame(frame)});

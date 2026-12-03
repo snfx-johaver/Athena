@@ -1,6 +1,6 @@
-import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=3';
+import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=4';
 import { createUnifiCameraWidget } from './unifiCameraWidget.js?v=10';
-import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=1';
+import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=3';
 import { createWidgetLayoutStore } from './widgetLayoutStore.js?v=21';
 
 export function createHomeAutomationHeart({ homeWidget }) {

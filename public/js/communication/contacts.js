@@ -1,5 +1,5 @@
 import { widgetIconButton } from '../frost/widgetIcons.js?v=6';
-import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=2';
+import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=3';
 import { providerIcon } from './providerIcon.js?v=1';
 import './contactsConfig.js?v=1';
 

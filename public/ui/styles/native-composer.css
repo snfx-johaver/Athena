@@ -48,18 +48,7 @@ body .frost-panel[data-native-composer] .frost-input {
 .frost-media-controls {
   display: contents;
 }
-.frost-screen-picker {
-  max-width: min(680px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
-  margin: auto;
-  padding: 20px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  background: var(--bg);
-  color: var(--text);
-}
-.frost-screen-picker::backdrop { background: #0009; }
+.frost-screen-picker { --dialog-width: 42.5rem; }
 .frost-screen-picker p,
 .frost-camera-preview p { margin: 8px 0; font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); overflow-wrap: anywhere; }
 .frost-screen-picker button,

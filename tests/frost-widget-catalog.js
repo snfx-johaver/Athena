@@ -299,7 +299,8 @@ check('catalogue search filters real cards locally and keeps permissions, action
     const catalogClose = document.createElement('button');
     const catalogButton = document.createElement('button');
     const catalogBackdrop = document.createElement('div');
-    const catalogDialog = { scrollTop: 200 };
+    const catalogDialog = { open: false, showModal() { this.open = true; } };
+    const catalogBody = { scrollTop: 200 };
     const surface = { children: [] };
     let catalogInertElements = [], catalogLoaded = true, catalogError = '', refreshes = 0;
     const nativeActivityEnabled = false, widgetPreferencesReady = true;
@@ -311,7 +312,7 @@ check('catalogue search filters real cards locally and keeps permissions, action
     ${frost.slice(renderStart, renderEnd)}
     ${frost.slice(openStart, inputStart)}
     ${frost.slice(inputStart, inputEnd)}
-    return { catalogList, catalogSearch, catalogSearchLabel, catalogStatus, catalogDialog, openCatalog,
+    return { catalogList, catalogSearch, catalogSearchLabel, catalogStatus, catalogDialog, catalogBody, openCatalog,
       refreshes: () => refreshes, setError: value => { catalogError = value; } };
   `)(document, catalog, enabled, registry);
   const cards = () => api.catalogList.children.flatMap(group =>
@@ -320,7 +321,7 @@ check('catalogue search filters real cards locally and keeps permissions, action
   const search = value => {
     api.catalogSearch.value = value;
     api.catalogSearch.listeners.input();
-    assert.equal(api.catalogDialog.scrollTop, 0, 'New results start at the top, even after scrolling');
+    assert.equal(api.catalogBody.scrollTop, 0, 'New results start at the top, even after scrolling');
   };
   assert.equal(api.catalogSearch.type, 'search');
   assert.equal(api.catalogSearchLabel.textContent, 'Search widgets');
@@ -347,6 +348,7 @@ check('catalogue search filters real cards locally and keeps permissions, action
   assert.equal(api.refreshes(), 0, 'Typing filters locally without catalogue requests or layout writes');
   search('weather');
   api.openCatalog();
+  assert.equal(api.catalogDialog.open, true, 'The catalogue uses the shared native modal layer');
   assert.strictEqual(document.activeElement, api.catalogSearch, 'Opening the catalogue focuses search');
   assert.equal(api.catalogSearch.selected, true);
   assert.deepEqual(titles(), ['Weather'], 'The query survives closing/reopening and ordinary rerenders');
@@ -364,7 +366,7 @@ check('catalogue search filters real cards locally and keeps permissions, action
   search('no match');
   assert.equal(api.catalogStatus.textContent, 'Catalogue unavailable', 'A match count cannot hide a catalogue error');
   assert.match(frost, /catalogHead\.append\(catalogTitle, catalogClose, catalogSettings, catalogSearchLabel\)/);
-  assert.match(css, /\.frost-cc-catalog-head\s*\{[^}]*position: sticky/);
+  assert.match(frost, /catalogDialog\.append\(catalogHead, catalogBody\)/);
   assert.match(css, /\.frost-cc-catalog-search input\s*\{[^}]*width: 100%/);
 });
 
@@ -1079,10 +1081,10 @@ check('admin Widgets navigation round-trips the exact backend contract', () => {
   assert.doesNotMatch(server, /settings:\s*\{[^}]*githubTokenEncrypted/);
 });
 
-check('catalogue styling supports a mobile sheet and reduced motion', () => {
+check('catalogue uses the shared responsive popup shell without a separate mobile sheet', () => {
   assert.match(css, /\.frost-cc-catalog-backdrop/);
-  assert.match(css, /@media \(max-width: 560px\)[^]*?\.frost-cc-catalog\s*\{[^}]*max-height:\s*100dvh/);
-  assert.match(css, /@media \(prefers-reduced-motion: reduce\)[^]*?\.frost-cc-catalog-backdrop/);
+  assert.match(frost, /catalogDialog\.className = 'frost-cc-catalog frost-dialog'/);
+  assert.doesNotMatch(css, /\.frost-cc-catalog\s*\{[^}]*(?:max-height|border-radius|padding):/);
   assert.match(css, /\.frost-cc-ha-badges\s*\{[^}]*grid-template-columns:\s*repeat\(auto-fit/);
   assert.match(css, /\.frost-cc-ha-badge\s*\{[^}]*height:\s*36px/);
 });

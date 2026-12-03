@@ -251,8 +251,10 @@ function uiContracts(overview) {
     assert(publicRefresh);
     const redirected = [];
     const publicContext = vm.createContext({
-      fetch: async () => ({ json: async () => ({ authenticated: true, mustChangeCredentials: true }) }),
-      window: { location: { assign: value => redirected.push(value) } },
+      window: {
+        location: { assign: value => redirected.push(value) },
+        snfxAuthSession: { check: async () => ({ authenticated: true, mustChangeCredentials: true }) },
+      },
       showAuthState: () => { throw new Error('Bootstrap session must not activate public authenticated content'); },
     });
     vm.runInContext(publicRefresh, publicContext);

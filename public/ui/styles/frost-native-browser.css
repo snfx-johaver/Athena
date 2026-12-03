@@ -1,4 +1,6 @@
 .frost-native-browser {
+  display: flex;
+  flex-direction: column;
   position: fixed;
   top: 5vh;
   right: 1rem;
@@ -11,23 +13,12 @@
   resize: both;
   zoom: 1;
   z-index: 12000;
-  overflow: auto;
-  padding: 1rem;
-  border: 1px solid var(--border);
-  border-radius: 1rem;
-  background: var(--bg2);
-  color: var(--text);
-  box-shadow: 0 1rem 4rem #0008;
-  overscroll-behavior: contain;
+  overflow: hidden;
+  padding: 0;
 }
 .frost-native-browser[hidden] { display: none; }
 .frost-native-browser-header {
-  display: flex;
-  align-items: center;
   justify-content: space-between;
-  gap: .5rem;
-  cursor: move;
-  touch-action: none;
 }
 .frost-native-browser h2 { margin: 0; }
 .frost-native-browser form,
@@ -72,6 +63,5 @@
     right: .5rem;
     width: calc(100vw - 1rem);
     height: calc(100dvh - 1rem);
-    border-radius: .5rem;
   }
 }

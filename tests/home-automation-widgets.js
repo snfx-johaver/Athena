@@ -180,10 +180,10 @@ check('vehicle readings use concise labels and keep explicit custom labels', () 
     capability('climate', 'vehicle.climate', 'off', { label: 'CAR-42 Climate', attributes: attrs }),
     capability('battery', 'vehicle.battery', 55, { label: 'CAR-42 State of charge', unit: '%', attributes: attrs }),
   ]);
-  const html = widgets.renderCar(data);
+  const html = widgets.renderCar(data, { showHeader: true });
   assert.match(html, /<h2>Family car<\/h2>/);
   assert.match(html, /<dt class="frost-ha-indicator-heading"><svg[^>]*>.*?<\/svg><span>Mileage<\/span><\/dt>/);
-  assert.match(html, /<span>State of charge<\/span>/);
+  assert.match(html, /aria-label="State of charge"/);
   assert.doesNotMatch(html, /CAR-42/);
   const configured = widgets.renderCar(data, { indicatorItems: [{ id: 'mileage', label: 'Trip distance' }] });
   assert.match(configured, /<span>Trip distance<\/span>/);
@@ -193,7 +193,7 @@ check('vehicle readings use concise labels and keep explicit custom labels', () 
     capability('b', 'vehicle.range', 2, { label: 'Battery range', attributes: attrs }),
     capability('c', 'vehicle.battery', 3, { label: 'Battery level', attributes: attrs }),
   ]);
-  assert.match(widgets.renderCar(descriptive), /<span>Battery range<\/span>/);
+  assert.match(widgets.renderCar(descriptive, { preset: 'advanced' }), /<span>Battery range<\/span>/);
 
   const friendly = snapshot([
     capability('a', 'vehicle.mileage', 1, { label: 'Family car Mileage', attributes: attrs }),
@@ -202,6 +202,27 @@ check('vehicle readings use concise labels and keep explicit custom labels', () 
   ]);
   assert.match(widgets.renderCar(friendly), /<span>Mileage<\/span>/);
   assert.doesNotMatch(widgets.renderCar(friendly), /<span>Family car Mileage<\/span>/);
+});
+check('compact car uses the reference summary, one charge pill, and opaque Companion pictures and detail tiles', () => {
+  const attrs = { vehicleId: 'opaque-vehicle', vehicleLabel: 'Family car' };
+  const data = snapshot([
+    capability('mileage', 'vehicle.mileage', 12345, { label: 'Mileage', unit: 'km', attributes: attrs }),
+    capability('movement', 'vehicle.movement', 'off', { label: 'Movement', attributes: attrs }),
+    capability('lock', 'vehicle.lock_state', 'unlocked', { label: 'Locks', attributes: attrs }),
+    capability('charging', 'vehicle.charging', 'on', { label: 'Charging', attributes: attrs }),
+    capability('battery', 'vehicle.battery', 60, { label: 'Battery', unit: '%', attributes: attrs }),
+    capability('range', 'vehicle.range', 11, { label: 'Range', unit: 'km', attributes: attrs }),
+    capability('picture', 'vehicle.image', null, { attributes: attrs }),
+  ]);
+  const html = widgets.renderCar(data);
+  assert.match(html, /class="frost-ha-range-pill" style="--ha-charge:60%"/);
+  assert.equal((html.match(/<meter /g) || []).length, 1, 'One compact charge bar, not a stack of redundant range cards');
+  assert.match(html, /src="\/api\/frost\/home-automation\/vehicle-images\/picture\?revision=exposure-1"/);
+  assert.match(html, /data-ha-detail="charging" data-ha-vehicle-detail="charging"/);
+  assert.doesNotMatch(html, /data-ha-action=|<h2>/, 'Information tiles never become inferred vehicle commands');
+  const stale = widgets.renderCar({ ...data, stale: true });
+  assert.doesNotMatch(stale, /--ha-charge:60%|vehicle-images\/picture/);
+  assert.doesNotMatch(widgets.renderCar(data, { vehicleId: 'different' }), /vehicle-images\/picture/);
 });
 check('vehicle location is checked and images stay same-origin with explicit state selection', () => {
   const location = capability('position', 'vehicle.location', 'Parked', { attributes: { latitude: 52, longitude: 5 } });

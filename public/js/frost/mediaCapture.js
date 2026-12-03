@@ -49,7 +49,7 @@
     screenButton.setAttribute('aria-haspopup', 'dialog');
     controls.append(screenButton, cameraButton);
     const dialog = doc.createElement('dialog');
-    dialog.className = 'frost-screen-picker';
+    dialog.className = 'frost-screen-picker frost-dialog';
     dialog.setAttribute('aria-label', assistantText('Share screens with Frost'));
     const heading = doc.createElement('h2');
     heading.textContent = 'Share screens';
@@ -60,7 +60,16 @@
     const add = button('Add screen', 'Choose another screen or window');
     const stop = button('Stop sharing', 'Stop sharing all screens');
     const close = button('Done', 'Close screen picker');
-    dialog.append(heading, explanation, rows, add, stop, close);
+    const header = doc.createElement('header');
+    header.className = 'frost-dialog-heading';
+    header.append(heading);
+    const body = doc.createElement('div');
+    body.className = 'frost-dialog-body';
+    body.append(explanation, rows);
+    const actions = doc.createElement('footer');
+    actions.className = 'frost-dialog-footer frost-dialog-actions';
+    actions.append(add, stop, close);
+    dialog.append(header, body, actions);
     doc.body.append(dialog);
     function button(text, label, iconPath) {
       const element = doc.createElement('button');

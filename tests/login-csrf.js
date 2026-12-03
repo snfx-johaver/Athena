@@ -133,8 +133,23 @@ async function main() {
     await assert.rejects(disabled.api.signIn('/api/login', credentials), /Allow cookies/);
     assert.equal(disabled.calls.filter(call => call.url === '/api/login').length, 2, 'Retry is bounded');
     const lost = browser({ loseAfterLogin: true });
-    await assert.rejects(lost.api.signIn('/api/login', credentials), /browser did not keep/);
+    await assert.rejects(lost.api.signIn('/api/login', credentials), /no authenticated session was found/);
     assert.equal(lost.calls.filter(call => call.url === '/api/login').length, 1, 'Never replay a successful login');
+
+    await new Promise((resolve, reject) => store.all((error, sessions) => {
+      if (error) return reject(error);
+      const authenticated = Object.entries(sessions).filter(([, value]) => value.authenticated);
+      assert(authenticated.length > 0, 'Expiry control must start with authenticated stored sessions');
+      Promise.all(authenticated.map(([id, value]) => new Promise((done, fail) => {
+        value.createdAt = Date.now() - sessionGuard.MAX_SESSION_AGE_MS - 1000;
+        store.set(id, value, error => error ? fail(error) : done());
+      }))).then(resolve, reject);
+    }));
+    const expired = await normal.request('/api/auth/check');
+    assert.equal(expired.status, 200, 'Absolute expiry returns a verdict, not a destroyed-session dereference');
+    assert.deepEqual(await expired.json(), {
+      authenticated: false, mustChangeCredentials: false, accountScope: null,
+    });
 
     const invalid = browser();
     assert.equal((await invalid.api.signIn('/api/login', { ...credentials, password: 'wrong' })).status, 401);

@@ -2107,7 +2107,7 @@
   async function openPageImagePicker(pageId) {
     const page = getPageData().find(item => item.id === pageId);
     if (!page) return;
-    const { enhanceFrostDialog } = await import('/js/frost/dialogWindow.js?v=2');
+    const { enhanceFrostDialog } = await import('/js/frost/dialogWindow.js?v=3');
     const dialog = document.createElement('dialog');
     dialog.className = 'page-image-dialog';
     const title = 'Menu image - ' + page.label;
@@ -2383,7 +2383,7 @@
       }
 
       // Close modal and scroll to new entry
-      document.getElementById('template-modal').classList.add('hidden');
+      document.getElementById('template-modal').close();
       setTimeout(() => {
         const block = document.getElementById('custom-block-' + id);
         if (block) {

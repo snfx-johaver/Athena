@@ -20,16 +20,16 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=8" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=65" />
-  <link rel="stylesheet" href="/css/writing-assistant.css?v=4" />
+  <link rel="stylesheet" href="/css/admin.css?v=66" />
+  <link rel="stylesheet" href="/css/writing-assistant.css?v=5" />
   <link rel="stylesheet" href="/css/wake-configurator.css?v=6" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=10" />
   <link rel="stylesheet" href="/ui/styles/instance-themes.css?v=3" />
   <link rel="stylesheet" href="/ui/styles/code-rain.css?v=1" />
   <link rel="stylesheet" href="/ui/styles/status-indicators.css?v=3" />
-  <link rel="stylesheet" href="/ui/styles/frost-command-center.css?v=81" />
-  <link rel="stylesheet" href="/ui/styles/frost-widget-controls.css?v=22" />
-  <link rel="stylesheet" href="/ui/styles/frost-dialog.css?v=2" />
+  <link rel="stylesheet" href="/ui/styles/frost-command-center.css?v=82" />
+  <link rel="stylesheet" href="/ui/styles/frost-widget-controls.css?v=23" />
+  <link rel="stylesheet" href="/ui/styles/frost-dialog.css?v=3" />
   <link rel="stylesheet" href="/ui/styles/geocities.css?v=4" />
 </head>
 <body data-instance-title="My Space — {name} Admin">
@@ -2476,16 +2476,16 @@
   <script src="/utils/navigationImages.js?v=1"></script>
   <script src="/utils/postGallery.js?v=1"></script>
   <script src="/utils/socialIcons.js?v=1"></script>
-  <script src="/utils/writingAssistant.js?v=3"></script>
+  <script src="/utils/writingAssistant.js?v=4"></script>
   <script src="/js/embedding-status.js?v=2"></script>
   <script src="/ui/codeRain.js?v=2"></script>
-  <script src="/js/authSession.js?v=2"></script>
+  <script src="/js/authSession.js?v=3"></script>
   <script src="/utils/siteTime.js?v=1"></script>
   <script src="/js/frost/persona.js?v=13"></script>
   <script src="/js/frost/wakeProfiles.js?v=6"></script>
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=3"></script>
-  <script src="/js/admin.js?v=171"></script>
+  <script src="/js/admin.js?v=172"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=1"></script>
@@ -2494,13 +2494,12 @@
   <script src="/js/wake-configurator.js?v=7"></script>
   <script src="/js/instance-presentation.js?v=9"></script>
 
-  <!-- Template Picker Modal — placed outside admin-main to escape stacking context -->
-  <div id="template-modal" class="modal-overlay hidden">
-    <div class="modal">
-      <div class="modal-header">
-        <h3>Add New Page</h3>
+  <dialog id="template-modal" class="frost-dialog template-picker-dialog" aria-labelledby="template-picker-title">
+      <div class="frost-dialog-heading">
+        <h2 id="template-picker-title">Add New Page</h2>
         <button class="modal-close" id="template-modal-close" aria-label="Close template picker">✕</button>
       </div>
+    <div class="frost-dialog-body">
       <div class="form-group">
         <label for="new-page-name">Page Name</label>
         <input type="text" id="new-page-name" name="new-page-name" class="input" placeholder="For example: Services, Portfolio, Resume…" />
@@ -2653,9 +2652,10 @@
         </div>
       </div>
     </div>
-  </div>
-  <script>
-    // Modal controller — outside all stacking contexts
+  </dialog>
+  <script type="module">
+    import { isFrostDialogBackdropClick } from '/js/frost/dialogWindow.js?v=3';
+    // Native modal focus and Escape handling are shared with other site dialogs.
     (function() {
       var modal = document.getElementById('template-modal');
       var btn = document.getElementById('add-page-btn');
@@ -2663,15 +2663,16 @@
       function showModal() {
         var n = document.getElementById('new-page-name');
         if (n) n.value = '';
-        modal.classList.remove('hidden');
+        modal.showModal();
+        if (n) n.focus();
         document.querySelectorAll('.template-card').forEach(function(c) { c.classList.remove('selected'); });
       }
       function hideModal() {
-        modal.classList.add('hidden');
+        modal.close();
       }
       if (btn) btn.addEventListener('click', showModal);
       if (closeBtn) closeBtn.addEventListener('click', hideModal);
-      if (modal) modal.addEventListener('click', function(e) { if (e.target === modal) hideModal(); });
+      if (modal) modal.addEventListener('click', function(e) { if (isFrostDialogBackdropClick(modal, e)) hideModal(); });
     })();
   </script>
 </body>

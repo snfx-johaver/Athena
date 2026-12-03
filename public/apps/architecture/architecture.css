@@ -1069,25 +1069,13 @@
   min-height: 44px; border: 1px solid var(--f-edge); border-radius: 7px; padding: 6px 10px;
   background: var(--f-deep); color: var(--f-cyan); font: inherit; cursor: pointer;
 }
-.arch-component-dialog {
-  box-sizing: border-box; width: min(900px, calc(100vw - 24px)); max-height: calc(100dvh - 32px);
-  padding: 0; color: var(--f-ink); background: var(--f-panel);
-  border: 1px solid var(--f-cyan); border-radius: 16px;
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--f-cyan) 9%, transparent), 0 24px 100px #0008;
-}
-.arch-component-dialog::backdrop { background: #000a; backdrop-filter: blur(6px); }
-.arch-component-dialog header {
-  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; justify-content: space-between;
-  gap: 12px; padding: 12px 20px; background: var(--f-deep); border-bottom: 1px solid var(--f-edge);
-}
-.arch-component-dialog header span { color: var(--f-cyan); letter-spacing: .12em; font-size: max(var(--site-min-font-size), calc(11px * var(--site-font-scale, 1))); }
+.arch-component-dialog { --dialog-width: 56rem; }
 .arch-component-dialog header > div { display: flex; gap: 8px; flex-shrink: 0; }
-.arch-component-body { padding: 20px; }
 .arch-component-body h3 { margin: 0; font-size: calc(24px * var(--site-font-scale, 1)); color: var(--f-cyan); }
 .arch-component-body h4 { margin-top: 22px; }
 .arch-component-body ul { padding-left: 20px; line-height: 1.7; }
 .arch-component-body li + li { margin-top: 10px; }
-.arch-component-dialog footer { padding: 14px 20px; color: var(--f-dim); border-top: 1px solid var(--f-edge); font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1))); }
+.arch-component-dialog footer { color: var(--muted); font-size: max(var(--site-min-font-size), .8rem); }
 .arch-component-dialog button:focus-visible,
 .arch-routing-toolbar select:focus-visible { outline: 2px solid var(--f-cyan); outline-offset: 3px; }
 .arch-routing-facts progress { display: block; width: 100%; height: 7px; margin-top: 8px; accent-color: var(--f-cyan); }

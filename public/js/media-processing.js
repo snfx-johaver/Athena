@@ -133,15 +133,23 @@
           : 'Waiting for current job evidence.'))}</p></article>`;
     }).join('') : '<p class="me-empty">No media jobs. Nothing starts automatically.</p>';
   }
-  function choosePurge() {
+  async function choosePurge() {
+    const { enhanceFrostDialog } = await import('/js/frost/dialogWindow.js?v=3');
     return new Promise(resolve => {
       const dialog = root.document.createElement('dialog');
       dialog.className = 'media-executive mp-cleanup-dialog';
       dialog.setAttribute('aria-label', 'Also purge original backups?');
-      dialog.innerHTML = '<form method="dialog"><h3>Also purge original backups?</h3><p>Yes permanently deletes eligible original backups first. Rollback will be lost. No clears only removable history and preserves every file.</p><button value="yes">Yes, purge backups</button> <button value="no" autofocus>No, keep backups</button> <button value="cancel">Cancel</button></form>';
+      const body = root.document.createElement('div');
+      body.innerHTML = '<p>Yes permanently deletes eligible original backups first. Rollback will be lost. No clears only removable history and preserves every file.</p>';
+      const form = root.document.createElement('form');
+      form.method = 'dialog';
+      form.className = 'frost-dialog-actions';
+      form.innerHTML = '<button value="yes">Yes, purge backups</button> <button value="no" autofocus>No, keep backups</button> <button value="cancel">Cancel</button>';
+      const popup = enhanceFrostDialog(dialog, { title: 'Also purge original backups?', content: body,
+        footer: form, close: () => dialog.close('cancel'), document: root.document });
       dialog.addEventListener('close', () => { const answer = dialog.returnValue; dialog.remove(); resolve(answer); }, { once: true });
       root.document.body.append(dialog);
-      dialog.showModal();
+      popup.show();
     });
   }
   function createController({ fetchImpl = root.fetch.bind(root), confirmImpl = message => root.confirm(message),

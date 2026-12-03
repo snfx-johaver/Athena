@@ -2119,16 +2119,7 @@
 .frost-cc-save-layout { width: 100%; }
 
 .frost-cc-catalog-backdrop {
-  position: fixed;
-  z-index: 20;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  padding: 24px;
-  background: color-mix(in srgb, var(--bg) 64%, transparent);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-  animation: frost-cc-catalog-fade 140ms ease-out;
+  display: contents;
 }
 
 .frost-cc-catalog-backdrop[hidden] {
@@ -2136,42 +2127,14 @@
 }
 
 .frost-cc-catalog {
-  width: min(680px, 100%);
-  max-height: min(760px, calc(100dvh - 48px));
-  overflow: auto;
-  overscroll-behavior: contain;
-  scroll-padding-top: 180px;
-  padding: 20px;
-  border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--border));
-  border-radius: 18px;
-  background: var(--bg);
-  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.42);
-  animation: frost-cc-catalog-enter 160ms ease-out;
-}
-
-@keyframes frost-cc-catalog-fade {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-@keyframes frost-cc-catalog-enter {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: translateY(0); }
+  --dialog-width: 42.5rem;
 }
 
 .frost-cc-catalog-head {
-  position: sticky;
-  z-index: 1;
-  top: -20px;
-  display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  margin: -20px -20px 16px;
-  padding: 18px 20px;
-  border-bottom: 1px solid var(--border);
-  background: var(--bg);
 }
 
 .frost-cc-catalog-search {
@@ -2938,30 +2901,6 @@
   }
   .frost-cc-header-actions::-webkit-scrollbar { display: none; }
   .frost-cc-meters { min-width: max-content; flex-wrap: nowrap; }
-
-  .frost-cc-catalog-backdrop {
-    align-items: end;
-    padding: 0;
-  }
-
-  .frost-cc-catalog {
-    width: 100%;
-    max-height: 100dvh;
-    min-height: min(82dvh, 680px);
-    padding:
-      20px
-      calc(16px + env(safe-area-inset-right, 0px))
-      calc(20px + env(safe-area-inset-bottom, 0px))
-      calc(16px + env(safe-area-inset-left, 0px));
-    border-radius: 18px 18px 0 0;
-  }
-
-  .frost-cc-catalog-head {
-    top: -20px;
-    margin-inline: calc(-16px - env(safe-area-inset-left, 0px));
-    padding-left: calc(16px + env(safe-area-inset-left, 0px));
-    padding-right: calc(16px + env(safe-area-inset-right, 0px));
-  }
 
   .frost-cc-catalog-item {
     grid-template-columns: 1fr;

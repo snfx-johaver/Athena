@@ -38,12 +38,12 @@ export function createMarkdownWorkspaceWidget(options = {}) {
   toolbar.prepend(agents);
   panel.append(title, toolbar, pathLabel, status, list);
 
-  const editor = node('section', 'frost-native-browser frost-markdown-editor');
+  const editor = node('section', 'frost-native-browser frost-markdown-editor frost-popup-surface');
   editor.hidden = true;
   editor.setAttribute('role', 'dialog');
   editor.setAttribute('aria-modal', 'false');
   editor.setAttribute('aria-label', 'Markdown file editor');
-  const header = node('div', 'frost-native-browser-header');
+  const header = node('div', 'frost-native-browser-header frost-dialog-heading');
   header.tabIndex = 0;
   header.setAttribute('aria-label', 'Move editor with arrow keys; resize with Shift and arrow keys');
   const fileTitle = node('h2', '', 'Markdown editor');
@@ -57,7 +57,9 @@ export function createMarkdownWorkspaceWidget(options = {}) {
   const save = button('Save', () => void saveFile(), controls);
   const reload = button('Reload', () => { if (active) void openFile(active.agentId, active.path); }, controls);
   const close = button('Close', () => closeEditor(), header);
-  editor.append(header, controls, editorStatus, textarea);
+  const editorBody = node('div', 'frost-dialog-body frost-markdown-editor-body');
+  editorBody.append(controls, editorStatus, textarea);
+  editor.append(header, editorBody);
   doc.body.appendChild(editor);
 
   let directory = '';

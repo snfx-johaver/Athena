@@ -1,3 +1,5 @@
+import { enhanceFrostDialog } from './dialogWindow.js?v=3';
+
 const NS = 'http://www.w3.org/2000/svg';
 const METRICS = [['cpuPercent', 'CPU'], ['memoryPercent', 'Memory'], ['gpuPercent', 'GPU'],
   ['gpuMemoryPercent', 'VRAM'], ['diskPercent', 'Storage']];
@@ -35,11 +37,9 @@ function openUpdateWarning(device, trigger) {
   const target = safeConsoleUrl(device.consoleUrl);
   if (!target) return;
   const dialog = node('dialog', 'frost-infra-confirm');
-  const title = node('h3', '', `Update ${device.name}?`);
-  title.id = 'frost-infrastructure-update-title';
+  const body = node('div');
   const message = node('p', '', updateWarning(device));
   message.id = 'frost-infrastructure-update-warning';
-  dialog.setAttribute('aria-labelledby', title.id);
   dialog.setAttribute('aria-describedby', message.id);
   const actions = node('div', 'frost-infra-confirm-actions');
   const cancel = node('button', '', 'Cancel');
@@ -52,9 +52,11 @@ function openUpdateWarning(device, trigger) {
   cancel.addEventListener('click', () => dialog.close());
   dialog.addEventListener('close', () => { dialog.remove(); trigger.focus(); }, { once: true });
   actions.append(cancel, proceed);
-  dialog.append(title, message, actions);
+  body.append(message);
+  const popup = enhanceFrostDialog(dialog, { title: `Update ${device.name}?`, content: body,
+    footer: actions, close: () => dialog.close(), document });
   document.body.append(dialog);
-  dialog.showModal();
+  popup.show();
   cancel.focus();
 }
 

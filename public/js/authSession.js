@@ -3,6 +3,45 @@
 
   let csrfPending = null;
   let signInPending = null;
+  let checkPending = null;
+  let sessionRevision = 0;
+
+  function invalidateCheck() {
+    sessionRevision++;
+    checkPending = null;
+  }
+
+  async function readSession() {
+    let response, data;
+    try {
+      response = await fetch('/api/auth/check', { credentials: 'same-origin', cache: 'no-store' });
+      if (response.status === 401) return { authenticated: false, accountScope: null };
+      if (!response.ok) throw new Error('HTTP ' + response.status);
+      data = await response.json();
+      if (!data || typeof data.authenticated !== 'boolean') throw new Error('Invalid response');
+    } catch (error) {
+      throw new Error('Session verification is unavailable (' + error.message + '). Retry when the connection or service recovers.');
+    }
+    return data;
+  }
+
+  function check() {
+    if (checkPending) return checkPending;
+    const revision = sessionRevision;
+    const pending = (async function () {
+      // Do not publish a pre-login response after session regeneration.
+      if (signInPending) await signInPending.catch(function () {});
+      try {
+        const data = await readSession();
+        return revision === sessionRevision ? data : check();
+      } catch (error) {
+        if (revision !== sessionRevision) return check();
+        throw error;
+      }
+    })().finally(function () { if (checkPending === pending) checkPending = null; });
+    checkPending = pending;
+    return pending;
+  }
 
   function csrf() {
     if (csrfPending) return csrfPending;
@@ -52,9 +91,8 @@
         if (data.error === 'Invalid CSRF token') continue;
       }
       if (response.ok && confirmSession) {
-        const check = await fetch('/api/auth/check', { credentials: 'same-origin', cache: 'no-store' });
-        if (!check.ok || !(await check.json()).authenticated) {
-          throw new Error('The browser did not keep the sign-in session. Allow cookies and use the secure site URL.');
+        if (!(await readSession()).authenticated) {
+          throw new Error('Sign-in was accepted, but no authenticated session was found. The session may have expired or been revoked, or the browser may not be sending its cookie.');
         }
       }
       return response;
@@ -95,6 +133,17 @@
   }
 
   window.snfxAuthSession = {
+    check: check,
+    signOut: function () {
+      if (signInPending) return Promise.reject(new Error('Sign-in is already in progress.'));
+      invalidateCheck();
+      signInPending = (async function () {
+        const response = await fetch('/api/logout', { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
+        const data = await response.json();
+        if (!response.ok || data.success !== true) throw new Error(data.error || 'Sign-out could not be confirmed.');
+      })().finally(function () { signInPending = null; invalidateCheck(); });
+      return signInPending;
+    },
     csrf: csrf,
     prepareSignIn: prepareSignIn,
     credential: credential,
@@ -104,6 +153,7 @@
     },
     passkeySignIn: function (username) {
       if (signInPending) return Promise.reject(new Error('Sign-in is already in progress.'));
+      invalidateCheck();
       signInPending = (async function () {
         if (!username) throw new Error('Enter your local username before using a passkey.');
         const response = await submit('/api/auth/passkey/options', { username }, false);
@@ -111,7 +161,7 @@
         if (!response.ok) throw new Error(data.error || 'Could not start passkey sign-in.');
         const assertion = await credential(data.options, false);
         return submit('/api/auth/passkey/verify', { id: data.id, credential: assertion });
-      })().finally(function () { signInPending = null; });
+      })().finally(function () { signInPending = null; invalidateCheck(); });
       return signInPending;
     },
     signIn: function (endpoint, payload) {
@@ -119,7 +169,8 @@
         return Promise.reject(new Error('Unsupported sign-in endpoint.'));
       }
       if (signInPending) return Promise.reject(new Error('Sign-in is already in progress.'));
-      signInPending = submit(endpoint, payload).finally(function () { signInPending = null; });
+      invalidateCheck();
+      signInPending = submit(endpoint, payload).finally(function () { signInPending = null; invalidateCheck(); });
       return signInPending;
     },
   };

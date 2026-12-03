@@ -119,6 +119,17 @@ test('shared editor previews without saving; applies section order, labels and i
   panel.querySelector('button').fire('click');
   const dialog = dom.document.body.querySelector('dialog');
   assert(dialog.open);
+  assert(dialog.classList.contains('frost-dialog'));
+  const body = dialog.querySelector('.frost-dialog-body');
+  const footer = dialog.querySelector('.frost-dialog-footer');
+  assert(body.contains(dialog.querySelector('form')));
+  assert(!body.contains(footer), 'Apply and Cancel must remain outside scrolling content');
+  assert.equal(footer.querySelectorAll('button').find(button => button.textContent === 'Apply').getAttribute('form'),
+    dialog.querySelector('form').id, 'The fixed Apply action still submits the editor form');
+  dialog.querySelector('[aria-label="Minimize window"]').fire('click');
+  assert(body.hidden && footer.hidden);
+  dialog.querySelector('[aria-label="Restore window"]').fire('click');
+  assert(!body.hidden && !footer.hidden);
   const sectionRows = dialog.querySelectorAll('.frost-ha-section-editor');
   sectionRows[0].querySelector('input').checked = false;
   sectionRows[0].querySelector('input').fire('change');
@@ -147,7 +158,11 @@ test('native security DOM displays partial coverage and cannot expose sensitive 
     available: true, state: 'disarmed' }] }, '');
   assert.match(widget.element.textContent, /Partial security coverage/);
   assert.match(widget.element.textContent, /Disarmed does not mean/);
-  assert.equal(widget.element.querySelectorAll('button').length, 0);
+  assert.equal(widget.element.querySelectorAll('button').length, 3);
+  assert(widget.element.querySelectorAll('button').every(button => button.disabled),
+    'Reference alarm controls must not fabricate authorization');
+  assert(widget.element.querySelectorAll('.frost-ha-opening-chip').every(chip => chip.textContent === '?'),
+    'Unknown door/window coverage is never shown as zero');
   widget.clear();
   assert.doesNotMatch(widget.element.textContent, /Alarmdisarmed/);
 });

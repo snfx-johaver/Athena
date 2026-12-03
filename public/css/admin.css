@@ -1804,20 +1804,7 @@ body {
   min-width: 32px;
   min-height: 32px;
 }
-.page-image-dialog {
-  width: min(620px, calc(100vw - 32px));
-  max-height: calc(100dvh - 48px);
-  overflow: auto;
-  padding: 24px;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: var(--bg2);
-  color: var(--text);
-  box-shadow: 0 20px 70px rgba(0, 0, 0, 0.4);
-}
-.page-image-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.65);
-}
+.page-image-dialog { --dialog-width: 38.75rem; }
 .page-image-dialog h3 { margin-top: 0; }
 .page-image-options {
   display: grid;
@@ -2800,22 +2787,7 @@ input:checked + .toggle-slider--auth {
   display: none;
 }
 
-.modal {
-  background: var(--bg2);
-  border: 1px solid var(--border);
-  border-radius: 16px;
-  padding: 28px;
-  width: 100%;
-  max-width: 640px;
-  max-height: 85vh;
-  overflow-y: auto;
-  animation: modalIn 0.2s ease;
-}
-
-@keyframes modalIn {
-  from { opacity: 0; transform: scale(0.95) translateY(10px); }
-  to { opacity: 1; transform: scale(1) translateY(0); }
-}
+.template-picker-dialog { --dialog-width: 40rem; }
 
 .modal-header {
   display: flex;

@@ -23,6 +23,14 @@ generic service proxy. Athena owns authentication, module admission, rendering,
 presentation settings and bounded server projections. Neither Companion pairing
 nor the module switch changes native MCP authorization.
 
+Companion source and installation instructions are maintained separately in
+[ATHENA Companion](https://github.com/snfx-johaver/athena-companion).
+Version 0.0.1 includes automatic scene matching for selected rooms/light groups using
+verified light targets, with optional manual additions and exclusions. Existing
+installations must save **Lights and scenes** with automatic matching enabled
+to opt in; unsafe or unverifiable scenes remain unavailable. This is a separate
+HA integration update, not part of an Athena app update.
+
 **OpenClaw stays stock and independently updateable.** This implementation
 does not patch/fork/vendor its core, alter its installed package or image, or
 copy its execution logic into Athena. Native integrations use supported
@@ -108,6 +116,17 @@ Candidate discovery is not authorization: verify suggested mappings and
 explicitly confirm ambiguous electrical roles, sign directions and measurement
 boundaries. Vehicle location is separately selected; absence of a tracker is
 not permission to find another one.
+
+With Companion 0.0.2 or later, the native vehicle form
+also accepts an optional `/local/...` raster picture. This is a Companion update,
+not an Athena-only setting; older installations continue without a picture.
+Choose non-sensitive artwork: Home Assistant's own `/local` route may publicly
+serve files from `www`. Companion publishes only an opaque `vehicle.image`
+capability, never that path. Athena fetches the configured PNG/JPEG/WebP/GIF
+through its authenticated same-origin image route with the current exposure
+revision, a 5 MiB limit and private/no-store caching. Missing or unsafe images
+show an image error, not invented vehicle state. HA `image` entities and
+provider `entity_picture` URLs are not supported by this contract.
 
 Legacy Home Assistant widget telemetry uses Athena's configured shared MCP
 servers, including their own credentials, when no dedicated widget endpoint is

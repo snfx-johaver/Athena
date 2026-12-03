@@ -30,12 +30,7 @@
 .frost-infra-resource[data-available="false"] { opacity: .5; }
 .frost-infra-status { display: flex; justify-content: space-between; gap: 6px; }
 .frost-infra-status:empty { display: none; }
-.frost-infra-confirm {
-  width: min(420px, calc(100vw - 32px)); padding: 22px; border: 1px solid var(--border);
-  border-radius: 16px; background: var(--bg); color: var(--text);
-}
-.frost-infra-confirm::backdrop { background: rgb(0 0 0 / .6); }
-.frost-infra-confirm h3 { margin-top: 0; }
+.frost-infra-confirm { --dialog-width: 30rem; }
 .frost-infra-confirm p { color: var(--muted); line-height: 1.6; }
 .frost-infra-confirm-actions { display: flex; justify-content: flex-end; gap: 12px; }
 .frost-infra-confirm-actions :is(a, button) {

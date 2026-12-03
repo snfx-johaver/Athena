@@ -679,7 +679,7 @@ async function main() {
         classList: { toggle() {}, add() {}, remove() {} },
       });
       const heading = {};
-      const panel = { dataset: {}, querySelector: () => heading, querySelectorAll: () => [], remove() { this.placement = null; } };
+      const panel = { isConnected: true, dataset: {}, querySelector: () => heading, querySelectorAll: () => [], remove() { this.placement = null; } };
       const controls = { left: {}, right: {} };
       const local = storage();
       const gate = deferred();
@@ -714,7 +714,7 @@ async function main() {
         function refreshAgentTasks() {}
         const modes = { mode: 'command-center' };
         const columnStatus = node(), catalogButton = node(), catalogLabel = node(), catalogStatus = node();
-        const catalogDialog = { insertBefore() {} }, catalogBackdrop = { hidden: true };
+        const catalogDialog = { insertBefore() {} }, catalogBody = { insertBefore() {} }, catalogBackdrop = { hidden: true };
         const columnSettings = { querySelector: selector => controls[selector.includes('"left"') ? 'left' : 'right'] };
         const widgetRegistry = new Map([['clock', panel]]);
         const layoutPicker = node(), layoutButton = node(), layoutMenu = node();
@@ -775,6 +775,10 @@ async function main() {
       assert.deepEqual(ui.widgets, { ...second.widgets, 'unifi-cameras': defaultCamera });
       assert.equal(panel.placement.rail, 'right');
       assert.equal(pool.rows.get('admin:11').revision, 100);
+      panel.isConnected = false;
+      const before = ui.widgets;
+      events['snfx-auth']({ detail: { authenticated: true, accountScope: widgetAccountScope('admin:11') } });
+      assert.strictEqual(ui.widgets, before, 'A disposed surface cannot restore an old account on later sign-in');
     });
   } finally {
     console.warn = warn;

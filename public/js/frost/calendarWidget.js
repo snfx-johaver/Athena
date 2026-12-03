@@ -1,6 +1,6 @@
 import { assistantText } from './identity.js?v=4';
 import { widgetIconButton } from './widgetIcons.js?v=6';
-import { enhanceFrostDialog } from './dialogWindow.js?v=2';
+import { enhanceFrostDialog } from './dialogWindow.js?v=3';
 import './calendarConfig.js?v=5';
 
 export function calendarPresentationIntent(text) {

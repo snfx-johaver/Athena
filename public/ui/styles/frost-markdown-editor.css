@@ -32,6 +32,7 @@
   box-sizing: border-box;
 }
 .frost-markdown-editor[hidden] { display: none; }
+.frost-markdown-editor-body { display: flex; flex-direction: column; }
 .frost-markdown-editor h2 { font-size: 1rem; overflow-wrap: anywhere; min-width: 0; }
 .frost-markdown-editor .frost-native-browser-header { flex: 0 0 auto; }
 .frost-markdown-status { flex: 0 0 auto; margin-block: .5rem; font-size: max(var(--site-min-font-size), .85rem); overflow-wrap: anywhere; }

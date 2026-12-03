@@ -298,6 +298,8 @@ test('browser factory executes authenticated edits, selection, undo and synchron
         add: name => classes.add(name),
       },
       setAttribute() {}, focus() {}, dispatchEvent() {},
+      showModal() { this.open = true; },
+      close() { this.open = false; this.listeners.close?.(); },
       appendChild(child) { this.children.push(child); },
       insertBefore(child) { this.children.push(child); },
       addEventListener(type, callback) { this.listeners[type] = callback; },
@@ -320,9 +322,11 @@ test('browser factory executes authenticated edits, selection, undo and synchron
     setRangeText(text, start, end) { this.value = this.value.slice(0, start) + text + this.value.slice(end); } });
   const attachment = context.snfxWritingAssistant.attachTextControl(element);
   const [trigger, panel] = attachment.host.children;
-  const [, , , actions, status] = panel.children;
+  const [, body, actions] = panel.children;
+  const [, , , status] = body.children;
   const [apply, insert, undo] = actions.children;
   trigger.listeners.click();
+  assert.equal(panel.open, true, 'Writing uses a native modal instead of an overflowing field-relative panel');
   apply.listeners.click();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(calls.length, 1);
@@ -342,6 +346,8 @@ test('browser factory executes authenticated edits, selection, undo and synchron
   assert.equal(apply.disabled, false);
   assert.equal(insert.disabled, false);
   assert.equal(status.textContent, 'Synthetic transport unavailable');
+  panel.close();
+  assert.equal(panel.open, false);
   const rich = node();
   rich.innerText = 'before SELECT after';
   rich.contains = () => true;
@@ -381,7 +387,7 @@ test('all supported editor families are wired idempotently with accessible contr
 test('assets, model copy, supported surfaces, and exclusions are documented', () => {
   for (const html of [adminHtml, publicHtml]) {
     assert(Number(html.match(/<link rel="stylesheet" href="\/css\/writing-assistant\.css\?v=(\d+)"/)?.[1]) >= 2);
-    assert(html.includes('/utils/writingAssistant.js?v=3'));
+    assert(Number(html.match(/\/utils\/writingAssistant\.js\?v=(\d+)/)?.[1]) >= 4);
   }
   const adminVersion = adminHtml.match(/\/js\/admin\.js\?v=(\d+)/);
   assert(adminVersion && Number(adminVersion[1]) >= 90);
