@@ -10,6 +10,7 @@ const frost = read('public/js/frost/Frost.js');
 const homeWidget = read('public/js/frost/homeAssistantWidget.js');
 const visualWidgets = read('public/js/frost/visualWidgets.js');
 const requestFlow = read('public/js/frost/requestFlowWidget.js');
+const graphExplorer = read('public/apps/architecture/graph-explorer.js');
 const widgetContext = read('public/js/frost/widgetContext.js');
 const widgetCoordinator = read('public/js/frost/widgetCoordinator.js');
 const nativeActivitySource = read('public/js/frost/nativeActivity.js').replace(/^export /gm, '');
@@ -422,11 +423,17 @@ check('Stack Pulse is the only operations card for site, services and vitals', (
   assert.doesNotMatch(frost, /pulsePanel\.dataset\.widgetReady = 'false'/);
 });
 
-check('system routing, request flow and Curator are independent visual widgets', () => {
-  for (const id of ['routing-flow', 'request-flow', 'curator-galaxy']) {
+check('routing, graph exploration, request flow and Curator are independent visual widgets', () => {
+  for (const id of ['routing-flow', 'graph-explorer', 'request-flow', 'curator-galaxy']) {
     assert.match(widgetCatalog, new RegExp(`id: '${id}'[^]*?defaultEnabled: true`));
     assert.match(visualWidgets, new RegExp(`'${id}'`));
   }
+  assert.match(graphExplorer, /root\.mountFrostGraphExplorerWidget = async function/);
+  assert.match(graphExplorer, /mount\(host, \{ compact: true, signal \}\)/);
+  assert.match(graphExplorer, /root\.mountArchitectureGraphExplorer = mount/);
+  assert.match(server, /normalizeWidgetIdsForCatalog\(widgetSettings\.enabled, widgetSettings\.widgetCatalogVersion\)/);
+  assert.match(server, /widgetCatalogVersion: WIDGET_CATALOG_VERSION/);
+  assert.match(widgetContext, /\['graph-explorer', 'Graph Explorer'/);
   assert.match(visualWidgets, /new AbortController\(\)/);
   assert.match(visualWidgets, /setTimeout\(\(\) => controller\.abort/);
   assert.match(visualWidgets, /card\.view\?\.destroy\(\)/);
@@ -637,6 +644,7 @@ check('every catalogue widget has an executable natural-language context', () =>
     'unifi-cameras': 'show cameras',
     'markdown-workspace': 'show the OpenClaw Markdown widget',
     spotify: 'show the Spotify widget',
+    'graph-explorer': 'show the Graph Explorer widget',
     'routing-flow': 'show the system routing map',
     'request-flow': 'show the AI request flow',
     'curator-galaxy': 'show the Plex movie galaxy',

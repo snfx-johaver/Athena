@@ -1605,6 +1605,8 @@ snfx-online/
     instanceSettingsRepository.js Instance settings repository
     instanceThemes.js         Instance theme profiles
     keeperExtensions.js       Keeper graph and vector extensions
+    keeperGraphExplorer.js    Bounded private graph exploration
+    keeperGraphSyncService.js Scheduled Keeper graph projection synchronization
     keeperInventory.js        Keeper inventory
     keeperInventorySources.js Keeper inventory sources
     keeperKnowledge.js        Keeper knowledge
@@ -1776,6 +1778,7 @@ snfx-online/
     browserTaskUrl.js         Shared browser destination normalization and input errors
     widgetCatalog.js          Canonical widget catalogue and saved availability
     widgetData.js             Truthful NAS, GitHub, Home Assistant and section metrics
+    infrastructureDevices.js Configurable NAS and UniFi resource and update evidence
     widgetLayout.js           Account-owned widget layouts and revision-checked saves
     controlWidgetModels.js    Evidence-backed dashboard projections and shared settings validation
     controlWidgets.js         Authenticated control-widget adapters, freshness and awareness persistence
@@ -2039,6 +2042,7 @@ snfx-online/
     instance-settings-persistence.js Instance settings migration and persistence
     keeper-composed-acceptance.js Disposable composed Keeper integration
     keeper-extensions.js    Keeper graph/vector contracts
+    keeper-graph-sync.js    Keeper graph synchronization lifecycle controls
     keeper-image-compatibility.js Disposable database image compatibility
     keeper-inventory-sources.js Keeper inventory source controls
     keeper-inventory.js     Keeper inventory contracts
@@ -2116,6 +2120,7 @@ snfx-online/
     frost-agent-widgets.js    Per-agent metrics, freshness, lifecycle and Grid navigation
     control-widgets.js        Native control evidence, freshness, caching and unavailable-source contracts
     control-widgets-browser.cjs Disposable Frost dashboard, light/dark controls and Browser form acceptance
+    infrastructure-devices.js NAS and UniFi device configuration, telemetry and update controls
     home-assistant-widget.js  Exact HA entities, unavailable counts and fresh-read regression
     home-automation-config.js Encrypted Companion configuration, origins and serialized persistence
     home-automation-backend.js Semantic projections, strict controls and module settings ownership

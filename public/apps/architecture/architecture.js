@@ -1742,6 +1742,10 @@
   }
 
   function renderTabContent(panel, tab, model = state) {
+    if (typeof panel.__graphExplorerCleanup === 'function') {
+      panel.__graphExplorerCleanup();
+      delete panel.__graphExplorerCleanup;
+    }
     // Keep the live viewer (camera, HUD and modal) while replacing snapshot documentation.
     const viewer = tab.id === 'flow' && panel.dataset.archTab === 'flow'
       ? panel.querySelector('.arch-routing') : null;
@@ -1769,6 +1773,14 @@
     paintExecutive(panel, model);
     const actions = panel.querySelector('[data-architecture-actions]');
     if (actions && window.mountArchitectureActions) window.mountArchitectureActions(actions);
+    const graphExplorer = panel.querySelector('[data-architecture-graph-explorer]');
+    if (graphExplorer) {
+      if (typeof window.mountArchitectureGraphExplorer === 'function') {
+        panel.__graphExplorerCleanup = window.mountArchitectureGraphExplorer(graphExplorer);
+      } else {
+        graphExplorer.innerHTML = '<p class="arch-error" role="alert">Graph Explorer could not load. Refresh the page and try again.</p>';
+      }
+    }
   }
 
   function paintTab(host) {

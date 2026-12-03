@@ -644,7 +644,17 @@ async function main() {
 
   check('routing is second without a redundant framework tab', () => {
     assert.deepStrictEqual(topology.TABS.map(tab => tab.id),
-      ['now', 'flow', 'actions', 'ollama', 'agent-fabric', 'evidence']);
+      ['now', 'flow', 'graph-explorer', 'actions', 'ollama', 'agent-fabric', 'evidence']);
+  });
+
+  check('Graph Explorer synchronization is governed by Architecture, not its optional Frost widget', () => {
+    const source = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+    const start = source.indexOf('keeperGraphSync = createKeeperGraphSyncService({');
+    const end = source.indexOf('\n  });', start);
+    assert.ok(start >= 0 && end > start);
+    const wiring = source.slice(start, end);
+    assert.match(wiring, /enabled:\s*\(\)\s*=>\s*productModules\.isEnabled\('architecture'\)/);
+    assert.doesNotMatch(wiring, /frostEnabledWidgetIds/);
   });
 
   check('saved fabric and constraints become one executive view without repeating shipped limits', () => {
@@ -2202,14 +2212,14 @@ async function main() {
       'the tab row is not exposed as a named navigation menu');
     assert.ok(/class="arch-tab-icon"/.test(renderer),
       'the menu items do not render their icons');
-    assert.ok((topology.match(/icon:\s*'/g) || []).length === 6,
+    assert.ok((topology.match(/icon:\s*'/g) || []).length === 7,
       'not every architecture view declares an icon');
     assert.ok(/class="arch-expand-all"/.test(renderer)
       && /function toggleAllSections\(host\)/.test(renderer),
     'the menu has no shared expand/collapse control');
     assert.ok(/Collapse all sections/.test(renderer) && /Expand all sections/.test(renderer),
       'the icon control does not expose its changing action accessibly');
-    assert.ok(/\.arch-tabstrip\s*\{[^}]*grid-template-columns:\s*repeat\(6/.test(styles),
+    assert.ok(/\.arch-tabstrip\s*\{[^}]*grid-template-columns:\s*repeat\(7/.test(styles),
       'the architecture menu is not visually grouped into equal menu choices');
   });
 

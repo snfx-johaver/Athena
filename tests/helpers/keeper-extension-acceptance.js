@@ -5,6 +5,7 @@ const { randomUUID } = require('node:crypto');
 const { createKeeperRepository } = require('../../migrate/keeperRepository');
 const { applyKeeperMigration, applyKeeperExtensionsMigration } = require('../../migrate/keeperMigration');
 const { createKeeperExtensions, ensureAgeLoaded, graphName } = require('../../lib/keeperExtensions');
+const { createKeeperGraphExplorer } = require('../../lib/keeperGraphExplorer');
 const { write, verify } = require('../../scripts/keeper-native-import');
 
 async function runKeeperExtensionAcceptance(pool) {
@@ -63,6 +64,52 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.match(capabilities.semantic.version, /^0\.8\.[1-9]\d*$/);
     assert.equal(capabilities.semantic.provider.dimensions, 3);
     assert.notEqual(graphName(owner), graphName(other));
+  });
+  await check('Graph Explorer reads a synchronized private AGE projection and reflects retractions', async () => {
+    const scope = 'fixture-explorer-' + randomUUID();
+    const isolated = 'fixture-explorer-other-' + randomUUID();
+    const first = await entity(scope, 'Explorer alpha');
+    const second = await entity(scope, 'Explorer beta');
+    const stranger = await entity(isolated, 'Explorer private');
+    const edge = await repository.writeObservation(scope, observation(first.id, {
+      kind: 'relationship', target_id: second.id, predicate: 'depends_on',
+    }));
+    const explorer = createKeeperGraphExplorer(pool, { requireGraph: service.requireGraph });
+
+    const absent = await explorer.overview(scope);
+    assert.equal(absent.status, 'empty');
+    assert.equal(absent.sync.status, 'uninitialized');
+    await service.syncGraph(scope);
+    const overview = await explorer.overview(scope);
+    assert.deepEqual(overview.counts, { entities: 2, relationships: 1 });
+    assert.equal(overview.sync.status, 'current');
+    assert.equal(overview.timestamp_coverage.timestamped, 1);
+    assert.equal(overview.provenance_coverage.sourced, 1);
+    assert.equal((await explorer.health(scope)).status, 'healthy');
+
+    const universe = await explorer.universe(scope, { limit: 1 });
+    assert.equal(universe.nodes.length, 1);
+    assert.equal(universe.truncated, true);
+    assert.deepEqual((await explorer.search(scope, { query: 'alpha' })).results.map(item => item.id), [first.id]);
+    assert.deepEqual((await explorer.search(scope, { query: 'private' })).results, []);
+    assert.equal((await explorer.neighborhood(scope, { entity_id: first.id })).relationships[0].observation_id, edge.id);
+    const paths = await explorer.paths(scope, { start_id: first.id, end_id: second.id, direction: 'outgoing' });
+    assert.deepEqual(paths.paths[0].entities, [first.id, second.id]);
+    assert.deepEqual(paths.paths[0].relationships, [edge.id]);
+    assert.equal((await explorer.timeline(scope)).events[0].observation_id, edge.id);
+    const provenance = await explorer.provenance(scope, { observation_id: edge.id });
+    assert.equal(provenance.records[0].source_key, source.key);
+    await assert.rejects(explorer.neighborhood(scope, { entity_id: stranger.id }), /Entity not found/);
+    await assert.rejects(explorer.universe(scope, { limit: 101 }), /limit/);
+
+    await repository.writeObservation(scope, observation(first.id, {
+      id: edge.id, expected_revision: 1, kind: 'relationship', target_id: second.id,
+      predicate: 'depends_on', status: 'retracted', reason: 'Fixture withdrawal',
+    }));
+    await service.syncGraph(scope);
+    assert.equal((await explorer.overview(scope)).counts.relationships, 0);
+    assert.deepEqual((await explorer.paths(scope, { start_id: first.id, end_id: second.id })).paths, []);
+    assert.equal((await explorer.timeline(scope)).available, false);
   });
   await check('inventory import verifies explicit location edges in AGE and indexes all five revisions', async () => {
     const scope = 'fixture-import-' + randomUUID();

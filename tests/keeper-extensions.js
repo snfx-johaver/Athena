@@ -39,6 +39,7 @@ async function main() {
     await assert.rejects(applyKeeperExtensionsMigration(pool), /operator-installed/);
     const id = '00000000-0000-4000-8000-000000000001';
     await assert.rejects(extensions.traverse('fixture', { entity_id: id }), /graph unavailable/);
+    await assert.rejects(extensions.syncGraph('fixture'), /graph unavailable/);
     await assert.rejects(extensions.index('fixture', { observation_ids: [id] }), /semantic unavailable/);
     await assert.rejects(extensions.search('fixture', { query: 'fixture' }), /semantic unavailable/);
     assert.notEqual(graphName('fixture'), graphName('another-fixture'));

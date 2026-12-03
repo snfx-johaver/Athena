@@ -66,7 +66,8 @@ async function main() {
       await applyKeeperMigration(pool);
       assert.deepEqual(await repository.status(), { ready: true, schema_version: 2 });
       const tables = await db.query("SELECT tablename FROM pg_tables WHERE schemaname='keeper'");
-      assert.equal(tables.rows.length, 10);
+      assert.equal(tables.rows.length, 11);
+      assert(tables.rows.some(row => row.tablename === 'graph_sync_state'));
     });
     await check('explicit identities resolve one entity without fuzzy name merges', async () => {
       const input = entityInput('Test service', 'service-1');
@@ -313,6 +314,7 @@ async function main() {
       assert.equal(unavailable.data.semantic.available, false);
       for (const [url, payload] of [
         ['/graph/traverse', { entity_id: entity.id }],
+        ['/graph-explorer/neighborhood', { entity_id: entity.id }],
         ['/semantic/index', { observation_ids: [fact.id] }],
         ['/semantic/search', { query: 'north' }],
       ]) {
@@ -322,6 +324,9 @@ async function main() {
         assert.equal(result.status, 503);
         assert.match(result.data.error, /unavailable/);
       }
+      assert.equal((await api('/graph-explorer/overview')).status, 503);
+      assert.equal((await api('/graph-explorer/health')).status, 503);
+      assert.equal((await api('/graph-explorer/universe', { method: 'POST', body: { owner: other } })).status, 400);
       const vocabulary = await api('/ontology');
       assert.equal(vocabulary.status, 200);
       assert(vocabulary.data.concepts.length >= 8);
