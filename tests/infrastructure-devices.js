@@ -6,7 +6,8 @@ const path = require('node:path');
 const { test } = require('node:test');
 const vm = require('node:vm');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
-const { deviceSettings, publicSettings, createInfrastructureDevices, requestJson, nativeDevice, updateReading } = require('../lib/infrastructureDevices');
+const { deviceSettings, publicSettings, createInfrastructureDevices, requestJson,
+  nativeDreamWalls, nativeDevice, updateReading } = require('../lib/infrastructureDevices');
 
 const now = Date.now();
 const at = new Date(now).toISOString();
@@ -126,6 +127,35 @@ test('direct Unraid and DSM use bounded read-only requests, real zeroes and no s
   assert.equal(calls.length, 4, '45-second cache avoids repeated DSM login sessions');
 });
 
+test('direct NAS update links follow the current device origin unless explicitly overridden', async () => {
+  const first = configure([device({ consoleUrl: '' })]);
+  assert.equal(first[0].consoleUrl, '', 'An inherited origin is not copied into the saved settings');
+  const changed = deviceSettings([device({ apiUrl: 'https://replacement.invalid/?private=example#session', consoleUrl: '' })],
+    first, { encrypt: value => 'encrypted:' + value });
+  const explicit = configure([device({ id: 'custom', consoleUrl: 'https://updates.invalid/os' })]);
+  const synology = configure([device({ id: 'dsm', name: 'Backups', type: 'synology', source: 'synology-api',
+    apiUrl: 'https://dsm.invalid/', consoleUrl: '', token: '', username: 'fixture', password: 'fixture' })]);
+  const adapter = configure([device({ id: 'adapter', source: 'metrics-json',
+    apiUrl: 'https://metrics.invalid/', consoleUrl: '' })]);
+  const fetchImpl = async (target, options) => {
+    if (String(target).endsWith('/graphql')) {
+      return response({ data: { metrics: { cpu: { percentTotal: 2 }, memory: { percentTotal: 4 } } } });
+    }
+    if (String(target).endsWith('/webapi/entry.cgi')) {
+      const method = new URLSearchParams(options.body).get('method');
+      return response(method === 'login' ? { success: true, data: { sid: 'fixture' } }
+        : method === 'logout' ? { success: true }
+          : { success: true, data: { cpu: { user_load: 1, system_load: 1 }, memory: { real_usage: 4 } } });
+    }
+    return response({ checkedAt: at, cpuPercent: 5 });
+  };
+  const result = await service([...changed, ...explicit, ...synology, ...adapter], { fetchImpl }).snapshot();
+  assert.deepEqual(result.map(item => item.consoleUrl),
+    ['https://replacement.invalid/', 'https://updates.invalid/os', 'https://dsm.invalid/', '']);
+  assert(result.every(item => !item.error));
+  assert(result.every(item => item.update.state === 'unknown'));
+});
+
 test('adapter and native failures remain unavailable, never healthy zeroes or known-current firmware', async () => {
   const devices = configure([device({ source: 'metrics-json' })]);
   const observedAt = new Date(now - 60000).toISOString();
@@ -204,7 +234,54 @@ test('Dream Wall reuses exact, complete native device evidence and excludes sens
   assert.throws(() => nativeDevice(receipt, id, now), /evidence/);
 });
 
-test('device DOM preserves names and rings, records only actual samples and warns before leaving for an updater', () => {
+test('Dream Wall discovery and settings preserve opaque native IDs through telemetry reads', async () => {
+  const uuid = '12345678-9abc-4def-8123-456789abcdef';
+  const legacyId = 'a'.repeat(24);
+  const longId = 'x'.repeat(160);
+  const items = [uuid, legacyId, longId].map((id, index) => ({
+    _id: id, name: `Gateway ${index}`, model: 'UDW', adopted: true, state: 1, uptime: 123,
+  }));
+  items.push({ _id: 'switch', name: 'Switch', model: 'USW', adopted: true, state: 1 });
+  items.push({ _id: 'x'.repeat(161), name: 'Too long', model: 'UDW' });
+  items.push({ _id: 'invalid\nid', name: 'Invalid', model: 'UDW' });
+  const receipt = { ok: true, toolName: 'unifi_network__read', output: { structuredContent: {
+    source: 'unifi-direct', domain: 'network', operation: 'devices', observedAt: at,
+    data: { count: items.length, items, truncated: false },
+  } } };
+
+  const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const start = source.indexOf("app.get('/api/admin/frost/infrastructure/unifi',");
+  const end = source.indexOf('\n});', start);
+  assert(start >= 0 && end > start);
+  let handler;
+  const context = vm.createContext({
+    app: { get: (_url, ...handlers) => { handler = handlers.at(-1); } },
+    requireAuth() {}, require: () => ({ callNative: async () => receipt }),
+    infrastructureDreamWalls: nativeDreamWalls, getGatewayEnv: () => ({}), DATA_DIR: '',
+    logger: { warn() {} },
+  });
+  vm.runInContext(source.slice(start, end + 4), context);
+  const reply = { set() {}, status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; } };
+  await handler({}, reply);
+  assert.deepEqual(Array.from(reply.body.devices, item => item.id), [uuid, legacyId, longId]);
+
+  for (const id of [uuid, legacyId, longId]) {
+    const config = configure([device({ type: 'dream-wall', source: 'unifi-native', apiUrl: '', token: '', deviceId: id })]);
+    assert.equal(config[0].deviceId, id);
+    const [result] = await service(config, { callNative: async () => receipt }).snapshot();
+    assert.equal(result.uptimeSeconds, 123);
+    assert.equal(result.error, '');
+  }
+  for (const id of ['', ' leading-space', 'trailing-space ', 'invalid\nid', 'x'.repeat(161), 123]) {
+    assert.throws(() => configure([device({ type: 'dream-wall', source: 'unifi-native', apiUrl: '', token: '', deviceId: id })]),
+      /exact native Dream Wall/);
+  }
+  assert.throws(() => nativeDevice(receipt, 'switch', now), /not connected/);
+  items[0].adopted = false;
+  assert.throws(() => nativeDevice(receipt, uuid, now), /not connected/);
+});
+
+test('device DOM preserves animated rings without history lines and warns before leaving for an updater', () => {
   const dom = fixtureDom();
   const { createInfrastructureRenderer, safeConsoleUrl } = browser(dom.document);
   const root = dom.document.createElement('div');
@@ -219,21 +296,21 @@ test('device DOM preserves names and rings, records only actual samples and warn
   assert.match(root.textContent, /ArchiveUnraid/);
   const ring = root.querySelector('[class="frost-infra-arc"]');
   assert.equal(ring.style.strokeDashoffset, '100');
-  const history = root.querySelector('[class="frost-infra-history"]').querySelector('path');
-  assert.equal(history.getAttribute('d'), '', 'One reading is not a fabricated history');
+  assert.equal(root.querySelector('.frost-infra-history'), null);
   render({ devices: [first] });
   assert.equal(attachments, 1, 'A refresh must not reattach the card and cancel its CSS transitions');
   assert.equal(root.querySelector('[class="frost-infra-arc"]'), ring, 'Existing ring nodes interpolate between measured values');
-  assert.equal(history.getAttribute('d'), '');
   render({ devices: [{ ...first, cpuPercent: 20, checkedAt: new Date(now + 1000).toISOString() }] });
   assert.equal(ring.style.strokeDashoffset, '80');
-  assert.match(history.getAttribute('d'), /^M0,21 L100,17$/);
+  assert.equal(root.querySelector('.frost-infra-history'), null);
   const update = root.querySelector('.frost-infra-update');
   update.fire('click');
   const dialog = dom.document.body.querySelector('dialog');
   assert(dialog.open);
   assert.match(dialog.textContent, /NAS may reboot/);
   assert.match(dialog.textContent, /Nothing is installed by Athena/);
+  assert.match(dialog.textContent, /device console/);
+  assert.equal(dialog.querySelector('a').textContent, 'Open device page');
   assert.equal(dialog.querySelector('a').href, first.consoleUrl);
   assert.equal(dialog.querySelector('a').rel, 'noopener noreferrer');
   assert.equal(dom.document.activeElement.textContent, 'Cancel');
@@ -286,4 +363,30 @@ test('Admin setup loads, renames, saves and removes devices through its independ
   save.fire('click');
   await settle();
   assert.deepEqual(JSON.parse(requests[2].options.body), { devices: [] });
+});
+
+test('Admin setup identifies the existing UniFi connection without asking for device credentials', async () => {
+  const dom = fixtureDom();
+  const create = dom.document.createElement;
+  dom.document.createElement = tag => {
+    const item = create(tag);
+    Object.defineProperty(item, 'parentElement', { get() { return this.parent; } });
+    return item;
+  };
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'infrastructureAdmin.js'), 'utf8');
+  const { mountInfrastructureAdmin } = new Function('document', 'fetch', 'crypto', source.replace(/^export /gm, '')
+    + '\nreturn { mountInfrastructureAdmin };')(dom.document, async () => response({ devices: [] }),
+    { randomUUID: () => 'new-device' });
+  const root = dom.document.createElement('div');
+  await mountInfrastructureAdmin(root, async () => ({}));
+  root.querySelectorAll('button').find(button => button.textContent === 'Add device').fire('click');
+  const inputFor = label => root.querySelectorAll('label').find(item => item.textContent === label).parent;
+  const type = inputFor('Device type').querySelector('select');
+  type.value = 'dream-wall';
+  type.fire('change');
+  assert.match(root.textContent, /Uses the UniFi connection already configured in Admin/);
+  assert.equal(inputFor('DSM username').hidden, true);
+  assert.equal(inputFor('DSM password (blank keeps saved)').hidden, true);
+  assert.equal(inputFor('Unraid API key / adapter bearer token (blank keeps saved)').hidden, true);
+  assert.equal(root.querySelectorAll('button').find(button => button.textContent === 'Find Dream Wall').hidden, false);
 });

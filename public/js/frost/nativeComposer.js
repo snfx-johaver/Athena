@@ -19,7 +19,8 @@
     const stop = panel.querySelector('.frost-stop-response');
     const original = { placeholder: input.placeholder, sendText: send.textContent,
       sendLabel: send.getAttribute('aria-label'), sendHtml: send.innerHTML,
-      stopText: stop.textContent, stopHtml: stop.innerHTML };
+      stopText: stop.textContent, stopHtml: stop.innerHTML,
+      modelHidden: modelSelect.hidden, modelSize: modelSelect.getAttribute('size') };
     const policy = win.SNFXNativeAttachments;
     const positions = [input, modelSelect, modelRow, micRow, send, stop].map(node => ({
       node, parent: node.parentNode, next: node.nextSibling,
@@ -86,6 +87,15 @@
     manual.title = 'Choose a model for this conversation';
     const modelPicker = doc.createElement('div');
     modelPicker.className = 'frost-model-picker';
+    const modelTrigger = doc.createElement('button');
+    modelTrigger.type = 'button';
+    modelTrigger.className = 'frost-model-trigger';
+    modelTrigger.setAttribute('aria-label', 'Conversation model');
+    modelTrigger.setAttribute('aria-haspopup', 'listbox');
+    modelTrigger.setAttribute('aria-expanded', 'false');
+    modelSelect.id ||= 'frost-model-list-' + ++menuSequence;
+    modelTrigger.setAttribute('aria-controls', modelSelect.id);
+    modelPicker.append(modelTrigger);
     modelSwitch.append(auto, manual, modelPicker);
     const singleModel = doc.createElement('span');
     singleModel.className = 'frost-single-model';
@@ -157,6 +167,10 @@
       modelSwitch.setAttribute('data-selection', isManual ? 'manual' : 'auto');
       auto.disabled = busy || modelSelect.disabled;
       manual.disabled = busy || modelSelect.disabled || !available.length;
+      modelTrigger.disabled = busy || modelSelect.disabled || !available.length;
+      modelTrigger.textContent = selected?.textContent || 'Choose a model';
+      modelTrigger.title = modelContext.error || selected?.title || 'Choose a model for this conversation';
+      if (modelTrigger.disabled || !isManual) closeModelPicker();
       for (const option of options) if (!option.value) option.hidden = enabled;
       modelPicker.hidden = !isManual;
       manual.hidden = isManual;
@@ -179,6 +193,36 @@
       syncModels();
       modelSelect.dispatchEvent(new win.Event('change', { bubbles: true }));
     }
+    function closeModelPicker(restoreFocus = false) {
+      modelSelect.hidden = true;
+      modelTrigger.setAttribute('aria-expanded', 'false');
+      if (restoreFocus) modelTrigger.focus({ preventScroll: true });
+    }
+    function openModelPicker() {
+      if (modelTrigger.disabled) return;
+      modelSelect.size = Math.min(8, Math.max(2, Array.from(modelSelect.options || []).filter(option => !option.hidden).length));
+      modelSelect.hidden = false;
+      modelTrigger.setAttribute('aria-expanded', 'true');
+      modelSelect.focus({ preventScroll: true });
+    }
+    modelTrigger.addEventListener('click', () => {
+      if (modelSelect.hidden) openModelPicker();
+      else closeModelPicker();
+    });
+    modelSelect.addEventListener('change', () => {
+      if (enabled) {
+        const wasOpen = !modelSelect.hidden;
+        syncModels();
+        if (wasOpen) closeModelPicker(true);
+      }
+    });
+    modelSelect.addEventListener('keydown', event => {
+      if (enabled && event.key === 'Escape' && !modelSelect.hidden) {
+        event.preventDefault();
+        event.stopPropagation();
+        closeModelPicker(true);
+      } else if (enabled && event.key === 'Tab') closeModelPicker();
+    });
     auto.addEventListener('click', () => { if (!auto.disabled && modelSelect.value) selectModel(''); });
     manual.addEventListener('click', () => {
       if (manual.disabled || modelSelect.value) return;
@@ -186,14 +230,7 @@
       const remembered = available.find(option => option.value === manualModels[modelContext.experience]);
       if (available.length) {
         selectModel((remembered || available[0]).value);
-        modelSelect.focus();
-        if (!modelSelect.disabled && win.navigator?.userActivation?.isActive && typeof modelSelect.showPicker === 'function') {
-          try { modelSelect.showPicker(); }
-          catch (error) {
-            if (!['NotAllowedError', 'InvalidStateError', 'NotSupportedError'].includes(error.name)) throw error;
-            report('Open the model selector to choose a model.');
-          }
-        }
+        openModelPicker();
       }
     });
     function menuItems() { return Array.from(menu.querySelectorAll('button')).filter(button => !button.disabled); }
@@ -212,6 +249,7 @@
     }
     function outsideClick(event) {
       if (!attachWrap.contains(event.target)) closeMenu();
+      if (!modelPicker.contains(event.target)) closeModelPicker();
     }
     attach.addEventListener('keydown', event => {
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
@@ -319,6 +357,7 @@
           message.append(input, indicator);
           box.append(chips, status, picker, toolbar);
           modelPicker.append(modelSelect);
+          modelSelect.hidden = true;
           toolbar.append(modelRow, thinking, actions);
           actions.append(micRow, send, stop);
           doc.addEventListener('click', outsideClick, true);
@@ -332,6 +371,7 @@
               && media) void media.requestPermissions();
         } else {
           closeMenu();
+          closeModelPicker();
           doc.removeEventListener('click', outsideClick, true);
           for (const { node, parent, next } of [...positions].reverse()) {
             parent.insertBefore(node, next);
@@ -344,6 +384,9 @@
           message.remove();
           for (const button of actionButtons) button.querySelector('.frost-action-ring')?.remove();
           for (const option of Array.from(modelSelect.options || [])) if (!option.value) option.hidden = false;
+          modelSelect.hidden = original.modelHidden;
+          if (original.modelSize === null) modelSelect.removeAttribute('size');
+          else modelSelect.setAttribute('size', original.modelSize);
           this.reset();
           send.hidden = false;
           send.textContent = original.sendText;

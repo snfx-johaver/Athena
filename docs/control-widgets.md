@@ -68,7 +68,7 @@ Connection choices:
 | Existing NAS telemetry | Reuses the configured `UNRAID_METRICS_*` / `SYNOLOGY_METRICS_*` sources and existing Synology Home Assistant mapping. Legacy app-host CPU/uptime are not attributed to an Unraid NAS. |
 | Direct Unraid API | HTTPS origin and API key; reads `/graphql` CPU, memory and array capacity. Requires a compatible Unraid API schema and read permissions. GPU and uptime remain unavailable unless supplied by another source. |
 | Direct Synology DSM API | HTTPS origin and DSM account; short-lived authenticated session for `SYNO.Core.System.Utilization` CPU/memory, followed by logout. DSM API permissions and compatible firmware are required; MFA challenges are not bypassed. Storage/uptime are not inferred. |
-| Native UniFi | Reuses the existing native `snfx-unifi` connection and direct-operator read authority. **Find Dream Wall** selects the exact `UDW` inventory ID. CPU/memory require the updated plugin's bounded `system-stats` projection; uptime comes from the device. Install/reload that plugin through the normal operator-owned lifecycle; Athena does not patch stock OpenClaw. |
+| Native UniFi | Reuses the existing native `snfx-unifi` connection and direct-operator read authority. **Find Dream Wall** selects the exact `UDW` inventory ID, including UUID-style IDs. CPU/memory require the updated plugin's bounded `system-stats` projection; uptime comes from the device. Install/reload that plugin through the normal operator-owned lifecycle; Athena does not patch stock OpenClaw. |
 | Home Assistant | Map explicit `sensor.*` entity IDs using the existing configured MCP connection. Resource units must be `%`, uptime `s`. Home Automation must be enabled. |
 | HTTPS metrics adapter | A server-side GET to an operator-configured endpoint, optionally bearer-authenticated. Uses the JSON contract below; it does not call arbitrary commands or mutation URLs. |
 
@@ -79,6 +79,12 @@ explicit clear checkbox to remove credentials. HTTPS readers validate normal
 certificate trust, refuse redirects, limit responses to 256 KiB and time out
 after six seconds per request. Install the appropriate CA in the app trust
 store for private certificates; do not disable certificate validation.
+
+For direct Unraid and Synology connections, a blank update-page URL uses the
+current device origin without saving a second copy; an explicit URL overrides
+it. Clear an earlier saved URL to use this automatic fallback. Other sources
+need an explicit update-page URL, since their telemetry endpoint is not
+necessarily the device console.
 
 The small arrow pulses only for a **confirmed OS/firmware update**. A check
 means current; `?` means unknown, not current. Map an optional Home Assistant
@@ -91,16 +97,15 @@ as OS update availability.
 Pressing the indicator opens a warning with **Cancel** focused first.
 It explains storage/apps/VM interruption or, for Dream Wall, loss of network,
 internet, Wi-Fi and remote access, plus backup/release-note precautions.
-**Open updater** opens the configured device update page with no opener access.
+**Open device page** opens the configured update page or direct NAS console with
+no opener access.
 **Athena does not install firmware or claim an update succeeded.** This is the
 chosen fallback for unsupported remote OS update APIs, not a simulated
 one-click installation. Review and start the update in the vendor UI.
 An unknown/current indicator can open that same page to check manually.
-Without a console URL, the control is disabled.
+Without an explicit or inherited console URL, the control is disabled.
 
-Rings interpolate actual readings. Tiny histories contain only distinct
-observations received while the widget is mounted, at most 24 per metric;
-there is no fabricated waveform. Missing/stale readings stay unavailable.
+Rings interpolate actual readings. Missing/stale readings stay unavailable.
 Eco and reduced-motion are static; Balanced interpolates gently; Cinematic
 uses longer interpolation and a more prominent update beacon. Animation does
 not represent device work, update progress or network traffic.

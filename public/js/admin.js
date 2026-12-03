@@ -3972,7 +3972,7 @@
         if (refresh || !csrfToken) await fetchCsrf();
         return headers();
       });
-      const { mountInfrastructureAdmin } = await import('/js/frost/infrastructureAdmin.js?v=1');
+      const { mountInfrastructureAdmin } = await import('/js/frost/infrastructureAdmin.js?v=2');
       await mountInfrastructureAdmin(document.getElementById('widget-infrastructure-setup'), async () => {
         if (!csrfToken) await fetchCsrf();
         return headers();
@@ -4006,11 +4006,11 @@
       if (clearGithubToken) clearGithubToken.checked = false;
       const homeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url');
       if (homeAssistantMcpUrl) {
-        homeAssistantMcpUrl.placeholder = settings.homeAssistantMcpUrlConfigured ? 'Configured' : 'Not configured';
+        homeAssistantMcpUrl.placeholder = settings.homeAssistantMcpUrlConfigured ? 'Dedicated override configured' : 'No dedicated override';
       }
       const homeAssistantMcpToken = document.getElementById('widget-home-assistant-mcp-token');
       if (homeAssistantMcpToken) {
-        homeAssistantMcpToken.placeholder = settings.homeAssistantMcpTokenConfigured ? 'Configured' : 'Not configured';
+        homeAssistantMcpToken.placeholder = settings.homeAssistantMcpTokenConfigured ? 'Dedicated token configured' : 'No dedicated token';
       }
       const clearHomeAssistantMcpUrl = document.getElementById('widget-home-assistant-mcp-url-clear');
       if (clearHomeAssistantMcpUrl) clearHomeAssistantMcpUrl.checked = false;

@@ -21,7 +21,7 @@ export function updateWarning(device) {
     ? 'Network, internet, Wi-Fi and remote access may disconnect. Athena may become unreachable.'
     : 'Storage shares, apps, containers, VMs and active transfers may stop. The NAS may reboot; Athena may become unreachable if it runs there.';
   return `${effect} Check backups, finish active work and review the vendor release notes first. `
-    + 'This opens the device updater. Nothing is installed by Athena; review and start the OS/firmware update there.';
+    + 'This opens the device console. Nothing is installed by Athena; find and start the OS/firmware update there.';
 }
 
 export function safeConsoleUrl(value) {
@@ -44,7 +44,7 @@ function openUpdateWarning(device, trigger) {
   const actions = node('div', 'frost-infra-confirm-actions');
   const cancel = node('button', '', 'Cancel');
   cancel.type = 'button';
-  const proceed = node('a', '', 'Open updater');
+  const proceed = node('a', '', 'Open device page');
   proceed.href = target;
   proceed.target = '_blank';
   proceed.rel = 'noopener noreferrer';
@@ -67,28 +67,13 @@ function resource(label) {
   const dial = node('div', 'frost-infra-dial');
   graph.append(track, arc);
   dial.append(graph, value);
-  const history = svg('svg', { viewBox: '0 0 100 22', preserveAspectRatio: 'none', 'aria-hidden': 'true',
-    class: 'frost-infra-history' });
-  const line = svg('path', { fill: 'none' });
-  history.append(line);
-  root.append(dial, node('span', 'frost-infra-label', label), history);
-  const samples = [];
-  let lastAt = null;
+  root.append(dial, node('span', 'frost-infra-label', label));
   return { root, update(raw, at) {
     const measured = typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw <= 100 && Boolean(at);
     root.dataset.available = String(measured);
     root.setAttribute('aria-label', measured ? `${label}: ${Math.round(raw)}%` : `${label}: unavailable`);
     value.textContent = measured ? `${Math.round(raw)}` : '\u2014';
     arc.style.strokeDashoffset = String(measured ? 100 - raw : 100);
-    if (!measured) { samples.length = 0; lastAt = null; }
-    else if (at !== lastAt) {
-      samples.push(raw);
-      if (samples.length > 24) samples.shift();
-      lastAt = at;
-    }
-    line.setAttribute('d', samples.length < 2 ? '' : samples.map((sample, index) =>
-      `${index ? 'L' : 'M'}${index / (samples.length - 1) * 100},${21 - sample / 100 * 20}`).join(' '));
-    history.setAttribute('aria-label', `${label}: last ${samples.length} observed readings`);
   } };
 }
 
@@ -144,7 +129,7 @@ export function createInfrastructureRenderer(container, formatUptime) {
       const label = `${value.name}: ${state === 'available' ? 'OS/firmware update available'
         : state === 'current' ? 'OS/firmware is current' : state === 'installing' ? 'Update in progress'
           : 'OS/firmware update status unknown'}${value.update?.latest ? ' (' + value.update.latest + ')' : ''}. `
-        + (value.consoleUrl ? 'Open updater with warning.' : 'Configure the console URL in Admin.');
+        + (value.consoleUrl ? 'Open device page with warning.' : 'Configure the console URL in Admin.');
       update.title = label;
       update.setAttribute('aria-label', label);
       update.disabled = !safeConsoleUrl(value.consoleUrl) || state === 'installing';

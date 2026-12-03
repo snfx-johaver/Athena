@@ -153,6 +153,7 @@ body .frost-panel[data-native-composer] .frost-model-row {
   transition: transform 180ms ease;
 }
 .frost-model-switch[data-selection="manual"]::before { display: none; }
+.frost-model-switch:has(.frost-model-trigger[aria-expanded="true"]) { flex-basis: 280px; }
 .frost-model-switch button {
   min-height: 44px;
   padding: 0 4px;
@@ -194,9 +195,20 @@ body .frost-panel[data-native-composer] .frost-model-select,
   font: inherit;
   font-size: max(var(--site-min-font-size), calc(9.6px * var(--site-font-scale, 1)));
 }
-.frost-model-picker .frost-model-select {
-  position: relative; width: 100%; max-width: none; border: 0; background-color: transparent;
-  overflow: hidden; text-overflow: ellipsis;
+.frost-model-picker .frost-model-trigger {
+  position: relative; width: 100%; padding-inline: 9px; color: var(--text);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: start;
+}
+.frost-model-trigger::after { content: ' \2304'; }
+body .frost-panel[data-native-composer] .frost-model-picker .frost-model-select {
+  position: absolute; z-index: 4; bottom: calc(50% + var(--frost-model-switch-height) / 2 - 3px);
+  inset-inline-start: 2px; box-sizing: border-box; width: calc(100% - 4px);
+  max-height: min(45dvh, 320px);
+  padding: 5px; border: 1px solid var(--border); border-bottom: 0;
+  border-radius: 12px 12px 0 0; background: var(--bg); overflow-y: auto;
+}
+.frost-model-select option {
+  padding: 6px; border-radius: 6px; color: var(--text); background: var(--bg);
 }
 .frost-thinking-select { flex: 0 1 85px; width: 85px; }
 body .frost-panel[data-native-composer] .frost-model-select:focus-visible,

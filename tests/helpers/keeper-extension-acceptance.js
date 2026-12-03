@@ -117,6 +117,70 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.deepEqual((await explorer.paths(scope, { start_id: first.id, end_id: second.id })).paths, []);
     assert.equal((await explorer.timeline(scope)).available, false);
   });
+  await check('graph synchronization removes only disconnected stale Keeper vertices', async () => {
+    const scope = 'fixture-orphans-' + randomUUID();
+    const current = await entity(scope, 'Current vertex');
+    await service.syncGraph(scope);
+    const ids = { orphan: randomUUID(), attached: randomUUID(), external: randomUUID() };
+    async function inGraph(action) {
+      const client = await pool.connect();
+      try {
+        await ensureAgeLoaded(client);
+        await client.query('BEGIN');
+        await client.query('SET LOCAL search_path=ag_catalog,public');
+        const cypher = (statement, params) => client.query(
+          `SELECT total::text AS total FROM ag_catalog.cypher('${graphName(scope)}', $keeper$${statement}$keeper$,
+           $1::ag_catalog.agtype) AS (total ag_catalog.agtype)`, [JSON.stringify(params)]);
+        const result = await action(cypher);
+        await client.query('COMMIT');
+        return result;
+      } catch (error) {
+        await client.query('ROLLBACK');
+        throw error;
+      } finally {
+        client.release();
+      }
+    }
+    await inGraph(async cypher => {
+      const vertices = await cypher(
+        `UNWIND $vertices AS item
+         CREATE (n:Entity {owner:$owner,entity_id:item.id,projection_source:item.source})
+         RETURN count(n) AS total`,
+        { owner: scope, vertices: [
+          { id: ids.orphan, source: 'keeper' },
+          { id: ids.attached, source: 'keeper' },
+          { id: ids.external, source: 'external' },
+        ] });
+      assert.equal(Number(vertices.rows[0].total), 3);
+      const edge = await cypher(
+        `MATCH (a:Entity {owner:$owner,entity_id:$attached})
+         MATCH (b:Entity {owner:$owner,entity_id:$external})
+         CREATE (a)-[:Relation {projection_source:'external'}]->(b)
+         RETURN count(*) AS total`,
+        { owner: scope, attached: ids.attached, external: ids.external });
+      assert.equal(Number(edge.rows[0].total), 1);
+    });
+
+    await service.syncGraph(scope);
+    await inGraph(async cypher => {
+      async function count(id, staleOnly = false) {
+        const result = await cypher(
+          `MATCH (n:Entity {owner:$owner,entity_id:$id})
+           ${staleOnly ? 'WHERE n.stale=true' : ''}
+           RETURN count(n) AS total`, { owner: scope, id });
+        return Number(result.rows[0].total);
+      }
+      assert.equal(await count(ids.orphan), 0);
+      assert.equal(await count(ids.attached, true), 1);
+      assert.equal(await count(ids.external), 1);
+      assert.equal(await count(current.id), 1);
+      const edges = await cypher(
+        `MATCH (a:Entity {owner:$owner,entity_id:$attached})-[r:Relation]->(b:Entity {owner:$owner,entity_id:$external})
+         RETURN count(r) AS total`,
+        { owner: scope, attached: ids.attached, external: ids.external });
+      assert.equal(Number(edges.rows[0].total), 1);
+    });
+  });
   await check('inventory import verifies explicit location edges in AGE and indexes all five revisions', async () => {
     const scope = 'fixture-import-' + randomUUID();
     const payload = { batches: [{

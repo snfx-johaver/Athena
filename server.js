@@ -278,7 +278,7 @@ const {
 } = require('./public/js/frost/widgetCoordinator');
 const { buildWidgetData } = require('./lib/widgetData');
 const { deviceSettings: infrastructureDeviceSettings, publicSettings: publicInfrastructureSettings,
-  createInfrastructureDevices, nativeInventory: infrastructureNativeInventory } = require('./lib/infrastructureDevices');
+  createInfrastructureDevices, nativeDreamWalls: infrastructureDreamWalls } = require('./lib/infrastructureDevices');
 const { marketSnapshot } = require('./lib/marketData');
 const { encrypt, decrypt, isEncrypted } = require('./social/crypto');
 const { createInstanceSettingsRepository } = require('./lib/instanceSettingsRepository');
@@ -3264,10 +3264,7 @@ app.get('/api/admin/frost/infrastructure/unifi', requireAuth, async (_req, res) 
     const receipt = await require('./lib/nativeInventoryBridge').callNative('tools.invoke', {
       name: 'unifi_network__read', args: { operation: 'devices' }, conversationReadOrigin: 'direct-operator',
     }, {}, { env: getGatewayEnv(), dataDir: DATA_DIR });
-    const items = infrastructureNativeInventory(receipt, Date.now());
-    res.json({ devices: items.filter(item => item.model === 'UDW'
-      && typeof item._id === 'string' && /^[a-f0-9]{24}$/.test(item._id)
-      && typeof item.name === 'string').map(item => ({ id: item._id, name: item.name })) });
+    res.json({ devices: infrastructureDreamWalls(receipt, Date.now()) });
   } catch {
     logger.warn('app', 'Native Dream Wall inventory unavailable');
     res.status(503).json({ error: 'Native UniFi inventory unavailable. Configure UniFi in Tools & Network and check native read authority.' });

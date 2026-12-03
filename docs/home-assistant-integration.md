@@ -109,6 +109,13 @@ explicitly confirm ambiguous electrical roles, sign directions and measurement
 boundaries. Vehicle location is separately selected; absence of a tracker is
 not permission to find another one.
 
+Legacy Home Assistant widget telemetry uses Athena's configured shared MCP
+servers, including their own credentials, when no dedicated widget endpoint is
+configured. A dedicated endpoint remains an explicit override. The widget's
+Home Assistant link likewise falls back to the shared URL. These Athena-owned
+connections do not reuse or change Companion pairing or native OpenClaw
+authorization.
+
 Companion pairing uses a short-lived single-use code issued through HA's
 administrator UI. Athena exchanges it server-side for a Companion token.
 HA stores a token hash; Athena stores its connection/provider/token encrypted
@@ -154,7 +161,7 @@ complete-household verdict; missing values are not zero, off or secure.
 | Surface | Presentation and limits |
 | --- | --- |
 | **Home** | Compact exposed household overview and shortcuts, not a second automation dashboard |
-| **Lights** | Areas/groups, direct members and associated/selected scenes; on/off, brightness, RGB and kelvin where explicitly supported; labels/order, expansion, density, visibility and unavailable handling |
+| **Lights** | Areas/groups collapsed to single-line cards by default; direct members and associated/selected scenes expand within each card; on/off, brightness, RGB and kelvin where explicitly supported; labels/order, density, visibility and unavailable handling |
 | **Energy** | Graphics-first live boundary flows; unit conversion, confirmed grid/battery signs, measured versus explicitly calculated home power, absent equipment, freshness and balance warnings |
 | **Car** | Generic multiple vehicles; compact/advanced views; Indicators, Vehicle range, Images, Map, Buttons and Layout; ordered/visible sections and items; no invented vehicle commands |
 | **Home Security** | Overview, Alarm, Locks, Openings, Motion, Camera privacy, Actions and Layout; unknown coverage and indoor/outdoor motion remain distinct |

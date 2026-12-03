@@ -220,6 +220,7 @@ async function widgetAdminContract() {
     return nodes.get(id);
   };
   let communicationInstalled = false;
+  let dedicatedHomeMcpConfigured = true;
   let responseCatalog = [{ id: 'home-assistant' }];
   const ui = vm.createContext({
     document: { getElementById: byId, createElement: node, querySelectorAll: selector => selector.includes('home-automation')
@@ -231,7 +232,8 @@ async function widgetAdminContract() {
     fetch: async (url, options) => {
       if (url === '/api/admin/frost/widgets' && options.method !== 'PUT') return { ok: true, json: async () => ({
         enabled: settings.frostWidgets.enabled, catalog: responseCatalog,
-        settings: { ...settings.frostWidgets, homeAssistantMcpUrlConfigured: true, homeAssistantMcpTokenConfigured: true },
+        settings: { ...settings.frostWidgets, homeAssistantMcpUrlConfigured: dedicatedHomeMcpConfigured,
+          homeAssistantMcpTokenConfigured: dedicatedHomeMcpConfigured },
       }) };
       assert.equal(url, '/api/admin/frost/widgets');
       assert.equal(options.headers['X-CSRF-Token'], ui.csrfToken);
@@ -247,7 +249,7 @@ async function widgetAdminContract() {
   const navigatorImports = loadWidgets.match(/await import\('\/js\/frost\/navigatorAdmin\.js\?v=\d+'\)/g) || [];
   assert.equal(navigatorImports.length, 1, 'Inject only the versioned Navigator module-loader boundary');
   const [navigatorImport] = navigatorImports;
-  const infrastructureImport = "await import('/js/frost/infrastructureAdmin.js?v=1')";
+  const infrastructureImport = "await import('/js/frost/infrastructureAdmin.js?v=2')";
   assert(loadWidgets.includes(infrastructureImport));
   let todoMounts = 0;
   let navigatorMounts = 0;
@@ -280,6 +282,8 @@ async function widgetAdminContract() {
   assert.equal((await todoHeaders(true))['X-CSRF-Token'], 'refreshed-fixture');
   assert.equal((await navigatorHeaders())['X-CSRF-Token'], 'refreshed-fixture');
   assert.equal(byId('widget-home-assistant-mcp-url').value, '');
+  assert.equal(byId('widget-home-assistant-mcp-url').placeholder, 'Dedicated override configured');
+  assert.equal(byId('widget-home-assistant-mcp-token').placeholder, 'Dedicated token configured');
   assert.deepEqual(JSON.parse(byId('widget-home-assistant-mapping').value), { shoppingListEntity: 'todo.local' });
   const { vehicleMapping: _mapping, ...sharedSettings } = settings.frostWidgets.controlWidgets;
   assert.deepEqual(JSON.parse(byId('widget-control-settings').value), sharedSettings);
@@ -340,9 +344,12 @@ async function widgetAdminContract() {
   assert(settings.frostWidgets.enabled.includes('home-assistant'), 'Saving visible widgets must retain uninstalled module preferences');
   assert.deepEqual(settings.frostWidgets.homeAssistantMapping, saved);
   communicationInstalled = true;
+  dedicatedHomeMcpConfigured = false;
   responseCatalog = ['calendar', 'microsoft-todo', 'calls', 'agent-nexus', 'home-assistant'].map(id => ({ id }));
   await ui.loadWidgets();
   assert.equal(ui.widgetsLoaded, true);
+  assert.equal(byId('widget-home-assistant-mcp-url').placeholder, 'No dedicated override');
+  assert.equal(byId('widget-home-assistant-mcp-token').placeholder, 'No dedicated token');
   const descendants = element => [element, ...(element.childNodes || []).flatMap(descendants)];
   const links = descendants(byId('widgets-list')).filter(element => element.href === '#integrations/communication');
   assert.equal(links.length, 4, 'All related widgets link to their shared module setup, without moving unrelated setup');

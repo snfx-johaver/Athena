@@ -48,15 +48,54 @@ check('light members and scene selection use adapter association without raw IDs
   const scene = capability('scene', 'light.scene', 'ready', { controls: [{ action: 'activate_scene' }] });
   const data = snapshot([group, member, scene]);
   const html = widgets.renderLights(data);
-  assert.match(html, /Group members \(1\)/);
+  assert.match(html, /<details class="frost-ha-light" data-ha-light="group" data-state="on">/);
+  assert.match(html, /<div class="frost-ha-light-control-header"><h3>Controls<\/h3><div class="frost-ha-light-switches">/);
+  assert.match(html, /<summary class="frost-ha-disclosure-title">Members \(1\)<\/summary>/);
+  assert.match(html, /<summary class="frost-ha-disclosure-title">Scenes \(1\)<\/summary>/);
+  assert.doesNotMatch(html, /<h3>(?:Members|Scenes)<\/h3>/);
+  assert.match(widgets.renderLights(data, { membersExpanded: true }), /<details data-ha-disclosure="members" open>/);
+  assert.match(widgets.renderLights(data, { sections: [{ id: 'members', label: 'Lamps' }] }),
+    /<summary class="frost-ha-disclosure-title">Lamps \(1\)<\/summary>/);
   assert.match(html, /data-ha-action="activate_scene"/);
   assert.equal((html.match(/class="frost-ha-light"/g) || []).length, 1);
   assert.doesNotMatch(widgets.renderLights(data, { sceneItems: [] }), /data-ha-action="activate_scene"/);
   assert.match(widgets.renderLights(data, { sceneItems: [], discoverScenes: true }), /data-ha-action="activate_scene"/);
   assert.doesNotMatch(widgets.renderLights(data, { sections: [] }), /data-ha-action=/);
   assert.doesNotMatch(widgets.renderLights(snapshot([{ ...group, state: 'off' }, member, scene]),
-    { fullCollapseControls: true }), /Group members|activate_scene|type="range"/);
+    { fullCollapseControls: true }), /Members|activate_scene|type="range"/);
   assert.match(widgets.renderLights(snapshot([group, scene])), /Coverage is partial/);
+});
+check('light disclosure state follows the same device and section across refreshes', () => {
+  const disclosure = (id, open) => ({ dataset: { haDisclosure: id }, open });
+  const light = (id, open, sections) => ({
+    dataset: { haLight: id }, open,
+    querySelectorAll: selector => selector === '[data-ha-disclosure]' ? sections : [],
+  });
+  const old = [
+    light('one', true, [disclosure('members', true), disclosure('scenes', false)]),
+    light('two', false, []),
+  ];
+  const next = [
+    light('two', true, []),
+    light('one', false, [disclosure('members', false), disclosure('scenes', true)]),
+    light('new', false, []),
+  ];
+  const staging = {
+    childNodes: [],
+    querySelectorAll: selector => selector === '[data-ha-light]' ? next : [],
+  };
+  const root = {
+    ownerDocument: { createElement: () => staging },
+    querySelectorAll: selector => selector === '[data-ha-light]' ? old : [],
+    addEventListener() {}, removeEventListener() {}, replaceChildren() {},
+  };
+  const cleanup = widgets.bind(root);
+  cleanup.render('<section></section>');
+  assert.equal(next[0].open, false);
+  assert.equal(next[1].open, true);
+  assert.deepEqual(next[1].querySelectorAll('[data-ha-disclosure]').map(item => item.open), [true, false]);
+  assert.equal(next[2].open, false);
+  cleanup();
 });
 check('stale envelopes and unknown selected lights disable all exposed light controls', () => {
   const data = snapshot([capability('lamp', 'light.member', 'on', {
@@ -133,6 +172,37 @@ check('generic vehicles stay separate, preserve section order and escape present
   assert.doesNotMatch(widgets.renderCar(data, { sections: [] }), /data-section=/);
   assert.ok(widgets.fieldsFor('car', data).some(item => item.key === 'indicatorItems' && item.type === 'items'));
 });
+check('vehicle readings use concise labels and keep explicit custom labels', () => {
+  const attrs = { vehicleId: 'car-a', vehicleLabel: 'Family car' };
+  const data = snapshot([
+    capability('mileage', 'vehicle.mileage', 12, { label: 'CAR-42 Mileage', attributes: attrs }),
+    capability('lock', 'vehicle.lock_state', 'locked', { label: 'CAR-42 Door lock', attributes: attrs }),
+    capability('climate', 'vehicle.climate', 'off', { label: 'CAR-42 Climate', attributes: attrs }),
+    capability('battery', 'vehicle.battery', 55, { label: 'CAR-42 State of charge', unit: '%', attributes: attrs }),
+  ]);
+  const html = widgets.renderCar(data);
+  assert.match(html, /<h2>Family car<\/h2>/);
+  assert.match(html, /<dt class="frost-ha-indicator-heading"><svg[^>]*>.*?<\/svg><span>Mileage<\/span><\/dt>/);
+  assert.match(html, /<span>State of charge<\/span>/);
+  assert.doesNotMatch(html, /CAR-42/);
+  const configured = widgets.renderCar(data, { indicatorItems: [{ id: 'mileage', label: 'Trip distance' }] });
+  assert.match(configured, /<span>Trip distance<\/span>/);
+
+  const descriptive = snapshot([
+    capability('a', 'vehicle.mileage', 1, { label: 'Battery age', attributes: attrs }),
+    capability('b', 'vehicle.range', 2, { label: 'Battery range', attributes: attrs }),
+    capability('c', 'vehicle.battery', 3, { label: 'Battery level', attributes: attrs }),
+  ]);
+  assert.match(widgets.renderCar(descriptive), /<span>Battery range<\/span>/);
+
+  const friendly = snapshot([
+    capability('a', 'vehicle.mileage', 1, { label: 'Family car Mileage', attributes: attrs }),
+    capability('b', 'vehicle.range', 2, { label: 'Family car Range', attributes: attrs }),
+    capability('c', 'vehicle.battery', 3, { label: 'Family car Battery', attributes: attrs }),
+  ]);
+  assert.match(widgets.renderCar(friendly), /<span>Mileage<\/span>/);
+  assert.doesNotMatch(widgets.renderCar(friendly), /<span>Family car Mileage<\/span>/);
+});
 check('vehicle location is checked and images stay same-origin with explicit state selection', () => {
   const location = capability('position', 'vehicle.location', 'Parked', { attributes: { latitude: 52, longitude: 5 } });
   assert.equal(widgets.locationModel(location).latitude, 52);
@@ -149,7 +219,7 @@ async function checkControls() {
   const listeners = new Map(), feedback = { textContent: '' }, errors = [], actions = [];
   const root = {
     addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name),
-    querySelector: () => feedback, contains: () => true,
+    querySelector: () => feedback, querySelectorAll: () => [], contains: () => true,
   };
   const cleanup = widgets.bind(root, { onAction: async action => { actions.push(action); return { success: true }; }, onError: error => errors.push(error) });
   const input = {
@@ -183,7 +253,7 @@ async function checkMap() {
   const host = { replaceChildren() { calls.push('clear'); } };
   const root = {
     addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name),
-    querySelector: () => feedback, contains: () => true,
+    querySelector: () => feedback, querySelectorAll: () => [], contains: () => true,
   };
   const map = {
     update: (journey, places) => calls.push({ journey, places }),
@@ -191,7 +261,7 @@ async function checkMap() {
   };
   let stagedTargets = [];
   const document = { createElement: () => {
-    const staging = { childNodes: [], querySelectorAll: () => stagedTargets };
+    const staging = { childNodes: [], querySelectorAll: selector => selector === '[data-ha-map]' ? stagedTargets : [] };
     Object.defineProperty(staging, 'innerHTML', { set: html => {
       stagedTargets = html.includes('data-ha-map="position"') ? [{
         dataset: { haMap: 'position', latitude: '52.1', longitude: '5.1', mapLabel: 'Updated vehicle' },

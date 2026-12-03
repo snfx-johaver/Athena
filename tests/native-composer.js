@@ -253,6 +253,23 @@ async function main() {
   assert.equal(select.value, 'vllm/first');
   assert.equal(indicator.textContent, 'Local');
   assert.equal(modelPicker.hidden, false);
+  const modelTrigger = panel.querySelector('.frost-model-trigger');
+  assert.equal(modelTrigger.textContent, 'Local first');
+  assert.equal(modelTrigger.getAttribute('aria-expanded'), 'true');
+  assert.equal(select.hidden, false, 'Manual opens the in-place list');
+  select.value = 'github-copilot/frontier';
+  select.dispatchEvent(new Event('change'));
+  assert.equal(modelTrigger.textContent, 'Frontier');
+  assert.equal(modelTrigger.getAttribute('aria-expanded'), 'false');
+  assert.equal(select.hidden, true);
+  assert.equal(doc.activeElement, modelTrigger);
+  modelTrigger.click();
+  assert.equal(select.hidden, false);
+  const escape = new Event('keydown', { cancelable: true });
+  Object.defineProperty(escape, 'key', { value: 'Escape' });
+  select.dispatchEvent(escape);
+  assert.equal(select.hidden, true);
+  assert.equal(doc.activeElement, modelTrigger);
   select.value = 'vllm/second';
   composer.syncModels();
   auto.click();
@@ -275,7 +292,7 @@ async function main() {
   assert.equal(manual.disabled, true);
   assert.equal(auto.disabled, true);
   composer.setBusy(false);
-  assert.deepEqual(modelChanges, ['vllm/first', '', 'vllm/second', 'vllm/first'],
+  assert.deepEqual(modelChanges, ['vllm/first', 'github-copilot/frontier', '', 'vllm/second', 'vllm/first'],
     'Auto/Manual routes through the existing canonical model change event');
   select.replaceChildren(modelOptions[0]);
   select.value = '';
@@ -411,6 +428,14 @@ async function main() {
   assert.equal(send.getAttribute('aria-label'), 'Send message');
 
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
+  const pickerCss = read('public/ui/styles/native-composer.css').match(
+    /body \.frost-panel\[data-native-composer\] \.frost-model-picker \.frost-model-select\s*\{([^}]+)\}/
+  );
+  assert(pickerCss, 'The manual model list must have its own layout rule');
+  assert.match(pickerCss[1], /inset-inline-start:\s*2px/);
+  assert.match(pickerCss[1], /box-sizing:\s*border-box/);
+  assert.match(pickerCss[1], /width:\s*calc\(100% - 4px\)/,
+    'The expanded list must fit the manual segment rather than overflow narrow screens');
   for (const file of ['public/index.html', 'public/frost/index.html']) {
     const html = read(file);
     assert(html.indexOf('/js/frost/nativeAttachments.js') < html.indexOf('/js/frost/nativeComposer.js'));
