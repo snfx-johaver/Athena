@@ -43,7 +43,11 @@ export function createUnifiCameraWidget(options = {}) {
   gallery.setAttribute('aria-label', 'UniFi Protect camera previews');
   const shield = node('div', 'frost-camera-private');
   shield.append(widgetIcon('hidden', doc), node('strong', '', 'Camera previews hidden'));
-  content.append(toolbar, message, shield, gallery);
+  const privacyScope = node('p', 'frost-camera-privacy-scope',
+    'ATHENA privacy limits viewing here. It does not necessarily stop recording in UniFi Protect.');
+  const viewer = node('div', 'frost-camera-viewer');
+  viewer.append(toolbar, message, shield, gallery);
+  content.append(viewer, privacyScope);
   panel.append(title, content);
   let active = false;
   let generation = 0;
@@ -55,6 +59,8 @@ export function createUnifiCameraWidget(options = {}) {
   let state = null;
   let cameras = [];
   let selectedId = '';
+  let presentation = { sections: [], selectedCameras: [], cameraOrder: [], unavailable: 'show', layout: 'auto', density: 'comfortable' };
+  let inventory = [];
   const tiles = new Map();
   const controllers = new Set();
   function notice(text, error = false) {
@@ -65,7 +71,8 @@ export function createUnifiCameraWidget(options = {}) {
   function clearImages() {
     for (const tile of tiles.values()) { tile.player.stop(); tile.updated.textContent = ''; }
   }
-  function privateNow() { return localPrivate || !state || state.privacy || Date.now() >= state.expiresAt; }
+  function privateNow() { return localPrivate || !state || state.privacy || Date.now() >= state.expiresAt
+    || presentation.sections?.some(section => section.id === 'viewer' && section.visible === false); }
   function applyPrivacy() {
     clearTimeout(expiryTimer);
     const hidden = privateNow();
@@ -76,7 +83,7 @@ export function createUnifiCameraWidget(options = {}) {
     const label = hidden ? 'Show camera previews: turn display privacy off' : 'Hide camera previews: turn display privacy on';
     privacy.setAttribute('aria-label', label);
     privacy.setAttribute('aria-pressed', String(hidden));
-    privacy.title = label;
+    privacy.title = label + '. ATHENA viewing privacy does not necessarily stop Protect recording.';
     if (hidden) clearImages();
     else expiryTimer = setTimeout(() => {
       localPrivate = true;
@@ -111,6 +118,21 @@ export function createUnifiCameraWidget(options = {}) {
     } finally { clearTimeout(deadline); controllers.delete(controller); }
   }
   function render() {
+    const sectionOrder = presentation.sections || [];
+    viewer.hidden = sectionOrder.some(section => section.id === 'viewer' && !section.visible);
+    privacyScope.hidden = sectionOrder.some(section => section.id === 'privacy' && !section.visible);
+    if (sectionOrder.length) {
+      for (const section of sectionOrder) {
+        if (section.id === 'viewer') content.append(viewer);
+        if (section.id === 'privacy') content.append(privacyScope);
+      }
+    }
+    const items = presentation.cameraItems || [];
+    const selected = items.length ? items.filter(item => item.visible !== false).map(item => item.id) : presentation.selectedCameras || [];
+    const order = new Map((items.length ? items.map(item => item.id) : presentation.cameraOrder || []).map((id, index) => [id, index]));
+    cameras = inventory.filter(camera => (!(items.length || selected.length) || selected.includes(camera.id))
+      && (presentation.unavailable !== 'hide' || camera.connected && camera.adopted))
+      .sort((a, b) => (order.get(a.id) ?? 1000) - (order.get(b.id) ?? 1000));
     selectedId = state?.cameraId && cameras.some(camera => camera.id === state.cameraId) ? state.cameraId : cameras[0]?.id || '';
     const selection = select.value;
     select.replaceChildren();
@@ -120,8 +142,13 @@ export function createUnifiCameraWidget(options = {}) {
       select.appendChild(option);
     }
     select.value = selectedId || selection;
-    const visible = state?.mode === 'grid' ? cameras : cameras.filter(camera => camera.id === selectedId);
-    gallery.dataset.mode = state?.mode || 'single';
+    const mode = ['single', 'grid'].includes(presentation.layout) ? presentation.layout : state?.mode || 'single';
+    const visible = mode === 'grid' ? cameras : cameras.filter(camera => camera.id === selectedId);
+    gallery.dataset.mode = mode;
+    gallery.dataset.density = presentation.density;
+    privacyScope.textContent = presentation.privacyPresentation === 'compact'
+      ? 'Viewing privacy only; Protect may still record.'
+      : 'ATHENA privacy limits viewing here. It does not necessarily stop recording in UniFi Protect.';
     const ids = new Set(visible.map(camera => camera.id));
     for (const [id, tile] of tiles) if (!ids.has(id)) { tile.player.stop(); tile.figure.remove(); tiles.delete(id); }
     for (const camera of visible) {
@@ -147,7 +174,7 @@ export function createUnifiCameraWidget(options = {}) {
         tile = { figure, image, updated, name, player };
         tiles.set(camera.id, tile);
       }
-      tile.name.textContent = camera.name;
+      tile.name.textContent = items.find(item => item.id === camera.id)?.label || camera.name;
       if (!camera.connected || !camera.adopted) {
         tile.player.stop();
         tile.updated.textContent = camera.connected ? 'Camera is not adopted' : 'Camera offline';
@@ -163,7 +190,7 @@ export function createUnifiCameraWidget(options = {}) {
     if (result.state.privacy) localPrivate = true;
     else if (permit || changed) localPrivate = false;
     state = result.state;
-    if (Array.isArray(result.cameras)) cameras = result.cameras;
+    if (Array.isArray(result.cameras)) inventory = result.cameras;
     render();
   }
   async function previews(current) {
@@ -213,6 +240,10 @@ export function createUnifiCameraWidget(options = {}) {
       const result = await request(input);
       if (!active || current !== generation) return;
       if (result.accepted !== true) throw new Error('Camera viewer change was not confirmed.');
+      if (input.operation === 'view' && input.mode) {
+        presentation = { ...presentation, layout: input.mode };
+        options.onConfig?.(presentation);
+      }
       accept(result, permit);
       notice(privateNow() ? 'Display privacy is on. No camera images are requested.' : '');
     } catch (error) {
@@ -233,6 +264,27 @@ export function createUnifiCameraWidget(options = {}) {
   controls();
   return {
     element: panel,
+    cameraChoices: () => inventory.map(camera => ({ value: camera.id, label: camera.name })),
+    preview(target, value) {
+      const group = node('div', 'frost-camera-gallery');
+      group.dataset.mode = value.layout === 'grid' ? 'grid' : 'single';
+      group.dataset.density = value.density;
+      const items = value.cameraItems?.length ? value.cameraItems : inventory.map(camera => ({ id: camera.id, visible: true }));
+      const selected = value.sections?.some(section => section.id === 'viewer' && !section.visible) ? []
+        : items.filter(item => item.visible !== false && inventory.some(camera => camera.id === item.id));
+      for (const item of value.layout === 'single' ? selected.slice(0, 1) : selected) {
+        group.append(node('div', 'frost-camera-private', item.label || inventory.find(camera => camera.id === item.id).name));
+      }
+      target.append(group, node('p', 'frost-camera-privacy-scope', 'Preview only. No camera media requested. Viewing privacy does not stop Protect recording.'));
+    },
+    configure(value = {}) {
+      presentation = value;
+      panel.dataset.density = value.density || 'comfortable';
+      panel.dataset.layout = value.layout || 'auto';
+      panel.dataset.appearance = value.appearance || 'default';
+      render();
+      if (active) void previews(generation);
+    },
     start() { if (active) return; active = true; generation++; applyPrivacy(); void cycle(true); },
     stop() {
       active = false;
@@ -250,6 +302,7 @@ export function createUnifiCameraWidget(options = {}) {
       this.stop();
       state = null;
       cameras = [];
+      inventory = [];
       selectedId = '';
       select.replaceChildren();
       gallery.replaceChildren();

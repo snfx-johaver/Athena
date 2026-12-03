@@ -1,7 +1,9 @@
 import { assistantText } from './identity.js?v=4';
-import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=5';
+import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=6';
+import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=1';
+import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=1';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
-import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=20';
+import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=21';
 import { createMediaWidget } from './mediaWidgets.js?v=7';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=8';
 import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=13';
@@ -13,10 +15,10 @@ import { resizeIcon } from './resizeIcon.js?v=2';
 import { createDockedResize } from './dockedResize.js?v=1';
 import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=7';
 import { initializeVisualMode } from './visualMode.js?v=1';
-import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=9';
+import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=10';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=8';
 import { createVisualWidgets } from './visualWidgets.js?v=26';
-import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=49';
+import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=50';
 import './widgetCoordinator.js?v=35';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
 import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=27';
@@ -1782,11 +1784,21 @@ async function setupVoice() {
     githubBody.className = 'frost-cc-summary';
     githubPanel.append(githubTitle, githubBody);
 
-    const homeAssistantWidget = createHomeAssistantWidget();
+    const homeAutomationSource = createHomeAutomationSource();
+    function openHomeAutomationWidget(id) {
+      const result = applyTargetedWidgetCommand({ action: 'open', ids: [id] }, `Open ${id}`);
+      if (result?.message) contextNotice.textContent = result.message;
+    }
+    const homeAssistantWidget = createHomeAssistantWidget({ onNavigate: openHomeAutomationWidget });
     const homeAssistantPanel = homeAssistantWidget.element;
+    const homeSecurityWidget = createHomeSecurityWidget({ source: homeAutomationSource });
+    const securityPanel = homeSecurityWidget.element;
+    const homeAutomationDomains = ['lights', 'energy', 'car'].map(kind =>
+      createHomeAutomationDomainWidget(kind, { source: homeAutomationSource, onNavigate: openHomeAutomationWidget }));
     const markdownWorkspaceWidget = createMarkdownWorkspaceWidget();
     const mediaWidgets = [createMediaWidget('spotify')];
     const pendingCommunicationPreferences = new Set();
+    const pendingHomeAutomationPreferences = new Set();
     const microsoftTodoWidget = createMicrosoftTodoWidget({ onConfig: config => {
       if (!widgetPreferencesReady) return;
       savedWidgetLayout['microsoft-todo'] = { ...savedWidgetLayout['microsoft-todo'], todo: config };
@@ -1806,7 +1818,12 @@ async function setupVoice() {
     window._frostCalendarContext = text => /\b(?:calendar|agenda|appointments?|meetings?|events?|afspraken|afspraak)\b/i.test(text)
       || /\b(?:move|reschedule|cancel|delete|change|edit)\b.*\b(?:it|this|that)\b/i.test(text)
       ? calendarWidget.context() : null;
-    const unifiCameraWidget = createUnifiCameraWidget();
+    const unifiCameraWidget = createUnifiCameraWidget({ onConfig: config => {
+      if (!widgetPreferencesReady) return;
+      savedWidgetLayout['unifi-cameras'] = { ...savedWidgetLayout['unifi-cameras'], homeAutomation: config };
+      pendingHomeAutomationPreferences.add('unifi-cameras');
+      persistWidgetLayout();
+    } });
     const themeSelectorWidget = createThemeSelectorWidget();
     const navigatorWidget = createNavigatorWidget({
       conversation: () => window._frostNavigatorConversation?.() || { id: '' },
@@ -1832,7 +1849,8 @@ async function setupVoice() {
       navigatorWidget.conversationChanged();
       callsWidget.conversationChanged();
     };
-    const nativeDataWidgets = [...mediaWidgets, microsoftTodoWidget, calendarWidget, unifiCameraWidget, navigatorWidget, callsWidget];
+    const nativeDataWidgets = [...mediaWidgets, microsoftTodoWidget, calendarWidget, unifiCameraWidget, navigatorWidget, callsWidget,
+      homeSecurityWidget, ...homeAutomationDomains];
 
     const browserTasksPanel = document.createElement('section');
     browserTasksPanel.className = 'frost-cc-panel';
@@ -1861,15 +1879,6 @@ async function setupVoice() {
     browserTasksHeading.className = 'frost-cc-browser-heading';
     browserTasksHeading.append(browserTasksTitle);
     browserTasksPanel.append(browserTasksHeading, browserTasksBody, browserTaskLaunch);
-
-    const securityPanel = document.createElement('section');
-    securityPanel.className = 'frost-cc-panel';
-    const securityTitle = document.createElement('h2');
-    securityTitle.className = 'frost-cc-title';
-    securityTitle.textContent = 'System Security';
-    const securityBody = document.createElement('div');
-    securityBody.className = 'frost-cc-summary';
-    securityPanel.append(securityTitle, securityBody);
 
     const sectionMetricsPanel = document.createElement('section');
     sectionMetricsPanel.className = 'frost-cc-panel';
@@ -2156,16 +2165,7 @@ async function setupVoice() {
       renderGithub(github);
     }
 
-    homeAssistantWidget.onSnapshot = home => {
-      summaryRows(securityBody, [
-        ['Security', home.security],
-        ['Admin safety', home.connected ? 'Read-only widget' : 'Unavailable'],
-        ['Windows open', valueOrUnavailable(home.windowsOpen)],
-      ]);
-    };
-
     renderWidgetData({});
-    homeAssistantWidget.onSnapshot({});
 
     window.addEventListener('frost:browser-task', function(event) {
       const detail = event && event.detail || {};
@@ -2201,6 +2201,7 @@ async function setupVoice() {
             ...(Number.isInteger(entry.height) && entry.height >= 120 && entry.height <= 1200 ? { height: entry.height } : {}),
             minimized: entry.minimized === true, removed: entry.removed === true,
             ...(validFloatingWidget(entry.floating) ? { floating: entry.floating } : {}),
+            ...(entry.homeAutomation ? { homeAutomation: entry.homeAutomation } : {}),
           };
         }
       }
@@ -2230,7 +2231,7 @@ async function setupVoice() {
     const widgetGrid = createWidgetGrid();
     let homeAssistantRequested = false;
     function syncHomeAssistant() {
-      const visible = [homeAssistantPanel, securityPanel].some(panel =>
+      const visible = [homeAssistantPanel].some(panel =>
         widgetConnected(panel)
         && !panel.classList.contains('is-minimized'));
       if (homeAssistantRequested && visible && !document.hidden && navigator.onLine !== false) homeAssistantWidget.start();
@@ -2331,6 +2332,9 @@ async function setupVoice() {
       infrastructure: 5,
       github: 6,
       'home-assistant': 7,
+      lights: 8,
+      energy: 9,
+      audi: 10,
       'section-metrics': 0,
       'browser-tasks': 1,
       'agent-tasks': 2,
@@ -2473,6 +2477,7 @@ async function setupVoice() {
             ? { floating: floatingWidgets.contains(panel) ? floatingWidgets.geometry(panel) : persisted.floating } : {}),
           ...(id === 'calendar' ? { calendar: calendarWidget.config() } : {}),
           ...(id === 'microsoft-todo' ? { todo: microsoftTodoWidget.getConfig() } : {}),
+          ...(persisted.homeAutomation ? { homeAutomation: persisted.homeAutomation } : {}),
         };
       }
       // Keep slots for detached cards so removal cannot give two cards the
@@ -3956,6 +3961,7 @@ async function setupVoice() {
     registerWidget(infrastructurePanel, 'infrastructure', 'left');
     registerWidget(githubPanel, 'github', 'left');
     registerWidget(homeAssistantPanel, 'home-assistant', 'left');
+    homeAutomationDomains.forEach(widget => registerWidget(widget.element, widget.kind === 'car' ? 'audi' : widget.kind, 'left'));
     registerWidget(sectionMetricsPanel, 'section-metrics', 'right');
     registerWidget(browserTasksPanel, 'browser-tasks', 'right');
     registerWidget(markdownWorkspaceWidget.element, 'markdown-workspace', 'right');
@@ -3984,7 +3990,38 @@ async function setupVoice() {
     registerWidget(agentTasksPanel, 'agent-tasks', 'right');
     registerWidget(securityPanel, 'system-security', 'right');
     widgetManager.reconcile();
-
+    const homeAutomationWidgets = [
+      { id: 'home-assistant', kind: 'home', widget: homeAssistantWidget, sections: () => homeAssistantWidget.sections() },
+      { id: 'system-security', kind: 'security', widget: homeSecurityWidget },
+      { id: 'unifi-cameras', kind: 'cameras', widget: unifiCameraWidget, fields: () => [
+        { key: 'cameraItems', label: 'Selected cameras and order', type: 'items', options: unifiCameraWidget.cameraChoices() },
+        { key: 'privacyPresentation', label: 'Viewing privacy explanation', type: 'select', options: [
+          { value: 'full', label: 'Full explanation' }, { value: 'compact', label: 'Compact explanation' },
+        ] },
+      ] },
+      ...homeAutomationDomains.map(widget => ({
+        id: widget.kind === 'car' ? 'audi' : widget.kind, kind: widget.kind, widget,
+        sections: widget.sections, fields: widget.fields,
+      })),
+    ];
+    for (const entry of homeAutomationWidgets) {
+      attachHomeAutomationEditor({
+        element: entry.widget.element, kind: entry.kind, sections: entry.sections, fields: entry.fields,
+        getConfig: () => ({ ...entry.widget.config?.(), ...savedWidgetLayout[entry.id]?.homeAutomation,
+          visible: savedWidgetLayout[entry.id]?.removed !== true }),
+        onSave: config => {
+          if (!widgetPreferencesReady || !enabledWidgetIds.has(entry.id)) throw new Error('Load your account settings and enable this widget before editing.');
+          config = entry.widget.normalize?.(config) || config;
+          savedWidgetLayout[entry.id] = { ...savedWidgetLayout[entry.id], homeAutomation: config, removed: !config.visible };
+          pendingHomeAutomationPreferences.add(entry.id);
+          entry.widget.configure(config);
+          if (!config.visible) entry.widget.element.remove();
+          persistWidgetLayout();
+          widgetManager.reconcile();
+        },
+        onPreview: entry.widget.preview,
+      });
+    }
     let catalogLoaded = false;
     let catalogError = '';
     let catalogInertElements = [];
@@ -4280,7 +4317,7 @@ async function setupVoice() {
         catalogError = '';
         for (const item of catalog) {
           agentWidgets.add(item);
-          visualWidgets.add(item);
+          if (item.id !== 'audi') visualWidgets.add(item);
           const panel = widgetRegistry.get(item.id);
           if (!panel) continue;
           if (item.defaultRail === 'left' || item.defaultRail === 'right') {
@@ -4563,6 +4600,7 @@ async function setupVoice() {
       columnPreferences.left = layout.columns.left;
       columnPreferences.right = layout.columns.right;
       savedWidgetLayout = activityWidgetLayout(pulseWidgetLayout(layout.widgets), nativeActivityEnabled);
+      for (const entry of homeAutomationWidgets) entry.widget.configure(savedWidgetLayout[entry.id]?.homeAutomation || {});
       calendarWidget.configure(savedWidgetLayout.calendar?.calendar);
       if (!microsoftTodoWidget.configure(savedWidgetLayout['microsoft-todo']?.todo || { accountId: '' })) {
         columnStatus.textContent = 'To Do account restoration was declined or a change is still running. Your current draft was retained.';
@@ -4588,6 +4626,7 @@ async function setupVoice() {
 
     function clearAccountWidgets() {
       for (const widget of nativeDataWidgets) widget.clear();
+      homeAssistantWidget.clear();
       agentTasksGeneration += 1;
       agentTasksSnapshot = [];
       agentTasksAccountScope = null;
@@ -4607,6 +4646,7 @@ async function setupVoice() {
     function queueWidgetPreferences() {
       if (!widgetPreferencesReady) return;
       const notifications = [...pendingCommunicationPreferences];
+      const homeNotifications = [...pendingHomeAutomationPreferences];
       layoutStore.save({ columns: { ...columnPreferences }, widgets: savedWidgetLayout,
         savedLayouts, activeLayoutId, ...(contactsPreferences ? { contacts: contactsPreferences } : {}) }).then(saved => {
         if (!saved) return;
@@ -4614,6 +4654,8 @@ async function setupVoice() {
           pendingCommunicationPreferences.delete(widgetId);
           window.dispatchEvent(new CustomEvent('snfx:communication-config', { detail: { widgetId, source: 'frost' } }));
         }
+        for (const widgetId of homeNotifications) pendingHomeAutomationPreferences.delete(widgetId);
+        if (homeNotifications.length) window.dispatchEvent(new CustomEvent('snfx:home-automation-config', { detail: { source: 'frost' } }));
         try {
           localStorage.removeItem(WIDGET_LAYOUT_KEY);
           localStorage.removeItem(WIDGET_COLUMNS_KEY);
@@ -4854,6 +4896,15 @@ async function setupVoice() {
     }
 
     layoutRetry.addEventListener('click', () => restoreWidgetPreferences());
+    window.addEventListener('snfx:home-automation-config', event => {
+      if (event.detail?.source === 'frost') return;
+      if (layoutStore.dirty) {
+        columnStatus.textContent = 'Home Automation presentation changed. Finish saving this layout, then reload to reconcile.';
+        layoutRetry.hidden = false;
+        return;
+      }
+      void restoreWidgetPreferences();
+    });
     window.addEventListener('snfx:communication-config', event => {
       if (event.detail?.source === 'frost') return;
       if (layoutStore.dirty) {

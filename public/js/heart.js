@@ -1,4 +1,5 @@
-import { createHomeAssistantWidget } from './frost/homeAssistantWidget.js?v=5';
+import { createHomeAssistantWidget } from './frost/homeAssistantWidget.js?v=6';
+import { createHomeAutomationHeart } from './frost/homeAutomationHeart.js?v=1';
 
 export function createHeartSection() {
   const element = document.createElement('div');
@@ -7,7 +8,9 @@ export function createHeartSection() {
   heading.textContent = 'Home';
   const description = document.createElement('p');
   description.textContent = 'Your household, from configured Home Assistant readings.';
-  const widget = createHomeAssistantWidget();
+  let domains;
+  const widget = createHomeAssistantWidget({ onNavigate: id => domains.open(id) });
+  domains = createHomeAutomationHeart({ homeWidget: widget });
   const signalsHeading = document.createElement('h3');
   signalsHeading.textContent = 'Household signals';
   const signals = document.createElement('dl');
@@ -37,8 +40,8 @@ export function createHeartSection() {
     }
   };
   widget.onSnapshot({ connected: false });
-  element.append(heading, description, widget.element, signalsHeading, signals, scope);
-  return { element, start: () => widget.start(), stop: () => widget.stop() };
+  element.append(heading, description, widget.element, domains.element, signalsHeading, signals, scope);
+  return { element, start() { widget.start(); domains.start(); }, stop() { widget.stop(); domains.stop(); } };
 }
 
 export function createHeartSections({ doc = document, win = window, create = createHeartSection } = {}) {

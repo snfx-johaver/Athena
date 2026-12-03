@@ -4,6 +4,8 @@ const WIDGET_CONTEXT_PATTERNS = [
   ['ai-cost-usage', /\b(ai cost(?: and | & )?usage|ai spend|ai usage|model costs?)\b/i],
   ['network', /\b(network widget|network health|network topology|wan status|wifi health)\b/i],
   ['audi', /\b(audi|vehicle widget|vehicle status|car status)\b/i],
+  ['lights', /\b(lights? widget|lighting|lights?|lampen|verlichting)\b/i],
+  ['energy', /\b(energy widget|energy flow|energy|solar power|battery flow|energie)\b/i],
   ['navigator', /\b(navigator|journey map|travel route)\b/i],
   ['calendar', /\b(calendar|agenda|appointments?|meetings?|kalender|afspraken)\b/i],
   ['calls', /\b(calls widget|phone calls?|telephone calls?|make a call)\b/i],
@@ -48,6 +50,8 @@ const WIDGET_COMMAND_TARGETS = [
   ['ai-cost-usage', 'AI Cost & Usage', ['ai cost', 'ai costs', 'ai usage', 'ai spend']],
   ['network', 'Network', ['network health', 'network topology']],
   ['audi', 'Car', ['Audi', 'vehicle', 'car status']],
+  ['lights', 'Lights', ['lighting', 'lampen', 'verlichting']],
+  ['energy', 'Energy', ['energy flow', 'energie']],
   ['navigator', 'Navigator', ['journey map', 'map', 'travel map']],
   ['calendar', 'Calendar', ['outlook calendar', 'agenda', 'kalender', 'appointments', 'afspraken']],
   ['calls', 'Calls', ['phone calls', 'telephone calls', 'calls widget']],
@@ -68,10 +72,10 @@ const WIDGET_COMMAND_TARGETS = [
   ['section-metrics', 'Social', ['social widget', 'social metrics', 'social stats', 'social scheduler', 'website sections', 'website actions', 'section metrics']],
   ['infrastructure', 'Infrastructure', []],
   ['github', 'GitHub', []],
-  ['home-assistant', 'Home Assistant', []],
+  ['home-assistant', 'Home', ['Home Assistant', 'household overview']],
   ['browser-tasks', 'Browser Tasks', ['browser']],
   ['agent-tasks', 'Agent tasks', ['delegated tasks']],
-  ['system-security', 'System security', ['security']],
+  ['system-security', 'Home Security', ['security', 'System security']],
   ['agent-nexus', 'Communication', ['nexus', 'nexus agent', 'agent nexus']],
   ['agent-hub', 'Hub', ['hub agent', 'agent hub']],
   ['agent-atlas', 'Atlas', ['atlas agent', 'agent atlas']],
@@ -461,7 +465,7 @@ function parseExplicitWidgetSyntax(input) {
       `^${politePrefix}${verbs}\\s+(?:the\\s+)?(.+?)\\s+widget${suffix}\\s*[.!?]*$`,
       'i'
     ).exec(input) || new RegExp(
-      `^${politePrefix}${verbs}\\s+(?:the\\s+)?(site|services?)${suffix}\\s*[.!?]*$`,
+      `^${politePrefix}${verbs}\\s+(?:the\\s+)?(site|services?|lights|lighting|energy|energy flow|car|home|home security)${suffix}\\s*[.!?]*$`,
       'i'
     ).exec(input);
     if (!match) continue;

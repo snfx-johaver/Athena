@@ -69,12 +69,12 @@ async function heartSectionContract() {
   let widget;
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'heart.js'), 'utf8');
   const declarations = source.slice(0, source.indexOf('const heart = createHeartSections();'))
-    .replace(/^import .*;\r?\n/m, '').replace(/\bexport /g, '');
-  const { createHeartSection, createHeartSections } = new Function('document', 'createHomeAssistantWidget',
+    .replace(/^import .*;\r?\n/gm, '').replace(/\bexport /g, '');
+  const { createHeartSection, createHeartSections } = new Function('document', 'createHomeAssistantWidget', 'createHomeAutomationHeart',
     declarations + '\nreturn { createHeartSection, createHeartSections };')(doc, () => {
     widget = { element: new Element('section'), start() {}, stop() {} };
     return widget;
-  });
+  }, () => ({ element: new Element('div'), open() {}, start() {}, stop() {} }));
   const view = createHeartSection();
   assert.equal(view.element.querySelector('h2').textContent, 'Home');
   widget.onSnapshot(buildHomeSnapshot(fixture(), options));
@@ -224,7 +224,7 @@ function clientLifecycleContract() {
   panel.parentNode = null;
   assert.equal(invoke(), 'stop');
   security.parentNode = right;
-  assert.equal(invoke(), 'start');
+  assert.equal(invoke(), 'stop', 'Native Home Security owns its Companion lifecycle, not legacy Home polling');
   security.classList.contains = () => true;
   assert.equal(invoke(), 'stop');
   const server = read('server.js');
