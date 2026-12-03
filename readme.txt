@@ -1782,6 +1782,10 @@ snfx-online/
     homeAssistantTelemetryConfig.js Shared direct/fallback MCP selection for read-only HA telemetry
     homeAssistantWidget.js    Exact MCP HA snapshots and dashboard badge projection
     homeAssistantWidgetConfig.js Explicit instance-owned Home Assistant entity mapping validation
+    homeAutomationConfig.js   Encrypted PostgreSQL Companion pairing and provider configuration
+    homeAutomationCompanion.js Bounded semantic snapshots and allowlisted lighting controls
+    homeAutomationService.js  Authenticated Home Automation pairing, provider status and routes
+    homeAutomationLegacy.js   Semantic Companion projection for retained Home consumers
     hermesAgent.js            Authenticated Hermes health and model probe
     aiStreamRelay.js         Shared semantic completion contract for direct AI SSE relays
     postOrder.js              Blog post read order & move-one-step arithmetic
@@ -1855,11 +1859,13 @@ snfx-online/
       social-insights.css     Responsive, theme-aware social analytics dashboard
       media-executive.css     Strictly scoped main Media surfaces, charts and responsive controls
       executive-boards.css    Shared Council executive cards, charts and accessible action icons
+      frost-home-automation-widgets.css Native Lights, Energy and Car presentation
       media-workbench.css     Scoped library, review and subtitle workbench layouts
     ui/styles/
       chat-mode-bar.css       Frost-styled segmented mode bar and reduced-motion behavior
       code-rain.css           Transparent data-stream background and themed Code Rain toggle
       frost-widget-controls.css Shared widget/window button styling and accessible action icons
+      frost-home-automation.css Shared Home Automation editor, security and camera presentation
       frost-experiences.css    Chat, Agent and Code selector and project workspace layout
       navigation.css          Shared public/Admin navigation layout and controls
     ui/
@@ -1910,6 +1916,12 @@ snfx-online/
         sourcePolicy.js       Shared current-turn public-source restriction and research intent
         agentWidgets.js       Per-agent snapshots and Grid component navigation
         homeAssistantWidget.js Compact HA badges and authenticated auto-refresh
+        homeAutomationWidgets.js Native Lights, Energy and multi-vehicle renderers
+        homeAutomationConfig.js Shared bounded personal Home Automation presentation schema
+        homeAutomationEditor.js Focused native widget panels, preview and revision-backed apply
+        homeAutomationRuntime.js Shared Companion polling and native Security/domain lifecycle
+        homeAutomationHeart.js Home-page integration with existing widget placement settings
+        homeSecurityModel.js   Honest mapped coverage, alarms, openings and security state
         visualWidgets.js      Bounded routing and Curator galaxy widget lifecycle
         controlWidgets.js     Five native control cards, evidence views and theme-aware presentation
         controlWidgetScene.js Shared bounded GPU scenes with accessible SVG fallback
@@ -2105,6 +2117,10 @@ snfx-online/
     control-widgets.js        Native control evidence, freshness, caching and unavailable-source contracts
     control-widgets-browser.cjs Disposable Frost dashboard, light/dark controls and Browser form acceptance
     home-assistant-widget.js  Exact HA entities, unavailable counts and fresh-read regression
+    home-automation-config.js Encrypted Companion configuration, origins and serialized persistence
+    home-automation-backend.js Semantic projections, strict controls and module settings ownership
+    home-automation-widgets.js Native lighting, signed energy and generic vehicle parity
+    home-automation-ui.js     Personal editor, Security coverage and camera presentation
     markdown-workspace.js    Workspace Markdown boundaries, save conflicts and floating editor
     media-widgets.js         Native music validation, default targets and command contracts
     native-browser.js        Native Browser ownership, HTTP, frames and UI controls
