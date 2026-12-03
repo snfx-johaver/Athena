@@ -59,6 +59,40 @@ test('messaging matches only exact international contact phones, exposes ambigui
   });
 });
 
+test('new WhatsApp sources default to Forever without changing Signal retention behavior', async () => {
+  await fixture(async r => {
+    const whatsapp = await source(r, OWNER, 'whatsapp'), signal = await source(r, OWNER, 'signal');
+    assert.equal(whatsapp.config.retentionDays, null);
+    assert.equal(signal.config.retentionDays, 365);
+    await assert.rejects(r.configure(OWNER, signal.id, { retentionDays: null }), { code: 'corpus-invalid-retention' });
+    const expiredAt = '2020-01-01T00:00:00.000Z';
+    const record = await r.upsert(OWNER, whatsapp.id, message('past-provider-expiry', {
+      expiresAt: expiredAt, disappearing: true, retentionKnown: true,
+    }));
+    await r.expire(OWNER);
+    const read = await r.read(OWNER, record.id);
+    assert.equal(read.record.deleted, false);
+    assert.equal(read.record.expires_at, null);
+    assert.equal(new Date(read.record.provider_expires_at).toISOString(), expiredAt);
+    assert.equal(read.record.disappearing, true);
+
+    const signalRecord = await r.upsert(OWNER, signal.id, message('signal-default-retention', {
+      disappearing: false, retentionKnown: true,
+    }));
+    const signalRead = await r.read(OWNER, signalRecord.id);
+    assert.equal(signalRead.record.provider_expires_at, null);
+    assert(Date.parse(signalRead.record.expires_at) - Date.now() > 364 * 86400000);
+
+    const signalExpiry = new Date(Date.now() + 3600000).toISOString();
+    const disappearingSignal = await r.upsert(OWNER, signal.id, message('signal-provider-expiry', {
+      disappearing: true, expiresAt: signalExpiry, retentionKnown: true,
+    }));
+    const disappearingSignalRead = await r.read(OWNER, disappearingSignal.id);
+    assert.equal(new Date(disappearingSignalRead.record.expires_at).toISOString(), signalExpiry);
+    assert.equal(new Date(disappearingSignalRead.record.provider_expires_at).toISOString(), signalExpiry);
+  });
+});
+
 test('messaging replay preserves live edits, permanent tombstones, stream checkpoints and conversation lifetime', async () => {
   await fixture(async r => {
     const corpus = createCommunicationCorpus({ repository: r, accounts: { list: async () => [] } });
@@ -85,7 +119,7 @@ test('messaging replay preserves live edits, permanent tombstones, stream checkp
     await r.query("UPDATE communication_conversations SET expires_at=now()-interval '1 second' WHERE source_id=$1", [s.id]);
     await push(message('third', { provenance: { acquisition: 'provider-live' } }), 'live');
     const conversation = (await r.query('SELECT expires_at FROM communication_conversations WHERE source_id=$1', [s.id])).rows[0];
-    assert(Date.parse(conversation.expires_at) > Date.now());
+    assert.equal(conversation.expires_at, null, 'Forever messaging conversations have no local expiry');
     await push({ ...live, deleted: true }, 'live');
     await push({ ...live, text: 'Must not revive' }, 'live');
     await assert.rejects(r.read(OWNER, first.results[0].id), { code: 'corpus-record-not-found' });
@@ -559,6 +593,143 @@ test('historical NDJSON backup import is rejected before persistence by the corp
 
 });
 
+test('WhatsApp snapshot import is isolated, resumable, expiry-honest and tombstone-safe', async () => {
+  await fixture(async r => {
+    const fs = require('node:fs'), path = require('node:path');
+    const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-wa-archive-'));
+    try {
+      const corpus = createCommunicationCorpus({ repository: r, accounts: { list: async () => [
+        { id: 'fixture-account', capabilities: ['contacts'], provider: 'google', label: 'Synthetic account' },
+      ] } });
+      const liveSource = (await corpus.discover(OWNER)).find(row => row.type === 'whatsapp');
+      await corpus.connector(OWNER, liveSource.id, { implementation: 'qualified-live-fixture',
+        capabilities: { ingest: true, stableIds: true, retention: 'KNOWN', liveEvents: true } });
+      await corpus.configure(OWNER, liveSource.id, { enabled: true });
+      const contactSource = await source(r, OWNER, 'contacts');
+      const contact = await r.upsert(OWNER, contactSource.id, message('archive-contact', {
+        subject: 'Matched contact', participants: [{ identity: '+1 (555) 555-0123', role: 'identity' }],
+      }));
+
+      const collectionId = 'backup:whatsapp', snapshotSha256 = 'f'.repeat(64);
+      const archive = await corpus.execute(OWNER, { operation: 'create-whatsapp-archive', collectionId }, { writable: true });
+      assert.equal(archive.enabled, false, 'archive sources require explicit opt-in');
+      assert.equal(archive.archive.accountIdentity, 'UNKNOWN');
+      await corpus.configure(OWNER, archive.id, { enabled: true });
+
+      const chat = '15555550123@s.whatsapp.net', sender = '15555550123@s.whatsapp.net';
+      const providerMessageId = 'provider-overlap';
+      const externalId = connectorModule.whatsappExternalId(chat, providerMessageId, 'received', sender);
+      const live = await corpus.ingest(OWNER, liveSource.id, { stream: 'live', checkpoint: { offset: 1 },
+        records: [message(externalId, { conversation: { externalId: chat, type: 'direct' }, sender,
+          text: 'Live message body', provenance: { acquisition: 'provider-live', providerMessageId,
+            providerChatId: chat } })] });
+
+      const records = [{
+        externalId, timestamp: '2023-02-01T12:00:00.000Z', direction: 'received', sender,
+        conversation: { externalId: chat, type: 'direct' }, text: 'Snapshot copy',
+        participants: [{ identity: sender, role: 'sender' }],
+        provenance: { acquisition: 'backup-import', providerMessageId, providerChatId: chat,
+          snapshotSha256, providerRetention: { known: true, disappearing: true,
+            expiresAt: '2020-01-01T00:00:00.000Z' }, sourceRowId: '11' },
+      }, {
+        externalId: JSON.stringify(['whatsapp-backup', collectionId, snapshotSha256, '22']),
+        timestamp: '2022-04-03T00:00:00.000Z', direction: 'unknown', text: '',
+        conversation: { externalId: '15555550123@newsletter', type: 'newsletter' },
+        provenance: { acquisition: 'backup-import', snapshotSha256, sourceRowId: '22',
+          providerRetention: { known: false }, archiveIdentity: { kind: 'snapshot-row',
+            collectionId, snapshotSha256, sourceRowId: '22' } },
+        metadata: { messageType: 'android:1', media: [{ type: 'android:1', mimeType: 'image/jpeg', sizeBytes: 1234 }] },
+      }, {
+        externalId: JSON.stringify(['whatsapp-backup', collectionId, snapshotSha256, '33']),
+        timestamp: '2024-01-02T03:04:05.000Z', direction: 'unknown', text: '',
+        conversation: { externalId: 'status@broadcast', type: 'broadcast' },
+        provenance: { acquisition: 'backup-import', snapshotSha256, sourceRowId: '33',
+          providerRetention: { known: false }, archiveIdentity: { kind: 'snapshot-row',
+            collectionId, snapshotSha256, sourceRowId: '33' } },
+        metadata: { lifecycle: { status: 'view-once', actor: 'unknown' }, actionType: 7 },
+      }];
+      const manifest = { schema: connectorModule.SNAPSHOT_SCHEMA, type: 'manifest', channel: 'whatsapp',
+        accountId: collectionId, snapshotSha256, backupAsOf: null, backupAsOfEvidence: 'unknown',
+        exportObservedAt: '2024-01-03T00:00:00.000Z',
+        coverage: { messageTimestampStart: '2022-04-03T00:00:00.000Z',
+          messageTimestampEnd: '2024-01-02T03:04:05.000Z', recordCount: records.length, accountComplete: false } };
+      for (const actionType of [0, 7, Number.MAX_SAFE_INTEGER]) {
+        const record = { ...records[2], metadata: { ...records[2].metadata, actionType } };
+        assert.deepEqual(connectorModule.validateSnapshotRecord(record, manifest).metadata, record.metadata);
+      }
+      for (const actionType of [-1, 1.5, Number.MAX_SAFE_INTEGER + 1, '7', null, true, {}, NaN, Infinity]) {
+        const record = { ...records[2], metadata: { ...records[2].metadata, actionType } };
+        assert.throws(() => connectorModule.validateSnapshotRecord(record, manifest),
+          { code: 'connector-invalid-snapshot-metadata' });
+      }
+      assert.throws(() => connectorModule.validateSnapshotRecord({
+        ...records[2], metadata: { ...records[2].metadata, unexpected: 7 },
+      }, manifest), { code: 'connector-invalid-snapshot-metadata' });
+      const config = { mode: 'whatsapp-backup-archive', channel: 'whatsapp', accountId: collectionId,
+        sourceId: archive.id, tokenFile: path.join(root, 'token'), spool: path.join(root, 'spool'),
+        endpoint: 'https://fixture.invalid/api/communication/native/corpus',
+        file: path.join(root, 'snapshot.ndjson'), stateFile: path.join(root, 'state.json') };
+      fs.writeFileSync(config.tokenFile, 'x'.repeat(43));
+      const envelopes = records.map(record => ({ schema: connectorModule.SCHEMA, channel: 'whatsapp',
+        accountId: collectionId, record }));
+      fs.writeFileSync(config.file, [manifest, ...envelopes].map(row => JSON.stringify(row)).join('\n') + '\n');
+      const requests = [];
+      const connector = connectorModule.createConnector(config, { fetchImpl: async (_url, init) => {
+        const request = JSON.parse(init.body);
+        requests.push(request);
+        return new Response(JSON.stringify(await corpus.execute(OWNER, request, { native: true })));
+      } });
+      const { importFile } = require('../scripts/import-messaging-corpus.cjs');
+      const imported = await importFile(config, { connector });
+      assert.equal(imported.accepted, records.length);
+      assert.equal(imported.accountHistoryComplete, false);
+      assert.equal(imported.backupAsOfEvidence, 'unknown');
+
+      const archiveBatch = requests.find(request => request.operation === 'archive-import' && request.input.records.length);
+      assert(archiveBatch);
+      const replay = await connector.sendArchive(manifest, archiveBatch.input.records, archiveBatch.input.checkpoint, false);
+      assert.equal(replay.snapshotExhausted, true, 'a retried acknowledged batch must not regress final checkpoint state');
+
+      const liveRead = await r.read(OWNER, live.results[0].id);
+      assert.equal(liveRead.record.body, 'Live message body');
+      const liveAndArchive = await r.query(`SELECT id,source_id FROM communication_messages
+        WHERE owner=$1 AND external_id=$2`, [OWNER, externalId]);
+      assert.equal(liveAndArchive.rows.length, 2, 'archive snapshot remains separate from live-account records');
+      assert.notEqual(liveAndArchive.rows[0].source_id, liveAndArchive.rows[1].source_id);
+
+      const archiveRead = await r.read(OWNER, liveAndArchive.rows.find(row => row.source_id === archive.id).id);
+      assert.equal(archiveRead.record.body, 'Snapshot copy');
+      assert.equal(archiveRead.record.expires_at, null, 'past provider expiry must not expire Forever archive content');
+      assert.equal(new Date(archiveRead.record.provider_expires_at).toISOString(), '2020-01-01T00:00:00.000Z');
+      assert.equal(archiveRead.record.provenance.accountBinding, 'OPERATOR_ASSIGNED');
+      assert.equal(archiveRead.record.provenance.accountId, undefined);
+      const matchedSender = archiveRead.record.participants.find(participant => participant.identity === sender);
+      assert.equal(matchedSender?.contactMatch?.contacts?.[0]?.recordId, contact.id,
+        JSON.stringify({ participant: matchedSender, contactId: contact.id }));
+      const metadataOnly = await r.search(OWNER, { sourceIds: [archive.id], query: '' });
+      assert.equal(metadataOnly.results.length, 3);
+      const mediaRow = metadataOnly.results.find(row => row.external_id === records[1].externalId);
+      assert.equal(mediaRow.excerpt, '');
+      assert.equal(mediaRow.metadata.media[0].mimeType, 'image/jpeg');
+      const mediaRead = await r.read(OWNER, mediaRow.id);
+      assert.equal(mediaRead.record.disappearing, null, 'unknown provider retention is not represented as false');
+      const lifecycleRow = metadataOnly.results.find(row => row.external_id === records[2].externalId);
+      assert.deepEqual(lifecycleRow.metadata.lifecycle, { status: 'view-once', actor: 'unknown' });
+      assert.equal(lifecycleRow.metadata.actionType, 7);
+      const lifecycleRead = await r.read(OWNER, lifecycleRow.id);
+      assert.equal(lifecycleRead.record.metadata.actionType, 7);
+      assert.deepEqual(lifecycleRead.record.metadata.lifecycle, { status: 'view-once', actor: 'unknown' });
+      assert.equal(lifecycleRead.record.deleted, false,
+        'snapshot lifecycle metadata is not a deletion tombstone');
+
+      await r.upsert(OWNER, archive.id, { ...records[0], deleted: true });
+      await connector.sendArchive(manifest, archiveBatch.input.records, archiveBatch.input.checkpoint, false);
+      await assert.rejects(r.read(OWNER, archiveRead.record.id), { code: 'corpus-record-not-found' });
+      assert.equal((await r.read(OWNER, live.results[0].id)).record.body, 'Live message body');
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
 test('Signal live connector passively stages a sent-sync Note-to-Self without sending protocol actions', async () => {
   const { EventEmitter } = require('node:events'), fs = require('node:fs'), path = require('node:path');
   const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-signal-'));
@@ -870,6 +1041,53 @@ test('History UI uses bounded local search, separates exact reads and refuses la
     await settle(); assert.equal(requests[2].recordId, id);
     view.clear(); release({ origin: 'LOCAL_CORPUS', record: { subject: 'Must not appear', body: 'Private late body' } });
     await settle(); assert.equal(view.element.textContent.includes('Private late body'), false);
+  });
+
+test('History retention controls save editable Signal and legacy WhatsApp settings but not Forever sources', async () => {
+    const fs = require('node:fs'), path = require('node:path');
+    const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+    const { document } = fixtureDom();
+    const create = new Function(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'communication', 'history.js'), 'utf8')
+      .replace(/^export /gm, '') + '\nreturn createHistoryView;')();
+    const makeSource = (id, type, retentionDays, archive = false) => ({
+      id, type, label: id, config: { retentionDays }, sync: [], capabilities: {}, implementation: 'fixture',
+      enabled: false, connected: false, corpusEnabled: true, corpus: 'LOCAL_CORPUS', coverage: 'PARTIAL',
+      ...(archive ? { archive: { kind: 'whatsapp-backup', collectionId: id } } : {}),
+    });
+    const sources = [
+      makeSource('signal-source', 'signal', 365),
+      makeSource('legacy-whatsapp', 'whatsapp', 30),
+      makeSource('forever-whatsapp', 'whatsapp', null),
+      makeSource('backup-archive', 'whatsapp', null, true),
+    ];
+    const requests = [];
+    const view = create({ document, request: async body => {
+      requests.push(body);
+      if (body.operation === 'sources') return { sources };
+      if (body.operation === 'configure') return {};
+      throw new Error('Unexpected request');
+    } });
+    document.body.append(view.element); view.start(); await settle();
+    const rowFor = label => view.element.querySelectorAll('article').find(row => row.textContent.includes(label));
+    const retentionFor = label => rowFor(label).querySelectorAll('input').find(input => input.type === 'number');
+    assert.equal(retentionFor('signal-source').closest('label').hidden, false);
+    assert.equal(retentionFor('legacy-whatsapp').closest('label').hidden, false);
+    assert.equal(retentionFor('forever-whatsapp').closest('label').hidden, true);
+    assert.equal(retentionFor('backup-archive').closest('label').hidden, true);
+
+    for (const [label, buttonLabel, expected] of [
+      ['signal-source', 'Save and resume', { enabled: true, retentionDays: 180 }],
+      ['legacy-whatsapp', 'Save and resume', { enabled: true, retentionDays: 180 }],
+      ['forever-whatsapp', 'Save and resume', { enabled: true }],
+      ['backup-archive', 'Enable Forever archive', { enabled: true }],
+    ]) {
+      const row = rowFor(label), retention = retentionFor(label);
+      retention.value = '180';
+      row.querySelectorAll('button').find(button => button.textContent === buttonLabel).fire('click');
+      await settle();
+      const request = requests.filter(item => item.operation === 'configure' && item.sourceId === sources.find(source => source.label === label).id).at(-1);
+      assert.deepEqual(request.config, expected);
+    }
   });
 
 test('OpenClaw corpus tools use current native invocation and expose search/read only', async () => {

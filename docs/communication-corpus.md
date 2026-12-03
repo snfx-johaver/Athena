@@ -34,10 +34,15 @@ existing synchronization rules. Provider expiry takes precedence when sooner. Th
 delete provider data or resume a paused source. An enabled source backfills in
 small batches, subject to provider and selected-folder limits.
 
-Other sources retain their existing defaults: acquisition starts 30 days ago
-and local retention is 365 days from ingestion (configurable from 1 to 3650
-days). Shortening that retention shortens existing expiry; increasing it does
-not extend already retained records.
+New WhatsApp message sources default to **Forever local retention**. Provider
+expiry is preserved as provider metadata and does not expire that local message
+copy. Signal retains its existing 365-day local-retention default and provider
+expiry behavior; its live connector still requires known provider-retention
+evidence before accepting a record. Existing saved source settings are not
+silently rewritten. Calendar and Contacts retain their existing defaults:
+acquisition starts 30 days ago and local retention is 365 days from ingestion
+(configurable from 1 to 3650 days). Shortening that retention shortens existing
+expiry; increasing it does not extend already retained records.
 
 The in-process scheduler checks every 30 seconds, services at most two sources
 sequentially and persists progress after each atomic batch. Partial acquisitions
@@ -71,7 +76,7 @@ redaction is not a claim of physical erasure from PostgreSQL WAL or backups.
 | iCloud mail | IMAP UIDVALIDITY/UID checkpoints, ten messages within at most 100 UID-number slots per batch; twenty-slot reconciliation when caught up | Default INBOX. Sparse/old UID spaces can backfill slowly. UIDVALIDITY change resets acquisition. Reconciliation is eventual, not instant deletion notification. |
 | Contacts | Existing provider page retrieval, local slices of 100, persisted continuation/offset, full-refresh reconciliation | Current contacts, not historical address books. Some adapters fetch a full bounded collection and offset batches refetch that provider page. This is not a provider-download optimization. |
 | Calendar | Existing service; seven-day windows for selected/primary calendar, up to 200 events/window; refresh and cancellation/removal reconciliation | Default through 30 days ahead. Context only; no replacement calendar rendering or writes. Dense windows fail explicitly and require a narrower range. Apple attendee/organizer context depends on its existing projection. |
-| WhatsApp | Qualified raw-provider live-event hook into the existing authorized push boundary | Opt-in source overlay; requires versioned provider retention evidence before any live content is spooled. Existing unwrapped events without that evidence are withheld. Provider history events are withheld before spooling; historical backup imports are rejected until a source can prove current account binding, deletion/expiry state and coverage. |
+| WhatsApp | Qualified raw-provider live-event hook into the existing authorized push boundary; separate operator-bound backup snapshot import | Live capture is opt-in and requires versioned provider retention evidence before content is spooled. Existing unwrapped events and provider history events are withheld. A separately enabled backup archive accepts the exact snapshot contract without asserting current account binding, provider state or complete history; it is not merged with the live source. |
 | Signal | Passive JSON-RPC receive websocket subscriber into the existing authorized push boundary | Incoming messages and provider sent-sync text records (including Note-to-Self) with explicit zero expiry only. Sent-sync requires the provider sender UUID and destination UUID or group ID; no destination is inferred. View-once and positive/missing expiry are withheld. No history backfill or transcript substitution. Exact chats are the default; account-wide live capture requires an explicit private opt-in. |
 
 Mail uses the existing clients and account credentials. Graph acquires attachment
@@ -95,10 +100,12 @@ describe attempted acquisition, not provider completeness. No results never prov
 
 ## PostgreSQL and identity
 
-`migrate/009_communication_corpus.sql` and `migrate/010_email_cache_period.sql`
-are repeatable and included in the migration CLI and lazy repository setup.
-The latter applies the Forever default once to existing email sources without
-changing enabled state or other source settings. Tables:
+`migrate/009_communication_corpus.sql`, `migrate/010_email_cache_period.sql`
+and `migrate/011_whatsapp_archive_metadata.sql` are repeatable and included in
+the migration CLI and lazy repository setup. The email migration applies the
+Forever default once to existing email sources without changing enabled state
+or other source settings; the WhatsApp metadata migration makes provider
+disappearing state nullable so unknown remains distinct from false. Tables:
 `communication_sources`, `communication_conversations`, `communication_messages`,
 `communication_participants`, `communication_attachments`,
 `communication_sync_state`, `communication_identity_links`.
@@ -152,8 +159,8 @@ revocable Communication bridge credential.
 | Endpoint | Operations |
 |---|---|
 | `/api/communication/corpus` | `sources`, `search`, `read`, `live`, `live-read` |
-| `/api/admin/communication/corpus` | Same reads; `configure`, `sync`, `connector`, `ingest`, `link`, `disconnect` |
-| `/api/communication/native/corpus` | Same reads; qualified `ingest` for a trusted operator-held connector, not exposed as a model tool |
+| `/api/admin/communication/corpus` | Same reads; `configure`, `sync`, `connector`, `ingest`, `create-whatsapp-archive`, `archive-import`, `link`, `disconnect` |
+| `/api/communication/native/corpus` | Same reads; qualified live `ingest` and separately enabled `archive-import` for trusted operator-held connectors, not exposed as model tools |
 
 `search` takes `filters`: query/subject, sourceTypes/sourceIds/accountIds,
 entityId, participant/sender/recipient, after/before, conversationId, scope,
@@ -353,26 +360,58 @@ legacy quarantine spool records, with removal counts reported. Hook or
 transport failure reports a gap without breaking the source's existing message
 processing.
 
-WhatsApp canonical external IDs are the JSON string
+WhatsApp canonical live external IDs are the JSON string
 `[chatJid,providerMessageId,direction,receivedGroupSenderJidOrEmptyString]`.
 Only received group messages need the fourth member. The raw original IDs also
 remain in provenance. This deduplicates exact provider tuples only. PN/LID
 cross-alias overlap remains unqualified until an authorized live readback proves
 same-message equivalence; a contact alias alone must not rewrite canonical IDs.
-No historical WhatsApp or Signal backup is currently eligible for import.
-Caller-supplied `retentionKnown`, a future expiry timestamp, account ID, or
-`historical:true` capability cannot establish the provider's current record state.
-The authoritative ingestion boundary rejects snapshot streams and
-any acquisition other than `provider-live` before persistence. The existing
-`node scripts/import-messaging-corpus.cjs PRIVATE_CONFIG` transport helper will
-therefore fail closed when pointed at Athena; its local file fingerprint and
-checkpoint mechanics do not prove source authenticity, current deletion/expiry
-state, account binding or complete coverage. Do not relabel a snapshot as live
-or bypass the server guard. A future history path requires a separately
-implemented and qualified provider authority that supplies verifiable account
-binding, current-state deletion/expiry reconciliation and coverage evidence;
-until then, only provider-live messaging records are accepted and account
-history remains incomplete.
+
+### WhatsApp backup archive
+
+The History panel can create a **separate operator-bound WhatsApp backup
+archive** using a collection ID from the snapshot manifest. It starts disabled;
+an administrator must explicitly enable it before import. Its local retention
+is Forever. The collection ID is not a verified WhatsApp account identity, the
+backup capture time may be unknown, and the archive is not merged into or
+deduplicated against a live source without a proven account binding. The source
+and snapshot coverage remain partial; import exhaustion does not establish
+complete account history.
+
+Use the separately authorized snapshot mode of
+`node scripts/import-messaging-corpus.cjs PRIVATE_CONFIG` with the exact source
+ID and collection ID. The private config uses
+`mode:"whatsapp-backup-archive"`, `channel:"whatsapp"`, and absolute `file` and
+`stateFile` paths. Keep the token and config private. The importer requires a
+first-line `athena.messaging.snapshot.v1` manifest and matching
+`athena.messaging.v1` WhatsApp records. It verifies the operator collection,
+snapshot hash, scan bounds, row count and resumable checkpoint before the
+authoritative corpus boundary persists records. Replays of the same snapshot
+are idempotent; changed snapshots use distinct snapshot-row identities where a
+complete live provider tuple cannot be established.
+
+Snapshot record metadata accepts `messageType`, `media`, `lifecycle` and optional
+native `actionType`. When present, `actionType` must be a nonnegative safe integer;
+it is retained unchanged as metadata, not interpreted as a deletion command or
+evidence of a human-manual actor. Other metadata keys remain unsupported.
+
+Provider expiry, disappearing, ephemeral-duration and after-read facts remain
+provenance metadata; they never become local archive expiry. Unknown expiry
+stays unknown. Available media-only, revoked, view-once and system records may
+be retained as metadata-only rows with an empty body; no body is invented and
+no media bytes, paths, URLs or missing attachments are imported. Missing sender
+or contact matches do not drop a row; only exact phone evidence links a contact.
+Unsupported or malformed rows are reported by the exporter, not silently
+represented as messages. Snapshot status is not a deletion command, and a
+missing row is not evidence of deletion.
+
+The installed WhatsApp provider does not expose a positively identifiable
+human-manual delete-for-me event: its account deletion action lacks actor and
+manual/automatic reason. Therefore manual-delete synchronization is unsupported
+and skipped; the archive does not claim that deleting a message in WhatsApp
+removes it from PostgreSQL. Provider expiry, another participant's revoke and
+absence from a snapshot never trigger archive deletion. Explicit local corpus
+deletion remains a separate administrator action.
 
 Activation is an **independent source deployment**, not an Athena app-only update.
 Before runtime changes: record immutable source image IDs/digests, original client

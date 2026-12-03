@@ -3,7 +3,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
-const { createConnector, validateEnvelope, MAX_BYTES, hash, errorCode } = require('../lib/communicationMessagingConnector.cjs');
+const { createConnector, validateEnvelope, validateSnapshotManifest, validateSnapshotEnvelope,
+  MAX_BYTES, hash, errorCode } = require('../lib/communicationMessagingConnector.cjs');
 
 async function fileDigest(file) {
   const digest = createHash('sha256');
@@ -34,26 +35,46 @@ function saveState(file, value) {
 async function importFile(config, { connector = createConnector(config) } = {}) {
   if (!path.isAbsolute(config.file || '') || !path.isAbsolute(config.stateFile || '')
       || path.resolve(config.file) === path.resolve(config.stateFile)) throw new Error('connector-private-files-required');
+  const archiveMode = config.mode === 'whatsapp-backup-archive';
+  let manifest = null, firstRecordOffset = 0;
+  if (archiveMode) {
+    for await (const entry of lines(config.file)) {
+      if (!entry.line.trim()) throw new Error('connector-empty-record');
+      manifest = validateSnapshotManifest(JSON.parse(entry.line));
+      firstRecordOffset = entry.offset;
+      break;
+    }
+    if (!manifest || manifest.channel !== config.channel || manifest.accountId !== config.accountId) {
+      throw new Error('connector-source-mismatch');
+    }
+  }
   const fingerprint = await fileDigest(config.file);
-  const binding = hash(JSON.stringify([config.sourceId, config.accountId, config.channel, config.endpoint,
-    [...config.allowedChats].sort(), fingerprint]));
+  const binding = hash(JSON.stringify([config.mode || 'live', config.sourceId, config.accountId,
+    config.channel, config.endpoint, [...(config.allowedChats || [])].sort(), manifest?.snapshotSha256 || null, fingerprint]));
   const lock = fs.openSync(config.stateFile + '.lock', 'wx', 0o600);
   try {
-    let state = { binding, fingerprint, offset: 0, accepted: 0, withheld: {}, complete: false };
+    let state = { binding, fingerprint, offset: firstRecordOffset, accepted: 0, withheld: {}, complete: false };
     if (fs.existsSync(config.stateFile)) {
       state = JSON.parse(fs.readFileSync(config.stateFile, 'utf8'));
       if (state.binding !== binding || state.fingerprint !== fingerprint || !Number.isSafeInteger(state.offset)
-          || state.offset < 0 || state.offset > fs.statSync(config.file).size
+          || state.offset < firstRecordOffset || state.offset > fs.statSync(config.file).size
           || !Number.isSafeInteger(state.accepted) || state.accepted < 0 || !state.withheld
+          || typeof state.complete !== 'boolean'
           || typeof state.withheld !== 'object' || Array.isArray(state.withheld)
           || Object.values(state.withheld).some(value => !Number.isSafeInteger(value) || value < 0)) {
         throw new Error('connector-checkpoint-mismatch');
       }
     }
     await connector.authorized();
+    if (state.complete) return { accepted: state.accepted, withheld: state.withheld, inputExhausted: true,
+      accountHistoryComplete: false, ...(archiveMode ? { snapshotSha256: manifest.snapshotSha256,
+        backupAsOf: manifest.backupAsOf, backupAsOfEvidence: manifest.backupAsOfEvidence } : {}), fingerprint };
     let records = [], checkpoint = structuredClone(state);
-    async function flush() {
-      if (records.length) {
+    async function flush(complete = false) {
+      if (archiveMode) {
+        await connector.sendArchive(manifest, records, { fingerprint, offset: checkpoint.offset,
+          accepted: checkpoint.accepted, withheld: checkpoint.withheld }, complete);
+      } else if (records.length) {
         await connector.send(records, { fingerprint, offset: checkpoint.offset, accepted: checkpoint.accepted,
           withheld: checkpoint.withheld }, 'import:' + fingerprint);
       }
@@ -63,7 +84,10 @@ async function importFile(config, { connector = createConnector(config) } = {}) 
     let sinceFlush = 0;
     for await (const entry of lines(config.file, state.offset)) {
       if (!entry.line.trim()) throw new Error('connector-empty-record');
-      const result = validateEnvelope(JSON.parse(entry.line), config);
+      const envelope = JSON.parse(entry.line);
+      const result = archiveMode
+        ? { record: validateSnapshotEnvelope(envelope, manifest, config) }
+        : validateEnvelope(envelope, config);
       if (!result.withheld && records.length
           && Buffer.byteLength(JSON.stringify([...records, result.record])) > MAX_BYTES) await flush();
       checkpoint.offset = entry.offset;
@@ -76,10 +100,16 @@ async function importFile(config, { connector = createConnector(config) } = {}) 
     }
     await flush();
     if (await fileDigest(config.file) !== fingerprint) throw new Error('connector-input-changed');
+    if (archiveMode && checkpoint.accepted !== manifest.coverage.recordCount) {
+      throw new Error('connector-snapshot-count-mismatch');
+    }
+    if (archiveMode) await connector.sendArchive(manifest, [], { fingerprint, offset: checkpoint.offset,
+      accepted: checkpoint.accepted, withheld: checkpoint.withheld }, true);
     checkpoint.complete = true;
     saveState(config.stateFile, checkpoint);
     return { accepted: checkpoint.accepted, withheld: checkpoint.withheld, inputExhausted: true,
-      accountHistoryComplete: false, fingerprint };
+      accountHistoryComplete: false, ...(archiveMode ? { snapshotSha256: manifest.snapshotSha256,
+        backupAsOf: manifest.backupAsOf, backupAsOfEvidence: manifest.backupAsOfEvidence } : {}), fingerprint };
   } finally { fs.closeSync(lock); fs.unlinkSync(config.stateFile + '.lock'); }
 }
 if (require.main === module) {

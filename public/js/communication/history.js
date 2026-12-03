@@ -45,6 +45,16 @@ export function createHistoryView(options = {}) {
   const sourcePanel = node('details', undefined, element);
   node('summary', 'Sources, coverage and synchronization', sourcePanel);
   node('p', 'Synchronization is opt-in. Controls require a Communications administrator. Pausing keeps retained content; local deletion never deletes provider data.', sourcePanel);
+  const archiveSetup = node('details', undefined, sourcePanel);
+  node('summary', 'Create a WhatsApp backup archive', archiveSetup);
+  node('p', 'Creates a separate operator-bound collection with local Forever retention. It does not prove which provider account created the backup or enable live WhatsApp capture.', archiveSetup);
+  const collectionId = input('Operator-assigned backup collection ID', 'text', archiveSetup);
+  collectionId.maxLength = 128;
+  button('Create separate archive source', async () => {
+    const result = await request({ operation: 'create-whatsapp-archive', collectionId: collectionId.value.trim() }, true);
+    notice.textContent = `Created ${result.label}. Enable it explicitly before importing. Provider account identity and backup capture time remain unknown unless the snapshot proves them.`;
+    await loadSources();
+  }, archiveSetup);
   const sourceRows = node('div', undefined, sourcePanel);
   button('Refresh source status', loadSources, sourcePanel);
   const identityPanel = node('details', undefined, element);
@@ -116,6 +126,14 @@ export function createHistoryView(options = {}) {
     node('p', `${r.label || ''} | ${result.origin} | ${r.occurred_at || r.timestamp} | ${senderLabel(r)}`, reading);
     if (r.expires_at) node('p', 'Local expiry: ' + r.expires_at, reading);
     node('pre', r.body ?? r.text ?? '', reading);
+    if (r.metadata?.messageType) node('p', 'Native message type: ' + r.metadata.messageType, reading);
+    for (const media of r.metadata?.media || []) {
+      node('p', `Media metadata: ${media.type}${media.mimeType ? ' (' + media.mimeType + ')' : ''}`
+        + `${media.sizeBytes !== undefined ? ' - ' + media.sizeBytes + ' bytes' : ''}; no media bytes stored`, reading);
+    }
+    if (r.metadata?.lifecycle?.status) {
+      node('p', `Provider lifecycle status: ${r.metadata.lifecycle.status}; actor: ${r.metadata.lifecycle.actor || 'unknown'}`, reading);
+    }
     node('p', 'Participants: ' + (r.participants || []).map(participantLabel).join(', '), reading);
     for (const a of r.attachments || []) node('p', `Attachment: ${a.filename || a.name} (${a.content_type || a.contentType || 'unknown type'}) - metadata only`, reading);
     for (const c of result.context || []) node('p', `${c.occurred_at}: ${c.excerpt}`, reading);
@@ -129,7 +147,12 @@ export function createHistoryView(options = {}) {
       button(r.subject || '(No subject)', async () => displayRecord(await request(provider
         ? { operation: 'live-read', input: r.liveReference }
         : { operation: 'read', recordId: r.id, contextLimit: 2 })), article);
-      node('p', r.excerpt, article);
+      if (r.excerpt) node('p', r.excerpt, article);
+      else if (r.provenance?.acquisition === 'backup-import') {
+        node('p', `No text body; ${r.provenance.currentProviderState || 'provider status unknown'}`
+          + `${r.provenance.backupAsOf ? '; backup as of ' + r.provenance.backupAsOf : '; backup date unknown'}.`, article);
+      }
+      if (r.metadata?.messageType) node('small', 'Message type: ' + r.metadata.messageType, article);
       if (r.conversation_id) node('small', 'Conversation: ' + r.conversation_id, article);
     }
   }
@@ -154,6 +177,8 @@ export function createHistoryView(options = {}) {
     const selected = sourceSelect.value;
     sourceSelect.replaceChildren(all); sourceRows.replaceChildren();
     for (const source of result.sources) {
+      const archive = source.archive?.kind === 'whatsapp-backup';
+      const foreverMessage = source.type === 'whatsapp' && source.config.retentionDays === null;
       const option = node('option', source.label, sourceSelect); option.value = source.id;
       const row = node('article', undefined, sourceRows);
       node('h3', source.label, row);
@@ -164,6 +189,7 @@ export function createHistoryView(options = {}) {
       node('p', `Method: ${source.capabilities.method}; last successful sync: ${source.lastSuccess || 'never'}; observed timestamps: ${source.earliest || 'unknown'} to ${source.latest || 'unknown'}`, row);
       node('p', `${source.implementation}${source.version ? ' ' + source.version : ''}. ` + source.sync.map(s => s.status + (s.errorCode ? ': ' + s.errorCode : '')).join('; '), row);
       if (source.connectorLimitation) node('p', source.connectorLimitation, row);
+      if (archive) node('p', `Archive collection: ${source.archive.collectionId}; local retention: Forever; provider expiry/status: metadata only; account identity: unknown; capture time: ${source.archive.backupAsOf || 'unknown'}.`, row);
       const settings = node('details', undefined, row); node('summary', 'Acquisition settings', settings);
       if (source.type === 'email') node('p', 'Email cache period is configured in Admin > Communication > Email cache.', settings);
       const since = input('Acquire from', 'date', settings);
@@ -172,23 +198,31 @@ export function createHistoryView(options = {}) {
       since.closest('label').hidden = until.closest('label').hidden = source.type !== 'calendar';
       const retention = input('Local retention, days (1-3650)', 'number', settings);
       retention.value = source.config.retentionDays || 365; retention.min = '1'; retention.max = '3650';
-      retention.closest('label').hidden = source.type === 'email';
+      retention.closest('label').hidden = source.type === 'email' || foreverMessage;
       const scope = input(source.type === 'calendar' ? 'Calendar ID (optional)' : 'Folder ID (optional)', 'text', settings);
       scope.closest('label').hidden = !['email','calendar'].includes(source.type);
       scope.value = source.config.folderId || source.config.calendarId || '';
       const save = async enable => {
+        const calendarOrContact = ['calendar', 'contacts'].includes(source.type);
         await request({ operation: 'configure', sourceId: source.id, config: {
           enabled: enable,
-          ...(source.type !== 'email' ? { since: new Date(since.value).toISOString(),
-            until: until.value ? new Date(until.value).toISOString() : null, retentionDays: Number(retention.value) } : {}),
+          ...(calendarOrContact ? { since: new Date(since.value).toISOString(),
+            until: until.value ? new Date(until.value).toISOString() : null } : {}),
+          ...(source.type !== 'email' && !foreverMessage ? { retentionDays: Number(retention.value) } : {}),
           ...(source.type === 'email' ? { folderId: scope.value } : {}),
           ...(source.type === 'calendar' ? { calendarId: scope.value } : {}),
         } }, true);
         notice.textContent = 'Acquisition settings saved. Coverage remains partial.';
         await loadSources();
       };
-      button('Save and resume', () => save(true), settings);
-      button('Pause', () => request({ operation: 'configure', sourceId: source.id, config: { enabled: false } }, true).then(loadSources), settings);
+      if (archive) {
+        node('p', 'Import is a separate, explicit snapshot operation. No live-account equivalence or complete account history is claimed.', settings);
+        button(source.enabled ? 'Pause archive import' : 'Enable Forever archive', () => save(!source.enabled), settings);
+      } else {
+        if (foreverMessage) node('p', 'Local message retention defaults to Forever. Provider expiry remains metadata; source enablement and existing account authorization are unchanged.', settings);
+        button('Save and resume', () => save(true), settings);
+      }
+      if (!archive) button('Pause', () => request({ operation: 'configure', sourceId: source.id, config: { enabled: false } }, true).then(loadSources), settings);
       if (['email','calendar','contacts'].includes(source.type)) button('Synchronize one batch / retry', async () => {
         const sync = await request({ operation: 'sync', sourceId: source.id }, true);
         notice.textContent = `${sync.count} record(s) processed; ${sync.caughtUp ? 'polling' : 'more batches pending'}. Coverage is partial.`;
