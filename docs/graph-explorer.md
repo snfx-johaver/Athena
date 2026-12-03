@@ -23,6 +23,9 @@ Canvas arrow keys orbit; `+` and `-` zoom. The toolbar provides Back, Forward,
 Landscape, Fit, zoom, pause, refresh and fullscreen. Escape dismisses details or
 steps back. Reduced motion removes idle rotation, particles and long morphs.
 Offscreen and background scenes stop requesting animation frames.
+Controls, evidence text and Canvas labels respect the shared readable-text floor.
+The projected viewport follows measured chrome bounds, including site density
+and larger text, instead of reserving fixed pixel bands.
 
 ## Perspectives
 

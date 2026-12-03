@@ -2038,6 +2038,7 @@ snfx-online/
     frost-request-journey.js Native request journey projection
     frost-runtime-presentation.js Native widget presentation
     frost-visual-audio.js   Visual audio projection
+    graph-explorer-ui.js    Stable six-perspective geometry and bounded visual evidence
     installation-defaults.js Generic installation defaults and missing configuration
     instance-config-portability.js Generic defaults and saved instance identity/entity round trips
     instance-presentation.js Instance appearance and theme controls
