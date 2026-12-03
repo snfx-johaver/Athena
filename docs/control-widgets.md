@@ -52,6 +52,84 @@ non-USD budgets are not compared without conversion evidence.
 
 ## Sources and limits
 
+### Infrastructure
+
+Open **Admin > Widgets > Infrastructure > Setup**. **Add device** accepts
+named Unraid, Synology and UniFi Dream Wall devices, including multiple devices
+of one type. **Save devices** is independent of **Save Widgets**. Remove all
+devices to show none; no particular NAS count or personal topology is assumed.
+Existing explicitly configured NAS telemetry remains available until an
+explicit device list is saved.
+
+Connection choices:
+
+| Connection | Setup and evidence |
+| --- | --- |
+| Existing NAS telemetry | Reuses the configured `UNRAID_METRICS_*` / `SYNOLOGY_METRICS_*` sources and existing Synology Home Assistant mapping. Legacy app-host CPU/uptime are not attributed to an Unraid NAS. |
+| Direct Unraid API | HTTPS origin and API key; reads `/graphql` CPU, memory and array capacity. Requires a compatible Unraid API schema and read permissions. GPU and uptime remain unavailable unless supplied by another source. |
+| Direct Synology DSM API | HTTPS origin and DSM account; short-lived authenticated session for `SYNO.Core.System.Utilization` CPU/memory, followed by logout. DSM API permissions and compatible firmware are required; MFA challenges are not bypassed. Storage/uptime are not inferred. |
+| Native UniFi | Reuses the existing native `snfx-unifi` connection and direct-operator read authority. **Find Dream Wall** selects the exact `UDW` inventory ID. CPU/memory require the updated plugin's bounded `system-stats` projection; uptime comes from the device. Install/reload that plugin through the normal operator-owned lifecycle; Athena does not patch stock OpenClaw. |
+| Home Assistant | Map explicit `sensor.*` entity IDs using the existing configured MCP connection. Resource units must be `%`, uptime `s`. Home Automation must be enabled. |
+| HTTPS metrics adapter | A server-side GET to an operator-configured endpoint, optionally bearer-authenticated. Uses the JSON contract below; it does not call arbitrary commands or mutation URLs. |
+
+API credentials are encrypted before persistence and never returned to the
+browser. Blank credentials retain an unchanged connection's saved values;
+changing its source, API URL or username clears old credentials. Use the
+explicit clear checkbox to remove credentials. HTTPS readers validate normal
+certificate trust, refuse redirects, limit responses to 256 KiB and time out
+after six seconds per request. Install the appropriate CA in the app trust
+store for private certificates; do not disable certificate validation.
+
+The small arrow pulses only for a **confirmed OS/firmware update**. A check
+means current; `?` means unknown, not current. Map an optional Home Assistant
+`update.*` or `binary_sensor.*` **OS/firmware-only** entity to any device;
+never select an app, container or package update entity. The adapter may also
+provide dated, explicitly OS-scoped update evidence. Neither Unraid GraphQL,
+DSM resource reads nor UniFi Network device/application versions are treated
+as OS update availability.
+
+Pressing the indicator opens a warning with **Cancel** focused first.
+It explains storage/apps/VM interruption or, for Dream Wall, loss of network,
+internet, Wi-Fi and remote access, plus backup/release-note precautions.
+**Open updater** opens the configured device update page with no opener access.
+**Athena does not install firmware or claim an update succeeded.** This is the
+chosen fallback for unsupported remote OS update APIs, not a simulated
+one-click installation. Review and start the update in the vendor UI.
+An unknown/current indicator can open that same page to check manually.
+Without a console URL, the control is disabled.
+
+Rings interpolate actual readings. Tiny histories contain only distinct
+observations received while the widget is mounted, at most 24 per metric;
+there is no fabricated waveform. Missing/stale readings stay unavailable.
+Eco and reduced-motion are static; Balanced interpolates gently; Cinematic
+uses longer interpolation and a more prominent update beacon. Animation does
+not represent device work, update progress or network traffic.
+
+Metrics adapter contract (omit unavailable fields, never substitute zero):
+
+```json
+{
+  "checkedAt": "<ISO timestamp>",
+  "cpuPercent": 12,
+  "memoryPercent": 30,
+  "diskPercent": 50,
+  "uptimeSeconds": 3600,
+  "update": {
+    "scope": "os",
+    "available": true,
+    "installed": "<installed OS version>",
+    "latest": "<offered OS version>",
+    "checkedAt": "<ISO timestamp>"
+  }
+}
+```
+
+Resources must be no more than two minutes old and percentages within 0–100;
+update checks expire after five minutes. Optional `gpuPercent` and
+`gpuMemoryPercent` use the same percentage contract. Optional
+`update.inProgress: true` disables the updater link; it is not inferred from a
+failed connection. Package/app update evidence is rejected.
+
 ### Calendar
 
 Enable **Calendar** in Admin > Frost > Widgets, then open its **Settings cogwheel**.

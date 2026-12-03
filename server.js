@@ -273,6 +273,8 @@ const {
   resolveHomeAssistantLifecycleEnabled,
 } = require('./public/js/frost/widgetCoordinator');
 const { buildWidgetData } = require('./lib/widgetData');
+const { deviceSettings: infrastructureDeviceSettings, publicSettings: publicInfrastructureSettings,
+  createInfrastructureDevices, nativeInventory: infrastructureNativeInventory } = require('./lib/infrastructureDevices');
 const { marketSnapshot } = require('./lib/marketData');
 const { encrypt, decrypt, isEncrypted } = require('./social/crypto');
 const { createInstanceSettingsRepository } = require('./lib/instanceSettingsRepository');
@@ -3219,6 +3221,69 @@ app.get('/api/frost/widgets/market', requireAuth, async (req, res) => {
   }
 });
 
+function configuredInfrastructureDevices() {
+  const widgets = normalizeSettingsStore(readJSON('settings.json')).settings.frostWidgets || {};
+  if (Array.isArray(widgets.infrastructureDevices)) return widgets.infrastructureDevices;
+  return [
+    ...(process.env.UNRAID_METRICS_URL ? [{ id: 'existing-unraid', name: 'Unraid', type: 'unraid', source: 'existing' }] : []),
+    ...(process.env.SYNOLOGY_METRICS_URL || widgets.homeAssistantMapping?.infrastructureQuery
+      ? [{ id: 'existing-synology', name: 'Synology', type: 'synology', source: 'existing' }] : []),
+  ].map(device => ({ ...device, apiUrl: '', consoleUrl: '', username: '', mapping: {}, updateEntity: '' }));
+}
+
+app.get('/api/admin/frost/infrastructure', requireAuth, (_req, res) => {
+  res.set({ 'Cache-Control': 'no-store, private', Vary: 'Cookie' });
+  res.json({ devices: publicInfrastructureSettings(configuredInfrastructureDevices()) });
+});
+
+app.get('/api/admin/frost/infrastructure/unifi', requireAuth, async (_req, res) => {
+  res.set({ 'Cache-Control': 'no-store, private', Vary: 'Cookie' });
+  try {
+    const receipt = await require('./lib/nativeInventoryBridge').callNative('tools.invoke', {
+      name: 'unifi_network__read', args: { operation: 'devices' }, conversationReadOrigin: 'direct-operator',
+    }, {}, { env: getGatewayEnv(), dataDir: DATA_DIR });
+    const items = infrastructureNativeInventory(receipt, Date.now());
+    res.json({ devices: items.filter(item => item.model === 'UDW'
+      && typeof item._id === 'string' && /^[a-f0-9]{24}$/.test(item._id)
+      && typeof item.name === 'string').map(item => ({ id: item._id, name: item.name })) });
+  } catch {
+    logger.warn('app', 'Native Dream Wall inventory unavailable');
+    res.status(503).json({ error: 'Native UniFi inventory unavailable. Configure UniFi in Tools & Network and check native read authority.' });
+  }
+});
+
+app.put('/api/admin/frost/infrastructure', requireAuth, verifyCsrf, async (req, res) => {
+  try {
+    if (!req.body || Object.keys(req.body).some(key => key !== 'devices')) {
+      return res.status(400).json({ error: 'Supply only the infrastructure devices list' });
+    }
+    const devices = infrastructureDeviceSettings(req.body.devices, configuredInfrastructureDevices(), { encrypt });
+    const normalized = normalizeSettingsStore(readJSON('settings.json'));
+    normalized.settings.frostWidgets = { ...normalized.settings.frostWidgets, infrastructureDevices: devices };
+    if (!await persistSettingsForRequest(req, res, normalized.settings, 'Infrastructure devices')) return;
+    dal.audit.log(req.session.username, 'frost.infrastructure.configured', { count: devices.length }, req.ip);
+    res.json({ devices: publicInfrastructureSettings(devices) });
+  } catch (error) {
+    logger.warn('app', 'Infrastructure settings rejected', { message: error.message }, req.ip);
+    res.status(400).json({ error: error.message });
+  }
+});
+
+const infrastructureDevices = createInfrastructureDevices({
+  settings: configuredInfrastructureDevices, decrypt,
+  homeEnabled: () => productModules.isEnabled('home-automation'),
+  readStates: ids => {
+    const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
+    const options = resolveHomeAssistantTelemetryConfig({ settings, env: process.env, decrypt, resolveMcpServers });
+    return loadHomeAssistantStates({ ...options, listTools: listMcpToolsCached, callTool: callMcpTool,
+      onError: message => logger.warn('app', message) }, ids);
+  },
+  callNative: () => require('./lib/nativeInventoryBridge').callNative('tools.invoke', {
+    name: 'unifi_network__read', args: { operation: 'devices' }, conversationReadOrigin: 'direct-operator',
+  }, {}, { env: getGatewayEnv(), dataDir: DATA_DIR }),
+  onError: details => logger.warn('app', 'Infrastructure source unavailable', details),
+});
+
 app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {
   try {
     const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
@@ -3250,6 +3315,8 @@ app.get('/api/frost/widgets/data', requireAuth, async (req, res) => {
         onError: (message, details) => logger.warn('app', message, details, req.ip),
       },
     });
+    payload.infrastructure.devices = frostEnabledWidgetIds(settings).includes('infrastructure')
+      ? await infrastructureDevices.snapshot(payload.infrastructure) : [];
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.set('Vary', 'Cookie');
     res.json(payload);

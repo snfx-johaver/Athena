@@ -78,8 +78,18 @@ export function projectNetwork(operation, response) {
     ]), ...Object.fromEntries(['latency', 'rx_bytes-r', 'tx_bytes-r']
       .filter(field => finite(item[field])).map(field => [field, item[field]])) })) };
   }
-  if (operation === 'devices') return list(response.data,
-    ['_id', 'mac', 'name', 'model', 'type', 'state', 'uptime', 'version', 'adopted', 'disabled'], '_id');
+  if (operation === 'devices') {
+    const data = list(response.data,
+      ['_id', 'mac', 'name', 'model', 'type', 'state', 'uptime', 'version', 'adopted', 'disabled'], '_id');
+    data.items = data.items.map((item, index) => {
+      const stats = response.data[index]['system-stats'];
+      const percent = value => (typeof value === 'number' || typeof value === 'string' && value.trim())
+        && Number.isFinite(Number(value)) && Number(value) >= 0 && Number(value) <= 100;
+      return { ...item, ...Object.fromEntries([['cpuPercent', stats?.cpu], ['memoryPercent', stats?.mem]]
+        .filter(([, value]) => percent(value)).map(([key, value]) => [key, Number(value)])) };
+    });
+    return data;
+  }
   if (operation === 'clients') return list(response.data,
     ['_id', 'mac', 'hostname', 'name', 'is_wired', 'is_guest', 'uptime', 'signal', 'satisfaction'], '_id');
   if (operation === 'known-clients') return list(response.data,
