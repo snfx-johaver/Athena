@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.97.0](https://github.com/snfx-johaver/Athena/compare/v5.96.0...v5.97.0) (2026-12-03)
+
+
+### Added
+
+* **keeper:** deliver cinematic Graph Explorer and bounded discovery ([#528](https://github.com/snfx-johaver/Athena/issues/528)) ([9915785](https://github.com/snfx-johaver/Athena/commit/9915785c4fe25a69d2df3168e55fc83985ad0b84))
+
+
+### Fixed
+
+* **graph:** respect shared readability and density ([41aa058](https://github.com/snfx-johaver/Athena/commit/41aa0581248504e72321c9f1c9d42e2c4cc54502))
+
 ## [5.96.0](https://github.com/snfx-johaver/Athena/compare/v5.95.7...v5.96.0) (2026-12-03)
 
 
