@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.95.1](https://github.com/snfx-johaver/Athena/compare/v5.95.0...v5.95.1) (2026-12-03)
+
+
+### Fixed
+
+* **architecture:** allow bounded HA integration health reads ([5fd5c19](https://github.com/snfx-johaver/Athena/commit/5fd5c19f907b3f3755ce964c4b3be82c2bcefc65))
+
 ## [5.95.0](https://github.com/snfx-johaver/Athena/compare/v5.94.0...v5.95.0) (2026-12-03)
 
 
