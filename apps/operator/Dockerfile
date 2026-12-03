@@ -1,5 +1,5 @@
 FROM docker:29.5.3-cli AS docker-client
-FROM node:24.22.1-bookworm-slim
+FROM node:24.23.0-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends python3 tar gzip \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=docker-client /usr/local/bin/docker /usr/local/bin/docker

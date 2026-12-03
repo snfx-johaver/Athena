@@ -1,9 +1,13 @@
 import asyncio
+import json
 import os
 import unittest
-from unittest.mock import patch
+from contextlib import asynccontextmanager
+from unittest.mock import AsyncMock, patch
 
 import app
+from python_multipart import MultipartParser
+from python_multipart.exceptions import MultipartParseError
 
 
 class ModelLifecycleTests(unittest.IsolatedAsyncioTestCase):
@@ -148,6 +152,82 @@ class ModelLifecycleTests(unittest.IsolatedAsyncioTestCase):
         app._model_name = None
         with patch.dict(os.environ, {}, clear=True):
             app._check_model("large-v3")
+
+
+class MultipartParserTests(unittest.TestCase):
+    def test_normal_file_upload_preserves_payload(self):
+        chunks = []
+        parser = MultipartParser(
+            b"fixture",
+            {"on_part_data": lambda data, start, end: chunks.append(data[start:end])},
+        )
+        parser.write(
+            b'--fixture\r\nContent-Disposition: form-data; name="file"; filename="sample.wav"\r\n'
+            b"Content-Type: audio/wav\r\n\r\nsynthetic-audio\r\n--fixture--\r\n"
+        )
+        parser.finalize()
+        self.assertEqual(b"".join(chunks), b"synthetic-audio")
+
+    def test_unbounded_part_headers_are_rejected_before_body(self):
+        for headers in (b"X-Test: " + b"a" * 65536 + b"\r\n", b"X-Test: a\r\n" * 256):
+            with self.subTest(header_bytes=len(headers)):
+                chunks = []
+                parser = MultipartParser(
+                    b"fixture",
+                    {"on_part_data": lambda data, start, end: chunks.append(data[start:end])},
+                )
+                with self.assertRaises(MultipartParseError):
+                    parser.write(b"--fixture\r\n" + headers + b"\r\nbody\r\n--fixture--\r\n")
+                self.assertEqual(chunks, [])
+
+
+class MultipartHttpTests(unittest.IsolatedAsyncioTestCase):
+    async def test_upload_and_header_rejection_use_the_fastapi_parser(self):
+        @asynccontextmanager
+        async def lease():
+            yield
+
+        valid_headers = (
+            b'Content-Disposition: form-data; name="file"; filename="sample.wav"\r\n'
+            b"Content-Type: audio/wav\r\n"
+        )
+        for extra_headers, expected_status in ((b"", 200), (b"X-Test: a\r\n" * 256, 400)):
+            with self.subTest(expected_status=expected_status):
+                body = b"--fixture\r\n" + valid_headers + extra_headers + b"\r\naudio\r\n--fixture--\r\n"
+                messages = []
+                scope = {
+                    "type": "http",
+                    "asgi": {"version": "3.0"},
+                    "http_version": "1.1",
+                    "method": "POST",
+                    "scheme": "http",
+                    "path": "/v1/audio/transcriptions",
+                    "root_path": "",
+                    "query_string": b"",
+                    "headers": [(b"content-type", b"multipart/form-data; boundary=fixture")],
+                    "client": ("127.0.0.1", 1234),
+                    "server": ("fixture", 80),
+                }
+
+                async def receive():
+                    return {"type": "http.request", "body": body, "more_body": False}
+
+                async def send(message):
+                    messages.append(message)
+
+                with patch.object(app, "_decode_upload", new_callable=AsyncMock) as decode, patch.object(
+                    app, "_run_transcription", new_callable=AsyncMock,
+                    return_value={"text": "synthetic", "language": "en"},
+                ) as transcribe, patch.object(app, "_model_lease", lease):
+                    await app.app(scope, receive, send)
+                    self.assertEqual(messages[0]["status"], expected_status)
+                    if expected_status == 200:
+                        decode.assert_awaited_once_with(b"audio")
+                        transcribe.assert_awaited_once()
+                        self.assertEqual(json.loads(messages[-1]["body"])["text"], "synthetic")
+                    else:
+                        decode.assert_not_awaited()
+                        transcribe.assert_not_awaited()
 
 
 if __name__ == "__main__":
