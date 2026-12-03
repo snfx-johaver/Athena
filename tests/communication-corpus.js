@@ -149,6 +149,74 @@ test('raw messaging adapters require provider identities/retention, preserve ali
   assert.equal(signalEvent(signal, signalConfig).record.deleted, true);
 });
 
+test('Signal sent-sync records preserve destination identity, Note-to-Self direction and outbound safeguards', () => {
+  const { signalEvent } = connectorModule, local = randomUUID(), recipient = randomUUID(), at = Date.now();
+  const config = { channel: 'signal', accountId: 'external:signal', signalAccount: '+15555550124',
+    signalScope: 'account', allowedChats: [] };
+  const event = { account: config.signalAccount, envelope: { sourceUuid: local, sourceNumber: config.signalAccount,
+    syncMessage: { sentMessage: { destination: '+15555550123', destinationNumber: '+15555550123',
+      destinationUuid: recipient, timestamp: at, message: 'Sent fixture', expiresInSeconds: 0, viewOnce: false } } } };
+  const sent = signalEvent(event, config).record;
+  assert.equal(sent.direction, 'sent');
+  assert.equal(sent.sender, local);
+  assert.equal(sent.conversation.externalId, recipient);
+  assert.equal(sent.conversation.type, 'direct');
+  assert.equal(sent.externalId, JSON.stringify([recipient, local, at]));
+  assert.equal(sent.provenance.providerMessageId, String(at));
+  assert.equal(sent.provenance.providerChatId, recipient);
+  assert(sent.participants.some(p => p.identity === recipient && p.role === 'recipient'));
+  assert(sent.participants.some(p => p.identity === '+15555550123' && p.role === 'recipient'
+    && p.providerIdentity === recipient), 'The provider phone alias is available for exact contact matching');
+  assert.equal(signalEvent(event, config).record.externalId, sent.externalId, 'Replay preserves the canonical message ID');
+
+  const noteToSelf = structuredClone(event);
+  noteToSelf.envelope.syncMessage.sentMessage.destination = config.signalAccount;
+  noteToSelf.envelope.syncMessage.sentMessage.destinationNumber = config.signalAccount;
+  noteToSelf.envelope.syncMessage.sentMessage.destinationUuid = local;
+  noteToSelf.envelope.syncMessage.sentMessage.timestamp = at + 1;
+  const self = signalEvent(noteToSelf, config).record;
+  assert.equal(self.direction, 'sent');
+  assert.equal(self.conversation.externalId, local);
+  assert.equal(self.sender, local);
+  assert(self.participants.some(p => p.identity === config.signalAccount && p.role === 'recipient'
+    && p.providerIdentity === local));
+
+  const groupId = 'provider-group-base64==';
+  const group = structuredClone(event);
+  group.envelope.syncMessage.sentMessage.groupInfo = { groupId, type: 'DELIVER' };
+  group.envelope.syncMessage.sentMessage.timestamp = at + 2;
+  const selected = { ...config, signalScope: 'selected-chats', allowedChats: [groupId] };
+  assert.equal(signalEvent(group, selected).record.conversation.externalId, groupId);
+  assert.equal(signalEvent(event, selected).withheld, 'outside-authorized-scope',
+    'Sent messages obey the existing exact-chat allowlist');
+  assert.throws(() => signalEvent({ ...event, account: '+15555550999' }, config), /source-mismatch/);
+  assert.throws(() => signalEvent({ ...event, envelope: { ...event.envelope,
+    sourceNumber: '+15555550000' } }, config), /source-mismatch/);
+
+  const missingDestination = structuredClone(event);
+  delete missingDestination.envelope.syncMessage.sentMessage.destinationUuid;
+  delete missingDestination.envelope.syncMessage.sentMessage.destinationNumber;
+  assert.throws(() => signalEvent(missingDestination, config), /identity-required/,
+    'The deprecated destination label is not used to invent a canonical conversation');
+  const expiring = structuredClone(event);
+  expiring.envelope.syncMessage.sentMessage.expiresInSeconds = 600;
+  assert.equal(signalEvent(expiring, config).withheld, 'retention-unknown');
+  const unknownExpiry = structuredClone(event);
+  delete unknownExpiry.envelope.syncMessage.sentMessage.expiresInSeconds;
+  assert.equal(signalEvent(unknownExpiry, config).withheld, 'retention-unknown');
+  const viewOnce = structuredClone(event);
+  viewOnce.envelope.syncMessage.sentMessage.viewOnce = true;
+  assert.equal(signalEvent(viewOnce, config).withheld, 'view-once');
+  const edit = structuredClone(event);
+  edit.envelope.syncMessage.sentMessage.editMessage = { targetSentTimestamp: at - 1 };
+  assert.equal(signalEvent(edit, config).withheld, 'unsupported-control-event');
+  const deletion = structuredClone(event);
+  deletion.envelope.syncMessage.sentMessage.remoteDelete = { targetSentTimestamp: at - 1 };
+  assert.equal(signalEvent(deletion, config).withheld, 'unsupported-control-event');
+  assert.equal(signalEvent({ account: config.signalAccount, envelope: { sourceUuid: local,
+    syncMessage: { blockedNumbers: [] } } }, config).withheld, 'unsupported-message');
+});
+
 test('durable connector filters before spooling, rejects disabled scope, bounds batches and checks actual receipts', async () => {
   const fs = require('node:fs'), path = require('node:path');
   const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-messaging-'));
@@ -234,7 +302,7 @@ test('historical NDJSON import resumes after uncertain commit, retains actual ex
 
 });
 
-test('Signal live connector passively subscribes and durably stages before shutdown without sending protocol actions', async () => {
+test('Signal live connector passively stages a sent-sync Note-to-Self without sending protocol actions', async () => {
   const { EventEmitter } = require('node:events'), fs = require('node:fs'), path = require('node:path');
   const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-signal-'));
   try {
@@ -245,8 +313,10 @@ test('Signal live connector passively subscribes and durably stages before shutd
       endpoint: 'https://fixture.invalid/api/communication/native/corpus',
       spool: path.join(root, 'spool'), tokenFile: path.join(root, 'token') };
     fs.writeFileSync(config.tokenFile, 'x'.repeat(43));
-    const envelope = { account: config.signalAccount, envelope: { sourceUuid: sender,
-      dataMessage: { timestamp: Date.now(), expiresInSeconds: 0, viewOnce: false, message: 'Synthetic passive event' } } };
+    const envelope = { account: config.signalAccount, envelope: { sourceUuid: sender, sourceNumber: config.signalAccount,
+      syncMessage: { sentMessage: { destination: config.signalAccount, destinationNumber: config.signalAccount,
+        destinationUuid: sender, timestamp: Date.now(), expiresInSeconds: 0, viewOnce: false,
+        message: 'Synthetic Note-to-Self' } } } };
     let socketOpened = false;
     class Socket extends EventEmitter {
       constructor(url) {
@@ -285,7 +355,10 @@ test('Signal live connector passively subscribes and durably stages before shutd
     assert.deepEqual(reports, ['subscribed', 'observed']);
     const files = fs.readdirSync(config.spool);
     assert.equal(files.length, 1);
-    assert.equal(JSON.parse(fs.readFileSync(path.join(config.spool, files[0]), 'utf8')).record.text, 'Synthetic passive event');
+    const staged = JSON.parse(fs.readFileSync(path.join(config.spool, files[0]), 'utf8')).record;
+    assert.equal(staged.text, 'Synthetic Note-to-Self');
+    assert.equal(staged.direction, 'sent');
+    assert.equal(staged.conversation.externalId, sender);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
