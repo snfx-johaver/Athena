@@ -305,9 +305,13 @@ text records use `sourceUuid` as sender and the explicit destination UUID (or
 `groupInfo.groupId`) as conversation; Note-to-Self remains direction `sent`.
 The sent envelope's `sourceNumber`, when present, must match the pinned account.
 `destinationNumber` and `sourceNumber` add exact phone aliases for Contacts.
-Sent-sync edits, deletions, stories and other control events are withheld rather
-than treated as deliveries. Incoming edits and remote deletions retain their
-provider-targeted handling. Sync payloads do not provide historical backfill.
+Sent-sync edits use `editMessage.targetSentTimestamp` and remote deletions use
+`remoteDelete.targetTimestamp` to update or tombstone the original canonical
+record. An edit with unsafe retention or unsupported body content redacts any
+previously retained text; malformed targets are rejected without redacting a
+message. Stories and other sync control events remain unsupported. Incoming
+edits and remote deletions retain their provider-targeted handling. Sync
+payloads do not provide historical backfill.
 
 For WhatsApp, independently qualify/rebuild the existing provider bridge first.
 The v0.8.0 `@whatsmeow-node` event projection loses wrapper flags before JavaScript;

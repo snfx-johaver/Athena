@@ -208,13 +208,119 @@ test('Signal sent-sync records preserve destination identity, Note-to-Self direc
   viewOnce.envelope.syncMessage.sentMessage.viewOnce = true;
   assert.equal(signalEvent(viewOnce, config).withheld, 'view-once');
   const edit = structuredClone(event);
-  edit.envelope.syncMessage.sentMessage.editMessage = { targetSentTimestamp: at - 1 };
-  assert.equal(signalEvent(edit, config).withheld, 'unsupported-control-event');
+  edit.envelope.editMessage = { targetSentTimestamp: at + 500,
+    dataMessage: { timestamp: at + 500, message: 'Unrelated envelope edit', expiresInSeconds: 0, viewOnce: false } };
+  edit.envelope.syncMessage.sentMessage.editMessage = { targetSentTimestamp: at,
+    dataMessage: { timestamp: at + 3, message: 'Edited fixture', expiresInSeconds: 0, viewOnce: false } };
+  const edited = signalEvent(edit, config).record;
+  assert.equal(edited.externalId, sent.externalId, 'Sent edits retain the original canonical key');
+  assert.equal(edited.revision, String(at + 3));
+  assert.equal(edited.text, 'Edited fixture');
+  assert.equal(edited.direction, 'sent');
+  const unsafeEdit = structuredClone(edit);
+  unsafeEdit.envelope.syncMessage.sentMessage.editMessage.dataMessage.expiresInSeconds = 600;
+  const redactedEdit = signalEvent(unsafeEdit, config).record;
+  assert.equal(redactedEdit.externalId, sent.externalId);
+  assert.equal(redactedEdit.deleted, true, 'Unsafe edited retention tombstones the previously retained body');
+  assert.equal(redactedEdit.text, undefined);
+  const unknownExpiryEdit = structuredClone(edit);
+  delete unknownExpiryEdit.envelope.syncMessage.sentMessage.editMessage.dataMessage.expiresInSeconds;
+  assert.equal(signalEvent(unknownExpiryEdit, config).record.deleted, true);
+  const viewOnceEdit = structuredClone(edit);
+  viewOnceEdit.envelope.syncMessage.sentMessage.editMessage.dataMessage.viewOnce = true;
+  assert.equal(signalEvent(viewOnceEdit, config).record.deleted, true);
+  const malformedEdit = structuredClone(edit);
+  malformedEdit.envelope.syncMessage.sentMessage.editMessage.targetSentTimestamp = 0;
+  assert.throws(() => signalEvent(malformedEdit, config), /identity-required/,
+    'Malformed edit targets are rejected instead of tombstoning another message');
   const deletion = structuredClone(event);
-  deletion.envelope.syncMessage.sentMessage.remoteDelete = { targetSentTimestamp: at - 1 };
-  assert.equal(signalEvent(deletion, config).withheld, 'unsupported-control-event');
+  deletion.envelope.syncMessage.sentMessage.timestamp = at + 5;
+  deletion.envelope.syncMessage.sentMessage.remoteDelete = { targetTimestamp: at, timestamp: at + 5 };
+  delete deletion.envelope.syncMessage.sentMessage.message;
+  delete deletion.envelope.syncMessage.sentMessage.expiresInSeconds;
+  delete deletion.envelope.syncMessage.sentMessage.viewOnce;
+  const deleted = signalEvent(deletion, config).record;
+  assert.equal(deleted.externalId, sent.externalId, 'Sent remote deletes target the original canonical key');
+  assert.equal(deleted.deleted, true);
+  const malformedDelete = structuredClone(deletion);
+  malformedDelete.envelope.syncMessage.sentMessage.remoteDelete.targetTimestamp = 0;
+  assert.throws(() => signalEvent(malformedDelete, config), /identity-required/,
+    'Malformed delete targets are rejected rather than inferred');
   assert.equal(signalEvent({ account: config.signalAccount, envelope: { sourceUuid: local,
     syncMessage: { blockedNumbers: [] } } }, config).withheld, 'unsupported-message');
+});
+
+test('Signal sent edits and remote deletes reconcile the original record and redact unsafe edits', async () => {
+  await fixture(async r => {
+    const signalSource = await source(r, OWNER, 'signal');
+    const local = randomUUID(), recipient = randomUUID(), at = Date.now();
+    const config = { channel: 'signal', accountId: 'external:signal', signalAccount: '+15555550124',
+      signalScope: 'account', allowedChats: [] };
+    const event = (timestamp, text) => ({ account: config.signalAccount, envelope: {
+      sourceUuid: local, sourceNumber: config.signalAccount, syncMessage: { sentMessage: {
+        destinationNumber: '+15555550123', destinationUuid: recipient, timestamp,
+        message: text, expiresInSeconds: 0, viewOnce: false,
+      } },
+    } });
+    const persist = async raw => {
+      const envelope = connectorModule.signalEvent(raw, config);
+      assert.equal(envelope.withheld, undefined);
+      return r.transaction(OWNER, signalSource.id, repo => repo.upsert(OWNER, signalSource.id, envelope.record));
+    };
+
+    const initialEvent = event(at, 'Original outgoing body');
+    const original = await persist(initialEvent);
+    assert.equal((await r.read(OWNER, original.id)).record.body, 'Original outgoing body');
+
+    const safeEdit = event(at + 1, 'Ignored stale parent body');
+    safeEdit.envelope.editMessage = { targetSentTimestamp: at + 500,
+      dataMessage: { timestamp: at + 500, message: 'Unrelated envelope edit', expiresInSeconds: 0, viewOnce: false } };
+    safeEdit.envelope.syncMessage.sentMessage.editMessage = { targetSentTimestamp: at,
+      dataMessage: { timestamp: at + 1, message: 'Updated outgoing body', expiresInSeconds: 0, viewOnce: false } };
+    const updated = await persist(safeEdit);
+    assert.equal(updated.id, original.id);
+    assert.equal((await r.read(OWNER, original.id)).record.body, 'Updated outgoing body');
+
+    const malformedEdit = structuredClone(safeEdit);
+    malformedEdit.envelope.syncMessage.sentMessage.editMessage.targetSentTimestamp = 0;
+    assert.throws(() => connectorModule.signalEvent(malformedEdit, config), /identity-required/);
+    assert.equal((await r.read(OWNER, original.id)).record.body, 'Updated outgoing body',
+      'An invalid target cannot redact a different retained message');
+
+    const unsafeEdit = event(at + 2, 'Ignored stale parent body');
+    unsafeEdit.envelope.syncMessage.sentMessage.editMessage = { targetSentTimestamp: at,
+      dataMessage: { timestamp: at + 2, message: 'Unsafe replacement', expiresInSeconds: 60, viewOnce: false } };
+    const unsafeTombstone = await persist(unsafeEdit);
+    assert.equal(unsafeTombstone.id, original.id);
+    assert.equal(unsafeTombstone.deleted, true);
+    const redacted = (await r.query('SELECT body,deleted FROM communication_messages WHERE id=$1', [original.id])).rows[0];
+    assert.equal(redacted.body, '');
+    assert.equal(redacted.deleted, true);
+    await assert.rejects(r.read(OWNER, original.id), { code: 'corpus-record-not-found' });
+    const replay = await persist(initialEvent);
+    assert.equal(replay.deleted, true, 'A stale sent copy cannot revive a policy-redacted body');
+    await assert.rejects(r.read(OWNER, original.id), { code: 'corpus-record-not-found' });
+
+    const secondEvent = event(at + 10, 'Body removed remotely');
+    const second = await persist(secondEvent);
+    const remoteDelete = event(at + 12, '');
+    remoteDelete.envelope.syncMessage.sentMessage.remoteDelete = { targetTimestamp: at + 10, timestamp: at + 12 };
+    delete remoteDelete.envelope.syncMessage.sentMessage.message;
+    delete remoteDelete.envelope.syncMessage.sentMessage.expiresInSeconds;
+    delete remoteDelete.envelope.syncMessage.sentMessage.viewOnce;
+    const malformedDelete = structuredClone(remoteDelete);
+    malformedDelete.envelope.syncMessage.sentMessage.remoteDelete.targetTimestamp = 0;
+    assert.throws(() => connectorModule.signalEvent(malformedDelete, config), /identity-required/);
+    assert.equal((await r.read(OWNER, second.id)).record.body, 'Body removed remotely',
+      'A malformed deletion target cannot redact the retained message');
+    const deleted = await persist(remoteDelete);
+    assert.equal(deleted.id, second.id);
+    assert.equal(deleted.deleted, true);
+    await assert.rejects(r.read(OWNER, second.id), { code: 'corpus-record-not-found' });
+    const row = (await r.query('SELECT body,deleted FROM communication_messages WHERE id=$1', [second.id])).rows[0];
+    assert.equal(row.body, '');
+    assert.equal(row.deleted, true);
+  });
 });
 
 test('durable connector filters before spooling, rejects disabled scope, bounds batches and checks actual receipts', async () => {
