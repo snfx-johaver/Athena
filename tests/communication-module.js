@@ -309,6 +309,28 @@ async function main() {
       assert.equal(calls, 0);
       assert.equal((await tool.execute('call', { service: 'accounts', input: { operation: 'list' } })).structuredContent.status, 200);
       assert.equal(checks, 2);
+      const { validateRequest } = require('../integrations/openclaw/snfx-todo/client.cjs');
+      const snapshot = { operation: 'snapshot', accountId: crypto.randomUUID(), listId: 'selected-list' };
+      global.fetch = async (url, init) => {
+        calls++;
+        assert.equal(new URL(url).pathname, '/api/communication/native/todo/');
+        const { accountId, ...operation } = JSON.parse(init.body);
+        assert.equal(accountId, snapshot.accountId);
+        assert.deepEqual(validateRequest(operation), { operation: 'snapshot', listId: 'selected-list' });
+        return new Response(JSON.stringify({ tasks: [] }));
+      };
+      assert.equal((await tool.execute('snapshot', { service: 'todo', input: snapshot })).structuredContent.status, 200);
+      for (const operation of ['create', 'update', 'delete', 'checklist-create', 'checklist-update', 'checklist-delete']) {
+        await assert.rejects(tool.execute('write', { service: 'todo', input: { ...snapshot, operation, confirmed: true } }),
+          /human approval/);
+      }
+      assert.equal(calls, 2, 'To Do snapshot is readable without admitting any task/checklist writes');
+      assert.equal(checks, 4);
+      global.fetch = async () => {
+        calls++;
+        if (revoke) current = false;
+        return new Response(JSON.stringify({ accounts: [] }));
+      };
       revoke = true;
       await assert.rejects(tool.execute('call', { service: 'accounts', input: { operation: 'list' } }), /revoked/);
       let admitted;
@@ -316,7 +338,7 @@ async function main() {
         client: { connect: { role: 'operator', scopes: ['operator.read'] } },
         hasCurrentClientAuthority: () => true, respond: success => { admitted = success; } });
       assert.equal(admitted, false);
-      assert.equal(calls, 2);
+      assert.equal(calls, 3);
     } finally { global.fetch = originalFetch; }
   });
   console.log(`\n${passed} Communication module checks passed.`);

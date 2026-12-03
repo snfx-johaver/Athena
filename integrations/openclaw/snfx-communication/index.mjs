@@ -4,7 +4,7 @@ const services = new Set(['accounts', 'calendar', 'todo', 'contacts', 'mail', 'c
 const readOperations = {
   accounts: new Set(['list']),
   calendar: new Set(['calendars', 'events', 'event']),
-  todo: new Set(['status', 'lists', 'tasks']),
+  todo: new Set(['lists', 'snapshot']),
   contacts: new Set(['accounts', 'list', 'get', 'receipt']),
   mail: new Set(['accounts', 'folders', 'list', 'read', 'attachment', 'invitation']),
   corpus: new Set(['sources', 'search', 'read', 'live', 'live-read']),
@@ -101,7 +101,7 @@ export default definePluginEntry({
       contextVersion: 2,
       create: context => ({
         name: 'communication_read',
-        description: 'Read connected personal Calendar, Contacts, To Do and Email through Athena. Discover available account IDs using accounts/list. Account credentials stay in Athena. Use a shared widget for explicit review of edits, transfers, deletions or sending; this read tool cannot authorize or execute them.',
+        description: 'Read connected personal Calendar, Contacts, To Do and Email through Athena using {service,input:{operation,...}}. Discover account IDs using accounts/list. Calendar reads use calendars then events with accountId, calendarId, start and end. To Do reads use lists then snapshot with accountId and an optional returned listId. Email reads use accounts, folders, list or read with returned IDs. Account credentials stay in Athena. Use a shared widget for explicit review of edits, transfers, deletions or sending; this read tool cannot authorize or execute them.',
         parameters: { type: 'object', additionalProperties: false, required: ['service', 'input'],
           properties: { service: { type: 'string', enum: [...services] },
             input: { type: 'object', properties: { operation: { type: 'string' } }, required: ['operation'] } } },
