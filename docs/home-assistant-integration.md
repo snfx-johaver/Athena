@@ -117,7 +117,7 @@ explicitly confirm ambiguous electrical roles, sign directions and measurement
 boundaries. Vehicle location is separately selected; absence of a tracker is
 not permission to find another one.
 
-With a Companion version supporting vehicle pictures, the native vehicle form
+With Companion 0.0.2 or later, the native vehicle form
 also accepts an optional `/local/...` raster picture. This is a Companion update,
 not an Athena-only setting; older installations continue without a picture.
 Choose non-sensitive artwork: Home Assistant's own `/local` route may publicly
