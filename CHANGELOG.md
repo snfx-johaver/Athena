@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.95.5](https://github.com/snfx-johaver/Athena/compare/v5.95.4...v5.95.5) (2026-12-03)
+
+
+### Fixed
+
+* **communication:** restore personal Microsoft inbox loading ([#521](https://github.com/snfx-johaver/Athena/issues/521)) ([ca62898](https://github.com/snfx-johaver/Athena/commit/ca6289870c2c2cd8198a9cb55d5ffc843bd1364d))
+
 ## [5.95.4](https://github.com/snfx-johaver/Athena/compare/v5.95.3...v5.95.4) (2026-12-03)
 
 
