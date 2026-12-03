@@ -214,6 +214,9 @@
   function createScene(canvas, onSelect, onError) {
     const context = canvas.getContext('2d');
     if (!context) throw new Error('Canvas rendering is unavailable.');
+    const stage = canvas.parentElement;
+    const heading = stage.querySelector('.ge-heading'), controls = stage.querySelector('.ge-context');
+    const footer = stage.querySelector('.ge-footer'), caption = stage.querySelector('.ge-scene-caption');
     const media = root.matchMedia('(prefers-reduced-motion: reduce)');
     const abort = new AbortController();
     const listen = (target, event, fn, extra = {}) => target.addEventListener(event, fn, { signal: abort.signal, ...extra });
@@ -221,6 +224,7 @@
     let camera = home(), fromCamera = { ...camera }, targetCamera = { ...camera };
     let graph = { nodes: [], relationships: [] }, state = {}, model, sprites = new Map(), screen = [];
     let frame = 0, start = 0, duration = 1450, width = 1, height = 1, disposed = false, paused = false;
+    let topInset = 0, bottomInset = 0, labelFont = 16;
     let active = true, last = 0, slow = 0, quality = 1, hovered = null, moved = false;
     const pointers = new Map();
     const interaction = { at: 0 };
@@ -231,6 +235,12 @@
     function resize() {
       const rect = canvas.getBoundingClientRect();
       width = Math.max(1, rect.width); height = Math.max(1, rect.height);
+      stage.style.setProperty('--ge-heading-height', `${heading.offsetHeight}px`);
+      stage.style.setProperty('--ge-footer-height', `${footer.offsetHeight}px`);
+      const zoom = rect.width / Math.max(1, canvas.clientWidth);
+      topInset = Math.max(0, controls.getBoundingClientRect().bottom - rect.top) + 12 * zoom;
+      bottomInset = footer.getBoundingClientRect().height + caption.getBoundingClientRect().height + 32 * zoom;
+      labelFont = Math.max(1, parseFloat(root.getComputedStyle(stage.querySelector('.ge-summary')).fontSize) * zoom);
       const ratio = Math.min(root.devicePixelRatio || 1, quality < .6 ? 1 : 2);
       canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
       context.setTransform(ratio, 0, 0, ratio, 0, 0);
@@ -296,9 +306,8 @@
         context.fillStyle = glow; context.fillRect(0, 0, width, height);
         const idle = !paused && !media.matches && t === 1;
         const renderCamera = { ...camera, yaw: camera.yaw + (idle && now - interaction.at > 5000 ? Math.sin(now / 22000) * .022 : 0) };
-        const topInset = width < 600 ? 250 : 145, bottomInset = width < 600 ? 155 : 125;
         const viewportWidth = Math.max(120, width - (width < 600 ? 32 : 60));
-        const viewportHeight = Math.max(160, height - topInset - bottomInset);
+        const viewportHeight = Math.max(80, height - topInset - bottomInset);
         const renderPoint = point => {
           const p = project(point, renderCamera, viewportWidth, viewportHeight);
           return { ...p, x: p.x + (width - viewportWidth) / 2, y: p.y + topInset };
@@ -344,7 +353,7 @@
             }
             context.strokeStyle = color(lanes[lane]); context.globalAlpha = .14 * t; context.lineWidth = 1; context.stroke();
             const label = renderPoint({ x: -660, y: lane * 38 - lanes.length * 19, z: 240 });
-            context.textAlign = 'right'; context.fillStyle = color(lanes[lane]); context.font = '10px system-ui'; context.globalAlpha = .65 * t;
+            context.textAlign = 'right'; context.fillStyle = color(lanes[lane]); context.font = `${labelFont}px system-ui`; context.globalAlpha = .65 * t;
             context.fillText(lanes[lane], label.x, label.y);
           }
           context.globalAlpha = 1;
@@ -381,7 +390,7 @@
           }
           context.strokeStyle = reference.color; context.lineWidth = 1.5;
           context.strokeRect(p.x - 6, p.y - 6, 12, 12);
-          context.fillStyle = reference.color; context.font = '12px system-ui'; context.textAlign = 'center';
+          context.fillStyle = reference.color; context.font = `${labelFont}px system-ui`; context.textAlign = 'center';
           context.fillText(reference.name, p.x, p.y - 18);
           screen.push({ ...p, id: reference.id, radius: 16, reference: reference.name });
         }
@@ -445,9 +454,11 @@
           const focus = node.id === state.selected || node.id === hovered;
           if (current.opacity < .3 || (!focus && labelCount >= Math.round((width < 600 ? 12 : 25) * quality))) continue;
           const text = name(node), label = text.length > 32 ? text.slice(0, 30) + '...' : text;
-          context.font = `${focus || node.aggregate ? 600 : 400} ${node.aggregate ? 13 : 12}px system-ui`;
-          const w = Math.max(context.measureText(label).width, node.aggregate ? context.measureText(target.caption).width * .84 : 0) + 12;
-          const h = node.aggregate || focus ? 38 : 20;
+          context.font = `${labelFont}px system-ui`;
+          const captionWidth = node.aggregate || focus ? context.measureText(target.caption || node.type || 'Entity').width : 0;
+          context.font = `${focus || node.aggregate ? 600 : 400} ${labelFont}px system-ui`;
+          const w = Math.max(context.measureText(label).width, captionWidth) + 12;
+          const h = (node.aggregate || focus ? 2 : 1) * (labelFont + 6);
           const labelX = clamp(p.x, w / 2 + 12, Math.max(w / 2 + 12, width - w / 2 - 12));
           const box = { x: labelX - w / 2, y: p.y + clamp(current.radius * p.scale, 3, 42) + 9, w, h };
           if (!focus && labels.some(b => box.x < b.x + b.w && box.x + box.w > b.x && box.y < b.y + b.h && box.y + box.h > b.y)) continue;
@@ -455,17 +466,18 @@
           labels.push(box); labelCount++;
           context.globalAlpha = current.opacity * (focus ? 1 : .78) * clamp(t * 1.4, .15, 1);
           context.textAlign = 'center'; context.fillStyle = '#d5e6f4';
-          context.fillText(label, labelX, box.y + 12);
+          context.fillText(label, labelX, box.y + labelFont);
           if (node.aggregate || focus) {
-            context.font = '11px system-ui'; context.fillStyle = '#91abc3';
-            context.fillText(target.caption || node.type || 'Entity', labelX, box.y + 28);
+            context.font = `${labelFont}px system-ui`; context.fillStyle = '#91abc3';
+            context.fillText(target.caption || node.type || 'Entity', labelX, box.y + labelFont * 2 + 6);
           }
         }
         context.globalAlpha = 1;
         if (state.view === 'timeline' && model?.minTime) {
-          context.textAlign = 'left'; context.font = '12px system-ui'; context.fillStyle = '#99b1c8';
-          context.fillText(new Date(model.minTime).toLocaleDateString(), 22, height - 90);
-          context.textAlign = 'right'; context.fillText(new Date(model.maxTime).toLocaleDateString(), width - 22, height - 90);
+          const axisY = Math.max(topInset + labelFont, height - bottomInset);
+          context.textAlign = 'left'; context.font = `${labelFont}px system-ui`; context.fillStyle = '#99b1c8';
+          context.fillText(new Date(model.minTime).toLocaleDateString(), 22, axisY);
+          context.textAlign = 'right'; context.fillText(new Date(model.maxTime).toLocaleDateString(), width - 22, axisY);
         }
         canvas.dataset.perspective = state.view || 'universe';
         canvas.dataset.morphing = String(t < 1);
@@ -532,7 +544,8 @@
     });
     listen(media, 'change', () => { if (media.matches) duration = 1; schedule(); });
     listen(document, 'visibilitychange', () => { last = 0; schedule(); });
-    const resizeObserver = new ResizeObserver(resize); resizeObserver.observe(canvas);
+    const resizeObserver = new ResizeObserver(resize);
+    [canvas, heading, controls, footer, caption].forEach(element => resizeObserver.observe(element));
     const intersectionObserver = new IntersectionObserver(entries => {
       active = entries[0].isIntersecting; last = 0; if (active) schedule();
     }); intersectionObserver.observe(canvas);
@@ -596,7 +609,7 @@
     const uid = `ge-${Math.random().toString(36).slice(2, 9)}`;
     results.id = `${uid}-results`; searchInput.setAttribute('aria-controls', results.id);
     const state = () => ({ view, selected, hops, direction, predicate, source, timeKind, timeEnd, originId, health, path: paths[pathIndex] });
-    function message(text, error = false) { status.textContent = text; status.classList.toggle('is-error', error); }
+    function message(text, error = false) { status.textContent = text; status.title = text; status.classList.toggle('is-error', error); }
     function rememberGraph(data) {
       for (const node of data.nodes || []) nodeCache.set(node.id, { ...nodeCache.get(node.id), ...node });
       for (const edge of data.relationships || []) edgeCache.set(edgeId(edge), { ...edgeCache.get(edgeId(edge)), ...edge });
