@@ -68,7 +68,7 @@ async function runKeeperExtensionAcceptance(pool) {
   await check('Graph Explorer reads a synchronized private AGE projection and reflects retractions', async () => {
     const scope = 'fixture-explorer-' + randomUUID();
     const isolated = 'fixture-explorer-other-' + randomUUID();
-    const first = await entity(scope, 'Explorer alpha');
+    const first = await entity(scope, 'Explorer alpha "quoted"');
     const second = await entity(scope, 'Explorer beta');
     const stranger = await entity(isolated, 'Explorer private');
     const edge = await repository.writeObservation(scope, observation(first.id, {
@@ -94,7 +94,9 @@ async function runKeeperExtensionAcceptance(pool) {
     const universe = await explorer.universe(scope, { limit: 1 });
     assert.equal(universe.nodes.length, 1);
     assert.equal(universe.truncated, true);
-    assert.deepEqual((await explorer.search(scope, { query: 'alpha' })).results.map(item => item.id), [first.id]);
+    const search = await explorer.search(scope, { query: 'alpha' });
+    assert.deepEqual(search.results.map(item => item.id), [first.id]);
+    assert.equal(search.results[0].name, 'Explorer alpha "quoted"');
     assert.deepEqual((await explorer.search(scope, { query: 'private' })).results, []);
     assert.equal((await explorer.neighborhood(scope, { entity_id: first.id })).relationships[0].observation_id, edge.id);
     const paths = await explorer.paths(scope, { start_id: first.id, end_id: second.id, direction: 'outgoing' });

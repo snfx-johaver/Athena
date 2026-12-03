@@ -72,7 +72,7 @@ redaction is not a claim of physical erasure from PostgreSQL WAL or backups.
 | Contacts | Existing provider page retrieval, local slices of 100, persisted continuation/offset, full-refresh reconciliation | Current contacts, not historical address books. Some adapters fetch a full bounded collection and offset batches refetch that provider page. This is not a provider-download optimization. |
 | Calendar | Existing service; seven-day windows for selected/primary calendar, up to 200 events/window; refresh and cancellation/removal reconciliation | Default through 30 days ahead. Context only; no replacement calendar rendering or writes. Dense windows fail explicitly and require a narrower range. Apple attendee/organizer context depends on its existing projection. |
 | WhatsApp | Qualified raw-provider event hook and canonical NDJSON import into the existing authorized push boundary | Opt-in source overlay; requires versioned provider retention evidence before any content is spooled. Existing unwrapped events without that evidence are withheld. Backup coverage depends on the independently qualified export, not formatted MCP excerpts. |
-| Signal | Passive JSON-RPC receive websocket subscriber into the existing authorized push boundary | Incoming `signal-cli` envelopes with explicit zero expiry only. View-once and positive/missing expiry are withheld: duration alone does not establish an actual expiry instant. No history backfill or transcript substitution. Exact chats are the default; account-wide live capture requires an explicit private opt-in. |
+| Signal | Passive JSON-RPC receive websocket subscriber into the existing authorized push boundary | Incoming messages and provider sent-sync text records (including Note-to-Self) with explicit zero expiry only. Sent-sync requires the provider sender UUID and destination UUID or group ID; no destination is inferred. View-once and positive/missing expiry are withheld. No history backfill or transcript substitution. Exact chats are the default; account-wide live capture requires an explicit private opt-in. |
 
 Mail uses the existing clients and account credentials. Graph acquires attachment
 metadata only. IMAP downloads the selected decoded text part, never full MIME or
@@ -300,9 +300,18 @@ GET/polling endpoint that could compete with an existing receiver. It uses
 `signal-cli` 0.14.10's actual `sourceUuid`, `dataMessage.timestamp`,
 `expiresInSeconds`, `viewOnce`, edit target timestamp and remote-delete target.
 Zero expiry is explicit non-disappearing evidence. Positive duration is withheld
-because the read/start instant is not supplied. Story/sync/unsupported events are
-not substituted for delivery records. UUIDs establish stable sender identity;
-an actual `sourceNumber` adds an exact phone alias for Contacts.
+because the read/start instant is not supplied. Ordinary `syncMessage.sentMessage`
+text records use `sourceUuid` as sender and the explicit destination UUID (or
+`groupInfo.groupId`) as conversation; Note-to-Self remains direction `sent`.
+The sent envelope's `sourceNumber`, when present, must match the pinned account.
+`destinationNumber` and `sourceNumber` add exact phone aliases for Contacts.
+Sent-sync edits use `editMessage.targetSentTimestamp` and remote deletions use
+`remoteDelete.targetTimestamp` to update or tombstone the original canonical
+record. An edit with unsafe retention or unsupported body content redacts any
+previously retained text; malformed targets are rejected without redacting a
+message. Stories and other sync control events remain unsupported. Incoming
+edits and remote deletions retain their provider-targeted handling. Sync
+payloads do not provide historical backfill.
 
 For WhatsApp, independently qualify/rebuild the existing provider bridge first.
 The v0.8.0 `@whatsmeow-node` event projection loses wrapper flags before JavaScript;
