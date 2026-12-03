@@ -72,7 +72,7 @@ redaction is not a claim of physical erasure from PostgreSQL WAL or backups.
 | Contacts | Existing provider page retrieval, local slices of 100, persisted continuation/offset, full-refresh reconciliation | Current contacts, not historical address books. Some adapters fetch a full bounded collection and offset batches refetch that provider page. This is not a provider-download optimization. |
 | Calendar | Existing service; seven-day windows for selected/primary calendar, up to 200 events/window; refresh and cancellation/removal reconciliation | Default through 30 days ahead. Context only; no replacement calendar rendering or writes. Dense windows fail explicitly and require a narrower range. Apple attendee/organizer context depends on its existing projection. |
 | WhatsApp | Qualified raw-provider event hook and canonical NDJSON import into the existing authorized push boundary | Opt-in source overlay; requires versioned provider retention evidence before any content is spooled. Existing unwrapped events without that evidence are withheld. Backup coverage depends on the independently qualified export, not formatted MCP excerpts. |
-| Signal | Passive JSON-RPC receive websocket subscriber into the existing authorized push boundary | Incoming `signal-cli` envelopes with explicit zero expiry only. View-once and positive/missing expiry are withheld: duration alone does not establish an actual expiry instant. No account-wide backfill or transcript substitution. |
+| Signal | Passive JSON-RPC receive websocket subscriber into the existing authorized push boundary | Incoming `signal-cli` envelopes with explicit zero expiry only. View-once and positive/missing expiry are withheld: duration alone does not establish an actual expiry instant. No history backfill or transcript substitution. Exact chats are the default; account-wide live capture requires an explicit private opt-in. |
 
 Mail uses the existing clients and account credentials. Graph acquires attachment
 metadata only. IMAP downloads the selected decoded text part, never full MIME or
@@ -236,7 +236,7 @@ actions unavailable until an owned current conversation has been verified.
 
 The private connector JSON uses `channel`, existing `sourceId`, `accountId`,
 `endpoint` (the HTTPS native corpus URL), absolute `tokenFile` and `spool` paths,
-and an explicit `allowedChats` list of actual provider chat IDs. Reuse the
+and, by default, an explicit `allowedChats` list of actual provider chat IDs. Reuse the
 operator-held native Communication bridge credential; never put it in model
 context, source control, command arguments or diagnostics. Bind the account/source
 to the inspected provider and its existing read restrictions. A separate account
@@ -258,7 +258,41 @@ not evidence of an empty inbox. Remove an abandoned `.drain.lock` only after
 verifying that its original worker has stopped. A websocket disconnection exits
 nonzero and requires operator/supervisor restart; it makes no replay guarantee.
 
-For Signal run `node scripts/messaging-corpus-connector.cjs PRIVATE_CONFIG`.
+The production Signal receiver runs inside the existing Athena app process and
+Communication lifecycle; it adds no container or separate runtime and does not
+modify OpenClaw. By default it reads the private config at
+`<dataDir>/private/signal-corpus.json` (`/app/data/private/signal-corpus.json`
+in the standard container), under the existing checkpointed data mount. Keep
+the directory private (0700) and config/token files private (0600); the config's
+token and spool paths should remain under this private directory. The optional
+`ATHENA_SIGNAL_CORPUS_CONFIG` environment variable remains an absolute-path
+override, but is not required for deployment. An absent default file reports
+`not-configured`; an explicit missing path, unreadable file or malformed config
+reports failure without logging its contents or path.
+
+The private config pins the existing `sourceId` and `accountId` plus the exact
+E.164 `signalAccount`; event account and receive URL must match that account.
+The default (or omitted) `signalScope` is `selected-chats`, which requires a
+non-empty exact `allowedChats` list of provider chat IDs. Do not use a wildcard
+or infer scope from Contacts. `signalScope:"account"` is the explicit opt-in
+for all chats emitted by that one pinned Signal CLI account; omit `allowedChats`
+in this mode. This covers only incoming events received after the websocket
+subscribes, not account history or a replay guarantee. It cannot broaden the
+existing corpus source: each connection, capture and drain still rechecks the
+matching source ID/account/type, enabled and ingestion-enabled state, qualified
+live-read/live-event ingestion, stable IDs and known Signal retention. It does
+not add native grants, bypass caller/read authorization or alter the Signal
+read/send approval settings.
+
+The receiver starts only while Communication is enabled and config is valid.
+The native source must separately be enabled and qualified for ingestion.
+Missing default config is reported as `not-configured`, not as an empty inbox.
+Failed receives retry with capped 1–60 second backoff and report explicit
+partial coverage; pause and app shutdown abort the receiver and wait at most
+2.5 seconds. No reconnect, cursor, or history replay guarantees are implied.
+The CLI below is for controlled local use, not production supervision.
+
+For local Signal runs use `node scripts/messaging-corpus-connector.cjs PRIVATE_CONFIG`.
 Additionally configure `receiveMode:"json-rpc"`, exact `signalAccount` and
 `receiveUrl` for `/v1/receive/<encoded account>`. This must be the inspected
 `bbernhard/signal-cli-rest-api` **JSON-RPC fan-out websocket**, not the normal-mode
@@ -330,12 +364,15 @@ revoke or replace native grants, delete provider content or reset imports.
 (PGlite), idempotency, owner isolation, keyset search, exact reads, explicit links,
 rollback/restart, retention, provider fixtures, History UI and native tool
 contracts. It is enrolled in `test:communication` and thus `test:unit`.
+`node tests/communication-messaging-supervisor.js` covers private-config gating,
+retry/backoff, abort and bounded shutdown without provider traffic.
 `npm run validate:schema` applies the additive migration twice.
 
 No live accounts or connectors are exercised by these checks. Before claiming
 operational coverage, qualify actual OAuth scopes/Graph delta behavior, Gmail
 history availability, IMAP UID/text behavior, calendar collections, scheduler
-restart and the deployed OpenClaw tool policy. WhatsApp history paging and Signal
-incoming event/expiry delivery require an actual supported connector adapter;
-until actual deployment/readback, corpus availability remains unknown regardless
-of these local adapter tests.
+restart and the deployed OpenClaw tool policy. WhatsApp history paging still
+requires an independently qualified export. Signal live-event and expiry
+handling now have an in-process receiver, but runtime availability remains
+unknown until signed deployment and provider-backed readback; local adapter
+tests and capability flags do not prove operational delivery.

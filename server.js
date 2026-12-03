@@ -3589,10 +3589,14 @@ const communicationContactsService = require('./lib/communicationContacts').crea
   journal: communicationContactsJournal,
 });
 const communicationCorpusRepository = require('./lib/communicationCorpusRepository').createCommunicationCorpusRepository(dal.getPool());
+const signalCorpusSupervisor = require('./lib/communicationMessagingSupervisor.cjs').createSignalCorpusSupervisor({
+  dataDir: DATA_DIR,
+});
 const communicationCorpus = require('./lib/communicationCorpus').createCommunicationCorpus({
   repository: communicationCorpusRepository, accounts: communicationAccounts,
   calendar: communicationCalendarService, contacts: communicationContactsService, journal: communicationContactsJournal,
   enabled: () => productModules.isEnabled('communication'), onError: communicationError,
+  signalConnector: signalCorpusSupervisor,
 });
 const corpusAuthorization = (req, writable = false) => ({
   owner: require('./lib/communicationCorpus').OWNER, writable, native: req.communicationActor === 'openclaw',
@@ -11559,6 +11563,7 @@ initData().then(async () => {
         { name: 'ollamaModelManager', fn: () => ollamaModelManager.stop() },
         { name: 'agentDispatcher', fn: () => agentDispatcher.close() },
         { name: 'copilotAuth', fn: () => copilotAuthManager.stop() },
+        { name: 'signalCorpusConnector', fn: () => signalCorpusSupervisor.stop() },
         { name: 'logger', fn: () => logger.shutdown() },
         { name: 'dal', fn: () => dal.close() },
       ],
