@@ -2084,6 +2084,8 @@ snfx-online/
     admin-navigation.js      Grouped Admin navigation and Integration disclosure contracts
     admin-accounts.js        Disposable PostgreSQL bootstrap, account rotation, scoped Microsoft settings and inventory UI contracts
     account-security.js      Signed WebAuthn, encrypted TOTP, recovery replay and scoped HTTP/MCP persistence/revocation
+    auth-session-consistency.js Shared authentication, stale-response fencing and expiry contracts
+    auth-session-browser.cjs Isolated browser acceptance for Frost/site sessions and verification failures
     agent-board-context.js   Canonical agent detection, board isolation, bounds and OpenClaw injection
     agent-responsibility-projection.js Closed privacy projection, prompt denial and 50-run clean streak
     agent-responsibility-projection.mutations.js Must-fail controls for detection, schema and denial guards

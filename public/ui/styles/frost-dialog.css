@@ -18,7 +18,7 @@
   border: 1px solid var(--border);
   border-radius: var(--radius, 12px);
   box-shadow: 0 1rem 4rem rgb(0 0 0 / 45%);
-  font: max(var(--site-min-font-size, 13px), 1rem)/1.5 var(--font, sans-serif);
+  font: max(var(--site-min-font-size), 1rem)/1.5 var(--font, sans-serif);
   text-align: start;
   overscroll-behavior: contain;
 }
