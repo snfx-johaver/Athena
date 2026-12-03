@@ -117,6 +117,29 @@ test('raw messaging adapters require provider identities/retention, preserve ali
   const received = signalEvent(signal, signalConfig);
   assert.equal(received.record.retentionKnown, true);
   assert.equal(received.record.participants[1].identity, '+15555550123');
+  assert.throws(() => signalEvent({ ...signal, account: '+15555550999' }, signalConfig), /source-mismatch/);
+  const groupEvent = { ...signal, envelope: { ...signal.envelope, dataMessage: {
+    ...signal.envelope.dataMessage, groupInfo: { groupId: 'approved-only-by-account-opt-in' },
+  } } };
+  assert.equal(signalEvent(groupEvent, signalConfig).withheld, 'outside-authorized-scope',
+    'legacy exact-chat scope continues to exclude unselected groups');
+  const accountScope = { ...signalConfig, signalScope: 'account', allowedChats: [] };
+  assert.equal(signalEvent(groupEvent, accountScope).record.conversation.externalId,
+    'approved-only-by-account-opt-in', 'explicit account scope includes direct and group events from that account');
+  const path = require('node:path');
+  const signalConfigShape = { ...signalConfig, sourceId: randomUUID(),
+    endpoint: 'https://fixture.invalid/api/communication/native/corpus',
+    tokenFile: path.resolve('private-signal-token'), spool: path.resolve('private-signal-spool') };
+  assert.equal(connectorModule.connectorConfig({ ...signalConfigShape, allowedChats: [sender] }).signalScope,
+    'selected-chats', 'omitted scope preserves the default exact-chat policy');
+  assert.equal(connectorModule.connectorConfig({ ...signalConfigShape,
+    signalScope: 'account', allowedChats: undefined }).signalScope, 'account');
+  assert.throws(() => connectorModule.connectorConfig({ ...signalConfigShape, allowedChats: [] }), /invalid-configuration/,
+    'account-wide reception is off unless explicitly selected');
+  assert.throws(() => connectorModule.connectorConfig({ ...signalConfigShape, signalScope: 'account',
+    allowedChats: [sender] }), /invalid-configuration/, 'account mode cannot silently override an exact allowlist');
+  assert.throws(() => connectorModule.connectorConfig({ ...signalConfigShape, signalScope: 'account',
+    signalAccount: 'not-an-e164-account' }), /invalid-configuration/);
   signal.envelope.dataMessage.expiresInSeconds = 600;
   assert.equal(signalEvent(signal, signalConfig).withheld, 'retention-unknown');
   delete signal.envelope.dataMessage.expiresInSeconds;
@@ -139,7 +162,8 @@ test('durable connector filters before spooling, rejects disabled scope, bounds 
     const connector = connectorModule.createConnector(config, { fetchImpl: async (_url, init) => {
       const input = JSON.parse(init.body); requests.push(input);
       return new Response(JSON.stringify(input.operation === 'sources' ? { sources: [{ id: config.sourceId,
-        accountId: config.accountId, type: 'whatsapp', enabled, ingestionEnabled: true, capabilities: { stableIds: true } }] }
+        accountId: config.accountId, type: 'whatsapp', enabled, ingestionEnabled: true, corpusEnabled: true,
+        capabilities: { ingest: true, stableIds: true } }] }
         : { origin: 'LOCAL_CORPUS', complete: false, results: input.input.records.map(record => ({
           externalId: record.externalId, id: randomUUID() })), checkpoint: corrupt ? {} : input.input.checkpoint }));
     } });
@@ -216,14 +240,17 @@ test('Signal live connector passively subscribes and durably stages before shutd
   try {
     const sender = randomUUID(), sourceId = randomUUID(), controller = new AbortController();
     const config = { channel: 'signal', accountId: 'external:signal', sourceId, signalAccount: '+15555550124',
+      signalScope: 'account',
       receiveMode: 'json-rpc', receiveUrl: 'ws://fixture.invalid/v1/receive/%2B15555550124',
-      endpoint: 'https://fixture.invalid/api/communication/native/corpus', allowedChats: [sender],
+      endpoint: 'https://fixture.invalid/api/communication/native/corpus',
       spool: path.join(root, 'spool'), tokenFile: path.join(root, 'token') };
     fs.writeFileSync(config.tokenFile, 'x'.repeat(43));
     const envelope = { account: config.signalAccount, envelope: { sourceUuid: sender,
       dataMessage: { timestamp: Date.now(), expiresInSeconds: 0, viewOnce: false, message: 'Synthetic passive event' } } };
+    let socketOpened = false;
     class Socket extends EventEmitter {
       constructor(url) {
+        socketOpened = true;
         super(); assert.equal(url.href, config.receiveUrl);
         queueMicrotask(() => { this.emit('open'); this.emit('message', Buffer.from(JSON.stringify(envelope))); });
       }
@@ -232,15 +259,29 @@ test('Signal live connector passively subscribes and durably stages before shutd
       send() { throw new Error('No Signal sends or read receipts are permitted'); }
     }
     const reports = [];
-    await require('../scripts/messaging-corpus-connector.cjs').run(config, {
+    let sourceAccountId = config.accountId;
+    let sourceCapabilities = { liveRead: true, ingest: true, stableIds: true, retention: 'KNOWN', liveEvents: true };
+    const fetchImpl = async (_url, init) => {
+      assert.equal(JSON.parse(init.body).operation, 'sources');
+      return new Response(JSON.stringify({ sources: [{ id: sourceId, accountId: sourceAccountId,
+        type: 'signal', enabled: true, ingestionEnabled: true, corpusEnabled: true,
+        capabilities: sourceCapabilities }] }));
+    };
+    const workerOptions = {
       signal: controller.signal, WebSocket: Socket,
-      fetchImpl: async (_url, init) => {
-        assert.equal(JSON.parse(init.body).operation, 'sources');
-        return new Response(JSON.stringify({ sources: [{ id: sourceId, accountId: config.accountId,
-          type: 'signal', enabled: true, ingestionEnabled: true, capabilities: { stableIds: true } }] }));
-      },
+      fetchImpl,
       report: value => { reports.push(value.state); if (value.state === 'observed') controller.abort(); },
-    });
+    };
+    const run = require('../scripts/messaging-corpus-connector.cjs').run;
+    sourceAccountId = 'external:wrong-signal-account';
+    await assert.rejects(run(config, { ...workerOptions, signal: new AbortController().signal }), /source-not-authorized/);
+    assert.equal(socketOpened, false, 'a source/account mismatch is rejected before connecting to Signal');
+    sourceAccountId = config.accountId;
+    sourceCapabilities = { ...sourceCapabilities, liveRead: false };
+    await assert.rejects(run(config, { ...workerOptions, signal: new AbortController().signal }), /source-not-authorized/);
+    assert.equal(socketOpened, false, 'whole-account opt-in cannot bypass native source read qualification');
+    sourceCapabilities = { ...sourceCapabilities, liveRead: true };
+    await run(config, workerOptions);
     assert.deepEqual(reports, ['subscribed', 'observed']);
     const files = fs.readdirSync(config.spool);
     assert.equal(files.length, 1);
@@ -642,7 +683,9 @@ test('messaging ingestion requires qualified stable IDs and known Signal retenti
     assert.equal(signal.connected, 'UNKNOWN'); assert.equal(whatsapp.capabilities.paging, 'UNKNOWN');
     assert.equal(signal.available, 'UNKNOWN'); assert.equal(signal.syncEnabled, false);
     assert.equal(signal.connectionState, 'UNKNOWN'); assert.equal(signal.corpusEnabled, false);
-    assert.match(signal.connectorLimitation, /expiry metadata/);
+    assert.match(signal.connectorLimitation, /configured chat\/account scope/);
+    assert.match(signal.connectorLimitation, /verified expiry metadata/);
+    assert.match(signal.connectorLimitation, /historical backfill is not provided/);
     const email = sources.find(s => s.type === 'email');
     assert.equal(email.connectionState, 'CONFIGURED'); assert.equal(email.available, 'UNKNOWN');
     assert.equal(email.syncEnabled, false); assert.equal(email.corpusEnabled, true);

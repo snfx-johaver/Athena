@@ -3590,7 +3590,7 @@ const communicationContactsService = require('./lib/communicationContacts').crea
 });
 const communicationCorpusRepository = require('./lib/communicationCorpusRepository').createCommunicationCorpusRepository(dal.getPool());
 const signalCorpusSupervisor = require('./lib/communicationMessagingSupervisor.cjs').createSignalCorpusSupervisor({
-  configPath: process.env.ATHENA_SIGNAL_CORPUS_CONFIG,
+  dataDir: DATA_DIR,
 });
 const communicationCorpus = require('./lib/communicationCorpus').createCommunicationCorpus({
   repository: communicationCorpusRepository, accounts: communicationAccounts,
