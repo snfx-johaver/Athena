@@ -71,7 +71,7 @@ redaction is not a claim of physical erasure from PostgreSQL WAL or backups.
 | iCloud mail | IMAP UIDVALIDITY/UID checkpoints, ten messages within at most 100 UID-number slots per batch; twenty-slot reconciliation when caught up | Default INBOX. Sparse/old UID spaces can backfill slowly. UIDVALIDITY change resets acquisition. Reconciliation is eventual, not instant deletion notification. |
 | Contacts | Existing provider page retrieval, local slices of 100, persisted continuation/offset, full-refresh reconciliation | Current contacts, not historical address books. Some adapters fetch a full bounded collection and offset batches refetch that provider page. This is not a provider-download optimization. |
 | Calendar | Existing service; seven-day windows for selected/primary calendar, up to 200 events/window; refresh and cancellation/removal reconciliation | Default through 30 days ahead. Context only; no replacement calendar rendering or writes. Dense windows fail explicitly and require a narrower range. Apple attendee/organizer context depends on its existing projection. |
-| WhatsApp | Qualified raw-provider event hook and canonical NDJSON import into the existing authorized push boundary | Opt-in source overlay; requires versioned provider retention evidence before any content is spooled. Existing unwrapped events without that evidence are withheld. Backup coverage depends on the independently qualified export, not formatted MCP excerpts. |
+| WhatsApp | Qualified raw-provider live-event hook into the existing authorized push boundary | Opt-in source overlay; requires versioned provider retention evidence before any live content is spooled. Existing unwrapped events without that evidence are withheld. Provider history events are withheld before spooling; historical backup imports are rejected until a source can prove current account binding, deletion/expiry state and coverage. |
 | Signal | Passive JSON-RPC receive websocket subscriber into the existing authorized push boundary | Incoming messages and provider sent-sync text records (including Note-to-Self) with explicit zero expiry only. Sent-sync requires the provider sender UUID and destination UUID or group ID; no destination is inferred. View-once and positive/missing expiry are withheld. No history backfill or transcript substitution. Exact chats are the default; account-wide live capture requires an explicit private opt-in. |
 
 Mail uses the existing clients and account credentials. Graph acquires attachment
@@ -198,6 +198,14 @@ requires stable IDs; Signal additionally requires known retention semantics.
 After explicit source configuration/enabling, a trusted adapter can POST
 `{operation:"ingest",sourceId,input:{records:[...],deletedIds:[...],checkpoint:{...},stream:"..."}}`
 through the admin or native endpoint. At most 25 records and 200 tombstones/batch.
+For WhatsApp and Signal, any write containing records or tombstones currently
+requires `stream:"live"` and every record must carry
+`provenance.acquisition:"provider-live"`. Snapshot streams and other acquisition
+labels fail with
+`corpus-messaging-history-unqualified` (409) before any message or checkpoint is
+written. The existing `historical` connector capability is an operator assertion,
+not provider evidence, and does not bypass this guard. This restriction applies
+only to messaging; mail, calendar and Contacts sync retain their existing paths.
 Records require actual `externalId` and `timestamp`; supported optional fields are
 scope, subject, text, sender, direction, revision, replyReference, providerUrl,
 conversation `{externalId,type,title,revision}`, participants
@@ -205,26 +213,25 @@ conversation `{externalId,type,title,revision}`, participants
 `[{id,name,contentType,size,inline,hash}]`, provenance, metadata, deleted,
 expiresAt, disappearing and retentionKnown.
 
-Use only authorized source events/imports; preserve original source references
-and indicate import/live acquisition in provenance. Do not submit assistant
-transcripts as provider delivery evidence or invent absent identifiers.
+Use only authorized live source events; preserve original source references and
+provider-live acquisition in provenance. Do not submit assistant transcripts as
+provider delivery evidence or invent absent identifiers. Historical snapshots
+are not currently accepted by this endpoint.
 Signal requires `retentionKnown:true` per record; disappearing records additionally
 require an actual `expiresAt`. An adapter must withhold messages whose expiry
 semantics are unknown. Expired content cannot be revived by later reprocessing.
 Do not recover disappeared content. Edits replace the canonical record; tombstones
 redact content and indexes. Push checkpoints and records commit atomically.
-The optional bounded `stream` separates live and snapshot-import checkpoints;
-omitting it preserves the original checkpoint scope. Successful receipts echo
-the committed checkpoint. Replayed messaging tombstones cannot revive content;
-an older historical import cannot overwrite a retained live record, and numeric
-millisecond revisions reject older edits. Different bodies without comparable
+Successful receipts echo the committed checkpoint. Replayed messaging tombstones
+cannot revive content; numeric millisecond revisions reject older edits. Different bodies without comparable
 newer revision evidence fail explicitly rather than guessing which is current.
-Actual backup `editedTimestampMs` evidence supplies a comparable revision when
-present. Raw provider identifiers and acquisition
-provenance remain present; transport is recorded separately.
+Actual provider `editedTimestampMs` evidence supplies a comparable revision when
+present, but this does not authorize historical ingestion. Raw provider
+identifiers and acquisition provenance remain present; transport is recorded
+separately.
 The existing bridge token is operator-held authority, not a model-readable secret.
 
-## Opt-in incoming connectors and backup imports
+## Opt-in incoming connectors and historical-import limits
 
 These are deterministic provider acquisition adapters, not an OpenClaw fork,
 reasoning runtime, new database or replacement permission system. OpenClaw core,
@@ -329,8 +336,22 @@ over the inspected MCP client's JavaScript and mount the connector library files
 read-only. Set `ATHENA_WHATSAPP_CORPUS_CONFIG` to the private connector JSON path.
 This taps the original `_persistMessage` event before truncation, normalization
 or synthetic-ID fallbacks. It does not create another WhatsApp connection or
-modify the source store. Hook/transport failure reports a gap without breaking
-the source's existing message processing.
+modify the source store. Provider history-sync events are withheld before they
+enter the local spool. Before classifying a legacy spool file, the connector
+revalidates it against the current scope and retention rules. Records withheld
+for expiry, view-once, unknown retention or out-of-scope identity are deleted
+and their reason counts are reported. Otherwise-valid non-`provider-live`
+records are also discarded: the provider's current deletion state cannot be
+established, so Athena does not retain historical plaintext in a second store.
+Any existing `<spool>/history-quarantine/` retry copies are discarded as
+connector-owned unsupported history. Drain results and receiver logs report
+content-free discarded/withheld counts and reasons. This cleanup does not read
+or mutate provider state, original backups or exports. Live provider events
+remain in the bounded retry spool until a confirmed idempotent push or the
+existing expiry/revocation cleanup. Disabling the source removes active and
+legacy quarantine spool records, with removal counts reported. Hook or
+transport failure reports a gap without breaking the source's existing message
+processing.
 
 WhatsApp canonical external IDs are the JSON string
 `[chatJid,providerMessageId,direction,receivedGroupSenderJidOrEmptyString]`.
@@ -338,22 +359,20 @@ Only received group messages need the fourth member. The raw original IDs also
 remain in provenance. This deduplicates exact provider tuples only. PN/LID
 cross-alias overlap remains unqualified until an authorized live readback proves
 same-message equivalence; a contact alias alone must not rewrite canonical IDs.
-Qualified backup exports use one
-`{schema:"athena.messaging.v1",channel,accountId,record}` per NDJSON line,
-with the same canonical tuple, UTC timestamps, current full text/captions and
-actual expiry evidence. Names are not imported as identity assertions.
-
-Run `node scripts/import-messaging-corpus.cjs PRIVATE_CONFIG`, adding absolute
-`file` and `stateFile` to the common connector JSON. It fingerprints the entire
-immutable input, binds progress to source/account/endpoint, checks every record's
-expiry at import, and saves byte-offset progress after each acknowledged batch.
-The file lock prevents concurrent local importers. A lost acknowledgment replays
-the batch idempotently; changed input or destination refuses the old checkpoint.
-Each snapshot has an independent server checkpoint. `inputExhausted` means only
-that export was consumed, never that account history is complete. Compare export
-eligibility/withheld categories, committed source counts, observed date range and
-the live/import overlap before reporting coverage. Do not recover disappeared or
-revoked bodies, or call missing retention evidence non-expiring.
+No historical WhatsApp or Signal backup is currently eligible for import.
+Caller-supplied `retentionKnown`, a future expiry timestamp, account ID, or
+`historical:true` capability cannot establish the provider's current record state.
+The authoritative ingestion boundary rejects snapshot streams and
+any acquisition other than `provider-live` before persistence. The existing
+`node scripts/import-messaging-corpus.cjs PRIVATE_CONFIG` transport helper will
+therefore fail closed when pointed at Athena; its local file fingerprint and
+checkpoint mechanics do not prove source authenticity, current deletion/expiry
+state, account binding or complete coverage. Do not relabel a snapshot as live
+or bypass the server guard. A future history path requires a separately
+implemented and qualified provider authority that supplies verifiable account
+binding, current-state deletion/expiry reconciliation and coverage evidence;
+until then, only provider-live messaging records are accepted and account
+history remains incomplete.
 
 Activation is an **independent source deployment**, not an Athena app-only update.
 Before runtime changes: record immutable source image IDs/digests, original client
