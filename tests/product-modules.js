@@ -94,7 +94,7 @@ async function lifecycleCases() {
   for (const [moduleId, widgets] of [
     ['social', ['section-metrics']],
     ['media', ['curator-galaxy', 'agent-curator']],
-    ['architecture', ['routing-flow', 'infrastructure']],
+    ['architecture', ['routing-flow', 'graph-explorer', 'infrastructure']],
     ['home-automation', ['audi', 'home-assistant', 'unifi-cameras', 'system-security']],
     ['communication', ['calendar', 'microsoft-todo', 'calls', 'agent-nexus']],
   ]) {

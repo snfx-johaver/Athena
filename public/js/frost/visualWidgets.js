@@ -3,6 +3,7 @@ import { CONTROL_WIDGET_IDS, mountControlWidget } from './controlWidgets.js?v=17
 
 const factories = {
   'routing-flow': 'mountFrostRoutingWidget',
+  'graph-explorer': 'mountFrostGraphExplorerWidget',
   'curator-galaxy': 'mountFrostGalaxyWidget',
   'request-flow': mountFrostRequestFlowWidget,
   ...Object.fromEntries(CONTROL_WIDGET_IDS.map(id => [id, (host, signal) => mountControlWidget(host, signal, id)])),

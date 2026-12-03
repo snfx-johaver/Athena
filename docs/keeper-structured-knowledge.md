@@ -75,6 +75,14 @@ All paths below are relative to `/api/frost/keeper`:
 | PUT | `/state` | Compare-and-swap an independently expiring operational-state value |
 | GET | `/state` | State with explicitly calculated freshness, including stale rows |
 | POST | `/graph/traverse` | Bounded actual Apache AGE traversal, never a relational fallback |
+| GET | `/graph-explorer/overview` | Private graph counts, observed labels/types, provenance/timestamp coverage, sync revision |
+| POST | `/graph-explorer/universe` | Bounded entity/relationship sample for the 3D Universe |
+| POST | `/graph-explorer/search` | Bounded literal entity-name/type search |
+| POST | `/graph-explorer/neighborhood` | Up to three relationship hops around one owned entity |
+| POST | `/graph-explorer/paths` | Paths between two entities, depth capped at three |
+| POST | `/graph-explorer/timeline` | Timestamped relationship evidence; unavailable when timestamps are absent |
+| POST | `/graph-explorer/provenance` | Bounded relationship source references without arbitrary properties |
+| GET | `/graph-explorer/health` | Projection bounds, timestamp/provenance coverage and sync freshness |
 | POST | `/semantic/index` | Explicitly index owned immutable active revisions with pgvector |
 | POST | `/semantic/search` | pgvector cosine retrieval joined to owned current asserted valid revisions |
 
@@ -280,6 +288,46 @@ rebuilds eliminate stale correction/retraction edges without relying on a
 background worker. Returned relationships remain remembered observations, not
 live state. `snapshot.as_of` explicitly names the database time used for edge
 validity and returned relationship validity labels; it is not a live-state probe.
+
+### Private Graph Explorer
+
+The Architecture section's Graph Explorer is a read-only client over the same
+authenticated private Keeper graph. It provides Universe, Neighbourhood, Paths,
+Timeline, Provenance and Graph Health perspectives. The 3D renderer reuses the
+existing Architecture Universe interaction and groups nodes only by their
+stored concept type; it does not infer a taxonomy or parent-child hierarchy.
+Universe requests return at most 100 entities and 200 relationships. Search,
+neighbourhood and path operations have explicit result limits; the browser
+does not download an unbounded graph or raw property maps.
+
+The Explorer read endpoints use read-only repeatable-read transactions and
+parameterized, fixed AGE queries. Their authority scope is assigned by the
+authenticated service as `private`; request bodies cannot choose an owner,
+authority plane or graph name. Timeline is explicitly unavailable when the
+graph has no trustworthy observation timestamps. Provenance shows only the
+relationship identifiers, source system/key and relevant timestamps. “Ask
+Frost” sends the selected entity and its bounded neighbourhood through the
+existing Frost conversation composer; it does not grant another tool or graph
+write authority.
+
+Frost also exposes a companion Graph Explorer widget. It calls the same mount
+function and shared Architecture Universe renderer as the Architecture tab,
+and is governed by the Architecture product module and admin widget catalogue.
+The first widget-catalogue upgrade enables it by default; subsequent admin
+choices, including disabling it, are persisted.
+
+The server-side Keeper projection sync is separate from `/graph/traverse`.
+It snapshots no more than 500 entities and 1,000 active relationships, updates
+only Keeper-owned projection records in one transaction, and records the
+snapshot fingerprint, counts and last successful sync in
+`keeper.graph_sync_state`. A failed transaction leaves the previous graph and
+revision intact. When native mode is enabled, the server attempts a sync at
+startup and retries every five minutes, but only while Graph Explorer is
+available through the enabled Architecture module. Disabling the optional
+Frost widget does not stop synchronization for the Architecture view.
+Overlapping runs are coalesced, failures are logged and retried on the next
+interval, and graceful shutdown drains the active sync before closing the
+database pool. Graph Explorer has no client-facing graph mutation endpoint.
 
 ### Actual pgvector semantic retrieval
 

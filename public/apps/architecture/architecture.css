@@ -744,7 +744,7 @@
 }
 .arch-tabstrip {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 7px;
 }
 .arch-tab {
@@ -1621,7 +1621,7 @@
 .arch-root.is-viewer-first .arch-view-menu-head { display: none; }
 .arch-root.is-viewer-first .arch-view-menu { padding: 5px; margin-bottom: 6px; }
 .arch-root.is-viewer-first .arch-tab { padding: 8px; font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); }
-.arch-root.is-viewer-first .arch-tabstrip { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 4px; }
+.arch-root.is-viewer-first .arch-tabstrip { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; }
 .arch-root.is-viewer-first .arch-tab:last-child { grid-column: auto; }
 .arch-viewer-frame {
   --au-ink: #e4f3ff;

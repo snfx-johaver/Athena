@@ -35,6 +35,8 @@ const { createKeeperRouter } = require('./lib/keeperRouter');
 const { createKeeperNativeRouter } = require('./lib/keeperNativeRouter');
 const { createKeeperRepository } = require('./migrate/keeperRepository');
 const { createKeeperExtensions } = require('./lib/keeperExtensions');
+const { createKeeperGraphSyncService } = require('./lib/keeperGraphSyncService');
+const { PRIVATE_KEEPER_OWNER } = require('./lib/keeperScope');
 const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTabs } = require('./lib/frostPresentation');
 const dal = require('./migrate/dal');
 const logger = require('./lib/logger');
@@ -232,8 +234,10 @@ const {
 } = require('./lib/mcpToolLoop');
 const {
   CATALOG: WIDGET_CATALOG,
+  WIDGET_CATALOG_VERSION,
   normalizeHttpUrl: normalizeWidgetHttpUrl,
   normalizeEnabled: normalizeWidgetIds,
+  normalizeEnabledForCatalog: normalizeWidgetIdsForCatalog,
   publicCatalog: publicWidgetCatalog,
 } = require('./lib/widgetCatalog');
 const {
@@ -1556,8 +1560,18 @@ function frostInteractiveAuth(req, res, next) {
   return requireAuth(req, res, () => verifyCsrfUnsafe(req, res, next));
 }
 
+let keeperGraphSync = null;
 if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   const keeperPool = dal.getPool();
+  const keeperExtensions = createKeeperExtensions(keeperPool, { embeddingConfig: getKeeperEmbeddingConfig });
+  keeperGraphSync = createKeeperGraphSyncService({
+    syncGraph: owner => keeperExtensions.syncGraph(owner),
+    owner: PRIVATE_KEEPER_OWNER,
+    enabled: () => productModules.isEnabled('architecture'),
+    onError: (error, context) => logger.error('keeper', 'Graph projection synchronization failed', {
+      ...context, message: error.message,
+    }),
+  });
   app.use('/api/frost/presentation', createFrostPresentationRouter({
     requireToken: requireFrostToken,
     writeLimiter: frostIngestLimiter,
@@ -1579,11 +1593,12 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     requireAuth,
     verifyCsrfUnsafe,
     embeddingConfig: getKeeperEmbeddingConfig,
+    extensions: keeperExtensions,
   }));
   app.use('/api/frost/keeper-native', frostIngestLimiter, createKeeperNativeRouter({
     pool: keeperPool,
     repository: createKeeperRepository(keeperPool),
-    extensions: createKeeperExtensions(keeperPool, { embeddingConfig: getKeeperEmbeddingConfig }),
+    extensions: keeperExtensions,
     requireReadAuth: requireFrostKnowledgeAccess('read'),
     requireWriteAuth: requireFrostKnowledgeAccess('write'),
   }));
@@ -2817,7 +2832,9 @@ app.get('/api/frost/pulse', requireAuth, async (req, res) => {
 // removal is reversible in the catalogue, while an admin-disabled widget is
 // not offered to any client.
 function frostEnabledWidgetIds(settings = normalizeSettingsStore(readJSON('settings.json')).settings) {
-  const enabled = normalizeWidgetIds(settings.frostWidgets && settings.frostWidgets.enabled).filter(id => productModules.widgetEnabled(id));
+  const widgetSettings = settings.frostWidgets || {};
+  const enabled = normalizeWidgetIdsForCatalog(widgetSettings.enabled, widgetSettings.widgetCatalogVersion)
+    .filter(id => productModules.widgetEnabled(id));
   const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
   return resolveWeatherConfig(integrations).enabled ? enabled : enabled.filter(id => id !== 'weather');
 }
@@ -2827,7 +2844,9 @@ app.get(['/api/frost/widgets', '/api/admin/frost/widgets'], requireAuth, (req, r
   const enabled = frostEnabledWidgetIds(settings);
   const widgetSettings = settings.frostWidgets || {};
   const configurationView = req.path === '/api/admin/frost/widgets';
-  const catalogEnabled = configurationView ? normalizeWidgetIds(widgetSettings.enabled) : enabled;
+  const catalogEnabled = configurationView
+    ? normalizeWidgetIdsForCatalog(widgetSettings.enabled, widgetSettings.widgetCatalogVersion)
+    : enabled;
   const integrations = { ...defaultIntegrations(settings), ...(settings.integrations || {}) };
   const weather = resolveWeatherConfig(integrations);
   const storedGithubToken = decrypt(String(widgetSettings.githubTokenEncrypted || ''));
@@ -3010,6 +3029,8 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
   } catch (error) {
     return res.status(error.status || 400).json({ error: error.message });
   }
+  const markWidgetCatalogVersion = scope !== 'home-automation'
+    && (enabled.includes('graph-explorer') || productModules.widgetEnabled('graph-explorer'));
   let controlWidgets;
   try {
     if (req.body.controlWidgets != null) controlWidgetSettings(req.body.controlWidgets);
@@ -3114,6 +3135,7 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
   }
   normalized.settings.frostWidgets = {
     ...currentWidgetSettings,
+    ...(markWidgetCatalogVersion ? { widgetCatalogVersion: WIDGET_CATALOG_VERSION } : {}),
     controlWidgets,
     ...(homeAssistantMapping !== undefined ? { homeAssistantMapping } : {}),
     enabled,
@@ -11486,6 +11508,7 @@ initData().then(async () => {
 
   server.listen(PORT, () => {
     console.log(`Athena server running at http://localhost:${PORT}`);
+    keeperGraphSync?.start();
     platformUpdateService.start();
     server.once('close', () => platformUpdateService.stop());
     communicationCorpus.start();
@@ -11531,6 +11554,7 @@ initData().then(async () => {
     installShutdownHandlers({
       server,
       hooks: [
+        { name: 'keeperGraphSync', fn: () => keeperGraphSync?.stop() },
         { name: 'modelWarmer', fn: () => modelWarmer.stop() },
         { name: 'ollamaModelManager', fn: () => ollamaModelManager.stop() },
         { name: 'agentDispatcher', fn: () => agentDispatcher.close() },

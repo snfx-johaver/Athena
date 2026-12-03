@@ -26,7 +26,7 @@
     "test:communications": "node tests/communications-native.js && npm run test:communication",
     "test:communication": "node tests/apple-integration.js && node tests/communication-contacts.js && node tests/communication-mail.js && node tests/communication-dashboards.js && node tests/communication-calendar.js && node tests/communication-module.js && node tests/communication-corpus.js",
     "test:calls": "node tests/frost-calls.js",
-    "test:keeper": "node tests/keeper-acceptance-safety.js && node tests/keeper-structured-knowledge.js && node tests/keeper-extensions.js && node tests/keeper-inventory.js && node tests/keeper-inventory-sources.js && node tests/keeper-ontology.js && node tests/keeper-knowledge-projection.js",
+    "test:keeper": "node tests/keeper-acceptance-safety.js && node tests/keeper-structured-knowledge.js && node tests/keeper-extensions.js && node tests/keeper-graph-sync.js && node tests/keeper-inventory.js && node tests/keeper-inventory-sources.js && node tests/keeper-ontology.js && node tests/keeper-knowledge-projection.js",
     "ontology:export": "node scripts/export-keeper-ontology.js",
     "test:keeper:postgres": "node tests/keeper-extensions.js --postgres",
     "test:keeper:refresh:postgres": "node tests/keeper-native-unifi-refresh-postgres.js",

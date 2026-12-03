@@ -7,6 +7,7 @@ const {
   DEFAULT_ENABLED,
   normalizeHttpUrl,
   normalizeEnabled,
+  normalizeEnabledForCatalog,
   publicCatalog,
 } = require('../lib/widgetCatalog');
 const { finite, homeAssistant, parseJson, percent } = require('../lib/widgetData');
@@ -119,6 +120,9 @@ console.log('\nfrost widget backend');
 check('unknown and duplicate widget ids cannot be persisted', () => {
   assert.deepStrictEqual(normalizeEnabled(['clock', 'unknown', 'clock', 'github']), ['clock', 'github']);
   assert.deepStrictEqual(normalizeEnabled(null), [...DEFAULT_ENABLED]);
+  assert(DEFAULT_ENABLED.includes('graph-explorer'));
+  assert.deepStrictEqual(normalizeEnabledForCatalog(['clock'], 0), ['clock', 'graph-explorer']);
+  assert.deepStrictEqual(normalizeEnabledForCatalog(['clock'], 1), ['clock']);
   assert.deepStrictEqual(
     normalizeEnabled(['clock', 'agent-keeper-life', 'agent-keeper']),
     ['clock', 'agent-keeper', 'agent-aureus', 'agent-pulse', 'agent-envoy'],

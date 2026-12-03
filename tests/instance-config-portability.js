@@ -197,7 +197,8 @@ async function widgetAdminContract() {
   let homeInstalled = true;
   const context = vm.createContext({
     app: { put: (...args) => { handler = args.at(-1); } }, requireAuth() {}, verifyCsrf() {},
-    WIDGET_CATALOG: catalog.CATALOG, normalizeWidgetIds: catalog.normalizeEnabled, normalizeWidgetHttpUrl: catalog.normalizeHttpUrl,
+    WIDGET_CATALOG: catalog.CATALOG, WIDGET_CATALOG_VERSION: catalog.WIDGET_CATALOG_VERSION,
+    normalizeWidgetIds: catalog.normalizeEnabled, normalizeWidgetHttpUrl: catalog.normalizeHttpUrl,
     readJSON: () => structuredClone(settings), normalizeSettingsStore: value => ({ settings: value }),
     process: { env: {} }, validateHomeAssistantWidgetConfig, controlWidgetSettings,
     homeWidgetUpdate, preserveHomeWidgetSettings,
@@ -207,7 +208,8 @@ async function widgetAdminContract() {
     clearMcpCatalogueCache() {}, dal: { audit: { log() {} } },
     productModules: { isEnabled: () => homeInstalled,
       widgetInstalled: id => homeInstalled || !['home-assistant', 'audi', 'unifi-cameras', 'system-security'].includes(id),
-      widgetModule: id => ['home-assistant', 'audi', 'unifi-cameras', 'system-security'].includes(id) ? 'home-automation' : null },
+      widgetModule: id => ['home-assistant', 'audi', 'unifi-cameras', 'system-security'].includes(id) ? 'home-automation' : null,
+      widgetEnabled: () => true },
   });
   vm.runInContext(route(server, 'put', '/api/admin/frost/widgets'), context);
   const nodes = new Map();
@@ -294,6 +296,7 @@ async function widgetAdminContract() {
   byId('widget-control-settings').value = JSON.stringify(updatedSharedSettings);
   await byId('save-widgets-btn').listeners.click({ currentTarget: { id: 'save-widgets-btn' } });
   assert.equal(writes, 2);
+  assert.equal(settings.frostWidgets.widgetCatalogVersion, catalog.WIDGET_CATALOG_VERSION);
   assert(settings.frostWidgets.enabled.includes('home-assistant'), 'shared widget saves preserve Home availability');
   assert.deepEqual(settings.frostWidgets.controlWidgets, controlSettings);
   assert.equal(settings.frostWidgets.homeAssistantMcpTokenEncrypted, 'stored-token');
