@@ -359,8 +359,53 @@ new no-clobber client overlay from `clientPath`, `expectedClientSha256`,
 over the inspected MCP client's JavaScript and mount the connector library files
 read-only. Set `ATHENA_WHATSAPP_CORPUS_CONFIG` to the private connector JSON path.
 This taps the original `_persistMessage` event before truncation, normalization
-or synthetic-ID fallbacks. It does not create another WhatsApp connection or
-modify the source store. Provider history-sync events are withheld before they
+or synthetic-ID fallbacks, and successful text `sendMessage` completion **outside
+the provider retry callback**. The inspected provider writes API sends directly
+to its message store; an echo is not guaranteed. When an echo does arrive, its
+persistence hook runs before notification suppression, so it can also be captured.
+Both paths use the same source, exact approved chat list and stable
+chat/message/direction identity. Replayed completion or echo ingestion updates
+the same canonical row rather than creating another retained message.
+
+The send hook uses the actual provider ID, numeric Unix-seconds timestamp,
+connected sender JID, destination and submitted text. The qualified
+`@whatsmeow-node/whatsmeow-node` 0.8.0 `SendResponse` declares `id:string` and
+`timestamp:number`; the IPC client passes that response through. No timestamp
+alias or wall-clock fallback is treated as provider evidence. Missing identity
+or time produces an explicit capture failure. Unavailable provider retention
+facts remain unknown under the existing WhatsApp local-retention policy.
+
+The original send result and approval handling are unchanged. Capture is
+asynchronous, like incoming capture: a send receipt is **not** an archival
+receipt. Logs distinguish `api-send:staged`, `api-send:withheld:<reason>` and
+`api-send:<failure>` from the provider's send outcome. `staged` means the existing
+private outbox was flushed, not that PostgreSQL ingestion completed. The
+existing drain logs delivered counts, checks committed receipts and retries
+unconfirmed corpus delivery without invoking any provider send. Out-of-scope
+chats never enter the spool; no future chats are silently admitted.
+
+Capture-queue overflow, absent configuration, missing provider evidence and
+authorization/transport failure **before staging** remain observable capture
+gaps, not durably queued work. Do not retry a send to repair such a gap or
+relabel stored message history as a live event. A staged failure can reconcile
+through the existing outbox while scope remains enabled. Process termination
+before staging can still lose an event; this hook does not promise transactional
+delivery across WhatsApp and PostgreSQL.
+
+For an existing deployment, regenerate from the inspected **original** client
+and its current SHA-256, never from an already patched overlay. Update the
+overlay and connector library together through the existing provider deployment
+process while preserving private config, exact admission, token and spool.
+Coordinate provider runtime custody before cutover; do not make a second
+connection. After activation, one existing authorized self/test destination can
+verify that the actual returned provider ID has exactly one canonical corpus
+row, direction `sent`, matching chat/sender/time and unchanged source retention.
+Check the provider receipt and corpus result separately. Do not send to an
+external person/group, resend for archive recovery or alter the separate backup
+archive. Reverting the overlay/library does not require rewriting retained rows.
+
+The overlay does not create another WhatsApp connection or modify the source
+store. Provider history-sync events are withheld before they
 enter the local spool. Before classifying a legacy spool file, the connector
 revalidates it against the current scope and channel-specific retention rules.
 Out-of-scope records and unsupported control events are withheld; Signal

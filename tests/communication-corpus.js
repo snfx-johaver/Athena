@@ -527,9 +527,156 @@ test('durable connector filters before spooling, rejects disabled scope, bounds 
     assert.equal(fs.readdirSync(config.spool).length, 0);
     assert.equal(requests.some(r => ['send', 'mark-read'].includes(r.operation)), false);
     const { patched } = require('../scripts/install-whatsapp-corpus-hook.cjs');
-    const boundary = "import { createRequire } from 'node:module';\nconst info = evt.info;";
+    const boundary = "import { createRequire } from 'node:module';\nconst info = evt.info;\n"
+      + "    async sendMessage(jid, text) {\nreturn this._withRetry(async () => {\n"
+      + "const result = await this.client.sendMessage(jid, { conversation: text });\n"
+      + "}, 'sendMessage');\n}\n    async getChats() {";
     assert.match(patched(boundary, connectorModule.hash(boundary), path.join(root, 'hook.cjs')), /capture\(evt, isHistorySync\)/);
     assert.throws(() => patched(boundary + ' drift', connectorModule.hash(boundary), path.join(root, 'hook.cjs')), /digest-mismatch/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('qualified API-send overlay captures completion outside retries without changing the send receipt', async () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const { pathToFileURL } = require('node:url');
+  const { patched } = require('../scripts/install-whatsapp-corpus-hook.cjs');
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-api-send-'));
+  try {
+    const hookPath = path.join(root, 'hook.cjs');
+    fs.writeFileSync(hookPath, `module.exports = {
+      events: [], capture() {},
+      captureSent(event) { this.events.push(event); if (this.fail) throw new Error('archive-unavailable'); }
+    };`);
+    const original = `import { createRequire } from 'node:module';
+export class Client {
+    _persistMessage(evt, isHistorySync) { const info = evt.info; return info; }
+    async sendMessage(jid, text) {
+        return this._withRetry(async () => {
+            const result = await this.client.sendMessage(jid, { conversation: text });
+            const id = result?.id || result?.key?.id;
+            const timestamp = result?.timestamp || Math.floor(Date.now() / 1000);
+            this._trackSentId(id);
+            if (id) this.messageStore.addMessage({ id, timestamp, body: text });
+            return { id, timestamp };
+        }, 'sendMessage');
+    }
+    async getChats() {}
+}`;
+    const overlay = patched(original, connectorModule.hash(original), hookPath);
+    assert.throws(() => patched(overlay, connectorModule.hash(overlay), hookPath), /boundary-mismatch/);
+    const drift = original.replace("}, 'sendMessage');", "}, 'renamedSend');");
+    assert.throws(() => patched(drift, connectorModule.hash(drift), hookPath), /send-boundary-mismatch/);
+    fs.writeFileSync(path.join(root, 'client.mjs'), overlay);
+    const { Client } = await import(pathToFileURL(path.join(root, 'client.mjs')).href);
+    const hook = require(hookPath), client = new Client();
+    const chat = '15555550123@s.whatsapp.net', sender = '15555550456@s.whatsapp.net';
+    let sends = 0, rejectSend = false;
+    let result = { id: 'api-stable-id', timestamp: 1796331600 };
+    client.jid = sender;
+    client.client = { sendMessage: async () => {
+      sends++;
+      if (rejectSend) throw new Error('provider-rejected');
+      return result;
+    } };
+    client._withRetry = async work => {
+      try { return await work(); } catch { return work(); }
+    };
+    client._trackSentId = () => {};
+    client.messageStore = { addMessage() {} };
+    assert.deepEqual(await client.sendMessage(chat, 'Synthetic self test'), { id: 'api-stable-id', timestamp: result.timestamp });
+    assert.deepEqual(hook.events[0], { info: { chat, sender, isFromMe: true,
+      id: 'api-stable-id', timestamp: result.timestamp }, message: { conversation: 'Synthetic self test' } });
+    const log = console.error, errors = [];
+    console.error = (...args) => errors.push(args.join(' '));
+    try {
+      hook.fail = true;
+      result = { key: { id: 'api-stable-id' }, timestamp: result.timestamp };
+      assert.deepEqual(await client.sendMessage(chat, 'Synthetic self test'), { id: 'api-stable-id', timestamp: result.timestamp });
+    } finally { console.error = log; }
+    assert.equal(sends, 2, 'An archive exception must not re-enter provider _withRetry');
+    assert.match(errors.join('\n'), /api-send:connector-hook-unavailable-gap/);
+    hook.fail = false;
+    result = { id: 'missing-provider-time' };
+    await client.sendMessage(chat, 'Synthetic self test');
+    assert.equal(hook.events.at(-1).info.timestamp, undefined, 'Do not label the receipt clock fallback as provider time');
+    rejectSend = true;
+    const before = hook.events.length;
+    await assert.rejects(client.sendMessage(chat, 'Synthetic self test'), /provider-rejected/);
+    assert.equal(hook.events.length, before, 'A failed send is not provider completion evidence');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('API-send capture retries only corpus delivery and deduplicates replay and echo in the authorized corpus', async () => {
+  const fs = require('node:fs'), path = require('node:path'), vm = require('node:vm');
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-send-corpus-'));
+  try {
+    await fixture(async r => {
+      const corpus = createCommunicationCorpus({ repository: r, accounts: { list: async () => [] } });
+      const s = (await corpus.discover(OWNER)).find(v => v.type === 'whatsapp');
+      await corpus.connector(OWNER, s.id, { implementation: 'fixture-qualified',
+        capabilities: { ingest: true, stableIds: true, retention: 'UNKNOWN' } });
+      await corpus.configure(OWNER, s.id, { enabled: true });
+      const config = { channel: 'whatsapp', accountId: s.accountId, sourceId: s.id,
+        tokenFile: path.join(root, 'token'), spool: path.join(root, 'spool'),
+        allowedChats: ['15555550123@s.whatsapp.net'], endpoint: 'https://fixture.invalid/api/communication/native/corpus' };
+      fs.writeFileSync(config.tokenFile, 'x'.repeat(43));
+      const configPath = path.join(root, 'config.json');
+      fs.writeFileSync(configPath, JSON.stringify(config));
+      let rejectIngest = true, rejectAuthorization = false, tick;
+      const requests = [], logs = [], ids = [];
+      const connector = connectorModule.createConnector(config, { fetchImpl: async (_url, init) => {
+        const request = JSON.parse(init.body); requests.push(request.operation);
+        if (request.operation === 'sources') {
+          if (rejectAuthorization) return new Response('{}', { status: 503 });
+          return new Response(JSON.stringify({ sources: await corpus.discover(OWNER) }));
+        }
+        assert.equal(request.operation, 'ingest', 'No provider send operation exists on the retry path');
+        if (rejectIngest) return new Response('{}', { status: 503 });
+        const receipt = await corpus.ingest(OWNER, request.sourceId, request.input);
+        ids.push(...receipt.results.map(row => row.id));
+        return new Response(JSON.stringify(receipt));
+      } });
+      const hook = { exports: {} };
+      vm.runInNewContext(fs.readFileSync(require.resolve('../lib/whatsappCorpusHook.cjs'), 'utf8'), {
+        require: name => name === './communicationMessagingConnector.cjs' ? { createConnector: () => connector } : require(name),
+        module: hook, process: { env: { ATHENA_WHATSAPP_CORPUS_CONFIG: configPath } },
+        console: { error: (...args) => logs.push(args.join(' ')) },
+        setInterval: callback => { tick = callback; return { unref() {} }; },
+      });
+      const event = { info: { chat: config.allowedChats[0], sender: '15555550456@s.whatsapp.net',
+        id: 'api-stable-id', isFromMe: true, timestamp: 1796331600 }, message: { conversation: 'Synthetic self test' } };
+      await hook.exports.captureSent(event);
+      assert(logs.includes('[Athena corpus] api-send:staged'));
+      await assert.rejects(connector.drain(), /request-rejected-503/);
+      assert.equal(fs.readdirSync(config.spool).length, 1, 'Failed corpus delivery remains durable');
+      rejectIngest = false;
+      assert.equal((await connector.drain()).delivered, 1);
+      await hook.exports.captureSent(event);
+      await hook.exports.capture(event, false);
+      assert.equal((await connector.drain()).delivered, 2);
+      assert.equal(new Set(ids).size, 1, 'Completion replay and later echo resolve to one canonical row');
+      assert.equal((await r.query('SELECT count(*)::int AS count FROM communication_messages WHERE source_id=$1',
+        [s.id])).rows[0].count, 1);
+      const record = (await r.read(OWNER, ids[0])).record;
+      assert.equal(record.direction, 'sent');
+      assert.equal(record.sender, event.info.sender);
+      assert.equal(new Date(record.occurred_at).toISOString(), new Date(event.info.timestamp * 1000).toISOString());
+      assert.equal(record.expires_at, null);
+      assert.equal(record.provenance.providerMessageId, event.info.id);
+      assert.equal(record.provenance.providerChatId, event.info.chat);
+      assert.equal(record.provenance.acquisition, 'provider-live');
+      assert.equal(record.provenance.providerRetention.known, false);
+      await hook.exports.captureSent({ ...event, info: { ...event.info, chat: '15555550999@s.whatsapp.net' } });
+      await hook.exports.captureSent({ ...event, info: { ...event.info, timestamp: undefined } });
+      rejectAuthorization = true;
+      await hook.exports.captureSent(event);
+      assert.equal(fs.readdirSync(config.spool).length, 0, 'Unapproved/invalid/unauthorized events are not staged');
+      assert(logs.some(line => line.includes('api-send:withheld:outside-authorized-scope')));
+      assert(logs.some(line => line.includes('api-send:connector-provider-identity-required')));
+      assert(logs.some(line => line.includes('api-send:connector-request-rejected-503')));
+      assert.equal(requests.filter(operation => operation !== 'sources' && operation !== 'ingest').length, 0);
+      assert.equal(typeof tick, 'function', 'Existing periodic drain remains installed');
+    });
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
