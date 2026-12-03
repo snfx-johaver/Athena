@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.95.2](https://github.com/snfx-johaver/Athena/compare/v5.95.1...v5.95.2) (2026-12-03)
+
+
+### Fixed
+
+* **communication:** preserve available WhatsApp live capture ([09bdf16](https://github.com/snfx-johaver/Athena/commit/09bdf16339bf420cdc46c9164ab66271729b0b99))
+
 ## [5.95.1](https://github.com/snfx-johaver/Athena/compare/v5.95.0...v5.95.1) (2026-12-03)
 
 
