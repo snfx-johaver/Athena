@@ -102,8 +102,11 @@ Load `public/ui/styles/communication-mail.css` for page and widget surfaces.
   children must be done in Gmail, and label moves are not offered.
 - Graph uses delegated Mail.ReadWrite and Mail.Send (hub User.Read identifies
   the sender), fixed `/v1.0/me` routes, 25-item pages and bounded signed
-  continuations. Search uses provider order; oldest-first is unavailable during
-  search. Only file attachments, not reference/remote attachments, are downloaded.
+  continuations. Both slash and equivalent OData folder-key continuation paths
+  are accepted only for the same folder and collection. List selections omit
+  the unsupported personal-mail `sensitivity` property. Search uses provider
+  order; oldest-first is unavailable during search. Only file attachments, not
+  reference/remote attachments, are downloaded.
 - iCloud uses verified TLS to `imap.mail.me.com:993` and mandatory STARTTLS to
   `smtp.mail.me.com:587`, full email username and an app-specific password from
   the shared hub. Mailbox UID validity is checked before message operations.
