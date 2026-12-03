@@ -1,6 +1,6 @@
 import './homeAutomationConfig.js?v=1';
 import './homeSecurityModel.js?v=1';
-import './homeAutomationWidgets.js?v=1';
+import './homeAutomationWidgets.js?v=2';
 import { mountControlWidget } from './controlWidgets.js?v=17';
 
 export function createHomeAutomationSource({ fetcher = (...args) => fetch(...args) } = {}) {
@@ -11,8 +11,26 @@ export function createHomeAutomationSource({ fetcher = (...args) => fetch(...arg
   let snapshot = null;
   let error = '';
   let code = '';
-  async function refresh() {
-    if (!listeners.size || controller) return;
+  let pendingRead;
+  let queuedRead;
+  function refresh({ afterCurrent = false } = {}) {
+    if (!listeners.size) return Promise.resolve();
+    if (controller) {
+      if (!afterCurrent) return pendingRead;
+      if (!queuedRead) {
+        const current = generation;
+        queuedRead = pendingRead.then(() => {
+          if (current !== generation) return;
+          queuedRead = null;
+          return refresh();
+        });
+      }
+      return queuedRead;
+    }
+    pendingRead = read();
+    return pendingRead;
+  }
+  async function read() {
     clearTimeout(timer);
     const current = generation;
     controller = new AbortController();
@@ -56,6 +74,8 @@ export function createHomeAutomationSource({ fetcher = (...args) => fetch(...arg
           snapshot = null;
           error = '';
           code = '';
+          pendingRead = null;
+          queuedRead = null;
         }
       };
     },
@@ -69,8 +89,8 @@ export function createHomeAutomationSource({ fetcher = (...args) => fetch(...arg
           method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input), signal: request.signal,
         });
         const result = await response.json();
-        if (!response.ok || result.success !== true) throw new Error(result.error || result.message || 'Device action was not confirmed.');
-        await refresh();
+        if (!response.ok || result.success !== true) throw new Error(result.error || result.message || 'Device action was not accepted.');
+        await refresh({ afterCurrent: true });
         return result;
       } finally { clearTimeout(deadline); }
     },
@@ -209,11 +229,13 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
     legacy?.destroy();
     legacy = null;
   }
-  function render(target = body, value = config, preview = false) {
-    if (!preview) { unbind?.(); unbind = null; stopLegacy(); }
-    target.replaceChildren();
+  function render(target = body, value = config, preview = false, preserveMap = false) {
+    const retainBinding = !preview && preserveMap && kind === 'car' && typeof unbind?.render === 'function';
+    if (!preview && !retainBinding) { unbind?.(); unbind = null; stopLegacy(); }
+    if (!retainBinding) target.replaceChildren();
     const ids = latest?.groups?.[kind === 'car' ? 'vehicles' : kind] || [];
     if (!latest || !ids.length) {
+      if (retainBinding) { unbind(); unbind = null; target.replaceChildren(); }
       const message = doc.createElement('p');
       message.textContent = error || 'No capabilities exposed. Configure ATHENA Companion in Home Assistant.';
       target.append(message);
@@ -233,13 +255,15 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
     }
     const renderer = api()?.[{ lights: 'renderLights', energy: 'renderEnergy', car: 'renderCar' }[kind]];
     if (!renderer) { status.textContent = 'Home Automation renderer unavailable. Reload the page.'; return; }
-    target.innerHTML = renderer(latest, value);
+    const html = renderer(latest, value);
+    if (retainBinding) { unbind.render(html); return; }
+    target.innerHTML = html;
     if (!preview) unbind = api().bind(target, {
       onAction: async input => {
         status.textContent = 'Applying device action...';
         try {
           const result = await source.action(input);
-          status.textContent = 'Device action confirmed.';
+          status.textContent = 'Device action accepted. Waiting for confirmed device state.';
           return result;
         } catch (failure) { status.textContent = failure.message; throw failure; }
       },
@@ -281,7 +305,7 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
       unsubscribe = source.subscribe((snapshot, failure, code) => {
         latest = snapshot; error = failure; errorCode = code;
         status.textContent = snapshot ? 'Companion connected. Readings refresh automatically.' : failure || 'Loading Companion readings...';
-        render();
+        render(body, config, false, true);
       });
     },
     stop() { active = false; unsubscribe?.(); unsubscribe = null; unbind?.(); unbind = null; stopLegacy(); },

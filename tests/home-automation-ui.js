@@ -20,6 +20,13 @@ test('presentation round-trips with legacy placement, labels, hidden items and e
     'unifi-cameras': { rail: 'right', column: 1, order: 4, minimized: true, removed: false, homeAutomation },
   } };
   assert.deepEqual(validateWidgetLayout(input), input);
+  for (const id of ['home-assistant', 'lights', 'energy', 'audi', 'system-security', 'unifi-cameras']) {
+    const layout = validateWidgetLayout({ columns: input.columns, widgets: {
+      [id]: { ...input.widgets['unifi-cameras'], homeAutomation: { density: 'compact', sections: [] } },
+    } });
+    assert.equal(layout.widgets[id].homeAutomation.density, 'compact', id);
+    assert.deepEqual(layout.widgets[id].homeAutomation.sections, [], id);
+  }
   assert.throws(() => config.validatePresentation({ density: 'tiny' }), /density/);
   assert.throws(() => config.validatePresentation(JSON.parse('{"__proto__":{"bad":true}}')), /field/);
   assert.throws(() => config.validatePresentation({ sections: [
@@ -183,4 +190,78 @@ test('shared Companion source aborts hidden views and fences a late response fro
   await settle();
   assert.deepEqual(seen, [null]);
   assert.equal(source.snapshot(), null);
+});
+
+test('accepted action queues one post-action read behind an in-flight poll without retrying the action', async () => {
+  const dom = fixtureDom();
+  const reads = [];
+  let posts = 0;
+  dom.globals.fetch = () => new Promise(resolve => reads.push(resolve));
+  dom.globals.window.snfxCsrfFetch = async () => {
+    posts++;
+    return new Response(JSON.stringify({ version: 1, success: true }));
+  };
+  const { createHomeAutomationSource } = dom.load('homeAutomationRuntime.js', ['createHomeAutomationSource']);
+  const source = createHomeAutomationSource();
+  const stop = source.subscribe(() => {});
+  let accepted = false;
+  const action = source.action({ capabilityId: 'lamp', action: 'turn_on', parameters: {} })
+    .then(result => { accepted = true; return result; });
+  await settle();
+  const queued = source.refresh({ afterCurrent: true });
+  assert.equal(reads.length, 1);
+  assert.equal(accepted, false);
+  reads[0](new Response(JSON.stringify({ version: 1, revision: 'before', capabilities: [], groups: {} })));
+  await settle();
+  assert.equal(reads.length, 2);
+  assert.equal(accepted, false);
+  reads[1](new Response(JSON.stringify({ version: 1, revision: 'after', capabilities: [], groups: {} })));
+  await queued;
+  assert.equal((await action).success, true);
+  assert.equal(source.snapshot().revision, 'after');
+  assert.equal(posts, 1);
+  stop();
+});
+
+test('live Car polls reuse the map binding, while configuration and stop fully clean up', async t => {
+  const dom = fixtureDom();
+  const previous = globalThis.FrostHomeAutomationWidgets;
+  t.after(() => { globalThis.FrostHomeAutomationWidgets = previous; });
+  let listener;
+  let binds = 0;
+  let cleanups = 0;
+  let updates = 0;
+  let controls;
+  globalThis.FrostHomeAutomationWidgets = {
+    renderCar: () => '<p>Vehicle reading</p>',
+    sectionsFor: () => [],
+    normalizeConfig: (_kind, value) => value,
+    bind(_root, callbacks) {
+      binds++;
+      controls = callbacks;
+      const cleanup = () => { cleanups++; };
+      cleanup.render = () => { updates++; };
+      return cleanup;
+    },
+  };
+  const { createHomeAutomationDomainWidget } = dom.load('homeAutomationRuntime.js', ['createHomeAutomationDomainWidget']);
+  const widget = createHomeAutomationDomainWidget('car', { source: {
+    subscribe(callback) { listener = callback; return () => {}; },
+    action: async () => ({ success: true }),
+  } });
+  widget.start();
+  const snapshot = { capabilities: [], groups: { vehicles: ['vehicle'] } };
+  listener(snapshot);
+  listener(snapshot);
+  assert.equal(binds, 1);
+  assert.equal(updates, 1);
+  assert.equal(cleanups, 0);
+  await controls.onAction({});
+  assert.match(widget.element.textContent, /accepted.*Waiting for confirmed device state/);
+  assert.doesNotMatch(widget.element.textContent, /Device action confirmed/);
+  widget.configure({});
+  assert.equal(cleanups, 1);
+  assert.equal(binds, 2);
+  widget.stop();
+  assert.equal(cleanups, 2);
 });
