@@ -85,6 +85,17 @@
       .replace(/[^\p{L}\p{N}]+/gu, ' ').trim().replace(/\s+/g, ' ');
   }
 
+  function repositoryName(value) {
+    let name = text(value, 240, 'Repository');
+    if (/^https:\/\/github\.com\//i.test(name)) {
+      name = name.replace(/^https:\/\/github\.com\//i, '').replace(/\/$/, '').replace(/\.git$/i, '');
+    }
+    if (name.length > 200 || !/^[a-zA-Z0-9][a-zA-Z0-9-]*\/[a-zA-Z0-9_.-]+$/.test(name)) {
+      invalid('Use owner/repository or a GitHub repository URL');
+    }
+    return name;
+  }
+
   function normalize(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) invalid('Wake settings must be an object');
     if (typeof value.modelId !== 'string' || !MODEL_ID.test(value.modelId)) invalid('Select a stored wake model');
@@ -128,11 +139,13 @@
     if (!github || typeof github.enabled !== 'boolean'
       || !Array.isArray(github.repositories) || github.repositories.length > 5
       || !Number.isInteger(github.hours) || github.hours < 1 || github.hours > 168) invalid('GitHub briefing settings are invalid');
-    const repositories = [...new Set(github.repositories.map(repository => {
-      const name = text(repository, 200, 'Repository');
-      if (!/^[a-zA-Z0-9][a-zA-Z0-9-]*\/[a-zA-Z0-9_.-]+$/.test(name)) invalid('Use owner/repository names');
-      return name;
-    }))];
+    const seenRepositories = new Set();
+    const repositories = github.repositories.map(repositoryName).filter(name => {
+      const key = name.toLowerCase();
+      if (seenRepositories.has(key)) return false;
+      seenRepositories.add(key);
+      return true;
+    });
     return { modelId: value.modelId, modelPhrase, modelProfileId, profiles,
       github: { enabled: github.enabled, repositories, hours: github.hours } };
   }
@@ -180,5 +193,5 @@
     return phrase ? phrase.replace(/\{assistant\}/g, () => assistant) : '';
   }
 
-  return { PERIODS, TOKENS, defaults, normalize, period, matchProfile, selectResponse, render, invitation, load };
+  return { PERIODS, TOKENS, defaults, normalize, repositoryName, period, matchProfile, selectResponse, render, invitation, load };
 }));

@@ -104,6 +104,19 @@ test('model validation accepts the supported self-contained classifier and rejec
   ]) assert.throws(() => inspectWakeModel(buffer));
 });
 
+test('repository fields accept GitHub URLs, deduplicate case-insensitively and reject ambiguous or unsafe input', () => {
+  const config = profiles.defaults();
+  config.github.repositories = [' https://github.com/Owner/Project.git ', 'owner/project', 'https://github.com/owner/second/'];
+  assert.deepEqual(profiles.normalize(config).github.repositories, ['Owner/Project', 'owner/second']);
+  for (const value of ['', 'owner/one, owner/two', 'https://example.invalid/owner/repo',
+    'https://github.com/owner/repo/issues', 'https://github.com/owner/repo?tab=readme',
+    'https://user:password@github.com/owner/repo', 'owner/repo is:private']) {
+    assert.throws(() => profiles.repositoryName(value), undefined, value);
+  }
+  config.github.repositories = Array.from({ length: 6 }, (_, index) => `owner/repo${index}`);
+  assert.throws(() => profiles.normalize(config), /GitHub briefing settings/);
+});
+
 async function fixture(t, options = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-wake-'));
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
@@ -262,11 +275,17 @@ test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count p
     calls++;
     const parsed = new URL(url);
     assert.equal(parsed.origin, 'https://api.github.com');
-    const query = parsed.searchParams.get('q');
-    assert.match(query, /repo:owner\/first repo:owner\/second is:issue is:open created:>=/);
     assert.equal(options.method, undefined);
     assert.equal(options.body, undefined);
+    assert.equal(options.headers.Authorization, 'Bearer fixture');
     assert.ok(options.signal instanceof AbortSignal);
+    if (parsed.pathname.startsWith('/repos/')) {
+      assert.match(parsed.pathname, /^\/repos\/owner\/(?:first|second)\/issues$/);
+      assert.equal(parsed.searchParams.get('per_page'), '1');
+      return { ok: true, json: async () => [] };
+    }
+    const query = parsed.searchParams.get('q');
+    assert.match(query, /repo:owner\/first repo:owner\/second is:issue is:open created:>=/);
     return { ok: true, json: async () => ({ total_count: 7, incomplete_results: false }) };
   } });
   const config = profiles.defaults();
@@ -279,20 +298,105 @@ test('GitHub greetings are opt-in, read-only, scoped, bounded and do not count p
   assert.match(result.data.text, /last 12 hours: 7/);
   assert.deepEqual(result.data.github.repositories, ['owner/first', 'owner/second']);
   await f.request('/greeting?profile=briefing&hour=10');
-  assert.equal(calls, 1, 'Concurrent/repeated wakes reuse the short bounded cache');
+  assert.equal(calls, 3, 'Concurrent/repeated wakes reuse the access probes and count in the short bounded cache');
   const welcome = await f.request('/greeting?profile=welcome&hour=9');
   assert.match(welcome.data.text, /last 12 hours: 7/, 'Enabling briefings must also work with the default wake card');
   const before = credentialReads;
   await f.request('/greeting?profile=ready&hour=9');
   assert.equal(credentialReads, before, 'Unconditional cards must not enter the briefing path, even with cached data');
-  assert.equal(calls, 1, 'Unconditional cards do not make contextual requests');
+  assert.equal(calls, 3, 'Unconditional cards do not make contextual requests');
   assert.equal((await f.request('/greeting?profile=welcome&hour=24')).status, 400);
+});
+
+test('public repositories work without credentials and Admin checks validate unsaved settings without persisting them', async t => {
+  let calls = 0;
+  const f = await fixture(t, {
+    readGithubCredentials: () => ({}),
+    fetchImpl: async (url, options) => {
+      calls++;
+      assert.equal(options.headers.Authorization, undefined, 'Never send an empty bearer token');
+      assert.equal(options.body, undefined);
+      const parsed = new URL(url);
+      if (parsed.pathname === '/repos/owner/public/issues') return { ok: true, json: async () => [] };
+      assert.equal(parsed.pathname, '/search/issues');
+      assert.match(parsed.searchParams.get('q'), /^repo:owner\/public is:issue is:open created:>=/);
+      return { ok: true, json: async () => ({ total_count: 2, incomplete_results: false }) };
+    },
+  });
+  const github = { enabled: true, repositories: ['https://github.com/owner/public'], hours: 24 };
+  const check = () => f.request('/admin/github/check', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ github }) });
+  const result = await check();
+  assert.equal(result.status, 200);
+  assert.equal(result.data.github.issueCount, 2);
+  assert.deepEqual(result.data.github.repositories, ['owner/public']);
+  assert.equal(f.values.has('wakeProfiles'), false, 'A diagnostic must not save the form');
+  await check();
+  assert.equal(calls, 4, 'An explicit check must bypass a previously cached success');
+  await f.save({ ...profiles.defaults(), github });
+  const greeting = await f.request('/greeting?profile=briefing&hour=9');
+  assert.match(greeting.data.text, /last 24 hours: 2/);
+  assert.equal(greeting.data.warning, null);
+  assert.equal(calls, 4);
+});
+
+test('GitHub access diagnostics retain authentication guards and give actionable failures without partial success', async t => {
+  for (const [status, message] of [
+    [401, /token is invalid or expired/],
+    [403, /read-only Issues permission/],
+    [404, /owner\/private.*Private repositories need a token/],
+    [422, /Check the repository name/],
+    [429, /rate limit resets/],
+    [503, /Try again later/],
+  ]) {
+    let searches = 0;
+    const f = await fixture(t, { fetchImpl: async url => {
+      if (new URL(url).pathname === '/repos/owner/public/issues') return { ok: true, json: async () => [] };
+      if (new URL(url).pathname === '/search/issues') searches++;
+      return { ok: false, status };
+    } });
+    const config = profiles.defaults();
+    config.github = { enabled: true, repositories: ['owner/public', 'owner/private'], hours: 24 };
+    const init = { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ github: config.github }) };
+    assert.equal((await f.request('/admin/github/check', { ...init,
+      headers: { ...init.headers, Authorization: '' } })).status, 401);
+    assert.equal((await f.request('/admin/github/check', { ...init,
+      headers: { ...init.headers, 'X-CSRF-Token': '' } })).status, 403);
+    const result = await f.request('/admin/github/check', init);
+    assert.equal(result.status, 400);
+    assert.match(result.data.error, message);
+    assert.equal(result.data.github, undefined);
+    assert.equal(searches, 0, 'Never accept a partial aggregate count when a selected repository is inaccessible');
+    await f.save(config);
+    const greeting = await f.request('/greeting?profile=briefing&hour=9');
+    assert.equal(greeting.data.github, null);
+    assert.match(greeting.data.warning, /Check GitHub access/);
+  }
+});
+
+test('GitHub checks reject invalid configuration and redact unexpected internal failures', async t => {
+  const f = await fixture(t, { readGithubCredentials: () => ({}) });
+  const check = github => f.request('/admin/github/check', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ github }) });
+  const github = profiles.defaults().github;
+  assert.match((await check(github)).data.error, /Add a briefing repository/);
+  const invalid = await check({ ...github, repositories: ['owner/repo is:private'] });
+  assert.equal(invalid.status, 400);
+  assert.match(invalid.data.error, /owner\/repository/);
+  const broken = await fixture(t, { readGithubCredentials() { throw new Error('Private credential-store diagnostic'); } });
+  const internal = await broken.request('/admin/github/check', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ github: { ...github, repositories: ['owner/repo'] } }) });
+  assert.equal(internal.status, 500);
+  assert.doesNotMatch(internal.data.error, /Private credential-store diagnostic/);
 });
 
 test('a failed or incomplete important-update check is spoken as unavailable, never as zero', async t => {
   for (const fetchImpl of [
     async () => { throw new Error('Fixture unavailable'); },
-    async () => ({ ok: true, json: async () => ({ total_count: 0, incomplete_results: true }) }),
+    async url => ({ ok: true, json: async () => new URL(url).pathname.startsWith('/repos/')
+      ? [] : { total_count: 0, incomplete_results: true } }),
   ]) {
     const f = await fixture(t, { fetchImpl });
     const config = profiles.defaults();
@@ -304,6 +408,79 @@ test('a failed or incomplete important-update check is spoken as unavailable, ne
     assert.equal(response.data.github, null);
     assert.doesNotMatch(response.data.text, /issues.*: 0/);
   }
+});
+
+test('briefing editor adds and removes individual repositories, normalizes pasted URLs and reports access errors inline', async () => {
+  const root = element('div');
+  function descendants(parent) { return [parent, ...parent.children.flatMap(descendants)]; }
+  function element(tag) {
+    return {
+      tag, children: [], attributes: {}, listeners: {}, value: '', textContent: '',
+      append(...children) { this.children.push(...children); },
+      replaceChildren(...children) { this.children = children; },
+      get lastChild() { return this.children.at(-1); },
+      setAttribute(name, value) { this.attributes[name] = value; },
+      addEventListener(name, handler) { this.listeners[name] = handler; },
+      setCustomValidity(value) { this.validationMessage = value; },
+      reportValidity() { this.validityReported = true; },
+      focus() { this.focused = true; },
+      querySelector() {
+        return descendants(this).filter(child => child.className === 'wake-repository-row').at(-1)?.children[0];
+      },
+    };
+  }
+  let checkError = '', submitted, calls = 0;
+  const window = { FrostWakeProfiles: profiles, snfxAdminCsrfToken: 'csrf-fixture' };
+  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'wake-configurator.js'), 'utf8');
+  assert.ok(source.includes('  void initialize();'));
+  require('node:vm').runInNewContext(source.replace('  void initialize();',
+    '  window.editor = { state, render };'), {
+    window, document: {
+      createElement: element,
+      getElementById: id => id === 'wake-configurator' ? root : descendants(root).find(child => child.id === id),
+    },
+    fetch: async (url, options) => {
+      calls++;
+      assert.equal(url, '/api/instance/voice/admin/github/check');
+      assert.equal(options.headers['X-CSRF-Token'], 'csrf-fixture');
+      submitted = JSON.parse(options.body);
+      return { ok: !checkError, json: async () => checkError ? { error: checkError }
+        : { github: { repositories: submitted.github.repositories, issueCount: 0 } } };
+    },
+  });
+  window.editor.state.config = profiles.defaults();
+  window.editor.render();
+  const findButton = label => descendants(root).find(child =>
+    child.tag === 'button' && child.children.some(span => span.textContent === label));
+  const fields = () => descendants(root).filter(child => child.attributes['aria-label']?.startsWith('Briefing repository '));
+  const status = () => descendants(root).find(child => child.attributes.role === 'status');
+  await findButton('Add repository').listeners.click();
+  assert.equal(fields().length, 1);
+  assert.equal(fields()[0].focused, true);
+  fields()[0].value = 'https://github.com/owner/project.git';
+  fields()[0].listeners.input();
+  fields()[0].listeners.change();
+  assert.equal(fields()[0].value, 'owner/project');
+  assert.equal(window.editor.state.config.github.repositories[0], 'owner/project');
+  await findButton('Check GitHub access').listeners.click();
+  assert.deepEqual(submitted.github.repositories, ['owner/project']);
+  assert.match(status().textContent, /Access verified.*0 new open issues/);
+  checkError = 'Token is expired; replace it in Admin Widgets.';
+  await findButton('Check GitHub access').listeners.click();
+  assert.equal(status().textContent, checkError);
+  assert.equal(findButton('Check GitHub access').disabled, false);
+  fields()[0].value = 'owner/one, owner/two';
+  fields()[0].listeners.input();
+  fields()[0].listeners.change();
+  assert.match(fields()[0].validationMessage, /owner\/repository/);
+  assert.equal(fields()[0].validityReported, true);
+  await findButton('Check GitHub access').listeners.click();
+  assert.equal(calls, 2, 'Malformed input must fail locally before requesting a check');
+  descendants(root).find(child => child.attributes['aria-label'] === 'Remove repository 1').listeners.click();
+  assert.equal(fields().length, 0);
+  for (let index = 0; index < 5; index++) findButton('Add repository').listeners.click();
+  assert.equal(fields().length, 5);
+  assert.equal(findButton('Add repository').disabled, true);
 });
 
 test('wake acknowledgement pauses capture before lookup and suppresses late replies after close', async () => {
