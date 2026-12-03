@@ -733,11 +733,40 @@
         <div class="settings-sections integrations-grouped">
           <section class="content-block" data-integration-section="home-automation" hidden aria-labelledby="home-automation-settings-title">
             <h3 id="home-automation-settings-title">Home Automation</h3>
-            <p class="block-desc">Home, Car, Home Assistant, Cameras and household security share this module. Enable or disable it in <a href="#modules">Modules</a>. Connections, mappings and personal layouts are preserved while disabled. Awareness, Navigator and other shared features continue with their independent sources.</p>
-            <p class="block-desc">Home uses the household mapping below. Cameras uses the shared native UniFi Protect account and trust settings in Tools &amp; Network; disabling Home Automation does not disable Network.</p>
+            <p class="block-desc">Home, Lights, Energy, Car, Home Security and Cameras share this optional module. Connections, mappings and layouts are retained when disabled. Frost keeps its independent OpenClaw Home Assistant MCP access.</p>
+            <fieldset>
+              <legend>Home Assistant Companion</legend>
+              <p class="block-desc">Choose exposed data and capabilities in Home Assistant. ATHENA controls presentation. No Home Assistant access token is required or returned to the browser.</p>
+              <div id="home-automation-provider-status" role="status" aria-live="polite">Connection not checked.</div>
+              <div class="form-group">
+                <label for="home-automation-provider">Widget data provider</label>
+                <select id="home-automation-provider" class="input"><option value="legacy">Retained legacy MCP mappings</option><option value="companion">Home Assistant Companion</option></select>
+              </div>
+              <div class="form-group">
+                <label for="home-automation-url">Home Assistant origin</label>
+                <input id="home-automation-url" class="input" type="url" autocomplete="off" placeholder="https://home.example.test" maxlength="2000" />
+              </div>
+              <div class="form-group">
+                <label for="home-automation-pair-code">One-time Companion pairing code</label>
+                <input id="home-automation-pair-code" class="input" type="password" autocomplete="new-password" maxlength="128" />
+                <p class="form-hint">In Home Assistant, open ATHENA Companion &rarr; Configure &rarr; Pair. The code expires after ten minutes. Pairing credentials are encrypted in the ATHENA database.</p>
+              </div>
+              <div class="integration-actions">
+                <button type="button" class="btn btn-primary" id="home-automation-pair">Pair Companion</button>
+                <button type="button" class="btn" id="home-automation-refresh">Refresh status</button>
+                <button type="button" class="btn" id="home-automation-provider-save">Use selected provider</button>
+                <button type="button" class="btn btn-danger" id="home-automation-disconnect">Revoke pairing</button>
+                <a class="btn" id="home-automation-reconfigure" target="_blank" rel="noopener noreferrer" hidden>Configure in Home Assistant</a>
+              </div>
+              <div id="home-automation-connection-message" class="status-msg" role="status" aria-live="polite"></div>
+            </fieldset>
+            <p class="block-desc">Cameras uses the separate native UniFi Protect connection in Tools &amp; Network. ATHENA camera privacy limits viewing here; it does not necessarily stop recording in Protect. No video passes through Home Assistant.</p>
+            <details><summary>Retained legacy widget mappings</summary>
+            <p class="block-desc">Existing selections are retained unchanged. These mappings remain usable with the legacy provider and are not overwritten by pairing Companion. Configure new Companion mappings with native selectors in Home Assistant.</p>
             <div id="home-automation-widgets-list" aria-live="polite"></div>
             <div id="home-automation-widgets-status" class="status-msg" role="status" aria-live="polite"></div>
             <button type="button" class="btn btn-primary" id="save-home-automation-btn" disabled>Save Home Automation</button>
+            </details>
           </section>
           <div class="content-block" data-integration-section="communication" hidden>
             <h3>Communication</h3>
@@ -2451,7 +2480,7 @@
   <script src="/js/frost/wakeProfiles.js?v=5"></script>
   <script src="/js/account-security.js?v=3"></script>
   <script src="/js/communication/config.js?v=3"></script>
-  <script src="/js/admin.js?v=167"></script>
+  <script src="/js/admin.js?v=168"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
   <script src="/js/platform-updates.js?v=7"></script>
   <script src="/js/admin-boards.js?v=1"></script>

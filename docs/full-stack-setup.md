@@ -41,7 +41,7 @@ recipes; it has no all-services flag or arbitrary package/command input.
 | Web search | SearXNG with JSON search; official OpenClaw SearXNG plugin | Separately deploy SearXNG; configure native plugin and, if used, Athena's direct search |
 | Native Browser / GitHub tools | Supported native browser connection/executable and GitHub integration, private provider/account authorization | Verify capabilities of the selected stock image; use supported external Browser/account integrations when binaries are absent, never silently patch the runtime |
 | Knowledge / semantic retrieval | Keeper schema, compatible PostgreSQL extensions, embedding provider | Explicit staged qualification/migrations; **not** part of the default database bootstrap |
-| Home / infrastructure widgets | Your Home Assistant, UniFi, Portainer or other supported services; selected native plugins/MCP servers | Operator-owned services and private native configuration; enable relevant widgets in Admin |
+| Home Automation / infrastructure widgets | Your Home Assistant with optional ATHENA Companion, UniFi Protect, Portainer or other supported services | Pair/reconfigure Companion in Home Automation; native HA MCP and Protect authorization remain independent. [Integration and module guide](home-assistant-integration.md) |
 | Music / tasks | Spotify/Sonos/Cast or Microsoft To Do accounts, native plugins and optional CLIs | Private account authorization; no new model server required |
 | Personal Communication office | Selected Google/Microsoft personal or iCloud services; provider OAuth apps or Apple app-specific password | Athena encrypted Admin account hub and deterministic domain services; Frost widgets/tools use the same services through OpenClaw. [Account setup](communication-accounts.md); reconnect explicitly, no automatic native credential migration |
 | Contextual travel / Navigator | Existing native Gateway; authorized Google Maps JavaScript, Routes and Places (New) APIs | Opt-in `snfx-navigator` plugin and separate restricted browser/server keys; see [Navigator prerequisites and acceptance status](navigator.md) |
@@ -59,6 +59,15 @@ Omitted capabilities must remain disabled or visibly unconfigured. Bundled
 plugin code, an enabled widget, or a configured URL does not provision its
 service or authorize an account. Do not start schedules, imports, playback,
 publishing, device actions or media processing merely to demonstrate setup.
+
+For Home Automation, install/configure ATHENA Companion through the HA
+environment's own guarded update process. Select its Home, Lights, Energy,
+Vehicles, Security and Environment exposure with native HA selectors, verify
+electrical roles/boundaries, then pair using its short-lived administrator code
+in **Admin > Integrations > Home Automation**. This does not replace native
+OpenClaw MCP or the existing Protect video path. Existing installations retain
+legacy mappings and personal layouts for reversible cutover; no new HA service
+or all-entities exposure is provisioned implicitly.
 
 In **Site Content > Pages & Order**, each row's picture button (before Order)
 selects, uploads or removes the image shown before its desktop/mobile menu label.

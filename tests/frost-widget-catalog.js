@@ -628,6 +628,8 @@ check('every catalogue widget has an executable natural-language context', () =>
     'ai-cost-usage': 'show the AI usage widget',
     network: 'show network health',
     audi: 'show Audi',
+    lights: 'show lights',
+    energy: 'show energy',
     'microsoft-todo': 'show the To Do widget',
     calendar: 'show my calendar',
     navigator: 'show the Navigator widget',
@@ -1016,7 +1018,7 @@ check('Browser Tasks reacts to status and launch events', () => {
 
 check('Browser Tasks stays isolated from provider, model, and MCP controls', () => {
   const start = frost.indexOf("const browserTasksPanel = document.createElement('section')");
-  const end = frost.indexOf("const securityPanel = document.createElement('section')", start);
+  const end = frost.indexOf("const sectionMetricsPanel = document.createElement('section')", start);
   assert.ok(start > -1 && end > start, 'Browser Tasks implementation block was not found');
   const browserTasks = frost.slice(start, end);
   assert.doesNotMatch(browserTasks, /provider|model-select|mcp-toggle/i);

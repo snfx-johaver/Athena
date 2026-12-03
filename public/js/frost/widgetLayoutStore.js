@@ -1,6 +1,7 @@
 import { validFloatingWidget } from './floatingWidgets.js?v=8';
 import './calendarConfig.js?v=5';
 import './todoConfig.js?v=1';
+import './homeAutomationConfig.js?v=1';
 import '../communication/contactsConfig.js?v=1';
 const endpoint = '/api/frost/widgets/layout';
 const cachePrefix = 'frost-widget-account-v1:';
@@ -11,7 +12,8 @@ const same = (a, b) => {
   return a.columns.left === b.columns.left && a.columns.right === b.columns.right
     && ids.length === Object.keys(b.widgets).length && ids.every(id => b.widgets[id]
       && ['rail', 'column', 'order', 'minimized', 'removed', 'span', 'height'].every(key => a.widgets[id][key] === b.widgets[id][key])
-      && JSON.stringify(a.widgets[id].floating) === JSON.stringify(b.widgets[id].floating))
+      && JSON.stringify(a.widgets[id].floating) === JSON.stringify(b.widgets[id].floating)
+      && JSON.stringify(a.widgets[id].homeAutomation) === JSON.stringify(b.widgets[id].homeAutomation))
     && JSON.stringify(a.widgets.calendar?.calendar) === JSON.stringify(b.widgets.calendar?.calendar)
     && JSON.stringify(a.widgets['microsoft-todo']?.todo) === JSON.stringify(b.widgets['microsoft-todo']?.todo)
     && JSON.stringify(a.contacts) === JSON.stringify(b.contacts)
@@ -43,7 +45,8 @@ export function validWidgetLayout(layout) {
     && (entry.span === undefined || [1, 2, 3, 4, 5, 6, 'full'].includes(entry.span))
     && (entry.height === undefined || Number.isInteger(entry.height) && entry.height >= 120 && entry.height <= 1200)
     && (entry.calendar === undefined || id === 'calendar' && validCalendarSettings(entry.calendar))
-    && (entry.todo === undefined || id === 'microsoft-todo' && validTodoSettings(entry.todo)))
+    && (entry.todo === undefined || id === 'microsoft-todo' && validTodoSettings(entry.todo))
+    && (entry.homeAutomation === undefined || validHomeAutomationSettings(id, entry.homeAutomation)))
     && (layout.contacts === undefined || validContactsSettings(layout.contacts))
     && (layout.savedLayouts === undefined || Array.isArray(layout.savedLayouts)
       && layout.savedLayouts.length <= 20 && layout.savedLayouts.every(saved =>
@@ -64,6 +67,10 @@ function validTodoSettings(value) {
 }
 function validContactsSettings(value) {
   try { globalThis.CommunicationContactsConfig.validateContactsConfig(value); return true; } catch { return false; }
+}
+function validHomeAutomationSettings(id, value) {
+  const config = globalThis.FrostHomeAutomationConfig;
+  try { return Boolean(config.KINDS[id] && config.validatePresentation(value)); } catch { return false; }
 }
 
 export function createWidgetLayoutStore({

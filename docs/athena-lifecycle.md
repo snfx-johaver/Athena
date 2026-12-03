@@ -270,13 +270,19 @@ archive SHA-256 and exact compressed byte counts, uploads all assets to a draft,
 and only then publishes the release. Failed packaging does not publish an
 incomplete "latest" release. Keep the signing key away from the app and instance.
 
-The production audit temporarily excepts **GHSA-ghv9-86vm-4v8m only on Linux**,
-until **2026-12-03 00:00 UTC**. The approved exception covers the existing MCP
-SDK's `cross-spawn` dependency and its Windows batch-file injection advisory;
-the listed fixed version, 7.1.0, was unavailable when approved. It does not patch
-the dependency or change OpenClaw. Other advisories, non-Linux builds and
-expired exceptions still fail the gate. Full regression and signed publication
-remain mandatory; see `scripts/audit-exceptions.js`.
+The former Linux-only exception for **GHSA-ghv9-86vm-4v8m expired on
+2026-12-03 00:00 UTC** and has not been extended. The application now pins
+`cross-spawn` 7.1.2 to upstream commit
+`9bfd202a902078177b7e80d5eed4514ee6efc2d0` using a GitHub source archive and
+the lockfile's SHA-512 integrity, because the configured package mirror did not
+provide the compatible fixed release. This preserves the CommonJS API used by
+the MCP SDK and ESLint rather than forcing the incompatible version 8 API.
+`tests/cross-spawn-backport.js` exercises real MCP stdio initialization and,
+on Windows, literal batch arguments and rejected command-separator line breaks.
+This pin changes Athena's dependency closure, not the independent OpenClaw
+installation. Full dependency auditing, regression and signed publication
+remain mandatory; see `scripts/audit-exceptions.js`. Return to a registry
+release only after verifying the same fix, compatibility and lockfile integrity.
 
 No local feed, registry, release container or GitHub Actions runner is required
 on installations. Configure the repository API and an independently verified

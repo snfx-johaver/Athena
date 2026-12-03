@@ -16,14 +16,14 @@ function safeUrl(value) {
   } catch { return null; }
 }
 
-export function createHomeAssistantWidget() {
+export function createHomeAssistantWidget(options = {}) {
   const element = document.createElement('section');
   element.className = 'frost-cc-panel frost-cc-home-assistant';
   const header = document.createElement('div');
   header.className = 'frost-cc-ha-header';
   const title = document.createElement('h2');
   title.className = 'frost-cc-title';
-  title.textContent = 'Home Assistant';
+  title.textContent = 'Home';
   const status = document.createElement('span');
   status.className = 'frost-cc-ha-status';
   status.setAttribute('role', 'status');
@@ -53,6 +53,12 @@ export function createHomeAssistantWidget() {
   let timer = null;
   let controller = null;
   let lastSnapshot = {};
+  let presentation = { sections: [], density: 'comfortable', layout: 'auto', appearance: 'default', unavailable: 'show' };
+  const badgeDefinitions = new Map();
+  const detailWidget = item => item.widgetId || ({
+    light: 'lights', energy: 'energy', security: 'system-security', vehicle: 'audi',
+    camera: 'unifi-cameras',
+  })[item.kind?.split('.')[0] || item.id?.split('.')[0]];
 
   function render(home) {
     lastSnapshot = home || {};
@@ -63,6 +69,8 @@ export function createHomeAssistantWidget() {
     greeting.hidden = !greeting.textContent;
     summary.textContent = home.summary || 'Home Assistant data is unavailable.';
     const time = live ? Date.parse(home.checkedAt) : NaN;
+    const stale = home.stale === true || home.status === 'Stale' || Number.isFinite(time) && Date.now() - time > 120000;
+    if (stale) { status.textContent = 'Stale reading'; status.dataset.state = 'unavailable'; }
     updated.textContent = Number.isFinite(time)
       ? `Updated ${window.SNFXTime.time(time, { hour: '2-digit', minute: '2-digit', second: '2-digit' })}`
       : 'No current reading';
@@ -72,7 +80,12 @@ export function createHomeAssistantWidget() {
     link.hidden = !homeUrl;
     if (homeUrl) link.href = homeUrl;
     else link.removeAttribute('href');
-    const items = live && Array.isArray(home.badges) ? home.badges : [];
+    const rawItems = live && Array.isArray(home.badges) ? home.badges : [];
+    for (const item of rawItems) badgeDefinitions.set(item.id, { id: item.id, label: item.name || item.accessibleName || 'Household' });
+    const preferences = new Map((presentation.sections || []).map((item, index) => [item.id, { ...item, order: index }]));
+    const items = rawItems.filter(item => preferences.get(item.id)?.visible !== false
+      && (presentation.unavailable !== 'hide' || !item.unavailable))
+      .sort((a, b) => (preferences.get(a.id)?.order ?? 1000) - (preferences.get(b.id)?.order ?? 1000));
     const visible = new Set(items.map(item => item.id));
     for (const [id, node] of badgeNodes) {
       if (!visible.has(id)) { node.remove(); badgeNodes.delete(id); }
@@ -96,18 +109,28 @@ export function createHomeAssistantWidget() {
         value.className = 'frost-cc-ha-badge-value';
         text.append(name, value);
         node.append(svg, text);
+        node.addEventListener('click', event => {
+          if (!node.dataset.detailWidget || !options.onNavigate || event.ctrlKey || event.metaKey || event.shiftKey) return;
+          event.preventDefault();
+          options.onNavigate(node.dataset.detailWidget);
+        });
         badgeNodes.set(item.id, node);
       }
       node.dataset.entity = item.id;
+      node.dataset.detailWidget = detailWidget(item) || '';
       node.dataset.color = item.color || 'primary';
       node.classList.toggle('is-unavailable', Boolean(item.unavailable));
       const href = safeUrl(item.href);
-      if (href) { node.href = href; node.removeAttribute('aria-disabled'); }
+      if (node.dataset.detailWidget && options.onNavigate) {
+        node.href = '#';
+        node.removeAttribute('target');
+        node.removeAttribute('aria-disabled');
+      } else if (href) { node.href = href; node.target = '_blank'; node.removeAttribute('aria-disabled'); }
       else { node.removeAttribute('href'); node.setAttribute('aria-disabled', 'true'); }
       node.querySelector('path').setAttribute('d', String(item.icon || '').slice(0, 10000));
       const name = node.querySelector('.frost-cc-ha-badge-name');
-      name.textContent = item.name || '';
-      name.hidden = !item.name;
+      name.textContent = preferences.get(item.id)?.label || item.name || '';
+      name.hidden = !name.textContent;
       const values = Array.isArray(item.values) ? item.values : [];
       const text = values.map(value => value.time ? relativeTime(value.time) : String(value.text || '')).join(' · ');
       node.querySelector('.frost-cc-ha-badge-value').textContent = text;
@@ -167,6 +190,27 @@ export function createHomeAssistantWidget() {
       unavailable('Home Assistant updates are paused.');
     },
     render,
+    clear() {
+      this.stop();
+      badgeDefinitions.clear();
+      lastSnapshot = {};
+      render({ connected: false });
+    },
+    sections() { return [...badgeDefinitions.values()]; },
+    getSnapshot() { return lastSnapshot; },
+    preview(target, config) {
+      const sample = createHomeAssistantWidget();
+      sample.configure(config);
+      sample.render(lastSnapshot);
+      target.append(sample.element);
+    },
+    configure(value = {}) {
+      presentation = value;
+      element.dataset.density = value.density || 'comfortable';
+      element.dataset.layout = value.layout || 'auto';
+      element.dataset.appearance = value.appearance || 'default';
+      render(lastSnapshot);
+    },
   };
   render({ connected: false });
   return widget;

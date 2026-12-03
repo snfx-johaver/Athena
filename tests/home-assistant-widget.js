@@ -69,12 +69,12 @@ async function heartSectionContract() {
   let widget;
   const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'heart.js'), 'utf8');
   const declarations = source.slice(0, source.indexOf('const heart = createHeartSections();'))
-    .replace(/^import .*;\r?\n/m, '').replace(/\bexport /g, '');
-  const { createHeartSection, createHeartSections } = new Function('document', 'createHomeAssistantWidget',
+    .replace(/^import .*;\r?\n/gm, '').replace(/\bexport /g, '');
+  const { createHeartSection, createHeartSections } = new Function('document', 'createHomeAssistantWidget', 'createHomeAutomationHeart',
     declarations + '\nreturn { createHeartSection, createHeartSections };')(doc, () => {
     widget = { element: new Element('section'), start() {}, stop() {} };
     return widget;
-  });
+  }, () => ({ element: new Element('div'), open() {}, start() {}, stop() {} }));
   const view = createHeartSection();
   assert.equal(view.element.querySelector('h2').textContent, 'Home');
   widget.onSnapshot(buildHomeSnapshot(fixture(), options));
@@ -224,7 +224,7 @@ function clientLifecycleContract() {
   panel.parentNode = null;
   assert.equal(invoke(), 'stop');
   security.parentNode = right;
-  assert.equal(invoke(), 'start');
+  assert.equal(invoke(), 'stop', 'Native Home Security owns its Companion lifecycle, not legacy Home polling');
   security.classList.contains = () => true;
   assert.equal(invoke(), 'stop');
   const server = read('server.js');
@@ -258,24 +258,24 @@ async function main() {
   await heartSectionContract();
   await unconfiguredContract();
   const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
-  const homeReader = serverSource.match(/function homeAssistantWidgetSnapshot\([^]*?\n\}/);
+  const homeReader = serverSource.match(/async function homeAssistantWidgetSnapshot\([^]*?\n\}/);
   assert(homeReader, 'actual mapped Home Assistant reader');
   let homeEnabled = true, reads = 0;
   const scopedRead = new Function('readJSON', 'normalizeSettingsStore', 'resolveHomeAssistantTelemetryConfig',
-    'decrypt', 'resolveMcpServers', 'loadHomeAssistantSnapshot', 'listMcpToolsCached', 'callMcpTool', 'logger', 'productModules',
+    'decrypt', 'resolveMcpServers', 'loadHomeAssistantSnapshot', 'listMcpToolsCached', 'callMcpTool', 'logger', 'productModules', 'homeAutomation',
     `${homeReader[0]}; return homeAssistantWidgetSnapshot;`)(
     () => ({}), settings => ({ settings }), () => ({ mapping }),
     () => {}, () => [], input => { reads++; return input; }, () => {}, () => {}, { warn() {} },
-    { isEnabled: () => homeEnabled });
-  assert.deepEqual(scopedRead({ environmentOnly: true }).mapping, { temperatureEntity: mapping.temperatureEntity });
-  assert.deepEqual(scopedRead().mapping, mapping);
+    { isEnabled: () => homeEnabled }, { provider: async () => 'legacy' });
+  assert.deepEqual((await scopedRead({ environmentOnly: true })).mapping, { temperatureEntity: mapping.temperatureEntity });
+  assert.deepEqual((await scopedRead()).mapping, mapping);
   homeEnabled = false;
   const disabledHome = await scopedRead();
   assert.equal(disabledHome.connected, false);
   assert.match(disabledHome.summary, /Home Automation is disabled/);
   assert.equal(reads, 2, 'Pulse and shared consumers must not contact Home Assistant while disabled');
   homeEnabled = true;
-  assert.deepEqual(scopedRead().mapping, mapping, 'saved mappings are restored without reconfiguration');
+  assert.deepEqual((await scopedRead()).mapping, mapping, 'saved mappings are restored without reconfiguration');
   const never = () => { throw new Error('Disabled direct credentials must not be read'); };
   const validated = validateHomeAssistantWidgetConfig(mapping);
   for (const [key, value] of Object.entries(mapping)) assert.deepEqual(validated[key], value);

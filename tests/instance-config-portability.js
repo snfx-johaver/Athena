@@ -8,6 +8,7 @@ const { createRequire } = require('node:module');
 const contentSections = require('../lib/contentSections');
 const metadata = require('../lib/siteMetadata');
 const { validateHomeAssistantWidgetConfig } = require('../lib/homeAssistantWidgetConfig');
+const { homeWidgetUpdate, preserveHomeWidgetSettings } = require('../lib/homeAutomationConfig');
 const { controlWidgetSettings } = require('../lib/controlWidgetModels');
 const catalog = require('../lib/widgetCatalog');
 
@@ -199,11 +200,13 @@ async function widgetAdminContract() {
     WIDGET_CATALOG: catalog.CATALOG, normalizeWidgetIds: catalog.normalizeEnabled, normalizeWidgetHttpUrl: catalog.normalizeHttpUrl,
     readJSON: () => structuredClone(settings), normalizeSettingsStore: value => ({ settings: value }),
     process: { env: {} }, validateHomeAssistantWidgetConfig, controlWidgetSettings,
+    homeWidgetUpdate, preserveHomeWidgetSettings,
     decrypt: value => secrets[value] || '', encrypt: value => Object.keys(secrets).find(key => secrets[key] === value),
     applyWeatherUpdate: (value, patch) => ({ ...value, ...patch }),
     persistSettingsForRequest: async (_req, _res, value) => { settings = plain(value); writes++; return true; },
     clearMcpCatalogueCache() {}, dal: { audit: { log() {} } },
-    productModules: { widgetInstalled: id => homeInstalled || !['home-assistant', 'audi', 'unifi-cameras', 'system-security'].includes(id),
+    productModules: { isEnabled: () => homeInstalled,
+      widgetInstalled: id => homeInstalled || !['home-assistant', 'audi', 'unifi-cameras', 'system-security'].includes(id),
       widgetModule: id => ['home-assistant', 'audi', 'unifi-cameras', 'system-security'].includes(id) ? 'home-automation' : null },
   });
   vm.runInContext(route(server, 'put', '/api/admin/frost/widgets'), context);
@@ -283,7 +286,8 @@ async function widgetAdminContract() {
   assert.equal(writes, 1);
   assert.equal(settings.frostWidgets.homeAssistantMapping.badges[0].entity, 'light.local');
   assert.equal(settings.frostWidgets.controlWidgets.quality, 'eco', 'Home save must not save unrelated widget edits');
-  byId('widget-control-settings').value = JSON.stringify(controlSettings);
+  const { vehicleMapping: _vehicleMapping, ...updatedSharedSettings } = controlSettings;
+  byId('widget-control-settings').value = JSON.stringify(updatedSharedSettings);
   await byId('save-widgets-btn').listeners.click({ currentTarget: { id: 'save-widgets-btn' } });
   assert.equal(writes, 2);
   assert(settings.frostWidgets.enabled.includes('home-assistant'), 'shared widget saves preserve Home availability');

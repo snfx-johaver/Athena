@@ -1,0 +1,55 @@
+# Native Home Automation widget parity
+
+Development reference: Mushroom Addition **v0.12.1**, commit
+`c20d1d3be789731f97669b3fd9dde77a0ba9a29b`. This is not a runtime dependency.
+Native rendering lives in `public/js/frost/homeAutomationWidgets.js`; styling
+in `public/css/frost-home-automation-widgets.css`. Portable numeric, light-color,
+unit conversion, freshness and signed energy-balance logic is reused with
+semantic Companion capabilities instead of raw HA entity access. The full
+upstream MIT notice is in `third-party/mushroom-addition.txt`.
+
+| Reference source | Native equivalent | Deliberate boundary |
+| --- | --- | --- |
+| `src/light-area.ts`, `src/renderers.ts` light renderer, `src/editor-schema.ts` light controls | Area/group/member cards; direct member state; On/Off, brightness, RGB and kelvin controls; light color; member density, expansion, ordering, labels, visibility; normal/full collapse; associated or explicitly selected scenes | Companion performs raw-entity area/group scene discovery. Native RGB picker replaces the source hue-only slider. Controls require an explicit exposed action and fresh state, not just inferred device type. |
+| `src/energy-monitor/config.ts`, `data.ts`, renderer and editor | Graphics-first boundary-flow scene; signed grid and battery directions; solar, battery, EV, dedicated solar-to-EV/battery-to-EV readings; measured or verified calculated house power; absent equipment; W/kW/MW conversion; stale, bad-unit and balance warnings; width, units, threshold and animation options | No electrical roles inferred from names. Only explicit absence means zero. EV is not subtracted from house or used to infer source allocation. No history, billing, planning or device control. |
+| `src/car-advanced/config.ts`, `card.ts`, `editor.ts`; engine inspected, not copied | Indicators, Vehicle range, Images, Map, Buttons in configurable order; compact/advanced presets; multiple generic vehicles; item labels/icons/state/badge/bar, selection, visibility and ordering; electric range, charge state and progress; ordered state-selected images; authenticated location details; bounded controls or information/status buttons | No HA Jinja, custom Lovelace cards, arbitrary service/action scripts, template subscriptions, engine bundle, HA media descriptor/upload resolver, tire-card engine or hold/double-tap execution. |
+| Car `layout_config.section_order` | Native `sections:[{id,label,visible}]`; explicit omitted sections stay omitted; `[]` hides all | Shared Athena editor owns general density, appearance, layout, preview and persisted presentation. |
+| Car `mini_map` | Explicit exposed tracker; checked coordinates; configurable height/zoom/interaction; location-details disclosure; optional home-relative reading only when supplied; click-to-load reuse of the existing Navigator Google map provider | No automatic external location disclosure. The operator explicitly loads the map; only existing conversation-authorized map configuration is used. Missing provider configuration displays its concrete prerequisite. No new map provider, geocoding, history or HA custom map cards. |
+| Car `images` / `images_swipe` | Multiple ordered native images, scroll-snap manual selection, state predicates, height and contain/cover | Images must be authenticated same-origin URLs; no remote image tracking. No coverflow, autoplay or HA media resolution. |
+| Car range and button layout | Range row/column arrangement, gauge maximum and target annotation; responsive button columns; safe native information views and site navigation | Charge target is presentation only, never a remote command. Commands exist only when Companion supplies an explicit bounded control. |
+
+## Integration contract
+
+Load the script as a side-effect module or a script tag; it publishes
+`window.FrostHomeAutomationWidgets` (also CommonJS-exported for pure tests).
+
+- `renderLights(snapshot, presentation)`, `renderEnergy(snapshot, presentation)`,
+  `renderCar(snapshot, presentation)` return escaped native HTML.
+- `bind(root, {onAction,onNavigate,onError})` installs delegated controls and image
+  error presentation and returns a cleanup function. Rebind after replacing the
+  root. `onAction` receives `{capabilityId,action,parameters,expectedRevision}`.
+  The caller posts to the authenticated bounded action route and refreshes
+  confirmed state. No optimistic state or retry of real actions is performed.
+  Optional `getMapConfiguration()` returns only the existing authorized Navigator
+  receipt's `mapConfiguration`; it is invoked only after clicking Show map.
+  Optional `loadMapModule()` permits a test adapter; production dynamically reuses
+  `navigatorMap.js` without importing any journey, route or saved-place data.
+- `normalizeConfig(kind, presentation)` validates widget-specific options while
+  retaining common editor settings. `audi`/`vehicles` alias `car`.
+- `sectionsFor(kind)` exposes native section definitions.
+  `fieldsFor(kind,snapshot)` exposes flat controls and capability-backed `items`
+  fields with `options` and `itemFields` for the shared visual editor.
+
+Snapshots use `{revision,capabilities,groups,stale}`; groups are opaque capability
+ID lists. Raw provider identifiers never enter this renderer. Light attributes
+use `memberIds`/`sceneIds`; Energy uses explicit `gridPositive`, `batteryPositive`,
+`deriveHome`, `homeBoundary`, `absent`. Vehicle grouping uses `vehicleId`.
+An envelope marked stale disables every control even if individual observations
+have recent timestamps. Missing/unavailable values are never presented as zero,
+unlocked, off, not charging or secure.
+
+The existing compact `audi` renderer remains the integration owner's compatibility
+fallback for an unpaired Companion, preserving existing Q6 mapping and visuals.
+Companion failures other than explicitly unpaired must not silently restore that
+fallback. Widget-specific tests run with `node tests/home-automation-widgets.js`;
+the integration owner enrolls this test in the repository unit suite.

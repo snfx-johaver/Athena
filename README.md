@@ -120,6 +120,7 @@ For the longer version:
 [full-stack setup and optional services](docs/full-stack-setup.md),
 [installation and updates](docs/athena-lifecycle.md),
 [platform versus instance](docs/athena-instance-boundaries.md),
+[Home Assistant integration and module structure](docs/home-assistant-integration.md),
 and [technical reference](readme.txt).
 
 ## License

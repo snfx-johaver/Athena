@@ -70,11 +70,13 @@ async function main() {
   const calendarUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/calendarConfig.js')).toString('base64');
   const todoUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/todoConfig.js')).toString('base64');
   const contactsUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/communication/contactsConfig.js')).toString('base64');
+  const homeAutomationUrl = 'data:text/javascript;base64,' + Buffer.from(read('public/js/frost/homeAutomationConfig.js')).toString('base64');
   assert.equal(original.match(/'\.\/calendarConfig\.js\?v=\d+'/g)?.length, 1);
   assert.equal(original.match(/'\.\/todoConfig\.js\?v=\d+'/g)?.length, 1);
   const source = original.replace(imports[0], JSON.stringify(floatingUrl))
     .replace(/'\.\/calendarConfig\.js\?v=\d+'/, JSON.stringify(calendarUrl))
     .replace(/'\.\/todoConfig\.js\?v=\d+'/, JSON.stringify(todoUrl))
+    .replace(/'\.\/homeAutomationConfig\.js\?v=\d+'/, JSON.stringify(homeAutomationUrl))
     .replace(/'\.\.\/communication\/contactsConfig\.js\?v=\d+'/, JSON.stringify(contactsUrl));
   const { createWidgetLayoutStore, validWidgetLayout, pulseWidgetLayout } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
   const serverSource = read('server.js');
@@ -698,6 +700,9 @@ async function main() {
         const { document, window, localStorage, panel, heading, controls, node, agentWidgets, visualWidgets, mediaWidgets } = deps;
         const nativeDataWidgets = mediaWidgets;
         const calendarWidget = { configure() {} };
+        const homeAutomationWidgets = [];
+        const homeAssistantWidget = { clear() {} };
+        const pendingHomeAutomationPreferences = new Set();
         const microsoftTodoWidget = { configure() { return true; } };
         const pendingCommunicationPreferences = new Set();
         const activityWidgetLayout = deps.activityWidgetLayout;

@@ -1,0 +1,267 @@
+'use strict';
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const fs = require('node:fs');
+const path = require('node:path');
+const config = require('../public/js/frost/homeAutomationConfig');
+const { securityModel } = require('../public/js/frost/homeSecurityModel');
+const { validateWidgetLayout } = require('../lib/widgetLayout');
+const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+const read = name => fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', name), 'utf8');
+globalThis.FrostHomeAutomationConfig = config;
+globalThis.FrostHomeSecurity = require('../public/js/frost/homeSecurityModel');
+
+test('presentation round-trips with legacy placement, labels, hidden items and extra domain options', () => {
+  const homeAutomation = config.normalizePresentation('cameras', {
+    density: 'compact', layout: 'grid', cameraItems: [{ id: 'opaque-camera', label: 'Garden', visible: false }],
+    sections: [{ id: 'privacy', label: 'Viewing privacy', visible: true }, { id: 'viewer', label: 'Live', visible: false }],
+  });
+  const input = { columns: { left: 3, right: 2 }, widgets: {
+    'unifi-cameras': { rail: 'right', column: 1, order: 4, minimized: true, removed: false, homeAutomation },
+  } };
+  assert.deepEqual(validateWidgetLayout(input), input);
+  for (const id of ['home-assistant', 'lights', 'energy', 'audi', 'system-security', 'unifi-cameras']) {
+    const layout = validateWidgetLayout({ columns: input.columns, widgets: {
+      [id]: { ...input.widgets['unifi-cameras'], homeAutomation: { density: 'compact', sections: [] } },
+    } });
+    assert.equal(layout.widgets[id].homeAutomation.density, 'compact', id);
+    assert.deepEqual(layout.widgets[id].homeAutomation.sections, [], id);
+  }
+  assert.throws(() => config.validatePresentation({ density: 'tiny' }), /density/);
+  assert.throws(() => config.validatePresentation(JSON.parse('{"__proto__":{"bad":true}}')), /field/);
+  assert.throws(() => config.validatePresentation({ sections: [
+    { id: 'same', visible: true, label: '' }, { id: 'same', visible: true, label: '' },
+  ] }), /section/);
+  const missing = config.normalizePresentation('home', { sections: [{ id: 'temporarily-missing', label: 'Retained badge', visible: false }] }, []);
+  assert.deepEqual(missing.sections, [{ id: 'temporarily-missing', label: 'Retained badge', visible: false }]);
+  assert(config.normalizePresentation('security', { sections: [] }).sections.every(item => !item.visible));
+  assert.throws(() => validateWidgetLayout({ columns: input.columns, widgets: {
+    audi: { ...input.widgets['unifi-cameras'], homeAutomation: { mapZoom: 100 } },
+  } }), /zoom/i);
+});
+
+test('security never equates disarmed with secure or missing coverage with zero openings', () => {
+  const snapshot = { groups: { security: ['alarm', 'door', 'motion'] }, capabilities: [
+    { id: 'alarm', kind: 'security.alarm', state: 'disarmed', available: true },
+    { id: 'door', kind: 'security.opening', state: 'off', available: true, attributes: {
+      coverage: { configured: 3, available: 2, total: 3 },
+    } },
+    { id: 'motion', kind: 'security.motion', state: 'unavailable', available: false },
+  ] };
+  const model = securityModel(snapshot);
+  assert.equal(model.headline, 'Partial security coverage');
+  assert.match(model.alarmText, /disarmed/);
+  assert.match(model.openingsText, /coverage incomplete/);
+  assert.doesNotMatch(model.headline, /\bsecure\b/);
+  assert.equal(securityModel().openingsText, 'Openings not mapped');
+  const stale = securityModel({ ...snapshot, stale: true });
+  assert.equal(stale.sections.alarm.available.length, 0);
+});
+
+test('shared editor previews without saving; applies section order, labels and item visibility', async () => {
+  const dom = fixtureDom();
+  const { attachHomeAutomationEditor } = dom.load('homeAutomationEditor.js', ['attachHomeAutomationEditor']);
+  const panel = dom.document.createElement('section');
+  const heading = dom.document.createElement('h2');
+  heading.textContent = 'Cameras';
+  panel.append(heading);
+  dom.document.body.append(panel);
+  let saved;
+  let previews = 0;
+  attachHomeAutomationEditor({ element: panel, kind: 'cameras', getConfig: () => ({}),
+    fields: [{ key: 'cameraItems', label: 'Cameras', type: 'items', options: [{ value: 'one', label: 'Entry' }] }],
+    onPreview: (target, value) => { previews++; target.textContent = value.sections[0].label; },
+    onSave: value => { saved = value; } });
+  panel.querySelector('button').fire('click');
+  const dialog = dom.document.body.querySelector('dialog');
+  assert(dialog.open);
+  const sectionRows = dialog.querySelectorAll('.frost-ha-section-editor');
+  sectionRows[0].querySelector('input').checked = false;
+  sectionRows[0].querySelector('input').fire('change');
+  const moveDown = sectionRows[0].querySelectorAll('button')[1];
+  moveDown.fire('click');
+  const previewButton = dialog.querySelectorAll('button').find(button => button.textContent === 'Preview');
+  previewButton.fire('click');
+  assert.equal(previews, 1);
+  assert.equal(saved, undefined);
+  dialog.querySelector('form').fire('submit');
+  await settle();
+  assert.equal(saved.sections[0].id, 'privacy');
+  assert.equal(saved.sections[1].visible, false);
+  assert.equal(dialog.open, false);
+});
+
+test('native security DOM displays partial coverage and cannot expose sensitive control buttons', () => {
+  const dom = fixtureDom();
+  let listener;
+  const { createHomeSecurityWidget } = dom.load('homeAutomationRuntime.js', ['createHomeSecurityWidget']);
+  const widget = createHomeSecurityWidget({ document: dom.document, source: {
+    subscribe(callback) { listener = callback; return () => {}; },
+  } });
+  widget.start();
+  listener({ groups: { security: ['a'] }, capabilities: [{ id: 'a', label: 'Alarm', kind: 'security.alarm',
+    available: true, state: 'disarmed' }] }, '');
+  assert.match(widget.element.textContent, /Partial security coverage/);
+  assert.match(widget.element.textContent, /Disarmed does not mean/);
+  assert.equal(widget.element.querySelectorAll('button').length, 0);
+  widget.clear();
+  assert.doesNotMatch(widget.element.textContent, /Alarmdisarmed/);
+});
+
+test('camera presentation filters and orders inventory without changing direct viewer transport', async () => {
+  const dom = fixtureDom();
+  const { createUnifiCameraWidget } = dom.load('unifiCameraWidget.js', ['createUnifiCameraWidget']);
+  const requests = [];
+  const started = [];
+  const widget = createUnifiCameraWidget({ document: dom.document,
+    createPlayer: () => ({ async start(id) { started.push(id); }, stop() {} }),
+    fetch: async (url, init) => {
+      requests.push(url);
+      return new Response(JSON.stringify({ source: 'unifi-protect-widget', operation: JSON.parse(init.body).operation,
+        state: { mode: 'grid', revision: 'one', privacy: false, expiresAt: Date.now() + 60000 },
+        cameras: [{ id: 'one', name: 'Entry', connected: true, adopted: true },
+          { id: 'two', name: 'Garden', connected: true, adopted: true }] }));
+    },
+  });
+  widget.configure({ layout: 'grid', density: 'compact', cameraItems: [
+    { id: 'two', label: 'Back garden', visible: true }, { id: 'one', label: 'Entry', visible: false },
+  ] });
+  widget.start();
+  await settle();
+  assert.equal(widget.element.querySelectorAll('option').length, 1);
+  assert.equal(widget.element.querySelector('option').value, 'two');
+  assert.deepEqual(started, ['two']);
+  assert(requests.every(url => url === '/api/frost/cameras'));
+  assert.match(widget.element.textContent, /does not necessarily stop recording/);
+  widget.configure({ sections: [{ id: 'viewer', visible: false }] });
+  assert.equal(widget.element.dataset.privacy, 'true');
+  widget.stop();
+});
+
+test('Home badge visibility, order, labels and native detail navigation preserve the HA launch', () => {
+  const dom = fixtureDom();
+  const create = dom.document.createElement;
+  dom.document.createElement = tag => {
+    const node = create(tag);
+    node.insertBefore = (child, reference) => {
+      child.remove();
+      const index = reference ? node.children.indexOf(reference) : -1;
+      if (index < 0) node.append(child);
+      else { node.children.splice(index, 0, child); child.parent = node; }
+    };
+    return node;
+  };
+  const { createHomeAssistantWidget } = dom.load('homeAssistantWidget.js', ['createHomeAssistantWidget']);
+  const opened = [];
+  const widget = createHomeAssistantWidget({ onNavigate: id => opened.push(id) });
+  widget.configure({ sections: [{ id: 'energy', visible: true, label: 'House power' },
+    { id: 'hidden', visible: false, label: 'Hidden' }, { id: 'lights', visible: true, label: 'Lighting' }] });
+  widget.render({ connected: true, checkedAt: new Date().toISOString(), url: 'https://home.example.test/',
+    badges: [{ id: 'lights', kind: 'light.area', name: 'Lights', values: [{ text: 'On' }] },
+      { id: 'energy', kind: 'energy.home', name: 'Energy', values: [{ text: '100 W' }] },
+      { id: 'hidden', name: 'Missing optional', unavailable: true }] });
+  const badges = widget.element.querySelectorAll('.frost-cc-ha-badge');
+  assert.equal(badges.length, 2);
+  assert.equal(badges[0].querySelector('.frost-cc-ha-badge-name').textContent, 'House power');
+  badges[0].fire('click');
+  assert.deepEqual(opened, ['energy']);
+  assert.equal(widget.element.querySelector('.frost-cc-widget-link').href, 'https://home.example.test/');
+  const preview = dom.document.createElement('div');
+  widget.preview(preview, { sections: [{ id: 'energy', visible: false, label: 'Energy' }] });
+  assert.equal(preview.querySelectorAll('.frost-cc-ha-badge').length, 2);
+  assert(!preview.querySelectorAll('.frost-cc-ha-badge').some(node => node.dataset.entity === 'energy'));
+});
+
+test('shared Companion source aborts hidden views and fences a late response from the previous lifecycle', async () => {
+  const dom = fixtureDom();
+  let resolveRead;
+  let aborted = false;
+  dom.globals.fetch = (_url, input) => {
+    input.signal.addEventListener('abort', () => { aborted = true; });
+    return new Promise(resolve => { resolveRead = resolve; });
+  };
+  const { createHomeAutomationSource } = dom.load('homeAutomationRuntime.js', ['createHomeAutomationSource']);
+  const source = createHomeAutomationSource();
+  const seen = [];
+  const stop = source.subscribe(snapshot => seen.push(snapshot));
+  stop();
+  assert(aborted);
+  resolveRead(new Response(JSON.stringify({ version: 1, capabilities: [], groups: {} })));
+  await settle();
+  assert.deepEqual(seen, [null]);
+  assert.equal(source.snapshot(), null);
+});
+
+test('accepted action queues one post-action read behind an in-flight poll without retrying the action', async () => {
+  const dom = fixtureDom();
+  const reads = [];
+  let posts = 0;
+  dom.globals.fetch = () => new Promise(resolve => reads.push(resolve));
+  dom.globals.window.snfxCsrfFetch = async () => {
+    posts++;
+    return new Response(JSON.stringify({ version: 1, success: true }));
+  };
+  const { createHomeAutomationSource } = dom.load('homeAutomationRuntime.js', ['createHomeAutomationSource']);
+  const source = createHomeAutomationSource();
+  const stop = source.subscribe(() => {});
+  let accepted = false;
+  const action = source.action({ capabilityId: 'lamp', action: 'turn_on', parameters: {} })
+    .then(result => { accepted = true; return result; });
+  await settle();
+  const queued = source.refresh({ afterCurrent: true });
+  assert.equal(reads.length, 1);
+  assert.equal(accepted, false);
+  reads[0](new Response(JSON.stringify({ version: 1, revision: 'before', capabilities: [], groups: {} })));
+  await settle();
+  assert.equal(reads.length, 2);
+  assert.equal(accepted, false);
+  reads[1](new Response(JSON.stringify({ version: 1, revision: 'after', capabilities: [], groups: {} })));
+  await queued;
+  assert.equal((await action).success, true);
+  assert.equal(source.snapshot().revision, 'after');
+  assert.equal(posts, 1);
+  stop();
+});
+
+test('live Car polls reuse the map binding, while configuration and stop fully clean up', async t => {
+  const dom = fixtureDom();
+  const previous = globalThis.FrostHomeAutomationWidgets;
+  t.after(() => { globalThis.FrostHomeAutomationWidgets = previous; });
+  let listener;
+  let binds = 0;
+  let cleanups = 0;
+  let updates = 0;
+  let controls;
+  globalThis.FrostHomeAutomationWidgets = {
+    renderCar: () => '<p>Vehicle reading</p>',
+    sectionsFor: () => [],
+    normalizeConfig: (_kind, value) => value,
+    bind(_root, callbacks) {
+      binds++;
+      controls = callbacks;
+      const cleanup = () => { cleanups++; };
+      cleanup.render = () => { updates++; };
+      return cleanup;
+    },
+  };
+  const { createHomeAutomationDomainWidget } = dom.load('homeAutomationRuntime.js', ['createHomeAutomationDomainWidget']);
+  const widget = createHomeAutomationDomainWidget('car', { source: {
+    subscribe(callback) { listener = callback; return () => {}; },
+    action: async () => ({ success: true }),
+  } });
+  widget.start();
+  const snapshot = { capabilities: [], groups: { vehicles: ['vehicle'] } };
+  listener(snapshot);
+  listener(snapshot);
+  assert.equal(binds, 1);
+  assert.equal(updates, 1);
+  assert.equal(cleanups, 0);
+  await controls.onAction({});
+  assert.match(widget.element.textContent, /accepted.*Waiting for confirmed device state/);
+  assert.doesNotMatch(widget.element.textContent, /Device action confirmed/);
+  widget.configure({});
+  assert.equal(cleanups, 1);
+  assert.equal(binds, 2);
+  widget.stop();
+  assert.equal(cleanups, 2);
+});

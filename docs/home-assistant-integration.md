@@ -1,0 +1,294 @@
+# Home Assistant, Home Automation and Athena's modules
+
+This describes the repository implementation, not proof that a particular
+installation has been updated, paired or configured. Keep instance addresses,
+credentials, entity selections and deployment receipts private.
+
+## Connection ownership
+
+Home Assistant is an independently operated service. Enabling Athena's optional
+Home Automation module does not install HA, replace OpenClaw, authorize an
+account or discover a household by itself.
+
+| Path | Owner and purpose |
+| --- | --- |
+| Frost -> OpenClaw -> HA MCP -> Home Assistant | Native reasoning, tools, sessions, permissions and approvals remain OpenClaw's responsibility. |
+| Athena -> ATHENA Companion in HA | Deterministic semantic widget data and explicitly exposed light/scene controls. No model turn is needed for a widget refresh or a light slider. |
+| Retained Athena -> HA telemetry MCP connection | Compatibility provider for existing Home/Car mappings and selected older consumers. This is separate from OpenClaw's native connection. |
+| Protect -> native `snfx-unifi` -> Athena camera transport | Camera authorization and direct video delivery; not routed through HA or Companion. |
+
+Companion is a small HA custom integration with native configuration selectors.
+It exposes selected UI capabilities, not HA's complete state machine or a
+generic service proxy. Athena owns authentication, module admission, rendering,
+presentation settings and bounded server projections. Neither Companion pairing
+nor the module switch changes native MCP authorization.
+
+**OpenClaw stays stock and independently updateable.** This implementation
+does not patch/fork/vendor its core, alter its installed package or image, or
+copy its execution logic into Athena. Native integrations use supported
+configuration, MCP, plugins, skills and documented interfaces. Updating the
+stock Gateway must not require reapplying Athena source modifications.
+Companion does not interpret natural language, choose actions dynamically,
+or implement another tool router, agent orchestrator or approval/policy engine.
+If a capability needs unsupported core changes, leave that capability
+unavailable rather than customize OpenClaw.
+
+Sources: [Companion client/projection](../lib/homeAutomationCompanion.js),
+[service and routes](../lib/homeAutomationService.js),
+[native HA policy](../lib/homeAssistantOpenclaw.js),
+[camera authorization](../lib/unifiCameraWidget.js).
+
+## Athena's module and service structure
+
+Product modules are application capabilities, not separate containers or
+personas. The authoritative catalogue currently contains six:
+
+| Module | Product surfaces | Principal dependencies |
+| --- | --- | --- |
+| `tubeqr` | TinyTubeQR downloads, QR codes and links | Selected download/transcoding tools |
+| `social` | Accounts, publishing, schedules and metrics | Connected providers, PostgreSQL, Redis queues |
+| `media` | Media providers, monitoring, processing and Kometa | Selected media services; optional operator/processor |
+| `communication` | Calendar, Contacts, To Do, Calls, Messaging, Email and Search/History | Selected personal accounts; native OpenClaw capabilities where required |
+| `architecture` | Infrastructure topology and monitoring | Explicit infrastructure sources |
+| `home-automation` | Home, Lights, Energy, Car, Home Security and Cameras; site template `heart` | HA Companion or retained legacy mappings; independent Protect integration |
+
+The Home Automation widget IDs remain `home-assistant`, `audi`,
+`system-security` and `unifi-cameras`, with `lights` and `energy` added.
+Visible labels are Home, Car, Home Security and Cameras; old IDs remain
+compatible with saved layouts. Enabling the module does not automatically add
+new widgets to an existing personal layout.
+
+Module selection is versioned PostgreSQL `instance_settings`, scope `modules`,
+key `selection`. Admin **Modules** owns install/enable/disable/uninstall.
+Installation normally leaves a module disabled; Home Automation retains its
+existing default-installed/default-enabled behavior. Disabled or uninstalled
+owned routes are rejected, owned surfaces/configuration are hidden or disabled,
+and active camera viewing stops. Stored connections, mappings, layouts and
+history remain available for re-enable. Independent native OpenClaw access
+is not revoked.
+
+| Core/supporting service | Relationship |
+| --- | --- |
+| Athena Node/Express app | Website, Frost and Admin, browser authentication, module lifecycle, provider adapters and deterministic controls |
+| PostgreSQL | Durable settings/secrets, module selection, account-owned widget layouts and browser sessions (`user_sessions`); not HA's entity-state database |
+| Redis | Queue infrastructure, notably Social BullMQ; not the HA widget transport or browser-session store |
+| Stock OpenClaw Gateway | Native agents, sessions, models, MCP, tools, skills, approvals and provider authorization |
+| Home Assistant | Household integration/state owner, Companion mappings and selected deterministic capability execution |
+| UniFi Network / Protect | Independent network evidence, camera inventory, viewing authorization and secure stream sources |
+| Optional models, Whisper, TTS, Keeper and workers | Their own selected reasoning, speech, knowledge or processing capabilities; not implicit household authority |
+
+Repository boundaries are `server.js` for composition/routes, `lib/` for
+services, `public/js/` and `public/css/` for UI, `integrations/openclaw/`
+for native integration contracts, `apps/` for optional runtimes, `social/`
+for Social and `migrate/` for schemas. There is no one-directory-per-module
+packaging model. App updates do not upgrade independent HA, OpenClaw,
+PostgreSQL or Redis services.
+
+Sources: [module catalogue](../lib/productModules.js),
+[lifecycle](../lib/productModuleLifecycle.js),
+[route admission](../lib/productModuleRoutes.js),
+[widget catalogue](../lib/widgetCatalog.js),
+[service/setup checklist](full-stack-setup.md).
+
+## Configuration and persistence
+
+| Location | Responsibility |
+| --- | --- |
+| **HA > Settings > Devices & services > ATHENA Companion** | Native exposure/mapping selectors, grouping, reconfiguration and pairing/revocation |
+| **Athena Admin > Modules > Home Automation** | Module lifecycle and readiness |
+| **Admin > Integrations > Home Automation** | Companion origin/pairing code, active provider, refresh/reconfigure, per-widget readiness, independent Protect status and retained legacy setup |
+| **Each widget's editor** | Personal labels, visibility/order, density, layout, appearance, preview, unavailable handling and widget-specific options |
+| **Site Content > Pages & Order** | Home site page (`heart`) visibility/order |
+| **Tools & Network / native OpenClaw configuration** | Independent native providers, MCP account/tool authorization and Protect access |
+
+HA mappings are organized into **Home, Lights, Energy, Vehicles, Security and
+Environment**. Select exposed entities with HA's native selectors; normal
+configuration does not require entering YAML, JSON, templates or raw entity IDs.
+Candidate discovery is not authorization: verify suggested mappings and
+explicitly confirm ambiguous electrical roles, sign directions and measurement
+boundaries. Vehicle location is separately selected; absence of a tracker is
+not permission to find another one.
+
+Companion pairing uses a short-lived single-use code issued through HA's
+administrator UI. Athena exchanges it server-side for a Companion token.
+HA stores a token hash; Athena stores its connection/provider/token encrypted
+in `instance_settings`, scope `secrets`, key `homeAutomation`. No HA access
+token is put in the browser or copied into OpenClaw. Pairing is rate-limited
+and re-pairing requires revocation first. If HA is offline, Athena does not
+silently forget a possibly live token; already-revoked authorization can be
+cleared explicitly.
+
+The provider defaults to `legacy` until pairing is performed. Switching back
+to legacy preserves the Companion connection for a reversible cutover;
+disconnecting revokes it. Existing household and vehicle mappings, encrypted
+MCP settings and native authorization are not overwritten.
+
+Personal editor state uses the existing owner-bound/revision-checked
+`/api/frost/widgets/layout` API and PostgreSQL `frost_widget_layouts`,
+under each entry's `homeAutomation` presentation field. It is not a new
+dashboard database or an HA mapping store.
+
+Sources: [encrypted config owner](../lib/homeAutomationConfig.js),
+[pairing/provider service](../lib/homeAutomationService.js),
+[Admin UI](../public/js/admin.js),
+[layout persistence](../lib/widgetLayout.js),
+[browser layout store](../public/js/frost/widgetLayoutStore.js).
+
+## Widget data and controls
+
+The authenticated browser reads
+`GET /api/frost/home-automation/snapshot`. Athena fetches the paired
+Companion's `/api/athena_companion/v1/snapshot`, validates a bounded version-1
+envelope and projects only allowed semantic fields. Capabilities have opaque
+IDs, kind/label, typed state/unit, availability, observation time, supported
+controls and selected associations. Six group lists reference those IDs.
+The response carries an exposure revision, source timestamps and coverage.
+Raw provider entity IDs, credentials and arbitrary templates are not a browser
+control interface.
+
+Responses are private/no-store. Failed authorization, invalid JSON, redirects,
+oversized data and unreachable HA remain visible errors. A current HTTP fetch
+does not make old individual readings current. Partial coverage is not a
+complete-household verdict; missing values are not zero, off or secure.
+
+| Surface | Presentation and limits |
+| --- | --- |
+| **Home** | Compact exposed household overview and shortcuts, not a second automation dashboard |
+| **Lights** | Areas/groups, direct members and associated/selected scenes; on/off, brightness, RGB and kelvin where explicitly supported; labels/order, expansion, density, visibility and unavailable handling |
+| **Energy** | Graphics-first live boundary flows; unit conversion, confirmed grid/battery signs, measured versus explicitly calculated home power, absent equipment, freshness and balance warnings |
+| **Car** | Generic multiple vehicles; compact/advanced views; Indicators, Vehicle range, Images, Map, Buttons and Layout; ordered/visible sections and items; no invented vehicle commands |
+| **Home Security** | Overview, Alarm, Locks, Openings, Motion, Camera privacy, Actions and Layout; unknown coverage and indoor/outdoor motion remain distinct |
+| **Cameras** | Native Protect camera selection/order/layout/density, viewing privacy and unavailable presentation; existing authenticated streaming remains unchanged |
+
+Only explicit **Not installed** equipment becomes absent/zero in Energy.
+Unknown solar output, portable batteries and unmeasured EV charging must not
+be reclassified as household generation/storage/loads by their names.
+Calculated home power requires an explicitly verified boundary; signed grid
+and battery flow follows that boundary. Dedicated solar-to-EV/battery-to-EV
+measurements never become inferred allocations or alter household totals.
+This is live telemetry, not energy billing/history or device control.
+
+Car location is rendered only from explicitly exposed tracker data. A real
+street map loads only after **Show map** and uses the existing
+conversation-authorized Navigator Google provider. This explicitly shares the
+displayed location with that provider; there is no automatic new tile service,
+tracker, geocoding or copying of private journey/saved-place data. Missing
+mapping configuration/conversation is a visible prerequisite. Images are
+same-origin; unavailable images do not silently become fabricated vehicle art.
+
+Alarm `disarmed` does not mean secure; no configured openings does not mean
+zero open windows. Viewing privacy and actual Protect recording are separate.
+Unlock/disarm and other sensitive security/vehicle actions are not enabled
+by the new deterministic lighting API.
+
+`POST /api/frost/home-automation/actions` accepts only an opaque capability ID,
+one allowlisted action, its exact bounded parameters and the expected exposure
+revision. Athena re-reads current exposure before forwarding. Both sides
+validate target, support, availability and parameter ranges. The supported
+operations are on/off, brightness, RGB, kelvin and associated scene activation:
+there is no arbitrary domain/service/target input, automatic effect retry or
+optimistic claim that a device changed.
+
+See the maintained [Mushroom source/parity definition](home-automation-widget-parity.md)
+for the inspected commit, defaults, native equivalents, license and explicit
+HA-only omissions. Mushroom is a development reference, not a deployed frontend
+runtime dependency.
+
+## Legacy readers and other Athena consumers
+
+`GET /api/frost/widgets/home-assistant` remains the compatibility Home payload.
+With Companion selected, Athena projects semantic capabilities into that shape
+for Home/Awareness/PULSE rather than supplying a second credential store.
+Environment-only reads omit household security; absent openings coverage never
+becomes a fabricated count.
+
+The retained legacy provider resolves
+`frostWidgets.homeAssistantMapping`, encrypted dedicated MCP URL/token,
+`HOME_ASSISTANT_WIDGET_MCP_URL`/`TOKEN`, and, without an effective dedicated URL,
+the existing general MCP configuration. The HA browser/deep-link URL is not the
+MCP endpoint. Clearing a dedicated endpoint can permit the general MCP fallback;
+it is not a global native-access kill switch.
+
+Legacy mapped reads use fixed bounded entity reads/templates, not browser
+templates. The separate `/api/frost/widgets/data` aggregate reader retains its
+existing broader discovery behavior; the mapped reader's only-configured-IDs
+guarantee must not be generalized to it. Selected HA infrastructure metrics can
+augment independent infrastructure data.
+
+Existing vehicle mappings and their compact renderer remain compatibility
+fallbacks. Navigator's range context remains an estimate, never proof that
+vehicle/cabin preparation succeeded. PULSE uses selected room-temperature
+evidence, not inferred health/trends. Architecture's HA API-health adapter
+requires its own read-only tool/response evidence. Keeper's authorized
+floor/area/device reconciliation is a separate inventory workflow; inventory
+freshness is not device health and is not triggered by polling a widget.
+
+Sources: [legacy projection](../lib/homeAutomationLegacy.js),
+[telemetry precedence](../lib/homeAssistantTelemetryConfig.js),
+[mapped reader](../lib/homeAssistantWidget.js),
+[aggregate reader](../lib/widgetData.js),
+[control consumers](../lib/controlWidgets.js),
+[Navigator](../lib/navigator.js), [PULSE](../lib/pulseBoardFacts.js),
+[HA health](../lib/architecture/health.js),
+[Keeper inventory](../lib/keeperInventory.js).
+
+## Native OpenClaw and cameras remain independent
+
+OpenClaw owns its HA MCP account and tool permissions. The official native
+configuration helper supports HA's MCP endpoint and OAuth; creating
+configuration is not authentication or device authorization.
+Athena's direct-provider catalogue does not introduce a duplicate native HA
+tool loop. Bounded HEARTH reads require current-turn owning tool evidence and a
+validated receipt, not a model's statement that it queried a device.
+
+The existing server-classified general HA chat-control route still fails closed
+with `homeassistant_control_policy_unavailable`; the Companion lighting API
+does not repair or replace that separate general native control contract.
+Independently authorized native conversations retain their own effective
+OpenClaw authority. Do not equate any of these paths.
+
+Cameras still use **UniFi Protect -> `snfx-unifi` authorization/discovery ->
+Athena FFmpeg/HLS -> authenticated browser viewer**. Athena uses existing
+enabled secure camera channels; it does not enable recording/channels to make
+a widget work. Stream URLs/segments are same-origin, session-bound and
+rechecked against viewing privacy/lease authority. Closing/hiding viewing or
+disabling the module stops viewing streams. Display privacy does not stop
+Protect recording. Neither HA nor the language model transports the video,
+and no camera credentials are put in the browser.
+
+Sources: [native setup](../integrations/openclaw/configure-homeassistant-mcp.cjs),
+[native policy/receipts](../lib/homeAssistantOpenclaw.js),
+[catalogue policy](../config/openclaw-mcp-catalogue.policy.json),
+[native camera provider](../integrations/openclaw/snfx-unifi/camera-widget.mjs),
+[stream lifecycle](../lib/cameraLiveStreams.js).
+
+## Setup, verification and rollback
+
+For an existing deployment, preserve current mappings/layouts, install the
+Companion through the HA environment's normal backup/update process, review
+native mapping groups and exposure, then pair through Athena Admin. Refresh
+status and check each widget's actual coverage/units/freshness before enabling
+its controls. A ready Companion does not prove that independent Protect or
+OpenClaw access works.
+
+Athena's Admin API is `/api/admin/home-automation`: GET status, POST
+`/refresh`, POST `/pair`, DELETE `/pair` and PUT `/provider`. Administrator
+authorization, CSRF and optional-module admission apply. Refreshing Protect
+status does not open a camera stream.
+
+For a provider-only rollback, select **Legacy** and retain the Companion
+pairing until the cutover is understood. Existing MCP mappings were not
+migrated away. Re-enable the module to restore its saved state after a disable.
+Revocation is a separate explicit operation.
+
+For an application rollout, use signed releases and the authenticated Admin
+Updates preflight/apply flow. Record the exact verified operation and named
+checkpoint. Full checkpoint restoration replaces the recorded app image,
+database and persistent app state; it is not a code-only downgrade and does
+not restore independently managed HA/OpenClaw. Restore Companion using its
+own HA backup and reassess pairing if either side's state was restored.
+
+See [deployment/service prerequisites](full-stack-setup.md) and
+[signed update/checkpoint recovery](athena-lifecycle.md). Historical migration
+records, example entities and old receipts are not current installation
+defaults or proof of a successful deployment.

@@ -154,6 +154,22 @@
         facts.append(term, definition);
       }
       details.append(summary, facts);
+      if (module.id === 'home-automation') {
+        const readiness = document.createElement('dl');
+        for (const [label, value] of Object.entries(module.health.widgets || {})) {
+          const term = document.createElement('dt'), definition = document.createElement('dd');
+          term.textContent = label;
+          definition.textContent = value;
+          readiness.append(term, definition);
+        }
+        for (const [label, value] of Object.entries(module.health.providers || {})) {
+          const term = document.createElement('dt'), definition = document.createElement('dd');
+          term.textContent = label === 'homeAssistant' ? 'Home Assistant' : 'UniFi Protect';
+          definition.textContent = value.connected === true ? 'Connected' : value.error || value.status || 'Not connected';
+          readiness.append(term, definition);
+        }
+        details.append(readiness);
+      }
       card.appendChild(details);
       const controls = document.createElement('div');
       controls.className = 'module-card-actions';
@@ -200,7 +216,10 @@
       list.appendChild(card);
     }
     document.querySelectorAll('.integration-section-nav [data-integration-group]').forEach(link => {
-      if (['social', 'media', 'home-automation', 'communication'].includes(link.dataset.integrationGroup)) link.hidden = !moduleInstalled(link.dataset.integrationGroup);
+      if (['social', 'media', 'home-automation', 'communication'].includes(link.dataset.integrationGroup)) {
+        link.hidden = link.dataset.integrationGroup === 'home-automation'
+          ? !productModuleStates['home-automation']?.enabled : !moduleInstalled(link.dataset.integrationGroup);
+      }
     });
     document.querySelectorAll('.template-card').forEach(card => {
       const owner = productModuleDefinitions.find(module => module.siteTemplates.includes(card.dataset.template));
@@ -823,12 +842,14 @@
     });
     document.querySelectorAll('[data-integration-section]').forEach(section => {
       section.hidden = section.dataset.integrationSection !== group
-        || ['social', 'media', 'home-automation', 'communication'].includes(group) && !moduleInstalled(group);
+        || ['social', 'media', 'home-automation', 'communication'].includes(group) && !moduleInstalled(group)
+        || group === 'home-automation' && !productModuleStates['home-automation']?.enabled;
     });
     const summary = document.getElementById('integration-group-summary');
     if (summary) summary.textContent = assistantText(integrationGroupCopy[group]);
     document.getElementById('integration-save-actions').hidden = ['database', 'social', 'home-automation', 'communication'].includes(group);
     document.getElementById('database-save-actions').hidden = !['assistant', 'database', 'social'].includes(group);
+    if (group === 'home-automation' && productModuleStates['home-automation']?.enabled) void loadHomeAutomation();
     if (updateLocation && document.getElementById('panel-integrations')?.classList.contains('active')) {
       window.history.replaceState(null, '', `#integrations/${group}`);
     }
@@ -3770,6 +3791,85 @@
     initAdminHelp(root);
   }
 
+  async function homeAutomationRequest(path = '', method = 'GET', body) {
+    if (method !== 'GET' && !csrfToken) await fetchCsrf();
+    const response = await fetch('/api/admin/home-automation' + path, {
+      method, headers: headers(), cache: 'no-store', credentials: 'same-origin',
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || 'Home Automation request failed');
+    return data;
+  }
+
+  function showHomeAutomation(data) {
+    const host = document.getElementById('home-automation-provider-status');
+    host.replaceChildren();
+    const connection = data.connection;
+    const facts = document.createElement('dl');
+    for (const [label, value] of [
+      ['Home Assistant', connection.connected ? 'Connected' : connection.error || 'Disconnected / not yet checked'],
+      ['Companion version', connection.companionVersion || 'Not available'],
+      ['Last successful update', connection.lastSuccessfulUpdate || 'Not yet received'],
+      ['Configured groups', Object.entries(connection.groups || {}).filter(([, count]) => count > 0).map(([name, count]) => `${name} (${count})`).join(', ') || 'None received'],
+      ['UniFi Protect', data.cameras.description || data.cameras.status],
+      ...Object.entries(data.readiness).map(([name, state]) => [name === 'car' ? 'Car' : name[0].toUpperCase() + name.slice(1), state]),
+    ]) {
+      const term = document.createElement('dt'), definition = document.createElement('dd');
+      term.textContent = label;
+      definition.textContent = value;
+      facts.append(term, definition);
+    }
+    host.append(facts);
+    const incomplete = Object.entries(connection.coverage || {}).filter(([, coverage]) => coverage.complete === false);
+    if (incomplete.length) {
+      const warning = document.createElement('p');
+      warning.textContent = 'Incomplete or unavailable mappings: ' + incomplete.map(([name, coverage]) =>
+        `${name}: ${coverage.available}/${coverage.configured} selected sources available`).join('; ')
+        + '. Review the exposed selections in Home Assistant.';
+      host.append(warning);
+    }
+    document.getElementById('home-automation-provider').value = data.provider;
+    document.getElementById('home-automation-pair').disabled = connection.configured;
+    document.getElementById('home-automation-disconnect').disabled = !connection.configured;
+    const link = document.getElementById('home-automation-reconfigure');
+    link.hidden = !connection.reconfigureUrl;
+    if (connection.reconfigureUrl) link.href = connection.reconfigureUrl;
+    else link.removeAttribute('href');
+  }
+
+  async function loadHomeAutomation() {
+    const message = document.getElementById('home-automation-connection-message');
+    try { showHomeAutomation(await homeAutomationRequest()); }
+    catch (error) { message.textContent = error.message; }
+  }
+  for (const [id, path, method, body] of [
+    ['home-automation-pair', '/pair', 'POST', () => ({
+      url: document.getElementById('home-automation-url').value.trim(),
+      code: document.getElementById('home-automation-pair-code').value.trim(),
+    })],
+    ['home-automation-refresh', '/refresh', 'POST', () => ({})],
+    ['home-automation-provider-save', '/provider', 'PUT', () => ({ provider: document.getElementById('home-automation-provider').value })],
+    ['home-automation-disconnect', '/pair', 'DELETE', () => ({})],
+  ]) {
+    document.getElementById(id).addEventListener('click', async event => {
+      if (id === 'home-automation-disconnect' && !window.confirm('Revoke the ATHENA Companion pairing? Existing legacy mappings and OpenClaw access are retained.')) return;
+      const button = event.currentTarget;
+      button.disabled = true;
+      const message = document.getElementById('home-automation-connection-message');
+      message.textContent = 'Working...';
+      try {
+        showHomeAutomation(await homeAutomationRequest(path, method, body()));
+        message.textContent = 'Home Automation configuration updated.';
+      } catch (error) { message.textContent = error.message; }
+      finally {
+        document.getElementById('home-automation-pair-code').value = '';
+        button.disabled = false;
+        await loadHomeAutomation();
+      }
+    });
+  }
+
   let widgetsLoaded = false;
   async function loadWidgets() {
     const list = document.getElementById('widgets-list');
@@ -3913,7 +4013,7 @@
       if (clearHomeAssistantMcpToken) clearHomeAssistantMcpToken.checked = false;
       widgetsLoaded = true;
       saveButton.disabled = false;
-      document.getElementById('save-home-automation-btn').disabled = !moduleInstalled('home-automation');
+      document.getElementById('save-home-automation-btn').disabled = !productModuleStates['home-automation']?.enabled;
     } catch (error) {
       list.innerHTML = '<p class="status-msg error">Unable to load the widget catalogue.</p>';
       homeList.textContent = 'Unable to load Home Automation settings: ' + error.message;
