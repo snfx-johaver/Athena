@@ -342,9 +342,10 @@ async function runKeeperExtensionAcceptance(pool) {
         await cleanup.query('BEGIN');
         for (const table of tables) await cleanup.query(`ALTER TABLE "${graph}"."${table.relname}" SET SCHEMA "${oldSchema}"`);
         for (const sequence of sequences) await cleanup.query(`ALTER SEQUENCE "${graph}"."${sequence.relname}" SET SCHEMA "${oldSchema}"`);
+        // Release the temporary namespace from AGE before dropping its empty schema.
+        await cleanup.query('UPDATE ag_catalog.ag_graph SET namespace=$2::regnamespace WHERE name=$1', [graph, oldSchema]);
         await cleanup.query(`DROP SCHEMA "${graph}"`);
         await cleanup.query(`ALTER SCHEMA "${oldSchema}" RENAME TO "${graph}"`);
-        await cleanup.query('UPDATE ag_catalog.ag_graph SET namespace=$1::regnamespace WHERE name=$1', [graph]);
         await cleanup.query('COMMIT');
       } catch (error) {
         await cleanup.query('ROLLBACK');
