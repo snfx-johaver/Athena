@@ -1626,7 +1626,7 @@ async function main() {
     assert.notStrictEqual(near.y, far.y);
     state.routing.mode = 'flat';
     assert.strictEqual(api.routingPoint({ x: 1000, y: 1000, z: 500 }).scale, 1);
-    assert.match(api.routingShell(), /<dialog class="arch-component-dialog" aria-labelledby="arch-component-title"/);
+    assert.match(api.routingShell(), /<dialog class="arch-component-dialog frost-dialog" aria-labelledby="arch-component-title"/);
     assert.match(api.routingShell(), /data-routing-close/);
     assert.match(api.routingShell(), /aria-label="Inspect a system component"/);
   });

@@ -195,7 +195,11 @@ check('Frost keeps safe areas and usable controls on phones', () => {
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*height:\s*100%[^}]*min-height:\s*0/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-main\s*\{[^}]*scroll-snap-stop:\s*always/);
   assert.match(frost, /\.frost-cc-active \.frost-search-toggle,[^]*?\.frost-cc-active \.frost-panel > \.frost-close-btn\s*\{[^}]*min-height:\s*44px/);
-  assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-catalog\s*\{[^}]*width:\s*100%[^}]*max-height:\s*100dvh/);
+  assert.match(frostJs, /catalogDialog\.className = 'frost-cc-catalog frost-dialog'/);
+  assert.match(frostJs, /catalogBody\.className = 'frost-dialog-body'/);
+  const dialogs = read('public/ui/styles/frost-dialog.css');
+  assert.match(dialogs, /@media \(max-width: 40rem\)[^]*?:is\(dialog, \.frost-dialog\)\s*\{[^}]*width:\s*calc\(100vw - 1rem\)[^}]*max-height:\s*calc\(100dvh - 1rem\)/);
+  assert.match(dialogs, /\.frost-dialog-body\s*\{[^}]*min-height:\s*0[^}]*overflow:\s*auto/);
   assert.match(frost, /@media \(max-width: 560px\)[^]*?\.frost-cc-catalog-item\s*\{[^}]*grid-template-columns:\s*1fr/);
   assert.match(frostJs, /aria-keyshortcuts', 'Alt\+ArrowUp Alt\+ArrowDown Alt\+ArrowLeft Alt\+ArrowRight'/);
   assert.match(frostJs, /Use Alt\+arrow keys to move it without a mouse/);
