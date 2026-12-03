@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.93.2](https://github.com/snfx-johaver/Athena/compare/v5.93.1...v5.93.2) (2026-12-03)
+
+
+### Fixed
+
+* reconcile Signal sent-sync and AGE values ([#512](https://github.com/snfx-johaver/Athena/issues/512)) ([b8160b4](https://github.com/snfx-johaver/Athena/commit/b8160b47cc9142f27cca7eab38b2222b90ce1d46))
+
 ## [5.93.1](https://github.com/snfx-johaver/Athena/compare/v5.93.0...v5.93.1) (2026-12-03)
 
 
