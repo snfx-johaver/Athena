@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.92.0](https://github.com/snfx-johaver/Athena/compare/v5.91.0...v5.92.0) (2026-12-03)
+
+
+### Added
+
+* **communication:** add qualified messaging corpus acquisition ([#502](https://github.com/snfx-johaver/Athena/issues/502)) ([d07bd0e](https://github.com/snfx-johaver/Athena/commit/d07bd0e0520f2dc8580acbeaf04855d1b7ec0228))
+
 ## [5.91.0](https://github.com/snfx-johaver/Athena/compare/v5.90.0...v5.91.0) (2026-12-03)
 
 
