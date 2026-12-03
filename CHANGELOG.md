@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.96.0](https://github.com/snfx-johaver/Athena/compare/v5.95.7...v5.96.0) (2026-12-03)
+
+
+### Added
+
+* **ui:** align HA widgets, dialogs and session lifecycle ([#525](https://github.com/snfx-johaver/Athena/issues/525)) ([06158a8](https://github.com/snfx-johaver/Athena/commit/06158a86a672f47addb2efd2328acddf71bd9587))
+
+
+### Fixed
+
+* **ui:** preserve shared dialog readability contracts ([#526](https://github.com/snfx-johaver/Athena/issues/526)) ([bb33aa0](https://github.com/snfx-johaver/Athena/commit/bb33aa07d1d6a733a343d0265e42b29cdd713db8))
+
 ## [5.95.7](https://github.com/snfx-johaver/Athena/compare/v5.95.6...v5.95.7) (2026-12-03)
 
 
