@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.93.1](https://github.com/snfx-johaver/Athena/compare/v5.93.0...v5.93.1) (2026-12-03)
+
+
+### Fixed
+
+* avoid reserved count alias in graph explorer ([#511](https://github.com/snfx-johaver/Athena/issues/511)) ([267016a](https://github.com/snfx-johaver/Athena/commit/267016a6fdc486006fb1d026d07eba32cb9fcab6))
+
 ## [5.93.0](https://github.com/snfx-johaver/Athena/compare/v5.92.0...v5.93.0) (2026-12-03)
 
 
