@@ -70,6 +70,9 @@ async function main() {
   scene.capabilities[0] = { ...scene.capabilities[0], kind: 'light.scene', controls: [{ action: 'activate_scene', parameters: {} }] };
   assert.equal(validateAction(request('activate_scene'), projectSnapshot(scene, now), now).action, 'activate_scene');
   const home = fixture();
+  home.groups.home = [light.id];
+  assert.equal(homeSummary(projectSnapshot(home, now)).badges[0].kind, 'light.member',
+    'opaque Home badges retain semantic kind for detail-widget navigation');
   home.capabilities.push({ ...structuredClone(light), id: 'opaque-temperature', kind: 'environment.temperature',
     state: null, unit: '°C', controls: [], attributes: {} });
   home.capabilities.push({ ...structuredClone(light), id: 'opaque-alarm', kind: 'security.alarm',
