@@ -27,8 +27,6 @@
   transform: rotate(-90deg); transform-origin: center; transition: stroke-dashoffset 1.1s ease;
 }
 .frost-infra-value { font-size: max(var(--site-min-font-size), .78rem); font-variant-numeric: tabular-nums; }
-.frost-infra-history { width: 100%; height: 18px; color: var(--accent); }
-.frost-infra-history path { stroke: currentColor; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
 .frost-infra-resource[data-available="false"] { opacity: .5; }
 .frost-infra-status { display: flex; justify-content: space-between; gap: 6px; }
 .frost-infra-status:empty { display: none; }

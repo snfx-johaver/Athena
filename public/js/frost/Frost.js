@@ -1,7 +1,7 @@
 import { assistantText } from './identity.js?v=4';
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=6';
 import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=1';
-import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=2';
+import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=3';
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
 import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=21';
 import { createMediaWidget } from './mediaWidgets.js?v=7';
@@ -15,7 +15,7 @@ import { resizeIcon } from './resizeIcon.js?v=2';
 import { createDockedResize } from './dockedResize.js?v=1';
 import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=7';
 import { initializeVisualMode } from './visualMode.js?v=1';
-import { createInfrastructureRenderer } from './infrastructureWidget.js?v=1';
+import { createInfrastructureRenderer } from './infrastructureWidget.js?v=2';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=10';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=8';
 import { createVisualWidgets } from './visualWidgets.js?v=27';

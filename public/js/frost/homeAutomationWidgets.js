@@ -268,12 +268,12 @@
     return Array.isArray(value) && value.length === 3 && value.every(channel => finite(channel) && channel >= 0 && channel <= 255)
       ? '#' + value.map(channel => Math.round(channel).toString(16).padStart(2, '0')).join('') : '#ffffff';
   }
-  function lightControls(capability, config, revision, parentUnavailable = false) {
+  function lightControls(capability, config, revision, parentUnavailable = false, title) {
     const attrs = capability.attributes || {}, off = capability.state === 'off';
     const disabled = parentUnavailable || Boolean(health(capability));
-    let html = `<div class="frost-ha-light-switches">${actionButton(capability, 'turn_on', 'On', revision, disabled)}${actionButton(capability, 'turn_off', 'Off', revision, disabled)}</div>`;
+    let html = `<div class="frost-ha-light-control-header">${title === undefined ? '' : heading(title)}<div class="frost-ha-light-switches">${actionButton(capability, 'turn_on', 'On', revision, disabled)}${actionButton(capability, 'turn_off', 'Off', revision, disabled)}</div></div>`;
     const sliders = [];
-    if (off && (config.collapsibleControls || config.fullCollapseControls)) return html;
+    if (off && (config.collapsibleControls || config.fullCollapseControls)) return `<div class="frost-ha-light-controls">${html}</div>`;
     if (config.showBrightness && supported(capability, 'set_brightness')) {
       const raw = numeric(attrs.brightness), brightness = raw >= 0 && raw <= 255 ? raw : undefined;
       sliders.push(['brightness', 'Brightness', `<label class="frost-ha-slider">Brightness <output>${brightness === undefined ? 'Unavailable' : Math.round(brightness * 100 / 255) + '%'}</output><input type="range" min="0" max="255" step="1" value="${brightness === undefined ? 0 : brightness}" aria-label="${escape(capability.label)} brightness" ${controlData(capability, 'set_brightness', revision)}${disabled ? ' disabled' : ''}></label>`]);
@@ -317,11 +317,16 @@
       });
       const fullyCollapsed = light.state === 'off' && config.fullCollapseControls;
       const blocks = {
-        controls: lightControls(light, config, data?.revision),
-        members: !fullyCollapsed && config.showMembers && (members.length || missingMembers) ? `<details${config.membersExpanded ? ' open' : ''}><summary>Group members (${members.length})</summary>${missingMembers ? empty(`${missingMembers} referenced members unavailable. Coverage is partial.`) : ''}<div class="frost-ha-members" style="--ha-member-columns:${config.membersPerRow}">${members.map(member => `<article class="frost-ha-member" data-state="${escape(member.state)}"><strong>${escape(member.label)}</strong><span>${escape(displayValue(member))}</span>${lightControls(member, config, data?.revision, Boolean(health(light)))}</article>`).join('')}</div></details>` : '',
-        scenes: !fullyCollapsed && config.showScenes && scenes.length ? `<details><summary>Scenes (${scenes.length})</summary><div class="frost-ha-scenes">${scenes.map(scene => actionButton(scene, 'activate_scene', scene.label, data?.revision, Boolean(health(scene)))).join('')}</div></details>` : '',
+        controls: section => lightControls(light, config, data?.revision, false, section.label),
+        members: section => !fullyCollapsed && config.showMembers && (members.length || missingMembers) ? `<details data-ha-disclosure="members"${config.membersExpanded ? ' open' : ''}><summary class="frost-ha-disclosure-title">${escape(section.label)} (${members.length})</summary>${missingMembers ? empty(`${missingMembers} referenced members unavailable. Coverage is partial.`) : ''}<div class="frost-ha-members" style="--ha-member-columns:${config.membersPerRow}">${members.map(member => `<article class="frost-ha-member" data-state="${escape(member.state)}"><strong>${escape(member.label)}</strong><span>${escape(displayValue(member))}</span>${lightControls(member, config, data?.revision, Boolean(health(light)))}</article>`).join('')}</div></details>` : '',
+        scenes: section => !fullyCollapsed && config.showScenes && scenes.length ? `<details data-ha-disclosure="scenes"><summary class="frost-ha-disclosure-title">${escape(section.label)} (${scenes.length})</summary><div class="frost-ha-scenes">${scenes.map(scene => actionButton(scene, 'activate_scene', scene.label, data?.revision, Boolean(health(scene)))).join('')}</div></details>` : '',
       };
-      return `<article class="frost-ha-light" data-state="${escape(light.state)}"${tint}><header><span class="frost-ha-light-orb" aria-hidden="true"></span><div><h2>${escape(light.label || 'Lights')}</h2><p>${escape(health(light) || light.state || 'Unavailable')}${light.area?.label ? ' / ' + escape(light.area.label) : ''}</p></div></header>${sectionOrder('lights', config).map(section => sectionHtml(section, blocks[section.id])).join('')}</article>`;
+      const content = sectionOrder('lights', config).map(section => {
+        const block = blocks[section.id](section);
+        return block ? `<section class="frost-ha-section" data-section="${escape(section.id)}">${block}</section>` : '';
+      }).join('');
+      const status = `${health(light) || light.state || 'Unavailable'}${light.area?.label ? ' / ' + light.area.label : ''}`;
+      return `<details class="frost-ha-light" data-ha-light="${escape(light.id)}" data-state="${escape(light.state)}"${tint}><summary class="frost-ha-light-summary"><span class="frost-ha-light-orb" aria-hidden="true"></span><strong>${escape(light.label || 'Lights')}</strong><span class="frost-ha-light-status">${escape(status)}</span></summary>${content}</details>`;
     }).join('');
     return shell('lights', config, body || empty('No exposed lights. Select lights in the Home Assistant Companion integration.'));
   }
@@ -434,11 +439,26 @@
     }
     return [...vehicles.values()];
   }
+  function vehicleLabelPrefix(vehicle) {
+    if (vehicle.id === 'default' || vehicle.label === 'Vehicle') return 0;
+    const named = vehicle.capabilities.filter(item => text(item.label));
+    if (new Set(named.map(role)).size < 3) return 0;
+    const words = named.map(item => text(item.label).split(/\s+/));
+    let length = 0;
+    while (words.every(parts => parts.length > length + 1
+      && parts[length].toLowerCase() === words[0][length].toLowerCase())) length++;
+    if (!length) return 0;
+    const prefix = words[0].slice(0, length).join(' ');
+    const friendlyName = vehicle.label.toLowerCase();
+    const matchesVehicle = friendlyName === prefix.toLowerCase() || friendlyName.startsWith(prefix.toLowerCase() + ' ');
+    const looksLikeIdentifier = /[\d_-]/.test(prefix) || prefix.toUpperCase() === prefix && prefix.toLowerCase() !== prefix;
+    return matchesVehicle || looksLikeIdentifier ? length : 0;
+  }
   function indicatorHtml(capability) {
     const icon = text(capability.icon || capability.attributes?.icon);
     const number = numeric(capability.state), max = capability.maxValue || 100;
     const gauge = number !== undefined && number >= 0 && number <= max && !health(capability);
-    return `<div class="frost-ha-indicator" data-presentation="${escape(capability.presentation || 'state')}">${capability.showIcon !== false ? iconHtml(icon || role(capability)) : ''}<dt${capability.showName === false ? ' class="frost-ha-sr-only"' : ''}>${escape(capability.label || capability.kind.replace('vehicle.', '').replace(/_/g, ' '))}</dt><dd${capability.showState === false ? ' class="frost-ha-sr-only"' : ''}>${escape(displayValue(capability))}</dd>${gauge && capability.presentation === 'bar' ? `<meter min="0" max="${max}" value="${number}" aria-label="${escape(capability.label)}"></meter>${capability.targetValue !== undefined ? `<span class="frost-ha-charge-target">Target ${capability.targetValue}%</span>` : ''}` : ''}</div>`;
+    return `<div class="frost-ha-indicator" data-presentation="${escape(capability.presentation || 'state')}"><dt class="frost-ha-indicator-heading">${capability.showIcon !== false ? iconHtml(icon || role(capability)) : ''}<span${capability.showName === false ? ' class="frost-ha-sr-only"' : ''}>${escape(capability.label || capability.kind.replace('vehicle.', '').replace(/_/g, ' '))}</span></dt><dd${capability.showState === false ? ' class="frost-ha-sr-only"' : ''}>${escape(displayValue(capability))}</dd>${gauge && capability.presentation === 'bar' ? `<meter min="0" max="${max}" value="${number}" aria-label="${escape(capability.label)}"></meter>${capability.targetValue !== undefined ? `<span class="frost-ha-charge-target">Target ${capability.targetValue}%</span>` : ''}` : ''}</div>`;
   }
   function iconHtml(name) {
     const paths = {
@@ -501,7 +521,9 @@
     let vehicles = vehicleModels(data);
     if (config.vehicleId) vehicles = vehicles.filter(item => item.id === config.vehicleId);
     const body = vehicles.map(vehicle => {
-      const visible = vehicle.capabilities.filter(item => config.unavailable !== 'hide' || !health(item));
+      const prefix = vehicleLabelPrefix(vehicle);
+      const visible = vehicle.capabilities.filter(item => config.unavailable !== 'hide' || !health(item))
+        .map(item => prefix && text(item.label) ? { ...item, label: text(item.label).split(/\s+/).slice(prefix).join(' ') } : item);
       const range = config.rangeItems.length ? visible.filter(item => config.rangeItems.some(setting => setting.id === item.id))
         : visible.filter(item => ['vehicle.battery', 'vehicle.range', 'vehicle.charging', 'vehicle.charging_power', 'vehicle.charging_time', 'vehicle.plugged_in'].includes(role(item)));
       let indicators = visible.filter(item => role(item) !== 'vehicle.location' && !['vehicle.image', 'vehicle.button'].includes(role(item)));
@@ -638,8 +660,21 @@
     }
     cleanup.render = html => {
       if (destroyed) return;
+      const disclosures = new Map([...root.querySelectorAll('[data-ha-light]')].map(light => [light.dataset.haLight, {
+        open: light.open,
+        sections: new Map([...light.querySelectorAll('[data-ha-disclosure]')]
+          .map(section => [section.dataset.haDisclosure, section.open])),
+      }]));
       const staging = root.ownerDocument.createElement('div');
       staging.innerHTML = String(html);
+      for (const light of staging.querySelectorAll('[data-ha-light]')) {
+        const previous = disclosures.get(light.dataset.haLight);
+        if (!previous) continue;
+        light.open = previous.open;
+        for (const section of light.querySelectorAll('[data-ha-disclosure]')) {
+          if (previous.sections.has(section.dataset.haDisclosure)) section.open = previous.sections.get(section.dataset.haDisclosure);
+        }
+      }
       for (const [id, entry] of maps) {
         const target = [...staging.querySelectorAll('[data-ha-map]')].find(item => item.dataset.haMap === id);
         const placeholder = target?.parentElement?.querySelector('.frost-ha-map');

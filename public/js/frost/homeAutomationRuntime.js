@@ -1,6 +1,6 @@
 import './homeAutomationConfig.js?v=1';
 import './homeSecurityModel.js?v=1';
-import './homeAutomationWidgets.js?v=2';
+import './homeAutomationWidgets.js?v=3';
 import { mountControlWidget } from './controlWidgets.js?v=17';
 
 export function createHomeAutomationSource({ fetcher = (...args) => fetch(...args) } = {}) {
@@ -229,8 +229,8 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
     legacy?.destroy();
     legacy = null;
   }
-  function render(target = body, value = config, preview = false, preserveMap = false) {
-    const retainBinding = !preview && preserveMap && kind === 'car' && typeof unbind?.render === 'function';
+  function render(target = body, value = config, preview = false, preserveState = false) {
+    const retainBinding = !preview && preserveState && ['lights', 'car'].includes(kind) && typeof unbind?.render === 'function';
     if (!preview && !retainBinding) { unbind?.(); unbind = null; stopLegacy(); }
     if (!retainBinding) target.replaceChildren();
     const ids = latest?.groups?.[kind === 'car' ? 'vehicles' : kind] || [];

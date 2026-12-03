@@ -204,7 +204,7 @@ test('Dream Wall reuses exact, complete native device evidence and excludes sens
   assert.throws(() => nativeDevice(receipt, id, now), /evidence/);
 });
 
-test('device DOM preserves names and rings, records only actual samples and warns before leaving for an updater', () => {
+test('device DOM preserves animated rings without history lines and warns before leaving for an updater', () => {
   const dom = fixtureDom();
   const { createInfrastructureRenderer, safeConsoleUrl } = browser(dom.document);
   const root = dom.document.createElement('div');
@@ -219,15 +219,13 @@ test('device DOM preserves names and rings, records only actual samples and warn
   assert.match(root.textContent, /ArchiveUnraid/);
   const ring = root.querySelector('[class="frost-infra-arc"]');
   assert.equal(ring.style.strokeDashoffset, '100');
-  const history = root.querySelector('[class="frost-infra-history"]').querySelector('path');
-  assert.equal(history.getAttribute('d'), '', 'One reading is not a fabricated history');
+  assert.equal(root.querySelector('.frost-infra-history'), null);
   render({ devices: [first] });
   assert.equal(attachments, 1, 'A refresh must not reattach the card and cancel its CSS transitions');
   assert.equal(root.querySelector('[class="frost-infra-arc"]'), ring, 'Existing ring nodes interpolate between measured values');
-  assert.equal(history.getAttribute('d'), '');
   render({ devices: [{ ...first, cpuPercent: 20, checkedAt: new Date(now + 1000).toISOString() }] });
   assert.equal(ring.style.strokeDashoffset, '80');
-  assert.match(history.getAttribute('d'), /^M0,21 L100,17$/);
+  assert.equal(root.querySelector('.frost-infra-history'), null);
   const update = root.querySelector('.frost-infra-update');
   update.fire('click');
   const dialog = dom.document.body.querySelector('dialog');

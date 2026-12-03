@@ -265,3 +265,34 @@ test('live Car polls reuse the map binding, while configuration and stop fully c
   widget.stop();
   assert.equal(cleanups, 2);
 });
+
+test('live Lights polls retain the disclosure binding until the widget stops', t => {
+  const dom = fixtureDom();
+  const previous = globalThis.FrostHomeAutomationWidgets;
+  t.after(() => { globalThis.FrostHomeAutomationWidgets = previous; });
+  let listener, binds = 0, updates = 0, cleanups = 0;
+  globalThis.FrostHomeAutomationWidgets = {
+    renderLights: () => '<p>Light reading</p>',
+    sectionsFor: () => [],
+    normalizeConfig: (_kind, value) => value,
+    bind() {
+      binds++;
+      const cleanup = () => { cleanups++; };
+      cleanup.render = () => { updates++; };
+      return cleanup;
+    },
+  };
+  const { createHomeAutomationDomainWidget } = dom.load('homeAutomationRuntime.js', ['createHomeAutomationDomainWidget']);
+  const widget = createHomeAutomationDomainWidget('lights', { source: {
+    subscribe(callback) { listener = callback; return () => {}; },
+  } });
+  widget.start();
+  const snapshot = { capabilities: [], groups: { lights: ['light'] } };
+  listener(snapshot);
+  listener(snapshot);
+  assert.equal(binds, 1);
+  assert.equal(updates, 1);
+  assert.equal(cleanups, 0);
+  widget.stop();
+  assert.equal(cleanups, 1);
+});

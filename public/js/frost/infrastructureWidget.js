@@ -67,28 +67,13 @@ function resource(label) {
   const dial = node('div', 'frost-infra-dial');
   graph.append(track, arc);
   dial.append(graph, value);
-  const history = svg('svg', { viewBox: '0 0 100 22', preserveAspectRatio: 'none', 'aria-hidden': 'true',
-    class: 'frost-infra-history' });
-  const line = svg('path', { fill: 'none' });
-  history.append(line);
-  root.append(dial, node('span', 'frost-infra-label', label), history);
-  const samples = [];
-  let lastAt = null;
+  root.append(dial, node('span', 'frost-infra-label', label));
   return { root, update(raw, at) {
     const measured = typeof raw === 'number' && Number.isFinite(raw) && raw >= 0 && raw <= 100 && Boolean(at);
     root.dataset.available = String(measured);
     root.setAttribute('aria-label', measured ? `${label}: ${Math.round(raw)}%` : `${label}: unavailable`);
     value.textContent = measured ? `${Math.round(raw)}` : '\u2014';
     arc.style.strokeDashoffset = String(measured ? 100 - raw : 100);
-    if (!measured) { samples.length = 0; lastAt = null; }
-    else if (at !== lastAt) {
-      samples.push(raw);
-      if (samples.length > 24) samples.shift();
-      lastAt = at;
-    }
-    line.setAttribute('d', samples.length < 2 ? '' : samples.map((sample, index) =>
-      `${index ? 'L' : 'M'}${index / (samples.length - 1) * 100},${21 - sample / 100 * 20}`).join(' '));
-    history.setAttribute('aria-label', `${label}: last ${samples.length} observed readings`);
   } };
 }
 

@@ -154,7 +154,7 @@ complete-household verdict; missing values are not zero, off or secure.
 | Surface | Presentation and limits |
 | --- | --- |
 | **Home** | Compact exposed household overview and shortcuts, not a second automation dashboard |
-| **Lights** | Areas/groups, direct members and associated/selected scenes; on/off, brightness, RGB and kelvin where explicitly supported; labels/order, expansion, density, visibility and unavailable handling |
+| **Lights** | Areas/groups collapsed to single-line cards by default; direct members and associated/selected scenes expand within each card; on/off, brightness, RGB and kelvin where explicitly supported; labels/order, density, visibility and unavailable handling |
 | **Energy** | Graphics-first live boundary flows; unit conversion, confirmed grid/battery signs, measured versus explicitly calculated home power, absent equipment, freshness and balance warnings |
 | **Car** | Generic multiple vehicles; compact/advanced views; Indicators, Vehicle range, Images, Map, Buttons and Layout; ordered/visible sections and items; no invented vehicle commands |
 | **Home Security** | Overview, Alarm, Locks, Openings, Motion, Camera privacy, Actions and Layout; unknown coverage and indoor/outdoor motion remain distinct |

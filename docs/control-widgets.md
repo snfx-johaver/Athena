@@ -98,9 +98,7 @@ one-click installation. Review and start the update in the vendor UI.
 An unknown/current indicator can open that same page to check manually.
 Without a console URL, the control is disabled.
 
-Rings interpolate actual readings. Tiny histories contain only distinct
-observations received while the widget is mounted, at most 24 per metric;
-there is no fabricated waveform. Missing/stale readings stay unavailable.
+Rings interpolate actual readings. Missing/stale readings stay unavailable.
 Eco and reduced-motion are static; Balanced interpolates gently; Cinematic
 uses longer interpolation and a more prominent update beacon. Animation does
 not represent device work, update progress or network traffic.
