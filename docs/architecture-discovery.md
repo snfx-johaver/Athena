@@ -234,6 +234,13 @@ inventory. Missing counts are null, not zero.
 | Home Assistant API | Uses the existing configured read-only telemetry transport and `ha_get_system_health`. Requires both successful tool transport and a valid `success: true` body. Neither legacy hub membership nor native caller admission is inferred. |
 | Unraid metrics | Reads the existing authenticated metrics endpoint and validates all three resource percentages. A reporting metrics worker is not an overall host, disk-integrity or backup-health verdict. |
 
+Home Assistant's full health read awaits integration checks, including external
+reachability checks that can take five seconds to fail. Its tool call has a
+20-second deadline and its complete collection, including the four-second MCP
+catalogue read, has a 25-second deadline. Other health sources retain their
+eight-second collection deadline. A successful HA response proves API
+reachability, not that every integration or external service is healthy.
+
 Catalogue container tiles consume a fresh Portainer observation only when the
 exact container name is unique across authorized endpoints. Duplicate names are
 not joined by array order or inferred placement. The chip says **running** (or
