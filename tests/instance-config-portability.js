@@ -44,7 +44,7 @@ function node() {
     addEventListener(name, handler) { this.listeners[name] = handler; },
     setAttribute(name, value) { this[name] = value; },
     removeAttribute(name) { delete this[name]; },
-    replaceChildren() { this.childNodes = []; },
+    replaceChildren(...children) { this.childNodes = children; },
     appendChild(child) { this.childNodes.push(child); },
     append(...children) { this.childNodes.push(...children); },
     querySelectorAll() { return []; },
