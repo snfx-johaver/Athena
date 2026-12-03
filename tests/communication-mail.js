@@ -112,6 +112,74 @@ test('Graph paged folder/messages reads bind continuations to exact account, fil
   assert.equal(requests.length, 2);
 });
 
+test('Graph personal inbox queries omit unsupported sensitivity while preserving filters and status metadata', async () => {
+  const calls = [];
+  const providers = createMailProviders({ fetchImpl: async url => {
+    const query = new URL(url).searchParams;
+    calls.push(query);
+    if (query.get('$select').split(',').includes('sensitivity')) {
+      return json({ error: { code: 'RequestBroker--ParseUri' } }, 400);
+    }
+    return json({ value: [{ id: 'm1', isRead: false, importance: 'high', flag: { flagStatus: 'flagged' } }] });
+  } });
+  for (const options of [{ sort: 'newest' }, { sort: 'oldest' }, { sort: 'newest', unread: true },
+    { query: 'project', sort: 'newest' }]) {
+    const result = await providers.microsoft.execute(mailInput('list', { folderId: 'inbox', ...options }), account, context);
+    assert.equal(result.messages[0].importance, 'high');
+    assert.equal(result.messages[0].flagged, true);
+  }
+  assert.equal(calls[0].get('$orderby'), 'receivedDateTime desc');
+  assert.equal(calls[1].get('$orderby'), 'receivedDateTime asc');
+  assert.equal(calls[2].get('$filter'), 'isRead eq false');
+  assert.equal(calls[3].get('$search'), '"project"');
+  assert.equal(calls[3].has('$orderby'), false);
+  assert.ok(calls.every(query => query.get('$expand').includes('Integer 0x1081')));
+});
+
+test('Graph accepts equivalent OData folder-key continuations without changing provider pagination', async () => {
+  for (const operation of ['list', 'folders']) {
+    const calls = [], folderId = "folder'quoted=+";
+    const suffix = operation === 'list' ? 'messages' : 'childFolders';
+    const next = "https://graph.microsoft.com/v1.0/me/mailFolders('folder''quoted%3D%2B')/" + suffix + '?$skiptoken=opaque';
+    const providers = createMailProviders({ fetchImpl: async url => {
+      calls.push(url);
+      return json({ value: operation === 'list' ? [{ id: 'm1' }] : [{ id: 'f1', displayName: 'Child' }],
+        ...(calls.length === 1 ? { '@odata.nextLink': next } : {}) });
+    } });
+    const input = mailInput(operation, { folderId });
+    const first = await providers.microsoft.execute(input, account, context);
+    const second = await providers.microsoft.execute({ ...input, cursor: first.nextCursor }, account, context);
+    assert.equal(calls[1], next);
+    assert.equal(second.nextCursor, null);
+    assert.equal(second[operation === 'list' ? 'messages' : 'folders'].length, 1);
+    await assert.rejects(providers.microsoft.execute({ ...input, folderId: 'different', cursor: first.nextCursor }, account, context),
+      { code: 'invalid-mail-cursor' });
+    assert.equal(calls.length, 2);
+  }
+});
+
+test('Graph rejects next links outside the exact account folder and collection', async () => {
+  const root = 'https://graph.microsoft.com/v1.0/me/';
+  for (const next of [
+    root + "mailFolders('other')/messages?$skiptoken=opaque",
+    root + "mailFolders('inbox')/childFolders?$skiptoken=opaque",
+    root + "mailFolders('inbox')/messages/other",
+    root + "mailFolders('inbox')/messages#fragment",
+    'https://outside.invalid/v1.0/me/mailFolders/inbox/messages',
+    'https://graph.microsoft.com/v1.0/users/other/messages',
+    { url: root + 'messages' },
+  ]) {
+    let calls = 0;
+    const providers = createMailProviders({ fetchImpl: async () => {
+      calls++;
+      return json({ value: [], '@odata.nextLink': next });
+    } });
+    await assert.rejects(providers.microsoft.execute(mailInput('list', { folderId: 'inbox' }), account, context),
+      { code: 'invalid-mail-provider-response' });
+    assert.equal(calls, 1);
+  }
+});
+
 test('Graph sends exactly reviewed recipient/body/attachment JSON once and never follows attachment redirects', async () => {
   const requests = [];
   const providers = createMailProviders({ fetchImpl: async (url, init) => {
