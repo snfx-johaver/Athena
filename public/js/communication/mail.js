@@ -1,5 +1,5 @@
 import { widgetIcon, widgetIconButton } from '../frost/widgetIcons.js?v=6';
-import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=2';
+import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=3';
 import { providerIcon } from './providerIcon.js?v=1';
 
 const MAX_FILES = 2 * 1024 * 1024;
@@ -155,8 +155,12 @@ export function createMailView(options = {}) {
   const composeWindow = enhanceFrostDialog(composer, { title: 'Compose email', content: composeBody,
     close: () => closeOverlay(), closeLabel: 'Close compose', document: doc });
   composer.addEventListener('cancel', event => { event.preventDefault(); closeOverlay(); });
-  const popup = node('section', 'communication-mail-popup');
+  const popup = node('dialog', 'communication-mail-popup');
   popup.setAttribute('role', 'dialog'); popup.setAttribute('aria-modal', 'true'); popup.hidden = true;
+  const popupBody = node('div');
+  const popupWindow = enhanceFrostDialog(popup, { title: 'Mail settings', content: popupBody,
+    close: closePopup, document: doc });
+  popup.addEventListener('cancel', event => { event.preventDefault(); closePopup(); });
   element.append(top, status, content, backdrop, composer, popup);
 
   let active = false, busy = false, generation = 0;
@@ -221,27 +225,22 @@ export function createMailView(options = {}) {
       : account?.provider !== 'apple' || [...knownFolders.values()].some(folder => folder.role === 'trash') ? 'TRASH' : '';
   }
   function closePopup() {
-    popup.hidden = true; popup.replaceChildren(); element.classList.remove('has-mail-popup');
+    if (popup.open) popup.close();
+    popup.hidden = true; popupBody.replaceChildren(); element.classList.remove('has-mail-popup');
     backdrop.hidden = !element.classList.contains('reading-open') && composer.hidden;
     popupAnchor?.focus(); popupAnchor = null;
   }
   function showPopup(title, anchor, invitation = false) {
     popup.classList.toggle('communication-mail-invitation', invitation);
     popupAnchor = anchor || doc.activeElement;
-    popup.replaceChildren();
+    popupBody.replaceChildren();
     popup.setAttribute('aria-label', title); popup.hidden = false;
-    const heading = node('header', 'communication-mail-popup-heading');
-    heading.append(node('h3', '', title), button('Close ' + title, closePopup, 'close'));
-    popup.append(heading); element.classList.add('has-mail-popup'); backdrop.hidden = false;
-    popup.style.left = ''; popup.style.top = ''; popup.style.right = ''; popup.style.maxHeight = '';
-    if (anchor?.getBoundingClientRect && element.getBoundingClientRect) {
-      const bounds = element.getBoundingClientRect(), target = anchor.getBoundingClientRect();
-      popup.style.left = Math.max(8, Math.min(target.right - bounds.left + 4, bounds.width - popup.getBoundingClientRect().width - 8)) + 'px';
-      const top = Math.max(8, Math.min(target.top - bounds.top, bounds.height - 360));
-      popup.style.top = top + 'px'; popup.style.maxHeight = Math.max(120, bounds.height - top - 8) + 'px';
-      popup.style.right = 'auto';
-    }
-    heading.querySelector('button').focus();
+    popupWindow.setTitle(title);
+    popupWindow.closeButton.setAttribute('aria-label', 'Close ' + title);
+    popupWindow.closeButton.title = 'Close ' + title;
+    element.classList.add('has-mail-popup'); backdrop.hidden = false;
+    if (!popup.open) popupWindow.show();
+    popupWindow.closeButton.focus();
   }
   function chooseDestination(title, action, exclude = '') {
     showPopup(title);
@@ -251,11 +250,11 @@ export function createMailView(options = {}) {
       if (folder.canMoveTo === false || folder.id === exclude || folder.id === folderId && !exclude) continue;
       const option = node('option', '', folder.name); option.value = folder.id; picker.append(option);
     }
-    popup.append(picker, button('Move', () => {
+    popupBody.append(picker, button('Move', () => {
       if (!picker.value) { notice('Choose a destination folder.', true); return; }
       const destination = picker.value; closePopup(); action(destination);
     }, 'folder'));
-    popup.append(node('p', 'communication-mail-safety', 'Expand folders in the sidebar to load additional destinations.'));
+    popupBody.append(node('p', 'communication-mail-safety', 'Expand folders in the sidebar to load additional destinations.'));
     picker.focus();
   }
   function folderEditor(operation, folder) {
@@ -271,7 +270,7 @@ export function createMailView(options = {}) {
       const value = name.value.trim(); closePopup();
       void run(current => changeFolder({ operation, ...(folder ? { folderId: folder.id } : {}), name: value }, current));
     });
-    popup.append(form); name.focus();
+    popupBody.append(form); name.focus();
   }
   async function changeFolder(input, current) {
     const result = await accountRequest(input);
@@ -367,7 +366,7 @@ export function createMailView(options = {}) {
     const counts = [];
     if (Number.isInteger(folder.total)) counts.push(`${folder.total} items`);
     if (Number.isInteger(folder.unread)) counts.push(`${folder.unread} unread`);
-    if (counts.length) popup.append(node('p', 'communication-mail-safety', counts.join(' · ')));
+    if (counts.length) popupBody.append(node('p', 'communication-mail-safety', counts.join(' · ')));
     const actions = node('div', 'communication-mail-menu');
     const item = (label, icon, action) => {
       const control = button(label, action, icon); control.append(node('span', '', label)); actions.append(control);
@@ -425,7 +424,7 @@ export function createMailView(options = {}) {
       parent.replaceChildren(...siblings, ...[...parent.children].filter(child => !siblings.includes(child)));
       savePreferences(); closePopup();
     });
-    popup.append(actions);
+    popupBody.append(actions);
     const colorLabel = node('label', '', 'Folder color'), color = node('select');
     color.setAttribute('aria-label', 'Folder color');
     for (const value of ['default', 'blue', 'green', 'amber', 'rose', 'violet']) {
@@ -440,7 +439,7 @@ export function createMailView(options = {}) {
     }
     counter.value = folderPreference(folder).count || 'unread';
     counter.addEventListener('change', () => update({ count: counter.value })); countLabel.append(counter);
-    popup.append(colorLabel, countLabel, node('p', 'communication-mail-safety', 'Colors, favorites and count display are saved in this browser. Counts appear when supplied by the provider.'));
+    popupBody.append(colorLabel, countLabel, node('p', 'communication-mail-safety', 'Colors, favorites and count display are saved in this browser. Counts appear when supplied by the provider.'));
   }
   async function folderMessages(folder, operation, current) {
     const found = [], seen = new Set();
@@ -572,15 +571,15 @@ export function createMailView(options = {}) {
         if (!Number.isFinite(value) || value < 80 || value > 800) { notice('Column widths must be between 80 and 800 pixels.', true); return; }
         preferences.widths[column.key] = value; savePreferences(); renderRows(); lock();
       });
-      label.append(visible, node('span', '', column.label), width); popup.append(label);
+      label.append(visible, node('span', '', column.label), width); popupBody.append(label);
     }
     for (const [key, title] of [['groupDates', 'Group received dates'], ['compact', 'Compact rows'], ['readingPane', 'Show reading pane beside list']]) {
       const label = node('label', 'communication-mail-setting'), input = node('input'); input.type = 'checkbox';
       input.checked = preferences[key]; input.setAttribute('aria-label', title);
       input.addEventListener('change', () => { preferences[key] = input.checked; savePreferences(); renderRows(); lock(); });
-      label.append(input, node('span', '', title)); popup.append(label);
+      label.append(input, node('span', '', title)); popupBody.append(label);
     }
-    popup.append(button('Reset mail list settings', () => {
+    popupBody.append(button('Reset mail list settings', () => {
       const { folders, pins } = preferences; preferences = { ...defaultPreferences(), folders, pins };
       savePreferences(); renderRows(); showListSettings(); lock();
     }, 'refresh'), node('p', 'communication-mail-safety',
@@ -802,7 +801,7 @@ export function createMailView(options = {}) {
       if (!current()) return;
       const invitation = result.invitation;
       showPopup('RSVP · ' + invitation.subject, anchor, true);
-      popup.append(node('p', '', new Date(invitation.start).toLocaleString() + ' – ' + new Date(invitation.end).toLocaleTimeString()),
+      popupBody.append(node('p', '', new Date(invitation.start).toLocaleString() + ' – ' + new Date(invitation.end).toLocaleTimeString()),
         node('p', '', invitation.location), node('p', 'communication-mail-safety', 'Response: ' + invitation.response));
       const agenda = node('div', 'communication-mail-agenda');
       agenda.append(node('h4', '', 'Agenda · ' + new Date(invitation.start).toLocaleDateString()));
@@ -819,7 +818,7 @@ export function createMailView(options = {}) {
         agenda.append(item);
       }
       if (!events.length) agenda.append(node('p', '', 'No events on your default calendar for this day.'));
-      popup.append(agenda);
+      popupBody.append(agenda);
       if (invitation.canRespond && capabilities().rsvp) {
         const actions = node('div', 'communication-mail-actions');
         for (const [response, label, icon] of [['accept', 'Accept', 'check'], ['tentativelyAccept', 'Tentative', 'clock'], ['decline', 'Decline', 'close']]) {
@@ -832,9 +831,9 @@ export function createMailView(options = {}) {
           }, icon);
           control.append(node('span', '', label)); actions.append(control);
         }
-        popup.append(actions);
+        popupBody.append(actions);
       }
-      popup.append(node('p', 'communication-mail-safety', 'Default calendar only. Calendar access must be enabled for this account. Responses notify the organizer and are never retried automatically.'));
+      popupBody.append(node('p', 'communication-mail-safety', 'Default calendar only. Calendar access must be enabled for this account. Responses notify the organizer and are never retried automatically.'));
     });
   }
   async function mutate(operation, extra = {}) {
@@ -1059,7 +1058,8 @@ export function createMailView(options = {}) {
     for (const controller of controllers) controller.abort();
     controllers.clear(); accounts = []; account = null; messages = []; selected = null; draftState = null;
     checked.clear(); collapsed.clear(); lastChecked = null; resizeCleanup?.();
-    popup.replaceChildren(); popup.hidden = true; popupAnchor = null; element.classList.remove('has-mail-popup');
+    if (popup.open) popup.close();
+    popupBody.replaceChildren(); popup.hidden = true; popupAnchor = null; element.classList.remove('has-mail-popup');
     preferences = defaultPreferences(); sortKey = 'date'; sortDirection = 'desc';
     folderId = ''; knownFolders.clear(); nextCursor = null; rows.replaceChildren(); folderLinks.replaceChildren(); accountBrand.replaceChildren();
     accountPicker.replaceChildren(); reading.replaceChildren(); if (composer.open) composer.close(); composeBody.replaceChildren(); composer.hidden = true;

@@ -730,7 +730,7 @@ test('mounted native Browser controls display fixture frame data and erase scree
     assert.equal(address.inputMode, 'url');
     await mounted.open({ conversationId: id, isCurrent: () => true });
     assert.equal(host.hidden, false);
-    const header = controls.find(element => element.className === 'frost-native-browser-header');
+    const header = controls.find(element => element.className.split(' ').includes('frost-native-browser-header'));
     host.getBoundingClientRect = () => ({ left: parseFloat(host.style.left || '100'),
       top: parseFloat(host.style.top || '60'), width: parseFloat(host.style.width || '600'),
       height: parseFloat(host.style.height || '500') });

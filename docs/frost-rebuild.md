@@ -1,5 +1,25 @@
 # Frost architecture rebuild
 
+## Session presentation
+
+Closing Frost returns to the site without signing out. Navigation and the Frost
+launcher share the site's validated session state; they must not run competing
+startup probes. A failed, rate-limited or malformed auth check is an unavailable
+verification, not proof of logout or a cookie/proxy fault. Login still requires
+an authenticated follow-up check and never replays an accepted credential POST.
+
+Visible authenticated pages recheck on focus, page restoration and every
+30 seconds. Confirmed expiry or logout immediately clears private sections,
+removes the launcher/panel and stops voice capture and widget polling. Returning
+from a hidden tab rechecks the session before relying on its old presentation.
+The server's idle and absolute expiry limits, cookie flags and CSRF checks
+remain authoritative and unchanged.
+
+Run `node tests/auth-session-consistency.js` for offline behavioral controls and
+`node tests/auth-session-browser.cjs` for real-page acceptance in an isolated
+headless browser (`CONTROL_WIDGET_BROWSER` overrides the executable). The
+browser fixture uses synthetic APIs and never contacts a deployed Athena.
+
 ## Widget typography
 
 `public/ui/styles/frost-widget-controls.css` owns shared text roles for Frost
@@ -34,6 +54,19 @@ New widget copy can use `frost-text-heading`, `frost-text-primary`,
 `frost-text-secondary` or `frost-text-supporting`; existing components are mapped
 to those same roles centrally. Both Frost entry pages load the shared stylesheet
 after component CSS. Keep its cache version current when changing it.
+
+## Popup layout
+
+`public/ui/styles/frost-dialog.css` owns popup surfaces, viewport bounds,
+centering, typography, header controls, body scrolling and fixed footers for
+site, Admin and widget dialogs. Login retains its own full-page layout.
+Use native `<dialog>` with `frost-dialog-heading`, `frost-dialog-body` and an
+optional `frost-dialog-footer`; set `--dialog-width` for content-specific width
+instead of duplicating shell CSS. The shared `enhanceFrostDialog` helper adds
+accessible titles, moving, resizing and minimizing where appropriate.
+Nonmodal native Browser and Markdown windows share `frost-popup-surface` and
+the same content primitives while retaining their existing window manager.
+Keep real errors and loading states; omit redundant successful-connection copy.
 
 ## Clock and widget controls
 

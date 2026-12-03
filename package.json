@@ -56,7 +56,7 @@
     "test:social-oauth": "node tests/social-oauth-callback.js",
     "test:reconcile": "node tests/social-reconcile.js",
     "test:msauth": "node tests/microsoft-auth.js",
-    "test:accounts": "node tests/admin-accounts.js && node tests/login-csrf.js && node tests/account-security.js",
+    "test:accounts": "node tests/admin-accounts.js && node tests/login-csrf.js && node tests/auth-session-consistency.js && node tests/account-security.js",
     "test:docker": "node tests/docker-build-context.js",
     "test:fonts": "node tests/homepage-font-payload.js",
     "test:readme": "node tests/readme-layout.js",

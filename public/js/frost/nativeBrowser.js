@@ -159,13 +159,13 @@
     var doc = options.document || document;
     var win = options.window || doc.defaultView || window;
     var host = doc.createElement('section');
-    host.className = 'frost-native-browser';
+    host.className = 'frost-native-browser frost-popup-surface';
     host.hidden = true;
     host.setAttribute('role', 'dialog');
     host.setAttribute('aria-label', 'Native OpenClaw Browser');
     host.setAttribute('aria-modal', 'false');
     var header = doc.createElement('div');
-    header.className = 'frost-native-browser-header';
+    header.className = 'frost-native-browser-header frost-dialog-heading';
     header.tabIndex = 0;
     header.setAttribute('aria-label', 'Move browser with arrow keys; resize with Shift and arrow keys');
     var heading = doc.createElement('h2');
@@ -314,7 +314,10 @@
         if (returnFocus && returnFocus.isConnected) returnFocus.focus();
       }
     });
-    host.append(header, status, navigation, select, toolbar, screen, textForm);
+    var body = doc.createElement('div');
+    body.className = 'frost-dialog-body';
+    body.append(status, navigation, select, toolbar, screen, textForm);
+    host.append(header, body);
     doc.body.appendChild(host);
     var returnFocus;
     var accountScope = options.accountScope;

@@ -170,8 +170,9 @@ async function uiFixture() {
       return new Response(JSON.stringify(result));
     } });
   const editor = doc.body.children[0];
-  const textarea = editor.children.find(child => child.tagName === 'textarea');
-  const buttons = editor.children[1].children;
+  const body = editor.children[1];
+  const textarea = body.children.find(child => child.tagName === 'textarea');
+  const buttons = body.children[0].children;
   const fileList = widget.element.children.at(-1);
   await widget.refresh();
   return { doc, win, widget, state, editor, textarea, save: buttons[0], reload: buttons[1], fileList };

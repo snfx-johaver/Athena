@@ -1,5 +1,7 @@
 import './homeAutomationConfig.js?v=1';
+import { enhanceFrostDialog } from './dialogWindow.js?v=3';
 
+let editorSequence = 0;
 export function attachHomeAutomationEditor({ element, kind, sections, fields = [], getConfig, onSave, onPreview }) {
   const doc = element.ownerDocument;
   const button = doc.createElement('button');
@@ -10,11 +12,11 @@ export function attachHomeAutomationEditor({ element, kind, sections, fields = [
   element.append(button);
   const dialog = doc.createElement('dialog');
   dialog.className = 'frost-ha-editor';
-  const heading = doc.createElement('h2');
-  heading.textContent = 'Widget presentation';
+  const body = doc.createElement('div');
   const description = doc.createElement('p');
   description.textContent = 'Choose how exposed capabilities appear. Data mappings and device permissions stay in Home Assistant.';
   const form = doc.createElement('form');
+  form.id = 'frost-ha-editor-form-' + ++editorSequence;
   const controls = doc.createElement('div');
   const status = doc.createElement('p');
   status.setAttribute('role', 'status');
@@ -27,16 +29,19 @@ export function attachHomeAutomationEditor({ element, kind, sections, fields = [
   previewButton.textContent = 'Preview';
   const save = doc.createElement('button');
   save.type = 'submit';
+  save.setAttribute('form', form.id);
   save.textContent = 'Apply';
   const cancel = doc.createElement('button');
   cancel.type = 'button';
   cancel.textContent = 'Cancel';
   cancel.addEventListener('click', () => dialog.close());
   const actions = doc.createElement('div');
-  actions.className = 'frost-ha-editor-actions';
+  actions.className = 'frost-dialog-actions';
   actions.append(previewButton, save, cancel);
-  form.append(controls, status, preview, actions);
-  dialog.append(heading, description, form);
+  form.append(controls, status, preview);
+  body.append(description, form);
+  const editorWindow = enhanceFrostDialog(dialog, { title: 'Widget presentation', content: body,
+    footer: actions, close: () => dialog.close(), document: doc });
   let draft;
   const definitions = () => typeof sections === 'function' ? sections() : sections;
   function normalize(value) {
@@ -208,7 +213,7 @@ export function attachHomeAutomationEditor({ element, kind, sections, fields = [
       preview.replaceChildren();
       render();
       if (!dialog.isConnected) doc.body.append(dialog);
-      dialog.showModal();
+      editorWindow.show();
     } catch (error) { button.title = error.message; console.error('[Home Automation] Editor failed:', error); }
   });
   dialog.addEventListener('close', () => { dialog.remove(); button.focus(); });

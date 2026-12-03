@@ -1,7 +1,16 @@
 import { widgetIcon, widgetIconButton } from './widgetIcons.js?v=6';
 import { resizeIcon } from './resizeIcon.js?v=2';
 
-export function enhanceFrostDialog(dialog, { title, content, close, closeLabel = 'Close window', document: doc = document }) {
+let dialogSequence = 0;
+
+export function isFrostDialogBackdropClick(dialog, event) {
+  if (event.target !== dialog) return false;
+  const rect = dialog.getBoundingClientRect();
+  return event.clientX < rect.left || event.clientX > rect.right
+    || event.clientY < rect.top || event.clientY > rect.bottom;
+}
+
+export function enhanceFrostDialog(dialog, { title, content, footer, close, closeLabel = 'Close window', document: doc = document }) {
   const win = doc.defaultView || window;
   dialog.classList.add('frost-dialog');
   const header = doc.createElement('header');
@@ -11,13 +20,16 @@ export function enhanceFrostDialog(dialog, { title, content, close, closeLabel =
   header.title = 'Drag to move. Use Alt and arrow keys.';
   header.append(widgetIcon('grip', doc));
   const heading = doc.createElement('h2');
+  heading.id = 'frost-dialog-title-' + ++dialogSequence;
   heading.textContent = title;
+  dialog.setAttribute('aria-labelledby', heading.id);
   header.append(heading);
   const controls = doc.createElement('div');
   controls.className = 'frost-dialog-controls';
   const minimize = widgetIconButton('Minimize window', 'down', () => {
     const minimized = dialog.classList.toggle('is-minimized');
     content.hidden = minimized;
+    if (footer) footer.hidden = minimized;
     minimize.setAttribute('aria-label', minimized ? 'Restore window' : 'Minimize window');
     minimize.title = minimized ? 'Restore window' : 'Minimize window';
     minimize.setAttribute('aria-expanded', String(!minimized));
@@ -32,18 +44,24 @@ export function enhanceFrostDialog(dialog, { title, content, close, closeLabel =
   resize.className = 'frost-dialog-resize';
   resize.title = 'Drag or use arrow keys to resize.';
   resize.setAttribute('aria-keyshortcuts', 'ArrowUp ArrowDown ArrowLeft ArrowRight');
-  dialog.replaceChildren(header, content, resize);
+  if (footer) footer.classList.add('frost-dialog-footer');
+  dialog.replaceChildren(header, content, ...(footer ? [footer] : []), resize);
 
   const clamp = (value, min, max) => Math.round(Math.max(min, Math.min(Math.max(min, max), value)));
+  let appliedGeometry;
   function apply(rect) {
-    const width = clamp(rect.width, Math.min(280, win.innerWidth - 16), win.innerWidth - 16);
-    const height = clamp(rect.height, Math.min(160, win.innerHeight - 16), win.innerHeight - 16);
+    const scale = dialog.offsetWidth ? dialog.getBoundingClientRect().width / dialog.offsetWidth : 1;
+    const width = clamp(rect.width, Math.min(280 * scale, win.innerWidth - 16), win.innerWidth - 16);
+    const height = clamp(rect.height, Math.min(160 * scale, win.innerHeight - 16), win.innerHeight - 16);
     dialog.style.margin = '0';
     dialog.style.right = dialog.style.bottom = 'auto';
-    dialog.style.left = clamp(rect.left, 0, win.innerWidth - width) + 'px';
-    dialog.style.top = clamp(rect.top, 0, win.innerHeight - Math.min(height, 48)) + 'px';
-    dialog.style.width = width + 'px';
-    dialog.style.height = height + 'px';
+    const left = clamp(rect.left, 0, win.innerWidth - width);
+    const top = clamp(rect.top, 0, win.innerHeight - height);
+    appliedGeometry = { left, top, width, height };
+    dialog.style.left = left / scale + 'px';
+    dialog.style.top = top / scale + 'px';
+    dialog.style.width = width / scale + 'px';
+    dialog.style.height = height / scale + 'px';
   }
   function geometry() {
     const rect = dialog.getBoundingClientRect();
@@ -85,11 +103,16 @@ export function enhanceFrostDialog(dialog, { title, content, close, closeLabel =
   }
   header.addEventListener('keydown', event => { if (event.target === header) keyboard(event, false); });
   resize.addEventListener('keydown', event => keyboard(event, true));
-  return { closeButton, show() {
+  const fitViewport = () => { if (dialog.open && appliedGeometry) apply(appliedGeometry); };
+  dialog.addEventListener('close', () => win.removeEventListener('resize', fitViewport));
+  return { closeButton, setTitle(value) { heading.textContent = value; }, show() {
     dialog.classList.remove('is-minimized'); content.hidden = false;
+    if (footer) footer.hidden = false;
     minimize.setAttribute('aria-label', 'Minimize window'); minimize.title = 'Minimize window';
     minimize.setAttribute('aria-expanded', 'true');
+    appliedGeometry = null;
     for (const key of ['margin', 'left', 'top', 'right', 'bottom', 'width', 'height']) dialog.style[key] = '';
     dialog.showModal();
+    win.addEventListener('resize', fitViewport);
   } };
 }

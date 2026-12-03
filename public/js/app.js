@@ -276,7 +276,7 @@
   window.loadCommunication = async function () {
     const token = communicationGeneration;
     try {
-      communicationView = await import('/js/communication/index.js?v=16');
+      communicationView = await import('/js/communication/index.js?v=17');
       if (token !== communicationGeneration) return;
       communicationView.mountCommunicationSections({
         authenticated: window.SNFXAuthenticated === true,
@@ -292,6 +292,8 @@
   };
 
   function renderSections(content) {
+    if (typeof window.SNFXAuthenticated === 'boolean' && typeof content.authenticated === 'boolean'
+        && content.authenticated !== window.SNFXAuthenticated) return false;
     window.resetCommunication?.();
     if (typeof window.resetHeart === 'function') window.resetHeart();
     window.SNFXProductModules = content.productModules || {};
@@ -604,7 +606,7 @@
       ]);
       if (!contentRes.ok) throw new Error('Site content could not be loaded: HTTP ' + contentRes.status);
       const content = await contentRes.json();
-      renderSections(content);
+      if (renderSections(content) === false) await reloadSections();
       if (!postsRes.ok) throw new Error('Blog posts could not be loaded: HTTP ' + postsRes.status);
       const posts = await postsRes.json();
       renderPosts(posts);
@@ -619,7 +621,9 @@
     try {
       const res = await fetch('/api/content', { cache: 'no-store', credentials: 'same-origin' });
       if (!res.ok) throw new Error('Site content could not be reloaded: HTTP ' + res.status);
-      renderSections(await res.json());
+      if (renderSections(await res.json()) === false) {
+        throw new Error('Session changed while site content was loading. Reload to retry.');
+      }
       // Sections created after page load were never seen by the initial GSAP pass,
       // and CSS holds .custom-page-body at opacity 0 until its tween runs.
       if (window.wireCustomPageReveals) window.wireCustomPageReveals();
@@ -5674,7 +5678,6 @@
 
   function initBlogReader(posts) {
     const overlay = document.getElementById('blogReaderOverlay');
-    const backdrop = document.getElementById('blogReaderBackdrop');
     const panel = document.getElementById('blogReaderPanel');
     const backBtn = document.getElementById('blogReaderBack');
     const readerDate = document.getElementById('blogReaderDate');
@@ -5694,6 +5697,7 @@
 
     let currentIndex = -1;
     let isOpen = false;
+    let previousOverflow = '';
 
     function openPost(index) {
       if (index < 0 || index >= posts.length) return;
@@ -5795,7 +5799,9 @@
       if (!isOpen) {
         // Opening fresh
         overlay.classList.add('active');
+        overlay.showModal();
         document.body.classList.add('blog-reader-open');
+        previousOverflow = document.body.style.overflow;
         document.body.style.overflow = 'hidden';
         isOpen = true;
       } else {
@@ -5810,10 +5816,11 @@
       document.dispatchEvent(new CustomEvent('snfx-article-close'));
       overlay.classList.remove('active');
       document.body.classList.remove('blog-reader-open');
-      document.body.style.overflow = '';
+      document.body.style.overflow = previousOverflow;
       cards.forEach(c => c.classList.remove('reader-active'));
       currentIndex = -1;
       isOpen = false;
+      if (overlay.open) overlay.close();
     }
 
     // Card click handlers
@@ -5830,8 +5837,7 @@
       closeReader();
     });
 
-    // Backdrop click to close
-    backdrop.addEventListener('click', closeReader);
+    overlay.addEventListener('close', closeReader);
 
     // Prev / Next
     prevBtn.addEventListener('click', (e) => {
@@ -6211,6 +6217,20 @@
     const modalPanel = modal && modal.querySelector('.login-modal-panel');
     const loginUser = document.getElementById('loginUser');
 
+    let isAuthenticated = false;
+    let authRefreshPromise = null;
+    const fetchCsrf = window.snfxRefreshCsrfToken;
+
+    // Both entry pages own session state, including /frost without a login modal.
+    document.addEventListener('snfx-content-ready', queueAuthRefresh);
+    fetchCsrf();
+    queueAuthRefresh();
+    if (window._snfxContentLoaded) queueAuthRefresh();
+    window.addEventListener('focus', recheckSession);
+    window.addEventListener('pageshow', recheckSession);
+    document.addEventListener('visibilitychange', recheckSession);
+    setInterval(() => { if (isAuthenticated) recheckSession(); }, 30000);
+
     if (!modal || !logoBtn) return;
     if (!window.snfxModalFocus || !modalPanel) {
       console.error('Login modal focus manager unavailable');
@@ -6235,23 +6255,17 @@
       });
     }
 
-    let isAuthenticated = false;
-    const fetchCsrf = window.snfxRefreshCsrfToken;
-
-    async function refreshAuthState() {
-      try {
-        const res = await fetch('/api/auth/check', { cache: 'no-store', credentials: 'same-origin' });
-        const data = await res.json();
-        if (data.mustChangeCredentials) {
-          window.location.assign('/admin/');
-          return false;
-        }
-        showAuthState(!!data.authenticated, data.accountScope);
-        return !!data.authenticated;
-      } catch {
-        showAuthState(false);
+    async function refreshAuthState(force = true) {
+      const data = await window.snfxAuthSession.check();
+      if (data.mustChangeCredentials) {
+        window.location.assign('/admin/');
         return false;
       }
+      if (force || window.SNFXAuthenticated !== data.authenticated
+          || window.SNFXAccountScope !== (data.authenticated ? data.accountScope : null)) {
+        showAuthState(!!data.authenticated, data.accountScope);
+      }
+      return data.authenticated;
     }
 
     function openModal(opener) {
@@ -6356,11 +6370,24 @@
       window.SNFXAccountScope = authed ? accountScope : null;
       isAuthenticated = authed;
       document.dispatchEvent(new CustomEvent('snfx-auth', { detail: { authenticated: authed, accountScope } }));
+      if (!modal || !logoBtn) {
+        const notice = document.querySelector('.frost-page-loading');
+        if (notice && !authed) {
+          notice.replaceChildren();
+          const link = document.createElement('a');
+          link.href = '/?login=required';
+          link.textContent = 'Your session has ended. Return to the site to sign in.';
+          notice.appendChild(link);
+        }
+        return;
+      }
       if (authed) {
         form.style.display = 'none';
         loggedInEl.classList.remove('hidden');
         if (navFox) navFox.classList.remove('hidden');
       } else {
+        closeDropdown();
+        stopCountdown();
         form.style.display = '';
         loggedInEl.classList.add('hidden');
         if (navFox) navFox.classList.add('hidden');
@@ -6371,6 +6398,7 @@
       // document must be re-fetched before those sections can be revealed —
       // otherwise Systems/TubeQR/Social/Command would render empty after login.
       const finish = () => {
+        if (authed !== isAuthenticated) return;
         applyAuthVisibility(authed);
         if (authed) {
           loadInfraLinks();
@@ -6395,26 +6423,29 @@
           window.resetCommunication();
         }
       };
+      if (!authed) finish();
       if (authed !== renderedAuthState) {
         reloadSections().then(finish);
-      } else {
+      } else if (authed) {
         finish();
       }
     }
 
-    let authRefreshPromise = null;
     function queueAuthRefresh() {
       if (authRefreshPromise) return authRefreshPromise;
-      authRefreshPromise = fetchCsrf()
-        .then(() => refreshAuthState())
+      authRefreshPromise = refreshAuthState()
+        .catch(reportAuthCheckFailure)
         .finally(() => { authRefreshPromise = null; });
       return authRefreshPromise;
     }
 
-    // Check auth on load and reapply it after dynamic content has rebuilt sections/nav.
-    document.addEventListener('snfx-content-ready', queueAuthRefresh);
-    queueAuthRefresh();
-    if (window._snfxContentLoaded) queueAuthRefresh();
+    function reportAuthCheckFailure(error) {
+      console.warn('[Auth] Session state could not be checked:', error);
+    }
+    function recheckSession() {
+      if (document.visibilityState === 'hidden') return;
+      refreshAuthState(false).catch(reportAuthCheckFailure);
+    }
 
     document.getElementById('loginPasskeyBtn')?.addEventListener('click', async () => {
       errorEl.textContent = '';
@@ -6425,7 +6456,7 @@
         document.getElementById('loginPass').value = '';
         document.getElementById('loginFactor').value = '';
         await fetchCsrf();
-        if (!await refreshAuthState()) throw new Error('The browser did not keep the sign-in session.');
+        if (!await refreshAuthState()) throw new Error('The sign-in session is no longer authenticated. Sign in again.');
         startCountdown();
       } catch (error) { errorEl.textContent = error.message; }
     });
@@ -6452,7 +6483,7 @@
           }
           const confirmed = await refreshAuthState();
           if (!confirmed) {
-            errorEl.textContent = 'Login succeeded, but the browser did not keep the session cookie. Check the site URL/proxy cookie settings.';
+            errorEl.textContent = 'The sign-in session is no longer authenticated. Sign in again.';
             return;
           }
           startCountdown();
@@ -6464,24 +6495,30 @@
       }
     });
 
-    // Logout (modal button)
-    if (logoutBtn) {
-      logoutBtn.addEventListener('click', async () => {
-        await fetch('/api/logout', { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
+    async function signOut() {
+      errorEl.textContent = '';
+      try {
+        await window.snfxAuthSession.signOut();
         showAuthState(false);
         document.getElementById('loginUser').value = '';
         document.getElementById('loginPass').value = '';
-      });
+        document.getElementById('loginFactor').value = '';
+      } catch (error) {
+        errorEl.textContent = error.message || 'Sign-out could not be confirmed.';
+        openModal(logoutBtn);
+      }
+    }
+
+    // Logout (modal button)
+    if (logoutBtn) {
+      logoutBtn.addEventListener('click', signOut);
     }
 
     // Logout (dropdown button)
     if (dropdownLogout) {
-      dropdownLogout.addEventListener('click', async () => {
+      dropdownLogout.addEventListener('click', () => {
         closeDropdown();
-        await fetch('/api/logout', { method: 'POST', credentials: 'same-origin', cache: 'no-store' });
-        showAuthState(false);
-        document.getElementById('loginUser').value = '';
-        document.getElementById('loginPass').value = '';
+        return signOut();
       });
     }
 
@@ -6580,7 +6617,7 @@
               await fetchCsrf();
               const confirmed = await refreshAuthState();
               if (!confirmed) {
-                errorEl.textContent = 'Login succeeded, but the browser did not keep the session cookie. Check the site URL/proxy cookie settings.';
+                errorEl.textContent = 'The sign-in session is no longer authenticated. Sign in again.';
                 return;
               }
               startCountdown();
@@ -7801,25 +7838,34 @@
 
     function teardownFrostWidget() {
       frostBuildGeneration++;
-      if (disposeNativeBrowser) {
-        disposeNativeBrowser();
-        disposeNativeBrowser = null;
+      try {
+        if (disposeNativeBrowser) {
+          disposeNativeBrowser();
+          disposeNativeBrowser = null;
+        }
+        if (window.Frost && window.Frost.voiceController
+          && typeof window.Frost.voiceController.stop === 'function') {
+          window.Frost.voiceController.muted = true;
+          try {
+            window.Frost.voiceController.dismiss();
+          } finally {
+            window.Frost.voiceController.stop();
+          }
+        }
+      } finally {
+        frostNodes.forEach(function(node) { if (node && node.remove) node.remove(); });
+        frostNodes = [];
+        document.querySelectorAll(
+          '.frost-orb, .frost-mute-btn, .frost-panel, .frost-browser-task-panel'
+        ).forEach(function(node) { node.remove(); });
+        window.Frost = null;
+        window.SNFXFrostChatRouteSelection = null;
+        authChecked = false;
       }
-      if (window.Frost && window.Frost.voiceController
-        && typeof window.Frost.voiceController.dismiss === 'function') {
-        window.Frost.voiceController.dismiss();
-      }
-      frostNodes.forEach(function(node) { if (node && node.remove) node.remove(); });
-      frostNodes = [];
-      document.querySelectorAll(
-        '.frost-orb, .frost-mute-btn, .frost-panel, .frost-browser-task-panel'
-      ).forEach(function(node) { node.remove(); });
-      window.Frost = null;
-      window.SNFXFrostChatRouteSelection = null;
-      authChecked = false;
     }
 
     async function buildFrostWidget() {
+      if (window.SNFXAuthenticated !== true) return;
       if (authChecked) return;
       authChecked = true;
       var buildGeneration = ++frostBuildGeneration;
@@ -9824,6 +9870,7 @@
       }
       document.addEventListener('snfx-auth', function(event) {
         var detail = event.detail || {};
+        if (detail.authenticated && !panel.isConnected) return;
         var nextScope = detail.authenticated ? (detail.accountScope || '') : '';
         if (nextScope !== mcpAccountScope) {
           mcpAccountScope = nextScope;
@@ -10703,13 +10750,13 @@
           return browserTaskPanel;
         }
         browserTaskPanel = document.createElement('aside');
-        browserTaskPanel.className = 'frost-browser-console';
+        browserTaskPanel.className = 'frost-browser-console frost-popup-surface';
         browserTaskPanel.setAttribute('role', 'dialog');
         browserTaskPanel.setAttribute('aria-modal', 'false');
         browserTaskPanel.setAttribute('aria-labelledby', 'frost-browser-console-title');
 
         var header = document.createElement('header');
-        header.className = 'frost-browser-console-header';
+        header.className = 'frost-browser-console-header frost-dialog-heading';
         header.tabIndex = 0;
         header.setAttribute('aria-label', 'Move browser task window');
         var heading = document.createElement('div');
@@ -10748,7 +10795,7 @@
         header.append(heading, taskControls, controls);
 
         browserTaskBody = document.createElement('div');
-        browserTaskBody.className = 'frost-browser-console-body';
+        browserTaskBody.className = 'frost-browser-console-body frost-dialog-body';
         var address = document.createElement('form');
         address.className = 'frost-browser-console-address';
         address.innerHTML =
@@ -13689,10 +13736,8 @@
       void 0; /* Old voice code removed — new modular voice in /js/frost/ */
     }
 
-    // Check auth and show widget if logged in
-    fetch('/api/auth/check', { cache: 'no-store', credentials: 'same-origin' }).then(function(r) { return r.json(); }).then(function(data) {
-      if (data.authenticated) defaultsReady.then(buildFrostWidget);
-    }).catch(function() {});
+    // The page auth owner supplies one validated state to navigation and Frost.
+    if (window.SNFXAuthenticated === true) defaultsReady.then(buildFrostWidget);
 
     // Also listen for login events (the site dispatches custom events)
     document.addEventListener('snfx-auth', function(e) {

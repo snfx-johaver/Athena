@@ -20,11 +20,6 @@ function service(devices, extra = {}) {
     homeEnabled: () => true, readStates: async () => new Map(), callNative: async () => { throw Error('unexpected native call'); },
     fetchImpl: async () => { throw Error('unexpected API request'); }, onError() {}, now: () => now, ...extra });
 }
-function browser(document) {
-  const source = fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'frost', 'infrastructureWidget.js'), 'utf8');
-  return new Function('document', source.replace(/^export /gm, '') + '\nreturn { createInfrastructureRenderer, updateWarning, safeConsoleUrl };')(document);
-}
-
 test('named devices are optional, repeatable and credentials stay encrypted, retained only for the same connection', () => {
   assert.deepEqual(configure([]), []);
   const saved = configure([device(), device({ id: 'nas-two', name: 'Second NAS' })]);
@@ -283,7 +278,8 @@ test('Dream Wall discovery and settings preserve opaque native IDs through telem
 
 test('device DOM preserves animated rings without history lines and warns before leaving for an updater', () => {
   const dom = fixtureDom();
-  const { createInfrastructureRenderer, safeConsoleUrl } = browser(dom.document);
+  const { createInfrastructureRenderer, safeConsoleUrl } = dom.load('infrastructureWidget.js',
+    ['createInfrastructureRenderer', 'safeConsoleUrl']);
   const root = dom.document.createElement('div');
   let attachments = 0;
   const append = root.append.bind(root);
@@ -314,7 +310,7 @@ test('device DOM preserves animated rings without history lines and warns before
   assert.equal(dialog.querySelector('a').href, first.consoleUrl);
   assert.equal(dialog.querySelector('a').rel, 'noopener noreferrer');
   assert.equal(dom.document.activeElement.textContent, 'Cancel');
-  dialog.querySelector('button').fire('click');
+  dialog.querySelector('.frost-dialog-footer').querySelector('button').fire('click');
   assert.equal(dom.document.body.querySelector('dialog'), null);
   assert.equal(dom.document.activeElement, update);
   assert.equal(safeConsoleUrl('javascript:alert(1)'), '');

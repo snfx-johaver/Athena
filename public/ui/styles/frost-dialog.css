@@ -1,23 +1,30 @@
-dialog.frost-dialog {
+:is(dialog, .frost-dialog) {
   position: fixed;
   inset: 0;
-  box-sizing: border-box;
-  width: min(56rem, calc(100vw - 2rem));
+  width: min(var(--dialog-width, 56rem), calc(100vw - 2rem));
   max-width: calc(100vw - 1rem);
   max-height: calc(100dvh - 2rem);
   margin: auto;
   padding: 0;
   overflow: hidden;
-  color: var(--text);
-  background: var(--card-bg);
-  border: 1px solid var(--border);
-  border-radius: var(--radius, 12px);
-  box-shadow: 0 1rem 4rem rgb(0 0 0 / 45%);
+  transition: none;
   container-type: inline-size;
   container-name: frost-dialog;
 }
-dialog.frost-dialog[open] { display: flex; flex-direction: column; }
-dialog.frost-dialog::backdrop { background: rgb(0 0 0 / 65%); }
+:is(dialog, .frost-dialog, .frost-popup-surface) {
+  box-sizing: border-box;
+  color: var(--text, var(--text-primary, #eef2ff));
+  background: var(--card-bg, var(--bg2, #141824));
+  border: 1px solid var(--border);
+  border-radius: var(--radius, 12px);
+  box-shadow: 0 1rem 4rem rgb(0 0 0 / 45%);
+  font: max(var(--site-min-font-size, 13px), 1rem)/1.5 var(--font, sans-serif);
+  text-align: start;
+  overscroll-behavior: contain;
+}
+:is(dialog[open], .frost-dialog:not(dialog)) { display: flex; flex-direction: column; }
+:is(dialog, .frost-dialog)[hidden] { display: none; }
+dialog::backdrop { background: rgb(0 0 0 / 65%); }
 .frost-dialog-heading {
   display: flex;
   align-items: center;
@@ -25,13 +32,15 @@ dialog.frost-dialog::backdrop { background: rgb(0 0 0 / 65%); }
   flex: 0 0 auto;
   padding: .8rem 1rem;
   border-bottom: 1px solid var(--border);
+}
+.frost-dialog-heading[tabindex] {
   cursor: grab;
   user-select: none;
   touch-action: none;
 }
-.frost-dialog-heading:active { cursor: grabbing; }
+.frost-dialog-heading[tabindex]:active { cursor: grabbing; }
 .frost-dialog-heading > svg { width: 14px; height: 14px; flex: 0 0 14px; color: var(--accent); }
-.frost-dialog-heading h2 { flex: 1; min-width: 0; margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
+.frost-dialog-heading :is(h2, h3) { flex: 1; min-width: 0; margin: 0; font-size: 1rem; overflow-wrap: anywhere; }
 .frost-dialog-controls { display: flex; gap: .25rem; }
 dialog.frost-dialog .frost-dialog-controls button,
 dialog.frost-dialog .frost-dialog-resize {
@@ -45,6 +54,15 @@ dialog.frost-dialog :is(.frost-dialog-controls button, .frost-dialog-resize):hov
 .frost-dialog-controls svg, .frost-dialog-resize svg { width: 100%; height: 100%; }
 .frost-dialog-body { box-sizing: border-box; flex: 1 1 auto; min-height: 0; padding: 1rem; overflow: auto; overscroll-behavior: contain; }
 .frost-dialog-body[hidden] { display: none; }
+.frost-dialog-footer {
+  flex: 0 0 auto; padding: .8rem 1rem; border-top: 1px solid var(--border);
+  background: inherit;
+}
+.frost-dialog-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .5rem; }
+.frost-dialog-footer[hidden] { display: none; }
+:is(dialog, .frost-dialog, .frost-popup-surface) :is(input, select, textarea, button) { font: inherit; }
+:is(dialog, .frost-dialog) :is(input, select, textarea) { box-sizing: border-box; max-width: 100%; }
+:is(dialog, .frost-dialog) button { touch-action: manipulation; }
 dialog.frost-dialog .frost-dialog-resize {
   position: absolute; right: 0; bottom: 0; z-index: 2;
   width: 14px; height: 14px; min-width: 14px; min-height: 14px; padding: 0;
@@ -54,8 +72,8 @@ dialog.frost-dialog .frost-dialog-resize {
 dialog.frost-dialog .frost-dialog-resize svg { width: 8px; height: 8px; }
 dialog.frost-dialog.is-minimized { height: auto !important; }
 dialog.frost-dialog.is-minimized .frost-dialog-resize { display: none; }
-dialog.frost-dialog :focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: -2px; }
+:is(dialog, .frost-dialog) :focus-visible { outline: 2px solid var(--focus-ring, var(--accent)); outline-offset: -2px; }
 @media (max-width: 40rem) {
-  dialog.frost-dialog { width: calc(100vw - 1rem); max-height: calc(100dvh - 1rem); }
+  :is(dialog, .frost-dialog) { width: calc(100vw - 1rem); max-height: calc(100dvh - 1rem); }
   .frost-dialog-body { padding: .75rem; }
 }

@@ -51,9 +51,8 @@
   .media-executive [data-status="active"] > .me-status-icon,
   .custom-body--kometa .me-status[data-status="active"] > .me-status-icon { animation: none; }
 }
-.media-executive.mp-cleanup-dialog { max-width: min(520px, 90vw); color: var(--text); background: var(--surface-raised); border: 1px solid var(--border); border-radius: 12px; padding: 24px; }
+.media-executive.mp-cleanup-dialog { --dialog-width: 32.5rem; }
 .media-executive.mp-cleanup-dialog:not([open]) { display: none; }
-.media-executive.mp-cleanup-dialog::backdrop { background: rgb(0 0 0 / .65); }
 .media-executive.mp-cleanup-dialog button { min-height: 44px; margin-top: 16px; padding: 8px 12px; }
 .media-executive .me-icon:hover:not(:disabled) { color: var(--accent); border-color: var(--accent); }
 .media-executive .me-icon:disabled { opacity: .6; cursor: default; }

@@ -81,15 +81,10 @@
 .frost-control-footer > button { flex-shrink: 0; }
 .frost-control-vehicle-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .frost-control-sr-summary { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-.frost-control-detail {
-  color: var(--text); background: var(--card-bg); border: 1px solid var(--border);
-  border-radius: 14px; width: min(720px, calc(100vw - 32px)); max-height: 82dvh;
-  padding: 0; font-family: var(--font-mono); overscroll-behavior: contain;
-}
-.frost-control-detail::backdrop { background: rgb(0 0 0 / .4); }
+.frost-control-detail { --dialog-width: 45rem; }
 .frost-control-detail-header { position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 12px; background: var(--card-bg); padding: 16px; border-bottom: 1px solid var(--border); }
 .frost-control-detail-header h2 { flex: 1; margin: 0; font-size: 1rem; }
-.frost-control-detail-body { padding: 16px; display: grid; gap: 14px; }
+.frost-control-detail-body { display: grid; gap: 14px; }
 .frost-control-detail-section h3 { font-size: max(var(--site-min-font-size), .71rem); margin: 0 0 6px; color: var(--accent); }
 .frost-control-detail-section p { font-size: max(var(--site-min-font-size), .74rem); line-height: 1.7; margin: 0; overflow-wrap: anywhere; }
 .frost-control-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; padding: 12px; border: 1px solid var(--border); border-radius: 10px; }
@@ -108,7 +103,6 @@
 }
 @media (max-width: 480px) {
   .frost-control-facts { grid-template-columns: minmax(0, 1fr); }
-  .frost-control-detail { max-height: 90dvh; }
 }
 @media (pointer: coarse) {
   .frost-control-widget :is(button, select), .frost-control-detail button { min-height: 44px; }

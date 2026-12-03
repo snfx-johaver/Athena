@@ -31,21 +31,7 @@
 }
 
 .writing-assistant-panel {
-  position: absolute;
-  z-index: 60;
-  top: calc(100% + 6px);
-  right: 0;
-  width: min(360px, calc(100vw - 32px));
-  padding: 12px;
-  border: 1px solid color-mix(in srgb, var(--accent, #6c63ff) 40%, transparent);
-  border-radius: 12px;
-  background: var(--surface-popover, #151825);
-  color: var(--text, #fff);
-  box-shadow: 0 14px 40px rgba(0, 0, 0, .35);
-}
-
-.writing-assistant-panel.hidden {
-  display: none;
+  --dialog-width: 28rem;
 }
 
 .writing-assistant-scope,
@@ -77,9 +63,7 @@
 }
 
 .writing-assistant-actions {
-  display: flex;
   gap: 8px;
-  margin-top: 10px;
 }
 
 .writing-assistant-apply {

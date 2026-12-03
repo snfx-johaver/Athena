@@ -1,7 +1,9 @@
 import './homeAutomationConfig.js?v=1';
 import './homeSecurityModel.js?v=1';
-import './homeAutomationWidgets.js?v=3';
-import { mountControlWidget } from './controlWidgets.js?v=17';
+import './homeAutomationWidgets.js?v=4';
+import { mountControlWidget } from './controlWidgets.js?v=18';
+import { widgetIcon } from './widgetIcons.js?v=6';
+import { enhanceFrostDialog } from './dialogWindow.js?v=3';
 
 export function createHomeAutomationSource({ fetcher = (...args) => fetch(...args) } = {}) {
   const listeners = new Set();
@@ -114,7 +116,9 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
   function render(target = body, presentation = config) {
     target.replaceChildren();
     const model = globalThis.FrostHomeSecurity.securityModel(latest || {});
+    const showActions = presentation.sections.some(item => item.id === 'actions' && item.visible);
     for (const section of presentation.sections.filter(item => item.visible)) {
+      if (section.id === 'actions') continue;
       const group = doc.createElement('section');
       group.className = 'frost-ha-security-section';
       group.dataset.section = section.id;
@@ -127,13 +131,61 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
         group.append(node);
       };
       if (section.id === 'overview') {
-        paragraph(failure || model.headline);
-        paragraph(model.openingsText);
-        paragraph(model.scope);
-      } else if (section.id === 'actions') {
-        paragraph('Sensitive actions are unavailable here. Use your existing authorized Home Assistant or Frost approval path.');
+        title.className = 'frost-ha-sr-only';
+        const counts = doc.createElement('div');
+        counts.className = 'frost-ha-opening-counts';
+        for (const [label, classes, icon] of [['Doors', ['door', 'garage_door', 'gate'], 'home'], ['Windows', ['window'], 'grid']]) {
+          const items = model.sections.openings.items.filter(item => classes.includes(item.attributes?.deviceClass));
+          const active = items.filter(item => globalThis.FrostHomeSecurity.securityAvailable(item)
+            && ['on', 'open', 'opening'].includes(item.state)).length;
+          const complete = items.length && items.every(item => {
+            const coverage = item.attributes?.coverage;
+            return globalThis.FrostHomeSecurity.securityAvailable(item) && coverage
+              && coverage.configured === coverage.total && coverage.available === coverage.total;
+          });
+          const chip = doc.createElement('span');
+          chip.className = 'frost-ha-opening-chip';
+          const count = complete ? String(active) : active ? active + '+' : '?';
+          chip.setAttribute('aria-label', label + ' open: ' + count + (complete ? ' among mapped readings' : ' (coverage incomplete)'));
+          chip.title = label + ': ' + model.openingsText;
+          chip.dataset.state = complete && !active ? 'clear' : active ? 'attention' : 'unavailable';
+          const number = doc.createElement('span');
+          number.textContent = count;
+          chip.append(widgetIcon(icon, doc), number);
+          counts.append(chip);
+        }
+        group.append(counts);
+        if (failure || model.partial || model.headline !== 'No alerts in mapped readings') paragraph(failure || model.headline);
+        const coverage = doc.createElement('details');
+        const summary = doc.createElement('summary');
+        summary.textContent = 'Coverage & privacy';
+        const scope = doc.createElement('p');
+        scope.textContent = model.openingsText + '. ' + model.scope
+          + ' Disarmed does not mean the home is secure. ATHENA viewing privacy does not necessarily stop recording in UniFi Protect.';
+        coverage.append(summary, scope);
+        group.append(coverage);
       } else {
         const data = model.sections[section.id];
+        if (section.id === 'openings') {
+          if (data?.configured) {
+            const details = doc.createElement('details');
+            const summary = doc.createElement('summary');
+            summary.textContent = section.label;
+            details.append(summary);
+            for (const item of data.items) {
+              const reading = doc.createElement('p');
+              reading.textContent = item.label + ': ' + (globalThis.FrostHomeSecurity.securityAvailable(item)
+                ? String(item.state).replace(/_/g, ' ') : 'Unavailable');
+              details.append(reading);
+            }
+            group.replaceChildren(details);
+            target.append(group);
+          }
+          continue;
+        }
+        if (['alarm', 'locks'].includes(section.id)) title.className = 'frost-ha-sr-only';
+        const tiles = doc.createElement('div');
+        tiles.className = 'frost-ha-security-tiles';
         if (!data?.configured) {
           if (presentation.unavailable === 'hide') continue;
           paragraph('Not mapped. Coverage is unknown.');
@@ -143,19 +195,45 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
             if (!available && presentation.unavailable === 'hide') continue;
             const row = doc.createElement('div');
             row.className = 'frost-ha-security-reading';
+            const icon = widgetIcon({ alarm: 'lock', locks: 'lock', motion: 'walking', 'camera-privacy': 'eye' }[section.id], doc);
+            const iconShape = doc.createElement('span');
+            iconShape.className = 'frost-ha-security-icon';
+            iconShape.append(icon);
             const name = doc.createElement('span');
             name.textContent = item.label;
             const state = doc.createElement('strong');
-            state.textContent = available ? String(item.state).replace(/_/g, ' ') : 'Unavailable';
+            const labels = section.id === 'motion' ? { on: 'Motion detected', detected: 'Motion detected', off: 'Clear', clear: 'Clear' }
+              : section.id === 'camera-privacy' ? { on: 'Privacy enabled', enabled: 'Privacy enabled', off: 'Privacy disabled', disabled: 'Privacy disabled' } : {};
+            state.textContent = available ? labels[item.state] || String(item.state).replace(/_/g, ' ').replace(/^\w/, value => value.toUpperCase()) : 'Unavailable';
             row.dataset.state = available ? String(item.state) : 'unavailable';
-            if (section.id === 'motion') name.textContent += item.attributes?.role ? ` (${item.attributes.role})` : ' (location not mapped)';
-            row.append(name, state);
-            group.append(row);
+            row.append(iconShape, name, state);
+            const at = Date.parse(item.observedAt);
+            if (available && Number.isFinite(at)) {
+              const timestamp = doc.createElement('time');
+              timestamp.dateTime = item.observedAt;
+              const minutes = Math.max(0, Math.floor((Date.now() - at) / 60000));
+              timestamp.textContent = minutes < 1 ? 'Updated now' : 'Updated ' + (minutes < 60 ? minutes + 'm' : Math.floor(minutes / 60) + 'h') + ' ago';
+              row.append(timestamp);
+            }
+            if (showActions && ['alarm', 'locks'].includes(section.id)) {
+              const controls = doc.createElement('div');
+              controls.className = 'frost-ha-security-controls';
+              for (const [label, symbol] of section.id === 'alarm'
+                ? [['Arm home', 'home'], ['Arm night', 'moon'], ['Arm away', 'lock']] : [['Lock', 'lock']]) {
+                const button = doc.createElement('button');
+                button.type = 'button';
+                button.disabled = true;
+                button.setAttribute('aria-label', label + ': not exposed by ATHENA Companion');
+                button.title = 'Control is not exposed by ATHENA Companion. Use Home Assistant.';
+                button.append(widgetIcon(symbol, doc));
+                controls.append(button);
+              }
+              row.append(controls);
+            }
+            tiles.append(row);
           }
-          if (section.id === 'alarm') paragraph('Disarmed does not mean the home is secure.');
-          if (section.id === 'openings') paragraph(model.openingsText);
         }
-        if (section.id === 'camera-privacy') paragraph('ATHENA viewing privacy does not necessarily stop recording in UniFi Protect.');
+        group.append(tiles);
       }
       target.append(group);
     }
@@ -208,11 +286,13 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
   refresh.textContent = 'Refresh';
   refresh.addEventListener('click', () => void source.refresh());
   const body = doc.createElement('div');
-  const detail = doc.createElement('section');
+  const detail = doc.createElement('dialog');
   detail.className = 'frost-ha-capability-detail';
-  detail.hidden = true;
-  detail.setAttribute('aria-live', 'polite');
-  element.append(heading, refresh, status, body, detail);
+  const detailBody = doc.createElement('div');
+  const detailWindow = enhanceFrostDialog(detail, { title: 'Vehicle details', content: detailBody,
+    close: () => detail.close(), document: doc });
+  detail.addEventListener('close', () => detail.remove());
+  element.append(heading, refresh, status, body);
   let config = {};
   let unsubscribe;
   let unbind;
@@ -220,6 +300,7 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
   let legacyController;
   let latest;
   let active = false;
+  let detailTarget;
   let error = '';
   let errorCode = '';
   const api = () => globalThis.FrostHomeAutomationWidgets;
@@ -228,6 +309,38 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
     legacyController = null;
     legacy?.destroy();
     legacy = null;
+  }
+  function showDetails(target, open = true) {
+    const capability = latest?.capabilities.find(item => item.id === target?.capabilityId
+      && latest.groups.vehicles.includes(item.id));
+    if (!capability) {
+      if (detail.open) detail.close();
+      detailBody.replaceChildren();
+      detailTarget = null;
+      if (open) status.textContent = 'Capability details are unavailable.';
+      return;
+    }
+    detailTarget = target;
+    detailBody.replaceChildren();
+    detailWindow.setTitle(capability.label);
+    const kinds = { charging: ['charging', 'charging_time', 'charging_power', 'battery', 'range'],
+      climate: ['climate'], locks: ['lock_state', 'opening', 'openings'], location: ['location'],
+      vehicle: ['mileage', 'movement', 'battery', 'range'] }[target.section];
+    const related = kinds && capability.attributes?.vehicleId ? latest.capabilities.filter(item =>
+      latest.groups.vehicles.includes(item.id) && item.attributes?.vehicleId === capability.attributes.vehicleId
+      && kinds.some(role => item.kind === 'vehicle.' + role)) : [capability];
+    for (const item of related) {
+      const title = doc.createElement('h3');
+      title.textContent = item.label;
+      const reading = doc.createElement('p');
+      reading.textContent = item.available && !item.attributes?.stale && !latest.stale
+        ? String(item.state ?? 'Unavailable') + (item.unit ? ' ' + item.unit : '') : 'Unavailable';
+      const at = Date.parse(item.observedAt);
+      const updated = doc.createElement('p');
+      updated.textContent = Number.isFinite(at) ? 'Source updated ' + new Date(at).toLocaleString() : 'Source time unavailable';
+      detailBody.append(title, reading, updated);
+    }
+    if (open && !detail.open) { doc.body.append(detail); detailWindow.show(); }
   }
   function render(target = body, value = config, preview = false, preserveState = false) {
     const retainBinding = !preview && preserveState && ['lights', 'car'].includes(kind) && typeof unbind?.render === 'function';
@@ -269,19 +382,7 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
       },
       onNavigate: target => {
         if (typeof target === 'string') { onNavigate(target); return; }
-        const capability = latest?.capabilities.find(item => item.id === target?.capabilityId);
-        if (!capability) { status.textContent = 'Capability details are unavailable.'; return; }
-        detail.replaceChildren();
-        detail.hidden = false;
-        const title = doc.createElement('h3');
-        title.textContent = capability.label;
-        const reading = doc.createElement('p');
-        reading.textContent = capability.available && !capability.attributes?.stale && !latest.stale
-          ? String(capability.state ?? 'Unavailable') + (capability.unit ? ' ' + capability.unit : '') : 'Unavailable';
-        const at = Date.parse(capability.observedAt);
-        const updated = doc.createElement('p');
-        updated.textContent = Number.isFinite(at) ? 'Source updated ' + new Date(at).toLocaleString() : 'Source time unavailable';
-        detail.append(title, reading, updated);
+        showDetails(target);
       },
       getMapConfiguration: homeAutomationMapConfiguration,
       onError: failure => { status.textContent = failure.message || String(failure); },
@@ -304,11 +405,13 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
       active = true;
       unsubscribe = source.subscribe((snapshot, failure, code) => {
         latest = snapshot; error = failure; errorCode = code;
-        status.textContent = snapshot ? 'Companion connected. Readings refresh automatically.' : failure || 'Loading Companion readings...';
+        if (detail.open && detailTarget) showDetails(detailTarget, false);
+        status.textContent = snapshot ? '' : failure || 'Loading Companion readings...';
         render(body, config, false, true);
       });
     },
-    stop() { active = false; unsubscribe?.(); unsubscribe = null; unbind?.(); unbind = null; stopLegacy(); },
-    clear() { this.stop(); latest = null; error = ''; body.replaceChildren(); detail.replaceChildren(); detail.hidden = true; },
+    stop() { active = false; unsubscribe?.(); unsubscribe = null; unbind?.(); unbind = null; stopLegacy();
+      if (detail.open) detail.close(); detail.remove(); detailBody.replaceChildren(); detailTarget = null; },
+    clear() { this.stop(); latest = null; error = ''; body.replaceChildren(); },
   };
 }

@@ -1128,12 +1128,12 @@
           + ' role="group" aria-label="Interactive routing and tool connections"></svg>'
       + '</div></div>'
       + '<div class="arch-routing-selection" aria-live="polite"></div>'
-      + '<dialog class="arch-component-dialog" aria-labelledby="' + titleId + '">'
-        + '<header><span>COMPONENT TELEMETRY / CONFIGURATION</span>'
+      + '<dialog class="arch-component-dialog frost-dialog" aria-labelledby="' + titleId + '">'
+        + '<header class="frost-dialog-heading"><h2>Component details</h2>'
         + '<div><button type="button" data-routing-refresh>Refresh now</button>'
         + '<button type="button" data-routing-close aria-label="Close component details">Close</button></div></header>'
-        + '<div class="arch-component-body"></div>'
-        + '<footer>Readings are timestamped probe snapshots. Unmeasured does not mean healthy or down.</footer>'
+        + '<div class="arch-component-body frost-dialog-body"></div>'
+        + '<footer class="frost-dialog-footer">Readings are timestamped probe snapshots. Unmeasured does not mean healthy or down.</footer>'
       + '</dialog>';
   }
 

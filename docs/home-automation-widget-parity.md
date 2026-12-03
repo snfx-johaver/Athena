@@ -8,6 +8,15 @@ unit conversion, freshness and signed energy-balance logic is reused with
 semantic Companion capabilities instead of raw HA entity access. The full
 upstream MIT notice is in `third-party/mushroom-addition.txt`.
 
+The compact Car composition also adapts the inspected Vehicle Status Card
+v1.26.1 indicator, range and detail-tile templates used by the reference card.
+Its full MIT notice and source paths are in `third-party/vehicle-status-card.txt`.
+The engine and its HA runtime are not bundled. Default presentation uses a small
+indicator grid, one battery/range pill, an optional picture and compact detail
+tiles, without repeating the widget title. Security similarly uses opening-count
+chips and alarm, lock, motion and camera-privacy tiles. Unmapped or incomplete
+coverage stays unknown, and unavailable alarm/vehicle commands stay disabled.
+
 | Reference source | Native equivalent | Deliberate boundary |
 | --- | --- | --- |
 | `src/light-area.ts`, `src/renderers.ts` light renderer, `src/editor-schema.ts` light controls | Area/group/member cards; direct member state; On/Off, brightness, RGB and kelvin controls; light color; member density, expansion, ordering, labels, visibility; normal/full collapse; associated or explicitly selected scenes | Companion performs raw-entity area/group scene discovery. Native RGB picker replaces the source hue-only slider. Controls require an explicit exposed action and fresh state, not just inferred device type. |
@@ -15,7 +24,7 @@ upstream MIT notice is in `third-party/mushroom-addition.txt`.
 | `src/car-advanced/config.ts`, `card.ts`, `editor.ts`; engine inspected, not copied | Indicators, Vehicle range, Images, Map, Buttons in configurable order; compact/advanced presets; multiple generic vehicles; item labels/icons/state/badge/bar, selection, visibility and ordering; electric range, charge state and progress; ordered state-selected images; authenticated location details; bounded controls or information/status buttons | No HA Jinja, custom Lovelace cards, arbitrary service/action scripts, template subscriptions, engine bundle, HA media descriptor/upload resolver, tire-card engine or hold/double-tap execution. |
 | Car `layout_config.section_order` | Native `sections:[{id,label,visible}]`; explicit omitted sections stay omitted; `[]` hides all | Shared Athena editor owns general density, appearance, layout, preview and persisted presentation. |
 | Car `mini_map` | Explicit exposed tracker; checked coordinates; configurable height/zoom/interaction; location-details disclosure; optional home-relative reading only when supplied; click-to-load reuse of the existing Navigator Google map provider | No automatic external location disclosure. The operator explicitly loads the map; only existing conversation-authorized map configuration is used. Missing provider configuration displays its concrete prerequisite. No new map provider, geocoding, history or HA custom map cards. |
-| Car `images` / `images_swipe` | Multiple ordered native images, scroll-snap manual selection, state predicates, height and contain/cover | Images must be authenticated same-origin URLs; no remote image tracking. No coverflow, autoplay or HA media resolution. |
+| Car `images` / `images_swipe` | Companion-configured vehicle picture through the authenticated opaque image capability; optional ordered same-origin overrides, carousel controls, scroll-snap, state predicates, height and contain/cover | No raw HA picture path or token reaches the browser; no remote image tracking. No coverflow, autoplay or HA image-entity/media resolution. |
 | Car range and button layout | Range row/column arrangement, gauge maximum and target annotation; responsive button columns; safe native information views and site navigation | Charge target is presentation only, never a remote command. Commands exist only when Companion supplies an explicit bounded control. |
 
 ## Integration contract

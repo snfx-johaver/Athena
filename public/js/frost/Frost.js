@@ -1,12 +1,13 @@
 import { assistantText } from './identity.js?v=4';
 import { createHomeAssistantWidget } from './homeAssistantWidget.js?v=6';
-import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=1';
-import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=3';
-import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=2';
+import { attachHomeAutomationEditor } from './homeAutomationEditor.js?v=3';
+import { isFrostDialogBackdropClick } from './dialogWindow.js?v=3';
+import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHomeSecurityWidget } from './homeAutomationRuntime.js?v=4';
+import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=3';
 import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=21';
 import { createMediaWidget } from './mediaWidgets.js?v=7';
 import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=8';
-import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=14';
+import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=15';
 import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=24';
 import { createCallsWidget } from './callsWidget.js?v=6';
 import { widgetIcon } from './widgetIcons.js?v=6';
@@ -15,10 +16,10 @@ import { resizeIcon } from './resizeIcon.js?v=2';
 import { createDockedResize } from './dockedResize.js?v=1';
 import { createThemeSelectorWidget } from './themeSelectorWidget.js?v=7';
 import { initializeVisualMode } from './visualMode.js?v=1';
-import { createInfrastructureRenderer } from './infrastructureWidget.js?v=3';
+import { createInfrastructureRenderer } from './infrastructureWidget.js?v=5';
 import { createUnifiCameraWidget, defaultCameraFloatingGeometry } from './unifiCameraWidget.js?v=10';
 import { createFloatingWidgets, validFloatingWidget } from './floatingWidgets.js?v=8';
-import { createVisualWidgets } from './visualWidgets.js?v=27';
+import { createVisualWidgets } from './visualWidgets.js?v=28';
 import { activityPresentationIntent, agentCardPresentationIntent, agentTasksPresentationIntent, browserTasksPresentationIntent, clockPresentationIntent, contextualWidgetIds, curatorGalaxyPresentationIntent, explicitWidgetCommandLabel, githubPresentationIntent, homeAssistantPresentationIntent, infrastructurePresentationIntent, isExplicitWidgetCommand, isExplicitWidgetRequest, parseWidgetCommand, pulsePresentationIntent, requestFlowPresentationIntent, routingFlowPresentationIntent, sectionMetricsPresentationIntent, servicePresentationIntent, sitePresentationIntent, systemSecurityPresentationIntent, weatherPresentationIntent } from './widgetContext.js?v=51';
 import './widgetCoordinator.js?v=35';
 import { createWidgetGrid } from './widgetGrid.js?v=3';
@@ -71,29 +72,27 @@ async function loadCommandCenterFlag() {
   }
 }
 
-(async function initFrostVoice() {
-  const isAuthenticated = await checkAuth();
-
-  if (isAuthenticated) {
-    await loadVoiceConfig(); // Load model config from admin integrations
-    await setupVoice();
-  }
-
-  // Also listen for login events dispatched by the site
-  document.addEventListener('snfx-auth', async (e) => {
-    if (e.detail && e.detail.authenticated && !window.Frost) {
+(function initFrostVoice() {
+  let pending = null;
+  let restartRequested = false;
+  function start() {
+    if (window.Frost || window.SNFXAuthenticated !== true) return;
+    if (pending) { restartRequested = true; return; }
+    pending = (async () => {
       await loadVoiceConfig();
-      await setupVoice();
-    }
+      if (window.SNFXAuthenticated === true) await setupVoice();
+    })().catch(error => {
+      console.error('[Frost] Voice setup failed:', error);
+    }).finally(() => {
+      pending = null;
+      if (restartRequested) { restartRequested = false; start(); }
+    });
+  }
+  document.addEventListener('snfx-auth', () => {
+    if (window.SNFXAuthenticated === true) start();
   });
+  start();
 })();
-
-function checkAuth() {
-  return fetch('/api/auth/check')
-    .then(r => r.json())
-    .then(data => !!data.authenticated)
-    .catch(() => false);
-}
 
 // Helper: append a full message to the chat panel
 // Helper: remove the greeting's wake-word instruction.
@@ -162,6 +161,7 @@ async function setupVoice() {
     console.warn('[Frost] Chat panel not found — voice integration skipped');
     return;
   }
+  if (!panel.isConnected || window.SNFXAuthenticated !== true) return;
 
   const statusEl = panel.querySelector('.frost-header-status');
   const holograms = [];
@@ -173,6 +173,7 @@ async function setupVoice() {
   } catch {
     // Missing public settings keeps the privacy-preserving muted default.
   }
+  if (!panel.isConnected || window.SNFXAuthenticated !== true) return;
 
   // The resting label for the panel's status line.
   //
@@ -288,6 +289,7 @@ async function setupVoice() {
   // about than a `modes && modes.setVoiceState(...)` guard at each of the four
   // call sites below -- one of which would eventually be forgotten.
   const commandCenterEnabled = await loadCommandCenterFlag();
+  if (!panel.isConnected || window.SNFXAuthenticated !== true) return;
   const ModesCtor = (typeof window !== 'undefined' && window.FrostModes) || null;
 
   // Resolved per call, deliberately NOT captured in a const here.
@@ -3891,13 +3893,13 @@ async function setupVoice() {
     const catalogBackdrop = document.createElement('div');
     catalogBackdrop.className = 'frost-cc-catalog-backdrop';
     catalogBackdrop.hidden = true;
-    const catalogDialog = document.createElement('section');
-    catalogDialog.className = 'frost-cc-catalog';
+    const catalogDialog = document.createElement('dialog');
+    catalogDialog.className = 'frost-cc-catalog frost-dialog';
     catalogDialog.setAttribute('role', 'dialog');
     catalogDialog.setAttribute('aria-modal', 'true');
     catalogDialog.setAttribute('aria-labelledby', 'frost-widget-catalog-title');
     const catalogHead = document.createElement('div');
-    catalogHead.className = 'frost-cc-catalog-head';
+    catalogHead.className = 'frost-cc-catalog-head frost-dialog-heading';
     const catalogTitle = document.createElement('h2');
     catalogTitle.id = 'frost-widget-catalog-title';
     catalogTitle.textContent = 'Widget catalogue';
@@ -4008,7 +4010,10 @@ async function setupVoice() {
     catalogSettings.title = 'Open Admin widget settings';
     catalogSettings.append(widgetIcon('edit'), document.createTextNode('Widget settings'));
     catalogHead.append(catalogTitle, catalogClose, catalogSettings, catalogSearchLabel);
-    catalogDialog.append(catalogHead, catalogHelp, columnStatus, catalogStatus, catalogList);
+    const catalogBody = document.createElement('div');
+    catalogBody.className = 'frost-dialog-body';
+    catalogBody.append(catalogHelp, columnStatus, catalogStatus, catalogList);
+    catalogDialog.append(catalogHead, catalogBody);
     catalogBackdrop.appendChild(catalogDialog);
     surface.appendChild(catalogBackdrop);
 
@@ -4126,6 +4131,7 @@ async function setupVoice() {
     }
 
     function closeCatalog(restoreFocus = true) {
+      if (catalogDialog.open) catalogDialog.close();
       catalogBackdrop.hidden = true;
       for (const element of catalogInertElements) element.inert = false;
       catalogInertElements = [];
@@ -4136,6 +4142,7 @@ async function setupVoice() {
     function openCatalog() {
       renderCatalog();
       catalogBackdrop.hidden = false;
+      if (!catalogDialog.open) catalogDialog.showModal();
       catalogInertElements = [...surface.children, ...document.body.children]
         .filter(element => element !== surface && element !== catalogBackdrop && !element.inert);
       for (const element of catalogInertElements) element.inert = true;
@@ -4147,12 +4154,13 @@ async function setupVoice() {
 
     catalogSearch.addEventListener('input', () => {
       renderCatalog();
-      catalogDialog.scrollTop = 0;
+      catalogBody.scrollTop = 0;
     });
     catalogButton.addEventListener('click', openCatalog);
     catalogClose.addEventListener('click', closeCatalog);
-    catalogBackdrop.addEventListener('click', (event) => {
-      if (event.target === catalogBackdrop) closeCatalog();
+    catalogDialog.addEventListener('cancel', event => { event.preventDefault(); closeCatalog(); });
+    catalogDialog.addEventListener('click', (event) => {
+      if (isFrostDialogBackdropClick(catalogDialog, event)) closeCatalog();
     });
     catalogDialog.addEventListener('keydown', (event) => {
       if (event.key === 'Escape') {
@@ -4514,8 +4522,8 @@ async function setupVoice() {
     layoutReload.className = 'frost-cc-layout-action';
     layoutReload.textContent = 'Reload saved layout';
     layoutReload.hidden = true;
-    catalogDialog.insertBefore(layoutRetry, catalogStatus);
-    catalogDialog.insertBefore(layoutReload, catalogStatus);
+    catalogBody.insertBefore(layoutRetry, catalogStatus);
+    catalogBody.insertBefore(layoutReload, catalogStatus);
     let layoutState = 'loading';
     let restoreTask = null;
     let restoreGeneration = 0;
@@ -4847,6 +4855,7 @@ async function setupVoice() {
     });
 
     function restoreWidgetPreferences(discardRecovery = false) {
+      if (!panel.isConnected) return Promise.resolve({ cancelled: true });
       if (restoreTask) return restoreTask;
       const token = restoreGeneration;
       setWidgetEditing(false);
@@ -4894,6 +4903,7 @@ async function setupVoice() {
     layoutReload.addEventListener('click', () => restoreWidgetPreferences(true));
     document.addEventListener('snfx-auth', event => {
       const detail = event.detail || {};
+      if (detail.authenticated && !panel.isConnected) return;
       if (!detail.authenticated || (detail.accountScope
           && detail.accountScope !== layoutStore.accountScope)) {
         restoreGeneration += 1;
@@ -4923,7 +4933,7 @@ async function setupVoice() {
     document.body.appendChild(surface);
 
     return {
-      surface, scrim, state,
+      surface, scrim, state, floatingHost: floatingWidgets.host,
       micMeter, wakeMeter, linkMeter, replyMeter, thinkMeter,
       rows, siteRows, renderClock,
       renderWeather, renderWeatherError,
@@ -5465,6 +5475,16 @@ async function setupVoice() {
       clearInterval(widgetDataTimer);
       widgetDataTimer = null;
     };
+
+    document.addEventListener('snfx-auth', event => {
+      if (event.detail?.authenticated) return;
+      homeAssistantActive = false;
+      stopStatus();
+      stopClock();
+      stopWeather();
+      stopWidgetData();
+      surfaceEls.homeAssistantWidget.stop();
+    });
 
     modes.onChange((mode) => {
       const active = mode === 'command-center';
@@ -6507,6 +6527,18 @@ async function setupVoice() {
   window.Frost = { voiceController, config: VOICE_CONFIG, startVoice, armVoice, muteVoice,
     registerCodeWorkspace: surfaceEls?.registerCodeWorkspace,
     registerCameraWidget: surfaceEls?.registerCameraWidget };
+  const clearSignedOutSurface = event => {
+    if (event.detail?.authenticated) return;
+    document.removeEventListener('snfx-auth', clearSignedOutSurface);
+    resetAssistantDelta();
+    modes.setEnabled?.(false);
+    surfaceEls?.surface.remove();
+    surfaceEls?.scrim.remove();
+    surfaceEls?.floatingHost.remove();
+    heardEl?.remove();
+    disposeVisualAudio();
+  };
+  document.addEventListener('snfx-auth', clearSignedOutSurface);
   console.log('[Frost] Voice integration ready');
 
   // The main page navigates to the command centre on wake. Consume that wake

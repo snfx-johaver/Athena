@@ -250,10 +250,26 @@
     button.setAttribute('aria-expanded', 'false');
     button.setAttribute('aria-label', 'Open AI writing assistant for ' + (options.label || 'this field'));
 
-    var panel = documentNode.createElement('div');
-    panel.className = 'writing-assistant-panel hidden';
+    var panel = documentNode.createElement('dialog');
+    panel.className = 'writing-assistant-panel frost-dialog';
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-label', 'AI writing assistant');
+    panel.setAttribute('closedby', 'any');
+    var heading = documentNode.createElement('header');
+    heading.className = 'frost-dialog-heading';
+    var title = documentNode.createElement('h2');
+    title.textContent = 'AI writing assistant';
+    var close = documentNode.createElement('button');
+    close.type = 'button';
+    close.textContent = '\u00d7';
+    close.setAttribute('aria-label', 'Close writing assistant');
+    var controls = documentNode.createElement('div');
+    controls.className = 'frost-dialog-controls';
+    controls.appendChild(close);
+    heading.appendChild(title);
+    heading.appendChild(controls);
+    var body = documentNode.createElement('div');
+    body.className = 'frost-dialog-body';
 
     var scope = documentNode.createElement('div');
     scope.className = 'writing-assistant-scope';
@@ -285,7 +301,7 @@
     instruction.setAttribute('aria-label', 'Custom writing instruction');
 
     var actions = documentNode.createElement('div');
-    actions.className = 'writing-assistant-actions';
+    actions.className = 'writing-assistant-actions frost-dialog-footer frost-dialog-actions';
     var apply = documentNode.createElement('button');
     apply.type = 'button';
     apply.className = 'writing-assistant-apply';
@@ -313,11 +329,13 @@
     status.setAttribute('role', 'status');
     status.setAttribute('aria-live', 'polite');
 
-    panel.appendChild(scope);
-    panel.appendChild(preset);
-    panel.appendChild(instruction);
+    body.appendChild(scope);
+    body.appendChild(preset);
+    body.appendChild(instruction);
+    body.appendChild(status);
+    panel.appendChild(heading);
+    panel.appendChild(body);
     panel.appendChild(actions);
-    panel.appendChild(status);
     host.appendChild(button);
     host.appendChild(panel);
 
@@ -340,19 +358,22 @@
     });
 
     button.addEventListener('click', function () {
-      var opening = panel.classList.contains('hidden');
-      panel.classList.toggle('hidden', !opening);
-      button.setAttribute('aria-expanded', String(opening));
-      if (opening) {
+      if (panel.open) panel.close();
+      else {
         refreshScope(currentSnapshot);
+        panel.showModal();
+        button.setAttribute('aria-expanded', 'true');
         instruction.focus();
       }
     });
 
-    cancel.addEventListener('click', function () {
+    panel.addEventListener('close', function () {
       if (controller) controller.abort();
-      panel.classList.add('hidden');
       button.setAttribute('aria-expanded', 'false');
+    });
+    close.addEventListener('click', function () { panel.close(); });
+    cancel.addEventListener('click', function () {
+      panel.close();
       element.focus();
     });
 

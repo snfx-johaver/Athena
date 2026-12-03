@@ -10,22 +10,40 @@ const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 test('popup window moves, resizes and minimizes without changing widget docking', () => {
   const dom = fixtureDom();
   dom.globals.window.innerWidth = 1000; dom.globals.window.innerHeight = 800;
+  let viewportResize;
+  dom.globals.window.addEventListener = (name, listener) => { if (name === 'resize') viewportResize = listener; };
   const { enhanceFrostDialog } = dom.load('dockedResize.js', ['enhanceFrostDialog']);
-  const dialog = dom.document.createElement('dialog'), body = dom.document.createElement('div');
+  const dialog = dom.document.createElement('dialog'), body = dom.document.createElement('div'),
+    footer = dom.document.createElement('footer');
   dialog.getBoundingClientRect = () => ({ left: parseFloat(dialog.style.left) || 100, top: parseFloat(dialog.style.top) || 100,
     width: parseFloat(dialog.style.width) || 500, height: parseFloat(dialog.style.height) || 300 });
   let closed = false;
-  const window = enhanceFrostDialog(dialog, { title: 'Fixture', content: body, close: () => { closed = true; }, document: dom.document });
+  const window = enhanceFrostDialog(dialog, { title: 'Fixture', content: body, footer, close: () => { closed = true; }, document: dom.document });
   window.show();
   const heading = dialog.querySelector('.frost-dialog-heading'), resize = dialog.querySelector('.frost-dialog-resize');
   const event = { preventDefault() {}, stopPropagation() {} };
   heading.fire('keydown', { ...event, key: 'ArrowRight', altKey: true });
   assert.equal(dialog.style.left, '120px');
+  const measuredGeometry = dialog.getBoundingClientRect;
+  dialog.getBoundingClientRect = () => ({ left: 0, top: 0, width: 500, height: 300 });
+  viewportResize();
+  assert.equal(dialog.style.left, '120px', 'A delayed viewport event cannot replace the moved position with transient layout coordinates');
+  dialog.getBoundingClientRect = measuredGeometry;
   resize.fire('keydown', { ...event, key: 'ArrowDown' });
   assert.equal(dialog.style.height, '320px');
   const minimize = dialog.querySelector('[aria-label="Minimize window"]');
-  minimize.fire('click'); assert.equal(body.hidden, true); assert.equal(minimize.getAttribute('aria-label'), 'Restore window');
-  minimize.fire('click'); assert.equal(body.hidden, false);
+  minimize.fire('click'); assert.equal(body.hidden, true); assert.equal(footer.hidden, true);
+  assert.equal(minimize.getAttribute('aria-label'), 'Restore window');
+  minimize.fire('click'); assert.equal(body.hidden, false); assert.equal(footer.hidden, false);
+  window.setTitle('Updated fixture');
+  assert.equal(dialog.querySelector('h2').textContent, 'Updated fixture');
+  assert.equal(dialog.getAttribute('aria-labelledby'), dialog.querySelector('h2').id);
+  heading.fire('keydown', { ...event, key: 'ArrowDown', altKey: true });
+  dom.globals.window.innerWidth = 360; dom.globals.window.innerHeight = 400;
+  resize.fire('keydown', { ...event, key: 'ArrowRight' });
+  assert(Number.parseFloat(dialog.style.left) + Number.parseFloat(dialog.style.width) <= 360);
+  assert(Number.parseFloat(dialog.style.top) + Number.parseFloat(dialog.style.height) <= 400,
+    'Resizing into a smaller viewport keeps the full window reachable');
   assert.equal(dialog.querySelector('[data-widget-action="detach"]'), null);
   window.closeButton.fire('click'); assert.equal(closed, true);
 });

@@ -5939,7 +5939,8 @@ app.get('/api/auth/check', (req, res) => {
   res.json({
     authenticated: verdict === sessionGuard.SESSION_OK || verdict === sessionGuard.SESSION_CREDENTIAL_CHANGE_REQUIRED,
     mustChangeCredentials: verdict === sessionGuard.SESSION_CREDENTIAL_CHANGE_REQUIRED,
-    accountScope: req.session.authenticated && req.session.userId ? widgetAccountScope(req.session.userId) : null,
+    accountScope: (verdict === sessionGuard.SESSION_OK || verdict === sessionGuard.SESSION_CREDENTIAL_CHANGE_REQUIRED)
+      && req.session?.userId ? widgetAccountScope(req.session.userId) : null,
   });
 });
 

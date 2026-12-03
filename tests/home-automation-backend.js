@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { projectSnapshot, validateAction, createCompanionClient } = require('../lib/homeAutomationCompanion');
-const { createHomeAutomationService } = require('../lib/homeAutomationService');
+const { createHomeAutomationService, createHomeAutomationRouter } = require('../lib/homeAutomationService');
 const { routeRequirement } = require('../lib/productModuleRoutes');
 const { homeSummary } = require('../lib/homeAutomationLegacy');
 const now = Date.parse('2026-12-03T00:00:00Z');
@@ -83,7 +83,8 @@ async function main() {
   assert.equal(homeSummary(projectSnapshot(home, now), { environmentOnly: true }).security, null);
 
   let stored = null, active = true, calls = 0, actionCalls = 0, nativeCalls = 0;
-  let remote = fixture(), rejectAuthorization = false;
+  const pictureBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aYZkAAAAASUVORK5CYII=', 'base64');
+  let remote = fixture(), rejectAuthorization = false, pictureReads = 0, afterPicture;
   const fetchImpl = async (url, options) => {
     calls++;
     assert.equal(options.redirect, 'error');
@@ -96,6 +97,12 @@ async function main() {
     assert.equal(options.headers.Authorization, 'Bearer ' + 't'.repeat(40));
     if (rejectAuthorization) return Response.json({ error: { code: 'unauthorized' } }, { status: 401 });
     if (url.endsWith('/snapshot')) return Response.json(remote);
+    if (url.includes('/vehicle-images/')) {
+      pictureReads++;
+      assert.equal(url.endsWith('/vehicle-images/picture1?revision=revision1'), true);
+      if (afterPicture) afterPicture();
+      return new Response(pictureBytes, { headers: { 'Content-Type': 'image/png' } });
+    }
     if (url.endsWith('/actions')) {
       actionCalls++;
       const input = JSON.parse(options.body);
@@ -129,6 +136,34 @@ async function main() {
   remote.revision = 'revision2';
   await assert.rejects(service.action(request('turn_on')), /reconfigured/);
   assert.equal(actionCalls, 1, 'exposure changes must block stale controls');
+  remote = fixture();
+  remote.capabilities.push({ id: 'picture1', kind: 'vehicle.image', label: 'Vehicle picture', available: true,
+    observedAt: null, state: null, unit: null, attributes: { vehicleId: 'vehicle1', vehicleLabel: 'Vehicle' }, controls: [] });
+  remote.groups.vehicles.push('picture1');
+  assert.deepEqual((await service.vehicleImage('picture1', 'revision1')).buffer, pictureBytes);
+  await assert.rejects(service.vehicleImage('picture1', 'revision2'), /exposure-changed/);
+  await assert.rejects(service.vehicleImage(light.id, 'revision1'), /capability-denied/);
+  await assert.rejects(service.vehicleImage('../private', 'revision1'), /invalid-image-request/);
+  assert.equal(pictureReads, 1, 'Invalid IDs, wrong roles and stale revisions cannot fetch a picture');
+  const savedPairing = structuredClone(stored);
+  afterPicture = () => { stored = null; };
+  await assert.rejects(service.vehicleImage('picture1', 'revision1'), /connection-changed/);
+  stored = savedPairing; afterPicture = null;
+  const express = require('express');
+  const app = express();
+  app.use('/api/frost/home-automation', (req, res, next) => req.headers['x-fixture-session'] === 'valid'
+    ? next() : res.sendStatus(401), createHomeAutomationRouter({ service }));
+  const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+  try {
+    const url = `http://127.0.0.1:${server.address().port}/api/frost/home-automation/vehicle-images/picture1?revision=revision1`;
+    assert.equal((await fetch(url)).status, 401);
+    const response = await fetch(url, { headers: { 'x-fixture-session': 'valid' } });
+    assert.equal(response.status, 200);
+    assert.equal(response.headers.get('content-type'), 'image/png');
+    assert.equal(response.headers.get('cache-control'), 'no-store, private');
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), pictureBytes);
+  } finally { await new Promise(resolve => server.close(resolve)); }
   await service.selectProvider({ provider: 'legacy' });
   assert.equal(await service.provider(), 'legacy');
   await assert.rejects(service.snapshot(), /not-paired/);
@@ -154,7 +189,16 @@ async function main() {
     headers: { 'Content-Type': 'text/html' },
   }) });
   await assert.rejects(client.request({ url: 'https://home.example.test', token: 'x' }, 'snapshot'), /content-type/);
-  for (const path of ['/api/frost/home-automation/snapshot', '/api/frost/home-automation/actions', '/api/admin/home-automation/pair']) {
+  for (const [body, type, message] of [
+    ['<script>not a picture</script>', 'image/png', /invalid-image/],
+    [pictureBytes, 'image/svg+xml', /content-type/],
+    [Buffer.alloc(5 * 1024 * 1024 + 1), 'image/png', /too-large/],
+  ]) {
+    const invalidImage = createCompanionClient({ fetchImpl: async () => new Response(body, { headers: { 'Content-Type': type } }) });
+    await assert.rejects(invalidImage.request({ url: 'https://home.example.test', token: 'x' }, 'vehicle-images/picture1', { image: true }), message);
+  }
+  for (const path of ['/api/frost/home-automation/snapshot', '/api/frost/home-automation/actions',
+    '/api/frost/home-automation/vehicle-images/picture1', '/api/admin/home-automation/pair']) {
     assert.deepEqual(routeRequirement({ path, method: 'GET' }), { id: 'home-automation' });
   }
   assert.equal(routeRequirement({ path: '/api/ai/chat', method: 'POST' }), null, 'OpenClaw reasoning path stays independent');
