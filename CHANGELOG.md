@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.95.3](https://github.com/snfx-johaver/Athena/compare/v5.95.2...v5.95.3) (2026-12-03)
+
+
+### Fixed
+
+* **communications:** bound archive bulk imports and throttled retries ([#519](https://github.com/snfx-johaver/Athena/issues/519)) ([cb7784e](https://github.com/snfx-johaver/Athena/commit/cb7784e8a1dfb2ce5ec685a7931b49a504f55026))
+
 ## [5.95.2](https://github.com/snfx-johaver/Athena/compare/v5.95.1...v5.95.2) (2026-12-03)
 
 
