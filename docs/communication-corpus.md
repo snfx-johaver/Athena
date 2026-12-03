@@ -268,8 +268,13 @@ it. Signal unknown-retention and expired records are withheld and expiry is
 rechecked before delivery. WhatsApp bodies with unavailable retention metadata
 are accepted with `provenance.providerRetention.known:false`; an observed
 provider expiry, including one already elapsed, is retained as metadata and
-does not expire the WhatsApp Forever local copy. A view-once WhatsApp event can
-enter only as a metadata-only row with an empty body. Worker downtime can delay
+does not expire the WhatsApp Forever local copy. Text or captions already
+present in a view-once event are retained. If none is present, supported media
+or lifecycle metadata can still qualify an empty-body row; no placeholder text
+or missing payload is reconstructed. The connector projects only media type,
+MIME type and safe size metadata, never media bytes, keys, paths or URLs. A
+missing provider view-once indicator remains unknown and does not cause
+available text to be discarded. Worker downtime can delay
 physical cleanup; protect the spool and include its cleanup in operator
 backup/retention policy. Failed authorization, queue overflow, malformed
 records and transport gaps are explicit failures, not evidence of an empty
@@ -340,9 +345,12 @@ carry provider evidence on live/history events. When it is absent or unknown,
 Athena preserves that uncertainty as `known:false` rather than inferring that the
 provider message is non-expiring. Available live WhatsApp bodies are still
 captured under the local Forever policy, and any observed absolute expiry is
-stored as provider metadata, not local expiry. View-once wrappers are kept only
-as metadata-only rows with an empty body. This consumer contract does not claim
-that the upstream patch has shipped or that provider retention is known.
+stored as provider metadata, not local expiry. Available text and captions are
+preserved even when the native event identifies a view-once wrapper; if the
+event has no text, the connector may retain only its safe media/lifecycle
+metadata. It does not fetch or reconstruct a payload. Missing provider status
+remains unknown rather than being inferred. This consumer contract does not
+claim that the upstream patch has shipped or that provider retention is known.
 
 `node scripts/install-whatsapp-corpus-hook.cjs PRIVATE_OVERLAY_CONFIG` builds a
 new no-clobber client overlay from `clientPath`, `expectedClientSha256`,
@@ -355,8 +363,8 @@ or synthetic-ID fallbacks. It does not create another WhatsApp connection or
 modify the source store. Provider history-sync events are withheld before they
 enter the local spool. Before classifying a legacy spool file, the connector
 revalidates it against the current scope and channel-specific retention rules.
-Out-of-scope records, view-once bodies and unsupported control events are
-withheld; Signal unknown-retention and expired records remain withheld.
+Out-of-scope records and unsupported control events are withheld; Signal
+unknown-retention, view-once and expired records remain withheld.
 WhatsApp unknown retention and elapsed provider expiry are preserved as
 metadata, not treated as local expiry. Otherwise-valid non-`provider-live`
 records are still discarded: the provider's current deletion state cannot be
@@ -371,6 +379,10 @@ quarantine spool records, with removal counts reported. Hook or transport
 failure reports a gap without breaking the source's existing message
 processing. WhatsApp `REVOKE` protocol events are withheld as unsupported
 control events; they are never translated into corpus deletion tombstones.
+The authoritative WhatsApp ingest boundary also rejects provider `deleted`
+records and nonempty `deletedIds` before writing any rows or checkpoints, so
+legacy retries and other connector callers cannot synchronize provider
+deletions. Explicit local administrator deletion remains available.
 
 WhatsApp canonical live external IDs are the JSON string
 `[chatJid,providerMessageId,direction,receivedGroupSenderJidOrEmptyString]`.
@@ -410,8 +422,9 @@ evidence of a human-manual actor. Other metadata keys remain unsupported.
 Provider expiry, disappearing, ephemeral-duration and after-read facts remain
 provenance metadata; they never become local archive expiry. Unknown expiry
 stays unknown. Available media-only, revoked, view-once and system records may
-be retained as metadata-only rows with an empty body; no body is invented and
-no media bytes, paths, URLs or missing attachments are imported. Missing sender
+be retained as metadata-only rows with an empty body; when text or a caption is
+present in the archive it is preserved. No body is invented and no media bytes,
+paths, URLs or missing attachments are imported. Missing sender
 or contact matches do not drop a row; only exact phone evidence links a contact.
 Unsupported or malformed rows are reported by the exporter, not silently
 represented as messages. Snapshot status is not a deletion command, and a

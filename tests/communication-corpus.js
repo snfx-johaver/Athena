@@ -105,7 +105,7 @@ test('new WhatsApp sources default to Forever without changing Signal retention 
   });
 });
 
-test('messaging replay preserves live edits, permanent tombstones, stream checkpoints and conversation lifetime', async () => {
+test('messaging replay preserves live edits and local tombstones while rejecting provider deletion sync', async () => {
   await fixture(async r => {
     const corpus = createCommunicationCorpus({ repository: r, accounts: { list: async () => [] } });
     const s = (await corpus.discover(OWNER)).find(v => v.type === 'whatsapp');
@@ -132,8 +132,13 @@ test('messaging replay preserves live edits, permanent tombstones, stream checkp
     await push(message('third', { provenance: { acquisition: 'provider-live' } }), 'live');
     const conversation = (await r.query('SELECT expires_at FROM communication_conversations WHERE source_id=$1', [s.id])).rows[0];
     assert.equal(conversation.expires_at, null, 'Forever messaging conversations have no local expiry');
-    await push({ ...live, deleted: true }, 'live');
+    await assert.rejects(push({ ...live, deleted: true }, 'live'),
+      { code: 'corpus-whatsapp-deletion-sync-unsupported' });
     await push({ ...live, text: 'Must not revive' }, 'live');
+    assert.equal((await r.read(OWNER, first.results[0].id)).record.body, 'Newer provider edit',
+      'a rejected provider tombstone cannot redact or replace the live record');
+    assert.equal(await r.redact(OWNER, s.id, [live.externalId]), 1,
+      'explicit local corpus deletion remains available');
     await assert.rejects(r.read(OWNER, first.results[0].id), { code: 'corpus-record-not-found' });
   });
 });
@@ -178,11 +183,28 @@ test('historical WhatsApp and Signal records are rejected atomically while provi
       });
       assert.equal(live.results.length, 1);
       assert.equal((await r.query('SELECT id FROM communication_messages WHERE source_id=$1', [source.id])).rows.length, 1);
+      if (type === 'whatsapp') {
+        const externalId = live.results[0].externalId;
+        const badBatch = {
+          records: [makeRecord('mixed-live', 'provider-live', 'Must roll back'),
+            { ...makeRecord('provider-delete', 'provider-live', ''), deleted: true }],
+          deletedIds: [externalId], stream: 'live', checkpoint: { offset: 5 },
+        };
+        await assert.rejects(corpus.ingest(OWNER, source.id, badBatch),
+          { code: 'corpus-whatsapp-deletion-sync-unsupported' });
+        await assert.rejects(corpus.ingest(OWNER, source.id, {
+          records: [], deletedIds: [externalId], stream: 'live', checkpoint: { offset: 6 },
+        }), { code: 'corpus-whatsapp-deletion-sync-unsupported' });
+        assert.equal((await r.query('SELECT id FROM communication_messages WHERE source_id=$1', [source.id])).rows.length, 1,
+          'provider delete and mixed batches are rejected before any row or checkpoint is written');
+        assert.equal((await r.read(OWNER, live.results[0].id)).record.body, 'Synthetic verified live body');
+        assert.equal((await r.state(OWNER, source.id, 'connector:live')).checkpoint.offset, 4);
+      }
     }
   });
 });
 
-test('WhatsApp capture preserves unknown expiry, redacts view-once content and skips unsupported revocation sync', () => {
+test('WhatsApp capture preserves available view-once text and media metadata with unknown expiry', () => {
   const { whatsappEvent, signalEvent, whatsappExternalId } = connectorModule;
   const config = { channel: 'whatsapp', accountId: 'external:whatsapp', allowedChats: ['123456789@g.us'] };
   const event = { info: { chat: config.allowedChats[0], id: 'provider-id', sender: '15555550123@s.whatsapp.net',
@@ -208,12 +230,28 @@ test('WhatsApp capture preserves unknown expiry, redacts view-once content and s
     schema: 1, known: true, disappearing: true, viewOnce: false, expiresAt: elapsed,
   } }, config);
   assert.equal(connectorModule.validateEnvelope(expiredAvailable, config).record.expiresAt, elapsed);
-  const oneTime = whatsappEvent({ ...event, message: { viewOnceMessage: { message: event.message } } }, config);
-  assert.equal(oneTime.record.text, '');
+  const oneTime = whatsappEvent({ ...event, message: { viewOnceMessage: {
+    message: { conversation: 'Available one-time text' },
+  } } }, config);
+  assert.equal(oneTime.record.text, 'Available one-time text');
   assert.deepEqual(oneTime.record.metadata.lifecycle, { status: 'view-once', actor: 'unknown' });
-  assert.equal(connectorModule.validateEnvelope(oneTime, config).record.text, '');
-  assert.equal(connectorModule.validateEnvelope({ ...oneTime,
-    record: { ...oneTime.record, text: 'Must not retain view-once body' } }, config).withheld, 'view-once');
+  assert.equal(connectorModule.validateEnvelope(oneTime, config).record.text, 'Available one-time text');
+  const oneTimeCaption = whatsappEvent({ ...event, message: { viewOnceMessageV2: { message: {
+    imageMessage: { caption: 'Available one-time caption', mimetype: 'image/jpeg', fileLength: 1234,
+      url: 'https://media.invalid/payload', mediaKey: 'not-retained' },
+  } } } }, config);
+  assert.equal(oneTimeCaption.record.text, 'Available one-time caption');
+  assert.deepEqual(oneTimeCaption.record.metadata, {
+    messageType: 'imageMessage', media: [{ type: 'image', mimeType: 'image/jpeg', sizeBytes: 1234 }],
+    lifecycle: { status: 'view-once', actor: 'unknown' },
+  });
+  const mediaOnly = whatsappEvent({ ...event, info: { ...event.info, id: 'media-only' },
+    message: { imageMessage: { mimetype: 'image/jpeg', fileLength: 0,
+      url: 'https://media.invalid/payload', directPath: '/private/media' } } }, config);
+  assert.equal(mediaOnly.record.text, '', 'do not invent body text for media-only events');
+  assert.deepEqual(mediaOnly.record.metadata, {
+    messageType: 'imageMessage', media: [{ type: 'image', mimeType: 'image/jpeg', sizeBytes: 0 }],
+  }, 'only native media type, MIME and size are projected; URLs and paths are excluded');
   const revoked = whatsappEvent({ ...event, message: { protocolMessage: { type: 'REVOKE',
     key: { id: 'provider-id', fromMe: false, participant: event.info.sender } } } }, config);
   assert.equal(revoked.withheld, 'unsupported-control-event');
@@ -229,6 +267,15 @@ test('WhatsApp capture preserves unknown expiry, redacts view-once content and s
   const received = signalEvent(signal, signalConfig);
   assert.equal(received.record.retentionKnown, true);
   assert.equal(received.record.participants[1].identity, '+15555550123');
+  const signalUnknownInvalidExpiry = { ...received, record: { ...received.record, retentionKnown: false,
+    expiresAt: 'not-an-iso-date', provenance: { ...received.record.provenance,
+      providerRetention: { known: false, expiresAt: 'also-not-an-iso-date' } } } };
+  assert.equal(connectorModule.validateEnvelope(signalUnknownInvalidExpiry, signalConfig).withheld, 'retention-unknown',
+    'Signal keeps its original retention-first failure ordering');
+  const signalLifecycleMetadata = { ...received, record: { ...received.record,
+    metadata: { lifecycle: { status: 'view-once', actor: 'unknown' } } } };
+  assert.equal(connectorModule.validateEnvelope(signalLifecycleMetadata, signalConfig).record.text, 'Whole Signal body',
+    'WhatsApp lifecycle normalization must not change Signal admission');
   assert.throws(() => signalEvent({ ...signal, account: '+15555550999' }, signalConfig), /source-mismatch/);
   const groupEvent = { ...signal, envelope: { ...signal.envelope, dataMessage: {
     ...signal.envelope.dataMessage, groupInfo: { groupId: 'approved-only-by-account-opt-in' },
@@ -564,8 +611,8 @@ test('unsupported historical retry copies are discarded while later live records
     assert.equal(first.delivered, 0);
     assert.equal(first.discardedHistory, 28);
     assert.deepEqual(first.withheld, {
-      'view-once': 1, 'outside-authorized-scope': 1, 'unsupported-control-event': 1,
-      'historical-unqualified': 25
+      'outside-authorized-scope': 1, 'unsupported-control-event': 1,
+      'historical-unqualified': 26
     });
     assert.equal(first.pending, 7);
     assert.equal(fs.readdirSync(quarantine).length, 0, 'Legacy quarantine copies must not be retained');
@@ -1293,8 +1340,17 @@ test('messaging ingestion requires qualified stable IDs and known Signal retenti
       const read = await r.search(OWNER, { sourceIds: [s.id], query: 'Scout' });
       assert.equal(read.results.length, 1);
       assert.equal(read.results[0].provenance.implementation, 'qualified-fixture');
-      await corpus.ingest(OWNER, s.id, { records: [], deletedIds: ['provider-id'], stream: 'live' });
-      assert.equal((await r.search(OWNER, { sourceIds: [s.id], query: 'Scout' })).results.length, 0);
+      if (s.type === 'whatsapp') {
+        await assert.rejects(corpus.ingest(OWNER, s.id, {
+          records: [], deletedIds: ['provider-id'], stream: 'live',
+        }), { code: 'corpus-whatsapp-deletion-sync-unsupported' });
+        assert.equal((await r.search(OWNER, { sourceIds: [s.id], query: 'Scout' })).results.length, 1,
+          'provider deletion sync must not remove WhatsApp corpus records');
+      } else {
+        await corpus.ingest(OWNER, s.id, { records: [], deletedIds: ['provider-id'], stream: 'live' });
+        assert.equal((await r.search(OWNER, { sourceIds: [s.id], query: 'Scout' })).results.length, 0,
+          'Signal deletion behavior remains unchanged');
+      }
     }
     await corpus.configure(OWNER, email.id, { enabled: true });
     const m = await r.transaction(OWNER, email.id, repo => repo.upsert(OWNER, email.id, message('revoked')));
