@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.93.4](https://github.com/snfx-johaver/Athena/compare/v5.93.3...v5.93.4) (2026-12-03)
+
+
+### Fixed
+
+* guard messaging history and GitHub greetings ([faa8d9c](https://github.com/snfx-johaver/Athena/commit/faa8d9cb57dc0793d2ce8fc2450e820b05e6ae51))
+
 ## [5.93.3](https://github.com/snfx-johaver/Athena/compare/v5.93.2...v5.93.3) (2026-12-03)
 
 
