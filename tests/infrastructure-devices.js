@@ -6,7 +6,8 @@ const path = require('node:path');
 const { test } = require('node:test');
 const vm = require('node:vm');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
-const { deviceSettings, publicSettings, createInfrastructureDevices, requestJson, nativeDevice, updateReading } = require('../lib/infrastructureDevices');
+const { deviceSettings, publicSettings, createInfrastructureDevices, requestJson,
+  nativeDreamWalls, nativeDevice, updateReading } = require('../lib/infrastructureDevices');
 
 const now = Date.now();
 const at = new Date(now).toISOString();
@@ -202,6 +203,53 @@ test('Dream Wall reuses exact, complete native device evidence and excludes sens
   }
   receipt.output.structuredContent.data.truncated = true;
   assert.throws(() => nativeDevice(receipt, id, now), /evidence/);
+});
+
+test('Dream Wall discovery and settings preserve opaque native IDs through telemetry reads', async () => {
+  const uuid = '12345678-9abc-4def-8123-456789abcdef';
+  const legacyId = 'a'.repeat(24);
+  const longId = 'x'.repeat(160);
+  const items = [uuid, legacyId, longId].map((id, index) => ({
+    _id: id, name: `Gateway ${index}`, model: 'UDW', adopted: true, state: 1, uptime: 123,
+  }));
+  items.push({ _id: 'switch', name: 'Switch', model: 'USW', adopted: true, state: 1 });
+  items.push({ _id: 'x'.repeat(161), name: 'Too long', model: 'UDW' });
+  items.push({ _id: 'invalid\nid', name: 'Invalid', model: 'UDW' });
+  const receipt = { ok: true, toolName: 'unifi_network__read', output: { structuredContent: {
+    source: 'unifi-direct', domain: 'network', operation: 'devices', observedAt: at,
+    data: { count: items.length, items, truncated: false },
+  } } };
+
+  const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const start = source.indexOf("app.get('/api/admin/frost/infrastructure/unifi',");
+  const end = source.indexOf('\n});', start);
+  assert(start >= 0 && end > start);
+  let handler;
+  const context = vm.createContext({
+    app: { get: (_url, ...handlers) => { handler = handlers.at(-1); } },
+    requireAuth() {}, require: () => ({ callNative: async () => receipt }),
+    infrastructureDreamWalls: nativeDreamWalls, getGatewayEnv: () => ({}), DATA_DIR: '',
+    logger: { warn() {} },
+  });
+  vm.runInContext(source.slice(start, end + 4), context);
+  const reply = { set() {}, status(code) { this.statusCode = code; return this; }, json(value) { this.body = value; } };
+  await handler({}, reply);
+  assert.deepEqual(Array.from(reply.body.devices, item => item.id), [uuid, legacyId, longId]);
+
+  for (const id of [uuid, legacyId, longId]) {
+    const config = configure([device({ type: 'dream-wall', source: 'unifi-native', apiUrl: '', token: '', deviceId: id })]);
+    assert.equal(config[0].deviceId, id);
+    const [result] = await service(config, { callNative: async () => receipt }).snapshot();
+    assert.equal(result.uptimeSeconds, 123);
+    assert.equal(result.error, '');
+  }
+  for (const id of ['', ' leading-space', 'trailing-space ', 'invalid\nid', 'x'.repeat(161), 123]) {
+    assert.throws(() => configure([device({ type: 'dream-wall', source: 'unifi-native', apiUrl: '', token: '', deviceId: id })]),
+      /exact native Dream Wall/);
+  }
+  assert.throws(() => nativeDevice(receipt, 'switch', now), /not connected/);
+  items[0].adopted = false;
+  assert.throws(() => nativeDevice(receipt, uuid, now), /not connected/);
 });
 
 test('device DOM preserves animated rings without history lines and warns before leaving for an updater', () => {
