@@ -292,6 +292,7 @@ const { createInstancePresentationRouter } = require('./lib/instancePresentation
 const { listMusicTracks, songFilename, createMusicAdmission } = require('./lib/instanceMusic');
 const { switchDesign, rememberDesign, effectiveModels } = require('./lib/instanceThemeSettings');
 const { loadHomeAssistantSnapshot, loadHomeAssistantStates } = require('./lib/homeAssistantWidget');
+const { createHomeAutomationService, createHomeAutomationRouter } = require('./lib/homeAutomationService');
 const { controlWidgetSettings } = require('./lib/controlWidgetModels');
 const { createControlWidgets, createControlWidgetRouter } = require('./lib/controlWidgets');
 const { validateHomeAssistantWidgetConfig } = require('./lib/homeAssistantWidgetConfig');
@@ -3000,6 +3001,9 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
   const normalized = normalizeSettingsStore(readJSON('settings.json'));
   const currentWidgetSettings = normalized.settings.frostWidgets || {};
   const scope = req.body.scope;
+  if (scope === 'home-automation' && !productModules.isEnabled('home-automation')) {
+    return res.status(409).json({ error: 'Enable Home Automation before changing its configuration' });
+  }
   if (scope !== undefined && !['widgets', 'home-automation'].includes(scope)) {
     return res.status(400).json({ error: 'Unknown widget settings scope' });
   }
@@ -3148,12 +3152,15 @@ app.put('/api/admin/frost/widgets', requireAuth, verifyCsrf, async (req, res) =>
   });
 });
 
-function homeAssistantWidgetSnapshot({ environmentOnly = false } = {}) {
+async function homeAssistantWidgetSnapshot({ environmentOnly = false } = {}) {
   if (!productModules.isEnabled('home-automation')) return Promise.resolve({
     status: 'Disabled', connected: false, checkedAt: null, badges: [], alertSignals: [],
     summary: 'Home Automation is disabled. Household sources were not read.',
     url: null, security: null, windowsOpen: null, measurements: [],
   });
+  if (await homeAutomation.provider() === 'companion') {
+    return require('./lib/homeAutomationLegacy').homeSummary(await homeAutomation.snapshot(), { environmentOnly });
+  }
   const settings = normalizeSettingsStore(readJSON('settings.json')).settings;
   const homeAssistant = resolveHomeAssistantTelemetryConfig({
     settings,
@@ -3419,6 +3426,44 @@ const productModules = createProductModuleLifecycle({
     await requestModuleDeployment(id, action);
   },
 });
+const homeAutomation = createHomeAutomationService({
+  repository: instanceSettingsRepository, crypto: { encrypt, decrypt, isEncrypted },
+  enabled: () => productModules.isEnabled('home-automation'),
+  legacyStatus: () => {
+    const widgets = normalizeSettingsStore(readJSON('settings.json')).settings.frostWidgets || {};
+    return { configured: Boolean(Object.keys(widgets.homeAssistantMapping || {}).length
+      || Object.keys(widgets.controlWidgets?.vehicleMapping || {}).length) };
+  },
+  cameraStatus: async () => {
+    let gateway;
+    try {
+      gateway = await connectGateway({
+        env: getGatewayEnv(), dataDir: DATA_DIR, clientVersion: pkg.version,
+        scopes: ['operator.read', 'operator.write'], clientDisplayName: 'Athena Protect provider status',
+      });
+      if (!gateway.methods.includes('snfx.cameras.execute')) return { status: 'unavailable',
+        description: 'Enable the native snfx-unifi camera capability in Tools & Network.' };
+      const input = { operation: 'status' };
+      const result = require('./lib/unifiCameraWidget').projectCameraReceipt(
+        await gateway.request('snfx.cameras.execute', input, 10000), input);
+      const available = result.cameras.filter(camera => camera.connected && camera.adopted).length;
+      return { status: available ? 'ready' : 'unavailable', privacy: result.state.privacy,
+        configured: result.cameras.length, available,
+        description: `${available}/${result.cameras.length} native Protect cameras available. Viewing privacy ${result.state.privacy ? 'on' : 'off'}; recording is independent.` };
+    } finally { gateway?.stop(); }
+  },
+  onError: details => logger.warn('app', 'Home Automation Companion operation failed', details),
+});
+app.use('/api/admin/home-automation', requireAuth, moduleAdministrator, verifyCsrfUnsafe,
+  createHomeAutomationRouter({ service: homeAutomation, admin: true,
+    onError: details => logger.warn('app', 'Home Automation administration failed', details),
+    audit: (req, operation) => dal.audit.log(req.session.username, 'home-automation.' + operation, {}, req.ip),
+  }));
+app.use('/api/frost/home-automation', requireAuth, verifyCsrfUnsafe,
+  createHomeAutomationRouter({ service: homeAutomation,
+    onError: details => logger.warn('app', 'Home Automation widget request failed', details),
+    audit: (req, operation) => dal.audit.log(req.session.username, 'home-automation.' + operation, {}, req.ip),
+  }));
 let moduleServer = null;
 let moduleSessionParser = null;
 const communicationError = details => logger.warn('app', 'Communication operation failed', details);
@@ -3560,8 +3605,15 @@ async function syncServiceCollectors() {
 
 async function moduleReadiness(id) {
   if (id === 'tubeqr') return getTubeqrRouter().readiness();
-  if (id === 'home-automation') return { status: 'unverified',
-    description: 'Home Assistant mappings and native Protect access are configured separately. No household read or camera stream is started by this check.' };
+  if (id === 'home-automation') {
+    const state = await homeAutomation.status();
+    return { status: state.connection.connected ? 'ready' : state.provider === 'legacy' && state.legacy.configured
+      ? 'unverified' : 'degraded',
+    description: state.connection.connected ? 'Companion connected. Readiness is per capability group; Protect is independent.'
+      : state.provider === 'legacy' ? 'Legacy mappings retained. Pair Companion in Integrations for Lights and Energy.'
+        : 'Companion data unavailable. Refresh the connection in Integrations.',
+    providers: { homeAssistant: state.connection, cameras: state.cameras }, widgets: state.readiness };
+  }
   const integrations = mediaProcessingIntegrations();
   if (id === 'social') {
     const settings = loadSocialSettings();
