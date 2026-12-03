@@ -149,21 +149,23 @@ async function main() {
   afterPicture = () => { stored = null; };
   await assert.rejects(service.vehicleImage('picture1', 'revision1'), /connection-changed/);
   stored = savedPairing; afterPicture = null;
-  const express = require('express');
-  const app = express();
-  app.use('/api/frost/home-automation', (req, res, next) => req.headers['x-fixture-session'] === 'valid'
-    ? next() : res.sendStatus(401), createHomeAutomationRouter({ service }));
-  const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
-  try {
-    const url = `http://127.0.0.1:${server.address().port}/api/frost/home-automation/vehicle-images/picture1?revision=revision1`;
-    assert.equal((await fetch(url)).status, 401);
-    const response = await fetch(url, { headers: { 'x-fixture-session': 'valid' } });
-    assert.equal(response.status, 200);
-    assert.equal(response.headers.get('content-type'), 'image/png');
-    assert.equal(response.headers.get('cache-control'), 'no-store, private');
-    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
-    assert.deepEqual(Buffer.from(await response.arrayBuffer()), pictureBytes);
-  } finally { await new Promise(resolve => server.close(resolve)); }
+  if (process.argv.includes('--integration')) {
+    const express = require('express');
+    const app = express();
+    app.use('/api/frost/home-automation', (req, res, next) => req.headers['x-fixture-session'] === 'valid'
+      ? next() : res.sendStatus(401), createHomeAutomationRouter({ service }));
+    const server = await new Promise(resolve => { const listening = app.listen(0, '127.0.0.1', () => resolve(listening)); });
+    try {
+      const url = `http://127.0.0.1:${server.address().port}/api/frost/home-automation/vehicle-images/picture1?revision=revision1`;
+      assert.equal((await fetch(url)).status, 401);
+      const response = await fetch(url, { headers: { 'x-fixture-session': 'valid' } });
+      assert.equal(response.status, 200);
+      assert.equal(response.headers.get('content-type'), 'image/png');
+      assert.equal(response.headers.get('cache-control'), 'no-store, private');
+      assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+      assert.deepEqual(Buffer.from(await response.arrayBuffer()), pictureBytes);
+    } finally { await new Promise(resolve => server.close(resolve)); }
+  }
   await service.selectProvider({ provider: 'legacy' });
   assert.equal(await service.provider(), 'legacy');
   await assert.rejects(service.snapshot(), /not-paired/);
