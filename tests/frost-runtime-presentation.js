@@ -11,7 +11,7 @@ const { createKeeperRouter } = require('../lib/keeperRouter');
 const { createKeeperNativeRouter } = require('../lib/keeperNativeRouter');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { createKeeperExtensions } = require('../lib/keeperExtensions');
-const { CATALOG, normalizeEnabled: normalizeWidgetIds } = require('../lib/widgetCatalog');
+const { CATALOG, WIDGET_CATALOG_VERSION, normalizeEnabledForCatalog: normalizeWidgetIdsForCatalog } = require('../lib/widgetCatalog');
 const { resolveWeatherConfig } = require('../lib/weather');
 const coordinator = require('../public/js/frost/widgetCoordinator');
 
@@ -22,10 +22,10 @@ async function main() {
     assert.ok(match, `Execute the shipped ${name} function`);
     return match[0];
   }
-  let settings = { frostWidgets: { enabled: ['clock', 'weather'] }, integrations: { weatherEnabled: false } };
+  let settings = { frostWidgets: { enabled: ['clock', 'weather'], widgetCatalogVersion: WIDGET_CATALOG_VERSION }, integrations: { weatherEnabled: false } };
   const effectiveWidgets = vm.runInNewContext(`${serverFunction('frostEnabledWidgetIds')}; frostEnabledWidgetIds`, {
     readJSON: () => settings, normalizeSettingsStore: value => ({ settings: value }),
-    defaultIntegrations: () => ({ weatherEnabled: true }), normalizeWidgetIds, resolveWeatherConfig,
+    defaultIntegrations: () => ({ weatherEnabled: true }), normalizeWidgetIdsForCatalog, resolveWeatherConfig,
     productModules: { widgetEnabled: () => true },
   });
   assert.deepEqual(Array.from(effectiveWidgets()), ['clock']);
