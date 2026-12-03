@@ -263,14 +263,19 @@ disabling capture does not delete already retained corpus data.
 The private spool is a bounded delivery checkpoint, not a second message archive:
 at most 1,000 normalized records, one private file per accepted event, and at
 most 25 records/about 1 MiB per push. Files are flushed before acknowledgment;
-unconfirmed pushes remain for idempotent retry. Unknown retention, expired,
-view-once and out-of-scope bodies never enter it. Expiry is rechecked before
-delivery. Worker downtime can delay physical cleanup; protect the spool and
-include its cleanup in operator backup/retention policy. Failed authorization,
-queue overflow, malformed records and transport gaps are explicit failures,
-not evidence of an empty inbox. Remove an abandoned `.drain.lock` only after
-verifying that its original worker has stopped. A websocket disconnection exits
-nonzero and requires operator/supervisor restart; it makes no replay guarantee.
+unconfirmed pushes remain for idempotent retry. Out-of-scope bodies never enter
+it. Signal unknown-retention and expired records are withheld and expiry is
+rechecked before delivery. WhatsApp bodies with unavailable retention metadata
+are accepted with `provenance.providerRetention.known:false`; an observed
+provider expiry, including one already elapsed, is retained as metadata and
+does not expire the WhatsApp Forever local copy. A view-once WhatsApp event can
+enter only as a metadata-only row with an empty body. Worker downtime can delay
+physical cleanup; protect the spool and include its cleanup in operator
+backup/retention policy. Failed authorization, queue overflow, malformed
+records and transport gaps are explicit failures, not evidence of an empty
+inbox. Remove an abandoned `.drain.lock` only after verifying that its original
+worker has stopped. A websocket disconnection exits nonzero and requires
+operator/supervisor restart; it makes no replay guarantee.
 
 The production Signal receiver runs inside the existing Athena app process and
 Communication lifecycle; it adds no container or separate runtime and does not
@@ -329,11 +334,15 @@ payloads do not provide historical backfill.
 
 For WhatsApp, independently qualify/rebuild the existing provider bridge first.
 The v0.8.0 `@whatsmeow-node` event projection loses wrapper flags before JavaScript;
-an unmodified bridge **cannot** establish non-expiring semantics. The consumer
-requires an additional `athenaRetention:{schema:1,known,disappearing,viewOnce,expiresAt?}`
-on both live/history events. Missing/unknown metadata is withheld, not interpreted
-as false; disappearing content also requires a provider-evidenced absolute expiry.
-This is a consumer contract, not a claim that the upstream patch has shipped.
+an unmodified bridge **cannot** establish non-expiring semantics. The optional
+`athenaRetention:{schema:1,known,disappearing,viewOnce,expiresAt?}` metadata can
+carry provider evidence on live/history events. When it is absent or unknown,
+Athena preserves that uncertainty as `known:false` rather than inferring that the
+provider message is non-expiring. Available live WhatsApp bodies are still
+captured under the local Forever policy, and any observed absolute expiry is
+stored as provider metadata, not local expiry. View-once wrappers are kept only
+as metadata-only rows with an empty body. This consumer contract does not claim
+that the upstream patch has shipped or that provider retention is known.
 
 `node scripts/install-whatsapp-corpus-hook.cjs PRIVATE_OVERLAY_CONFIG` builds a
 new no-clobber client overlay from `clientPath`, `expectedClientSha256`,
@@ -345,20 +354,23 @@ This taps the original `_persistMessage` event before truncation, normalization
 or synthetic-ID fallbacks. It does not create another WhatsApp connection or
 modify the source store. Provider history-sync events are withheld before they
 enter the local spool. Before classifying a legacy spool file, the connector
-revalidates it against the current scope and retention rules. Records withheld
-for expiry, view-once, unknown retention or out-of-scope identity are deleted
-and their reason counts are reported. Otherwise-valid non-`provider-live`
-records are also discarded: the provider's current deletion state cannot be
+revalidates it against the current scope and channel-specific retention rules.
+Out-of-scope records, view-once bodies and unsupported control events are
+withheld; Signal unknown-retention and expired records remain withheld.
+WhatsApp unknown retention and elapsed provider expiry are preserved as
+metadata, not treated as local expiry. Otherwise-valid non-`provider-live`
+records are still discarded: the provider's current deletion state cannot be
 established, so Athena does not retain historical plaintext in a second store.
 Any existing `<spool>/history-quarantine/` retry copies are discarded as
 connector-owned unsupported history. Drain results and receiver logs report
 content-free discarded/withheld counts and reasons. This cleanup does not read
 or mutate provider state, original backups or exports. Live provider events
-remain in the bounded retry spool until a confirmed idempotent push or the
-existing expiry/revocation cleanup. Disabling the source removes active and
-legacy quarantine spool records, with removal counts reported. Hook or
-transport failure reports a gap without breaking the source's existing message
-processing.
+remain in the bounded retry spool until a confirmed idempotent push or
+source-disable cleanup. Disabling the source removes active and legacy
+quarantine spool records, with removal counts reported. Hook or transport
+failure reports a gap without breaking the source's existing message
+processing. WhatsApp `REVOKE` protocol events are withheld as unsupported
+control events; they are never translated into corpus deletion tombstones.
 
 WhatsApp canonical live external IDs are the JSON string
 `[chatJid,providerMessageId,direction,receivedGroupSenderJidOrEmptyString]`.
@@ -409,9 +421,10 @@ The installed WhatsApp provider does not expose a positively identifiable
 human-manual delete-for-me event: its account deletion action lacks actor and
 manual/automatic reason. Therefore manual-delete synchronization is unsupported
 and skipped; the archive does not claim that deleting a message in WhatsApp
-removes it from PostgreSQL. Provider expiry, another participant's revoke and
-absence from a snapshot never trigger archive deletion. Explicit local corpus
-deletion remains a separate administrator action.
+removes it from PostgreSQL. Live `REVOKE` events are likewise withheld rather
+than treated as deletion evidence. Provider expiry, another participant's
+revoke and absence from a snapshot never trigger archive deletion. Explicit
+local corpus deletion remains a separate administrator action.
 
 Activation is an **independent source deployment**, not an Athena app-only update.
 Before runtime changes: record immutable source image IDs/digests, original client
