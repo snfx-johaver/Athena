@@ -1645,6 +1645,56 @@ test('existing provider clients acquire Gmail history and Graph delta without at
   assert.equal(seen.length, before);
 });
 
+test('Graph corpus resumes equivalent folder-key checkpoints without resetting opaque provider tokens', async () => {
+  for (const folderId of ['inbox', "folder'quoted=+"]) {
+    const calls = [], root = 'https://graph.microsoft.com/v1.0/me';
+    const key = root + "/mailFolders('" + encodeURIComponent(folderId.replace(/'/g, "''")) + "')/messages/delta";
+    const next = key + '?$skiptoken=opaque%2B%3D';
+    const delta = root + '/mailFolders/' + encodeURIComponent(folderId) + '/messages/delta?$deltatoken=opaque%2B%3D';
+    const providers = createMailProviders({ fetchImpl: async (url, init) => {
+      calls.push(url);
+      assert.equal(init.method, 'GET');
+      return new Response(JSON.stringify({ value: [],
+        [calls.length === 1 ? '@odata.nextLink' : '@odata.deltaLink']: calls.length === 1 ? next : delta }));
+    } });
+    const account = { provider: 'microsoft', accountType: 'personal', tenantId: PERSONAL_TENANT, accessToken: 'synthetic-only' };
+    const context = { assertCurrent() {}, signal: new AbortController().signal };
+    const input = { folderId, checkpoint: {} };
+    const first = await providers.microsoft.syncPage(input, account, context);
+    assert.equal(first.caughtUp, false); assert.deepEqual(first.checkpoint, { next });
+    const second = await providers.microsoft.syncPage({ ...input, checkpoint: first.checkpoint }, account, context);
+    assert.equal(second.caughtUp, true); assert.deepEqual(second.checkpoint, { next: delta });
+    await providers.microsoft.syncPage({ ...input, checkpoint: second.checkpoint }, account, context);
+    assert.deepEqual(calls.slice(1), [next, delta]);
+  }
+});
+
+test('Graph corpus rejects checkpoints outside the exact personal folder delta collection before using or saving them', async () => {
+  const root = 'https://graph.microsoft.com/v1.0/me/';
+  const account = { provider: 'microsoft', accountType: 'personal', tenantId: PERSONAL_TENANT, accessToken: 'synthetic-only' };
+  const context = { assertCurrent() {}, signal: new AbortController().signal };
+  for (const next of [
+    root + "mailFolders('other')/messages/delta?$skiptoken=opaque",
+    root + "mailFolders('inbox')/messages?$skiptoken=opaque",
+    root + "mailFolders('inbox')/messages/delta?$skiptoken=opaque#fragment",
+    'https://outside.invalid/v1.0/me/mailFolders/inbox/messages/delta?$skiptoken=opaque',
+    'https://graph.microsoft.com/v1.0/users/other/mailFolders/inbox/messages/delta?$skiptoken=opaque',
+    { url: root + "mailFolders('inbox')/messages/delta" },
+  ]) {
+    let calls = 0;
+    const providers = createMailProviders({ fetchImpl: async () => {
+      calls++;
+      return new Response(JSON.stringify({ value: [], '@odata.deltaLink': next }));
+    } });
+    await assert.rejects(providers.microsoft.syncPage({ folderId: 'inbox', checkpoint: { next } }, account, context),
+      { code: 'mail-corpus-invalid-checkpoint' });
+    assert.equal(calls, 0);
+    await assert.rejects(providers.microsoft.syncPage({ folderId: 'inbox', checkpoint: {} }, account, context),
+      { code: 'mail-corpus-invalid-checkpoint' });
+    assert.equal(calls, 1);
+  }
+});
+
 test('Gmail history redacts trashed messages in all mail and reacquires them on restore', async () => {
   let labels = ['TRASH'], historyId = 11;
   const json = body => new Response(JSON.stringify(body));

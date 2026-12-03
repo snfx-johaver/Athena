@@ -79,6 +79,12 @@ redaction is not a claim of physical erasure from PostgreSQL WAL or backups.
 | WhatsApp | Qualified raw-provider live-event hook into the existing authorized push boundary; separate operator-bound backup snapshot import | Live capture is opt-in with explicit account/chat admission and preserves available authorized text/captions and safe metadata, including from unwrapped raw events. Missing optional provider retention/view-once facts remain unknown; provider deletion or expiry does not remove Forever corpus content. Provider history-sync events remain unsupported and withheld. A separately enabled backup archive accepts the exact snapshot contract without asserting current account binding, provider state or complete history; it is not merged with the live source. |
 | Signal | Passive JSON-RPC receive websocket subscriber into the existing authorized push boundary | Incoming messages and provider sent-sync text records (including Note-to-Self) with explicit zero expiry only. Sent-sync requires the provider sender UUID and destination UUID or group ID; no destination is inferred. View-once and positive/missing expiry are withheld. No history backfill or transcript substitution. Exact chats are the default; account-wide live capture requires an explicit private opt-in. |
 
+Graph continuation validation accepts both slash-form and equivalent OData
+folder-key URLs for the exact selected personal mailbox folder and delta
+collection. Opaque skip/delta tokens are persisted unchanged; resuming a valid
+folder-key checkpoint does not require reconnecting the account or resetting
+acquisition. Other hosts, accounts, folders and collections remain rejected.
+
 Mail uses the existing clients and account credentials. Graph acquires attachment
 metadata only. IMAP downloads the selected decoded text part, never full MIME or
 attachment parts. Gmail uses its bounded `format=full` response to obtain text:
