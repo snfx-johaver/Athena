@@ -63,7 +63,8 @@ test('new WhatsApp sources default to Forever without changing Signal retention 
   await fixture(async r => {
     const whatsapp = await source(r, OWNER, 'whatsapp'), signal = await source(r, OWNER, 'signal');
     assert.equal(whatsapp.config.retentionDays, null);
-    assert.equal(signal.config.retentionDays, null);
+    assert.equal(signal.config.retentionDays, 365);
+    await assert.rejects(r.configure(OWNER, signal.id, { retentionDays: null }), { code: 'corpus-invalid-retention' });
     const expiredAt = '2020-01-01T00:00:00.000Z';
     const record = await r.upsert(OWNER, whatsapp.id, message('past-provider-expiry', {
       expiresAt: expiredAt, disappearing: true, retentionKnown: true,
@@ -1024,6 +1025,53 @@ test('History UI uses bounded local search, separates exact reads and refuses la
     await settle(); assert.equal(requests[2].recordId, id);
     view.clear(); release({ origin: 'LOCAL_CORPUS', record: { subject: 'Must not appear', body: 'Private late body' } });
     await settle(); assert.equal(view.element.textContent.includes('Private late body'), false);
+  });
+
+test('History retention controls save editable Signal and legacy WhatsApp settings but not Forever sources', async () => {
+    const fs = require('node:fs'), path = require('node:path');
+    const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
+    const { document } = fixtureDom();
+    const create = new Function(fs.readFileSync(path.join(__dirname, '..', 'public', 'js', 'communication', 'history.js'), 'utf8')
+      .replace(/^export /gm, '') + '\nreturn createHistoryView;')();
+    const makeSource = (id, type, retentionDays, archive = false) => ({
+      id, type, label: id, config: { retentionDays }, sync: [], capabilities: {}, implementation: 'fixture',
+      enabled: false, connected: false, corpusEnabled: true, corpus: 'LOCAL_CORPUS', coverage: 'PARTIAL',
+      ...(archive ? { archive: { kind: 'whatsapp-backup', collectionId: id } } : {}),
+    });
+    const sources = [
+      makeSource('signal-source', 'signal', 365),
+      makeSource('legacy-whatsapp', 'whatsapp', 30),
+      makeSource('forever-whatsapp', 'whatsapp', null),
+      makeSource('backup-archive', 'whatsapp', null, true),
+    ];
+    const requests = [];
+    const view = create({ document, request: async body => {
+      requests.push(body);
+      if (body.operation === 'sources') return { sources };
+      if (body.operation === 'configure') return {};
+      throw new Error('Unexpected request');
+    } });
+    document.body.append(view.element); view.start(); await settle();
+    const rowFor = label => view.element.querySelectorAll('article').find(row => row.textContent.includes(label));
+    const retentionFor = label => rowFor(label).querySelectorAll('input').find(input => input.type === 'number');
+    assert.equal(retentionFor('signal-source').closest('label').hidden, false);
+    assert.equal(retentionFor('legacy-whatsapp').closest('label').hidden, false);
+    assert.equal(retentionFor('forever-whatsapp').closest('label').hidden, true);
+    assert.equal(retentionFor('backup-archive').closest('label').hidden, true);
+
+    for (const [label, buttonLabel, expected] of [
+      ['signal-source', 'Save and resume', { enabled: true, retentionDays: 180 }],
+      ['legacy-whatsapp', 'Save and resume', { enabled: true, retentionDays: 180 }],
+      ['forever-whatsapp', 'Save and resume', { enabled: true }],
+      ['backup-archive', 'Enable Forever archive', { enabled: true }],
+    ]) {
+      const row = rowFor(label), retention = retentionFor(label);
+      retention.value = '180';
+      row.querySelectorAll('button').find(button => button.textContent === buttonLabel).fire('click');
+      await settle();
+      const request = requests.filter(item => item.operation === 'configure' && item.sourceId === sources.find(source => source.label === label).id).at(-1);
+      assert.deepEqual(request.config, expected);
+    }
   });
 
 test('OpenClaw corpus tools use current native invocation and expose search/read only', async () => {

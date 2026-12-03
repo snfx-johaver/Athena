@@ -203,10 +203,12 @@ export function createHistoryView(options = {}) {
       scope.closest('label').hidden = !['email','calendar'].includes(source.type);
       scope.value = source.config.folderId || source.config.calendarId || '';
       const save = async enable => {
+        const calendarOrContact = ['calendar', 'contacts'].includes(source.type);
         await request({ operation: 'configure', sourceId: source.id, config: {
           enabled: enable,
-          ...(['calendar','contacts'].includes(source.type) ? { since: new Date(since.value).toISOString(),
-            until: until.value ? new Date(until.value).toISOString() : null, retentionDays: Number(retention.value) } : {}),
+          ...(calendarOrContact ? { since: new Date(since.value).toISOString(),
+            until: until.value ? new Date(until.value).toISOString() : null } : {}),
+          ...(source.type !== 'email' && !foreverMessage ? { retentionDays: Number(retention.value) } : {}),
           ...(source.type === 'email' ? { folderId: scope.value } : {}),
           ...(source.type === 'calendar' ? { calendarId: scope.value } : {}),
         } }, true);
