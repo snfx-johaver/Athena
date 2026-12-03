@@ -679,6 +679,213 @@ test('historical NDJSON backup import is rejected before persistence by the corp
 
 });
 
+async function snapshotFixture(count, work) {
+  const fs = require('node:fs'), path = require('node:path');
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-archive-bulk-'));
+  try {
+    const config = { mode: 'whatsapp-backup-archive', channel: 'whatsapp', accountId: 'backup:fixture',
+      sourceId: randomUUID(), tokenFile: path.join(root, 'token'), spool: path.join(root, 'spool'),
+      endpoint: 'https://fixture.invalid/api/communication/native/corpus',
+      file: path.join(root, 'input.ndjson'), stateFile: path.join(root, 'state.json') };
+    const manifest = { schema: connectorModule.SNAPSHOT_SCHEMA, type: 'manifest', channel: 'whatsapp',
+      accountId: config.accountId, snapshotSha256: 'f'.repeat(64), backupAsOf: null, backupAsOfEvidence: 'unknown',
+      exportObservedAt: '2024-01-03T00:00:00.000Z', coverage: { messageTimestampStart: null,
+        messageTimestampEnd: null, recordCount: count, accountComplete: false } };
+    const records = Array.from({ length: count }, (_, i) => ({
+      externalId: connectorModule.whatsappExternalId('15555550123@s.whatsapp.net', String(i), 'sent'),
+      timestamp: '2023-02-01T12:00:00.000Z', direction: 'sent', text: 'Synthetic fixture',
+      conversation: { externalId: '15555550123@s.whatsapp.net', type: 'direct' },
+      provenance: { acquisition: 'backup-import', snapshotSha256: manifest.snapshotSha256,
+        providerMessageId: String(i), providerChatId: '15555550123@s.whatsapp.net', providerRetention: { known: false } },
+    }));
+    fs.writeFileSync(config.tokenFile, 'x'.repeat(43));
+    const write = () => fs.writeFileSync(config.file, [manifest, ...records.map(record => ({
+      schema: connectorModule.SCHEMA, channel: 'whatsapp', accountId: config.accountId, record,
+    }))].map(row => JSON.stringify(row)).join('\n') + '\n');
+    write();
+    const receipt = input => new Response(JSON.stringify({ origin: 'LOCAL_CORPUS', complete: false,
+      snapshotExhausted: input.complete, accountHistoryComplete: false, checkpoint: input.checkpoint,
+      results: input.records.map(record => ({ externalId: record.externalId, id: randomUUID() })) }));
+    const authorized = () => new Response(JSON.stringify({ sources: [{ id: config.sourceId, type: 'whatsapp',
+      enabled: true, ingestionEnabled: true, corpusEnabled: true, capabilities: { ingest: true, stableIds: true },
+      archive: { kind: 'whatsapp-backup', collectionId: config.accountId, retention: 'FOREVER' } }] }));
+    await work({ config, manifest, records, fs, write, receipt, authorized });
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+}
+
+test('archive bulk batches replay lost receipts and upgrade legacy checkpoints only after confirmation', async () => {
+  const { importFile } = require('../scripts/import-messaging-corpus.cjs');
+  for (const legacy of [false, true]) await snapshotFixture(501, async ({ config, manifest, records, fs, receipt, authorized }) => {
+    if (legacy) {
+      const fingerprint = connectorModule.hash(fs.readFileSync(config.file));
+      fs.writeFileSync(config.stateFile, JSON.stringify({
+        binding: connectorModule.hash(JSON.stringify([config.mode, config.sourceId, config.accountId,
+          config.channel, config.endpoint, [], manifest.snapshotSha256, fingerprint])),
+        fingerprint, offset: Buffer.byteLength(JSON.stringify(manifest) + '\n'), accepted: 0, withheld: {}, complete: false,
+      }));
+    }
+    const batches = [], committed = new Map();
+    let loseReceipt = true;
+    const connector = connectorModule.createConnector(config, { fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.operation === 'sources') return authorized();
+      batches.push(body.input);
+      for (const record of body.input.records) committed.set(record.externalId, record);
+      if (loseReceipt) { loseReceipt = false; throw new Error('synthetic-lost-receipt'); }
+      return receipt(body.input);
+    } });
+    await assert.rejects(importFile(config, { connector }), /synthetic-lost-receipt/);
+    assert.equal(fs.existsSync(config.stateFile + '.lock'), false);
+    assert.equal(fs.existsSync(config.stateFile) && JSON.parse(fs.readFileSync(config.stateFile)).accepted, legacy ? 0 : false);
+    const result = await importFile(config, { connector });
+    assert.equal(result.accepted, 501);
+    assert.equal(result.inputExhausted, true);
+    assert.equal(result.accountHistoryComplete, false);
+    assert.deepEqual(batches[1], batches[0], 'resume must reproduce the exact unconfirmed batch');
+    assert.deepEqual(batches.filter(b => b.records.length).map(b => b.records.length),
+      legacy ? [25, 25, 250, 226] : [250, 250, 250, 1]);
+    assert.deepEqual([...committed.values()], records);
+    assert.equal(JSON.parse(fs.readFileSync(config.stateFile)).batchSize, 250);
+    const requests = batches.length;
+    await importFile(config, { connector });
+    assert.equal(batches.length, requests, 'completed snapshot does not replay records');
+  });
+});
+
+test('archive count and byte ceilings apply at connector, importer and authoritative API; live stays at 25', async () => {
+  const { importFile } = require('../scripts/import-messaging-corpus.cjs');
+  await snapshotFixture(250, async ({ config, manifest, records, receipt }) => {
+    let calls = 0;
+    const connector = connectorModule.createConnector(config, { fetchImpl: async (_url, init) => {
+      calls++; return receipt(JSON.parse(init.body).input);
+    } });
+    const checkpoint = { fingerprint: 'a'.repeat(64), offset: 1, accepted: 250, withheld: {} };
+    await connector.sendArchive(manifest, records, checkpoint, false);
+    await connector.send(records.slice(0, 25), checkpoint);
+    await assert.rejects(connector.sendArchive(manifest, [...records, records[0]], checkpoint, false),
+      { code: 'connector-invalid-batch' });
+    await assert.rejects(connector.send(records.slice(0, 26), checkpoint), { code: 'connector-invalid-batch' });
+    assert.equal(calls, 2);
+    const exactBytes = records.slice(0, 4).map(record => ({ ...record, text: 'x'.repeat(262144) }));
+    exactBytes[0].text = exactBytes[0].text.slice(Buffer.byteLength(JSON.stringify(exactBytes)) - connectorModule.MAX_BYTES);
+    assert.equal(Buffer.byteLength(JSON.stringify(exactBytes)), connectorModule.MAX_BYTES);
+    await connector.sendArchive(manifest, exactBytes, checkpoint, false);
+    exactBytes[0].text += 'x';
+    await assert.rejects(connector.sendArchive(manifest, exactBytes, checkpoint, false), { code: 'connector-invalid-batch' });
+    await fixture(async r => {
+      const corpus = createCommunicationCorpus({ repository: r, accounts: { list: async () => [] } });
+      const archive = await corpus.execute(OWNER, { operation: 'create-whatsapp-archive',
+        collectionId: config.accountId }, { writable: true });
+      await corpus.configure(OWNER, archive.id, { enabled: true });
+      const input = { manifest, records, checkpoint, complete: false };
+      const result = await corpus.execute(OWNER, { operation: 'archive-import', sourceId: archive.id, input }, { native: true });
+      assert.equal(result.results.length, 250);
+      assert.equal((await r.query('SELECT count(*)::int AS count FROM communication_messages WHERE source_id=$1', [archive.id])).rows[0].count, 250);
+      await assert.rejects(corpus.execute(OWNER, { operation: 'archive-import', sourceId: archive.id,
+        input: { ...input, records: [...records, records[0]] } }, { native: true }), { code: 'corpus-invalid-archive-batch' });
+      for (const type of ['whatsapp', 'signal']) {
+        const live = (await corpus.discover(OWNER)).find(row => row.type === type && !row.archive);
+        await assert.rejects(corpus.ingest(OWNER, live.id, { records: records.slice(0, 26), stream: 'live' }),
+          { code: 'corpus-invalid-batch' });
+      }
+      const oversized = records.slice(0, 5).map(record => ({ ...record, text: 'x'.repeat(262144) }));
+      await assert.rejects(connector.sendArchive(manifest, oversized, checkpoint, false), { code: 'connector-invalid-batch' });
+      await assert.rejects(corpus.execute(OWNER, { operation: 'archive-import', sourceId: archive.id,
+        input: { ...input, records: oversized } }, { native: true }), { code: 'corpus-invalid-archive-batch' });
+      await assert.rejects(corpus.execute(OWNER, { operation: 'archive-import', sourceId: archive.id,
+        input: { ...input, records: [], padding: 'x'.repeat(2 * 1024 * 1024) } }, { native: true }),
+      { code: 'corpus-invalid-request' });
+    });
+  });
+  await snapshotFixture(5, async ({ config, records, write, receipt, authorized }) => {
+    records.forEach(record => { record.text = 'x'.repeat(262144); });
+    write();
+    const sizes = [];
+    const connector = connectorModule.createConnector(config, { fetchImpl: async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.operation === 'sources') return authorized();
+      const bytes = Buffer.byteLength(JSON.stringify(body.input.records));
+      assert(bytes <= 1024 * 1024);
+      assert(Buffer.byteLength(init.body) <= 2 * 1024 * 1024);
+      if (body.input.records.length) sizes.push(body.input.records.length);
+      return receipt(body.input);
+    } });
+    assert.equal((await importFile(config, { connector })).accepted, 5);
+    assert.deepEqual(sizes, [3, 2]);
+  });
+});
+
+test('archive 429 retries honor bounded server delays, exact bodies, exhaustion and cancellation', async () => {
+  await snapshotFixture(0, async ({ config, manifest, receipt, authorized }) => {
+    const checkpoint = { offset: 0 }, start = Date.parse('2026-01-01T00:00:00Z');
+    for (const header of ['900', new Date(start + 45000).toUTCString()]) {
+      let clock = start, calls = 0;
+      const bodies = [], waits = [];
+      const connector = connectorModule.createConnector(config, { now: () => clock,
+        wait: async delay => { waits.push(delay); clock += delay; },
+        fetchImpl: async (_url, init) => {
+          bodies.push(init.body);
+          if (++calls === 1) return new Response(null, { status: 429, headers: { 'Retry-After': header } });
+          return receipt(JSON.parse(init.body).input);
+        } });
+      await connector.sendArchive(manifest, [], checkpoint, true);
+      assert.deepEqual(waits, [header === '900' ? 900000 : 45000]);
+      assert.equal(bodies[0], bodies[1]);
+    }
+    for (const header of [null, '', 'invalid', '0', '-1', '1.5', '900001', '901',
+      '999999999999999999999999999', new Date(start).toUTCString(), 'January 1, 2027']) {
+      let calls = 0;
+      const connector = connectorModule.createConnector(config, { now: () => start,
+        wait: async () => assert.fail('invalid Retry-After must not sleep or retry'),
+        fetchImpl: async () => { calls++; return new Response(null, { status: 429,
+          headers: header === null ? {} : { 'Retry-After': header } }); } });
+      await assert.rejects(connector.authorized(), { code: 'connector-request-rejected-429' });
+      assert.equal(calls, 1);
+    }
+    let calls = 0, waits = 0;
+    const exhausted = connectorModule.createConnector(config, {
+      wait: async delay => { assert.equal(delay, 1000); waits++; },
+      fetchImpl: async () => { calls++; return new Response(null, { status: 429, headers: { 'Retry-After': '1' } }); },
+    });
+    await assert.rejects(exhausted.authorized(), { code: 'connector-request-rejected-429' });
+    assert.equal(calls, 4); assert.equal(waits, 3);
+    for (const status of [401, 403, 409, 500]) {
+      calls = 0;
+      const connector = connectorModule.createConnector(config, {
+        fetchImpl: async () => { calls++; return new Response(null, { status, headers: { 'Retry-After': '1' } }); },
+      });
+      await assert.rejects(connector.authorized(), { code: 'connector-request-rejected-' + status });
+      assert.equal(calls, 1);
+    }
+    const controller = new AbortController();
+    calls = 0;
+    const aborted = connectorModule.createConnector(config, { signal: controller.signal,
+      wait: async (_delay, _value, options) => {
+        assert.equal(options.signal, controller.signal);
+        controller.abort(new Error('synthetic-cancelled'));
+      },
+      fetchImpl: async () => { calls++; return new Response(null, { status: 429, headers: { 'Retry-After': '1' } }); },
+    });
+    await assert.rejects(aborted.authorized(), /synthetic-cancelled/);
+    assert.equal(calls, 1);
+    calls = 0;
+    const liveConfig = { ...config, mode: undefined, allowedChats: ['15555550123@s.whatsapp.net'] };
+    const live = connectorModule.createConnector(liveConfig, {
+      wait: async () => assert.fail('live retries unchanged'),
+      fetchImpl: async () => { calls++; return new Response(null, { status: 429, headers: { 'Retry-After': '1' } }); },
+    });
+    await assert.rejects(live.authorized(), { code: 'connector-request-rejected-429' });
+    assert.equal(calls, 1);
+    let sourceCalls = 0;
+    const sourceRetry = connectorModule.createConnector(config, { wait: async () => {}, fetchImpl: async () => {
+      if (++sourceCalls === 1) return new Response(null, { status: 429, headers: { 'Retry-After': '1' } });
+      return authorized();
+    } });
+    await sourceRetry.authorized();
+    assert.equal(sourceCalls, 2);
+  });
+});
+
 test('WhatsApp snapshot import is isolated, resumable, expiry-honest and tombstone-safe', async () => {
   await fixture(async r => {
     const fs = require('node:fs'), path = require('node:path');
@@ -759,17 +966,27 @@ test('WhatsApp snapshot import is isolated, resumable, expiry-honest and tombsto
       const envelopes = records.map(record => ({ schema: connectorModule.SCHEMA, channel: 'whatsapp',
         accountId: collectionId, record }));
       fs.writeFileSync(config.file, [manifest, ...envelopes].map(row => JSON.stringify(row)).join('\n') + '\n');
-      const requests = [];
-      const connector = connectorModule.createConnector(config, { fetchImpl: async (_url, init) => {
+      const requests = [], waits = [];
+      let throttleCommittedBatch = true;
+      const connector = connectorModule.createConnector(config, { wait: async delay => { waits.push(delay); },
+        fetchImpl: async (_url, init) => {
         const request = JSON.parse(init.body);
         requests.push(request);
-        return new Response(JSON.stringify(await corpus.execute(OWNER, request, { native: true })));
+        const result = await corpus.execute(OWNER, request, { native: true });
+        if (request.input?.records.length && throttleCommittedBatch) {
+          throttleCommittedBatch = false;
+          return new Response(null, { status: 429, headers: { 'Retry-After': '60' } });
+        }
+        return new Response(JSON.stringify(result));
       } });
       const { importFile } = require('../scripts/import-messaging-corpus.cjs');
       const imported = await importFile(config, { connector });
       assert.equal(imported.accepted, records.length);
       assert.equal(imported.accountHistoryComplete, false);
       assert.equal(imported.backupAsOfEvidence, 'unknown');
+      assert.deepEqual(waits, [60000]);
+      const retried = requests.filter(request => request.input?.records.length);
+      assert.deepEqual(retried[1], retried[0], 'delayed retries replay an identical atomic batch');
 
       const archiveBatch = requests.find(request => request.operation === 'archive-import' && request.input.records.length);
       assert(archiveBatch);

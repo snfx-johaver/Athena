@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { createConnector, validateEnvelope, validateSnapshotManifest, validateSnapshotEnvelope,
-  MAX_BYTES, hash, errorCode } = require('../lib/communicationMessagingConnector.cjs');
+  MAX_BYTES, MAX_ARCHIVE_RECORDS, hash, errorCode } = require('../lib/communicationMessagingConnector.cjs');
 
 async function fileDigest(file) {
   const digest = createHash('sha256');
@@ -53,12 +53,14 @@ async function importFile(config, { connector = createConnector(config) } = {}) 
     config.channel, config.endpoint, [...(config.allowedChats || [])].sort(), manifest?.snapshotSha256 || null, fingerprint]));
   const lock = fs.openSync(config.stateFile + '.lock', 'wx', 0o600);
   try {
-    let state = { binding, fingerprint, offset: firstRecordOffset, accepted: 0, withheld: {}, complete: false };
+    let state = { binding, fingerprint, offset: firstRecordOffset, accepted: 0, withheld: {}, complete: false,
+      ...(archiveMode ? { batchSize: MAX_ARCHIVE_RECORDS } : {}) };
     if (fs.existsSync(config.stateFile)) {
       state = JSON.parse(fs.readFileSync(config.stateFile, 'utf8'));
       if (state.binding !== binding || state.fingerprint !== fingerprint || !Number.isSafeInteger(state.offset)
           || state.offset < firstRecordOffset || state.offset > fs.statSync(config.file).size
           || !Number.isSafeInteger(state.accepted) || state.accepted < 0 || !state.withheld
+          || archiveMode && state.batchSize !== undefined && state.batchSize !== MAX_ARCHIVE_RECORDS
           || typeof state.complete !== 'boolean'
           || typeof state.withheld !== 'object' || Array.isArray(state.withheld)
           || Object.values(state.withheld).some(value => !Number.isSafeInteger(value) || value < 0)) {
@@ -69,7 +71,10 @@ async function importFile(config, { connector = createConnector(config) } = {}) 
     if (state.complete) return { accepted: state.accepted, withheld: state.withheld, inputExhausted: true,
       accountHistoryComplete: false, ...(archiveMode ? { snapshotSha256: manifest.snapshotSha256,
         backupAsOf: manifest.backupAsOf, backupAsOfEvidence: manifest.backupAsOfEvidence } : {}), fingerprint };
-    let records = [], checkpoint = structuredClone(state);
+    // Replay one legacy-sized batch before upgrading an existing checkpoint.
+    // Its previous request may have committed without a saved local receipt.
+    let batchSize = archiveMode && state.batchSize === MAX_ARCHIVE_RECORDS ? MAX_ARCHIVE_RECORDS : 25;
+    let records = [], checkpoint = structuredClone(state), sinceFlush = 0;
     async function flush(complete = false) {
       if (archiveMode) {
         await connector.sendArchive(manifest, records, { fingerprint, offset: checkpoint.offset,
@@ -78,10 +83,11 @@ async function importFile(config, { connector = createConnector(config) } = {}) 
         await connector.send(records, { fingerprint, offset: checkpoint.offset, accepted: checkpoint.accepted,
           withheld: checkpoint.withheld }, 'import:' + fingerprint);
       }
+      if (archiveMode) checkpoint.batchSize = MAX_ARCHIVE_RECORDS;
       saveState(config.stateFile, checkpoint);
       state = structuredClone(checkpoint); records = [];
+      if (archiveMode) { batchSize = MAX_ARCHIVE_RECORDS; sinceFlush = 0; }
     }
-    let sinceFlush = 0;
     for await (const entry of lines(config.file, state.offset)) {
       if (!entry.line.trim()) throw new Error('connector-empty-record');
       const envelope = JSON.parse(entry.line);
@@ -94,7 +100,7 @@ async function importFile(config, { connector = createConnector(config) } = {}) 
       if (result.withheld) checkpoint.withheld[result.withheld] = (checkpoint.withheld[result.withheld] || 0) + 1;
       else { records.push(result.record); checkpoint.accepted++; }
       sinceFlush++;
-      if (records.length === 25 || sinceFlush === 25) {
+      if (records.length === batchSize || sinceFlush === batchSize) {
         await flush(); sinceFlush = 0;
       }
     }
