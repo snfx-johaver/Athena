@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.95.6](https://github.com/snfx-johaver/Athena/compare/v5.95.5...v5.95.6) (2026-12-03)
+
+
+### Fixed
+
+* **architecture:** expose graph explorer on saved instances ([#523](https://github.com/snfx-johaver/Athena/issues/523)) ([7498731](https://github.com/snfx-johaver/Athena/commit/74987315e41bc599867e2fcd4067f9c117a16725))
+
 ## [5.95.5](https://github.com/snfx-johaver/Athena/compare/v5.95.4...v5.95.5) (2026-12-03)
 
 
