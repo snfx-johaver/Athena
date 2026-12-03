@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.95.0](https://github.com/snfx-johaver/Athena/compare/v5.94.0...v5.95.0) (2026-12-03)
+
+
+### Added
+
+* **communication:** support WhatsApp backup archives ([a4f27a4](https://github.com/snfx-johaver/Athena/commit/a4f27a4d4e2a0c94dca808430ad7131b8964b56d))
+
 ## [5.94.0](https://github.com/snfx-johaver/Athena/compare/v5.93.4...v5.94.0) (2026-12-03)
 
 
