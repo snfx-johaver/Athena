@@ -253,6 +253,23 @@ async function main() {
   assert.equal(select.value, 'vllm/first');
   assert.equal(indicator.textContent, 'Local');
   assert.equal(modelPicker.hidden, false);
+  const modelTrigger = panel.querySelector('.frost-model-trigger');
+  assert.equal(modelTrigger.textContent, 'Local first');
+  assert.equal(modelTrigger.getAttribute('aria-expanded'), 'true');
+  assert.equal(select.hidden, false, 'Manual opens the in-place list');
+  select.value = 'github-copilot/frontier';
+  select.dispatchEvent(new Event('change'));
+  assert.equal(modelTrigger.textContent, 'Frontier');
+  assert.equal(modelTrigger.getAttribute('aria-expanded'), 'false');
+  assert.equal(select.hidden, true);
+  assert.equal(doc.activeElement, modelTrigger);
+  modelTrigger.click();
+  assert.equal(select.hidden, false);
+  const escape = new Event('keydown', { cancelable: true });
+  Object.defineProperty(escape, 'key', { value: 'Escape' });
+  select.dispatchEvent(escape);
+  assert.equal(select.hidden, true);
+  assert.equal(doc.activeElement, modelTrigger);
   select.value = 'vllm/second';
   composer.syncModels();
   auto.click();
@@ -275,7 +292,7 @@ async function main() {
   assert.equal(manual.disabled, true);
   assert.equal(auto.disabled, true);
   composer.setBusy(false);
-  assert.deepEqual(modelChanges, ['vllm/first', '', 'vllm/second', 'vllm/first'],
+  assert.deepEqual(modelChanges, ['vllm/first', 'github-copilot/frontier', '', 'vllm/second', 'vllm/first'],
     'Auto/Manual routes through the existing canonical model change event');
   select.replaceChildren(modelOptions[0]);
   select.value = '';
