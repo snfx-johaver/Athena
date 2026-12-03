@@ -81,7 +81,9 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.equal(absent.sync.status, 'uninitialized');
     await service.syncGraph(scope);
     const overview = await explorer.overview(scope);
-    assert.deepEqual(overview.counts, { entities: 2, relationships: 1 });
+    assert.deepEqual(overview.counts, { entities: 2, relationships: 1,
+      canonical: { entities: 2, relationships: 1 }, projected: { entities: 2, relationships: 1 },
+      explorer: { entities: 2, relationships: 1 } });
     assert.deepEqual(overview.entity_types, [{ name: 'service', count: 2 }]);
     assert.deepEqual(overview.relationship_types, [{ name: 'depends_on', count: 1 }]);
     assert.equal(overview.labels.nodes[0].count, 2);
@@ -94,15 +96,27 @@ async function runKeeperExtensionAcceptance(pool) {
     const universe = await explorer.universe(scope, { limit: 1 });
     assert.equal(universe.nodes.length, 1);
     assert.equal(universe.truncated, true);
+    assert.equal(universe.selection, 'degree');
+    assert.equal(universe.nodes[0].degree, 1);
+    const landscape = await explorer.landscape(scope);
+    assert.deepEqual(landscape.totals, { entities: 2, relationships: 1 });
+    assert.equal(landscape.aggregates[0].count, 2);
+    assert.equal(landscape.relationships[0].count, 1);
+    assert.equal((await explorer.landscape(scope, { type: 'not-present', dimension: 'source' })).aggregates.length, 0);
     const search = await explorer.search(scope, { query: 'alpha' });
     assert.deepEqual(search.results.map(item => item.id), [first.id]);
     assert.equal(search.results[0].name, 'Explorer alpha "quoted"');
     assert.deepEqual((await explorer.search(scope, { query: 'private' })).results, []);
     assert.equal((await explorer.neighborhood(scope, { entity_id: first.id })).relationships[0].observation_id, edge.id);
+    assert.equal((await explorer.neighborhood(scope, { entity_id: first.id, direction: 'incoming' })).relationships.length, 0);
+    assert.equal((await explorer.neighborhood(scope, { entity_id: second.id, direction: 'incoming', offset: 1 })).relationships.length, 0);
     const paths = await explorer.paths(scope, { start_id: first.id, end_id: second.id, direction: 'outgoing' });
     assert.deepEqual(paths.paths[0].entities, [first.id, second.id]);
     assert.deepEqual(paths.paths[0].relationships, [edge.id]);
+    assert.deepEqual(paths.nodes.map(node => node.id).sort(), [first.id, second.id].sort());
+    assert.equal(paths.edges[0].observation_id, edge.id);
     assert.equal((await explorer.timeline(scope)).events[0].observation_id, edge.id);
+    assert.equal((await explorer.timeline(scope, { timestamp_kind: 'recorded_at' })).timestamp_kind, 'recorded_at');
     const provenance = await explorer.provenance(scope, { observation_id: edge.id });
     assert.equal(provenance.records[0].source_key, source.key);
     await assert.rejects(explorer.neighborhood(scope, { entity_id: stranger.id }), /Entity not found/);
@@ -481,15 +495,15 @@ async function runKeeperExtensionAcceptance(pool) {
        VALUES ($1,$2,1,'[1,0]'::public.vector,'bad-dimension',3,$3)`,
       [owner, fact.id, '0'.repeat(64)]), /check constraint/);
   });
-  await check('actual AGE snapshot bounds reject oversized owners before building a partial graph', async () => {
+  await check('actual AGE reconciliation pages beyond batch bounds while Explorer remains bounded', async () => {
     const bigOwner = 'fixture-large-' + randomUUID();
     await pool.query('INSERT INTO keeper.owners(owner) VALUES ($1)', [bigOwner]);
     const inserted = await pool.query(
       `INSERT INTO keeper.entities(owner,id,kind,name)
        SELECT $1,gen_random_uuid(),'service','Bound fixture '||i FROM generate_series(1,501) AS i RETURNING id`, [bigOwner]);
-    await assert.rejects(service.traverse(bigOwner, { entity_id: inserted.rows[0].id }), /entity bound exceeded/);
-    const graph = await pool.query('SELECT graphid FROM ag_catalog.ag_graph WHERE name=$1', [graphName(bigOwner)]);
-    assert.equal(graph.rows.length, 0);
+    const large = await service.syncGraph(bigOwner);
+    assert.equal(Number(large.entity_count), 501);
+    assert.equal((await service.traverse(bigOwner, { entity_id: inserted.rows[0].id })).paths.length, 0);
     const edgeOwner = 'fixture-edges-' + randomUUID();
     const left = await entity(edgeOwner, 'left');
     const right = await entity(edgeOwner, 'right');
@@ -501,8 +515,17 @@ async function runKeeperExtensionAcceptance(pool) {
       `INSERT INTO keeper.revisions(owner,observation_id,revision,value,status,source_system,source_key,observed_at,valid_from)
        SELECT owner,id,1,'null'::jsonb,'asserted','fixture','bounded-edges',now()-interval '1 minute',now()-interval '1 minute'
        FROM keeper.observations WHERE owner=$1`, [edgeOwner]);
-    await assert.rejects(service.traverse(edgeOwner, { entity_id: left.id }), /relationship bound exceeded/);
-    assert.equal((await pool.query('SELECT graphid FROM ag_catalog.ag_graph WHERE name=$1', [graphName(edgeOwner)])).rows.length, 0);
+    const receipt = await service.syncGraph(edgeOwner);
+    assert.equal(Number(receipt.relationship_count), 1001);
+    assert.equal((await service.syncGraph(edgeOwner)).source_fingerprint, receipt.source_fingerprint);
+    const explorer = createKeeperGraphExplorer(pool, { requireGraph: service.requireGraph });
+    assert.equal((await explorer.overview(edgeOwner)).counts.projected.relationships, 1001);
+    const neighborhood = await explorer.neighborhood(edgeOwner, { entity_id: left.id, limit: 25 });
+    assert.equal(neighborhood.relationships.length, 25);
+    assert.equal(neighborhood.truncated, true);
+    const next = await explorer.neighborhood(edgeOwner, { entity_id: left.id, limit: 25, offset: neighborhood.next_offset });
+    assert(!next.relationships.some(edge => neighborhood.relationships.some(prior => edge.observation_id === prior.observation_id)));
+    assert.equal((await service.traverse(edgeOwner, { entity_id: left.id, limit: 5 })).paths.length, 5);
   });
   return checks;
 }

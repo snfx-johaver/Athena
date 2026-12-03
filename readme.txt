@@ -1604,9 +1604,11 @@ snfx-online/
     instanceSettingsPersistence.js Instance settings persistence
     instanceSettingsRepository.js Instance settings repository
     instanceThemes.js         Instance theme profiles
+    keeperAthenaEnrichment.js Authorized Athena metadata and aggregate communication evidence reconciliation
     keeperExtensions.js       Keeper graph and vector extensions
     keeperGraphExplorer.js    Bounded private graph exploration
     keeperGraphSyncService.js Scheduled Keeper graph projection synchronization
+    keeperGraphVisibility.js  Retention-aware graph and canonical evidence read guards
     keeperInventory.js        Keeper inventory
     keeperInventorySources.js Keeper inventory sources
     keeperKnowledge.js        Keeper knowledge

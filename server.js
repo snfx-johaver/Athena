@@ -36,6 +36,7 @@ const { createKeeperNativeRouter } = require('./lib/keeperNativeRouter');
 const { createKeeperRepository } = require('./migrate/keeperRepository');
 const { createKeeperExtensions } = require('./lib/keeperExtensions');
 const { createKeeperGraphSyncService } = require('./lib/keeperGraphSyncService');
+const { createKeeperAthenaEnrichment } = require('./lib/keeperAthenaEnrichment');
 const { PRIVATE_KEEPER_OWNER } = require('./lib/keeperScope');
 const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTabs } = require('./lib/frostPresentation');
 const dal = require('./migrate/dal');
@@ -1564,8 +1565,26 @@ let keeperGraphSync = null;
 if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   const keeperPool = dal.getPool();
   const keeperExtensions = createKeeperExtensions(keeperPool, { embeddingConfig: getKeeperEmbeddingConfig });
+  const enrichKeeper = createKeeperAthenaEnrichment({
+    pool: keeperPool,
+    readConfiguration: async () => ({
+      selection: productModules.snapshot(),
+      sections: readJSON('content.json').sections || [],
+      instance: (await architectureConfig.read()).instance,
+      integrations: readJSON('settings.json').integrations || {},
+      widgets: readJSON('settings.json').frostWidgets || {},
+    }),
+    communicationOwner: require('./lib/communicationCorpus').OWNER,
+    onError: (error, context) => logger.error('keeper', 'Graph source reconciliation failed; previous source retained', {
+      ...context, code: error.code || 'SOURCE_FAILED',
+    }),
+  });
   keeperGraphSync = createKeeperGraphSyncService({
-    syncGraph: owner => keeperExtensions.syncGraph(owner),
+    syncGraph: async owner => {
+      await keeperExtensions.requireGraph();
+      await enrichKeeper(owner);
+      return keeperExtensions.syncGraph(owner);
+    },
     owner: PRIVATE_KEEPER_OWNER,
     enabled: () => productModules.isEnabled('architecture'),
     onError: (error, context) => logger.error('keeper', 'Graph projection synchronization failed', {

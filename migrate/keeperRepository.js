@@ -3,6 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { normalizeInventory, reconcileInventory } = require('../lib/keeperInventory');
 const { normalizeKnowledgeProjection, reconcileKnowledgeProjection } = require('../lib/keeperKnowledgeProjection');
+const { graphVisibility, canonicalVisibility } = require('../lib/keeperGraphVisibility');
 const {
   KeeperError, text, uuid, timestamp, jsonValue, provenance, expectedRevision,
   fingerprint, observationProjection, stateProjection,
@@ -42,7 +43,10 @@ function createKeeperRepository(pool) {
   }
 
   async function assertEntity(client, owner, id) {
-    const result = await client.query('SELECT id FROM keeper.entities WHERE owner = $1 AND id = $2', [owner, id]);
+    const visible = await graphVisibility(client, owner);
+    const result = await client.query(
+      `SELECT e.id FROM keeper.entities e WHERE e.owner=$1 AND e.id=$2 AND ${canonicalVisibility('e.id', '$3')}`,
+      [owner, id, visible]);
     if (!result.rows.length) throw new KeeperError('Entity not found', 404);
   }
 
@@ -200,17 +204,20 @@ function createKeeperRepository(pool) {
 
   async function listEntities(owner, input) {
     const { query, limit } = options(input);
+    const visible = await graphVisibility(pool, text(owner, 'owner'));
     const result = await pool.query(
       `SELECT e.*, (SELECT jsonb_agg(jsonb_build_object('namespace',i.namespace,'key',i.source_key,
             'observed_at',i.observed_at,'recorded_at',i.recorded_at))
           FROM keeper.identities i WHERE i.owner=e.owner AND i.entity_id=e.id) AS identities
        FROM keeper.entities e WHERE e.owner=$1 AND ($2='' OR position(lower($2) in lower(e.name))>0)
-       ORDER BY e.created_at DESC,e.id LIMIT $3`, [text(owner, 'owner'), query, limit]);
+         AND ${canonicalVisibility('e.id', '$4')}
+       ORDER BY e.created_at DESC,e.id LIMIT $3`, [text(owner, 'owner'), query, limit, visible]);
     return result.rows;
   }
 
   async function listObservations(owner, input) {
     const { entity, query, limit } = options(input);
+    const visible = await graphVisibility(pool, text(owner, 'owner'));
     const result = await pool.query(
       `SELECT o.*,r.value,r.status,r.reason,r.source_system,r.source_key,
               r.observed_at,r.valid_from,r.valid_until,r.recorded_at
@@ -218,24 +225,30 @@ function createKeeperRepository(pool) {
          ON r.owner=o.owner AND r.observation_id=o.id AND r.revision=o.revision
        WHERE o.owner=$1 AND ($2::uuid IS NULL OR o.entity_id=$2 OR o.target_id=$2)
          AND ($3='' OR position(lower($3) in lower(o.predicate || ' ' || r.value::text))>0)
-       ORDER BY r.recorded_at DESC,o.id LIMIT $4`, [text(owner, 'owner'), entity, query, limit]);
+         AND ${canonicalVisibility('o.entity_id', '$5')} AND ${canonicalVisibility('o.target_id', '$5')}
+       ORDER BY r.recorded_at DESC,o.id LIMIT $4`, [text(owner, 'owner'), entity, query, limit, visible]);
     return result.rows.map(row => observationProjection(row));
   }
 
   async function history(owner, id) {
+    const visible = await graphVisibility(pool, text(owner, 'owner'));
     const result = await pool.query(
       `SELECT r.*,o.entity_id,o.predicate,o.kind,o.target_id,(r.revision=o.revision) AS latest_revision
        FROM keeper.revisions r JOIN keeper.observations o ON o.owner=r.owner AND o.id=r.observation_id
-       WHERE r.owner=$1 AND r.observation_id=$2 ORDER BY r.revision`,
-      [text(owner, 'owner'), uuid(id, 'id')]);
+       WHERE r.owner=$1 AND r.observation_id=$2
+         AND ${canonicalVisibility('o.entity_id', '$3')} AND ${canonicalVisibility('o.target_id', '$3')}
+       ORDER BY r.revision`,
+      [text(owner, 'owner'), uuid(id, 'id'), visible]);
     return result.rows.map(row => ({ ...observationProjection(row), superseded: !row.latest_revision }));
   }
 
   async function listState(owner, input) {
     const { entity, limit } = options(input);
+    const visible = await graphVisibility(pool, text(owner, 'owner'));
     const result = await pool.query(
-      `SELECT * FROM keeper.live_state WHERE owner=$1 AND ($2::uuid IS NULL OR entity_id=$2)
-       ORDER BY recorded_at DESC,entity_id,key LIMIT $3`, [text(owner, 'owner'), entity, limit]);
+      `SELECT s.* FROM keeper.live_state s WHERE s.owner=$1 AND ($2::uuid IS NULL OR s.entity_id=$2)
+         AND ${canonicalVisibility('s.entity_id', '$4')}
+       ORDER BY s.recorded_at DESC,s.entity_id,s.key LIMIT $3`, [text(owner, 'owner'), entity, limit, visible]);
     return result.rows.map(row => stateProjection(row));
   }
 
