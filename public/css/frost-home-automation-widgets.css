@@ -6,6 +6,7 @@
   width: 100%;
 }
 .frost-ha-widget *, .frost-ha-widget *::before, .frost-ha-widget *::after { box-sizing: border-box; }
+.frost-ha-widget [hidden] { display: none !important; }
 .frost-ha-widget h2, .frost-ha-widget h3, .frost-ha-widget p { margin: 0; }
 .frost-ha-widget h2 { font-size: 1rem; }
 .frost-ha-widget h3 { font-size: .75rem; text-transform: uppercase; letter-spacing: .08em; opacity: .7; margin-block-end: .65rem; }
@@ -54,7 +55,7 @@
 .frost-ha-charge-target { display: block; font-size: .7rem; margin-block-start: .3rem; }
 .frost-ha-sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .frost-ha-indicator[data-presentation="badge"] { border-radius: 2rem; padding-inline: 1rem; }
-.frost-ha-indicator-icon { display: block; font-size: .7rem; opacity: .6; margin-block-end: .35rem; }
+.frost-ha-indicator-icon { display: block; width: 21px; height: 21px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; opacity: .7; margin-block-end: .35rem; }
 .frost-ha-section[data-section="images"] { display: flex; overflow-x: auto; scroll-snap-type: x mandatory; gap: 1rem; flex-wrap: nowrap; }
 .frost-ha-section[data-section="images"] h3 { position: absolute; clip-path: inset(50%); }
 .frost-ha-vehicle-image { margin: 0; flex: 0 0 100%; scroll-snap-align: start; }

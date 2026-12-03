@@ -110,7 +110,10 @@
       result.push(field('vehicleId', 'Vehicle', 'select', 'Layout', { options: [{ value: '', label: 'All vehicles' },
         ...vehicles.map(item => ({ value: item.id, label: item.label }))] }));
       const indicators = capabilities.filter(item => role(item).startsWith('vehicle.') && !['vehicle.location', 'vehicle.image'].includes(role(item)));
-      const indicatorFields = [field('icon', 'Icon label', 'text', ''), presentation,
+      const indicatorFields = [field('icon', 'Icon', 'select', '', {
+        options: ['', 'car', 'lock', 'battery', 'range', 'charging', 'climate', 'openings']
+          .map(value => ({ value, label: value || 'Source icon' })),
+      }), presentation,
         field('showName', 'Show label', 'checkbox', ''), field('showState', 'Show state', 'checkbox', ''),
         field('showIcon', 'Show icon', 'checkbox', '')];
       result.push(itemField('indicatorItems', 'Indicators: order and visibility', indicators, 'Indicators', indicatorFields));
@@ -119,8 +122,7 @@
           field('targetValue', 'Charge target', 'number', '', { min: 0, max: 100, step: 1 })]));
       result.push(field('trackerId', 'Tracker source', 'select', 'Map',
         { options: [{ value: '', label: 'Exposed vehicle tracker' }, ...options(capabilities.filter(item => role(item) === 'vehicle.location'))] }));
-      result.push({ ...itemField('images', 'Images: order and visual states',
-        Array.from({ length: 8 }, (_, index) => ({ id: 'image-' + (index + 1), label: 'Image ' + (index + 1) })), 'Images',
+      result.push({ ...itemField('images', 'Images: order and visual states', [], 'Images',
         [field('url', 'Authenticated image path', 'text', ''), field('stateCapabilityId', 'Visible when capability matches', 'select', '',
           { options: [{ value: '', label: 'Always' }, ...options(indicators)] }), field('stateValue', 'Matching state', 'text', '')]), allowCustom: true });
       result.push({ ...itemField('buttons', 'Buttons: details and bounded actions', capabilities, 'Buttons',
@@ -304,7 +306,9 @@
     const body = lights.map(light => {
       const attrs = light.attributes || {}, color = config.useLightColor && light.state === 'on' ? mushroomLightRgb(attrs.rgb_color) : undefined;
       const tint = color ? ` style="--ha-light-color:rgb(${color.map(channel => Math.round(channel)).join(',')})"` : '';
-      const members = ordered([...new Set(attrs.memberIds || attrs.members || [])].flatMap(id => byId.has(id) ? [byId.get(id)] : []), config.memberItems);
+      const exposedMembers = [...new Set(attrs.memberIds || attrs.members || [])];
+      const missingMembers = exposedMembers.filter(id => !byId.has(id)).length;
+      const members = ordered(exposedMembers.flatMap(id => byId.has(id) ? [byId.get(id)] : []), config.memberItems);
       const useDiscovery = config.discoverScenes === true || config.discoverScenes === undefined && config.sceneItems === undefined;
       const sceneIds = useDiscovery ? attrs.sceneIds || attrs.scenes || [] : (config.sceneItems || []).filter(item => item.visible !== false).map(item => item.id);
       const scenes = sceneIds.flatMap(id => {
@@ -314,7 +318,7 @@
       const fullyCollapsed = light.state === 'off' && config.fullCollapseControls;
       const blocks = {
         controls: lightControls(light, config, data?.revision),
-        members: !fullyCollapsed && config.showMembers && members.length ? `<details${config.membersExpanded ? ' open' : ''}><summary>Group members (${members.length})</summary><div class="frost-ha-members" style="--ha-member-columns:${config.membersPerRow}">${members.map(member => `<article class="frost-ha-member" data-state="${escape(member.state)}"><strong>${escape(member.label)}</strong><span>${escape(displayValue(member))}</span>${lightControls(member, config, data?.revision, Boolean(health(light)))}</article>`).join('')}</div></details>` : '',
+        members: !fullyCollapsed && config.showMembers && (members.length || missingMembers) ? `<details${config.membersExpanded ? ' open' : ''}><summary>Group members (${members.length})</summary>${missingMembers ? empty(`${missingMembers} referenced members unavailable. Coverage is partial.`) : ''}<div class="frost-ha-members" style="--ha-member-columns:${config.membersPerRow}">${members.map(member => `<article class="frost-ha-member" data-state="${escape(member.state)}"><strong>${escape(member.label)}</strong><span>${escape(displayValue(member))}</span>${lightControls(member, config, data?.revision, Boolean(health(light)))}</article>`).join('')}</div></details>` : '',
         scenes: !fullyCollapsed && config.showScenes && scenes.length ? `<details><summary>Scenes (${scenes.length})</summary><div class="frost-ha-scenes">${scenes.map(scene => actionButton(scene, 'activate_scene', scene.label, data?.revision, Boolean(health(scene)))).join('')}</div></details>` : '',
       };
       return `<article class="frost-ha-light" data-state="${escape(light.state)}"${tint}><header><span class="frost-ha-light-orb" aria-hidden="true"></span><div><h2>${escape(light.label || 'Lights')}</h2><p>${escape(health(light) || light.state || 'Unavailable')}${light.area?.label ? ' / ' + escape(light.area.label) : ''}</p></div></header>${sectionOrder('lights', config).map(section => sectionHtml(section, blocks[section.id])).join('')}</article>`;
@@ -389,7 +393,7 @@
     const positions = { solar: [90, 60], grid: [30, 180], home: [210, 180], battery: [390, 180], ev: [330, 300] };
     const labels = { solar: 'Solar', grid: 'Grid', home: 'Home', battery: 'Battery', ev: 'EV' };
     const symbols = { solar: '\u2600', grid: '\u26a1', home: '\u2302', battery: '\u25a3', ev: '\u25b1' };
-    const nodes = Object.keys(positions).filter(key => !model[key].absent);
+    const nodes = Object.keys(positions).filter(key => !model[key].absent && (config.unavailable !== 'hide' || !model[key].error));
     const cables = [['solar', 'home', 'solar'], ['grid', 'home', 'grid'], ['home', 'battery', 'battery'],
       ['home', 'ev', 'ev'], ['solar', 'ev', 'solarToEv'], ['battery', 'ev', 'batteryToEv']];
     const paths = cables.flatMap(([from, to, key]) => {
@@ -410,7 +414,8 @@
     const config = normalizeConfig('energy', value), model = energyModel(data, config, now);
     const labels = { home: model.calculated ? 'Home (calculated)' : 'Home (measured)', grid: 'Grid', solar: 'Solar',
       battery: 'Battery', ev: 'EV', solarToEv: 'Solar to EV (measured)', batteryToEv: 'Battery to EV (measured)' };
-    const readings = Object.entries(labels).filter(([key]) => !model[key].absent && (model.sources[key] || !['solarToEv', 'batteryToEv'].includes(key)))
+    const readings = Object.entries(labels).filter(([key]) => !model[key].absent && (config.unavailable !== 'hide' || !model[key].error)
+      && (model.sources[key] || !['solarToEv', 'batteryToEv'].includes(key)))
       .map(([key, label]) => `<div><dt>${label}</dt><dd>${escape(powerLabel(model[key], config))}</dd></div>`).join('');
     const blocks = {
       flow: `${flowSvg(model, config)}${model.mismatch ? empty('Energy balance mismatch: verify mappings and household measurement boundary.') : ''}<p class="frost-ha-note">Cables represent boundary measurements, not inferred source allocation. EV readings do not change household balance.</p>`,
@@ -424,6 +429,7 @@
     for (const capability of all.filter(item => role(item).startsWith('vehicle.'))) {
       const id = capability.attributes?.vehicleId || 'default';
       if (!vehicles.has(id)) vehicles.set(id, { id, label: capability.attributes?.vehicleLabel || 'Vehicle', capabilities: [] });
+      if (capability.attributes?.vehicleLabel) vehicles.get(id).label = capability.attributes.vehicleLabel;
       vehicles.get(id).capabilities.push(capability);
     }
     return [...vehicles.values()];
@@ -432,7 +438,20 @@
     const icon = text(capability.icon || capability.attributes?.icon);
     const number = numeric(capability.state), max = capability.maxValue || 100;
     const gauge = number !== undefined && number >= 0 && number <= max && !health(capability);
-    return `<div class="frost-ha-indicator" data-presentation="${escape(capability.presentation || 'state')}">${icon && capability.showIcon !== false ? `<span class="frost-ha-indicator-icon" aria-hidden="true">${escape(icon)}</span>` : ''}<dt${capability.showName === false ? ' class="frost-ha-sr-only"' : ''}>${escape(capability.label || capability.kind.replace('vehicle.', '').replace(/_/g, ' '))}</dt><dd${capability.showState === false ? ' class="frost-ha-sr-only"' : ''}>${escape(displayValue(capability))}</dd>${gauge && capability.presentation === 'bar' ? `<meter min="0" max="${max}" value="${number}" aria-label="${escape(capability.label)}"></meter>${capability.targetValue !== undefined ? `<span class="frost-ha-charge-target">Target ${capability.targetValue}%</span>` : ''}` : ''}</div>`;
+    return `<div class="frost-ha-indicator" data-presentation="${escape(capability.presentation || 'state')}">${capability.showIcon !== false ? iconHtml(icon || role(capability)) : ''}<dt${capability.showName === false ? ' class="frost-ha-sr-only"' : ''}>${escape(capability.label || capability.kind.replace('vehicle.', '').replace(/_/g, ' '))}</dt><dd${capability.showState === false ? ' class="frost-ha-sr-only"' : ''}>${escape(displayValue(capability))}</dd>${gauge && capability.presentation === 'bar' ? `<meter min="0" max="${max}" value="${number}" aria-label="${escape(capability.label)}"></meter>${capability.targetValue !== undefined ? `<span class="frost-ha-charge-target">Target ${capability.targetValue}%</span>` : ''}` : ''}</div>`;
+  }
+  function iconHtml(name) {
+    const paths = {
+      lock: 'M6 11h12v10H6z M8 11V7a4 4 0 0 1 8 0v4',
+      battery: 'M3 7h17v10H3z M22 10v4 M7 10v4 M11 10v4',
+      range: 'M3 12h18 M7 8l-4 4 4 4 M17 8l4 4-4 4',
+      charging: 'M14 2 5 14h7l-2 8 9-12h-7z',
+      climate: 'M12 2v20 M2 12h20 M5 5l14 14 M5 19 19 5',
+      openings: 'M5 22V2h14v20 M5 22h14 M15 12h1',
+      car: 'M4 10l2-6h12l2 6 M3 10h18v8H3z M5 18v3 M19 18v3 M6 13h3 M15 13h3',
+    };
+    const key = Object.keys(paths).find(key => name.toLowerCase().includes(key)) || 'car';
+    return `<svg class="frost-ha-indicator-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
   }
   function vehicleImages(vehicle, config) {
     const exposed = vehicle.capabilities.flatMap(item => item.attributes?.images || []);
@@ -483,14 +502,16 @@
     if (config.vehicleId) vehicles = vehicles.filter(item => item.id === config.vehicleId);
     const body = vehicles.map(vehicle => {
       const visible = vehicle.capabilities.filter(item => config.unavailable !== 'hide' || !health(item));
-      const range = visible.filter(item => ['vehicle.battery', 'vehicle.range', 'vehicle.charging', 'vehicle.charging_power', 'vehicle.charging_time', 'vehicle.plugged_in'].includes(role(item)));
+      const range = config.rangeItems.length ? visible.filter(item => config.rangeItems.some(setting => setting.id === item.id))
+        : visible.filter(item => ['vehicle.battery', 'vehicle.range', 'vehicle.charging', 'vehicle.charging_power', 'vehicle.charging_time', 'vehicle.plugged_in'].includes(role(item)));
       let indicators = visible.filter(item => role(item) !== 'vehicle.location' && !['vehicle.image', 'vehicle.button'].includes(role(item)));
       if (config.preset === 'compact' && !config.indicatorItems.length) indicators = indicators.filter(item => ['vehicle.lock_state', 'vehicle.climate', 'vehicle.mileage'].includes(role(item)));
+      const buttons = vehicleButtons(vehicle, config, data?.revision);
       const blocks = {
         indicators: indicators.length ? `<dl class="frost-ha-indicators">${ordered(indicators, config.indicatorItems).map(indicatorHtml).join('')}</dl>` : '',
         range_info: range.length ? `<dl class="frost-ha-range" data-range-layout="${config.rangeLayout}">${ordered(range, config.rangeItems).map(item => indicatorHtml({ presentation: role(item) === 'vehicle.battery' ? 'bar' : 'state', ...item })).join('')}</dl>` : '',
         images: vehicleImages(vehicle, config), mini_map: vehicleMap(vehicle, config),
-        buttons: `<div class="frost-ha-button-grid" style="--ha-button-columns:${config.buttonColumns}">${vehicleButtons(vehicle, config, data?.revision)}</div>`,
+        buttons: buttons ? `<div class="frost-ha-button-grid" style="--ha-button-columns:${config.buttonColumns}">${buttons}</div>` : '',
       };
       return `<article class="frost-ha-vehicle" data-vehicle="${escape(vehicle.id)}" data-preset="${config.preset}">${config.showHeader ? `<header><h2>${escape(vehicle.label)}</h2></header>` : ''}${sectionOrder('car', config).map(section => sectionHtml(section, blocks[section.id])).join('')}</article>`;
     }).join('');
@@ -544,7 +565,14 @@
       }
       if (target.matches('input') ? event.type !== 'change' : event.type !== 'click') return;
       if (target.dataset.haDetail) {
-        if (typeof onNavigate === 'function') onNavigate({ capabilityId: target.dataset.haDetail });
+        try {
+          if (typeof onNavigate !== 'function') throw new Error('Capability information view is unavailable.');
+          await onNavigate({ capabilityId: target.dataset.haDetail });
+        } catch (error) {
+          const feedback = root.querySelector('.frost-ha-feedback');
+          if (!destroyed && feedback) feedback.textContent = error.message || 'Information view unavailable.';
+          if (!destroyed && typeof onError === 'function') onError(error);
+        }
         return;
       }
       event.preventDefault();
@@ -578,7 +606,7 @@
       try {
         if (typeof onAction !== 'function') throw new Error('No authorized control adapter is configured.');
         const result = await onAction({ capabilityId: key, action, parameters, expectedRevision: target.dataset.haRevision });
-        if (result?.success === false) throw new Error(result.error || 'Control was rejected.');
+        if (result?.success !== true) throw new Error(result?.error || 'Control adapter did not confirm acceptance.');
         if (!destroyed && feedback) feedback.textContent = 'Control accepted. Waiting for confirmed device state.';
       } catch (error) {
         if (!destroyed && feedback) feedback.textContent = error.message || 'Control failed.';

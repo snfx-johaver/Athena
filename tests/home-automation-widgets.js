@@ -56,6 +56,7 @@ check('light members and scene selection use adapter association without raw IDs
   assert.doesNotMatch(widgets.renderLights(data, { sections: [] }), /data-ha-action=/);
   assert.doesNotMatch(widgets.renderLights(snapshot([{ ...group, state: 'off' }, member, scene]),
     { fullCollapseControls: true }), /Group members|activate_scene|type="range"/);
+  assert.match(widgets.renderLights(snapshot([group, scene])), /Coverage is partial/);
 });
 check('stale envelopes and unknown selected lights disable all exposed light controls', () => {
   const data = snapshot([capability('lamp', 'light.member', 'on', {
@@ -127,6 +128,8 @@ check('generic vehicles stay separate, preserve section order and escape present
   assert.doesNotMatch(html, /Vehicle B|<script>/);
   assert.match(html, /&lt;script&gt;/);
   assert.match(html, /value="55"/);
+  assert.doesNotMatch(html, /data-section="buttons"/);
+  assert.match(html, /class="frost-ha-indicator-icon"/);
   assert.doesNotMatch(widgets.renderCar(data, { sections: [] }), /data-section=/);
   assert.ok(widgets.fieldsFor('car', data).some(item => item.key === 'indicatorItems' && item.type === 'items'));
 });
@@ -168,6 +171,10 @@ async function checkControls() {
   assert.equal(feedback.textContent, 'Rejected capability');
   assert.equal(errors.length, 1);
   failed();
+  const missingConfirmation = widgets.bind(root, { onAction: async () => undefined });
+  await listeners.get('change')({ type: 'change', target: input, preventDefault() {} });
+  assert.match(feedback.textContent, /did not confirm acceptance/);
+  missingConfirmation();
   checks++;
   console.log('  passed: delegated controls carry explicit revision and parameter shape; errors remain visible; cleanup removes handlers');
 }
