@@ -2099,6 +2099,7 @@ snfx-online/
     communication-corpus.js Bounded synchronization, retention and historical retrieval
     communication-dashboards.js Provider-aware Calls, Messaging and shared To Do behavior
     communication-mail.js    Mail reads, attachments and one-use reviewed sending
+    communication-messaging-supervisor.js Signal receiver supervision, private configuration and restart controls
     communication-module.js Module admission, personal-board retention and history retirement controls
     agent-task-recovery.js   SSE failure reconciliation, polling and exactly-once terminal delivery
     ai-provider-name.js       Configured provider display names and env fallback
