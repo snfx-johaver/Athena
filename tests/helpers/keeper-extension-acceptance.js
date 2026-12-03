@@ -82,6 +82,10 @@ async function runKeeperExtensionAcceptance(pool) {
     await service.syncGraph(scope);
     const overview = await explorer.overview(scope);
     assert.deepEqual(overview.counts, { entities: 2, relationships: 1 });
+    assert.deepEqual(overview.entity_types, [{ name: 'service', count: 2 }]);
+    assert.deepEqual(overview.relationship_types, [{ name: 'depends_on', count: 1 }]);
+    assert.equal(overview.labels.nodes[0].count, 2);
+    assert.deepEqual(overview.labels.relationships, [{ name: 'Relation', count: 1 }]);
     assert.equal(overview.sync.status, 'current');
     assert.equal(overview.timestamp_coverage.timestamped, 1);
     assert.equal(overview.provenance_coverage.sourced, 1);
