@@ -5396,6 +5396,79 @@ input:checked + .toggle-slider--auth {
 .integration-summary dt { font-weight: 600; color: var(--text); }
 .integration-summary dd { margin: 6px 0 0; color: var(--text); line-height: 1.5; }
 .integration-evidence { padding: 16px; background: var(--bg3); border-radius: var(--radius-sm); white-space: pre-line; line-height: 1.6; overflow-wrap: anywhere; }
+.home-automation-panel {
+  min-width: 0;
+  margin: 20px 0;
+  padding: clamp(16px, 2vw, 24px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg2);
+}
+.home-automation-panel > legend { padding: 0 8px; color: var(--text); font-weight: 700; }
+.home-automation-panel > .block-desc { margin: 0 0 18px; color: var(--text); }
+.home-automation-summary { display: grid; gap: 14px; margin-bottom: 24px; }
+.home-automation-connection,
+.home-automation-domain {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg3);
+}
+.home-automation-connection { padding: 18px; }
+.home-automation-connection-heading,
+.home-automation-domain-top { display: flex; align-items: center; gap: 12px; }
+.home-automation-connection-title { display: grid; gap: 3px; min-width: 0; flex: 1; }
+.home-automation-connection-title strong,
+.home-automation-domain-name { color: var(--text); font-weight: 700; }
+.home-automation-connection-title span,
+.home-automation-domain-detail,
+.home-automation-meta dt,
+.home-automation-detail { color: var(--text); font-size: max(var(--site-min-font-size), calc(13px * var(--site-font-scale, 1))); }
+.home-automation-icon {
+  display: grid;
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  place-items: center;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  color: var(--accent);
+  background: var(--bg2);
+}
+.home-automation-icon svg { width: 22px; height: 22px; }
+.home-automation-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  color: var(--text);
+  font-size: max(var(--site-min-font-size), calc(12px * var(--site-font-scale, 1)));
+  font-weight: 600;
+}
+.home-automation-state::before { content: ''; width: 7px; height: 7px; flex: 0 0 7px; border-radius: 50%; background: currentColor; }
+.home-automation-state.is-ready { color: var(--success); }
+.home-automation-state.is-partial { color: var(--warning); }
+.home-automation-state.is-unavailable { color: var(--danger); }
+.home-automation-meta { display: flex; flex-wrap: wrap; gap: 12px 32px; margin: 18px 0 0; }
+.home-automation-meta > div { min-width: 0; }
+.home-automation-meta dd { margin: 4px 0 0; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
+.home-automation-detail { margin: 12px 0 0; overflow-wrap: anywhere; }
+.home-automation-domains { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 10px; }
+.home-automation-domain { display: grid; align-content: start; gap: 10px; padding: 16px; }
+.home-automation-domain-top { justify-content: space-between; }
+.home-automation-domain-name { line-height: 1.3; }
+.home-automation-domain-detail { line-height: 1.5; overflow-wrap: anywhere; }
+.home-automation-warning {
+  margin: 0;
+  padding: 12px 16px;
+  border-left: 3px solid var(--warning);
+  border-radius: var(--radius-sm);
+  background: var(--bg3);
+  color: var(--text);
+  line-height: 1.5;
+}
+.home-automation-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 0 16px; }
+.home-automation-fields > .form-group { min-width: 0; }
 .integration-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 14px 0; }
 .integration-details { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--border); }
 .integration-details > summary { cursor: pointer; color: var(--text); font-weight: 600; }

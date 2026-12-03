@@ -355,6 +355,59 @@ async function widgetAdminContract() {
   assert.equal(links.length, 4, 'All related widgets link to their shared module setup, without moving unrelated setup');
 }
 
+function homeAutomationStatusContract() {
+  const nodes = new Map();
+  const byId = id => {
+    if (!nodes.has(id)) nodes.set(id, node());
+    return nodes.get(id);
+  };
+  const context = vm.createContext({ document: {
+    getElementById: byId, createElement: node, createElementNS: node,
+  } });
+  vm.runInContext(shippedFunction(admin, 'showHomeAutomation'), context);
+  const input = {
+    provider: 'companion',
+    connection: {
+      configured: true, connected: true, companionVersion: '1.0',
+      lastSuccessfulUpdate: '2026-01-01T12:00:00Z',
+      reconfigureUrl: 'https://home.example.test/config',
+      groups: { home: 2, lights: 5, vehicles: 1, environment: 3 },
+      coverage: {
+        home: { configured: true, available: 2, total: 2, complete: true },
+        lights: { configured: true, available: 4, total: 5, complete: false },
+        vehicles: { configured: true, available: 1, total: 1, complete: true },
+        environment: { configured: true, available: 3, total: 3, complete: true },
+      },
+    },
+    cameras: { status: 'unverified', description: 'Refresh to check Protect.' },
+    readiness: { home: 'ready', lights: 'partial', energy: 'not-configured',
+      car: 'ready', security: 'unavailable', cameras: 'unverified' },
+  };
+  const descendants = element => [element, ...(element.childNodes || []).flatMap(descendants)];
+  context.showHomeAutomation(input);
+  const rendered = descendants(byId('home-automation-provider-status'));
+  const text = rendered.map(item => item.textContent).filter(Boolean);
+  assert(text.includes('4 / 5 sources available'));
+  assert(!text.some(value => value.includes('/ true')));
+  assert(text.includes('Partial'));
+  assert(text.includes('Environment'));
+  assert(text.includes('Refresh to check Protect.'));
+  assert.equal(byId('home-automation-pair').disabled, true);
+  assert.equal(byId('home-automation-disconnect').disabled, false);
+  assert.equal(byId('home-automation-reconfigure').href, input.connection.reconfigureUrl);
+  input.connection.connected = false;
+  input.connection.configured = false;
+  input.connection.reconfigureUrl = null;
+  input.connection.coverage.lights = { configured: true, complete: false };
+  context.showHomeAutomation(input);
+  const fallback = descendants(byId('home-automation-provider-status')).map(item => item.textContent).filter(Boolean);
+  assert(fallback.includes('Not paired'));
+  assert(fallback.includes('5 exposed sources'));
+  assert.equal(byId('home-automation-pair').disabled, false);
+  assert.equal(byId('home-automation-disconnect').disabled, true);
+  assert.equal(byId('home-automation-reconfigure').hidden, true);
+}
+
 async function dalContract(source = read('migrate/dal.js')) {
   const localRequire = createRequire(path.join(root, 'migrate', 'dal.js'));
   const env = {};
@@ -420,6 +473,7 @@ async function main() {
   aboutContract();
   await adminContentContract();
   await widgetAdminContract();
+  homeAutomationStatusContract();
   await dalContract();
   const mutatedDal = read('migrate/dal.js').replace("user: process.env.PG_USER || 'snfx'", "user: process.env.PG_USER || 'homeadmin'");
   assert.notEqual(mutatedDal, read('migrate/dal.js'));

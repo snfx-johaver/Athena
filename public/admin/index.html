@@ -20,7 +20,7 @@
   <link rel="stylesheet" href="/ui/styles/base.css?v=8" />
   <!-- components.css is intentionally NOT loaded here: it collided with admin.css on 23 class names. The primitives the admin panel needs are vendored at the top of admin.css. -->
   <!-- Admin-specific styles -->
-  <link rel="stylesheet" href="/css/admin.css?v=64" />
+  <link rel="stylesheet" href="/css/admin.css?v=65" />
   <link rel="stylesheet" href="/css/writing-assistant.css?v=4" />
   <link rel="stylesheet" href="/css/wake-configurator.css?v=6" />
   <link rel="stylesheet" href="/ui/styles/navigation.css?v=10" />
@@ -734,22 +734,24 @@
           <section class="content-block" data-integration-section="home-automation" hidden aria-labelledby="home-automation-settings-title">
             <h3 id="home-automation-settings-title">Home Automation</h3>
             <p class="block-desc">Home, Lights, Energy, Car, Home Security and Cameras share this optional module. Connections, mappings and layouts are retained when disabled. Frost keeps its independent OpenClaw Home Assistant MCP access.</p>
-            <fieldset>
+            <fieldset class="home-automation-panel">
               <legend>Home Assistant Companion</legend>
               <p class="block-desc">Choose exposed data and capabilities in Home Assistant. ATHENA controls presentation. No Home Assistant access token is required or returned to the browser.</p>
               <div id="home-automation-provider-status" role="status" aria-live="polite">Connection not checked.</div>
-              <div class="form-group">
-                <label for="home-automation-provider">Widget data provider</label>
-                <select id="home-automation-provider" class="input"><option value="legacy">Retained legacy MCP mappings</option><option value="companion">Home Assistant Companion</option></select>
-              </div>
-              <div class="form-group">
-                <label for="home-automation-url">Home Assistant origin</label>
-                <input id="home-automation-url" class="input" type="url" autocomplete="off" placeholder="https://home.example.test" maxlength="2000" />
-              </div>
-              <div class="form-group">
-                <label for="home-automation-pair-code">One-time Companion pairing code</label>
-                <input id="home-automation-pair-code" class="input" type="password" autocomplete="new-password" maxlength="128" />
-                <p class="form-hint">In Home Assistant, open ATHENA Companion &rarr; Configure &rarr; Pair. The code expires after ten minutes. Pairing credentials are encrypted in the ATHENA database.</p>
+              <div class="home-automation-fields">
+                <div class="form-group">
+                  <label for="home-automation-provider">Widget data provider</label>
+                  <select id="home-automation-provider" class="input"><option value="legacy">Retained legacy MCP mappings</option><option value="companion">Home Assistant Companion</option></select>
+                </div>
+                <div class="form-group">
+                  <label for="home-automation-url">Home Assistant origin</label>
+                  <input id="home-automation-url" class="input" type="url" autocomplete="off" placeholder="https://home.example.test" maxlength="2000" />
+                </div>
+                <div class="form-group">
+                  <label for="home-automation-pair-code">One-time Companion pairing code</label>
+                  <input id="home-automation-pair-code" class="input" type="password" autocomplete="new-password" maxlength="128" />
+                  <p class="form-hint">In Home Assistant, open ATHENA Companion &rarr; Configure &rarr; Pair. The code expires after ten minutes. Pairing credentials are encrypted in the ATHENA database.</p>
+                </div>
               </div>
               <div class="integration-actions">
                 <button type="button" class="btn btn-primary" id="home-automation-pair">Pair Companion</button>

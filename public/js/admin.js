@@ -3804,31 +3804,118 @@
 
   function showHomeAutomation(data) {
     const host = document.getElementById('home-automation-provider-status');
-    host.replaceChildren();
     const connection = data.connection;
-    const facts = document.createElement('dl');
-    for (const [label, value] of [
-      ['Home Assistant', connection.connected ? 'Connected' : connection.error || 'Disconnected / not yet checked'],
-      ['Companion version', connection.companionVersion || 'Not available'],
-      ['Last successful update', connection.lastSuccessfulUpdate || 'Not yet received'],
-      ['Configured groups', Object.entries(connection.groups || {}).filter(([, count]) => count > 0).map(([name, count]) => `${name} (${count})`).join(', ') || 'None received'],
-      ['UniFi Protect', data.cameras.description || data.cameras.status],
-      ...Object.entries(data.readiness).map(([name, state]) => [name === 'car' ? 'Car' : name[0].toUpperCase() + name.slice(1), state]),
-    ]) {
-      const term = document.createElement('dt'), definition = document.createElement('dd');
-      term.textContent = label;
-      definition.textContent = value;
-      facts.append(term, definition);
+    const groups = connection.groups || {};
+    const coverage = connection.coverage || {};
+    const icons = {
+      home: 'M3 10.5 12 3l9 7.5M5 9v11h14V9M9 20v-6h6v6',
+      lights: 'M9 18h6M10 21h4M8 14c-1.2-1.1-2-2.7-2-4a6 6 0 0 1 12 0c0 1.3-.8 2.9-2 4-.7.7-1 1.4-1 2H9c0-.6-.3-1.3-1-2Z',
+      energy: 'M13 2 5 13h6l-1 9 9-12h-6l1-8Z',
+      vehicles: 'M5 16v2M19 16v2M4 13l1.5-5h13L20 13v3H4v-3ZM4 13h16M7 16h.01M17 16h.01',
+      security: 'M12 3 20 6v5c0 5-3 8-8 10-5-2-8-5-8-10V6l8-3ZM9 12l2 2 4-4',
+      cameras: 'M3 7h12v10H3zM15 10l5-3v10l-5-3',
+      environment: 'M12 3c4 3 6 6 6 10a6 6 0 0 1-12 0c0-4 2-7 6-10ZM9 15c.4 1.2 1.4 2 3 2',
+    };
+    const labels = { home: 'Home', lights: 'Lights', energy: 'Energy', car: 'Car',
+      security: 'Security', cameras: 'Cameras', environment: 'Environment' };
+    const states = {
+      ready: ['Ready', 'ready'], partial: ['Partial', 'partial'],
+      unavailable: ['Unavailable', 'unavailable'], unverified: ['Not verified', 'unverified'],
+      disabled: ['Disabled', 'unverified'], 'not-configured': ['Not configured', 'unverified'],
+      legacy: ['Legacy', 'unverified'], reported: ['Reported', 'unverified'],
+    };
+    function element(tag, className, value) {
+      const node = document.createElement(tag);
+      if (className) node.className = className;
+      if (value !== undefined) node.textContent = value;
+      return node;
     }
-    host.append(facts);
-    const incomplete = Object.entries(connection.coverage || {}).filter(([, coverage]) => coverage.complete === false);
+    function icon(name) {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('viewBox', '0 0 24 24');
+      svg.setAttribute('fill', 'none');
+      svg.setAttribute('stroke', 'currentColor');
+      svg.setAttribute('stroke-width', '1.7');
+      svg.setAttribute('stroke-linecap', 'round');
+      svg.setAttribute('stroke-linejoin', 'round');
+      svg.setAttribute('aria-hidden', 'true');
+      const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', Object.hasOwn(icons, name) ? icons[name] : icons.home);
+      svg.append(path);
+      return svg;
+    }
+    function label(name) {
+      return Object.hasOwn(labels, name) ? labels[name]
+        : name.replace(/[-_]/g, ' ').replace(/^./, char => char.toUpperCase());
+    }
+    function coverageText(group) {
+      const item = coverage[group];
+      if (Number.isSafeInteger(item?.available) && item.available >= 0
+          && Number.isSafeInteger(item.total) && item.total >= 0) {
+        return `${item.available} / ${item.total} sources available`;
+      }
+      if (Number.isSafeInteger(groups[group]) && groups[group] >= 0) {
+        return `${groups[group]} exposed sources`;
+      }
+      return 'No source count available';
+    }
+    const summary = element('div', 'home-automation-summary');
+    const connectionCard = element('div', 'home-automation-connection');
+    const heading = element('div', 'home-automation-connection-heading');
+    const brand = element('span', 'home-automation-icon');
+    brand.append(icon('home'));
+    const title = element('div', 'home-automation-connection-title');
+    title.append(element('strong', '', 'Home Assistant'), element('span', '', 'Companion connection'));
+    const connectionLabel = connection.connected ? 'Connected' : !connection.configured
+      ? 'Not paired' : connection.error ? 'Unavailable' : 'Not verified';
+    const badge = element('span', `home-automation-state ${connection.connected ? 'is-ready' : 'is-unverified'}`,
+      connectionLabel);
+    heading.append(brand, title, badge);
+    connectionCard.append(heading);
+    if (!connection.connected && connection.error) {
+      connectionCard.append(element('p', 'home-automation-detail', connection.error));
+    }
+    const meta = element('dl', 'home-automation-meta');
+    const updated = connection.lastSuccessfulUpdate;
+    const date = updated ? new Date(updated) : null;
+    const updateLabel = date && !Number.isNaN(date.getTime()) ? date.toLocaleString() : updated || 'Not yet received';
+    for (const [name, value] of [['Companion version', connection.companionVersion || 'Not available'],
+      ['Last successful update', updateLabel]]) {
+      const item = element('div');
+      item.append(element('dt', '', name), element('dd', '', value));
+      meta.append(item);
+    }
+    connectionCard.append(meta);
+    summary.append(connectionCard);
+    const grid = element('div', 'home-automation-domains');
+    const domains = [['home', 'home'], ['lights', 'lights'], ['energy', 'energy'],
+      ['car', 'vehicles'], ['security', 'security'], ['cameras', null]];
+    const knownGroups = new Set(domains.map(([, group]) => group));
+    for (const group of new Set([...Object.keys(groups), ...Object.keys(coverage)])) {
+      if (!knownGroups.has(group)) domains.push([group, group]);
+    }
+    for (const [name, group] of domains) {
+      const state = Object.hasOwn(data.readiness, name) ? data.readiness[name] : 'reported';
+      const [stateLabel, stateClass] = Object.hasOwn(states, state)
+        ? states[state] : [String(state || 'Unknown'), 'unverified'];
+      const card = element('div', 'home-automation-domain');
+      const top = element('div', 'home-automation-domain-top');
+      const graphic = element('span', 'home-automation-icon');
+      graphic.append(icon(group || name));
+      top.append(graphic, element('span', `home-automation-state is-${stateClass}`, stateLabel));
+      card.append(top, element('strong', 'home-automation-domain-name', label(name)),
+        element('span', 'home-automation-domain-detail', group ? coverageText(group)
+          : data.cameras.description || data.cameras.status || 'Native Protect status unavailable'));
+      grid.append(card);
+    }
+    summary.append(grid);
+    const incomplete = Object.entries(coverage).filter(([, item]) => item?.complete === false);
     if (incomplete.length) {
-      const warning = document.createElement('p');
-      warning.textContent = 'Incomplete or unavailable mappings: ' + incomplete.map(([name, coverage]) =>
-        `${name}: ${coverage.available}/${coverage.configured} selected sources available`).join('; ')
-        + '. Review the exposed selections in Home Assistant.';
-      host.append(warning);
+      const warning = element('p', 'home-automation-warning',
+        `Some selections need attention: ${incomplete.map(([name]) => label(name === 'vehicles' ? 'car' : name)).join(', ')}. Review exposed selections in Home Assistant.`);
+      summary.append(warning);
     }
+    host.replaceChildren(summary);
     document.getElementById('home-automation-provider').value = data.provider;
     document.getElementById('home-automation-pair').disabled = connection.configured;
     document.getElementById('home-automation-disconnect').disabled = !connection.configured;
