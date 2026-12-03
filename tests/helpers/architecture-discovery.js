@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const { mock } = require('node:test');
 const { createArchitectureService, applyEndpointUpdates } = require('../../lib/architectureService');
 const { genericInstance, migrateLegacyInstance, validateOverlays } = require('../../lib/architecture/instance');
 const { createArchitectureConfig } = require('../../lib/architecture/config');
@@ -353,6 +354,56 @@ module.exports = async function architectureDiscoveryContracts() {
       now: Date.now(), readHomeAssistantHealth: async () => result });
     assert.equal(mcpOnly.nodes.homeassistant.badge, 'reachable',
       'A configured telemetry endpoint does not require the separate UI home URL');
+  });
+  await check('slow HA integration checks fit both deadlines without extending other sources or losing cancellation', async () => {
+    mock.timers.enable({ apis: ['setTimeout'] });
+    const turn = () => new Promise(resolve => setImmediate(resolve));
+    const now = Date.now();
+    const settings = { frostWidgets: { homeAssistantUrl: 'http://fixture.invalid' },
+      integrations: { architectureDiscovery: { unifi: true } } };
+    const catalog = { ok: true, tools: [{ name: 'ha_get_system_health',
+      annotations: { readOnlyHint: true }, inputSchema: { properties: {} } }],
+    routes: { ha_get_system_health: { id: 'fixture' } } };
+    const rpc = (delay, value, options) => new Promise(resolve => {
+      const completed = setTimeout(() => { clearTimeout(deadline); resolve(value); }, delay);
+      const deadline = setTimeout(() => { clearTimeout(completed); resolve({ ok: false }); }, options.timeoutMs);
+    });
+    let networkSignal, homeSignal;
+    try {
+      const pending = collectHealthEvidence({ settings, env: {}, now,
+        readUnifiHealth: async ({ signal }) => { networkSignal = signal; return new Promise(() => {}); },
+        readHomeAssistantHealth: async ({ signal }) => {
+          homeSignal = signal;
+          return homeAssistantHealth({ settings, env: {}, decrypt: () => '',
+            resolveMcpServers: () => [{ enabled: true }], signal,
+            listTools: (_servers, options) => rpc(3000, catalog, options),
+            callTool: (_server, _name, _args, options) =>
+              rpc(15500, { ok: true, text: '{"success":true,"health_info":{}}' }, options) });
+        },
+      });
+      await turn();
+      mock.timers.tick(3000);
+      await turn();
+      mock.timers.tick(5000);
+      await turn();
+      assert.equal(networkSignal.aborted, true, 'Other sources keep their shorter collection deadline');
+      assert.equal(homeSignal.aborted, false, 'HA must still be awaiting its integration checks');
+      mock.timers.tick(10500);
+      const result = await pending;
+      assert.equal(result.nodes.homeassistant.badge, 'reachable');
+      assert.equal(result.sources.find(source => source.id === 'network-health').reason, 'health-deadline');
+      for (const timeoutMs of [undefined, 5]) {
+        let signal;
+        const hung = collectHealthEvidence({ settings, env: {}, now, timeoutMs,
+          readHomeAssistantHealth: async input => { signal = input.signal; return new Promise(() => {}); } });
+        await turn();
+        mock.timers.tick(timeoutMs ?? 30000);
+        const failed = await hung;
+        assert.equal(signal.aborted, true);
+        assert.equal(failed.nodes.homeassistant.state, 'unknown');
+        assert.equal(failed.sources.find(source => source.id === 'home-assistant-health').reason, 'health-deadline');
+      }
+    } finally { mock.timers.reset(); }
   });
   await check('container projection is source-qualified, distinguishes running from health and rejects ambiguous names', async () => {
     const item = { source: 'portainer', inventoryDiscovered: true, sourceIdentity: '1:fixture',
