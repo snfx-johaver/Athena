@@ -90,14 +90,33 @@ export function createHistoryView(options = {}) {
     catch (error) { if (active && current === generation) notice.textContent = error.message; }
     finally { if (current === generation) busy = false; }
   }
+  function senderLabel(record) {
+    const sender = record.sender || 'Sender not identified';
+    const participants = (record.participants || []).filter(p => p.role === 'sender');
+    const contacts = new Map(participants.flatMap(p => p.contactMatch?.status === 'MATCHED'
+      ? p.contactMatch.contacts.map(c => [c.recordId, c]) : []));
+    if (participants.some(p => p.contactMatch?.status === 'AMBIGUOUS') || contacts.size > 1) {
+      return sender + ' (ambiguous contact matches)';
+    }
+    if (contacts.size === 1) {
+      const contact = [...contacts.values()][0];
+      return `${contact.name || contact.contactId} (${sender})`;
+    }
+    return sender + (participants.some(p => p.contactMatch) ? ' (unmatched contact)' : '');
+  }
+  function participantLabel(participant) {
+    const match = participant.contactMatch;
+    if (match?.status === 'MATCHED') return `${participant.identity} (${match.contacts[0].name || match.contacts[0].contactId})`;
+    return participant.identity + (match ? ` (${match.status === 'AMBIGUOUS' ? 'ambiguous contact matches' : 'unmatched contact'})` : '');
+  }
   function displayRecord(result) {
     reading.replaceChildren();
     const r = result.record;
     node('h3', r.subject || '(No subject)', reading);
-    node('p', `${r.label || ''} | ${result.origin} | ${r.occurred_at || r.timestamp} | ${r.sender || ''}`, reading);
+    node('p', `${r.label || ''} | ${result.origin} | ${r.occurred_at || r.timestamp} | ${senderLabel(r)}`, reading);
     if (r.expires_at) node('p', 'Local expiry: ' + r.expires_at, reading);
     node('pre', r.body ?? r.text ?? '', reading);
-    node('p', 'Participants: ' + (r.participants || []).map(p => p.identity).join(', '), reading);
+    node('p', 'Participants: ' + (r.participants || []).map(participantLabel).join(', '), reading);
     for (const a of r.attachments || []) node('p', `Attachment: ${a.filename || a.name} (${a.content_type || a.contentType || 'unknown type'}) - metadata only`, reading);
     for (const c of result.context || []) node('p', `${c.occurred_at}: ${c.excerpt}`, reading);
     const details = node('details', undefined, reading); node('summary', 'Provenance', details);
@@ -106,7 +125,7 @@ export function createHistoryView(options = {}) {
   function renderResults(rows, provider = false) {
     for (const r of rows) {
       const article = node('article', undefined, results);
-      node('p', `${r.label || ''} | ${r.occurred_at || r.timestamp} | ${r.sender || ''} | ${r.origin}`, article);
+      node('p', `${r.label || ''} | ${r.occurred_at || r.timestamp} | ${senderLabel(r)} | ${r.origin}`, article);
       button(r.subject || '(No subject)', async () => displayRecord(await request(provider
         ? { operation: 'live-read', input: r.liveReference }
         : { operation: 'read', recordId: r.id, contextLimit: 2 })), article);

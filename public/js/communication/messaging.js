@@ -212,7 +212,41 @@ export function createMessagingView(options = {}) {
     renderDrafts(); renderHistory(); tell(dashboard.notice);
   }
   async function refresh() {
-    if (!currentId()) { reset(); tell(assistantText('Select an existing, currently authorized native Frost conversation.')); return; }
+    if (!active || pending) return;
+    if (!currentId()) {
+      reset();
+      const token = generation, controller = new AbortController();
+      controllers.add(controller); pending = true; disable();
+      const timer = setTimeout(() => controller.abort(), 35000);
+      try {
+        const response = await fetcher(options.settingsEndpoint || '/api/admin/communication/messaging/get', {
+          method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' },
+          body: '{}', signal: controller.signal,
+        });
+        const settings = await response.json();
+        if (!response.ok) throw new Error(settings.message || 'Messaging configuration could not be loaded.');
+        if (settings.source !== 'communications-settings'
+            || ['configured', 'whatsappRead', 'signalRead', 'whatsappSend', 'signalSend']
+              .some(key => typeof settings[key] !== 'boolean')) throw new Error('Unverified messaging configuration response.');
+        if (!active || generation !== token || currentId()) return;
+        for (const [channel, pane] of Object.entries(panes)) {
+          pane.status.textContent = `${settings.configured ? 'Native grant configured' : 'Native grant not configured'}`
+            + ` · Read ${settings[channel + 'Read'] ? 'enabled' : 'disabled'}`
+            + ` · Send ${settings[channel + 'Send'] ? 'enabled' : 'disabled'}`
+            + ' · Conversation authorization not yet checked.';
+        }
+        tell(assistantText('Configuration loaded read-only. Select an existing native Frost conversation to check its authorization. No message was read or sent.'));
+      } catch (error) {
+        if (active && generation === token && !currentId()) {
+          for (const pane of Object.values(panes)) pane.status.textContent = 'Messaging configuration unavailable; conversation authorization not checked.';
+          tell(error.message, true);
+        }
+      } finally {
+        clearTimeout(timer); controllers.delete(controller);
+        if (generation === token) { pending = false; disable(); }
+      }
+      return;
+    }
     await act(async () => {
       const result = await request('dashboard');
       return () => { dashboard = result; render(); };
@@ -227,7 +261,12 @@ export function createMessagingView(options = {}) {
     }
   }
   return { element: panel,
-    start() { if (active) return; active = true; void refresh(); },
+    start() {
+      if (active && currentId() === bound) return;
+      active = true;
+      if (currentId() !== bound) reset(currentId());
+      void refresh();
+    },
     stop() { active = false; generation++; pending = false; for (const controller of controllers) controller.abort(); disable(); },
     clear() { this.stop(); reset(); tell('Local view cleared. Native messages, drafts and provider history are unchanged.'); },
     conversationChanged() { reset(currentId()); if (active) void refresh(); },

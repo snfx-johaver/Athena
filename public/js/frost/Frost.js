@@ -1848,6 +1848,7 @@ async function setupVoice() {
     window._frostNavigatorConversationChanged = () => {
       navigatorWidget.conversationChanged();
       callsWidget.conversationChanged();
+      window.dispatchEvent(new CustomEvent('snfx:native-conversation-changed'));
     };
     const nativeDataWidgets = [...mediaWidgets, microsoftTodoWidget, calendarWidget, unifiCameraWidget, navigatorWidget, callsWidget,
       homeSecurityWidget, ...homeAutomationDomains];
