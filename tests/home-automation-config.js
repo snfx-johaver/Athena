@@ -5,7 +5,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const { companionUrl, createHomeAutomationConfig, homeWidgetUpdate, preserveHomeWidgetSettings } = require('../lib/homeAutomationConfig');
-const { CATALOG, normalizeEnabled, normalizeHttpUrl } = require('../lib/widgetCatalog');
+const { CATALOG, WIDGET_CATALOG_VERSION, normalizeEnabled, normalizeHttpUrl } = require('../lib/widgetCatalog');
 const { controlWidgetSettings } = require('../lib/controlWidgetModels');
 const { validateHomeAssistantWidgetConfig } = require('../lib/homeAssistantWidgetConfig');
 
@@ -26,11 +26,11 @@ async function widgetOwnership() {
   };
   vm.runInNewContext(source.slice(start, end), {
     app: { put: (_route, ...handlers) => { handler = handlers.at(-1); } },
-    requireAuth() {}, verifyCsrf() {}, WIDGET_CATALOG: CATALOG,
+    requireAuth() {}, verifyCsrf() {}, WIDGET_CATALOG: CATALOG, WIDGET_CATALOG_VERSION,
     normalizeSettingsStore: value => ({ settings: value }),
     readJSON: () => ({ frostWidgets: structuredClone(current) }),
     productModules: { isEnabled: () => active, widgetModule: id => homeIds.has(id) ? 'home-automation' : null,
-      widgetInstalled: () => true },
+      widgetInstalled: () => true, widgetEnabled: () => true },
     normalizeWidgetIds: normalizeEnabled, homeWidgetUpdate, preserveHomeWidgetSettings,
     controlWidgetSettings, validateHomeAssistantWidgetConfig, normalizeWidgetHttpUrl: normalizeHttpUrl,
     decrypt: text => text ? 'test-credential' : '', encrypt: text => 'enc:new-' + text,
@@ -75,6 +75,7 @@ async function widgetOwnership() {
     active = enabled;
     await save({ scope: 'widgets', enabled: ['weather'], controlWidgets: { quality: 'eco' } });
     assert.deepEqual(persisted.frostWidgets.enabled, ['weather', 'home-assistant', 'audi']);
+    assert.equal(persisted.frostWidgets.widgetCatalogVersion, WIDGET_CATALOG_VERSION);
     assert.equal(persisted.frostWidgets.controlWidgets.quality, 'eco');
     for (const key of Object.keys(unchanged).filter(key => !['enabled', 'controlWidgets'].includes(key))) {
       assert.deepEqual(persisted.frostWidgets[key], unchanged[key], 'preserve exact retained field ' + key);
@@ -95,6 +96,7 @@ async function widgetOwnership() {
   active = true;
   await save({ scope: 'home-automation', enabled: ['lights'], homeAssistantMapping: { badges: [] } });
   assert.deepEqual(persisted.frostWidgets.enabled, ['lights', 'clock']);
+  assert.equal(Object.hasOwn(persisted.frostWidgets, 'widgetCatalogVersion'), false);
   assert.deepEqual(persisted.frostWidgets.homeAssistantMapping.badges, []);
 }
 
