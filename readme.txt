@@ -1606,6 +1606,8 @@ snfx-online/
     instanceSettingsRepository.js Instance settings repository
     instanceThemes.js         Instance theme profiles
     keeperAthenaEnrichment.js Authorized Athena metadata and aggregate communication evidence reconciliation
+    keeperContentDiscovery.js Bounded native content candidates, canonical promotion and Off staging gates
+    keeperContentSources.js   Authorized retained content, source fingerprints and exact contact resolution
     keeperExtensions.js       Keeper graph and vector extensions
     keeperGraphExplorer.js    Bounded private graph exploration
     keeperGraphSyncService.js Scheduled Keeper graph projection synchronization
@@ -2045,6 +2047,7 @@ snfx-online/
     instance-presentation.js Instance appearance and theme controls
     instance-settings-persistence.js Instance settings migration and persistence
     keeper-composed-acceptance.js Disposable composed Keeper integration
+    keeper-content-discovery.js Content admission, native batch bounds, provenance, authority and Off controls
     keeper-extensions.js    Keeper graph/vector contracts
     keeper-graph-sync.js    Keeper graph synchronization lifecycle controls
     keeper-image-compatibility.js Disposable database image compatibility
