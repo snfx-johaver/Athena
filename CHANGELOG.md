@@ -3,6 +3,23 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.99.0](https://github.com/snfx-johaver/Athena/compare/v5.98.1...v5.99.0) (2026-12-04)
+
+
+### Added
+
+* **keeper:** add bounded source-backed content intelligence ([#541](https://github.com/snfx-johaver/Athena/issues/541)) ([c8f2780](https://github.com/snfx-johaver/Athena/commit/c8f27807469aa682990df84462037e20ffe82072))
+
+
+### Fixed
+
+* **keeper:** preserve legacy discovery settings ([#543](https://github.com/snfx-johaver/Athena/issues/543)) ([889498f](https://github.com/snfx-johaver/Athena/commit/889498f2bc81f1b3242f2a9da04660ee7ff0baa2))
+
+
+### Documentation
+
+* **keeper:** register content discovery source and tests ([#542](https://github.com/snfx-johaver/Athena/issues/542)) ([4e2da42](https://github.com/snfx-johaver/Athena/commit/4e2da424e0bda153c0e8cde0c081580a48d57586))
+
 ## [5.98.1](https://github.com/snfx-johaver/Athena/compare/v5.98.0...v5.98.1) (2026-12-04)
 
 
