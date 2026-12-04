@@ -66,8 +66,10 @@ async function main() {
       await applyKeeperMigration(pool);
       assert.deepEqual(await repository.status(), { ready: true, schema_version: 2 });
       const tables = await db.query("SELECT tablename FROM pg_tables WHERE schemaname='keeper'");
-      assert.equal(tables.rows.length, 11);
+      assert.equal(tables.rows.length, 13);
       assert(tables.rows.some(row => row.tablename === 'graph_sync_state'));
+      assert(tables.rows.some(row => row.tablename === 'content_work'));
+      assert(tables.rows.some(row => row.tablename === 'content_candidates'));
     });
     await check('explicit identities resolve one entity without fuzzy name merges', async () => {
       const input = entityInput('Test service', 'service-1');

@@ -7,7 +7,7 @@ async function applyKeeperMigration(pool) {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
-    for (const file of ['003_keeper.sql', '004_keeper_ontology.sql', '011_keeper_graph_sync.sql']) {
+    for (const file of ['003_keeper.sql', '004_keeper_ontology.sql', '011_keeper_graph_sync.sql', '012_keeper_content.sql']) {
       await client.query(fs.readFileSync(path.join(__dirname, file), 'utf8'));
     }
     await client.query('COMMIT');

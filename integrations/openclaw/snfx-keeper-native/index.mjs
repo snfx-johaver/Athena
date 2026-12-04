@@ -12,6 +12,25 @@ const revision = { type: 'integer', minimum: 0, maximum: 2147483646 };
 const source = { type: 'object', additionalProperties: false,
   properties: { system: string(80), key: string(240) }, required: ['system', 'key'] };
 const WRITE_TOOLS = {
+  keeper_discovery_next: {
+    method: 'POST', path: '/discovery/next', requestTimeoutMs: 120000,
+    description: 'Frost main background extraction only: claim at most four admitted current private records. '
+      + 'Athena resolves contact identities first and uses configured pgvector matching before returning evidence. '
+      + 'One active native-bound lease; yields to interactive work. No owner/model/source override. '
+      + 'Read the returned extraction contract. Empty/disabled/delayed means stop this invocation, not retry-loop.',
+    properties: {}, required: [],
+  },
+  keeper_discovery_complete: {
+    method: 'POST', path: '/discovery/complete',
+    description: 'Finish the exact lease returned by keeper_discovery_next in the same Frost main native run. '
+      + 'Submit at most 12 structured evidence-backed candidates or an empty array for no useful durable knowledge. '
+      + 'Each candidate needs type, subject(kind,label,optional existing_entity_id), predicate, object or null, label, '
+      + 'evidence(record_id,exact quote), evidence_class(explicit/inferred), uncertainty and contradiction_status. '
+      + 'Use only actual evidence/identities and returned vocabulary. Proposals are not verified facts. '
+      + 'Uncertain results remain candidates; canonical source changes reject the batch. Exact retry is lease-idempotent.',
+    properties: { lease_id: id, candidates: { type: 'array', maxItems: 12, items: { type: 'object' } } },
+    required: ['lease_id', 'candidates'],
+  },
   keeper_knowledge_project: {
     method: 'POST', path: '/knowledge/projection', maxBytes: 64 * 1024, operatorOnly: true,
     description: 'Operator automation only: publish one complete, coherent stock Knowledge vocabulary and typed metadata snapshot '

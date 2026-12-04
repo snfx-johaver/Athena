@@ -45,10 +45,15 @@ async function main() {
     const indexed = [];
     let indexingUnavailable = false;
     let graphUnavailable = false;
+    const discoveryCalls = [];
     const app = express();
     app.use(express.json({ limit: '16kb' }));
     app.use('/native', createKeeperNativeRouter({
       pool, repository,
+      contentDiscovery: {
+        next: async (owner, binding) => { discoveryCalls.push({ owner, binding }); return { status: 'idle' }; },
+        complete: async (owner, binding, payload) => { discoveryCalls.push({ owner, binding, payload }); return { status: 'complete' }; },
+      },
       extensions: {
         capabilities: async () => ({ ready: true }),
         traverse: async (owner, params) => ({ owner, ...params, engine: graphUnavailable ? 'unavailable' : 'apache_age' }),
@@ -105,6 +110,22 @@ async function main() {
     Object.assign(operatorHeaders, {
       'x-openclaw-invocation-kind': 'operator', 'x-openclaw-tool-call-id': 'rpc-operator-fixture',
     });
+    {
+      const request = (operation, body, context) => fetch(base + '/native/discovery/' + operation, {
+        method: 'POST', headers: { ...context, 'content-type': 'application/json' }, body: JSON.stringify(body),
+      });
+      const writer = { ...headers, authorization: 'Bearer write-fixture' };
+      assert.equal((await request('next', {}, headers)).status, 401, 'read token cannot lease private content');
+      assert.equal((await request('next', {}, { ...operatorHeaders, authorization: 'Bearer write-fixture' })).status, 403);
+      assert.equal((await request('next', {}, { ...writer, 'x-openclaw-agent-id': 'keeper' })).status, 403);
+      assert.equal((await request('next', { owner: 'other' }, writer)).status, 400);
+      assert.equal(discoveryCalls.length, 0);
+      assert.equal((await request('next', {}, writer)).status, 200);
+      const payload = { lease_id: identity.runId, candidates: [] };
+      assert.equal((await request('complete', payload, writer)).status, 200);
+      assert.deepEqual(discoveryCalls, [{ owner: PRIVATE_KEEPER_OWNER, binding: identity },
+        { owner: PRIVATE_KEEPER_OWNER, binding: identity, payload }]);
+    }
     {
       let result = await fetch(base + '/native/entities', { headers: operatorHeaders });
       assert.equal(result.status, 200);

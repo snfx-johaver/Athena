@@ -22,7 +22,7 @@ async function main() {
     const migrations = ['schema.sql', '002_auth_audit.sql', '003_keeper.sql', '004_keeper_ontology.sql',
       '006_instance_settings.sql', '007_admin_bootstrap.sql', '008_account_security.sql',
       '009_communication_corpus.sql', '010_email_cache_period.sql', '011_whatsapp_archive_metadata.sql',
-      '011_keeper_graph_sync.sql'];
+      '011_keeper_graph_sync.sql', '012_keeper_content.sql'];
     for (let pass = 0; pass < 2; pass++) {
       for (const migration of migrations) {
         await db.exec(fs.readFileSync(path.join(__dirname, '..', 'migrate', migration), 'utf8'));

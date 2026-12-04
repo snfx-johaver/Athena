@@ -22,6 +22,8 @@
     ? node.name : `${node.type || 'Unclassified'}${node.source_system ? ` / ${node.source_system}` : ''}`;
   const edgeId = edge => edge.observation_id || edge.id || `${edge.source}|${edge.predicate}|${edge.target}`;
   const sourceOf = node => node.source_system || node.canonical_source || node.source || 'Unknown source';
+  const evidenceSources = edge => Array.isArray(edge.evidence_sources) && edge.evidence_sources.length
+    ? edge.evidence_sources : [edge.source_system];
   const timeOf = (item, kind) => {
     const time = Date.parse(item[kind] || '');
     return Number.isFinite(time) ? time : null;
@@ -76,7 +78,7 @@
         b.x -= dx / distance * force; b.y -= dy / distance * force;
       }
     }
-    const sources = [...new Set([...edges.map(edge => edge.source_system),
+    const sources = [...new Set([...edges.flatMap(evidenceSources),
       ...nodes.filter(node => !node.aggregate).map(node => node.source_system)].filter(Boolean))].sort();
     const positions = new Map(), references = [], route = state.path?.entities || [];
     const hops = new Map(state.selected ? [[state.selected, 0]] : []);
@@ -158,7 +160,7 @@
         }
       } else if (state.view === 'provenance') {
         const support = [...new Set([node.source_system, ...edges.filter(edge => edge.source === node.id || edge.target === node.id)
-          .map(edge => edge.source_system)].filter(Boolean))].sort();
+          .flatMap(evidenceSources)].filter(Boolean))].sort();
         const source = support[0];
         if (source) {
           const anchor = support.map(source => sourcePosition(source, sources.indexOf(source)))
@@ -380,7 +382,7 @@
         for (const reference of model?.references || []) {
           const p = renderPoint(reference);
           const supported = new Set();
-          for (const edge of graph.relationships) if (edge.source_system === reference.name) {
+          for (const edge of graph.relationships) if (evidenceSources(edge).includes(reference.name)) {
             supported.add(edge.source); supported.add(edge.target);
           }
           for (const node of graph.nodes) if (!node.aggregate && node.source_system === reference.name) supported.add(node.id);

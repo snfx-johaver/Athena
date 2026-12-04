@@ -37,6 +37,7 @@ const { createKeeperRepository } = require('./migrate/keeperRepository');
 const { createKeeperExtensions } = require('./lib/keeperExtensions');
 const { createKeeperGraphSyncService } = require('./lib/keeperGraphSyncService');
 const { createKeeperAthenaEnrichment } = require('./lib/keeperAthenaEnrichment');
+const { createKeeperContentDiscovery } = require('./lib/keeperContentDiscovery');
 const { PRIVATE_KEEPER_OWNER } = require('./lib/keeperScope');
 const { createFrostPresentationRouter, COUNCIL_PERSONA_KEYS, presentationBoardTabs } = require('./lib/frostPresentation');
 const dal = require('./migrate/dal');
@@ -1562,9 +1563,28 @@ function frostInteractiveAuth(req, res, next) {
 }
 
 let keeperGraphSync = null;
+let keeperContentDiscovery = null;
+let activeFrostRequests = 0;
+app.use('/api/ai/chat', (_req, res, next) => {
+  activeFrostRequests++;
+  let released = false;
+  const release = () => { if (!released) { released = true; activeFrostRequests--; } };
+  res.once('finish', release);
+  res.once('close', release);
+  next();
+});
 if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   const keeperPool = dal.getPool();
   const keeperExtensions = createKeeperExtensions(keeperPool, { embeddingConfig: getKeeperEmbeddingConfig });
+  keeperContentDiscovery = createKeeperContentDiscovery({
+    pool: keeperPool, extensions: keeperExtensions,
+    readSettings: async () => (await architectureConfig.read()).knowledgeDiscovery,
+    communicationOwner: require('./lib/communicationCorpus').OWNER,
+    isInteractiveBusy: async () => activeFrostRequests > 0 || (await keeperPool.query(
+      `SELECT EXISTS(SELECT 1 FROM frost_agent_tasks WHERE runtime_id='openclaw'
+        AND status IN ('queued','running','delegated','cancellation_requested')) AS busy`)).rows[0].busy,
+    onError: (error, context) => logger.error('keeper', 'Content discovery deferred', { ...context, code: error.code || 'CONTENT_FAILED' }),
+  });
   const enrichKeeper = createKeeperAthenaEnrichment({
     pool: keeperPool,
     readDiscoverySettings: async () => knowledgeDiscoverySettings((await architectureConfig.read()).knowledgeDiscovery),
@@ -1584,6 +1604,8 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     syncGraph: async owner => {
       await keeperExtensions.requireGraph();
       await enrichKeeper(owner);
+      try { await keeperContentDiscovery.prepare(owner); }
+      catch (error) { logger.error('keeper', 'Content discovery preparation failed; deterministic source projection retained', { code: error.code || 'CONTENT_FAILED' }); }
       return keeperExtensions.syncGraph(owner);
     },
     owner: PRIVATE_KEEPER_OWNER,
@@ -1620,6 +1642,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     pool: keeperPool,
     repository: createKeeperRepository(keeperPool),
     extensions: keeperExtensions,
+    contentDiscovery: keeperContentDiscovery,
     requireReadAuth: requireFrostKnowledgeAccess('read'),
     requireWriteAuth: requireFrostKnowledgeAccess('write'),
   }));
@@ -4023,7 +4046,7 @@ app.post('/api/architecture/ollama/operation/cancel', requireAuth, architectureR
   }
 });
 
-app.get('/api/admin/architecture/config', requireAuth, async (req, res) => {
+app.get('/api/admin/architecture/config', requireAuth, moduleAdministrator, async (req, res) => {
   architectureHeaders(res);
   try {
     const config = await architectureConfig.read();
@@ -4036,7 +4059,7 @@ app.get('/api/admin/architecture/config', requireAuth, async (req, res) => {
   }
 });
 
-app.put('/api/admin/architecture/config', requireAuth, verifyCsrf, async (req, res) => {
+app.put('/api/admin/architecture/config', requireAuth, moduleAdministrator, verifyCsrf, async (req, res) => {
   architectureHeaders(res);
   try {
     await architectureConfig.save(req.body || {}, req.session.username);
@@ -4049,6 +4072,34 @@ app.put('/api/admin/architecture/config', requireAuth, verifyCsrf, async (req, r
       error: error.status === 400 ? error.message : 'Architecture configuration could not be persisted',
     });
   }
+});
+
+app.get('/api/admin/architecture/discovery/chats', requireAuth, moduleAdministrator, async (req, res, next) => {
+  architectureHeaders(res);
+  try { res.json(await architectureConfig.chatBindingStatus(req.session.username)); } catch (error) { next(error); }
+});
+app.put('/api/admin/architecture/discovery/chats', requireAuth, moduleAdministrator, verifyCsrf, async (req, res, next) => {
+  architectureHeaders(res);
+  if (!req.body || Object.keys(req.body).length !== 1 || typeof req.body.enabled !== 'boolean') {
+    return res.status(400).json({ error: 'Use enabled:true or enabled:false; account overrides are not accepted.' });
+  }
+  try { res.json(await architectureConfig.bindContentChats(req.body.enabled, req.session.username)); } catch (error) { next(error); }
+});
+app.put('/api/admin/architecture/discovery/retry', requireAuth, moduleAdministrator, verifyCsrf, async (req, res, next) => {
+  architectureHeaders(res);
+  if (!keeperContentDiscovery) return res.status(503).json({ error: 'Native Knowledge Discovery is unavailable' });
+  if (!req.body || Object.keys(req.body).length) return res.status(400).json({ error: 'No discovery retry inputs are accepted' });
+  try { res.json(await keeperContentDiscovery.retry(PRIVATE_KEEPER_OWNER)); } catch (error) { next(error); }
+});
+app.put('/api/admin/architecture/discovery/reconcile', requireAuth, moduleAdministrator, verifyCsrf, async (req, res, next) => {
+  architectureHeaders(res);
+  if (!keeperGraphSync) return res.status(503).json({ error: 'Native Knowledge Discovery is unavailable' });
+  if (!req.body || Object.keys(req.body).length) return res.status(400).json({ error: 'No identity reconciliation inputs are accepted' });
+  try {
+    const result = await keeperGraphSync.refresh();
+    if (!result) return res.status(503).json({ error: 'Reconciliation unavailable; inspect discovery status before retrying' });
+    res.json({ status: 'current' });
+  } catch (error) { next(error); }
 });
 
 const nativeInventoryAdmin = action => createInventoryAdminHandler({

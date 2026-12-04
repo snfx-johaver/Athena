@@ -3,7 +3,7 @@
 const { randomUUID } = require('node:crypto');
 const { normalizeInventory, reconcileInventory } = require('../lib/keeperInventory');
 const { normalizeKnowledgeProjection, reconcileKnowledgeProjection } = require('../lib/keeperKnowledgeProjection');
-const { graphVisibility, canonicalVisibility } = require('../lib/keeperGraphVisibility');
+const { graphVisibility, canonicalVisibility, canonicalObservationVisibility } = require('../lib/keeperGraphVisibility');
 const {
   KeeperError, text, uuid, timestamp, jsonValue, provenance, expectedRevision,
   fingerprint, observationProjection, stateProjection,
@@ -226,6 +226,7 @@ function createKeeperRepository(pool) {
        WHERE o.owner=$1 AND ($2::uuid IS NULL OR o.entity_id=$2 OR o.target_id=$2)
          AND ($3='' OR position(lower($3) in lower(o.predicate || ' ' || r.value::text))>0)
          AND ${canonicalVisibility('o.entity_id', '$5')} AND ${canonicalVisibility('o.target_id', '$5')}
+         AND ${canonicalObservationVisibility('$5')}
        ORDER BY r.recorded_at DESC,o.id LIMIT $4`, [text(owner, 'owner'), entity, query, limit, visible]);
     return result.rows.map(row => observationProjection(row));
   }
@@ -237,6 +238,7 @@ function createKeeperRepository(pool) {
        FROM keeper.revisions r JOIN keeper.observations o ON o.owner=r.owner AND o.id=r.observation_id
        WHERE r.owner=$1 AND r.observation_id=$2
          AND ${canonicalVisibility('o.entity_id', '$3')} AND ${canonicalVisibility('o.target_id', '$3')}
+         AND ${canonicalObservationVisibility('$3', true)}
        ORDER BY r.revision`,
       [text(owner, 'owner'), uuid(id, 'id'), visible]);
     return result.rows.map(row => ({ ...observationProjection(row), superseded: !row.latest_revision }));

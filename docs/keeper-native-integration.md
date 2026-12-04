@@ -10,6 +10,145 @@ knowledge maintenance does not add an always-ask approval boundary.
 It adds no separate Frost agent, model router, owner policy engine, SQL/Cypher
 surface, or SNFX admission/approval layer.
 
+## Bounded content discovery (plugin v1.7.0)
+
+The existing plugin adds `keeper_discovery_next({})` and
+`keeper_discovery_complete({lease_id,candidates})` through the same native
+prepare/finalize effect policy and separate write credential. Both require a
+current native **main model run**: operator RPCs, other agents, read credentials
+and body-supplied ownership cannot extract or promote source content.
+
+`next` returns one owner-bound 15-minute lease, an explicit extraction contract,
+allowed predicates, exact resolved people, existing pgvector entity suggestions
+and at most four retained contributions of 3,000 UTF-8 bytes each. `complete`
+accepts at most twelve structured candidates/16 KiB. Empty candidates is a valid
+successful result; source/version/quote/identity checks precede canonical writes.
+An exact same-run payload replay is idempotent; semantic indexing can safely be
+retried after canonical acceptance and reports deferred failures explicitly.
+See [content intelligence](keeper-structured-knowledge.md#bounded-content-intelligence)
+for admission, promotion, authority and reporting semantics.
+
+The source declaration `buildNativeContentDiscovery` in Frost core automations
+produces a **disabled** native `main` isolated-session cron declaration
+(`*/15 * * * *`, UTC by default). It does not create or enable a job.
+One invocation reads one batch, completes once and stops; no worker fanout, source
+bypass, direct model endpoints, configuration changes or channel delivery.
+The existing configured native model policy selects the model and any fallback.
+No model name or provider is hard-coded or made an Athena setting.
+
+Activation belongs to the runtime operator: apply the additive
+`012_keeper_content.sql` migration through normal startup, stage the complete
+v1.7.0 plugin, validate native registration/permissions, explicitly opt in the
+intended Admin account's retained chats if desired, and review the disabled
+declaration before enabling it. This is not a new token, agent, model policy,
+vector database or backup system. Keep synthetic qualification turns excluded
+from discovery. A native/local structured-quality sample and actual
+provider/AGE/pgvector acceptance are required before claiming live usefulness;
+local mocks only qualify the deterministic contract.
+
+### Staged Off deployment and one-batch acceptance
+
+This is an **existing-installation, operator-owned** procedure, not a fresh
+installer or permission to operate the runtime. Preserve existing PostgreSQL,
+Redis, Gateway, models, state and service selections. Use the normal reviewed
+[update/recovery lifecycle](athena-lifecycle.md); do not provision replacements,
+export a corpus, add backup machinery or copy instance values into source.
+
+1. **Stage without content work.** Record the current authenticated Admin
+   `GET /api/admin/architecture/config` settings and the native job state.
+   Preserve `knowledgeDiscovery.enabled`, sources, thresholds and other settings.
+   Where supported, CSRF-protected `PUT /api/admin/architecture/config` with
+   `{"knowledgeDiscovery":{"backgroundAI":"off"}}`, then GET/read back Off and
+   the unchanged existing settings. A legacy installation with no setting will
+   default Off in this version; inspect any preexisting explicit Auto rather
+   than assuming an upgrade resets it. Leave the discovery job absent/disabled.
+   If the current version rejects the new field, do not disable all existing
+   Discovery as a workaround: qualify the missing-setting upgrade/default and
+   read back Off after the staged update before any native acceptance call.
+   No chat grant, import, native run or new content preparation is needed.
+2. **Verify the staged artifact and boundaries.** Finish other serialized
+   releases first; update this branch against the final main/release and rerun
+   `npm run ci:fast` before source publication. The runtime owner then stages the
+   exact approved app revision, additive migration and complete Keeper v1.7.0
+   plugin through existing procedures, preserving native policy/credentials.
+   Confirm the actual running revision, Off readback, both native tool
+   registrations, zero new content work/candidate changes and no discovery job
+   run. Existing metadata/identity reconciliation may continue and is not
+   evidence that content Auto ran. Fresh feature tables need not contain rows.
+3. **Check real prerequisites before Auto.** Require the enabled existing
+   Architecture/native integration, core Keeper schema version 2 plus both
+   content tables, the current authenticated main invocation/effect-policy SDK,
+   distinct configured Keeper read/write service credentials and private scope.
+   Read the real existing native capability/model policy and available model
+   catalogue; catalogue membership/default-local preference does not prove a
+   successful model execution. Verify the configured embedding provider with
+   real nonzero embeddings and pgvector matching/indexing, and the actual AGE
+   projection/index/read guards. Preserve operator-supported approval and
+   current invocation checks. Missing/denied/partial policy or engine evidence
+   stops acceptance, not success or a provider fallback. Use only currently
+   authorized retained private sources; synthetic qualification data stays
+   excluded from promotion. Do not expand personal/direct grants or bind chats
+   as an incidental test.
+4. **Create only the reviewed disabled native declaration.** Obtain
+   `buildNativeContentDiscovery({cron,timeZone})` from the exact source revision.
+   Its `nativeArguments` are the intended existing `main` isolated-session
+   `cron add` path, including `--disabled` and `--no-deliver`; its two Keeper
+   tools use the existing native prepare/finalize effect policy. Verify these
+   operations/flags and a guarded manual run of a disabled job against the
+   actual installed Gateway schema/help before using them. Capture the returned
+   exact job ID and read back disabled state and the unchanged declaration.
+   If disabled one-shot/manual invocation is unsupported, stop; do not briefly
+   enable a recurring schedule as a substitute. The tool-denied helper failure
+   `capability_policy_unavailable` and alternate-scope `native_policy_unverified`
+   failure, both before dispatch, are **not** tests of this cron/effect path.
+   Do not remove denial/preflight, forge native headers, call a provider
+   directly or add an alternate router/agent to bypass those failures.
+5. **Authorize one bounded batch, not a drain.** Only after prerequisites and
+   current native idleness are confirmed, explicitly set/read back Auto via the
+   same Admin partial update; preserve the prior Discovery enabled state. If
+   it is paused, stop and obtain the operator's separate activation decision.
+   Let one existing reconciliation cycle prepare a bounded page, then manually
+   run the exact disabled job once through the Gateway's supported guarded
+   path. Keep the recurring job disabled throughout. Require a real `main`
+   run, selected provider/model and terminal receipt. `keeper_discovery_next({})`
+   must return either an honest disabled/delayed/idle reason or exactly one
+   lease of at most four records, 3,000 UTF-8 bytes each, with exact people,
+   pgvector suggestions and the structured contract. `complete` must use that
+   lease in the same main/session/run, at most twelve candidates/16 KiB, and
+   actual current quotes/versions. Empty candidates is legitimate. A durable
+   receipt prevents this same run from taking a second batch, including after
+   matching failure. No shell, alternate sources, fanout, sends or board writes.
+6. **Return Off and assess actual evidence.** After the single terminal result,
+   immediately set/read back Off and confirm the job still disabled. Record
+   counts/timing only: evaluated/low-value/pending/running/failed work, actual
+   candidate receipt and inference/promotions, native model identity/outcome,
+   semantic result/indexing outcome, canonical revisions and subsequent actual
+   AGE/Explorer projection. Verify provenance and live source/privacy guards
+   without private text exports. A stored candidate or receipt alone does not
+   prove good extraction, graph usefulness or real engine acceptance. With no
+   useful supported candidates, do not manufacture any to make the smoke green.
+   Retain partial/blocked/unknown outcomes and unresolved prerequisites. Only a
+   separate reviewed decision after acceptance may enable recurring native work.
+
+**Stop/rollback/yield:** Off stops new preparation and lease handoff/completion;
+the existing Discovery enabled setting and canonical knowledge are preserved.
+It does not interrupt an embedding request/model call already in flight or
+remove accepted facts. Disable/leave disabled the native job first, set/read
+back Off, then use the existing native cancellation lifecycle if a run remains
+active. Preserve unknown submission/effect outcomes; do not retry an uncertain
+write under a new run/lease or edit lease rows to force progress. A lease is
+15 minutes with one active owner batch; expired/failed work is bounded to three
+attempts across runs. Interactive chat/tasks yield at stage boundaries, not
+mid-model preemption. App rollback follows the reviewed lifecycle; additive
+tables and append-only canonical receipts remain. Wrong accepted knowledge
+requires the existing reviewed Keeper correction/retraction path, not a purge
+or an automatic database restore.
+
+A full `knowledgeDiscovery.enabled:false` pause is a **distinct optional**
+operator-controlled instrumentation choice, not a staging requirement or an
+instruction to disable already-deployed metadata/identity reconciliation.
+Record and restore its exact prior value if the operator chooses that measure.
+
 ## Authenticated operator invocation (plugin v1.4.0)
 
 OpenClaw 2026.10.6 supports an authenticated `tools.invoke` RPC without a model

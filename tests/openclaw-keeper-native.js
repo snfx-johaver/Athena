@@ -29,6 +29,7 @@ async function main() {
     'keeper_observations_search', 'keeper_observation_history', 'keeper_state_list',
     'keeper_graph_traverse', 'keeper_semantic_search',
     'keeper_board_snapshot', 'keeper_board_publish',
+    'keeper_discovery_next', 'keeper_discovery_complete',
     'keeper_knowledge_project',
     'keeper_inventory_reconcile',
     'keeper_entity_resolve', 'keeper_observation_write', 'keeper_state_write', 'keeper_semantic_index',

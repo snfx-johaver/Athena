@@ -382,11 +382,12 @@ Native runtime ownership, grants and explicit Knowledge publication remain uncha
 | Modules, sections, widgets and application capabilities | Installed module definitions, visible configured section labels and explicit module membership. |
 | Architecture, topology, dependencies, media, voice, storage and hosts | The operator's stored instance nodes, manual overlays and explicit configured connections. No historical default topology, secret endpoint, telemetry or claim of current discovery/health. |
 | MCP, model providers and Home Assistant | Enabled configured MCP server names/provider identities and explicitly mapped HA entities. Configuration is not proof of registered tools, available models or caller grants. |
-| Keeper, native Knowledge, user-authored documents and curated facts | Existing canonical records and the existing explicit stock Knowledge metadata publication workflow; no new native vault acquisition, body copying or inference. |
+| Keeper, native Knowledge, user-authored documents and curated facts | Existing canonical records and explicit stock Knowledge publication, plus bounded content discovery from already-retained private OpenClaw knowledge documents and eligible Keeper facts. No new native vault acquisition. |
 | Tools, skills, runtime models and automations | Existing canonical references only. Unacquired runtime families are explicitly classified as not acquired, not absent or unhealthy. |
 | Linked task outcomes | Existing `frost_agent_tasks`/`frost_agent_events` records with exact Keeper-owner equality and private sensitivity. No operator-owner remapping, native session acquisition, transcript or task-summary import. |
 | Contacts, identity links, calendar and projects | Existing intentional Keeper records only; no fuzzy person merge, speculative project inference or account-wide document import. |
-| Communications | Source-scoped address concepts and conversations meeting the configured retained-record support threshold (default three), plus aggregated participation/retention evidence and deterministic recurring-participation patterns. No message nodes, bodies, inferred topics or assertions from message content. |
+| Communications | Exact international-phone/contact and explicit Keeper identity resolution before extraction. Retained email, WhatsApp, Signal and calendar content enters the bounded content queue when useful. Participation counts are metadata, not knowledge patterns. No message nodes or body copies in AGE. |
+| Retained Frost chat | Only OpenClaw conversations belonging to the account explicitly bound through Admin. Other accounts, synthetic qualification records and work-sensitive content are excluded. Assistant proposals remain inferred. |
 | Signal history | External prerequisite, nonblocking. Existing retained live/sent-sync evidence is not presented as complete historical coverage. |
 
 Communications use the corpus read predicate: connected sources, nondeleted
@@ -409,8 +410,9 @@ extended statement deadline delays withdrawal.
 The existing Admin Architecture controls use the existing authenticated/CSRF
 protected `GET`/`PUT /api/admin/architecture/config` mechanism. The
 `knowledgeDiscovery` object contains `enabled` (default true),
-`sources: {configuration, communications, events}` (boolean switches, default
-true), `batchSize` (25-250, default 100) and `minSupport` (3-20, default 3).
+`sources: {configuration, communications, events, content}` (boolean switches,
+default true), `batchSize` (25-250, default 100), `minSupport` (3-20, default 3),
+and `backgroundAI` (`auto` or `off`, default `off`).
 Partial settings updates preserve omitted switches and unrelated Architecture
 settings. Disabling discovery or excluding a source stops its reads and preserves
 accepted canonical knowledge; it does not purge it or bypass current access checks.
@@ -426,12 +428,12 @@ unfinished. Completing a scan resets the cursor for the next bounded refresh
 cycle. Changing the support threshold starts a new scan. Existing statement
 deadlines fail explicitly and retain the prior accepted page/projection.
 
-Observed configuration/address/event metadata, deterministic derived patterns
-and episodes, inferred process candidates, explicitly confirmed evidence and
-unknown legacy classifications remain distinct. No automatic confirmation or
-semantic/model call is made. A recurring-participation pattern requires at least
-`minSupport` distinct retained messages for the exact source/conversation/address
-identity. Episodes require an explicitly linked, chronologically ordered
+Observed configuration/address/event metadata, deterministic derived episodes,
+inferred process candidates, model-derived knowledge, explicitly confirmed
+evidence and unknown legacy classifications remain distinct. The deterministic
+metadata stage makes no model calls. Obsolete recurring-participation patterns
+are retired during page reconciliation rather than replaced with more generic
+patterns. Metadata episodes require an explicitly linked, chronologically ordered
 `task.created` -> `task.started` -> `task.completed` sequence in the same admitted
 task. Time proximity alone, incomplete stages, foreign owners and work-sensitive
 records do not qualify. Repeated runtime/agent/stage signatures across at least
@@ -456,9 +458,103 @@ revisions rather than editing accepted history.
 source totals, whereas `batch` counts only the last accepted page.
 `checkpoint` contains `cursor`, `processed`, `coverage` and a settings fingerprint.
 These are source reconciliation receipts, not live-source completeness or
-rendered-object counts. Semantic status is `not_requested`; the existing explicit
-pgvector indexing path is unchanged. Failed, unavailable and disabled receipts
+rendered-object counts. Metadata semantic status remains `not_requested`.
+Content discovery has separate counts and native semantic status below.
+Failed, unavailable and disabled receipts
 omit unmeasured discovery counts: clients must show unknown, not a fabricated zero.
+
+#### Bounded content intelligence
+
+Only explicit `backgroundAI: "auto"` enables content processing. Missing/Off
+settings stop preparation before source, identity, queue or semantic access.
+They also reject native leasing/completion; no content candidates are promoted
+while Off. Existing metadata/identity reconciliation and previously accepted
+knowledge are unchanged. An explicitly saved Auto setting is preserved, not
+silently reset during upgrades; staging must inspect and set it Off.
+
+The same five-minute reconciliation cycle, when content Auto is enabled,
+prepares at most `batchSize` new or
+changed record versions. Server-owned adapters recheck connected source,
+retention, private authority and explicit chat binding. Fingerprints detect
+changes; the durable queue contains locators, not bodies. English/Dutch durable
+knowledge signals reject short greetings/filler before any model work. Mail
+quote/signature removal reduces repeated history. This intentionally conservative
+filter is not multilingual semantic coverage.
+
+OpenClaw native `main` owns extraction, model selection, scheduling and tool
+permissions. Athena does not run a model loop. The existing Keeper plugin's
+`keeper_discovery_next` tool leases at most four contributions, each bounded to
+3,000 UTF-8 bytes, for 15 minutes. Only one owner batch is active. Each record
+offers at most eight exactly resolved participants. Existing pgvector matching
+must succeed before evidence is handed to the native model; unavailable semantic
+matching leaves work pending, with an explicit failure reason. Three abandoned
+or failed leases stop automatic attempts; Admin can retry failed work.
+One durable run-bound receipt prevents the same native run from claiming a
+second batch after success, matching failure or lease expiry. Repeating an
+active lease in its original run is bounded to that same batch.
+
+The native extraction contract allows an empty result. Completion accepts at
+most twelve structured candidates/16 KiB, from the same main/session/run lease.
+Literal quotes, source versions, evidence attribution and current authority are
+revalidated. First-person commitments can use a currently resolved sender;
+display names and vector similarity never prove person identity. New non-person
+identities are context-scoped; matching labels alone cannot merge homonymous
+projects/services across unrelated conversations. Cross-source reinforcement
+uses an explicitly selected existing identity offered by semantic matching.
+
+Accepted facts and relationships enter canonical Keeper identities,
+observations and append-only revisions before the existing AGE projection.
+Support locators, source timestamps, quote hashes, uncertainty, contradiction
+status and validity windows remain attributable; raw quotes are not persisted
+in the candidate evidence or AGE. `projection_relevance` is an explainable
+0-10 selection signal, not an importance or truth score. Proposals, remembered
+observations, unresolved people and contradictions stay inferred, not verified.
+Neither commitments nor process candidates trigger actions.
+
+At least `minSupport` distinct, time-separated records with different evidence
+quote hashes supporting the same
+specific relationship can yield a relationship-specific pattern. Content
+episodes require multiple explicitly quoted stages at actual source times.
+At least `minSupport` disjoint episodes with the same stage structure yield one
+**unpromoted inferred process candidate**, retaining observed duration variation.
+Consolidation inspects at most 200 recent supported candidates per completion;
+there is no weekly whole-corpus model job.
+
+Content receipts expose unique queued-record versions, low-value rejections,
+completed record versions, pending/running/failed work, persisted promoted and
+inferred candidates, decision/commitment/event/pattern/episode/process counts,
+and counts-only source combinations reinforcing claims. Candidate counts include
+historical persisted candidates, not only currently visible knowledge; they are
+not entity counts or lifetime model-call totals. Graph Health includes that
+receipt and its capture time. Graph provenance uses actual supporting source
+anchors. Default Landscape/Universe views omit raw addresses/conversations/
+channels, while explicit type filters retain forensic access.
+
+Admin chat opt-in is separate from the content switch:
+`GET/PUT /api/admin/architecture/discovery/chats` accepts only `{enabled:boolean}`;
+the authenticated administrator's session supplies the account. No owner override
+is accepted. Binding revisions invalidate prior evidence on revocation/rebinding.
+`PUT .../discovery/retry` and `PUT .../discovery/reconcile` accept `{}` and use
+the existing queue/reconciliation service. All mutations require CSRF.
+Active interactive chat/task work delays new batches and completion; Off and
+interactive state are rechecked after semantic matching before handing back
+content. This is between-stage yielding, not cancellation or preemption of
+an in-flight provider/native model call. Turning Off leaves current leases and
+accepted canonical history intact.
+
+Source deletion, expiry, content changes and grant withdrawal hide unsupported
+canonical/semantic/graph evidence before projection refresh. Aggregated revisions
+with any withdrawn supporting locator are conservatively hidden until refreshed;
+immutable history is not a revocation workaround.
+Superseded model-content revisions stay internal; ordinary non-content Keeper
+history remains unchanged.
+
+Coverage is retained-source coverage, not live-source completeness. Historical
+Signal recovery/import remains separate. Site files, arbitrary filesystem
+documents, unretained native sessions and unbound account histories are not
+silently acquired; site/document content already admitted as private OpenClaw
+knowledge documents can participate. Real AGE/pgvector/provider/native model
+acceptance remains separate from disposable PostgreSQL contract tests.
 
 `overview.counts` preserves the top-level Explorer entity/relationship fields
 and separately reports `canonical`, `projected` and `explorer` pairs. Canonical
