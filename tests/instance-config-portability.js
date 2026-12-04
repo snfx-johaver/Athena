@@ -249,8 +249,9 @@ async function widgetAdminContract() {
   const navigatorImports = loadWidgets.match(/await import\('\/js\/frost\/navigatorAdmin\.js\?v=\d+'\)/g) || [];
   assert.equal(navigatorImports.length, 1, 'Inject only the versioned Navigator module-loader boundary');
   const [navigatorImport] = navigatorImports;
-  const infrastructureImport = "await import('/js/frost/infrastructureAdmin.js?v=2')";
-  assert(loadWidgets.includes(infrastructureImport));
+  const infrastructureImports = loadWidgets.match(/await import\('\/js\/frost\/infrastructureAdmin\.js\?v=\d+'\)/g) || [];
+  assert.equal(infrastructureImports.length, 1, 'Inject only the versioned Infrastructure module-loader boundary');
+  const [infrastructureImport] = infrastructureImports;
   let todoMounts = 0;
   let navigatorMounts = 0;
   let todoHeaders;
