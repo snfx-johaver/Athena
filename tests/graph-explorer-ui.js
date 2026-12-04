@@ -106,4 +106,111 @@ check('projection responds to yaw, pitch, pan and depth; behind-camera points ar
   assert.notDeepEqual(project(point, { ...camera, x: 200 }, 1200, 800), p);
   assert.equal(project({ x: 0, y: 0, z: -2000 }, camera, 1200, 800).visible, false);
 });
-console.log(`\n${checks} Graph Explorer geometry checks passed.`);
+
+async function checkMountedRefresh() {
+  const elements = new Map(), requests = [], timers = [];
+  function element(selector) {
+    if (!elements.has(selector)) elements.set(selector, {
+      dataset: {}, value: '', hidden: false, handlers: {},
+      classList: { add() {}, toggle() {} },
+      setAttribute() {}, removeAttribute() {}, focus() {},
+      addEventListener(event, handler, options) {
+        this.handlers[event] = value => { if (!options.signal.aborted) return handler(value); };
+      },
+    });
+    return elements.get(selector);
+  }
+  const host = element('host');
+  host.querySelector = element;
+  host.querySelectorAll = () => [];
+  let latest, destroyed = 0, overviewReads = 0, fail = false;
+  const camera = { yaw: .7, distance: 940 };
+  const scene = {
+    camera: () => ({ ...camera }),
+    update(data, state) { latest = { data, state }; return layout(data, state); },
+    restore(value) { Object.assign(camera, value); },
+    destroy() { destroyed++; },
+  };
+  const fetch = async (url, options) => {
+    requests.push({ url, options, body: options.body ? JSON.parse(options.body) : null });
+    if (fail) throw new Error('offline control');
+    let data;
+    if (url.endsWith('/overview')) data = { counts: { entities: ++overviewReads, relationships: 2 } };
+    else if (url.endsWith('/landscape')) data = { aggregates: [], relationships: [] };
+    else if (url.endsWith('/search')) data = { results: [graph.nodes[0]] };
+    else if (url.endsWith('/universe') || url.endsWith('/neighborhood')) data = graph;
+    else throw new Error(`Unexpected graph request: ${url}`);
+    return { ok: true, json: async () => data };
+  };
+  const root = { testScene: () => scene, snfxCsrfFetch: fetch };
+  const source = fs.readFileSync(path.join(__dirname, '../public/apps/architecture/graph-explorer.js'), 'utf8');
+  assert.ok(source.includes('scene = createScene(canvas,'), 'scene injection must match the real mount');
+  vm.runInNewContext(source.replace('scene = createScene(canvas,', 'scene = root.testScene(canvas,'), {
+    window: root, AbortController, fetch, clearTimeout() {},
+    setTimeout(fn) { timers.push(fn); return timers.length; },
+  });
+  const settle = () => new Promise(resolve => setImmediate(resolve));
+  const click = dataset => host.handlers.click({ target: {
+    closest(selector) {
+      if (selector === '[data-ge-result]' && 'geResult' in dataset) return { dataset };
+      if (selector === '[data-ge-action]' && 'geAction' in dataset) return { dataset };
+      return null;
+    },
+  } });
+  const cleanup = root.mountArchitectureGraphExplorer(host);
+  await settle();
+  const canvas = element('canvas');
+  const input = element('[data-ge-search]');
+  input.value = 'Application';
+  input.handlers.input();
+  await timers.pop()();
+  click({ geResult: '0' });
+  await settle();
+  assert.equal(latest.state.view, 'neighborhood');
+  assert.equal(latest.state.selected, 'a');
+  host.handlers.change({ target: {
+    matches: () => false, dataset: { geFilter: 'direction' }, value: 'in',
+  } });
+  await settle();
+  const reads = overviewReads;
+  await cleanup.refresh();
+  assert.equal(overviewReads, reads + 1, 'retained mounts must still read a new overview');
+  assert.equal(element('canvas'), canvas);
+  assert.equal(destroyed, 0);
+  assert.equal(latest.state.selected, 'a');
+  assert.equal(latest.state.view, 'neighborhood');
+  assert.equal(latest.state.direction, 'in');
+  assert.deepEqual(scene.camera(), camera);
+  const neighborhood = requests.filter(request => request.url.endsWith('/neighborhood')).at(-1);
+  assert.equal(neighborhood.body.entity_id, 'a');
+  assert.equal(neighborhood.body.direction, 'incoming', 'background refresh must retain query filters');
+  assert.match(element('[data-ge-summary]').textContent, new RegExp(`^${overviewReads} entities`));
+  assert.equal(element('[data-ge-action="back"]').disabled, false, 'refresh must keep navigation history');
+  click({ geAction: 'refresh' });
+  await settle();
+  assert.equal(overviewReads, reads + 2, 'the existing toolbar refresh must still fetch graph data');
+  console.log('  ok  mounted graph refresh rereads data without resetting perspective, selection, filters, camera or history');
+  checks++;
+
+  const previous = latest;
+  fail = true;
+  await cleanup.refresh();
+  assert.equal(latest, previous, 'failed reads must retain the previous graph');
+  assert.match(element('[data-ge-status]').textContent, /Refresh failed; previous scene retained.*offline control/);
+  const requestCount = requests.length;
+  cleanup();
+  cleanup();
+  await cleanup.refresh();
+  assert.equal(destroyed, 1, 'real scene cleanup must be idempotent');
+  assert.equal(requests.length, requestCount, 'disposed mounts must not restart requests');
+  assert.ok(requests.every(request => request.options.signal.aborted), 'cleanup aborts every retained request controller');
+  console.log('  ok  graph refresh failures retain evidence and real disposal aborts requests without restarting the scene');
+  checks++;
+}
+
+checkMountedRefresh().then(() => {
+  console.log(`\n${checks} Graph Explorer checks passed.`);
+}).catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

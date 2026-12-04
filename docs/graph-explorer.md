@@ -18,6 +18,11 @@ server-bounded and superseded requests are cancelled. Arrow keys select results;
 Enter reveals one. Recent selections stay local to the mounted Explorer.
 **Browse nodes** provides keyboard access to the loaded graph objects.
 
+Ordinary Grid snapshot updates refresh graph data in the existing scene, keeping
+its camera, perspective, selection, filters and navigation history. The Explorer
+refresh control uses the same data refresh path. Switching Grid tabs, changing
+the tab markup, reloading Grid or signing out disposes the mounted scene.
+
 Drag to orbit, Shift-drag or right-drag to pan, and scroll or pinch to zoom.
 Canvas arrow keys orbit; `+` and `-` zoom. The toolbar provides Back, Forward,
 Landscape, Fit, zoom, pause, refresh and fullscreen. Escape dismisses details or

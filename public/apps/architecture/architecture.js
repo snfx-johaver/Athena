@@ -81,6 +81,7 @@
   let pollTimer = null;
   let ollamaJobTimer = null;
   const universes = new Map();
+  const graphExplorers = new Map();
   const routingViews = new Set();
   let sharedArchitecture = null;
 
@@ -139,6 +140,15 @@
   function clearUniverses(host) {
     for (const [root, universe] of universes) {
       if (!host || host.contains(root)) { universe.destroy(); universes.delete(root); }
+    }
+  }
+
+  function clearGraphExplorers(host) {
+    for (const [panel, explorer] of graphExplorers) {
+      if (!host || host === panel || host.contains(panel)) {
+        explorer.cleanup();
+        graphExplorers.delete(panel);
+      }
     }
   }
 
@@ -1742,10 +1752,15 @@
   }
 
   function renderTabContent(panel, tab, model = state) {
-    if (typeof panel.__graphExplorerCleanup === 'function') {
-      panel.__graphExplorerCleanup();
-      delete panel.__graphExplorerCleanup;
+    const explorer = graphExplorers.get(panel);
+    if (explorer && panel.dataset.archTab === tab.id && explorer.html === tab.html
+      && panel.querySelector('[data-architecture-graph-explorer]') === explorer.host
+      && typeof explorer.cleanup.refresh === 'function') {
+      panel.dataset.archRevision = model.topology.revision || '';
+      void explorer.cleanup.refresh();
+      return;
     }
+    clearGraphExplorers(panel);
     // Keep the live viewer (camera, HUD and modal) while replacing snapshot documentation.
     const viewer = tab.id === 'flow' && panel.dataset.archTab === 'flow'
       ? panel.querySelector('.arch-routing') : null;
@@ -1776,7 +1791,8 @@
     const graphExplorer = panel.querySelector('[data-architecture-graph-explorer]');
     if (graphExplorer) {
       if (typeof window.mountArchitectureGraphExplorer === 'function') {
-        panel.__graphExplorerCleanup = window.mountArchitectureGraphExplorer(graphExplorer);
+        const cleanup = window.mountArchitectureGraphExplorer(graphExplorer);
+        graphExplorers.set(panel, { host: graphExplorer, html: tab.html, cleanup });
       } else {
         graphExplorer.innerHTML = '<p class="arch-error" role="alert">Graph Explorer could not load. Refresh the page and try again.</p>';
       }
@@ -2186,6 +2202,7 @@
     } catch (err) {
       if (state !== current) return;
       list.forEach(host => {
+        clearGraphExplorers(host);
         clearUniverses(host);
         host.innerHTML = '<div class="arch-root"><p class="arch-error">'
           + 'Grid content could not be loaded. It is available to signed-in users only.'
@@ -2200,6 +2217,7 @@
       state.tab = state.topology.tabs.some(tab => tab.id === requested) ? requested : state.topology.tabs[0]?.id;
     }
     list.forEach(host => {
+      clearGraphExplorers(host);
       clearUniverses(host);
       host.innerHTML = shell(state.topology);
       // The host element survives a re-render, so binding happens once or a
@@ -2319,6 +2337,7 @@
     sharedArchitecture = null;
     if (pollTimer) { pollTimer(); pollTimer = null; }
     state = initialState();
+    clearGraphExplorers();
     clearUniverses();
     hosts().forEach(h => { h.innerHTML = ''; });
   }
