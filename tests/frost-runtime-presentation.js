@@ -13,6 +13,8 @@ const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { createKeeperExtensions } = require('../lib/keeperExtensions');
 const { createKeeperGraphSyncService } = require('../lib/keeperGraphSyncService');
 const { createKeeperAthenaEnrichment } = require('../lib/keeperAthenaEnrichment');
+const { createKeeperContentDiscovery } = require('../lib/keeperContentDiscovery');
+const { knowledgeDiscoverySettings } = require('../lib/architecture/config');
 const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
 const { CATALOG, WIDGET_CATALOG_VERSION, normalizeEnabledForCatalog: normalizeWidgetIdsForCatalog } = require('../lib/widgetCatalog');
 const { resolveWeatherConfig } = require('../lib/weather');
@@ -415,6 +417,8 @@ async function main() {
     productModules: { widgetEnabled: () => true },
     createKeeperNativeRouter, createKeeperRepository, createKeeperExtensions,
     createKeeperGraphSyncService, createKeeperAthenaEnrichment, PRIVATE_KEEPER_OWNER,
+    createKeeperContentDiscovery, knowledgeDiscoverySettings, activeFrostRequests: 0,
+    architectureConfig: { read: async () => ({ knowledgeDiscovery: { backgroundAI: 'off' } }) },
     requireFrostKnowledgeAccess: readAuth,
     requireFrostToken: requireToken, frostIngestLimiter: (_req, _res, next) => next(),
     frostEnabledWidgetIds: () => { reads++; return ['clock', 'browser-tasks', 'curator-galaxy', 'agent-grid']; },

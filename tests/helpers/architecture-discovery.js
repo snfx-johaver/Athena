@@ -76,6 +76,28 @@ module.exports = async function architectureDiscoveryContracts() {
     await config.bindContentChats(false, 'fixture');
     assert.notEqual(stored.contentChatBinding.revision, revision);
   });
+  await check('legacy partial Discovery updates preserve omitted settings without persisting new defaults', async () => {
+    for (const enabled of [true, false]) {
+      let stored = { version: 1, instance: { version: 1 }, discovery: { unifi: false }, endpoints: {},
+        knowledgeDiscovery: { enabled, sources: { configuration: false, communications: true, events: false },
+          batchSize: 50, minSupport: 4 } };
+      const before = structuredClone(stored);
+      const config = createArchitectureConfig({
+        get: async () => structuredClone(stored),
+        set: async (_owner, _key, value) => { stored = structuredClone(value); },
+      });
+      for (const backgroundAI of ['off', 'auto']) {
+        await config.save({ knowledgeDiscovery: { backgroundAI } }, 'fixture');
+        assert.deepEqual(stored, { ...before, knowledgeDiscovery: { ...before.knowledgeDiscovery, backgroundAI } },
+          'only the explicitly supplied background setting may change');
+        assert.equal(knowledgeDiscoverySettings(stored.knowledgeDiscovery).sources.content, true,
+          'effective defaults remain available without altering persisted legacy settings');
+      }
+      await config.save({ knowledgeDiscovery: { sources: { communications: false } } }, 'fixture');
+      assert.deepEqual(stored.knowledgeDiscovery.sources,
+        { configuration: false, communications: false, events: false });
+    }
+  });
   await check('fresh defaults never carry personal hosts, network facts or implicit endpoint probes', async () => {
     const service = createArchitectureService(options({
       endpointsFromApp: () => ({ ollamaUrl: 'http://personal.invalid', xttsUrl: 'http://personal.invalid' }),

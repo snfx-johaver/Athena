@@ -414,7 +414,8 @@ protected `GET`/`PUT /api/admin/architecture/config` mechanism. The
 default true), `batchSize` (25-250, default 100), `minSupport` (3-20, default 3),
 and `backgroundAI` (`auto` or `off`, default `off`).
 Partial settings updates preserve omitted switches and unrelated Architecture
-settings. Disabling discovery or excluding a source stops its reads and preserves
+settings without persisting newly introduced defaults into legacy settings.
+Disabling discovery or excluding a source stops its reads and preserves
 accepted canonical knowledge; it does not purge it or bypass current access checks.
 
 Each existing timer run reads at most one UUID-keyset page of conversations and
