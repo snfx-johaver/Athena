@@ -9,6 +9,7 @@ const { graphVisibility, visibleStatement } = require('../lib/keeperGraphVisibil
 const { createCommunicationCorpusRepository } = require('../lib/communicationCorpusRepository');
 const { randomUUID } = require('node:crypto');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
+const { readyIndexRow, graphReadMockControls } = require('./helpers/keeper-graph-read-controls');
 
 async function enrichmentControls(pool) {
   const graph = configurationGraph({
@@ -212,6 +213,7 @@ async function pagingControls(pool) {
     if (sql.includes("to_regclass('keeper.revision_embeddings')")) return { rows: [{ vectors: false }] };
     if (sql.includes('FROM pg_settings')) return { rows: [{ loaded: true }] };
     if (sql.includes('FROM ag_catalog.ag_graph')) return { rows: [{ graphid: 1, namespace_oid: mismatch ? 2 : 1, namespace_name: graphName(owner) }] };
+    if (sql.includes('FROM pg_class index_relation')) return { rows: [readyIndexRow(graphName(owner))] };
     if (sql.includes('ag_catalog.cypher')) {
       graphWrites++;
       const payload = JSON.parse(params[0]);
@@ -251,6 +253,7 @@ async function main() {
     if (process.env.KEEPER_TEST_ALLOW_DISPOSABLE !== 'yes' || !process.env.KEEPER_TEST_DATABASE_URL) {
       throw new Error('Real extension acceptance requires KEEPER_TEST_ALLOW_DISPOSABLE=yes and KEEPER_TEST_DATABASE_URL for a keeper_test_* disposable database');
     }
+    await graphReadMockControls();
     const pool = new Pool({
       connectionString: process.env.KEEPER_TEST_DATABASE_URL,
       max: 4, connectionTimeoutMillis: 5000, idleTimeoutMillis: 1000,
