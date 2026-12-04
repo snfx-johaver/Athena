@@ -1594,6 +1594,7 @@ snfx-online/
     nativeOrphanReconciliation.js Observed-idle local cancellation with UNKNOWN native outcome
     boardFrameworkRouter.js   Board framework HTTP routes
     envoyDraftContract.js     ENVOY draft contract
+    envoyQueueEvidence.js     Owner-bound native saved-draft evidence and Admin reader binding
     execPolicyRebuild.js      Native execution policy rebuild
     frostPresentation.js      Native presentation projection
     instanceMedia.js          Instance media
