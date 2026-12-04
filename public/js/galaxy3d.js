@@ -237,6 +237,8 @@ export class Galaxy3D {
     this.tween = null;
     this.home = null;
     this.running = false;
+    this.inViewport = false;
+    this.raf = null;
     this.reducedMotion = window.matchMedia
       && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -256,6 +258,13 @@ export class Galaxy3D {
     window.addEventListener('resize', this._onResize);
     canvas.addEventListener('pointerdown', this._onPointerDown);
     canvas.addEventListener('pointerup', this._onPointerUp);
+    this._onVisibility = () => this._syncAnimation();
+    document.addEventListener('visibilitychange', this._onVisibility);
+    this.visibilityObserver = new IntersectionObserver(entries => {
+      this.inViewport = entries.some(entry => entry.isIntersecting);
+      this._syncAnimation();
+    });
+    this.visibilityObserver.observe(canvas);
   }
 
   resize() {
@@ -679,8 +688,9 @@ export class Galaxy3D {
   start() {
     if (this.running) return;
     this.running = true;
-    const frame = () => {
-      if (!this.running) return;
+    this._frame = () => {
+      this.raf = null;
+      if (!this._canRender()) return;
       if (this.tween) {
         const t = Math.min(1, (performance.now() - this.tween.start) / this.tween.duration);
         const e = easeInOutCubic(t);
@@ -714,14 +724,27 @@ export class Galaxy3D {
       });
       this.controls.update();
       this.renderer.render(this.scene, this.camera);
-      this.raf = requestAnimationFrame(frame);
+      this._syncAnimation();
     };
-    this.raf = requestAnimationFrame(frame);
+    this._syncAnimation();
+  }
+
+  _canRender() {
+    return this.running && this.inViewport && !document.hidden && this.canvas.isConnected;
+  }
+
+  _syncAnimation() {
+    if (!this._canRender()) {
+      if (this.raf !== null) cancelAnimationFrame(this.raf);
+      this.raf = null;
+    } else if (this.raf === null) {
+      this.raf = requestAnimationFrame(this._frame);
+    }
   }
 
   stop() {
     this.running = false;
-    if (this.raf) cancelAnimationFrame(this.raf);
+    this._syncAnimation();
   }
 
   clear() {
@@ -747,6 +770,8 @@ export class Galaxy3D {
 
   dispose() {
     this.stop();
+    this.visibilityObserver.disconnect();
+    document.removeEventListener('visibilitychange', this._onVisibility);
     this.clear();
     this.loader.dispose();
     this.missingMaterial.dispose();
