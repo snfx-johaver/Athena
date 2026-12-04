@@ -3,6 +3,18 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.97.5](https://github.com/snfx-johaver/Athena/compare/v5.97.4...v5.97.5) (2026-12-04)
+
+
+### Fixed
+
+* **envoy:** read the bound private scheduler draft queue ([#534](https://github.com/snfx-johaver/Athena/issues/534)) ([a9da742](https://github.com/snfx-johaver/Athena/commit/a9da7423c3fdb49ac20a8c7571f86d92215815f9))
+
+
+### Documentation
+
+* register owner-bound queue reader module ([#535](https://github.com/snfx-johaver/Athena/issues/535)) ([e42f01d](https://github.com/snfx-johaver/Athena/commit/e42f01d75617081a9f0f83071375bc253dda93f4))
+
 ## [5.97.4](https://github.com/snfx-johaver/Athena/compare/v5.97.3...v5.97.4) (2026-12-04)
 
 
