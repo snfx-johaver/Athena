@@ -4926,10 +4926,10 @@ async function setupVoice() {
       }
     });
     setWidgetEditing(false);
-    restoreWidgetPreferences();
 
     document.body.appendChild(scrim);
     document.body.appendChild(surface);
+    restoreWidgetPreferences();
 
     return {
       surface, scrim, state, floatingHost: floatingWidgets.host,

@@ -234,6 +234,8 @@ Alternate login credentials open the same workspace. On upgrade, the most
 recently saved layout across the former credential-specific records becomes
 the shared layout; those former records remain in the database for recovery.
 Credential identity still fences stale session responses, not layout ownership.
+Startup attaches the command-centre surface before restoring its layout.
+Widget controls become available after restoration completes.
 
 A layout save conflict does not lock widget controls: minimizing,
 closing and moving widgets remain available. Further changes stay in the local

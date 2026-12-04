@@ -675,14 +675,14 @@ async function main() {
       }
       assert.deepEqual(editing, [], 'Save status must not change the editing gate');
     });
-    await check('actual UI clears rendered A layout and queued saves before authenticated B restore completes', async () => {
+    await check('actual UI attaches before restoring layout and clears queued saves before credential changes', async () => {
       pool.rows.clear();
       pool.rows.set('instance', { revision: 100, layout: layout(3) });
       const second = layout(1);
       second.widgets.clock = { rail: 'right', column: 0, order: 0, minimized: false, removed: false };
       const frost = read('public/js/frost/Frost.js');
       const start = frost.indexOf("    const layoutRetry = document.createElement('button');");
-      const end = frost.indexOf('    document.body.appendChild(scrim);', start);
+      const end = frost.indexOf('\n    return {', frost.indexOf('    document.body.appendChild(scrim);', start));
       assert.ok(start > 0 && end > start);
       const events = {};
       const node = () => ({
@@ -695,7 +695,8 @@ async function main() {
         classList: { toggle() {}, add() {}, remove() {} },
       });
       const heading = {};
-      const panel = { isConnected: true, dataset: {}, querySelector: () => heading, querySelectorAll: () => [], remove() { this.placement = null; } };
+      const widgetControl = { disabled: true };
+      const panel = { isConnected: false, dataset: {}, querySelector: () => heading, querySelectorAll: () => [widgetControl], remove() { this.placement = null; } };
       const controls = { left: {}, right: {} };
       const local = storage();
       const gate = deferred();
@@ -735,7 +736,8 @@ async function main() {
         const widgetRegistry = new Map([['clock', panel]]);
         const layoutPicker = node(), layoutButton = node(), layoutMenu = node();
         const columnPreferences = { left: 6, right: 6 };
-        const surface = { style: { setProperty() {} } };
+        const scrim = node(), surface = { style: { setProperty() {} } };
+        panel.parentNode = surface;
         const floatingWidgets = { contains: () => false, release() {} };
         const widgetManager = { reconcile() { panel.placement = savedWidgetLayout.clock || { rail: 'left', column: 0 }; } };
         const WIDGET_LAYOUT_KEY = 'legacy-layout', WIDGET_COLUMNS_KEY = 'legacy-columns';
@@ -764,10 +766,16 @@ async function main() {
         mediaWidgets: [{ clear() { agentResets++; } }, { clear() { agentResets++; } }],
         visualWidgets: { start() {}, stop() {} },
         node, panel, heading, controls, localStorage: { ...local, removeItem: key => local.values.delete(key) },
-        document: { createElement: node, addEventListener: (name, listener) => { events[name] = listener; } },
+        document: {
+          createElement: node,
+          addEventListener: (name, listener) => { events[name] = listener; },
+          body: { appendChild(child) { if (child === panel.parentNode) panel.isConnected = true; } },
+        },
         window: { innerWidth: 1400, innerHeight: 900, snfxCsrfToken: () => 'fixture-token', addEventListener() {} },
       });
+      assert.ok(ui.restoring, 'Initial restoration must start after attaching the detached chat panel');
       await ui.restoring;
+      assert.equal(widgetControl.disabled, false);
       assert.equal(ui.columns.left, 3);
       assert.equal(panel.placement.column, 2);
       assert.equal(panel.minimized, true);
@@ -782,6 +790,7 @@ async function main() {
       assert.equal(panel.placement.column, 0);
       assert.equal(panel.minimized, false);
       assert.equal(ui.ready, false);
+      assert.equal(widgetControl.disabled, true);
       assert.ok(agentResets > 0, 'account switch must clear private agent snapshots');
       assert.equal(heading.draggable, false);
       await started.promise;
