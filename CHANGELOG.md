@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.98.1](https://github.com/snfx-johaver/Athena/compare/v5.98.0...v5.98.1) (2026-12-04)
+
+
+### Fixed
+
+* **frost:** restore widget layout after attaching surface ([#540](https://github.com/snfx-johaver/Athena/issues/540)) ([22fd7f9](https://github.com/snfx-johaver/Athena/commit/22fd7f935f4b93803d64ee172dcdaaa20460558c))
+
 ## [5.98.0](https://github.com/snfx-johaver/Athena/compare/v5.97.7...v5.98.0) (2026-12-04)
 
 
