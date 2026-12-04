@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.97.7](https://github.com/snfx-johaver/Athena/compare/v5.97.6...v5.97.7) (2026-12-04)
+
+
+### Fixed
+
+* **frost:** share widget layouts without locking controls ([#538](https://github.com/snfx-johaver/Athena/issues/538)) ([cb915bb](https://github.com/snfx-johaver/Athena/commit/cb915bb5389522c34b9efa1a4068aef50684ac62))
+
 ## [5.97.6](https://github.com/snfx-johaver/Athena/compare/v5.97.5...v5.97.6) (2026-12-04)
 
 
