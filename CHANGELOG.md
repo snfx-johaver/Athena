@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.97.2](https://github.com/snfx-johaver/Athena/compare/v5.97.1...v5.97.2) (2026-12-04)
+
+
+### Fixed
+
+* **keeper:** bound retained communication visibility proofs ([#531](https://github.com/snfx-johaver/Athena/issues/531)) ([b4f9ca1](https://github.com/snfx-johaver/Athena/commit/b4f9ca12c2243250232234f3785dc90d454a3049))
+
 ## [5.97.1](https://github.com/snfx-johaver/Athena/compare/v5.97.0...v5.97.1) (2026-12-04)
 
 
