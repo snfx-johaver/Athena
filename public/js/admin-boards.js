@@ -8,10 +8,14 @@
   const roleForm = document.getElementById('board-role-form');
   const boardForm = document.getElementById('board-config-form');
   const settingsForm = document.getElementById('board-settings-form');
+  const queueStatus = document.getElementById('envoy-queue-reader-status');
+  const queueEnable = document.getElementById('envoy-queue-reader-enable');
+  const queueDisable = document.getElementById('envoy-queue-reader-disable');
+  const queuePath = '/api/admin/frost/draft-queue-reader';
   let config = { roles: [], boards: [] };
 
   async function request(path, method, body) {
-    const response = await fetch('/api/boards' + path, {
+    const response = await fetch(path.startsWith('/api/') ? path : '/api/boards' + path, {
       method: method || 'GET', credentials: 'same-origin', cache: 'no-store',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': window.snfxAdminCsrfToken || '' },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -91,7 +95,27 @@
       if (config.boards.some(board => board.slug === selectedBoard)) boardSelect.value = selectedBoard;
       renderRole();
       renderBoard();
+      await loadQueueReader();
     } catch (error) { status.textContent = error.message; }
+  }
+  async function loadQueueReader() {
+    try {
+      const state = await request(queuePath);
+      queueStatus.textContent = !state.enabled ? 'Reader disabled; no empty queue is inferred.'
+        : state.boundToMe ? 'Reading only your saved private ENVOY drafts.'
+          : 'Another account is bound. Use my drafts to replace that binding with your account.';
+      queueDisable.disabled = !state.boundToMe || !state.enabled;
+    } catch (error) { queueStatus.textContent = error.message; }
+  }
+  for (const [control, enabled] of [[queueEnable, true], [queueDisable, false]]) {
+    control.addEventListener('click', async () => {
+      queueEnable.disabled = queueDisable.disabled = true;
+      try {
+        await request(queuePath, 'PUT', { enabled });
+        await loadQueueReader();
+      } catch (error) { queueStatus.textContent = error.message; }
+      finally { queueEnable.disabled = false; }
+    });
   }
   async function save(event, operation) {
     event.preventDefault();

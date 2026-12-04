@@ -158,6 +158,41 @@ export function registerPresentationTools(api, { endpoint, token, timeoutMs = 10
   }
 
   api.registerTool({
+    contextVersion: 2,
+    create: context => ({
+      name: "envoy_queue_inspect",
+      description: "Read up to 100 actual unscheduled LinkedIn drafts saved by private OpenClaw ENVOY for the Athena account explicitly bound in Admin. Returns IDs, titles, draft status and source times, never post bodies. Excludes Scout/work, other users and unsaved preparations. Read-only; no creation, scheduling or posting. Accepts {} only.",
+      parameters: objectSchema({}),
+      async execute(_id, params, signal) {
+        exactObject(params, []);
+        const assertCurrent = () => {
+          signal?.throwIfAborted();
+          if (!context?.agentId || !context.sessionId || !context.sessionKey
+              || typeof context.assertInvocationCurrent !== "function") {
+            throw new Error("Current native invocation required for private draft reads");
+          }
+          context.assertInvocationCurrent();
+        };
+        const data = await request("/presentation/envoy-drafts", {}, assertCurrent, signal);
+        assertCurrent();
+        if (data?.schema_version !== 1 || !Number.isFinite(Date.parse(data.checkedAt))
+            || !Array.isArray(data.drafts) || data.drafts.length > 100
+            || data.coverage?.limit !== 100 || data.coverage.returned !== data.drafts.length
+            || typeof data.coverage.truncated !== "boolean" || data.coverage.completeQueue !== false
+            || data.drafts.some(draft => !draft || draft.status !== "draft"
+              || !/^[a-f0-9-]{36}$/i.test(draft.id || "") || !/^[a-f0-9-]{36}$/i.test(draft.action_id || "")
+              || draft.title !== null && (typeof draft.title !== "string" || draft.title.length > 500)
+              || !Number.isFinite(Date.parse(draft.updated_at)) || !Number.isFinite(Date.parse(draft.prepared_at))
+              || Object.keys(draft).some(key => !["id", "title", "status", "action_id", "updated_at", "prepared_at"].includes(key)))
+            || !Array.isArray(data.sections) || !Array.isArray(data.kpis)) {
+          throw new Error("Athena returned invalid private draft evidence; no empty queue inferred");
+        }
+        return result(data);
+      },
+    }),
+  }, { optional: true, names: ["envoy_queue_inspect"] });
+
+  api.registerTool({
     name: "presentation_catalog",
     catalogMode: "direct-only",
     description: "List existing Athena widget IDs, titles and enabled state without reading their source data. Use empty arguments for general widget lookup. Compact by default; use detail full only when widget descriptions or layout metadata are needed. Optional persona selects Council board targets only, not the user or calling agent's identity. Does not change layouts.",

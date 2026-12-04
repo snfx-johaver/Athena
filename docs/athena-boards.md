@@ -169,7 +169,31 @@ temperature, with units and source-update/read times, as environment context,
 not wearable health or a trend. ENVOY Draft Queue reads at most 100 current,
 unscheduled LinkedIn drafts linked to completed private OpenClaw ENVOY actions
 for the authenticated owner. Other social/work posts and native proposals are
-not included, and no draft bodies are returned. KEEPER reads
+not included, and no draft bodies are returned.
+
+The native `envoy_queue_inspect {}` reader uses the same saved-draft source and
+ownership join, not a browser session or model-supplied username. In **Admin >
+Boards > Roles and Board presentation**, choose **Use my drafts (read-only)**
+while signed in to the intended Athena account. The application stores this
+revocable account binding in its instance-settings database, outside source and
+OpenClaw configuration. The authenticated Admin endpoint
+`PUT /api/admin/frost/draft-queue-reader` accepts only `{enabled: true|false}`;
+it always derives the owner from the session. Enabling replaces the instance's
+reader binding with the current account; only that bound account can disable it.
+No binding, a disabled Social module or a changed/revoked binding fails closed.
+The existing trusted native publisher credential can read only this explicitly
+bound subset through `POST /api/frost/presentation/envoy-drafts` with `{}`.
+The read returns at most 100 stable draft/action IDs, saved titles, status and
+preparation/update times, with `checkedAt` and an explicit truncation flag.
+The 101st row is only an overflow control; the count is not a total for the whole
+scheduler or unsaved preparation queue. Post bodies and account identities are
+not returned. Other users, Scout/work, scheduled posts and unrelated drafts
+remain excluded. The optional v2 native tool checks current invocation authority
+before and after reading. Install the maintained packaged publisher and admit
+that read tool through stock native controls; no core patch, account grant,
+posting capability, draft creation or scheduling is added.
+
+KEEPER reads
 schema readiness and, for knowledge/source coverage, at most 100 current stored
 observation revisions from its existing private owner scope. This honors the
 native Keeper activation flag. Stored source labels are not a live connector

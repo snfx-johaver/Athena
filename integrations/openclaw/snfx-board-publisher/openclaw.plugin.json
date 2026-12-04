@@ -6,7 +6,7 @@
     "onStartup": true
   },
   "contracts": {
-    "tools": ["knowledge_search", "knowledge_get_document", "presentation_catalog", "presentation_present_widget", "presentation_publish_board", "presentation_update_widget", "presentation_clear_widget", "infrastructure_inspect", "repository_inspect", "pulse_boards_refresh"]
+    "tools": ["knowledge_search", "knowledge_get_document", "presentation_catalog", "presentation_present_widget", "presentation_publish_board", "presentation_update_widget", "presentation_clear_widget", "infrastructure_inspect", "repository_inspect", "pulse_boards_refresh", "envoy_queue_inspect"]
   },
   "name": "Athena Board Publisher",
   "description": "Publishes completed private OpenClaw runs to canonical Athena Command Centre agent boards.",

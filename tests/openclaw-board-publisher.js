@@ -781,6 +781,7 @@ async function main() {
     'infrastructure_inspect',
     'repository_inspect',
     'pulse_boards_refresh',
+    'envoy_queue_inspect',
   ]);
   const source = fs.readFileSync(pluginPath, 'utf8');
   const dependency = 'import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";';
@@ -836,6 +837,7 @@ async function main() {
   assert(services.some(service => service.id === 'snfx-board-action-consumer'));
   assert(services.some(service => service.id === 'snfx-knowledge-sync'));
   assert.deepStrictEqual(tools.map(tool => tool.name).sort(), [
+    'envoy_queue_inspect',
     'infrastructure_inspect',
     'knowledge_get_document',
     'knowledge_search',

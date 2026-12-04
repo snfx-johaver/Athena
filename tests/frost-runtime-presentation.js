@@ -496,8 +496,13 @@ async function main() {
   let receipt;
   let evidenceFixture = { schema_version: 1, checkedAt: new Date().toISOString(),
     sections: [{ id: 'configured-inventory', state: 'available' }], kpis: [] };
+  let queueFixture = { schema_version: 1, checkedAt: new Date().toISOString(),
+    drafts: [{ id: '12345678-1234-4234-9234-123456789abc', action_id: '12345678-1234-4234-9234-123456789abd',
+      title: 'Actual saved title', status: 'draft', updated_at: new Date().toISOString(), prepared_at: new Date().toISOString() }],
+    coverage: { limit: 100, returned: 1, truncated: false, completeQueue: false }, sections: [], kpis: [] };
   const requests = [];
-  const actor = { agentId: 'main', sessionKey: 'agent:main:fixture', assertInvocationCurrent() {} };
+  const actor = { agentId: 'main', sessionId: '12345678-1234-4234-9234-123456789abc',
+    sessionKey: 'agent:main:fixture', assertInvocationCurrent() {} };
   function tools(options = {}, context = actor, apiOptions = {}) {
     const registered = {};
     registerPresentationTools({ registerTool: registration => {
@@ -513,6 +518,7 @@ async function main() {
         if (/\/(?:infrastructure|repository)$/.test(url.pathname)) {
           return { ok: true, json: async () => evidenceFixture };
         }
+        if (url.pathname.endsWith('/envoy-drafts')) return { ok: true, json: async () => queueFixture };
         const board = JSON.parse(options.body).boards[0];
         return { ok: true, json: async () => receipt || {
           accepted: 1, rejected: 0, results: [{ slug: board.slug, agent_key: board.agent_key, visibility: 'private', action: 'created' }],
@@ -556,7 +562,28 @@ async function main() {
     allows: () => true, assertActive() { throw Error('revoked'); },
   } }), /revoked/);
   assert.equal(requests.length, 0, 'Prompt guidance must not inspect source data or fetch a catalogue');
-  assert.equal(Object.keys(registered).length, 8);
+  assert.equal(Object.keys(registered).length, 9);
+  assert.deepEqual((await registered.envoy_queue_inspect.execute('fixture', {})).details, queueFixture);
+  assert.equal(requests.at(-1).url, 'https://snfx.invalid/api/frost/presentation/envoy-drafts');
+  assert.equal(requests.at(-1).body, '{}');
+  const beforeQueueRejection = requests.length;
+  await assert.rejects(registered.envoy_queue_inspect.execute('fixture', { owner: 'other' }), /Invalid presentation/);
+  await assert.rejects(tools({}, {}).envoy_queue_inspect.execute('fixture', {}), /Current native invocation/);
+  assert.equal(requests.length, beforeQueueRejection);
+  let queueActive = true;
+  await assert.rejects(tools({ fetchImpl: async () => ({ ok: true, json: async () => {
+    queueActive = false;
+    return queueFixture;
+  } }) }, { ...actor, assertInvocationCurrent() { if (!queueActive) throw Error('Queue invocation revoked'); } })
+    .envoy_queue_inspect.execute('fixture', {}), /Queue invocation revoked/);
+  const savedQueueFixture = queueFixture;
+  queueFixture = { ...queueFixture, drafts: [{ ...queueFixture.drafts[0], content: 'PRIVATE BODY' }] };
+  await assert.rejects(registered.envoy_queue_inspect.execute('fixture', {}), /invalid private draft evidence/);
+  queueFixture = { ...savedQueueFixture, coverage: { ...savedQueueFixture.coverage, completeQueue: true } };
+  await assert.rejects(registered.envoy_queue_inspect.execute('fixture', {}), /invalid private draft evidence/);
+  queueFixture = savedQueueFixture;
+  await assert.rejects(tools({ fetchImpl: async () => ({ ok: false, status: 503 }) })
+    .envoy_queue_inspect.execute('fixture', {}), /HTTP 503/);
   for (const name of ['infrastructure_inspect', 'repository_inspect']) {
     assert.deepEqual((await registered[name].execute('fixture', {})).details, evidenceFixture);
     await assert.rejects(registered[name].execute('fixture', { target: 'other' }), /Invalid presentation/);
@@ -789,6 +816,11 @@ async function main() {
       if (failEvidence) throw new Error('planted read failure');
       return { checkedAt: new Date().toISOString(), sections: [], kpis: [] };
     },
+    readEnvoyDrafts: async () => {
+      evidenceReads++;
+      if (failEvidence) throw new Error('planted draft read failure');
+      return savedQueueFixture;
+    },
     logger: { error() {} },
   }));
   const evidenceServer = await new Promise(resolve => {
@@ -808,6 +840,18 @@ async function main() {
     assert.match(observed.headers.get('cache-control'), /no-store/);
     failEvidence = true;
     assert.equal((await readEvidence({})).status, 503);
+    const queueUrl = url.replace('/infrastructure', '/envoy-drafts');
+    const queueRead = (body, authorization = `Bearer ${token}`) => fetch(queueUrl, {
+      method: 'POST', headers: { authorization, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const beforeQueueRead = evidenceReads;
+    assert.equal((await queueRead({}, '')).status, 401);
+    assert.equal((await queueRead({ owner: 'other' })).status, 400);
+    assert.equal(evidenceReads, beforeQueueRead);
+    assert.equal((await queueRead({})).status, 503, 'A failed draft read cannot return an empty queue');
+    failEvidence = false;
+    assert.deepEqual(await (await queueRead({})).json(), savedQueueFixture);
   } finally { await new Promise(resolve => evidenceServer.close(resolve)); }
 
   const { repositoryBoardEvidence } = require('../lib/repositoryBoardEvidence');
