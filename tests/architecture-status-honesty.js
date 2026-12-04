@@ -1176,14 +1176,16 @@ async function main() {
   });
 
   await checkAsync('Loki host discovery is bounded, preserves log-only evidence and tolerates independent failure', async () => {
+    const vector = metrics => jsonResponse(200, { status: 'success',
+      data: { resultType: 'vector', result: metrics.map(metric => ({ metric, value: [1000, '1'] })) } });
     const run = series => status.probeLokiContainers({ baseUrl: 'http://logs.invalid', now: 1000000,
-      fetchImpl: async url => String(url).includes('/series')
-        ? series : jsonResponse(200, { data: ['sonarr', 'aa1122334455_snfx-unraid-metrics'] }),
+      fetchImpl: async url => new URL(url).searchParams.get('query').includes('container, host')
+        ? series : vector([{ container: 'sonarr' }, { container: 'aa1122334455_snfx-unraid-metrics' }]),
     });
-    const result = await run(jsonResponse(200, { data: [
+    const result = await run(vector([
       { container: 'sonarr', host: 'synology', privateExtra: 'must not project' },
       { container: 'aa1122334455_snfx-unraid-metrics', host: 'unraid' },
-    ] }));
+    ]));
     assert.deepStrictEqual(result.containers, ['sonarr', 'snfx-unraid-metrics']);
     assert.deepStrictEqual(result.hosts, [
       { container: 'sonarr', host: 'synology' }, { container: 'snfx-unraid-metrics', host: 'unraid' },
@@ -1193,12 +1195,59 @@ async function main() {
     assert.strictEqual(failed.hosts, null);
     assert.match(failed.hostReason, /http-503/);
     assert.strictEqual(status.resolveNodeStatus({ kind: 'loki', container: 'sonarr' }, { loki: failed }).source, 'loki');
-    for (const data of [[null], ['not-series'], Array.from({ length: 513 }, () => ({ container: 'sonarr', host: 'synology' }))]) {
-      const malformed = await run(jsonResponse(200, { data }));
+    for (const metrics of [[{ container: 'sonarr' }], [{ container: 'sonarr', host: 7 }],
+      Array.from({ length: 513 }, () => ({ container: 'sonarr', host: 'synology' }))]) {
+      const malformed = await run(vector(metrics));
       assert.strictEqual(malformed.hosts, null);
       assert.match(malformed.hostReason, /unavailable/);
     }
     assert.throws(() => assert.deepStrictEqual(result.hosts, []));
+  });
+
+  await checkAsync('Loki discovery expires old helpers and rollbacks using entries, not retained metadata', async () => {
+    const now = 1000000, windowMs = 600000;
+    const names = ['app', 'example-update-old', 'example-rollback-old'];
+    const entries = names.map((container, index) => ({
+      container, host: 'host-a', timestamp: now - (index ? windowMs + 1 : 1000),
+    }));
+    const run = time => status.probeLokiContainers({ baseUrl: 'http://logs.invalid', now: time, windowMs,
+      fetchImpl: async url => {
+        const request = new URL(url);
+        if (request.pathname !== '/loki/api/v1/query') return jsonResponse(200, { data: names });
+        const query = request.searchParams.get('query');
+        assert.match(query, /count_over_time\(\{.*container=~"\.\+".*\}\[600000ms\]\)/);
+        assert.equal(request.searchParams.get('time'), String(time) + '000000');
+        const hostQuery = query.includes('container, host');
+        return jsonResponse(200, { status: 'success', data: { resultType: 'vector',
+          result: entries.filter(entry => entry.timestamp > time - windowMs && entry.timestamp <= time)
+            .map(entry => ({ metric: { container: entry.container, ...(hostQuery ? { host: entry.host } : {}) },
+              value: [time / 1000, '1'] })) } });
+      },
+    });
+    const fresh = await run(now);
+    assert.equal(fresh.ok, true);
+    assert.deepEqual(fresh.containers, ['app']);
+    assert.deepEqual(fresh.hosts, [{ container: 'app', host: 'host-a' }]);
+    const expired = await run(now + windowMs);
+    assert.equal(expired.ok, true);
+    assert.deepEqual(expired.containers, []);
+    assert.deepEqual(expired.hosts, []);
+    for (const payload of [
+      { data: names },
+      { status: 'success', data: { resultType: 'streams', result: [] } },
+      { status: 'success', data: { resultType: 'vector', result: [{ metric: { container: 'app' }, value: [1000, 'NaN'] }] } },
+    ]) {
+      const invalid = await status.probeLokiContainers({ baseUrl: 'http://logs.invalid',
+        fetchImpl: async () => jsonResponse(200, payload) });
+      assert.equal(invalid.ok, false);
+      assert.equal(invalid.reason, 'invalid-loki-response');
+    }
+    const zero = await status.probeLokiContainers({ baseUrl: 'http://logs.invalid',
+      fetchImpl: async () => jsonResponse(200, { status: 'success', data: { resultType: 'vector',
+        result: [{ metric: { container: 'old', host: 'host-a' }, value: [1000, '0'] }] } }) });
+    assert.equal(zero.ok, true);
+    assert.deepEqual(zero.containers, []);
+    assert.deepEqual(zero.hosts, []);
   });
 
   check('whole-stack placement and actual registry membership never certify target health', () => {
