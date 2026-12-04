@@ -603,7 +603,7 @@ async function runKeeperExtensionAcceptance(pool) {
     const pattern = (await repository.listEntities(scope, { query: 'Retained path pattern' }))[0];
     const first = await entity(scope, 'Visible path start'), last = await entity(scope, 'Visible path end');
     for (const [from, to] of [[first.id, pattern.id], [pattern.id, last.id]]) {
-      await repository.writeObservation(scope, observation(from, { kind: 'relationship', target_id: to, predicate: 'depends_on' }));
+      await repository.writeObservation(scope, observation(from, { kind: 'relationship', target_id: to, predicate: 'related_to' }));
     }
     await service.syncGraph(scope);
     const explorer = createKeeperGraphExplorer(pool, { requireGraph: service.requireGraph });
