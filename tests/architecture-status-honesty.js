@@ -118,17 +118,46 @@ function rendererHarness(mutate = source => source, environment = {}) {
       initialState, compactArchitecturePanel, compactMetrics, routingPoint, paintRouting, paintStack, routingEvidence, wire,
       paintExecutive, paintCounts, componentStatus, statusChip, renderTabContent, paintOllama, confirmOllama,
       toggleAllSections, updateExpandControl, shell, routingShell, readOperationalData,
-      synchronizeArchitecture, watchRoutingSnapshot,
+      synchronizeArchitecture, watchRoutingSnapshot, clearGraphExplorers,
       componentEndpoints, endpointLabel, paintEndpoints,
       subscribe(view) { routingViews.add(view); },
       setState(value) { state = value; }
     };
   })();`), {
-    window, URL, document: { createElement: element, activeElement: null },
+    window, URL, document: { createElement: element, activeElement: null, querySelectorAll: () => [] },
     ...environment,
   });
   assert.ok(window.test, 'the real renderer must be loaded by the harness');
-  return { api: window.test, element, created };
+  return { api: window.test, element, created, window };
+}
+
+function graphPanelHarness(mutate) {
+  const { api, element, window } = rendererHarness(mutate);
+  const panel = element('panel');
+  let mounted, writes = 0, mounts = 0, cleanups = 0, refreshes = 0;
+  Object.defineProperty(panel, 'innerHTML', {
+    set(html) {
+      writes++;
+      if (mounted) mounted.canvas.isConnected = false;
+      mounted = html.includes('data-architecture-graph-explorer')
+        ? { canvas: { isConnected: true }, selected: null, camera: 1, history: [] } : null;
+    },
+  });
+  panel.querySelectorAll = () => [];
+  panel.querySelector = selector => selector === '[data-architecture-graph-explorer]' ? mounted : null;
+  // Inject only the mount boundary; the tab renderer and disposal logic are real.
+  window.mountArchitectureGraphExplorer = host => {
+    mounts++;
+    const cleanup = () => { cleanups++; host.canvas.isConnected = false; };
+    cleanup.refresh = () => { refreshes++; };
+    return cleanup;
+  };
+  const model = api.initialState();
+  model.topology = { revision: 'first' };
+  const tab = { id: 'graph-explorer', html: '<div data-architecture-graph-explorer></div>' };
+  api.renderTabContent(panel, tab, model);
+  return { api, window, panel, model, tab, host: () => mounted,
+    counts: () => ({ writes, mounts, cleanups, refreshes }) };
 }
 
 function assertMainControlsAfterReset(mutate) {
@@ -953,6 +982,56 @@ async function main() {
     assert.equal(panel.dataset.archRevision, 'new');
     assert.equal(model.routing.selected, 'gateway');
     assert.equal(model.routing.zoom, 1.7);
+  });
+
+  function assertGraphContinuity(mutate) {
+    const fixture = graphPanelHarness(mutate);
+    const { api, panel, model, tab } = fixture;
+    const original = fixture.host();
+    original.selected = 'athena';
+    original.camera = 1.7;
+    original.history.push('search');
+    model.topology.revision = 'next-snapshot';
+    api.renderTabContent(panel, tab, model);
+    assert.strictEqual(fixture.host(), original, 'ordinary snapshots must keep the actual mounted host');
+    assert.equal(original.canvas.isConnected, true);
+    assert.equal(original.selected, 'athena');
+    assert.equal(original.camera, 1.7);
+    assert.deepEqual(original.history, ['search']);
+    assert.equal(panel.dataset.archRevision, 'next-snapshot');
+    assert.deepEqual(fixture.counts(), { writes: 1, mounts: 1, cleanups: 0, refreshes: 1 },
+      'retain the mount but still request fresh graph data');
+  }
+  check('same-tab graph snapshots retain the connected canvas, selection, camera and history while refreshing data',
+    () => assertGraphContinuity());
+  control('unconditionally rebuilding the graph tab loses the live scene', () => assertGraphContinuity(source =>
+    source.replace("if (explorer && panel.dataset.archTab === tab.id", "if (false && explorer && panel.dataset.archTab === tab.id")));
+  check('graph tab changes, changed markup, logout and explicit disposal clean up exactly once', () => {
+    for (const change of ['tab', 'html', 'logout', 'dispose']) {
+      const fixture = graphPanelHarness();
+      const { api, panel, model, tab } = fixture;
+      const original = fixture.host();
+      if (change === 'logout') {
+        fixture.window.resetArchitecture();
+        fixture.window.resetArchitecture();
+      } else if (change === 'dispose') {
+        api.clearGraphExplorers({ contains: candidate => candidate === panel });
+        api.clearGraphExplorers();
+      } else {
+        api.renderTabContent(panel, change === 'tab' ? { id: 'other', html: '<p>Other view</p>' }
+          : { ...tab, html: tab.html + '<p>New configuration</p>' }, model);
+      }
+      assert.equal(original.canvas.isConnected, false, change);
+      assert.equal(fixture.counts().cleanups, 1, change);
+      if (change === 'html') assert.equal(fixture.counts().mounts, 2, 'changed tab markup mounts the new configuration');
+    }
+  });
+  check('a replaced graph host is remounted rather than mistaken for the retained scene', () => {
+    const fixture = graphPanelHarness();
+    fixture.panel.innerHTML = fixture.tab.html;
+    fixture.api.renderTabContent(fixture.panel, fixture.tab, fixture.model);
+    assert.equal(fixture.counts().cleanups, 1);
+    assert.equal(fixture.counts().mounts, 2);
   });
 
   check('main controls follow the new account state after authentication reset', () => assertMainControlsAfterReset());

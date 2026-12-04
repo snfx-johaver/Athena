@@ -943,6 +943,7 @@
       } catch (error) { if (error.name !== 'AbortError') message(`Path failed: ${error.message}`, true); }
     }
     async function refresh() {
+      if (disposed) return;
       detailController?.abort(); viewController?.abort();
       refreshController?.abort(); const controller = new AbortController(); refreshController = controller;
       const button = host.querySelector('[data-ge-action="refresh"]'); button.disabled = true;
@@ -1122,6 +1123,7 @@
       abort.abort(); scene.destroy();
     }
     options.signal?.addEventListener('abort', cleanup, { once: true });
+    cleanup.refresh = refresh;
     void refresh();
     return cleanup;
   }
