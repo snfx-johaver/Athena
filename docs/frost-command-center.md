@@ -229,6 +229,18 @@ enabled, available widgets immediately by name, identifier, description or categ
 ignoring case and extra spaces. Clear the field to restore the full list. Filtering
 does not add, remove or change any widget or its saved layout.
 
+Athena has one instance-wide widget layout and saved-layout collection.
+Alternate login credentials open the same workspace. On upgrade, the most
+recently saved layout across the former credential-specific records becomes
+the shared layout; those former records remain in the database for recovery.
+Credential identity still fences stale session responses, not layout ownership.
+
+A layout save conflict does not lock widget controls: minimizing,
+closing and moving widgets remain available. Further changes stay in the local
+recovery copy without overwriting the newer workspace revision. The Widgets
+launcher reports the conflict; Reload saved layout restores the shared copy
+and archives the rejected local arrangement.
+
 The widget settings retain independent left and right maxima of one to six
 columns. Each side uses its selected maximum when space permits, sharing
 available width between the rails while retaining room for chat and a minimum
@@ -270,7 +282,7 @@ retains its preference when the screen temporarily fits only one column.
 
 In native Agent mode, the Browser button and explicit URL controls open the
 enabled Browser widget independently of contextual widget-presentation rollout
-flags. They still require the current account's loaded widget settings and an
+flags. They still require the shared workspace's loaded widget settings and an
 available widget. OpenClaw owns browser execution, sessions and approvals;
 compound spoken or typed requests remain complete native agent turns, not
 navigation-only shortcuts or legacy worker tasks.

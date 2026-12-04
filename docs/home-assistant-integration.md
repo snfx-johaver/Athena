@@ -78,7 +78,7 @@ is not revoked.
 | Core/supporting service | Relationship |
 | --- | --- |
 | Athena Node/Express app | Website, Frost and Admin, browser authentication, module lifecycle, provider adapters and deterministic controls |
-| PostgreSQL | Durable settings/secrets, module selection, account-owned widget layouts and browser sessions (`user_sessions`); not HA's entity-state database |
+| PostgreSQL | Durable settings/secrets, module selection, instance-wide widget layouts and browser sessions (`user_sessions`); not HA's entity-state database |
 | Redis | Queue infrastructure, notably Social BullMQ; not the HA widget transport or browser-session store |
 | Stock OpenClaw Gateway | Native agents, sessions, models, MCP, tools, skills, approvals and provider authorization |
 | Home Assistant | Household integration/state owner, Companion mappings and selected deterministic capability execution |
