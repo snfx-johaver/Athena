@@ -62,9 +62,8 @@ async function enrichmentControls(pool) {
     return legacy;
   }) };
   await reconcileSource(pool, 'private', 'communications', legacyCorpus);
-  assert.equal(corpus.nodes.filter(node => node.category === 'pattern').length, 1);
-  assert.equal(corpus.nodes.find(node => node.category === 'pattern').evidence_class, 'derived');
-  assert.equal((await graphVisibility(await pool.connect(), 'private')).length, 4);
+  assert.equal(corpus.nodes.filter(node => node.category === 'pattern').length, 0, 'participation counts are measures, not insights');
+  assert.equal((await graphVisibility(await pool.connect(), 'private')).length, 3);
   const repository = createKeeperRepository(pool);
   const conversationEntity = (await repository.listEntities('private', { query: 'Retained conversation' }))[0];
   assert(conversationEntity);
@@ -120,8 +119,8 @@ async function discoveryControls(pool) {
   const first = (await createKeeperAthenaEnrichment(options)(owner))[1];
   assert.equal(first.discovery.checkpoint.coverage, 'partial');
   assert.equal(first.discovery.checkpoint.processed, 25);
-  assert.equal(first.discovery.counts.patterns, 25);
-  assert.equal(first.entities, 52);
+  assert.equal(first.discovery.counts.patterns, 0);
+  assert.equal(first.entities, 27);
   const failedPool = { ...pool, connect: async () => {
     const client = await pool.connect();
     return { ...client, query: (sql, params) => {
@@ -133,9 +132,9 @@ async function discoveryControls(pool) {
   const resumed = (await createKeeperAthenaEnrichment(options)(owner))[1];
   assert.equal(resumed.discovery.checkpoint.coverage, 'complete');
   assert.equal(resumed.discovery.checkpoint.processed, 30, 'a new factory resumes the last successful persisted page, not a failed receipt');
-  assert.equal(resumed.discovery.counts.patterns, 30);
-  assert.equal(resumed.entities, 62, 'source totals are cumulative, not the last five-conversation page');
-  assert.equal(resumed.batch.entities, 12);
+  assert.equal(resumed.discovery.counts.patterns, 0);
+  assert.equal(resumed.entities, 32, 'source totals are cumulative, not the last five-conversation page');
+  assert.equal(resumed.batch.entities, 7);
   const stable = (await createKeeperAthenaEnrichment(options)(owner))[1];
   assert.equal(stable.changed_observations, 0);
   assert.equal(stable.discovery.checkpoint.processed, 25, 'completed scans restart a bounded refresh cycle');
@@ -143,14 +142,14 @@ async function discoveryControls(pool) {
   assert(disabled.every(result => result.status === 'disabled'));
   const counts = (await pool.query(`SELECT count(*)::int AS total FROM keeper.observations o JOIN keeper.revisions r
     ON r.owner=o.owner AND r.observation_id=o.id AND r.revision=o.revision WHERE o.owner=$1 AND r.status='asserted'`, [owner])).rows[0].total;
-  assert.equal(counts, 62 + 120, 'pausing must preserve canonical evidence');
+  assert.equal(counts, 32 + 60, 'pausing must preserve canonical evidence');
   const expired = conversations.map(row => row.id).sort()[0];
   await pool.query('UPDATE communication_messages SET deleted=true WHERE conversation_id=$1', [expired]);
   const refreshed = await reconcileSource(pool, owner, 'communications',
     await communicationGraph(await pool.connect(), corpusOwner, { batchSize: 25 }));
-  assert.equal(refreshed.discovery.counts.patterns, 29);
-  assert.equal(refreshed.entities, 60);
-  assert.equal(refreshed.relationships, 116, 'retire only the changed conversation group; preserve the other completed page');
+  assert.equal(refreshed.discovery.counts.patterns, 0);
+  assert.equal(refreshed.entities, 31);
+  assert.equal(refreshed.relationships, 58, 'retire only the changed conversation group; preserve the other completed page');
 
   await pool.query(`CREATE TABLE frost_agent_tasks(
     id uuid PRIMARY KEY,owner text,runtime_id text,agent_id text,sensitivity text);

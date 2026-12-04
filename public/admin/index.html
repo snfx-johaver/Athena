@@ -1314,14 +1314,18 @@
                   <label><input type="checkbox" data-kd="configuration" /><span aria-hidden="true">&#9671;</span> Configuration</label>
                   <label><input type="checkbox" data-kd="communications" /><span aria-hidden="true">&#9993;</span> Retained communications</label>
                   <label><input type="checkbox" data-kd="events" /><span aria-hidden="true">&#10003;</span> Linked task outcomes</label>
+                  <label><input type="checkbox" data-kd="content" /> Documents and eligible private knowledge</label>
                 </div>
+                <label>Background AI<select class="input" data-kd="ai"><option value="auto">Auto (existing OpenClaw policy)</option><option value="off">Off</option></select></label>
+                <p>Retained chats require your explicit grant to shared private Keeper. Other accounts and work sources stay excluded.</p>
+                <button type="button" class="btn btn-secondary" data-kd-action="chats">Load chat eligibility</button>
                 <details><summary>Processing limits</summary><div class="kd-advanced">
                   <label>Batch size<input class="input" type="number" min="25" max="250" step="1" data-kd="batch" /></label>
                   <label>Repeated support<input class="input" type="number" min="3" max="20" step="1" data-kd="support" /></label>
                 </div></details>
               </fieldset>
               <div class="kd-sources" data-kd="sources" aria-label="Measured source checkpoints"></div>
-              <div class="kd-actions"><button type="button" class="btn btn-primary" data-kd-action="save" disabled>Save discovery</button><button type="button" class="btn btn-secondary" data-kd-action="status" aria-label="Refresh discovery status" title="Refresh discovery status" disabled>&#8635;</button><button type="button" class="btn btn-secondary" data-kd-action="load">Reload saved</button></div>
+              <div class="kd-actions"><button type="button" class="btn btn-primary" data-kd-action="save" disabled>Save discovery</button><button type="button" class="btn btn-secondary" data-kd-action="status" aria-label="Refresh discovery status" title="Refresh discovery status" disabled>&#8635;</button><button type="button" class="btn btn-secondary" data-kd-action="load">Reload saved</button><button type="button" class="btn btn-secondary" data-kd-action="reconcile">Reconcile identities</button><button type="button" class="btn btn-secondary" data-kd-action="retry">Retry failed batch</button></div>
               <p data-kd="status" role="status" aria-live="polite">Approved retained sources only. Existing chat admission and authority remain unchanged.</p>
             </section>
             <p class="block-desc">Refresh rebuilds all Architecture views from one versioned snapshot of configured read-only sources. Inventory, capability discovery, reachability and log observations are separate evidence. Discovery does not scan subnets, run inference or change infrastructure.</p>

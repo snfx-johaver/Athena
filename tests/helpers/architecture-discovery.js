@@ -47,11 +47,11 @@ module.exports = async function architectureDiscoveryContracts() {
     await config.initialize();
     const original = structuredClone(stored);
     assert.deepEqual(knowledgeDiscoverySettings(), { enabled: true,
-      sources: { configuration: true, communications: true, events: true }, batchSize: 100, minSupport: 3 });
+      sources: { configuration: true, communications: true, events: true, content: true }, batchSize: 100, minSupport: 3, backgroundAI: 'auto' });
     await config.save({ knowledgeDiscovery: { enabled: false, sources: { communications: false }, batchSize: 25, minSupport: 4 } }, 'fixture');
     await config.save({ knowledgeDiscovery: { enabled: true } }, 'fixture');
     assert.deepEqual((await config.read()).knowledgeDiscovery, { enabled: true,
-      sources: { configuration: true, communications: false, events: true }, batchSize: 25, minSupport: 4 });
+      sources: { configuration: true, communications: false, events: true, content: true }, batchSize: 25, minSupport: 4, backgroundAI: 'auto' });
     assert.deepEqual(stored.instance, original.instance);
     assert.deepEqual(stored.discovery, original.discovery);
     assert.deepEqual(stored.endpoints, original.endpoints);
@@ -62,6 +62,16 @@ module.exports = async function architectureDiscoveryContracts() {
       await assert.rejects(config.save({ knowledgeDiscovery: invalid }, 'fixture'), error => error.status === 400);
       assert.deepEqual(stored, beforeInvalid);
     }
+    await assert.rejects(config.save({ contentChatBinding: { owner: 'other', enabled: true } }, 'fixture'), error => error.status === 400);
+    await config.bindContentChats(true, 'fixture');
+    const revision = stored.contentChatBinding.revision;
+    assert.deepEqual(await config.chatBindingStatus('fixture'), { enabled: true, boundToMe: true });
+    await assert.rejects(config.bindContentChats(true, 'other'), error => error.status === 409);
+    await assert.rejects(config.bindContentChats(false, 'other'), error => error.status === 409);
+    await config.save({ knowledgeDiscovery: { backgroundAI: 'off' } }, 'fixture');
+    assert.equal(stored.contentChatBinding.revision, revision, 'normal settings edits cannot change the account grant');
+    await config.bindContentChats(false, 'fixture');
+    assert.notEqual(stored.contentChatBinding.revision, revision);
   });
   await check('fresh defaults never carry personal hosts, network facts or implicit endpoint probes', async () => {
     const service = createArchitectureService(options({
@@ -706,6 +716,7 @@ module.exports = async function architectureDiscoveryContracts() {
     const routes = new Map();
     const auth = () => {};
     const csrf = () => {};
+    const admin = () => {};
     const limiter = () => {};
     let fail = false;
     let invalidations = 0;
@@ -715,7 +726,7 @@ module.exports = async function architectureDiscoveryContracts() {
     const context = {
       app: Object.fromEntries(['get', 'post', 'put'].map(method => [method, (route, ...handlers) =>
         routes.set(method + ' ' + route, handlers)])),
-      requireAuth: auth, verifyCsrf: csrf, architectureRefreshLimiter: limiter,
+      requireAuth: auth, moduleAdministrator: admin, verifyCsrf: csrf, architectureRefreshLimiter: limiter,
       createOllamaExplorer: options => {
         ollamaConnection = options.resolveConnection;
         return require('../../lib/ollamaExplorer').createOllamaExplorer(options);
@@ -757,7 +768,18 @@ module.exports = async function architectureDiscoveryContracts() {
     for (const [route, handlers] of routes) {
       assert.equal(handlers[0], auth, route);
       if (/^(put|post) /.test(route)) assert.ok(handlers.includes(csrf), route);
+      if (route.includes('/api/admin/architecture/config') || route.includes('/api/admin/architecture/discovery/')) {
+        assert.ok(handlers.includes(admin), route);
+      }
     }
+    for (const route of ['get /api/admin/architecture/discovery/chats', 'put /api/admin/architecture/discovery/chats',
+      'put /api/admin/architecture/discovery/retry', 'put /api/admin/architecture/discovery/reconcile']) {
+      assert.ok(routes.has(route), 'Discovery routes exist at startup, not only after another route fails');
+    }
+    const invalidGrant = response();
+    await routes.get('put /api/admin/architecture/discovery/chats').at(-1)(
+      { body: { enabled: true, owner: 'other' }, session: { username: 'fixture' } }, invalidGrant);
+    assert.equal(invalidGrant.code, 400);
     const refresh = routes.get('post /api/architecture/status/refresh');
     assert.ok(refresh.includes(limiter));
     const res = response();

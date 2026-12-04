@@ -78,6 +78,12 @@ check('health components and degree are measured, and aggregates do not become o
   assert.equal(model.topology.components.length, 2);
   assert.equal(model.positions.get('d').caption, 'Isolated in loaded scope');
 });
+check('content provenance shows actual cross-source evidence without manufacturing graph entities', () => {
+  const model = layout({ nodes: graph.nodes, relationships: [{ ...graph.relationships[0],
+    source_system: 'athena:content', evidence_sources: ['whatsapp', 'email', 'frost'] }] }, { ...state, view: 'provenance' });
+  assert.deepEqual(Array.from(model.references, row => row.name).sort(), ['email', 'frost', 'whatsapp']);
+  assert.equal(model.positions.size, graph.nodes.length);
+});
 check('bounded duplicate counts cannot masquerade as hydrated candidate identities', () => {
   const model = layout(graph, { ...state, view: 'health', health: { findings: [
     { key: 'duplicate_candidates', groups: [{ name: 'Application', type: 'Service', members: 2 }] },

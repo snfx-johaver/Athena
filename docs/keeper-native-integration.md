@@ -10,6 +10,42 @@ knowledge maintenance does not add an always-ask approval boundary.
 It adds no separate Frost agent, model router, owner policy engine, SQL/Cypher
 surface, or SNFX admission/approval layer.
 
+## Bounded content discovery (plugin v1.7.0)
+
+The existing plugin adds `keeper_discovery_next({})` and
+`keeper_discovery_complete({lease_id,candidates})` through the same native
+prepare/finalize effect policy and separate write credential. Both require a
+current native **main model run**: operator RPCs, other agents, read credentials
+and body-supplied ownership cannot extract or promote source content.
+
+`next` returns one owner-bound 15-minute lease, an explicit extraction contract,
+allowed predicates, exact resolved people, existing pgvector entity suggestions
+and at most four retained contributions of 3,000 UTF-8 bytes each. `complete`
+accepts at most twelve structured candidates/16 KiB. Empty candidates is a valid
+successful result; source/version/quote/identity checks precede canonical writes.
+An exact same-run payload replay is idempotent; semantic indexing can safely be
+retried after canonical acceptance and reports deferred failures explicitly.
+See [content intelligence](keeper-structured-knowledge.md#bounded-content-intelligence)
+for admission, promotion, authority and reporting semantics.
+
+The source declaration `buildNativeContentDiscovery` in Frost core automations
+produces a **disabled** native `main` isolated-session cron declaration
+(`*/15 * * * *`, UTC by default). It does not create or enable a job.
+One invocation reads one batch, completes once and stops; no worker fanout, source
+bypass, direct model endpoints, configuration changes or channel delivery.
+The existing configured native model policy selects the model and any fallback.
+No model name or provider is hard-coded or made an Athena setting.
+
+Activation belongs to the runtime operator: apply the additive
+`012_keeper_content.sql` migration through normal startup, stage the complete
+v1.7.0 plugin, validate native registration/permissions, explicitly opt in the
+intended Admin account's retained chats if desired, and review the disabled
+declaration before enabling it. This is not a new token, agent, model policy,
+vector database or backup system. Keep synthetic qualification turns excluded
+from discovery. A native/local structured-quality sample and actual
+provider/AGE/pgvector acceptance are required before claiming live usefulness;
+local mocks only qualify the deterministic contract.
+
 ## Authenticated operator invocation (plugin v1.4.0)
 
 OpenClaw 2026.10.6 supports an authenticated `tools.invoke` RPC without a model

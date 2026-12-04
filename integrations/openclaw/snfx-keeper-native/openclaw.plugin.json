@@ -15,6 +15,8 @@
       "keeper_semantic_search",
       "keeper_board_snapshot",
       "keeper_board_publish",
+      "keeper_discovery_next",
+      "keeper_discovery_complete",
       "keeper_knowledge_project",
       "keeper_inventory_reconcile",
       "keeper_entity_resolve",
@@ -25,7 +27,7 @@
   },
   "name": "Athena Keeper Native",
   "description": "Private/home Keeper reads, native-policy writes and indexing with destructive retraction approval.",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
