@@ -678,8 +678,11 @@ module.exports = async function architectureDiscoveryContracts() {
     const result = await status.probeHttp({ url: 'http://fixture.invalid', fetchImpl: async () => over, parse: data => data });
     assert.equal(result.detail, null);
     const loki = await status.probeLokiContainers({
-      baseUrl: 'http://fixture.invalid', fetchImpl: async url => new Response(JSON.stringify({
-        data: String(url).includes('/series') ? [] : Array.from({ length: 513 }, (_, index) => 'container-' + index),
+      baseUrl: 'http://fixture.invalid', fetchImpl: async () => new Response(JSON.stringify({
+        status: 'success', data: { resultType: 'vector',
+          result: Array.from({ length: 513 }, (_, index) => ({
+            metric: { container: 'container-' + index, host: 'host-a' }, value: [1000, '1'],
+          })) },
       })),
     });
     assert.equal(loki.ok, false);

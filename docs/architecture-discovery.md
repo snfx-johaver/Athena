@@ -39,6 +39,12 @@ after half their one-minute evidence TTL, leaving time for bounded source reads
 before positive evidence expires. Unavailable sources still remain unknown or
 stale; configuration and logging are never relabelled as verified health.
 
+Loki discovery counts actual log entries in the last ten minutes rather than
+listing retained label/series metadata, which can include older containers.
+Update helpers and rollback names therefore age out after their last log entry
+(plus the snapshot cache interval). Recent logs still do not prove a container
+is running. Historical logs and retained rollback containers are not deleted.
+
 Components with a configured endpoint show a small `host:port` line beneath
 their names in the component list, cards, 3D universe and layer hierarchy.
 Configured IP addresses are shown as supplied; DNS names are not resolved or
