@@ -100,6 +100,18 @@ Sources: [module catalogue](../lib/productModules.js),
 
 ## Configuration and persistence
 
+Infrastructure devices are configured in **Admin > Widgets > Infrastructure**.
+Set each device's console URL to make its name a direct console link; the
+separate OS update button still warns before opening it. Blank console URLs
+inherit the device origin only for direct Unraid/DSM API connections, never
+the address of a metrics adapter. Unknown update status is not "up to date".
+For any read connection, optional explicit Home Assistant mappings
+supplement or replace individual readings while retaining unmapped probe
+metrics (for example GPU/VRAM). Percent sensors must use `%`; uptime accepts
+seconds (`s`) or a boot sensor with device class `timestamp` or `uptime`. No app-container
+CPU, memory or uptime is substituted for an unmeasured NAS resource. Missing
+resources and console configuration are explained on the card.
+
 | Location | Responsibility |
 | --- | --- |
 | **HA > Settings > Devices & services > ATHENA Companion** | Native exposure/mapping selectors, grouping, reconfiguration and pairing/revocation |

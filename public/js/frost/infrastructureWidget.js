@@ -86,6 +86,9 @@ export function createInfrastructureRenderer(container, formatUptime) {
     const header = node('div', 'frost-cc-system-heading');
     const identity = node('div', 'frost-infra-identity');
     const name = node('h3');
+    const consoleLink = node('a', 'frost-infra-console');
+    consoleLink.target = '_blank';
+    consoleLink.rel = 'noopener noreferrer';
     const kind = node('span', 'frost-infra-kind');
     const glyph = node('span', 'frost-infra-device-icon');
     glyph.setAttribute('aria-hidden', 'true');
@@ -110,12 +113,21 @@ export function createInfrastructureRenderer(container, formatUptime) {
     const error = node('span');
     error.setAttribute('role', 'status');
     status.append(uptime, error);
-    root.append(header, metrics, status);
+    const details = node('p', 'frost-infra-details');
+    root.append(header, metrics, status, details);
     let device;
     update.addEventListener('click', () => openUpdateWarning(device, update));
     return { root, render(value) {
       device = value;
-      name.textContent = value.name;
+      const target = safeConsoleUrl(value.consoleUrl);
+      if (target) {
+        consoleLink.textContent = value.name;
+        consoleLink.href = target;
+        consoleLink.title = `Open ${value.name} console`;
+        name.replaceChildren(consoleLink);
+      } else {
+        name.textContent = value.name;
+      }
       kind.textContent = TYPES[value.type] || 'Device';
       glyph.textContent = value.type === 'dream-wall' ? '\u25a5' : '\u25a4';
       const now = Date.now();
@@ -131,18 +143,30 @@ export function createInfrastructureRenderer(container, formatUptime) {
       const label = `${value.name}: ${state === 'available' ? 'OS/firmware update available'
         : state === 'current' ? 'OS/firmware is current' : state === 'installing' ? 'Update in progress'
           : 'OS/firmware update status unknown'}${value.update?.latest ? ' (' + value.update.latest + ')' : ''}. `
-        + (value.consoleUrl ? 'Open device page with warning.' : 'Configure the console URL in Admin.');
+        + (target ? 'Open device page with warning.' : 'Configure the console URL in Admin.');
       update.title = label;
       update.setAttribute('aria-label', label);
-      update.disabled = !safeConsoleUrl(value.consoleUrl) || state === 'installing';
+      update.disabled = !target || state === 'installing';
+      const missing = [];
       for (const [key, field] of fields) {
         field.root.hidden = ['gpuPercent', 'gpuMemoryPercent'].includes(key) && value.type !== 'unraid';
         field.update(fresh ? value[key] : null, fresh ? value.checkedAt : null);
+        if (!field.root.hidden && field.root.dataset.available === 'false') {
+          missing.push(METRICS.find(([metric]) => metric === key)[1]);
+        }
       }
       uptime.textContent = fresh && typeof value.uptimeSeconds === 'number'
         ? formatUptime(value.uptimeSeconds) || '' : '';
       uptime.title = uptime.textContent ? 'Uptime' : '';
-      error.textContent = value.error || (!fresh ? 'Readings unavailable' : '') || value.updateError || '';
+      error.textContent = [value.error || (!fresh ? 'Readings unavailable' : ''), value.updateError].filter(Boolean).join(' ');
+      details.textContent = [
+        missing.length ? `Unavailable: ${missing.join(', ')}.` : '',
+        state === 'unknown' ? 'OS update status unknown.' : state === 'available' ? 'OS update available.'
+          : state === 'installing' ? 'OS update in progress.' : 'OS is current.',
+        updateFresh && value.update?.installed ? `Installed: ${value.update.installed}.` : '',
+        updateFresh && value.update?.latest ? `Latest: ${value.update.latest}.` : '',
+        target ? '' : 'Console link not configured. Set it in Admin > Widgets > Infrastructure.',
+      ].filter(Boolean).join(' ');
       root.title = value.checkedAt ? `Read ${new Date(value.checkedAt).toLocaleTimeString()}` : 'No current readings';
     } };
   }

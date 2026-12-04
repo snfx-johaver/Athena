@@ -3,7 +3,7 @@ const SOURCES = [['existing', 'Existing NAS telemetry'], ['unraid-api', 'Direct 
   ['synology-api', 'Direct Synology DSM API'], ['unifi-native', 'Existing native UniFi connection'],
   ['home-assistant', 'Existing Home Assistant entity mapping'], ['metrics-json', 'HTTPS metrics adapter']];
 const METRICS = [['cpuPercent', 'CPU (%)'], ['memoryPercent', 'Memory (%)'], ['diskPercent', 'Storage (%)'],
-  ['gpuPercent', 'GPU (%)'], ['gpuMemoryPercent', 'GPU memory (%)'], ['uptimeSeconds', 'Uptime (seconds)']];
+  ['gpuPercent', 'GPU (%)'], ['gpuMemoryPercent', 'GPU memory (%)'], ['uptimeSeconds', 'Uptime (seconds or boot timestamp)']];
 
 function element(tag, text, className) {
   const result = document.createElement(tag);
@@ -53,7 +53,7 @@ export async function mountInfrastructureAdmin(root, headers) {
     const source = field('source', 'Read connection', device.source || 'existing', SOURCES);
     const sourceHint = element('p', '', 'form-hint');
     fields.append(sourceHint);
-    const consoleUrl = field('consoleUrl', 'Device OS/firmware update page URL (optional)', device.consoleUrl, null, 'url');
+    const consoleUrl = field('consoleUrl', 'Device console / OS update page URL (optional)', device.consoleUrl, null, 'url');
     consoleUrl.placeholder = 'Direct NAS connections use their device origin if blank';
     field('apiUrl', 'HTTPS device origin / metrics adapter URL', device.apiUrl, null, 'url');
     field('username', 'DSM username', device.username);
@@ -91,7 +91,7 @@ export async function mountInfrastructureAdmin(root, headers) {
       finally { discover.disabled = false; }
     });
     field('updateEntity', 'OS/firmware update entity (Home Assistant, optional)', device.updateEntity);
-    const hint = element('p', 'Only map an OS/firmware update entity, not an app/package. Reads reuse the configured Home Assistant connection. Direct NAS APIs do not expose OS update availability here; map an entity or use a metrics adapter. Unknown never means up to date.', 'form-hint');
+    const hint = element('p', 'Optional Home Assistant sensors supplement or replace individual readings from any connection; leave unmapped fields blank. Only map an OS/firmware update entity, not an app/package. Reads reuse the configured Home Assistant connection. Direct NAS APIs do not expose OS update availability here; map an entity or use a metrics adapter. Unknown never means up to date.', 'form-hint');
     fields.append(hint);
     for (const [key, label] of METRICS) field('mapping.' + key, 'Home Assistant ' + label + ' entity', device.mapping?.[key]);
     const clear = field('clearCredentials', 'Clear saved credentials', '', null, 'checkbox');
@@ -102,14 +102,13 @@ export async function mountInfrastructureAdmin(root, headers) {
     function visibility() {
       const selected = source.value;
       sourceHint.textContent = {
-        existing: 'Uses the existing NAS telemetry and Home Assistant mappings; no credentials are needed here.',
+        existing: 'Uses the existing NAS telemetry. Optional explicit Home Assistant sensors supplement or replace individual readings; leave unmapped fields blank. No device credentials are needed here.',
         'unifi-native': 'Uses the UniFi connection already configured in Admin. Select the Dream Wall; its credentials stay there.',
         'home-assistant': 'Uses the existing Home Assistant telemetry connection. Map only the sensors for this device.',
       }[selected] || '';
       sourceHint.hidden = !sourceHint.textContent;
       for (const [key, input] of controls) {
-        const show = key.startsWith('mapping.') ? selected === 'home-assistant'
-          : key === 'apiUrl' ? ['unraid-api', 'synology-api', 'metrics-json'].includes(selected)
+        const show = key === 'apiUrl' ? ['unraid-api', 'synology-api', 'metrics-json'].includes(selected)
             : ['username', 'password'].includes(key) ? selected === 'synology-api'
               : key === 'token' ? ['unraid-api', 'metrics-json'].includes(selected)
                 : key === 'clearCredentials' ? ['unraid-api', 'synology-api', 'metrics-json'].includes(selected)

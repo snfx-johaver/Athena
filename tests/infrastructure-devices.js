@@ -196,12 +196,62 @@ test('Home Assistant OS evidence is independent from metrics, with disabled modu
   states.delete('update.nas_os');
   [result] = await service(devices, { readStates: async () => states }).snapshot();
   assert.equal(result.cpuPercent, 0, 'An unknown update does not erase resource readings');
-  assert.equal(result.error, '');
+  assert.match(result.error, /Mapped Home Assistant resources unavailable/);
   assert.equal(result.update.state, 'unknown');
   assert(result.updateError);
   [result] = await service(devices, { homeEnabled: () => false, readStates: async () => assert.fail('disabled module must not read') }).snapshot();
   assert.equal(result.cpuPercent, null);
   assert.equal(result.update.state, 'unknown');
+});
+
+test('existing NAS telemetry retains measured host fields and explicit HA supplements without erasing other resources', async () => {
+  const devices = configure([device({ source: 'existing', apiUrl: '', token: '',
+    mapping: { cpuPercent: 'sensor.nas_cpu', memoryPercent: 'sensor.nas_memory', uptimeSeconds: 'sensor.nas_boot' } })]);
+  const legacy = { unraid: { gpuPercent: 0, gpuMemoryPercent: 85, diskPercent: 17 } };
+  const states = new Map([
+    ['sensor.nas_cpu', { state: '4', attributes: { unit_of_measurement: '%' } }],
+    ['sensor.nas_memory', { state: '25', attributes: { unit_of_measurement: '%' } }],
+    ['sensor.nas_boot', { state: new Date(now - 3600000).toISOString(), attributes: { device_class: 'timestamp' } }],
+  ]);
+  const [result] = await service(devices, { readStates: async ids => {
+    assert.deepEqual(ids, Object.values(devices[0].mapping));
+    return states;
+  } }).snapshot(legacy);
+  assert.equal(result.cpuPercent, 4);
+  assert.equal(result.memoryPercent, 25);
+  assert.equal(result.uptimeSeconds, 3600);
+  assert.equal(result.gpuPercent, 0);
+  assert.equal(result.gpuMemoryPercent, 85);
+  assert.equal(result.diskPercent, 17);
+  assert.equal(result.error, '');
+  assert.equal(result.checkedAt, at);
+  const [direct] = await service(configure([device({ source: 'existing', apiUrl: '', token: '' })]))
+    .snapshot({ unraid: { cpuPercent: 3, memoryPercent: 20, uptimeSeconds: 100 } });
+  assert.equal(direct.cpuPercent, 3);
+  assert.equal(direct.memoryPercent, 20);
+  assert.equal(direct.uptimeSeconds, 100);
+  const [bootClass] = await service(devices, { readStates: async () => new Map([...states, ['sensor.nas_boot', {
+    state: new Date(now - 3600000).toISOString(), attributes: { device_class: 'uptime' },
+  }]]) }).snapshot(legacy);
+  assert.equal(bootClass.uptimeSeconds, 3600);
+  const [unmapped] = await service(configure([device({ source: 'existing', apiUrl: '', token: '' })])).snapshot(legacy);
+  assert.equal(unmapped.cpuPercent, null);
+  assert.equal(unmapped.memoryPercent, null);
+  assert.equal(unmapped.uptimeSeconds, null);
+  for (const extra of [
+    { readStates: async () => { throw Error('unavailable'); } },
+    { homeEnabled: () => false, readStates: async () => assert.fail('Disabled HA cannot be read') },
+    { readStates: async () => new Map([...states, ['sensor.nas_boot', {
+      state: new Date(now + 60000).toISOString(), attributes: { device_class: 'timestamp' },
+    }]]) },
+  ]) {
+    const [partial] = await service(devices, extra).snapshot(legacy);
+    assert.equal(partial.gpuMemoryPercent, 85);
+    assert.equal(partial.uptimeSeconds, null);
+    assert.equal(partial.checkedAt, at, 'A partial mapping failure must not hide valid independent readings');
+    assert.match(partial.error, /unavailable/);
+    assert.equal(partial.updateError, '', 'A metric read failure is not a failed OS update check');
+  }
 });
 
 test('Dream Wall reuses exact, complete native device evidence and excludes sensitive device fields', async () => {
@@ -222,6 +272,16 @@ test('Dream Wall reuses exact, complete native device evidence and excludes sens
   const [result] = await service(config, { callNative: async () => receipt }).snapshot();
   assert.equal(result.memoryPercent, 28);
   assert.equal(result.update.state, 'unknown', 'Network device versions do not prove UniFi OS update availability');
+  const [supplemented] = await service(configure([device({ type: 'dream-wall', source: 'unifi-native',
+    apiUrl: '', token: '', deviceId: id, mapping: { diskPercent: 'sensor.gateway_storage' } })]), {
+    callNative: async () => receipt,
+    readStates: async () => new Map([['sensor.gateway_storage', { state: '97.9', attributes: { unit_of_measurement: '%' } }]]),
+  }).snapshot();
+  assert.equal(supplemented.cpuPercent, 0);
+  assert.equal(supplemented.memoryPercent, 28);
+  assert.equal(supplemented.diskPercent, 97.9);
+  assert.equal(supplemented.uptimeSeconds, 123);
+  assert.equal(supplemented.error, '');
   for (const bad of [{}, { ...receipt, ok: false }, { ...receipt, toolName: 'other' }]) {
     assert.throws(() => nativeDevice(bad, id, now), /evidence/);
   }
@@ -290,6 +350,11 @@ test('device DOM preserves animated rings without history lines and warns before
     checkedAt: at, consoleUrl: 'https://nas.invalid/Tools/Update', update: { state: 'available', latest: '2', checkedAt: at } };
   render({ devices: [first] });
   assert.match(root.textContent, /ArchiveUnraid/);
+  const consoleLink = root.querySelector('.frost-infra-console');
+  assert.equal(consoleLink.href, first.consoleUrl);
+  assert.equal(consoleLink.target, '_blank');
+  assert.equal(consoleLink.rel, 'noopener noreferrer');
+  assert.match(root.querySelector('.frost-infra-details').textContent, /Unavailable: Memory, GPU, VRAM/);
   const ring = root.querySelector('[class="frost-infra-arc"]');
   assert.equal(ring.style.strokeDashoffset, '100');
   assert.equal(root.querySelector('.frost-infra-history'), null);
@@ -319,6 +384,16 @@ test('device DOM preserves animated rings without history lines and warns before
   assert.equal(update.disabled, true);
   assert.equal(update.dataset.state, 'unknown');
   assert.equal(root.querySelectorAll('.frost-infra-resource').filter(item => item.hidden).length, 2);
+  assert.equal(root.querySelector('.frost-infra-console'), null);
+  assert.match(root.querySelector('.frost-infra-details').textContent, /OS update status unknown/);
+  assert.match(root.querySelector('.frost-infra-details').textContent, /Console link not configured/);
+  render({ devices: [{ ...first, consoleUrl: 'javascript:alert(1)' }] });
+  assert.equal(root.querySelector('.frost-infra-console'), null);
+  render({ devices: [{ ...first, consoleUrl: 'https://replacement.invalid/', update: {
+    state: 'current', installed: '7.0', checkedAt: at,
+  } }] });
+  assert.equal(root.querySelector('.frost-infra-console').href, 'https://replacement.invalid/');
+  assert.match(root.querySelector('.frost-infra-details').textContent, /OS is current. Installed: 7.0/);
   render({ devices: [] });
   assert.match(root.textContent, /Add devices in Admin/);
   render({});
@@ -385,4 +460,8 @@ test('Admin setup identifies the existing UniFi connection without asking for de
   assert.equal(inputFor('DSM password (blank keeps saved)').hidden, true);
   assert.equal(inputFor('Unraid API key / adapter bearer token (blank keeps saved)').hidden, true);
   assert.equal(root.querySelectorAll('button').find(button => button.textContent === 'Find Dream Wall').hidden, false);
+  type.value = 'unraid';
+  type.fire('change');
+  assert.equal(inputFor('Home Assistant CPU (%) entity').hidden, false);
+  assert.match(root.textContent, /supplement or replace individual readings/);
 });
