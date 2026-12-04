@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.97.1](https://github.com/snfx-johaver/Athena/compare/v5.97.0...v5.97.1) (2026-12-04)
+
+
+### Fixed
+
+* **graph:** retain Explorer scene across Grid snapshots ([#530](https://github.com/snfx-johaver/Athena/issues/530)) ([a985ad8](https://github.com/snfx-johaver/Athena/commit/a985ad8537e3aea666511ffa7b009e206d4a1e6c))
+
 ## [5.97.0](https://github.com/snfx-johaver/Athena/compare/v5.96.0...v5.97.0) (2026-12-03)
 
 
