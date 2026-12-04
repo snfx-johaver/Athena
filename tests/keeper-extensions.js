@@ -291,6 +291,7 @@ async function main() {
     await enrichmentControls(pool);
     await discoveryControls(pool);
     await pagingControls(pool);
+    await require('./helpers/keeper-visibility-controls').runKeeperVisibilityControls(pool);
     console.log('Keeper enrichment: durable bounded checkpoints, source failures, repeated patterns, linked episodes/process candidates, immutable retirement and read-time source guards passed.');
     console.log('Keeper pagination: 1201 entities/1201 relationships, finite batches and failed-checkpoint rollback passed with instrumented AGE writes, not engine acceptance.');
   } finally {
