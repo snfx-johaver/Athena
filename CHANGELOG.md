@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.97.4](https://github.com/snfx-johaver/Athena/compare/v5.97.3...v5.97.4) (2026-12-04)
+
+
+### Fixed
+
+* **grid:** expire historical Loki container discoveries ([#533](https://github.com/snfx-johaver/Athena/issues/533)) ([876dd19](https://github.com/snfx-johaver/Athena/commit/876dd19965fc76b3d214a7fdf1da1040515cda6b))
+
 ## [5.97.3](https://github.com/snfx-johaver/Athena/compare/v5.97.2...v5.97.3) (2026-12-04)
 
 
