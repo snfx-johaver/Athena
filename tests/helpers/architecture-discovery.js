@@ -47,14 +47,17 @@ module.exports = async function architectureDiscoveryContracts() {
     await config.initialize();
     const original = structuredClone(stored);
     assert.deepEqual(knowledgeDiscoverySettings(), { enabled: true,
-      sources: { configuration: true, communications: true, events: true, content: true }, batchSize: 100, minSupport: 3, backgroundAI: 'auto' });
+      sources: { configuration: true, communications: true, events: true, content: true }, batchSize: 100, minSupport: 3, backgroundAI: 'off' });
     await config.save({ knowledgeDiscovery: { enabled: false, sources: { communications: false }, batchSize: 25, minSupport: 4 } }, 'fixture');
     await config.save({ knowledgeDiscovery: { enabled: true } }, 'fixture');
     assert.deepEqual((await config.read()).knowledgeDiscovery, { enabled: true,
-      sources: { configuration: true, communications: false, events: true, content: true }, batchSize: 25, minSupport: 4, backgroundAI: 'auto' });
+      sources: { configuration: true, communications: false, events: true, content: true }, batchSize: 25, minSupport: 4, backgroundAI: 'off' });
     assert.deepEqual(stored.instance, original.instance);
     assert.deepEqual(stored.discovery, original.discovery);
     assert.deepEqual(stored.endpoints, original.endpoints);
+    await config.save({ knowledgeDiscovery: { backgroundAI: 'auto' } }, 'fixture');
+    await config.save({ knowledgeDiscovery: { batchSize: 50 } }, 'fixture');
+    assert.equal((await config.read()).knowledgeDiscovery.backgroundAI, 'auto', 'an explicit saved Auto choice is not reset by unrelated edits');
     const beforeInvalid = structuredClone(stored);
     for (const invalid of [null, [], { enabled: 'true' }, { enabled: null }, { sources: null },
       { sources: { communications: 1 } }, { sources: { unknown: true } }, { batchSize: 24 }, { batchSize: 251 },

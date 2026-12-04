@@ -19,12 +19,15 @@ async function main() {
   const query = (sql, params) => params === undefined ? db.exec(sql).then(rows => rows.at(-1)) : db.query(sql, params);
   const pool = { query, connect: async () => ({ query, release() {} }) };
   const owner = 'private', corpusOwner = 'communication:deployment', errors = [];
-  let busy = false, semanticAvailable = true, semanticEngine = 'pgvector', discoverySettings = {};
-  const binding = { agentId: 'main', sessionKey: 'fixture', runId: randomUUID() };
+  let busy = false, semanticAvailable = true, semanticEngine = 'pgvector', discoverySettings = { backgroundAI: 'auto' };
+  let afterSemanticSearch = () => {};
+  let binding = { agentId: 'main', sessionKey: 'fixture', runId: randomUUID() };
   const extensions = {
     search: async () => {
       if (!semanticAvailable) throw new Error('fixture embedding provider unavailable');
-      return { engine: semanticEngine, results: (await query("SELECT id AS entity_id FROM keeper.entities WHERE owner=$1 AND name IN ('Project Beacon','Relay') LIMIT 3", [owner])).rows };
+      const results = (await query("SELECT id AS entity_id FROM keeper.entities WHERE owner=$1 AND name IN ('Project Beacon','Relay') LIMIT 3", [owner])).rows;
+      afterSemanticSearch();
+      return { engine: semanticEngine, results };
     },
     index: async (_owner, input) => ({ indexed: input.observation_ids.length }),
   };
@@ -40,6 +43,18 @@ async function main() {
       uncertainty: '', contradiction_status: 'none', ...extra };
   }
   try {
+    let inertCalls = 0;
+    const forbiddenWhileOff = async () => { inertCalls++; throw new Error('Off must not access the source/database/native/semantic work path'); };
+    const inertDependencies = { pool: { query: forbiddenWhileOff, connect: forbiddenWhileOff },
+      extensions: { search: forbiddenWhileOff, index: forbiddenWhileOff },
+      isInteractiveBusy: forbiddenWhileOff, onError: forbiddenWhileOff };
+    for (const disabled of [{}, { backgroundAI: 'off' }, { enabled: false, backgroundAI: 'auto' }]) {
+      const staged = createKeeperContentDiscovery({ ...inertDependencies, readSettings: () => disabled });
+      assert.equal((await staged.prepare(owner)).status, 'disabled');
+      assert.equal((await staged.next(owner, binding)).status, 'disabled');
+      await assert.rejects(staged.complete(owner, binding, { lease_id: randomUUID(), candidates: [] }), /discovery disabled/);
+    }
+    assert.equal(inertCalls, 0, 'missing/Off/paused settings produce no content work or identity/context growth');
     await applyKeeperMigration(pool);
     await corpus.ensureSchema();
     const repository = createKeeperRepository(pool);
@@ -109,9 +124,12 @@ async function main() {
     assert.equal((await service.next(owner, binding)).reason, 'semantic_matching_unavailable');
     assert.equal((await service.status(owner)).pending_candidates, 6, 'model/provider failure preserves the deterministic queue');
     semanticAvailable = true;
+    assert.equal((await service.next(owner, binding)).reason, 'native_batch_finished', 'a failed run cannot claim another batch');
+    binding = { ...binding, runId: randomUUID() };
     semanticEngine = 'unavailable';
     assert.equal((await service.next(owner, binding)).reason, 'semantic_matching_unavailable', 'success-shaped non-pgvector retrieval is rejected');
     semanticEngine = 'pgvector';
+    binding = { ...binding, runId: randomUUID() };
     let completed = 0;
     for (;;) {
       const batch = await service.next(owner, binding);
@@ -125,12 +143,22 @@ async function main() {
         subject: { kind: 'project', label: 'Project Beacon', existing_entity_id: existing[0].id },
         object: { kind: 'service', label: 'Relay', existing_entity_id: existing[1].id },
       })) };
+      discoverySettings = { backgroundAI: 'off' };
+      const beforePause = await query('SELECT count(*)::int AS count FROM keeper.content_candidates WHERE owner=$1', [owner]);
+      assert.equal((await service.prepare(owner)).reason, 'background_ai_off');
+      assert.equal((await service.next(owner, binding)).status, 'disabled');
+      await assert.rejects(service.complete(owner, binding, payload), /discovery disabled/);
+      assert.deepEqual(await query('SELECT count(*)::int AS count FROM keeper.content_candidates WHERE owner=$1', [owner]), beforePause,
+        'Off during an active lease cannot promote knowledge; the receipt and lease remain untouched');
+      discoverySettings = { backgroundAI: 'auto' };
       const receipt = await service.complete(owner, binding, payload);
       assert.equal(receipt.status, 'complete');
       assert.equal(receipt.semantic_index, 'indexed');
       assert.deepEqual(await service.complete(owner, binding, payload), receipt, 'exact lease replay is idempotent');
+      assert.equal((await service.next(owner, binding)).reason, 'native_batch_finished', 'one native run cannot drain multiple batches');
       completed += receipt.evaluated;
       assert(!JSON.stringify(batch).includes('Obsolete quoted'), 'quoted mail history is not repeatedly analyzed');
+      binding = { ...binding, runId: randomUUID() };
     }
     assert.equal(completed, 6);
     const entities = (await repository.listEntities(owner, { query: 'Project Beacon' })).filter(row => row.kind === 'project');
@@ -199,6 +227,7 @@ async function main() {
           record_id: row.record_id, at: row.source_at })) };
       });
       await service.complete(owner, binding, { lease_id: batch.lease_id, candidates });
+      binding = { ...binding, runId: randomUUID() };
     }
     const process = (await query("SELECT candidate,promoted FROM keeper.content_candidates WHERE candidate->>'type'='process'")).rows;
     assert.equal(process.length, 1, 'three disjoint explicit episodes form one process candidate');
@@ -212,6 +241,7 @@ async function main() {
     await query("UPDATE knowledge_documents SET content='Project Beacon deadline changed; source revision is now different.' WHERE id=$1", [changing]);
     await assert.rejects(service.complete(owner, binding, { lease_id: stale.lease_id, candidates: [] }), /source changed/);
     assert.equal((await service.prepare(owner)).evaluated, 1);
+    binding = { ...binding, runId: randomUUID() };
     const changed = await service.next(owner, binding);
     assert.equal((await service.complete(owner, binding, { lease_id: changed.lease_id, candidates: [] })).no_useful_durable_knowledge, true);
     await config.bindContentChats(false, 'alice');
@@ -228,7 +258,14 @@ async function main() {
     assert.equal(job.enabled, false);
     assert(job.nativeArguments.includes('--agent') && job.nativeArguments.includes('main'));
     assert(!/qwen|llama|ollama\//.test(job.nativeArguments.at(-1)));
-    discoverySettings = { backgroundAI: 'off' };
+    await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain)
+      VALUES($1,'openclaw','paused-handoff',$2,'Fixture paused handoff','private')`, [randomUUID(), sentence]);
+    assert.equal((await service.prepare(owner)).evaluated, 1);
+    binding = { ...binding, runId: randomUUID() };
+    afterSemanticSearch = () => { discoverySettings = { backgroundAI: 'off' }; };
+    const pausedHandoff = await service.next(owner, binding);
+    assert.equal(pausedHandoff.status, 'disabled', 'turning Off during matching blocks content handoff');
+    assert.equal(pausedHandoff.records, undefined);
     assert.equal((await service.next(owner, binding)).status, 'disabled');
     assert.equal(errors.length, 2);
     console.log('Content discovery: retained WhatsApp/email/Signal, owner-bound Frost, private documents, exact contact resolution, low-value rejection, bounded pgvector/native handoff, reinforcement, meaningful recurrence, idempotency, inference and live authority controls passed.');

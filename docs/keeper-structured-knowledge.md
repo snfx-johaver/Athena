@@ -412,7 +412,7 @@ protected `GET`/`PUT /api/admin/architecture/config` mechanism. The
 `knowledgeDiscovery` object contains `enabled` (default true),
 `sources: {configuration, communications, events, content}` (boolean switches,
 default true), `batchSize` (25-250, default 100), `minSupport` (3-20, default 3),
-and `backgroundAI` (`auto` or `off`, default `auto`).
+and `backgroundAI` (`auto` or `off`, default `off`).
 Partial settings updates preserve omitted switches and unrelated Architecture
 settings. Disabling discovery or excluding a source stops its reads and preserves
 accepted canonical knowledge; it does not purge it or bypass current access checks.
@@ -465,7 +465,15 @@ omit unmeasured discovery counts: clients must show unknown, not a fabricated ze
 
 #### Bounded content intelligence
 
-The same five-minute reconciliation cycle prepares at most `batchSize` new or
+Only explicit `backgroundAI: "auto"` enables content processing. Missing/Off
+settings stop preparation before source, identity, queue or semantic access.
+They also reject native leasing/completion; no content candidates are promoted
+while Off. Existing metadata/identity reconciliation and previously accepted
+knowledge are unchanged. An explicitly saved Auto setting is preserved, not
+silently reset during upgrades; staging must inspect and set it Off.
+
+The same five-minute reconciliation cycle, when content Auto is enabled,
+prepares at most `batchSize` new or
 changed record versions. Server-owned adapters recheck connected source,
 retention, private authority and explicit chat binding. Fingerprints detect
 changes; the durable queue contains locators, not bodies. English/Dutch durable
@@ -481,6 +489,9 @@ offers at most eight exactly resolved participants. Existing pgvector matching
 must succeed before evidence is handed to the native model; unavailable semantic
 matching leaves work pending, with an explicit failure reason. Three abandoned
 or failed leases stop automatic attempts; Admin can retry failed work.
+One durable run-bound receipt prevents the same native run from claiming a
+second batch after success, matching failure or lease expiry. Repeating an
+active lease in its original run is bounded to that same batch.
 
 The native extraction contract allows an empty result. Completion accepts at
 most twelve structured candidates/16 KiB, from the same main/session/run lease.
@@ -525,8 +536,11 @@ the authenticated administrator's session supplies the account. No owner overrid
 is accepted. Binding revisions invalidate prior evidence on revocation/rebinding.
 `PUT .../discovery/retry` and `PUT .../discovery/reconcile` accept `{}` and use
 the existing queue/reconciliation service. All mutations require CSRF.
-Active interactive chat/task work delays new batches and completion; this is
-between-batch yielding, not preemption of an in-flight native model call.
+Active interactive chat/task work delays new batches and completion; Off and
+interactive state are rechecked after semantic matching before handing back
+content. This is between-stage yielding, not cancellation or preemption of
+an in-flight provider/native model call. Turning Off leaves current leases and
+accepted canonical history intact.
 
 Source deletion, expiry, content changes and grant withdrawal hide unsupported
 canonical/semantic/graph evidence before projection refresh. Aggregated revisions
