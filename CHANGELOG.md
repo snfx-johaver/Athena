@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.99.1](https://github.com/snfx-johaver/Athena/compare/v5.99.0...v5.99.1) (2026-12-04)
+
+
+### Fixed
+
+* **frost:** pause offscreen Curator Galaxy rendering ([#544](https://github.com/snfx-johaver/Athena/issues/544)) ([b831a89](https://github.com/snfx-johaver/Athena/commit/b831a89828402a9de34c6143384edc1c1020076d))
+
 ## [5.99.0](https://github.com/snfx-johaver/Athena/compare/v5.98.1...v5.99.0) (2026-12-04)
 
 
