@@ -230,6 +230,10 @@ test('existing NAS telemetry retains measured host fields and explicit HA supple
   assert.equal(direct.cpuPercent, 3);
   assert.equal(direct.memoryPercent, 20);
   assert.equal(direct.uptimeSeconds, 100);
+  const [bootClass] = await service(devices, { readStates: async () => new Map([...states, ['sensor.nas_boot', {
+    state: new Date(now - 3600000).toISOString(), attributes: { device_class: 'uptime' },
+  }]]) }).snapshot(legacy);
+  assert.equal(bootClass.uptimeSeconds, 3600);
   const [unmapped] = await service(configure([device({ source: 'existing', apiUrl: '', token: '' })])).snapshot(legacy);
   assert.equal(unmapped.cpuPercent, null);
   assert.equal(unmapped.memoryPercent, null);
@@ -268,6 +272,16 @@ test('Dream Wall reuses exact, complete native device evidence and excludes sens
   const [result] = await service(config, { callNative: async () => receipt }).snapshot();
   assert.equal(result.memoryPercent, 28);
   assert.equal(result.update.state, 'unknown', 'Network device versions do not prove UniFi OS update availability');
+  const [supplemented] = await service(configure([device({ type: 'dream-wall', source: 'unifi-native',
+    apiUrl: '', token: '', deviceId: id, mapping: { diskPercent: 'sensor.gateway_storage' } })]), {
+    callNative: async () => receipt,
+    readStates: async () => new Map([['sensor.gateway_storage', { state: '97.9', attributes: { unit_of_measurement: '%' } }]]),
+  }).snapshot();
+  assert.equal(supplemented.cpuPercent, 0);
+  assert.equal(supplemented.memoryPercent, 28);
+  assert.equal(supplemented.diskPercent, 97.9);
+  assert.equal(supplemented.uptimeSeconds, 123);
+  assert.equal(supplemented.error, '');
   for (const bad of [{}, { ...receipt, ok: false }, { ...receipt, toolName: 'other' }]) {
     assert.throws(() => nativeDevice(bad, id, now), /evidence/);
   }

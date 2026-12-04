@@ -91,7 +91,7 @@ export async function mountInfrastructureAdmin(root, headers) {
       finally { discover.disabled = false; }
     });
     field('updateEntity', 'OS/firmware update entity (Home Assistant, optional)', device.updateEntity);
-    const hint = element('p', 'Only map an OS/firmware update entity, not an app/package. Reads reuse the configured Home Assistant connection. Direct NAS APIs do not expose OS update availability here; map an entity or use a metrics adapter. Unknown never means up to date.', 'form-hint');
+    const hint = element('p', 'Optional Home Assistant sensors supplement or replace individual readings from any connection; leave unmapped fields blank. Only map an OS/firmware update entity, not an app/package. Reads reuse the configured Home Assistant connection. Direct NAS APIs do not expose OS update availability here; map an entity or use a metrics adapter. Unknown never means up to date.', 'form-hint');
     fields.append(hint);
     for (const [key, label] of METRICS) field('mapping.' + key, 'Home Assistant ' + label + ' entity', device.mapping?.[key]);
     const clear = field('clearCredentials', 'Clear saved credentials', '', null, 'checkbox');
@@ -108,8 +108,7 @@ export async function mountInfrastructureAdmin(root, headers) {
       }[selected] || '';
       sourceHint.hidden = !sourceHint.textContent;
       for (const [key, input] of controls) {
-        const show = key.startsWith('mapping.') ? ['existing', 'home-assistant'].includes(selected)
-          : key === 'apiUrl' ? ['unraid-api', 'synology-api', 'metrics-json'].includes(selected)
+        const show = key === 'apiUrl' ? ['unraid-api', 'synology-api', 'metrics-json'].includes(selected)
             : ['username', 'password'].includes(key) ? selected === 'synology-api'
               : key === 'token' ? ['unraid-api', 'metrics-json'].includes(selected)
                 : key === 'clearCredentials' ? ['unraid-api', 'synology-api', 'metrics-json'].includes(selected)
