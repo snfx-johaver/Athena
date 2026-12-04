@@ -128,7 +128,7 @@ export function createHistoryView(options = {}) {
     node('pre', r.body ?? r.text ?? '', reading);
     if (r.metadata?.messageType) node('p', 'Native message type: ' + r.metadata.messageType, reading);
     for (const media of r.metadata?.media || []) {
-      node('p', `Media metadata: ${media.type}${media.mimeType ? ' (' + media.mimeType + ')' : ''}`
+      node('p', `Media metadata: ${media.type || media.availability || 'unknown'}${media.mimeType ? ' (' + media.mimeType + ')' : ''}`
         + `${media.sizeBytes !== undefined ? ' - ' + media.sizeBytes + ' bytes' : ''}; no media bytes stored`, reading);
     }
     if (r.metadata?.lifecycle?.status) {
@@ -177,7 +177,7 @@ export function createHistoryView(options = {}) {
     const selected = sourceSelect.value;
     sourceSelect.replaceChildren(all); sourceRows.replaceChildren();
     for (const source of result.sources) {
-      const archive = source.archive?.kind === 'whatsapp-backup';
+      const archive = ['whatsapp-backup', 'signal-backup'].includes(source.archive?.kind);
       const foreverMessage = source.type === 'whatsapp' && source.config.retentionDays === null;
       const option = node('option', source.label, sourceSelect); option.value = source.id;
       const row = node('article', undefined, sourceRows);
@@ -189,7 +189,10 @@ export function createHistoryView(options = {}) {
       node('p', `Method: ${source.capabilities.method}; last successful sync: ${source.lastSuccess || 'never'}; observed timestamps: ${source.earliest || 'unknown'} to ${source.latest || 'unknown'}`, row);
       node('p', `${source.implementation}${source.version ? ' ' + source.version : ''}. ` + source.sync.map(s => s.status + (s.errorCode ? ': ' + s.errorCode : '')).join('; '), row);
       if (source.connectorLimitation) node('p', source.connectorLimitation, row);
-      if (archive) node('p', `Archive collection: ${source.archive.collectionId}; local retention: Forever; provider expiry/status: metadata only; account identity: unknown; capture time: ${source.archive.backupAsOf || 'unknown'}.`, row);
+      if (archive) node('p', `Archive collection: ${source.archive.collectionId}; `
+        + (foreverMessage ? 'local retention: Forever; provider expiry/status: metadata only; '
+          : `local retention: ${source.config.retentionDays} days; conservative Signal expiry applies; `)
+        + `account identity: unknown; capture time: ${source.archive.backupAsOf || 'unknown'}.`, row);
       const settings = node('details', undefined, row); node('summary', 'Acquisition settings', settings);
       if (source.type === 'email') node('p', 'Email cache period is configured in Admin > Communication > Email cache.', settings);
       const since = input('Acquire from', 'date', settings);
@@ -217,7 +220,8 @@ export function createHistoryView(options = {}) {
       };
       if (archive) {
         node('p', 'Import is a separate, explicit snapshot operation. No live-account equivalence or complete account history is claimed.', settings);
-        button(source.enabled ? 'Pause archive import' : 'Enable Forever archive', () => save(!source.enabled), settings);
+        button(source.enabled ? 'Pause archive import' : foreverMessage ? 'Enable Forever archive' : 'Enable Signal archive',
+          () => save(!source.enabled), settings);
       } else {
         if (foreverMessage) node('p', 'Local message retention defaults to Forever. Provider expiry remains metadata; source enablement and existing account authorization are unchanged.', settings);
         button('Save and resume', () => save(true), settings);
@@ -228,7 +232,7 @@ export function createHistoryView(options = {}) {
         notice.textContent = `${sync.count} record(s) processed; ${sync.caughtUp ? 'polling' : 'more batches pending'}. Coverage is partial.`;
         await loadSources();
       }, settings);
-      else node('p', 'Connector-dependent: administrator qualification and an authorized push adapter are required. No historical access or expiry semantics are inferred.', settings);
+      else if (!archive) node('p', 'Connector-dependent: administrator qualification and an authorized push adapter are required. No historical access or expiry semantics are inferred.', settings);
       button('Delete local retained content and disconnect corpus', async () => {
         const confirm = options.confirm || (message => window.confirm(message));
         if (!confirm('Delete this source\'s locally retained content and stop corpus acquisition? Provider data is unchanged.')) return;

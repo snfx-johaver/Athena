@@ -8,6 +8,119 @@ const { createCommunicationCorpusRepository } = require('../lib/communicationCor
 const { createCommunicationCorpus, OWNER } = require('../lib/communicationCorpus');
 const { createMailProviders, PERSONAL_TENANT } = require('../lib/communicationMailProviders');
 const connectorModule = require('../lib/communicationMessagingConnector.cjs');
+const { normalizeSignalSnapshotRecord } = require('../lib/communicationSignalSnapshot.cjs');
+
+const signalManifest = count => ({ schema: connectorModule.SNAPSHOT_SCHEMA, type: 'manifest', channel: 'signal',
+  accountId: 'signal-fixture', snapshotSha256: 'a'.repeat(64), backupAsOf: null, backupAsOfEvidence: 'unknown',
+  exportObservedAt: '2026-01-02T00:00:00.000Z', coverage: { recordCount: count, accountComplete: false,
+    messageTimestampStart: '2023-02-01T12:00:00.000Z', messageTimestampEnd: '2023-02-01T12:00:00.000Z' } });
+const decodedSignal = (rowId, rest = {}) => ({ schema: 'athena.signal.decoded.v2', rowId,
+  chat: { id: 'chat-1', type: 'direct' }, author: { recipientId: 'recipient-1',
+    aci: 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', phone: '+1 (555) 555-0123' },
+  direction: 'incoming', sentAtMs: Date.parse('2023-02-01T12:00:00Z'), kind: 'standard', text: 'Synthetic Signal body',
+  editedAtMs: null, retention: { known: true, disappearing: false, expiresAtMs: null, viewOnce: false },
+  attachments: [], ...rest });
+
+test('Signal decoded v2 normalization is deterministic, exact-alias-only and fails closed on lifecycle uncertainty', () => {
+  const manifest = signalManifest(1);
+  const input = decodedSignal('row-1', { editedAtMs: Date.parse('2023-02-02T12:00:00Z'),
+    attachments: [{ availability: 'authenticated-local' }, { availability: 'missing' }, { availability: 'key-unavailable' }] });
+  const result = normalizeSignalSnapshotRecord(input, manifest);
+  assert.deepEqual(normalizeSignalSnapshotRecord(structuredClone(input), manifest), result);
+  const otherSnapshot = normalizeSignalSnapshotRecord(input, { ...manifest, snapshotSha256: 'b'.repeat(64) }).record;
+  assert.notEqual(otherSnapshot.externalId, result.record.externalId);
+  assert.notEqual(otherSnapshot.conversation.externalId, result.record.conversation.externalId,
+    'backup-local chat IDs must not conflate conversations from different snapshots');
+  assert.equal(result.record.provenance.providerMessageId, undefined);
+  assert.equal(result.record.revision, String(input.editedAtMs));
+  assert.equal(result.record.provenance.editHistoryObserved, null);
+  const editedUnknownTime = normalizeSignalSnapshotRecord(decodedSignal('edited', { editHistoryObserved: true }), manifest).record;
+  assert.equal(editedUnknownTime.provenance.editHistoryObserved, true);
+  assert.equal(editedUnknownTime.provenance.editedAtMs, null);
+  assert.equal(editedUnknownTime.revision, undefined, 'observed revisions do not invent a comparable edit timestamp');
+  assert.equal(result.record.timestamp, new Date(input.sentAtMs).toISOString());
+  assert.deepEqual(result.record.provenance.authorAliases, ['aci:aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', '+15555550123']);
+  assert.deepEqual(result.record.attachments, []);
+  for (const type of ['direct', 'group', 'self']) for (const direction of ['incoming', 'outgoing', 'unknown']) {
+    const row = normalizeSignalSnapshotRecord(decodedSignal('row', { chat: { id: 'chat', type }, direction,
+      author: { recipientId: 'unknown', aci: null, phone: null } }), manifest).record;
+    assert.equal(row.conversation.type, type);
+    assert.equal(row.provenance.identityStatus, 'UNKNOWN');
+    assert.deepEqual(row.participants, []);
+  }
+  for (const [rest, reason] of [
+    [{ kind: 'remoteDeleted' }, 'remote-deleted'],
+    [{ retention: { ...input.retention, viewOnce: true } }, 'view-once'],
+    [{ retention: { known: false, disappearing: null, expiresAtMs: null, viewOnce: null } }, 'retention-unknown'],
+    [{ retention: { ...input.retention, disappearing: true } }, 'retention-unknown'],
+    [{ retention: { ...input.retention, disappearing: true, expiresAtMs: input.sentAtMs + 1000 } }, 'expired'],
+  ]) assert.deepEqual(normalizeSignalSnapshotRecord(decodedSignal('unsafe', rest), manifest), { withheld: reason });
+  for (const rest of [
+    { author: { ...input.author, phone: '5555550123' } },
+    { author: { ...input.author, name: 'Same display name' } }, { rowId: '' },
+    { retention: {} }, { retention: { ...input.retention, disappearing: undefined } },
+    { sentAtMs: '1675252800000' }, { attachments: [{ availability: 'missing', path: 'private' }] },
+    { editedAtMs: input.sentAtMs - 1 },
+    { editHistoryObserved: 'yes' },
+  ]) assert.throws(() => normalizeSignalSnapshotRecord(decodedSignal('bad', rest), manifest),
+    error => error.code?.startsWith('connector-invalid-signal-'));
+  for (const change of [
+    row => { row.text = 1; }, row => { row.provenance.providerMessageId = 'invented'; },
+    row => { row.retentionKnown = false; }, row => { row.provenance.providerRetention.viewOnce = true; },
+    row => { row.provenance.authorAliases = [null]; }, row => { row.externalId = 'live-provider-id'; },
+    row => { row.metadata.media[0].path = 'private'; }, row => { row.deleted = true; },
+    row => { row.provenance.providerRetention.expiresAt = '2020-01-01T00:00:00.000Z'; },
+  ]) {
+    const row = structuredClone(result.record); change(row);
+    assert.throws(() => connectorModule.validateSnapshotRecord(row, manifest),
+      { code: 'connector-invalid-signal-snapshot-record' });
+  }
+});
+
+test('Signal streaming bounds bytes, rejects malformed input and resumes a confirmed prefix without plaintext state', async () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const { Readable } = require('node:stream');
+  const { importSignalStream, decodedLines } = require('../scripts/import-messaging-corpus.cjs');
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-signal-stream-'));
+  try {
+    const config = { mode: 'signal-backup-archive', channel: 'signal', accountId: 'signal-fixture',
+      sourceId: randomUUID(), endpoint: 'https://fixture.invalid/api/communication/native/corpus',
+      stateFile: path.join(root, 'state.json') };
+    const manifest = signalManifest(6);
+    const rows = Array.from({ length: 6 }, (_, i) => decodedSignal(String(i), { text: 'x'.repeat(200000) }));
+    let interrupt = true;
+    const batches = [];
+    const connector = { authorized: async () => {}, sendArchive: async (_manifest, records, checkpoint, complete) => {
+      if (interrupt && complete) { interrupt = false; throw new Error('connector-interrupted'); }
+      assert(Buffer.byteLength(JSON.stringify(records)) <= connectorModule.MAX_BYTES);
+      records.forEach(record => connectorModule.validateSnapshotRecord(record, manifest));
+      batches.push({ records: records.map(record => record.externalId), checkpoint, complete });
+    } };
+    async function* objects(values = rows) { yield manifest; yield* values; }
+    await assert.rejects(importSignalStream(config, objects(), { connector }), /connector-interrupted/);
+    assert.equal(batches.length, 1); assert.equal(batches[0].records.length, 5);
+    const state = JSON.parse(fs.readFileSync(config.stateFile, 'utf8'));
+    assert.equal(state.offset, 5); assert.equal(state.complete, false);
+    const result = await importSignalStream(config, objects(), { connector });
+    assert.equal(result.accepted, 6);
+    assert.equal(batches.length, 2); assert.equal(batches[1].records.length, 1);
+    assert.equal(batches[1].complete, true);
+    assert.equal(fs.readdirSync(root).length, 1, 'only a content-free checkpoint is written');
+    await assert.rejects(decodedLines(Readable.from([Buffer.alloc(connectorModule.MAX_BYTES + 1, 120)])).next(),
+      /connector-line-too-large/);
+    await assert.rejects(decodedLines(Readable.from([Buffer.from([0xc3]), Buffer.from([0x28, 10])])).next(),
+      { code: 'ERR_ENCODING_INVALID_ENCODED_DATA' });
+    const broken = structuredClone(rows); broken[0].retention = {};
+    await assert.rejects(importSignalStream(config, objects(broken), { connector }),
+      { code: 'connector-invalid-signal-decoded-record' });
+    assert.equal(fs.existsSync(config.stateFile + '.lock'), false);
+    async function* failedDecoder() { yield manifest; yield* rows; throw new Error('connector-decoder-unconfirmed'); }
+    const failedConfig = { ...config, stateFile: path.join(root, 'failed-state.json') };
+    await assert.rejects(importSignalStream(failedConfig, failedDecoder(), { connector }), /connector-decoder-unconfirmed/);
+    assert.equal(JSON.parse(fs.readFileSync(failedConfig.stateFile, 'utf8')).complete, false,
+      'emitting the declared count does not make a failed decoder successful');
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
 
 async function fixture(work) {
   const db = new PGlite();
@@ -32,6 +145,125 @@ const message = (id, rest = {}) => ({ externalId: id, timestamp: '2023-02-01T12:
   conversation: { externalId: 'thread-1' },
   participants: [{ identity: 'Niels@Example.Test', role: 'sender' }, { identity: 'me@example.test', role: 'recipient' }],
   attachments: [{ id: 'attachment-1', name: 'notes.pdf', size: 12, contentType: 'application/pdf' }], ...rest });
+
+test('Signal streaming archive enforces source authority, resumes lost receipts, excludes unsafe content and preserves tombstones', async () => {
+  await fixture(async r => {
+    const fs = require('node:fs'), path = require('node:path');
+    const { importSignalStream, decodedLines } = require('../scripts/import-messaging-corpus.cjs');
+    const { Readable } = require('node:stream');
+    const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'athena-signal-archive-'));
+    try {
+      const corpus = createCommunicationCorpus({ repository: r, accounts: { list: async () => [] } });
+      await assert.rejects(corpus.execute(OWNER, { operation: 'create-signal-archive', collectionId: 'signal-fixture' },
+        { native: true }), { code: 'corpus-administrator-required' });
+      const archive = await corpus.execute(OWNER, { operation: 'create-signal-archive', collectionId: 'signal-fixture' },
+        { writable: true });
+      assert.equal(archive.enabled, false);
+      assert.equal(archive.type, 'signal');
+      assert.equal(archive.archive.kind, 'signal-backup');
+      assert.equal(archive.archive.retention, 'CONSERVATIVE');
+      assert.equal(archive.archive.accountIdentity, 'UNKNOWN');
+      assert.equal(archive.available, 'UNKNOWN');
+      assert.equal(archive.capabilities.liveRead, false);
+      const config = { mode: 'signal-backup-archive', channel: 'signal', accountId: 'signal-fixture',
+        sourceId: archive.id, tokenFile: path.join(root, 'token'), spool: path.join(root, 'spool'),
+        endpoint: 'https://fixture.invalid/api/communication/native/corpus', file: '-',
+        stateFile: path.join(root, 'state.json') };
+      fs.writeFileSync(config.tokenFile, 'x'.repeat(43));
+      const rows = Array.from({ length: 251 }, (_, i) => decodedSignal(String(i), {
+        chat: { id: 'chat-' + i % 3, type: ['direct', 'group', 'self'][i % 3] },
+        direction: ['incoming', 'outgoing', 'unknown'][i % 3],
+        ...(i === 1 ? { kind: 'system', text: '' } : i === 2 ? { kind: 'poll', text: '' } : {}),
+        ...(i === 3 ? { author: { recipientId: 'unknown', aci: null, phone: null } } : {}),
+        ...(i === 4 ? { retention: { known: true, disappearing: true, viewOnce: false,
+          expiresAtMs: Date.parse('2099-01-01T00:00:00Z') } } : {}),
+      }));
+      rows.push(structuredClone(rows[0]), decodedSignal('deleted', { kind: 'remoteDeleted' }),
+        decodedSignal('view-once', { retention: { known: true, disappearing: false, expiresAtMs: null, viewOnce: true } }),
+        decodedSignal('unknown', { retention: { known: false, disappearing: null, expiresAtMs: null, viewOnce: null } }),
+        decodedSignal('expired', { retention: { known: true, disappearing: true,
+          expiresAtMs: Date.parse('2023-02-02T00:00:00Z'), viewOnce: false } }));
+      const manifest = signalManifest(rows.length);
+      const stream = (values = rows) => decodedLines(Readable.from(
+        [manifest, ...values].map(row => Buffer.from(JSON.stringify(row) + '\n'))));
+      const requests = [];
+      let loseReceipt = true;
+      const connector = connectorModule.createConnector(config, { fetchImpl: async (_url, init) => {
+        const request = JSON.parse(init.body);
+        const result = await corpus.execute(OWNER, request, { native: true });
+        requests.push(request);
+        if (request.input?.records.length && loseReceipt) {
+          loseReceipt = false; throw new Error('connector-lost-receipt');
+        }
+        return new Response(JSON.stringify(result));
+      } });
+      await assert.rejects(importSignalStream(config, stream(), { connector }), { code: 'connector-source-not-authorized' });
+      await corpus.configure(OWNER, archive.id, { enabled: true });
+      await assert.rejects(corpus.configure(OWNER, archive.id, { retentionDays: null }), { code: 'corpus-invalid-retention' });
+      await assert.rejects(importSignalStream(config, stream(), { connector }), /connector-lost-receipt/);
+      assert.equal(fs.existsSync(config.stateFile), false);
+      const imported = await importSignalStream(config, stream(), { connector });
+      assert.equal(imported.accepted, 252);
+      assert.deepEqual(imported.withheld, { 'remote-deleted': 1, 'view-once': 1, 'retention-unknown': 1, expired: 1 });
+      assert.equal(imported.accountHistoryComplete, false);
+      const batches = requests.filter(request => request.input?.records.length);
+      assert.equal(batches[0].input.records.length, 250);
+      assert.deepEqual(batches[0], batches[1], 'unacknowledged atomic batch must replay identically');
+      const stored = await r.query(`SELECT id,external_id,body,provenance,expires_at,provider_expires_at
+        FROM communication_messages WHERE source_id=$1`, [archive.id]);
+      assert.equal(stored.rows.length, 251, '252 admitted input rows deduplicate to 251 snapshot identities');
+      assert(stored.rows.every(row => row.provenance.provider === 'signal' && row.provenance.accountId === undefined
+        && row.provenance.accountBinding === 'OPERATOR_ASSIGNED' && row.expires_at !== null));
+      assert.equal(fs.existsSync(config.spool), false, 'streaming import must not write a plaintext spool');
+      const state = fs.readFileSync(config.stateFile, 'utf8');
+      assert(!state.includes('Synthetic Signal body') && !state.includes('15555550123'));
+      const completedRequestCount = requests.length;
+      assert.deepEqual(await importSignalStream(config, stream(), { connector }), imported);
+      assert.equal(requests.length, completedRequestCount + 1, 'completed replay only rechecks authority and hashes the input');
+      const changed = structuredClone(rows); changed[0].text = 'Changed prefix';
+      await assert.rejects(importSignalStream(config, stream(changed), { connector }), /connector-input-changed/);
+      await assert.rejects(importSignalStream(config, stream(rows.slice(0, -1)), { connector }), /connector-snapshot-count-mismatch/);
+
+      const contacts = await source(r, OWNER, 'contacts');
+      const contact = await r.upsert(OWNER, contacts.id, message('signal-contact', {
+        subject: 'Exact phone contact', participants: [{ identity: '+15555550123', role: 'identity' }],
+      }));
+      const first = stored.rows.find(row => row.provenance.sourceRowId === '0');
+      const read = await r.read(OWNER, first.id);
+      assert.equal(read.record.participants.find(p => p.identity === '+15555550123').contactMatch.contacts[0].recordId, contact.id);
+      assert.equal(read.record.participants.find(p => p.identity.startsWith('aci:')).contactMatch.status, 'UNMATCHED');
+      const expiryRow = stored.rows.find(row => row.provenance.sourceRowId === '4');
+      assert.equal(new Date(expiryRow.provider_expires_at).toISOString(), '2099-01-01T00:00:00.000Z');
+      assert(new Date(expiryRow.expires_at) < new Date(expiryRow.provider_expires_at));
+      const lastBatch = batches.at(-1).input;
+      const lastId = lastBatch.records[0].externalId;
+      await r.redact(OWNER, archive.id, [lastId]);
+      await connector.sendArchive(manifest, lastBatch.records, lastBatch.checkpoint, true);
+      const last = await r.query('SELECT deleted,body FROM communication_messages WHERE source_id=$1 AND external_id=$2', [archive.id, lastId]);
+      assert.equal(last.rows[0].deleted, true); assert.equal(last.rows[0].body, '');
+      const unsafe = structuredClone(lastBatch);
+      unsafe.records[0].provenance.providerRetention.viewOnce = true;
+      await assert.rejects(corpus.execute(OWNER, { operation: 'archive-import', sourceId: archive.id, input: unsafe },
+        { native: true }), { code: 'corpus-invalid-signal-snapshot-record' });
+      await assert.rejects(corpus.execute(OWNER, { operation: 'ingest', sourceId: archive.id,
+        input: { stream: 'live', records: [{ ...lastBatch.records[0], provenance: { acquisition: 'provider-live' } }] } },
+      { native: true }), { code: 'corpus-messaging-history-unqualified' });
+      const live = (await corpus.discover(OWNER)).find(row => row.type === 'signal' && !row.archive);
+      await corpus.connector(OWNER, live.id, { implementation: 'fixture-live',
+        capabilities: { ingest: true, stableIds: true, retention: 'KNOWN' } });
+      await corpus.configure(OWNER, live.id, { enabled: true });
+      await assert.rejects(corpus.execute(OWNER, { operation: 'archive-import', sourceId: live.id, input: lastBatch },
+        { native: true }), { code: 'corpus-archive-source-not-authorized' });
+      await assert.rejects(corpus.execute('other-owner', { operation: 'archive-import', sourceId: archive.id, input: lastBatch },
+        { native: true }), { code: 'corpus-archive-source-not-authorized' });
+      await assert.rejects(corpus.execute(OWNER, { operation: 'archive-import', sourceId: archive.id, input: lastBatch },
+        { native: true, assertCurrent: async () => false }), { code: 'corpus-authorization-expired' });
+      await corpus.configure(OWNER, archive.id, { enabled: false });
+      await assert.rejects(importSignalStream(config, stream(), { connector }), { code: 'connector-source-not-authorized' });
+      assert.equal(fs.readFileSync(config.stateFile, 'utf8'), state, 'revocation must not advance private import state');
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});
 
 test('messaging matches only exact international contact phones, exposes ambiguity and withdraws disconnected matches', async () => {
   await fixture(async r => {
@@ -1502,13 +1734,14 @@ test('History retention controls save editable Signal and legacy WhatsApp settin
     const makeSource = (id, type, retentionDays, archive = false) => ({
       id, type, label: id, config: { retentionDays }, sync: [], capabilities: {}, implementation: 'fixture',
       enabled: false, connected: false, corpusEnabled: true, corpus: 'LOCAL_CORPUS', coverage: 'PARTIAL',
-      ...(archive ? { archive: { kind: 'whatsapp-backup', collectionId: id } } : {}),
+      ...(archive ? { archive: { kind: type + '-backup', collectionId: id } } : {}),
     });
     const sources = [
       makeSource('signal-source', 'signal', 365),
       makeSource('legacy-whatsapp', 'whatsapp', 30),
       makeSource('forever-whatsapp', 'whatsapp', null),
       makeSource('backup-archive', 'whatsapp', null, true),
+      makeSource('signal-archive', 'signal', 365, true),
     ];
     const requests = [];
     const view = create({ document, request: async body => {
@@ -1524,12 +1757,16 @@ test('History retention controls save editable Signal and legacy WhatsApp settin
     assert.equal(retentionFor('legacy-whatsapp').closest('label').hidden, false);
     assert.equal(retentionFor('forever-whatsapp').closest('label').hidden, true);
     assert.equal(retentionFor('backup-archive').closest('label').hidden, true);
+    assert.equal(retentionFor('signal-archive').closest('label').hidden, false);
+    assert(rowFor('signal-archive').textContent.includes('conservative Signal expiry applies'));
+    assert.equal(rowFor('signal-archive').textContent.includes('Forever'), false);
 
     for (const [label, buttonLabel, expected] of [
       ['signal-source', 'Save and resume', { enabled: true, retentionDays: 180 }],
       ['legacy-whatsapp', 'Save and resume', { enabled: true, retentionDays: 180 }],
       ['forever-whatsapp', 'Save and resume', { enabled: true }],
       ['backup-archive', 'Enable Forever archive', { enabled: true }],
+      ['signal-archive', 'Enable Signal archive', { enabled: true, retentionDays: 180 }],
     ]) {
       const row = rowFor(label), retention = retentionFor(label);
       retention.value = '180';

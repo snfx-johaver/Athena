@@ -77,7 +77,7 @@ redaction is not a claim of physical erasure from PostgreSQL WAL or backups.
 | Contacts | Existing provider page retrieval, local slices of 100, persisted continuation/offset, full-refresh reconciliation | Current contacts, not historical address books. Some adapters fetch a full bounded collection and offset batches refetch that provider page. This is not a provider-download optimization. |
 | Calendar | Existing service; seven-day windows for selected/primary calendar, up to 200 events/window; refresh and cancellation/removal reconciliation | Default through 30 days ahead. Context only; no replacement calendar rendering or writes. Dense windows fail explicitly and require a narrower range. Apple attendee/organizer context depends on its existing projection. |
 | WhatsApp | Qualified raw-provider live-event hook into the existing authorized push boundary; separate operator-bound backup snapshot import | Live capture is opt-in with explicit account/chat admission and preserves available authorized text/captions and safe metadata, including from unwrapped raw events. Missing optional provider retention/view-once facts remain unknown; provider deletion or expiry does not remove Forever corpus content. Provider history-sync events remain unsupported and withheld. A separately enabled backup archive accepts the exact snapshot contract without asserting current account binding, provider state or complete history; it is not merged with the live source. |
-| Signal | Passive JSON-RPC receive websocket subscriber into the existing authorized push boundary | Incoming messages and provider sent-sync text records (including Note-to-Self) with explicit zero expiry only. Sent-sync requires the provider sender UUID and destination UUID or group ID; no destination is inferred. View-once and positive/missing expiry are withheld. No history backfill or transcript substitution. Exact chats are the default; account-wide live capture requires an explicit private opt-in. |
+| Signal | Passive JSON-RPC receive websocket subscriber; separate operator-bound Android local v2 snapshot import | Live incoming and sent-sync text (including Note-to-Self) requires explicit zero expiry; sent-sync requires provider sender and destination UUIDs or group ID. View-once and positive/missing live expiry are withheld. Historical intake uses only the separate conservative snapshot contract below, never live replay or transcript substitution. Exact chats are the live default; account-wide live capture requires explicit private opt-in. |
 
 Graph continuation validation accepts both slash-form and equivalent OData
 folder-key URLs for the exact selected personal mailbox folder and delta
@@ -165,7 +165,7 @@ revocable Communication bridge credential.
 | Endpoint | Operations |
 |---|---|
 | `/api/communication/corpus` | `sources`, `search`, `read`, `live`, `live-read` |
-| `/api/admin/communication/corpus` | Same reads; `configure`, `sync`, `connector`, `ingest`, `create-whatsapp-archive`, `archive-import`, `link`, `disconnect` |
+| `/api/admin/communication/corpus` | Same reads; `configure`, `sync`, `connector`, `ingest`, `create-whatsapp-archive`, `create-signal-archive`, `archive-import`, `link`, `disconnect` |
 | `/api/communication/native/corpus` | Same reads; qualified live `ingest` and separately enabled `archive-import` for trusted operator-held connectors, not exposed as model tools |
 
 `search` takes `filters`: query/subject, sourceTypes/sourceIds/accountIds,
@@ -521,6 +521,194 @@ its PostgreSQL record/IDs/expiry and coverage. No qualification flag alone prove
 that ingestion works. Roll back by stopping the adapter, disabling that corpus
 source and restoring the original pinned image/overlay/configuration; do not
 revoke or replace native grants, delete provider content or reset imports.
+
+### Signal Android local v2 historical intake
+
+This is a **separate operator-bound Signal collection**, not proof of a linked
+live account. An administrator posts
+`{operation:"create-signal-archive",collectionId:"signal-history"}` to the existing
+admin corpus endpoint, then explicitly enables the returned source with
+`configure`. Existing admin/CSRF checks apply; native tokens may import into an
+enabled source but cannot create or enable one. The source remains Signal,
+`archive.kind:"signal-backup"`, account identity/current provider state unknown,
+coverage partial, and live capture disabled. All chats in the explicitly
+supplied snapshot belong to this collection; no live account/chat grant is
+expanded. Disabling/disconnecting it uses existing corpus controls.
+Configure the operator's selected local retention explicitly if it differs
+from the default. Do not copy a live source's capture-activation `since` as a
+history lower bound: archive admission uses snapshot coverage, not live capture
+start time.
+
+Unlike the WhatsApp archive, **Signal does not have Forever retention**:
+configured local retention defaults to 365 days from ingestion (1-3650 days),
+bounded further by actual provider expiry. Remote-deleted, view-once,
+already-expired and unknown-retention records are withheld entirely, with
+content-free counts under `remote-deleted`, `view-once`, `expired`,
+`retention-unknown`. A disappearing timer without an established expiry is
+unknown, not zero. Missing fields are invalid, not evidence of non-expiry.
+Expiry is checked against the fixed manifest observation time during
+normalization and against current time at persistence/read; a message expiring
+in transit is redacted by the repository. Local tombstones cannot be revived.
+Snapshot deletion does not delete anything in a live source.
+
+Keep the authenticated decoder and its keys **offline/operator-side**.
+Athena contains no encrypted-backup decoder, third-party decoder source or
+binary-media recovery. The operator's independently qualified decoder/mapper
+must produce the following minimal JSON objects in deterministic order, rather
+than a second plaintext corpus file. Do not pipe verbose decoder diagnostics,
+keys, raw recipient directories, nested edit-history bodies or media bytes.
+
+First object: the existing `athena.messaging.snapshot.v1` manifest:
+
+```json
+{
+  "schema": "athena.messaging.snapshot.v1",
+  "type": "manifest",
+  "channel": "signal",
+  "accountId": "signal-history",
+  "snapshotSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "backupAsOf": null,
+  "backupAsOfEvidence": "unknown",
+  "exportObservedAt": "2026-01-02T00:00:00.000Z",
+  "coverage": {
+    "recordCount": 1,
+    "accountComplete": false,
+    "messageTimestampStart": "2023-02-01T12:00:00.000Z",
+    "messageTimestampEnd": "2023-02-01T12:00:00.000Z"
+  }
+}
+```
+
+`accountId` is the operator collection ID, not a verified account identifier.
+Replace the example hash with the SHA-256 of the supplied encrypted snapshot.
+Only the offline operator can verify that the decoded stream belongs to it;
+Athena validates binding/format, not the encrypted archive. Unknown capture
+time stays null/unknown; actual capture time uses `backupAsOfEvidence:
+"backup-metadata"`. Timestamp bounds may each be null. `recordCount` counts all
+candidate chat items, including subsequently withheld items and duplicate
+input rows; it does not count recipient descriptors. `accountComplete` is
+always false. Keep the entire manifest unchanged on retries.
+
+Each subsequent object uses **exactly** this decoded contract:
+
+```json
+{
+  "schema": "athena.signal.decoded.v2",
+  "rowId": "42",
+  "chat": { "id": "7", "type": "direct" },
+  "author": {
+    "recipientId": "9",
+    "aci": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    "phone": "+15555550123"
+  },
+  "direction": "incoming",
+  "sentAtMs": 1675252800000,
+  "kind": "standard",
+  "text": "Synthetic example only",
+  "editedAtMs": null,
+  "retention": {
+    "known": true,
+    "disappearing": false,
+    "expiresAtMs": null,
+    "viewOnce": false
+  },
+  "attachments": [{ "availability": "missing" }]
+}
+```
+
+All shown fields are required; unknown author ACI/phone, edit time and expiry
+use explicit nulls. IDs are stable source-local strings of 1-128 ASCII letters,
+digits or `._:-`; do not derive identity from folder labels or display names.
+When no native message ID exists, a deterministic authenticated frame ordinal
+within this immutable snapshot is a source-local row ID, never a provider ID.
+`chat.type` is `direct`, `group` or `self`; `direction` is `incoming`, `outgoing`
+or `unknown`; `kind` is `standard`, `system`, `remoteDeleted` or `poll`.
+`text` is the latest decoded text/caption, possibly empty, at most 256 KiB UTF-8.
+`editedAtMs`, when present, is actual latest-edit epoch milliseconds, not an
+export time; retain the original send timestamp and stable row ID across edits.
+Do not emit old edit versions as independent messages. Optional
+`editHistoryObserved:true|false` preserves schema-backed presence/absence of
+revisions even when no independent latest-edit timestamp is available; omission
+stays unknown (`null` in canonical provenance). Observed revision history alone
+never manufactures `editedAtMs` or a comparable revision number.
+`retention.known` must
+be a boolean; `disappearing` and `viewOnce` may be null when unknown.
+Positive disappearing retention requires an actual `expiresAtMs`; known
+non-disappearing records require null expiry and explicit `viewOnce:false`.
+Never infer those facts from missing JSON fields or current chat settings.
+
+Only referenced attachment descriptors are admitted, at most 100 per record.
+Each has only `availability`: `authenticated-local`, `missing` or
+`key-unavailable`. Even authenticated blobs remain metadata-only; no download
+link, path, key, MIME payload or binary is imported. ACI is a UUID normalized to
+`aci:<lowercase-uuid>`; phone aliases require an international exact normalized
+number. Both aliases remain attributed to the backup recipient descriptor,
+not independent proof of a contact identity. Missing aliases remain explicitly
+`UNKNOWN`; groups/self chats do not invent human senders. Existing exact phone
+contact matches and explicit exact identity links apply at read time. No
+contacts, graph people or fuzzy/name/vector identity links are created.
+
+`normalizeSignalSnapshotRecord` in `lib\communicationSignalSnapshot.cjs` returns
+`{record}` or `{withheld:<reason>}`. Canonical records use
+`externalId = JSON.stringify(["signal-backup", collectionId, snapshotSha256,
+rowId])`; conversations use `["signal-backup-chat", collectionId, snapshotSha256,
+chat.id]`, since local chat IDs need not be stable across snapshots.
+They retain original timestamp/direction, current edit revision, exact author
+aliases, retention evidence, safe attachment availability and backup provenance.
+There is deliberately **no invented provider message ID**. The server validates
+the same canonical shape before `repository.upsert`, enriching provenance with
+`accountBinding:"OPERATOR_ASSIGNED"` and `currentProviderState:"UNKNOWN"`.
+Replaying the same snapshot deduplicates locally. Different snapshots and live
+sources remain distinct; no unproven overlap can overwrite live edits/deletes.
+
+Use the reviewed existing operator CLI with a private config:
+`mode:"signal-backup-archive"`, `channel:"signal"`,
+`accountId:"signal-history"`, exact returned `sourceId`, existing private
+`tokenFile`, `endpoint:"https://YOUR_HOST/api/communication/native/corpus"`,
+absolute private `stateFile` and `spool` paths, and `file:"-"`. The spool path
+is required by the shared connector config but **no history spool is written**.
+No `allowedChats`, `signalScope` or `signalAccount` is used in archive mode.
+Prefer the in-memory API `await importSignalStream(config, objects)` exported by
+`scripts\import-messaging-corpus.cjs`: `objects` is an async iterable yielding
+the manifest followed by those same decoded objects. Run that private
+operator adapter directly:
+
+```powershell
+node "C:\private\operator-signal-intake.cjs" "C:\private\signal-import.json"
+```
+
+The adapter loads private configuration, imports the reviewed function, and
+awaits it with its qualified decoded-object generator. Propagate upstream
+authentication, parse and producer-exit failures as generator errors; never
+substitute an empty stream or success. Even a decoder failing after it emitted
+the declared record count must throw before the iterable completes.
+
+For **already authenticated, fully validated** immutable inputs, the CLI also
+accepts a byte-preserving NDJSON pipeline on Windows:
+
+```powershell
+& $env:ComSpec /d /c 'node "C:\private\operator-signal-adapter.cjs" | node scripts\import-messaging-corpus.cjs "C:\private\signal-import.json"'
+```
+
+These operator adapters are private qualified decoder/mappers, **not bundled
+Athena decoders**. The NDJSON adapter emits one manifest then one decoded record per
+UTF-8 NDJSON line, each at most 1 MiB. Its inputs/keys stay in private operator
+configuration, not command arguments. A raw shell pipe does not convey the
+producer's exit status to the importer: do not use it to authenticate an
+unchecked archive or treat the downstream exit alone as end-to-end success.
+Use the supervised in-memory adapter when authentication/decoding can still
+fail. No plaintext file, database clone or manual snapshot is required.
+
+Batches reuse the 250-record/1-MiB atomic archive boundary and confirmed receipts.
+The private state contains counts, a deterministic prefix hash chain and
+binding metadata, not message content. Rerun the same deterministic stream from
+the start with the unchanged manifest/config/state after interruption: the
+acknowledged prefix is revalidated in memory, then import resumes; an
+unacknowledged committed batch replays idempotently. Changed prefixes, malformed
+objects, invalid UTF-8, count/receipt/source mismatches and revoked authority fail
+explicitly. Earlier confirmed batches remain committed after a later stream
+error; import is not an all-snapshot transaction. Only exhausted input is
+reported, never complete provider history or current-provider verification.
 
 ## Validation and deployment qualification
 
