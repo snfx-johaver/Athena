@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
 const { packageBoardPublisher } = require('../integrations/openclaw/package-board-publisher');
+const { PLUGIN_FILES: KEEPER_PLUGIN_FILES, keeperNativeSources } = require('../integrations/openclaw/package-keeper-native');
 const { buildNativeCandidate } = require('../integrations/openclaw/build-native-candidate.cjs');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -19,7 +20,7 @@ const PLUGINS = {
   'snfx-calls': ['index.mjs', 'openclaw.plugin.json', 'package.json', 'request.cjs', 'engine.cjs'],
   'snfx-unifi': ['index.mjs', 'openclaw.plugin.json', 'client.mjs', 'controls.mjs', 'camera-widget.mjs', 'native-settings.mjs'],
   'snfx-portainer': ['index.mjs', 'openclaw.plugin.json', 'client.mjs'],
-  'snfx-keeper-native': ['index.mjs', 'board-facts.mjs', 'board-tools.mjs', 'openclaw.plugin.json', 'package.json'],
+  'snfx-keeper-native': KEEPER_PLUGIN_FILES,
   'snfx-market-data': ['index.mjs', 'openclaw.plugin.json', 'package.json'],
 };
 
@@ -39,8 +40,10 @@ function runtimeSources(root = ROOT) {
     files.set(`guidance/${name}`, sourceBytes(root, `${prefix}native-guidance/${name}`));
   }
   for (const [plugin, names] of Object.entries(PLUGINS)) {
-    for (const name of names) {
-      files.set(`extensions/${plugin}/${name}`, sourceBytes(root, `${prefix}${plugin}/${name}`));
+    const inputs = new Map(names.map(name => [name, sourceBytes(root, `${prefix}${plugin}/${name}`)]));
+    const sources = plugin === 'snfx-keeper-native' ? keeperNativeSources(inputs) : inputs;
+    for (const [name, content] of sources) {
+      files.set(`extensions/${plugin}/${name}`, content);
     }
   }
   files.set('tools/qualify-browser-runtime.mjs', sourceBytes(root, `${prefix}qualify-browser-runtime.mjs`));
