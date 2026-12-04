@@ -4554,12 +4554,11 @@ async function setupVoice() {
         layoutReload.hidden = state !== 'conflict';
         const layoutConflict = state === 'conflict';
         const catalogExplanation = layoutConflict
-          ? 'Widget controls are locked because a newer account layout exists. Open Widgets to review your saved layout.'
+          ? 'Widget changes are kept locally because a newer account layout exists. Open Widgets to review your saved layout.'
           : 'Open widget catalogue';
         catalogButton.title = catalogExplanation;
         setCatalogButtonLabel(layoutConflict ? 'Widgets: layout conflict' : 'Widgets');
         catalogButton.setAttribute('aria-label', layoutConflict ? catalogExplanation : 'Widget catalogue');
-        if (state === 'conflict') setWidgetEditing(false);
         if (state === 'signed-out' || state === 'account-changed') clearAccountWidgets();
         renderLayoutMenu();
       },
@@ -4632,7 +4631,7 @@ async function setupVoice() {
       if (!widgetPreferencesReady) return;
       const notifications = [...pendingCommunicationPreferences];
       const homeNotifications = [...pendingHomeAutomationPreferences];
-      layoutStore.save({ columns: { ...columnPreferences }, widgets: savedWidgetLayout,
+      return layoutStore.save({ columns: { ...columnPreferences }, widgets: savedWidgetLayout,
         savedLayouts, activeLayoutId, ...(contactsPreferences ? { contacts: contactsPreferences } : {}) }).then(saved => {
         if (!saved) return;
         for (const widgetId of notifications) {
@@ -4871,7 +4870,7 @@ async function setupVoice() {
           }
         }
         if (result.layout) applyWidgetPreferences(result.layout);
-        setWidgetEditing(!result.conflict);
+        setWidgetEditing(true);
         void refreshAgentTasks();
         if (modes.mode === 'command-center') agentWidgets.start();
         if (!result.layout || result.needsSave) persistWidgetLayout();

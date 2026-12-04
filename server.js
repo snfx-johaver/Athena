@@ -1651,7 +1651,7 @@ app.use('/api/frost', frostInteractiveAuth, createChatHistoryRouter({
   onError: ({ code, status }) => logger.warn('app', 'Native conversation request failed', { code, status }),
 }));
 app.use('/api/frost/widgets/layout', requireAuth, verifyCsrfUnsafe, createWidgetLayoutRouter({
-  pool: dal.getPool(), users: dal.users,
+  pool: dal.getPool(),
 }));
 app.use('/api/frost/media', requireAuth, verifyCsrfUnsafe, createMediaWidgetsRouter({
   connect: () => connectGateway({

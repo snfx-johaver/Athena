@@ -10,6 +10,7 @@ const { createFrostActionStore } = require('../lib/frostActionStore');
 const { CANONICAL_ACTIONS, catalogActionItems } = require('../lib/frostBoardActionCatalog');
 const { settleNativeOrphan } = require('../lib/nativeOrphanReconciliation');
 const { createAgentFabricRepository } = require('../migrate/agentFabricRepository');
+const { createWidgetLayoutRepository } = require('../lib/widgetLayout');
 
 async function main() {
   const db = new PGlite({ extensions: { uuid_ossp } });
@@ -64,6 +65,28 @@ async function main() {
     await db.query("UPDATE frost_board_actions SET status='blocked',error='Retained historical refusal' WHERE id=$1", [historical.id]);
     const schema = fs.readFileSync(path.join(__dirname, '..', 'migrate', 'schema.sql'), 'utf8');
     const bootSql = schema.split('-- >>> FROST COMMAND CENTER BEGIN')[1].split('-- <<< FROST COMMAND CENTER END')[0];
+    assert.equal((await db.query('SELECT COUNT(*)::int AS count FROM frost_widget_layouts')).rows[0].count, 0,
+      'A fresh instance must not invent a shared layout');
+    const olderLayout = { columns: { left: 1, right: 1 }, widgets: {} };
+    const latestLayout = { columns: { left: 4, right: 2 }, widgets: { clock: {
+      rail: 'left', column: 1, order: 0, minimized: true, removed: false,
+    } } };
+    await db.query(`INSERT INTO frost_widget_layouts(owner_id,revision,layout,updated_at)
+      VALUES ('admin:fixture',41,$1,'2026-01-01'),('microsoft:fixture',2,$2,'2026-02-01')`,
+    [olderLayout, latestLayout]);
+    const formerLayouts = (await db.query("SELECT * FROM frost_widget_layouts WHERE owner_id <> 'instance' ORDER BY owner_id")).rows;
+    await db.exec(bootSql);
+    const layoutRepository = createWidgetLayoutRepository(db);
+    assert.deepEqual(await layoutRepository.get('instance'), { revision: 42, layout: latestLayout },
+      'The latest timestamp, not the largest per-credential revision, selects the shared layout');
+    assert.equal(await layoutRepository.save('instance', 41, olderLayout), null,
+      'A pre-migration tab cannot overwrite the shared layout using an old revision');
+    assert.deepEqual(await layoutRepository.save('instance', 42, olderLayout), { revision: 43 });
+    await db.exec(bootSql);
+    assert.deepEqual(await layoutRepository.get('instance'), { revision: 43, layout: olderLayout },
+      'Repeated startup must retain the shared workspace, not reimport a former layout');
+    assert.deepEqual((await db.query("SELECT * FROM frost_widget_layouts WHERE owner_id <> 'instance' ORDER BY owner_id")).rows, formerLayouts,
+      'Migration must preserve all former layouts as recovery records');
     await db.exec(bootSql);
     await db.exec(bootSql);
     const admitted = await store.create(prepared.action);

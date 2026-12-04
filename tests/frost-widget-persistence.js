@@ -89,7 +89,7 @@ async function main() {
   const sessions = {
     a: { authenticated: true, username: 'original', userId: 'admin:11', csrfToken: 'fixture-token' },
     b: { authenticated: true, username: 'second', userId: 'admin:22', csrfToken: 'fixture-token' },
-    legacy: { authenticated: true, username: 'original', save: done => done() },
+    legacy: { authenticated: true, username: 'original', csrfToken: 'fixture-token', save: done => done() },
     microsoft: { authenticated: true, username: 'legacy@example.test' },
     expired: { authenticated: true, userId: 'admin:11', createdAt: Date.now() - 25 * 3600000 },
   };
@@ -101,7 +101,7 @@ async function main() {
     accountScope: req.session.userId ? widgetAccountScope(req.session.userId) : null,
   }));
   app.use('/api/frost/widgets/layout', requireAuth, csrf, createWidgetLayoutRouter({
-    pool, users: { getByUsername: async username => username === 'original' ? { id: 11 } : null },
+    pool,
   }));
   const server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
@@ -281,7 +281,7 @@ async function main() {
       assert.equal((await api('a', 'PUT', { layout: layout() }, 'wrong-token')).status, 403);
       assert.equal(pool.rows.size, 0);
     });
-    await check('new account is explicitly empty and response is private and uncached', async () => {
+    await check('new instance layout is explicitly empty and response is private and uncached', async () => {
       const response = await api();
       assert.equal(response.status, 200);
       assert.deepEqual(response.data, { accountScope: widgetAccountScope('admin:11'), revision: 0, layout: null });
@@ -293,17 +293,17 @@ async function main() {
       const placement = { rail: 'left', column: 5, order: 4, minimized: true, removed: false,
         floating: { x: 10, y: 20, width: 400, height: 300 } };
       const stored = { columns: { left: 6, right: 6 }, widgets: { sonos: placement, ...layout().widgets } };
-      pool.rows.set('admin:33', { revision: 9, layout: copy(stored) });
+      pool.rows.set('instance', { revision: 9, layout: copy(stored) });
       try {
         const c = client({ account: 'sonos' });
         const restored = await c.store.load();
         const expected = { columns: stored.columns, widgets: { spotify: placement, ...layout().widgets } };
         assert.deepEqual(restored.layout, expected);
-        assert.deepEqual(pool.rows.get('admin:33'), { revision: 9, layout: stored });
+        assert.deepEqual(pool.rows.get('instance'), { revision: 9, layout: stored });
         const changed = copy(expected);
         changed.columns.left = 5;
         assert.equal(await c.store.save(changed), true);
-        assert.deepEqual(pool.rows.get('admin:33'), { revision: 10, layout: changed });
+        assert.deepEqual(pool.rows.get('instance'), { revision: 10, layout: changed });
         assert.deepEqual((await client({ account: 'sonos' }).store.load()).layout, changed);
 
         const spotify = { ...placement, rail: 'right', column: 1 };
@@ -316,35 +316,47 @@ async function main() {
           expectedAccountScope: widgetAccountScope('admin:33'), revision: 10, layout: stored,
         });
         assert.equal(put.status, 200);
-        assert.deepEqual(pool.rows.get('admin:33'), { revision: 11, layout: expected });
+        assert.deepEqual(pool.rows.get('instance'), { revision: 11, layout: expected });
         assert.deepEqual((await api('sonos')).data.layout, expected);
       } finally {
-        pool.rows.delete('admin:33');
+        pool.rows.delete('instance');
         delete sessions.sonos;
       }
     });
-    await check('first save is atomic and body/query cannot select another account owner', async () => {
+    await check('alternate credentials share one atomic layout and body/query cannot select a storage owner', async () => {
       const result = await api('a', 'PUT', {
         expectedAccountScope: widgetAccountScope('admin:11'), revision: 0, layout: layout(), owner_id: 'admin:22',
       });
       assert.equal(result.status, 200);
       assert.equal(result.data.revision, 1);
-      assert.equal((await api('b')).data.layout, null);
+      assert.deepEqual((await api('b')).data.layout, layout());
       assert.equal(pool.rows.has('admin:22'), false);
+      assert.equal(pool.rows.has('admin:11'), false);
+      assert.equal(pool.rows.has('instance'), true);
       assert.deepEqual((await api()).data.layout, layout());
+      const alternate = client({ account: 'b' });
+      await alternate.store.load();
+      assert.equal(await alternate.store.save(layout(2)), true);
+      assert.deepEqual((await client().store.load()).layout, layout(2));
+      const original = client();
+      await original.store.load();
+      assert.equal(await original.store.save(layout()), true);
     });
-    await check('rename retains immutable account layout and legacy ambiguous sessions fail closed', async () => {
+    await check('renames and authenticated credential alternatives retain the shared workspace without user lookup', async () => {
       sessions.a.username = 'renamed';
       assert.deepEqual((await api()).data.layout, layout());
-      assert.equal((await api('legacy')).data.accountScope, widgetAccountScope('admin:11'));
-      assert.equal(sessions.legacy.userId, 'admin:11');
-      assert.equal((await api('microsoft')).status, 401);
+      assert.deepEqual((await api('legacy')).data.layout, layout());
+      assert.equal(sessions.legacy.userId, undefined);
+      assert.deepEqual((await api('microsoft')).data.layout, layout());
+      const legacy = client({ account: 'legacy' });
+      await legacy.store.load();
+      assert.equal(await legacy.store.save(layout()), true);
     });
     await check('stale revision conflicts expose current revision without changing content', async () => {
       const result = await api('a', 'PUT', { expectedAccountScope: widgetAccountScope('admin:11'), revision: 0, layout: layout(1) });
       assert.equal(result.status, 409);
       assert.equal(result.data.code, 'WIDGET_LAYOUT_CONFLICT');
-      assert.equal(result.data.revision, 1);
+      assert.equal(result.data.revision, pool.rows.get('instance').revision);
       assert.deepEqual((await api()).data.layout, layout());
     });
     await check('account-switch precondition and malformed payloads reject before writes', async () => {
@@ -362,9 +374,9 @@ async function main() {
       assert.deepEqual([...pool.rows], before);
       const original = read('lib/widgetLayout.js');
       const mutant = original
-        .replace('body.expectedAccountScope !== widgetAccountScope(req.session.userId)', 'false')
-        .replace('repository.save(req.session.userId, body.revision, layout)',
-          "repository.save(body.expectedAccountScope === widgetAccountScope('admin:22') ? 'admin:22' : req.session.userId, body.revision, layout)");
+        .replace('body.expectedAccountScope !== sessionScope(req)', 'false')
+        .replace('repository.save(layoutOwner, body.revision, layout)',
+          "repository.save(body.expectedAccountScope === widgetAccountScope('admin:22') ? 'admin:22' : layoutOwner, body.revision, layout)");
       assert.notEqual(mutant, original);
       const module = { exports: {} };
       new Function('require', 'module', 'exports', mutant)(
@@ -381,7 +393,7 @@ async function main() {
       assert.deepEqual(mutantPool.rows.get('admin:22').layout, layout(), 'control exercised the planted cross-account write');
     });
     await check('repository recreated with the same database restores layout; schema uses normal boot block', async () => {
-      assert.deepEqual((await createWidgetLayoutRepository(pool).get('admin:11')).layout, layout());
+      assert.deepEqual((await createWidgetLayoutRepository(pool).get('instance')).layout, layout());
       const schema = read('migrate/schema.sql');
       const table = schema.indexOf('CREATE TABLE IF NOT EXISTS frost_widget_layouts');
       assert.ok(table > schema.indexOf('-- >>> FROST COMMAND CENTER'));
@@ -403,8 +415,8 @@ async function main() {
       const another = client();
       assert.deepEqual((await another.store.load()).layout, layout());
     });
-    await check('migration is offered only for an account with no layout', async () => {
-      assert.equal((await client({ account: 'b' }).store.load()).layout, null);
+    await check('alternate logins reuse the shared layout instead of creating new defaults', async () => {
+      assert.deepEqual((await client({ account: 'b' }).store.load()).layout, layout());
       assert.deepEqual((await client().store.load()).layout, layout());
       const frost = read('public/js/frost/Frost.js');
       assert.match(frost, /if \(!result\.layout \|\| result\.needsSave\) persistWidgetLayout\(\)/);
@@ -503,11 +515,14 @@ async function main() {
       assert.equal(await b.store.save(layout(2)), false);
       assert.equal(b.latest().state, 'conflict');
       assert.equal((await b.store.load()).conflict, true);
+      assert.equal(await b.store.save(layout(4)), false, 'Further edits remain local until the account conflict is resolved');
+      assert.deepEqual((await client().store.load()).layout, layout(1), 'Local edits must not overwrite the newer account layout');
+      assert.deepEqual((await client({ local: b.local }).store.load()).layout, layout(4), 'Further local edits survive reopening');
       const restored = await b.store.load({ discardRecovery: true });
       assert.deepEqual(restored.layout, layout(1));
       const cache = JSON.parse(b.local.getItem('frost-widget-account-v1:' + widgetAccountScope('admin:11') + ':conflict'));
       assert.equal(cache.pending, true);
-      assert.deepEqual(cache.layout, layout(2));
+      assert.deepEqual(cache.layout, layout(4));
       const fresh = await client({ local: b.local }).store.load();
       assert.deepEqual(fresh.layout, layout(1));
       assert.equal(fresh.conflict, undefined, 'explicit reload must remain resolved after reopening');
@@ -535,7 +550,7 @@ async function main() {
       assert.equal(restored.needsSave, undefined);
       assert.equal(c.store.dirty, false);
     });
-    await check('late read after logout is fenced, and pending writes cannot enter the new account', async () => {
+    await check('late reads after logout and writes from a changed credential session remain fenced', async () => {
       const gate = deferred();
       const started = deferred();
       const c = client({ transport: async (url, options, live) => {
@@ -552,11 +567,12 @@ async function main() {
       const switching = client({ transport: (url, options, live) => options.method === 'PUT'
         ? fetch(base + url, { ...options, headers: { ...options.headers, 'X-Fixture-Session': 'b' } })
         : live(url, options) });
+      const before = (await api()).data.layout;
       await switching.store.load();
       assert.equal(await switching.store.save(layout(2)), false);
       assert.equal(switching.latest().state, 'signed-out');
       assert.equal(switching.store.accountScope, null);
-      assert.equal((await api('b')).data.layout, null);
+      assert.deepEqual((await api('b')).data.layout, before, 'A stale credential session cannot modify the shared layout');
     });
     await check('late save acknowledgement after reset cannot mark another account saved', async () => {
       const gate = deferred();
@@ -612,7 +628,7 @@ async function main() {
       assert.doesNotMatch(frost, /Widgets - Not saved/);
       assert.match(read('public/js/app.js'), /authenticated: authed, accountScope/);
     });
-    await check('actual layout status exposes the conflict lock on the launcher without resolving recovery', () => {
+    await check('actual layout status reports unsaved conflicts without locking widget controls or resolving recovery', () => {
       const frost = read('public/js/frost/Frost.js');
       const start = frost.indexOf('      onStatus({ state, message }) {');
       const end = frost.indexOf('\n      },', start);
@@ -640,7 +656,7 @@ async function main() {
       const message = 'A newer account layout exists. Your unsaved recovery copy is retained; reload the saved layout to continue.';
       onStatus({ state: 'conflict', message });
       assert.equal(label, 'Widgets: layout conflict');
-      assert.match(catalogButton.title, /controls are locked because a newer account layout exists/);
+      assert.match(catalogButton.title, /changes are kept locally because a newer account layout exists/);
       assert.equal(catalogButton.attributes['aria-label'], catalogButton.title);
       assert.equal(catalogButton.disabled, false, 'the existing catalogue launcher must remain available');
       assert.equal(catalogButton.attributes['aria-haspopup'], 'dialog');
@@ -648,7 +664,7 @@ async function main() {
       assert.equal(columnStatus.textContent, message);
       assert.equal(layoutReload.hidden, false, 'resolution stays in the existing catalogue');
       assert.equal(layoutRetry.hidden, true);
-      assert.deepEqual(editing, [false], 'conflicting edits must remain disabled');
+      assert.deepEqual(editing, [], 'A save conflict must not disable widget controls');
 
       for (const state of ['loaded', 'saving', 'saved', 'loading', 'error']) {
         onStatus({ state, message: state });
@@ -657,13 +673,13 @@ async function main() {
         assert.equal(catalogButton.attributes['aria-label'], 'Widget catalogue');
         assert.equal(layoutReload.hidden, true);
       }
-      assert.deepEqual(editing, [false], 'status presentation must not bypass the editing gate');
+      assert.deepEqual(editing, [], 'Save status must not change the editing gate');
     });
     await check('actual UI clears rendered A layout and queued saves before authenticated B restore completes', async () => {
-      pool.rows.set('admin:11', { revision: 100, layout: layout(3) });
+      pool.rows.clear();
+      pool.rows.set('instance', { revision: 100, layout: layout(3) });
       const second = layout(1);
       second.widgets.clock = { rail: 'right', column: 0, order: 0, minimized: false, removed: false };
-      pool.rows.set('admin:22', { revision: 1, layout: second });
       const frost = read('public/js/frost/Frost.js');
       const start = frost.indexOf("    const layoutRetry = document.createElement('button');");
       const end = frost.indexOf('    document.body.appendChild(scrim);', start);
@@ -736,7 +752,8 @@ async function main() {
           get restoring() { return restoreTask; },
           get columns() { return {...columnPreferences}; },
           get widgets() { return savedWidgetLayout; },
-          edit() { columnPreferences.left = 2; queueWidgetPreferences(); },
+          restore() { return restoreWidgetPreferences(); },
+          edit() { columnPreferences.left = 2; return queueWidgetPreferences(); },
           get ready() { return widgetPreferencesReady; }
         };
       `)(factory, {
@@ -756,6 +773,7 @@ async function main() {
       assert.equal(panel.minimized, true);
       ui.edit();
       account = 'b';
+      pool.rows.set('instance', { revision: 101, layout: second });
       events['snfx-auth']({ detail: { authenticated: true, accountScope: widgetAccountScope('admin:22') } });
       const defaultCamera = { rail: 'right', column: 0, order: 0, minimized: false, removed: false,
         floating: { x: 250, y: 40, width: 900, height: 720 } };
@@ -774,7 +792,15 @@ async function main() {
       assert.equal(ui.ready, true);
       assert.deepEqual(ui.widgets, { ...second.widgets, 'unifi-cameras': defaultCamera });
       assert.equal(panel.placement.rail, 'right');
-      assert.equal(pool.rows.get('admin:11').revision, 100);
+      assert.equal(pool.rows.get('instance').revision, 101);
+      const newer = client({ account: 'b' });
+      await newer.store.load();
+      assert.equal(await newer.store.save(layout(4)), true);
+      await ui.edit();
+      assert.equal(ui.ready, true, 'An account save conflict must not freeze widget interactions');
+      await ui.restore();
+      assert.equal(ui.ready, true, 'Restoring a conflicting recovery copy must leave widget interactions enabled');
+      assert.equal(ui.columns.left, 2, 'The local arrangement is retained rather than replaced by the newer account layout');
       panel.isConnected = false;
       const before = ui.widgets;
       events['snfx-auth']({ detail: { authenticated: true, accountScope: widgetAccountScope('admin:11') } });

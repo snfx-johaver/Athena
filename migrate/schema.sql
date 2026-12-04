@@ -420,6 +420,16 @@ CREATE TABLE IF NOT EXISTS frost_widget_layouts (
   created_at  TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at  TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+-- Credentials share one workspace. Retain the former rows as recovery copies.
+-- Advance past every old revision so pre-migration tabs cannot overwrite it.
+INSERT INTO frost_widget_layouts (owner_id, revision, layout, created_at, updated_at)
+SELECT 'instance', (SELECT MAX(revision) + 1 FROM frost_widget_layouts), layout, created_at, updated_at
+FROM frost_widget_layouts
+WHERE owner_id <> 'instance'
+  AND NOT EXISTS (SELECT 1 FROM frost_widget_layouts WHERE owner_id = 'instance')
+ORDER BY updated_at DESC, created_at DESC, owner_id
+LIMIT 1
+ON CONFLICT (owner_id) DO NOTHING;
 -- <<< FROST COMMAND CENTER END
 
 -- ============================================================================
