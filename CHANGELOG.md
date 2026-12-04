@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.97.3](https://github.com/snfx-johaver/Athena/compare/v5.97.2...v5.97.3) (2026-12-04)
+
+
+### Fixed
+
+* **keeper:** bound dense AGE path and universe reads ([#532](https://github.com/snfx-johaver/Athena/issues/532)) ([6f06f6e](https://github.com/snfx-johaver/Athena/commit/6f06f6e45c2008bf92db1d26e32998ab69dcbf0d))
+
 ## [5.97.2](https://github.com/snfx-johaver/Athena/compare/v5.97.1...v5.97.2) (2026-12-04)
 
 
