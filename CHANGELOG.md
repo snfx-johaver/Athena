@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.98.0](https://github.com/snfx-johaver/Athena/compare/v5.97.7...v5.98.0) (2026-12-04)
+
+
+### Added
+
+* **communications:** add guarded Signal snapshot intake ([#539](https://github.com/snfx-johaver/Athena/issues/539)) ([7055012](https://github.com/snfx-johaver/Athena/commit/705501257773edcbe8e0154b96f9efa4ac9e5d69))
+
 ## [5.97.7](https://github.com/snfx-johaver/Athena/compare/v5.97.6...v5.97.7) (2026-12-04)
 
 
