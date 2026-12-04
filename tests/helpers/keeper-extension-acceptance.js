@@ -10,6 +10,7 @@ const { write, verify } = require('../../scripts/keeper-native-import');
 const { runKeeperVisibilityControls } = require('./keeper-visibility-controls');
 const { createCommunicationCorpusRepository } = require('../../lib/communicationCorpusRepository');
 const { reconcileSource } = require('../../lib/keeperAthenaEnrichment');
+const { graphReadEquivalence, denseGraphReadControls } = require('./keeper-graph-read-controls');
 
 async function runKeeperExtensionAcceptance(pool) {
   let checks = 0;
@@ -578,6 +579,12 @@ async function runKeeperExtensionAcceptance(pool) {
     const next = await explorer.neighborhood(edgeOwner, { entity_id: left.id, limit: 25, offset: neighborhood.next_offset });
     assert(!next.relationships.some(edge => neighborhood.relationships.some(prior => edge.observation_id === prior.observation_id)));
     assert.equal((await service.traverse(edgeOwner, { entity_id: left.id, limit: 5 })).paths.length, 5);
+    const paths = await explorer.paths(edgeOwner, { start_id: left.id, end_id: right.id, depth: 3 });
+    assert.equal(paths.paths.length, 50);
+    assert.equal(paths.truncated, true, 'The fifty-first actual AGE path must remain the sentinel');
+    const universe = await explorer.universe(edgeOwner);
+    assert.equal(universe.relationships.length, 200);
+    assert.equal(universe.truncated, true, 'The two-hundred-first relationship must remain the sentinel');
   });
   await check('retained communications visibility stays below five seconds with exact support/withdrawal controls', async () => {
     await runKeeperVisibilityControls(pool);
@@ -623,6 +630,50 @@ async function runKeeperExtensionAcceptance(pool) {
     assert.deepEqual((await paths()).paths, [], 'source disconnection hides the intermediate vertex without changing AGE');
     await pool.query('UPDATE communication_sources SET connected=true WHERE id=$1', [sourceId]);
     assert.equal((await paths()).paths.length, 1, 'disabled acquisition on a connected source remains readable');
+  });
+  await check('graph indexes provision once for new/existing graphs before concurrent read snapshots and sync', async () => {
+    const scope = 'fixture-index-' + randomUUID(), graph = graphName(scope);
+    await entity(scope, 'Indexed node');
+    let creates = 0;
+    const indexedPool = { query: (sql, params) => pool.query(sql, params), connect: async () => {
+      const client = await pool.connect();
+      return { release: () => client.release(), query: async (sql, params) => {
+        if (sql.startsWith('CREATE INDEX keeper_entity_id_idx')) creates++;
+        return client.query(sql, params);
+      } };
+    } };
+    const indexed = createKeeperExtensions(indexedPool);
+    const explorer = createKeeperGraphExplorer(indexedPool, { requireGraph: indexed.requireGraph });
+    await indexed.syncGraph(scope);
+    assert.equal(creates, 1, 'New graph must be indexed inside synchronization');
+    await pool.query(`DROP INDEX "${graph}".keeper_entity_id_idx`);
+    const results = await Promise.all([
+      explorer.search(scope, { query: 'Indexed' }), explorer.search(scope, { query: 'Indexed' }), indexed.syncGraph(scope),
+    ]);
+    assert.equal(creates, 2, 'Concurrent first reads and synchronization must create exactly one replacement');
+    assert(results[0].results.length && results[1].results.length);
+    const indexes = (await pool.query(`SELECT count(*)::int AS count FROM pg_indexes
+      WHERE schemaname=$1 AND indexname='keeper_entity_id_idx'`, [graph])).rows;
+    assert.equal(indexes[0].count, 1);
+    await pool.query(`DROP INDEX "${graph}".keeper_entity_id_idx`);
+    await pool.query(`CREATE INDEX keeper_entity_id_idx ON "${graph}"."Entity" USING btree(properties)`);
+    const definition = async () => (await pool.query(`SELECT indexdef FROM pg_indexes
+      WHERE schemaname=$1 AND indexname='keeper_entity_id_idx'`, [graph])).rows[0].indexdef;
+    const before = await definition();
+    await assert.rejects(explorer.search(scope, { query: 'Indexed' }), /index shape mismatch/);
+    await assert.rejects(indexed.syncGraph(scope), /index shape mismatch/);
+    assert.equal(await definition(), before, 'Wrong-shaped index must not be silently replaced or dropped');
+    const missing = 'fixture-missing-' + randomUUID();
+    assert.deepEqual((await explorer.search(missing, { query: 'Absent' })).results, []);
+    assert.equal((await pool.query('SELECT count(*)::int AS count FROM keeper.owners WHERE owner=$1', [missing])).rows[0].count, 0);
+    assert.equal((await pool.query('SELECT count(*)::int AS count FROM ag_catalog.ag_graph WHERE name=$1',
+      [graphName(missing)])).rows[0].count, 0);
+  });
+  await check('58 real AGE query equivalence and immediate visibility withdrawal controls', async () => {
+    assert.equal(await graphReadEquivalence(pool), 58);
+  });
+  await check('dense real AGE paths and globally ranked Universe stay inside unchanged five-second statements', async () => {
+    await denseGraphReadControls(pool);
   });
   return checks;
 }

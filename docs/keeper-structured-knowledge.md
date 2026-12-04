@@ -321,6 +321,26 @@ Frost” sends the selected entity and its bounded neighbourhood through the
 existing Frost conversation composer; it does not grant another tool or graph
 write authority.
 
+Before opening that read-only snapshot, a separate bounded preparation
+transaction validates the existing graph's nonunique `Entity.entity_id`
+expression index. Synchronization provisions the same index for new graphs.
+First reads of older graphs can create a missing index under the existing
+owner lock, then commit before authority enumeration; they never create a
+missing owner, graph or knowledge record. Concurrent preparation rechecks
+after locking. Wrong-shaped or invalid named indexes, unavailable DDL
+permissions and lock/statement timeouts fail visibly rather than falling back
+to unindexed reads. The five-second statement and three-second lock limits
+remain unchanged; `/status` and `/capabilities` remain read-only readiness
+checks without this preparation.
+
+Path endpoint scalar equalities match that index while retaining the original
+endpoint property maps, complete visibility guards, fixed-hop AGE traversal
+and simple-path ordering. Universe materializes its fully guarded eligible
+vertices separately from one grouped AGE incidence pass, joins native graph
+IDs, and only then ranks globally with the original ID tie-break and sentinel.
+Zero-degree vertices, parallel/self-loop records, untyped neighbors and
+duplicate native vertices retain their previous degree semantics.
+
 Frost also exposes a companion Graph Explorer widget. It calls the same mount
 function and dedicated Explorer Canvas scene as the Architecture tab,
 and is governed by the Architecture product module and admin widget catalogue.
