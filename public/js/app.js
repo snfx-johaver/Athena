@@ -4156,7 +4156,7 @@
     if (!Array.isArray(data.libraries)) throw new Error('Plex library response is incomplete.');
     const collections = kometaGalaxyMergeLibraries(data.libraries);
     if (!collections.length) throw new Error('Plex returned no movie titles for this galaxy.');
-    const { Galaxy3D } = await import('/js/galaxy3d.js?v=6');
+    const { Galaxy3D } = await import('/js/galaxy3d.js?v=7');
     signal.throwIfAborted();
     const incomplete = data.truncated === true || data.truncatedLibraries > 0 || data.unreadableSections?.length > 0;
     const returnedMovies = collections.reduce((total, collection) => total + collection.items.length, 0);
@@ -4374,7 +4374,7 @@
     kometaGalaxyMountPromise = (async () => {
       const status = kometaState.galaxyPlex;
       if (kometaGalaxy3D) kometaGalaxyUnmount3D();
-      const mod = await import('/js/galaxy3d.js?v=6');
+      const mod = await import('/js/galaxy3d.js?v=7');
       if (generation !== kometaGalaxyGeneration || !canvas.isConnected ||
           !kometaGalaxyIsOpen()) return;
       const list = kometaState.galaxyCollections;

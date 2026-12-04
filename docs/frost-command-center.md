@@ -273,6 +273,10 @@ grow to 360px. Resizing does not save temporary collapsed column assignments.
 Voice controls use the shared theme surfaces, text and muted-state colours in
 both light and dark mode.
 
+Curator Galaxy pauses its movie-scene animation while its canvas is offscreen
+or the browser tab is hidden. Returning to the visible canvas resumes the same
+scene without reloading the library or losing its selection and camera state.
+
 Every catalogue widget supports Detach/Reattach and a two-column width toggle.
 Detached widgets keep their rail, column and ordering for reattachment; their
 floating position and size are saved with the account layout. Drag the heading

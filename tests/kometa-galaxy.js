@@ -1016,6 +1016,99 @@ for (const method of ['rotateBy', 'zoomBy', 'resetView']) {
     `the 3D renderer exposes the ${method} camera control`);
 }
 
+{
+  const frames = new Map(), listeners = new Map();
+  let nextFrame = 0, renders = 0, traversals = 0, disconnected = false;
+  let intersect;
+  const doc = {
+    hidden: false,
+    addEventListener(name, callback) { listeners.set(name, callback); },
+    removeEventListener(name, callback) {
+      if (listeners.get(name) === callback) listeners.delete(name);
+    },
+  };
+  const canvas = { isConnected: true, addEventListener() {}, removeEventListener() {} };
+  const Galaxy = vm.runInNewContext(g3dSrc
+    .replace(/^import .*;\r?$/gm, '')
+    .replace(/^export \{[^}]*\};?\r?$/gm, '')
+    .replace(/^export /gm, '') + '\nGalaxy3D;', {
+    THREE: {
+      PlaneGeometry: class {},
+      MeshBasicMaterial: class { dispose() {} },
+      WebGLRenderer: class {
+        setPixelRatio() {}
+        render() { renders++; }
+        dispose() {}
+      },
+      Scene: class {
+        constructor() { this.children = []; }
+        traverse() { traversals++; }
+      },
+      PerspectiveCamera: class { constructor() { this.position = { set() {} }; } },
+      Raycaster: class {},
+      Vector2: class {},
+    },
+    OrbitControls: class { update() {} dispose() {} },
+    window: { addEventListener() {}, removeEventListener() {}, matchMedia: () => ({ matches: false }) },
+    document: doc,
+    IntersectionObserver: class {
+      constructor(callback) { intersect = value => callback([{ target: canvas, isIntersecting: value }]); }
+      observe(target) { assert.strictEqual(target, canvas); }
+      disconnect() { disconnected = true; }
+    },
+    requestAnimationFrame(callback) { frames.set(nextFrame, callback); return nextFrame++; },
+    cancelAnimationFrame(id) { frames.delete(id); },
+  });
+  const scene = new Galaxy(canvas);
+  scene.focusedCollection = 'Retained collection';
+  scene.start();
+  eq(frames.size, 0, 'a galaxy outside the viewport queues no initial animation work');
+  intersect(true);
+  eq(frames.size, 1, 'entering the viewport starts the requested galaxy animation');
+  intersect(true);
+  scene.start();
+  eq(frames.size, 1, 'repeated visibility and start notifications cannot duplicate the frame loop');
+  intersect(false);
+  eq(frames.size, 0, 'leaving the viewport cancels a queued frame with id zero');
+  intersect(true);
+  const draw = () => {
+    const [id, callback] = frames.entries().next().value;
+    frames.delete(id);
+    callback();
+  };
+  draw();
+  eq(renders, 1, 'a visible galaxy still renders through its real frame callback');
+  eq(traversals, 1, 'a visible galaxy still updates its scene');
+  eq(frames.size, 1, 'a visible galaxy continues animating');
+  intersect(false);
+  eq(frames.size, 0, 'leaving the viewport cancels the next frame');
+  intersect(true);
+  doc.hidden = true;
+  listeners.get('visibilitychange')();
+  eq(frames.size, 0, 'a hidden document cancels galaxy work even when its canvas intersects');
+  doc.hidden = false;
+  listeners.get('visibilitychange')();
+  draw();
+  eq(renders, 2, 'returning to a visible document resumes the existing scene');
+  eq(scene.focusedCollection, 'Retained collection', 'viewport and tab suspension retain the collection selection');
+  canvas.isConnected = false;
+  draw();
+  eq(renders, 2, 'a detached canvas cannot run an already queued render');
+  eq(frames.size, 0, 'a detached canvas cannot perpetuate its animation loop');
+  canvas.isConnected = true;
+  intersect(true);
+  scene.stop();
+  intersect(true);
+  listeners.get('visibilitychange')();
+  eq(frames.size, 0, 'visibility changes cannot restart an explicitly stopped galaxy');
+  scene.start();
+  eq(frames.size, 1, 'explicitly restarting a visible galaxy remains supported');
+  scene.dispose();
+  eq(frames.size, 0, 'disposing the galaxy cancels its animation');
+  ok(disconnected && !listeners.has('visibilitychange'),
+    'disposing the galaxy disconnects its viewport observer and visibility listener');
+}
+
 // ---- an empty title list: measured zero vs never asked ----
 // This module cannot be imported here (ES module, needs THREE), so the real
 // decision is lifted out of the source and evaluated. That matters: a
