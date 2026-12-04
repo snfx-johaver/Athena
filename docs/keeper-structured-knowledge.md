@@ -378,6 +378,11 @@ equivalence. Before graph, canonical Keeper or semantic reads, current source
 connection, deletion and retention state is rechecked. This hides withdrawn
 evidence before the next projection reconciliation. Immutable canonical history
 is retained internally, not returned as a workaround for revoked source access.
+The read-time guard matches the exact source/conversation before checking pattern
+support and stops after the recorded threshold of distinct retained messages.
+Participant roles cannot multiply message support. Address proofs are checked
+separately by exact identity within the same source; no visibility cache or
+extended statement deadline delays withdrawal.
 
 #### Incremental Knowledge Discovery
 

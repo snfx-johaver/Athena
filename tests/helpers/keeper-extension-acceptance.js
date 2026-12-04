@@ -7,6 +7,9 @@ const { applyKeeperMigration, applyKeeperExtensionsMigration } = require('../../
 const { createKeeperExtensions, ensureAgeLoaded, graphName } = require('../../lib/keeperExtensions');
 const { createKeeperGraphExplorer } = require('../../lib/keeperGraphExplorer');
 const { write, verify } = require('../../scripts/keeper-native-import');
+const { runKeeperVisibilityControls } = require('./keeper-visibility-controls');
+const { createCommunicationCorpusRepository } = require('../../lib/communicationCorpusRepository');
+const { reconcileSource } = require('../../lib/keeperAthenaEnrichment');
 
 async function runKeeperExtensionAcceptance(pool) {
   let checks = 0;
@@ -575,6 +578,51 @@ async function runKeeperExtensionAcceptance(pool) {
     const next = await explorer.neighborhood(edgeOwner, { entity_id: left.id, limit: 25, offset: neighborhood.next_offset });
     assert(!next.relationships.some(edge => neighborhood.relationships.some(prior => edge.observation_id === prior.observation_id)));
     assert.equal((await service.traverse(edgeOwner, { entity_id: left.id, limit: 5 })).paths.length, 5);
+  });
+  await check('retained communications visibility stays below five seconds with exact support/withdrawal controls', async () => {
+    await runKeeperVisibilityControls(pool);
+  });
+  await check('real AGE paths guard retained pattern intermediate vertices before reconciliation', async () => {
+    const scope = 'fixture-visible-path-' + randomUUID();
+    const sourceId = randomUUID(), conversationId = randomUUID();
+    await createCommunicationCorpusRepository(pool).ensureSchema();
+    await pool.query(`INSERT INTO communication_sources(id,owner,account_id,source_type,provider,label,implementation,enabled,connected)
+      VALUES($1::uuid,'communication:deployment',($1::uuid)::text,'whatsapp','fixture','Path fixture','fixture',false,true)`, [sourceId]);
+    await pool.query(`INSERT INTO communication_conversations(id,owner,source_id,external_id)
+      VALUES($1,'communication:deployment',$2,'path-fixture')`, [conversationId, sourceId]);
+    const messages = (await pool.query(`INSERT INTO communication_messages
+      (id,owner,source_id,conversation_id,external_id,direction,body,occurred_at,content_hash,expires_at,disappearing,provenance)
+      SELECT gen_random_uuid(),'communication:deployment',$1,$2,'path-'||i,'received','',now(),'fixture',NULL,NULL,'{}'
+      FROM generate_series(1,3) i RETURNING id`, [sourceId, conversationId])).rows;
+    await pool.query(`INSERT INTO communication_participants(owner,message_id,role,identity)
+      SELECT 'communication:deployment',id,'sender','path-address' FROM unnest($1::uuid[]) id`, [messages.map(row => row.id)]);
+    await reconcileSource(pool, scope, 'communications', { nodes: [
+      { key: 'pattern', name: 'Retained path pattern', kind: 'concept', category: 'pattern',
+        communication_source_id: sourceId, conversation_id: conversationId, identity: 'path-address', support_threshold: 3 },
+    ], edges: [] });
+    const pattern = (await repository.listEntities(scope, { query: 'Retained path pattern' }))[0];
+    const first = await entity(scope, 'Visible path start'), last = await entity(scope, 'Visible path end');
+    for (const [from, to] of [[first.id, pattern.id], [pattern.id, last.id]]) {
+      await repository.writeObservation(scope, observation(from, { kind: 'relationship', target_id: to, predicate: 'depends_on' }));
+    }
+    await service.syncGraph(scope);
+    const explorer = createKeeperGraphExplorer(pool, { requireGraph: service.requireGraph });
+    const paths = () => explorer.paths(scope, { start_id: first.id, end_id: last.id, direction: 'outgoing', depth: 3 });
+    assert.deepEqual((await paths()).paths[0].entities, [first.id, pattern.id, last.id]);
+    for (const [withdraw, restore] of [
+      ['deleted=true', 'deleted=false'],
+      ["expires_at=statement_timestamp()-interval '1 second'", 'expires_at=NULL'],
+    ]) {
+      await pool.query(`UPDATE communication_messages SET ${withdraw} WHERE id=$1`, [messages[0].id]);
+      assert.deepEqual((await paths()).paths, [], 'an under-supported intermediate pattern cannot be traversed through AGE');
+      assert.deepEqual(await repository.listEntities(scope, { query: 'Retained path pattern' }), []);
+      await pool.query(`UPDATE communication_messages SET ${restore} WHERE id=$1`, [messages[0].id]);
+      assert.equal((await paths()).paths.length, 1, 'restored proofs need no projection refresh');
+    }
+    await pool.query('UPDATE communication_sources SET connected=false WHERE id=$1', [sourceId]);
+    assert.deepEqual((await paths()).paths, [], 'source disconnection hides the intermediate vertex without changing AGE');
+    await pool.query('UPDATE communication_sources SET connected=true WHERE id=$1', [sourceId]);
+    assert.equal((await paths()).paths.length, 1, 'disabled acquisition on a connected source remains readable');
   });
   return checks;
 }
