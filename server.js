@@ -1606,6 +1606,7 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
     readRepository: () => readBoardRepositoryEvidence(),
     readPulse: async () => require('./lib/pulseBoardFacts').buildPulseBoardFacts(
       await homeAssistantWidgetSnapshot({ environmentOnly: true })),
+    readEnvoyDrafts: () => envoyQueueEvidence.read(),
     logger,
   }));
   app.use('/api/frost/keeper', createKeeperRouter({
@@ -3472,6 +3473,12 @@ app.post('/api/frost/browser/tasks/:id/stop', requireAuth, verifyCsrf, async (re
 // note at the top of lib/architecture/topology.js for why this content is
 // served from an API rather than shipped as a static page.
 const instanceSettingsRepository = createInstanceSettingsRepository(dal.getPool());
+const envoyQueueEvidence = require('./lib/envoyQueueEvidence').createEnvoyQueueEvidence({
+  repository: instanceSettingsRepository, store: dal.frostActions,
+  enabled: () => productModules.isEnabled('social') && process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true',
+});
+app.use('/api/admin/frost/draft-queue-reader', requireAuth, moduleAdministrator, verifyCsrfUnsafe,
+  envoyQueueEvidence.admin);
 const communicationAccounts = require('./lib/communicationAccounts').createCommunicationAccounts({
   repository: instanceSettingsRepository, crypto: { encrypt, decrypt, isEncrypted },
   getSettings: () => settings,

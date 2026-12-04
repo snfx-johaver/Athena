@@ -657,6 +657,10 @@
             <label>Role group label <input class="input" name="role_label" maxlength="80" required></label>
             <button class="btn btn-primary btn-sm" type="submit">Save Board settings</button>
           </form>
+          <p>Private ENVOY Draft Queue: connect only your saved private LinkedIn drafts to the background board reader. Titles, IDs and status can appear on the private board; no post bodies, Scout/work drafts or posting permission.</p>
+          <p id="envoy-queue-reader-status" role="status"></p>
+          <button class="btn btn-primary btn-sm" type="button" id="envoy-queue-reader-enable">Use my drafts (read-only)</button>
+          <button class="btn btn-sm" type="button" id="envoy-queue-reader-disable" disabled>Disable my draft reader</button>
           <label>Role <select id="board-role-select" class="input"></select></label>
           <form id="board-role-form"></form>
           <label>Board <select id="board-config-select" class="input"></select></label>
@@ -2508,7 +2512,7 @@
   <script src="/js/keeper-discovery-admin.js?v=1"></script>
   <script type="module" src="/js/frost/homeThemeSelector.js?v=4"></script>
   <script src="/js/platform-updates.js?v=7"></script>
-  <script src="/js/admin-boards.js?v=1"></script>
+  <script src="/js/admin-boards.js?v=2"></script>
   <script src="/js/theme-model-preview.js?v=7"></script>
   <script src="/js/instance-admin.js?v=11"></script>
   <script src="/js/wake-configurator.js?v=7"></script>

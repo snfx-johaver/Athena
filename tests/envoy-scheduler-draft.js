@@ -492,6 +492,19 @@ async function main() {
     assert.deepEqual(await store.listPrivateDraftEvidence('different-owner'), []);
     assert.deepEqual((await store.listPrivateDraftEvidence('fixture-owner')).map(row => row.id), [actual[0].id]);
     assert.deepEqual(Object.keys((await store.listPrivateDraftEvidence('fixture-owner'))[0]).sort(), ['id', 'updated_at']);
+    const detailed = await store.listPrivateDraftEvidence('fixture-owner', { details: true });
+    assert.equal(detailed[0].action_id, running.id);
+    assert.equal(detailed[0].status, 'draft');
+    assert(detailed[0].prepared_at);
+    assert.deepEqual(Object.keys(detailed[0]).sort(), ['action_id', 'id', 'prepared_at', 'status', 'title', 'updated_at']);
+    assert.deepEqual(await store.listPrivateDraftEvidence('different-owner', { details: true }), []);
+    await db.query("UPDATE social_posts SET metadata=metadata || '{\"runtime\":\"scout\"}' WHERE id=$1", [actual[0].id]);
+    assert.deepEqual(await store.listPrivateDraftEvidence('fixture-owner', { details: true }), []);
+    await db.query("UPDATE social_posts SET metadata=metadata || '{\"runtime\":\"openclaw\"}' WHERE id=$1", [actual[0].id]);
+    await db.query("UPDATE frost_board_actions SET requested_by='different-owner' WHERE id=$1", [running.id]);
+    assert.deepEqual(await store.listPrivateDraftEvidence('fixture-owner', { details: true }), []);
+    assert.deepEqual(await store.listPrivateDraftEvidence('different-owner', { details: true }), []);
+    await db.query("UPDATE frost_board_actions SET requested_by='fixture-owner' WHERE id=$1", [running.id]);
     await db.query("UPDATE social_posts SET status='scheduled', scheduled_at=NOW() WHERE id=$1", [actual[0].id]);
     assert.deepEqual(await store.listPrivateDraftEvidence('fixture-owner'), []);
     await db.query("UPDATE social_posts SET status='draft', scheduled_at=NULL WHERE id=$1", [actual[0].id]);
@@ -514,10 +527,12 @@ async function main() {
       )
       INSERT INTO social_posts(user_id,content,platforms,status,idempotency_key,metadata)
       SELECT p.user_id,p.content,p.platforms,p.status,'frost-action:' || c.id::text,
-        jsonb_build_object('frostActionId',c.id)
+        p.metadata || jsonb_build_object('frostActionId',c.id)
       FROM cloned c CROSS JOIN social_posts p WHERE p.id=$2`, [running.id, actual[0].id]);
       assert.equal((await store.listPrivateDraftEvidence('fixture-owner')).length, 100,
         'Actual SQL caps a 102-record private draft population at 100');
+      assert.equal((await store.listPrivateDraftEvidence('fixture-owner', { details: true })).length, 101,
+        'The native reader gets one overflow record to report truncation without claiming a queue total');
     } finally { await db.exec('ROLLBACK'); }
     assert.equal((await store.cancel(running.id, 'fixture-owner')).status, 'completed');
     await queued('cancel-first');

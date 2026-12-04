@@ -1,10 +1,13 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
 const express = require('express');
 const { createCouncilBoardEvidenceRouter } = require('../lib/councilBoardEvidence');
 const { normaliseExecutiveMetadata } = require('../lib/frostExecutiveMetadata');
 const { PRIVATE_KEEPER_OWNER } = require('../lib/keeperScope');
+const { createEnvoyQueueEvidence } = require('../lib/envoyQueueEvidence');
 
 async function main() {
   const now = Date.parse('2026-11-11T20:00:00Z');
@@ -12,6 +15,23 @@ async function main() {
   let homeConnected = true, draftRows = [], inventoryCount = 4, homeOptions;
   const logs = [];
   const app = express();
+  app.use(express.json());
+  let binding = null, queueRows = [], queueEnabled = true, queueReads = 0, duringRead = () => {};
+  const queue = createEnvoyQueueEvidence({
+    now: () => now, enabled: () => queueEnabled,
+    repository: { async get() { return binding; }, async set(_scope, _key, value, actor) {
+      assert.equal(actor, 'fixture-owner');
+      binding = value;
+      return value;
+    } },
+    store: { async listPrivateDraftEvidence(owner, options) {
+      queueReads++;
+      assert.equal(owner, 'fixture-owner');
+      assert.deepEqual(options, { details: true });
+      duringRead();
+      return queueRows;
+    } },
+  });
   const dependencies = {
     now: () => now, keeperEnabled: true,
     requireAuth(req, res, next) {
@@ -65,6 +85,14 @@ async function main() {
     logger: { error(...args) { logs.push(args); } },
   };
   app.use('/api/boards', createCouncilBoardEvidenceRouter(dependencies));
+  const serverSource = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+  const mount = serverSource.match(/app\.use\('\/api\/admin\/frost\/draft-queue-reader'[^]*?envoyQueueEvidence\.admin\);/);
+  assert(mount, 'Exercise the actual shipped Admin reader mount and its guards');
+  new Function('app', 'requireAuth', 'moduleAdministrator', 'verifyCsrfUnsafe', 'envoyQueueEvidence', mount[0])(
+    app, dependencies.requireAuth,
+    (req, res, next) => req.headers['x-test-admin'] === 'true' ? next() : res.sendStatus(403),
+    (req, res, next) => req.method !== 'PUT' || req.headers['x-csrf-token'] === 'fixture-csrf' ? next() : res.sendStatus(403),
+    queue);
   app.use('/disabled', createCouncilBoardEvidenceRouter({ ...dependencies, keeperEnabled: false }));
   const server = await new Promise(resolve => {
     const listener = app.listen(0, '127.0.0.1', () => resolve(listener));
@@ -82,6 +110,46 @@ async function main() {
     assert.equal(normalized.error, undefined);
   }
   try {
+    const queueUrl = `http://127.0.0.1:${server.address().port}/api/admin/frost/draft-queue-reader`;
+    const configure = (body, csrf = 'fixture-csrf', auth = 'fixture-owner', admin = 'true') => fetch(queueUrl, {
+      method: 'PUT', headers: { authorization: auth, 'x-csrf-token': csrf, 'x-test-admin': admin, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    await assert.rejects(queue.read(), /Enable the private draft reader/);
+    assert.equal(queueReads, 0);
+    assert.equal((await configure({ enabled: true }, 'fixture-csrf', '')).status, 401);
+    assert.equal((await configure({ enabled: true }, 'fixture-csrf', 'fixture-owner', '')).status, 403);
+    assert.equal((await configure({ enabled: true }, '')).status, 403);
+    assert.equal((await configure({ enabled: true, owner: 'different-owner' })).status, 400);
+    assert.equal((await configure({ enabled: true })).status, 200);
+    const savedBinding = { ...binding };
+    const emptyQueue = await queue.read();
+    assert.deepEqual(emptyQueue.drafts, []);
+    assert.equal(emptyQueue.kpis[0].value, '0', 'A successful scoped read can prove an empty subset');
+    assert.equal(emptyQueue.coverage.completeQueue, false);
+    const readerStatus = await fetch(queueUrl, { headers: { authorization: 'fixture-owner', 'x-test-admin': 'true' } });
+    assert.match(readerStatus.headers.get('cache-control'), /no-store/);
+    assert.deepEqual(await readerStatus.json(), { configured: true, enabled: true, boundToMe: true });
+    queueRows = Array.from({ length: 101 }, (_, index) => ({ id: `draft-${index}`, status: 'draft' }));
+    const boundedQueue = await queue.read();
+    assert.equal(boundedQueue.drafts.length, 100);
+    assert.equal(boundedQueue.coverage.truncated, true);
+    assert.equal(boundedQueue.kpis[0].value, '100+');
+    duringRead = () => { binding = { ...binding, enabled: false }; };
+    await assert.rejects(queue.read(), /authorization changed/);
+    binding = savedBinding;
+    duringRead = () => { binding = { ...binding, owner: 'different-owner' }; };
+    await assert.rejects(queue.read(), /authorization changed/);
+    assert.equal((await configure({ enabled: false })).status, 409);
+    binding = savedBinding;
+    duringRead = () => { throw new Error('Actual scheduler read failure'); };
+    await assert.rejects(queue.read(), /Actual scheduler read failure/);
+    duringRead = () => {};
+    assert.equal((await configure({ enabled: false })).status, 200);
+    await assert.rejects(queue.read(), /Enable the private draft reader/);
+    binding = savedBinding;
+    queueEnabled = false;
+    await assert.rejects(queue.read(), /Enable the private draft reader/);
     assert.equal((await get('grid', 'infrastructure-pulse', false)).status, 401);
     assert.equal(architectureReads, 0);
     const grid = await get('grid', 'infrastructure-pulse');

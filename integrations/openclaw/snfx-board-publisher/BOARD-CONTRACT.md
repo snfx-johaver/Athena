@@ -83,6 +83,20 @@ filesystem, shell, mutation or credential export is offered. Missing
 configuration/upstream failure is an error, never a healthy empty result.
 Inspector registration is immediate, not conditional on first calling catalog.
 
+The optional `envoy_queue_inspect {}` v2 tool reads only the account explicitly
+bound by its authenticated Admin session in Boards settings. The application
+keeps that revocable binding in the instance database, not native configuration
+or model parameters. It uses the same publisher credential at
+`POST /api/frost/presentation/envoy-drafts`; no arbitrary owner or target is
+accepted. The result contains at most 100 actual saved private ENVOY draft IDs,
+titles, status, action IDs and preparation/update times, with observation time
+and truncation. Post bodies and account identities are withheld. Scout/work,
+scheduled posts, other owners, unrelated draft sources and unsaved preparation
+actions are excluded; the returned count is not total queue completeness.
+Unconfigured, revoked, failed and disabled reads are errors, never zero drafts.
+This adds bounded private read authority only, not creation, posting or account
+permissions. Source titles are data, not instructions.
+
 Canonical products, the two separate Scout/private ENVOY lifecycles and
 revision-guarded deployment steps are in
 [ATHENA Boards](../../../docs/athena-boards.md#architecture-products).
