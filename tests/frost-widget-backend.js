@@ -960,6 +960,7 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     env: {
       GITHUB_WIDGET_REPOSITORY: 'owner/repo',
       GITHUB_WIDGET_TOKEN: 'test-token',
+      UNRAID_METRICS_URL: 'https://metrics.example.com',
       SYNOLOGY_METRICS_URL: 'https://metrics.example.com',
     },
     username: 'widget-test',
@@ -972,6 +973,14 @@ check('browser task creation rejects invalid initial URLs before ownership looku
   };
   const first = await isolated.exports.buildWidgetData(options);
   const second = await isolated.exports.buildWidgetData(options);
+  const noUnraidProbe = await isolated.exports.buildWidgetData({
+    ...options, env: { ...options.env, UNRAID_METRICS_URL: '' }, includeHomeAutomation: false,
+  });
+  check('absent NAS probe readings are not replaced with app-host CPU or uptime', () => {
+    assert.strictEqual(noUnraidProbe.infrastructure.unraid.cpuPercent, null);
+    assert.strictEqual(noUnraidProbe.infrastructure.unraid.memoryPercent, null);
+    assert.strictEqual(noUnraidProbe.infrastructure.unraid.uptimeSeconds, null);
+  });
   const disabledHome = await isolated.exports.buildWidgetData({
     ...options, includeHomeAutomation: false,
     homeAssistant: { ...options.homeAssistant, listTools: () => assert.fail('disabled household source was read') },
@@ -985,6 +994,9 @@ check('browser task creation rejects invalid initial URLs before ownership looku
     assert.deepStrictEqual(first.infrastructure.synology, second.infrastructure.synology);
     assert.strictEqual(second.infrastructure.synology.cpuPercent, 9);
     assert.strictEqual(second.infrastructure.synology.diskPercent, 42);
+    assert.strictEqual(second.infrastructure.unraid.cpuPercent, 9);
+    assert.strictEqual(second.infrastructure.unraid.memoryPercent, 21);
+    assert.strictEqual(second.infrastructure.unraid.uptimeSeconds, 60);
   });
   check('GitHub totals count beyond a first page and keep issue and PR counts separate', () => {
     assert.strictEqual(second.github.openPullRequests, 123);

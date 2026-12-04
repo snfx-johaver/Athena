@@ -4059,7 +4059,7 @@
         if (refresh || !csrfToken) await fetchCsrf();
         return headers();
       });
-      const { mountInfrastructureAdmin } = await import('/js/frost/infrastructureAdmin.js?v=2');
+      const { mountInfrastructureAdmin } = await import('/js/frost/infrastructureAdmin.js?v=3');
       await mountInfrastructureAdmin(document.getElementById('widget-infrastructure-setup'), async () => {
         if (!csrfToken) await fetchCsrf();
         return headers();
