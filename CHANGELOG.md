@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.99.6](https://github.com/snfx-johaver/Athena/compare/v5.99.5...v5.99.6) (2026-12-05)
+
+
+### Fixed
+
+* **frost:** isolate dashboard and task observation rate limits ([#550](https://github.com/snfx-johaver/Athena/issues/550)) ([2bf121a](https://github.com/snfx-johaver/Athena/commit/2bf121ae6b16be9e1f395ab4ce2a6f164395731f))
+
 ## [5.99.5](https://github.com/snfx-johaver/Athena/compare/v5.99.4...v5.99.5) (2026-12-05)
 
 
