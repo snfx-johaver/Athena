@@ -1884,6 +1884,26 @@ async function main() {
     assert.match(widgetCss, /\.frost-cc-routing-view > \.arch-panel > \.arch-routing\s*\{[^}]*min-height:/s);
     assert.match(architectureCss, /@container architecture-map \(max-width: 700px\)/);
   });
+  check('routing widget footer omits the internal revision but retains observation time and stale/error warnings', () => {
+    const source = fs.readFileSync(path.join(ROOT, 'public/apps/architecture/architecture.js'), 'utf8');
+    const start = source.indexOf('    const updateNote = () => {');
+    const end = source.indexOf('    const subscription = ', start);
+    assert(start >= 0 && end > start, 'Exercise the actual embedded footer renderer');
+    const model = { status: { revision: 'internal-revision', checkedAt: Date.now() - 1000 } };
+    const note = { setAttribute(key, value) { this[key] = value; } };
+    const update = new Function('model', 'note', 'ago', 'SNAPSHOT_TTL_MS',
+      source.slice(start, end) + '\nreturn updateNote;')(model, note, () => 'less than a minute ago', 60000);
+    update();
+    assert.match(note.textContent, /Checked less than a minute ago/);
+    assert.doesNotMatch(note.textContent, /revision|internal-revision|Stale/);
+    model.status.stale = true;
+    model.error = 'Refresh failed.';
+    update();
+    assert.strictEqual(note.role, 'alert');
+    assert.match(note.textContent, /Refresh failed.*Previous snapshot retained/);
+    assert.match(note.textContent, /Stale evidence; not verified live/);
+    assert.doesNotMatch(note.textContent, /revision|internal-revision/);
+  });
   control('a fixed-width hierarchy that clips on opening is rejected', () =>
     assertHierarchyWidth(source => source.replace("(view.zoom * 100) + '%'", "(view.zoom * baseWidth) + 'px'")));
   control('a flat hierarchy that is scaled a second time is rejected', () =>

@@ -235,6 +235,36 @@ check('vehicle location is checked and images stay same-origin with explicit sta
   assert.doesNotMatch(widgets.renderCar(data, { ...config, images: [{ ...config.images[0], stateValue: 'unlocked' }] }), /src="\/images\/vehicle.png"/);
   assert.doesNotMatch(widgets.renderCar(data), /https?:\/\//);
 });
+check('unchanged parked vehicle readings remain current, but stale sources and snapshots still fail closed', () => {
+  const old = new Date(now - 48 * 3600000).toISOString();
+  const attrs = { vehicleId: 'parked', vehicleLabel: 'Family car', stale: false };
+  const data = snapshot([
+    capability('mileage', 'vehicle.mileage', 12345, { unit: 'km', observedAt: old, attributes: attrs }),
+    capability('lock', 'vehicle.lock_state', 'locked', { observedAt: old, attributes: attrs }),
+    capability('battery', 'vehicle.battery', 60, { unit: '%', observedAt: old, attributes: attrs }),
+    capability('range', 'vehicle.range', 200, { unit: 'km', observedAt: old, attributes: attrs }),
+    capability('position', 'vehicle.location', 'home',
+      { observedAt: old, attributes: { ...attrs, latitude: 52, longitude: 5 } }),
+  ]);
+  const html = widgets.renderCar(data);
+  assert.doesNotMatch(html, /Stale data source/);
+  assert.match(html, /12345 km|locked/);
+  assert.match(html, /--ha-charge:60%/);
+  assert.match(html, /200 km/);
+  assert.match(html, /data-ha-map="position"/);
+  const stale = widgets.renderCar({ ...data, stale: true });
+  assert.match(stale, /Stale data source/);
+  assert.doesNotMatch(stale, /--ha-charge:60%|data-ha-map="position"/);
+  for (const item of data.capabilities) item.attributes = { ...item.attributes, stale: true };
+  assert.match(widgets.renderCar(data), /Stale data source/);
+  assert.doesNotMatch(widgets.renderCar(data), /--ha-charge:60%|data-ha-map="position"/);
+  data.capabilities[2].attributes.stale = false;
+  data.capabilities[2].available = false;
+  assert.match(widgets.renderCar(data), /Unavailable/);
+  data.capabilities[2].available = true;
+  data.capabilities[2].observedAt = new Date(now + 120000).toISOString();
+  assert.doesNotMatch(widgets.renderCar(data), /--ha-charge:60%/);
+});
 
 async function checkControls() {
   const listeners = new Map(), feedback = { textContent: '' }, errors = [], actions = [];

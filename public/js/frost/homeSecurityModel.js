@@ -15,6 +15,12 @@
   };
   const available = item => item.available === true && item.attributes?.stale !== true
     && Boolean(states[item.kind]?.includes(item.state));
+  function completeCoverage(item) {
+    const coverage = item.attributes?.coverage;
+    return Boolean(coverage && Number.isInteger(coverage.total) && coverage.total > 0
+      && (coverage.configured === true || coverage.configured === coverage.total)
+      && coverage.available === coverage.total);
+  }
   function securityModel(snapshot = {}) {
     const ids = new Set(snapshot.groups?.security || []);
     const items = (snapshot.capabilities || []).filter(item => ids.has(item.id))
@@ -25,15 +31,15 @@
         missing: selected.filter(item => !available(item)), configured: selected.length > 0 }];
     }));
     const openings = sections.openings;
-    const active = openings.available.filter(item => ['on', 'open', 'opening'].includes(String(item.state))).length;
-    const unknownCoverage = openings.items.some(item => {
-      const coverage = item.attributes?.coverage;
-      return !coverage || coverage.configured !== coverage.total || coverage.available !== coverage.total;
-    });
+    openings.readings = openings.items.filter(item => !item.attributes?.memberIds?.length);
+    const active = openings.readings.filter(item => available(item)
+      && ['on', 'open', 'opening'].includes(String(item.state))).length;
+    const unknownCoverage = openings.items.some(item => !completeCoverage(item)
+      || item.attributes?.memberIds?.some(id => !openings.items.some(member => member.id === id)));
     const openingsText = !openings.configured ? 'Openings not mapped'
       : openings.missing.length || unknownCoverage ? active
         ? `${active} confirmed open; coverage incomplete` : 'Openings coverage incomplete; no complete count available'
-        : `${active} open among ${openings.available.length} mapped readings`;
+        : `${active} open among ${openings.readings.length} mapped readings`;
     const alarms = sections.alarm.available.map(item => String(item.state).replace(/_/g, ' '));
     const activeAlarm = sections.alarm.available.some(item => ['triggered', 'pending'].includes(item.state));
     const unlocked = sections.locks.available.some(item => ['unlocked', 'unlocking', 'jammed', 'open', 'opening'].includes(item.state));
@@ -46,5 +52,5 @@
         : partial ? 'Partial security coverage' : 'No alerts in mapped readings',
       scope: 'Mapped sources only, not a whole-property all-clear. Disarmed describes the alarm, not whether your home is secure.' };
   }
-  return { securityModel, securityAvailable: available };
+  return { securityModel, securityAvailable: available, completeCoverage };
 });

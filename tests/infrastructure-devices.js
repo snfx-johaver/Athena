@@ -390,10 +390,21 @@ test('device DOM preserves animated rings without history lines and warns before
   render({ devices: [{ ...first, consoleUrl: 'javascript:alert(1)' }] });
   assert.equal(root.querySelector('.frost-infra-console'), null);
   render({ devices: [{ ...first, consoleUrl: 'https://replacement.invalid/', update: {
-    state: 'current', installed: '7.0', checkedAt: at,
+    state: 'current', installed: '7.0', latest: '7.0', checkedAt: at,
   } }] });
   assert.equal(root.querySelector('.frost-infra-console').href, 'https://replacement.invalid/');
-  assert.match(root.querySelector('.frost-infra-details').textContent, /OS is current. Installed: 7.0/);
+  assert.doesNotMatch(root.querySelector('.frost-infra-details').textContent, /OS is current|Installed:|Latest:/);
+  assert.match(root.querySelector('.frost-infra-details').textContent, /Unavailable: Memory, GPU, VRAM/);
+  assert.equal(update.dataset.state, 'current');
+  assert.match(update.getAttribute('aria-label'), /OS\/firmware is current/);
+  const healthy = { ...first, type: 'dream-wall', memoryPercent: 25,
+    update: { state: 'current', installed: '7.0', latest: '7.0', checkedAt: at } };
+  render({ devices: [healthy] });
+  assert.equal(root.querySelector('.frost-infra-details').textContent, '');
+  assert.equal(root.querySelector('.frost-infra-details').hidden, true);
+  render({ devices: [{ ...healthy, update: { ...healthy.update, state: 'available', latest: '8.0' } }] });
+  assert.equal(root.querySelector('.frost-infra-details').hidden, false);
+  assert.match(root.querySelector('.frost-infra-details').textContent, /OS update available. Installed: 7.0. Latest: 8.0/);
   render({ devices: [] });
   assert.match(root.textContent, /Add devices in Admin/);
   render({});

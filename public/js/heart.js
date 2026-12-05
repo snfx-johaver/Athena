@@ -1,5 +1,5 @@
 import { createHomeAssistantWidget } from './frost/homeAssistantWidget.js?v=6';
-import { createHomeAutomationHeart } from './frost/homeAutomationHeart.js?v=5';
+import { createHomeAutomationHeart } from './frost/homeAutomationHeart.js?v=6';
 
 export function createHeartSection() {
   const element = document.createElement('div');

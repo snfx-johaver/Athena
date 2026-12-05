@@ -215,7 +215,8 @@
     if (capability.attributes?.stale === true) return 'Stale data source';
     const updated = Date.parse(capability.observedAt || '');
     if (!Number.isFinite(updated) || updated > now + 60000) return 'Not specified';
-    return now - updated > age * 60000 ? 'Stale data source' : undefined;
+    // Vehicle observedAt is HA's last state change, not its last successful poll.
+    return !role(capability).startsWith('vehicle.') && now - updated > age * 60000 ? 'Stale data source' : undefined;
   }
   function stateText(capability) {
     if (!capability) return 'Unavailable';
