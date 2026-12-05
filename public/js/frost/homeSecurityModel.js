@@ -5,12 +5,15 @@
 })(globalThis, function() {
   'use strict';
   const groups = { alarm: 'security.alarm', locks: 'security.lock', openings: 'security.opening',
-    motion: 'security.motion', 'camera-privacy': 'security.camera_privacy' };
+    motion: 'security.motion', smoke: 'security.smoke', water: 'security.water',
+    'camera-privacy': 'security.camera_privacy' };
   const states = {
     'security.alarm': ['disarmed', 'armed_home', 'armed_away', 'armed_night', 'armed_vacation', 'armed_custom_bypass', 'pending', 'triggered', 'arming', 'disarming'],
     'security.lock': ['locked', 'unlocked', 'locking', 'unlocking', 'jammed', 'open', 'opening'],
     'security.opening': ['on', 'off', 'open', 'closed', 'opening', 'closing'],
     'security.motion': ['on', 'off', 'detected', 'clear'],
+    'security.smoke': ['on', 'off', 'detected', 'clear'],
+    'security.water': ['on', 'off', 'detected', 'clear'],
     'security.camera_privacy': ['on', 'off', 'enabled', 'disabled'],
   };
   const available = item => item.available === true && item.attributes?.stale !== true
@@ -19,7 +22,7 @@
     const coverage = item.attributes?.coverage;
     return Boolean(coverage && Number.isInteger(coverage.total) && coverage.total > 0
       && (coverage.configured === true || coverage.configured === coverage.total)
-      && coverage.available === coverage.total);
+      && coverage.available === coverage.total && coverage.complete !== false);
   }
   function securityModel(snapshot = {}) {
     const ids = new Set(snapshot.groups?.security || []);
@@ -43,12 +46,13 @@
     const alarms = sections.alarm.available.map(item => String(item.state).replace(/_/g, ' '));
     const activeAlarm = sections.alarm.available.some(item => ['triggered', 'pending'].includes(item.state));
     const unlocked = sections.locks.available.some(item => ['unlocked', 'unlocking', 'jammed', 'open', 'opening'].includes(item.state));
+    const hazard = ['smoke', 'water'].some(key => sections[key].available.some(item => ['on', 'detected'].includes(item.state)));
     const partial = !items.length || items.some(item => !available(item))
-      || ['alarm', 'locks', 'openings', 'motion'].some(key => !sections[key].configured)
+      || items.some(item => item.attributes?.coverage && !completeCoverage(item))
       || unknownCoverage;
     return { sections, items, partial, openingsText,
       alarmText: alarms.length ? alarms.join(', ') : 'Alarm unavailable or not mapped',
-      headline: activeAlarm ? 'Alarm needs attention' : unlocked || active ? 'Mapped devices need attention'
+      headline: activeAlarm ? 'Alarm needs attention' : unlocked || active || hazard ? 'Mapped devices need attention'
         : partial ? 'Partial security coverage' : 'No alerts in mapped readings',
       scope: 'Mapped sources only, not a whole-property all-clear. Disarmed describes the alarm, not whether your home is secure.' };
   }
