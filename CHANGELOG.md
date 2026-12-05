@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.99.10](https://github.com/snfx-johaver/Athena/compare/v5.99.9...v5.99.10) (2026-12-05)
+
+
+### Fixed
+
+* **home-automation:** restore car views and direct Companion controls ([#555](https://github.com/snfx-johaver/Athena/issues/555)) ([225d391](https://github.com/snfx-johaver/Athena/commit/225d39118cced7b1de61c7a51060a7224c696f12))
+
 ## [5.99.9](https://github.com/snfx-johaver/Athena/compare/v5.99.8...v5.99.9) (2026-12-05)
 
 
