@@ -53,7 +53,7 @@
       return `<div class="kd-source" data-state="${tone}"><span class="kd-status-dot" aria-hidden="true"></span>`
         + `<strong>${escape(receipt.name || sourceName || receipt.source_system || receipt.source || receipt.id || 'Source')}</strong><span>${escape(state)}</span>`
         + (checkpoint ? `<small>${escape(checkpoint.processed ?? 'Unknown')} processed · ${escape(checkpoint.coverage || 'coverage unknown')}</small>` : '')
-        + (receipt.content_intelligence ? `<small>${['pending_candidates', 'ai_evaluated_records', 'promoted', 'inferred_candidates', 'failed_batches']
+        + (receipt.content_intelligence ? `<small>${['source_records_prepared', 'pending_source_work', 'candidates', 'ai_evaluated_records', 'promoted', 'concept_support_records', 'retained_candidates', 'failed_source_work', 'batches_completed']
           .filter(key => Number.isInteger(receipt.content_intelligence[key]))
           .map(key => `${receipt.content_intelligence[key]} ${escape(key.replaceAll('_', ' '))}`).join(' · ')}</small>` : '')
         + (discovery ? `<small>${['concepts', 'patterns', 'episodes', 'processes', 'events'].filter(key => Number.isFinite(discovery.counts?.[key]))
@@ -62,7 +62,7 @@
           : '<small>Discovery counts and checkpoint unknown</small>')
         + '</div>';
     }).join('') : '<span class="kd-unknown">No source receipts reported</span>';
-    field('sync').textContent = `AGE sync ${data.sync?.status || 'unknown'}`;
+    field('sync').textContent = `AGE sync ${data.sync?.status || 'unknown'}. Background AI Off pauses model extraction only; deterministic reconciliation and graph sync continue.`;
   }
   function setBusy(value) {
     busy = value; controls.disabled = busy || !loaded;

@@ -5,9 +5,11 @@ const { randomUUID } = require('node:crypto');
 const { PGlite } = require('@electric-sql/pglite');
 const { applyKeeperMigration } = require('../migrate/keeperMigration');
 const { createCommunicationCorpusRepository } = require('../lib/communicationCorpusRepository');
-const { createKeeperContentDiscovery, candidateInput, claimKey } = require('../lib/keeperContentDiscovery');
+const { createKeeperContentDiscovery, candidateInput, claimKey, episodeGroups, consolidateRecentContent } = require('../lib/keeperContentDiscovery');
 const { contribution, potentialKnowledge, liveContent, contentVisibility } = require('../lib/keeperContentSources');
-const { communicationGraph, reconcileSource } = require('../lib/keeperAthenaEnrichment');
+const { communicationGraph, reconcileSource, reconcileCommunicationIdentities, retireLegacyParticipation } = require('../lib/keeperAthenaEnrichment');
+const { projectionRelevance } = require('../lib/keeperExtensions');
+const { graphReadMockControls } = require('./helpers/keeper-graph-read-controls');
 const { createKeeperRepository } = require('../migrate/keeperRepository');
 const { createArchitectureConfig } = require('../lib/architecture/config');
 const { visibleStatement } = require('../lib/keeperGraphVisibility');
@@ -21,13 +23,15 @@ async function main() {
   const owner = 'private', corpusOwner = 'communication:deployment', errors = [];
   let busy = false, semanticAvailable = true, semanticEngine = 'pgvector', discoverySettings = { backgroundAI: 'auto' };
   let afterSemanticSearch = () => {};
+  const existing = [];
   let binding = { agentId: 'main', sessionKey: 'fixture', runId: randomUUID() };
   const extensions = {
-    search: async () => {
+    search: async (_owner, input) => {
       if (!semanticAvailable) throw new Error('fixture embedding provider unavailable');
       const results = (await query("SELECT id AS entity_id FROM keeper.entities WHERE owner=$1 AND name IN ('Project Beacon','Relay') LIMIT 3", [owner])).rows;
       afterSemanticSearch();
-      return { engine: semanticEngine, results };
+      return { engine: semanticEngine, results: results.map(row => ({ ...row,
+        similarity: input.query === 'Beacon Workspace' && row.entity_id === existing[0]?.id ? 0.95 : 0.1 })) };
     },
     index: async (_owner, input) => ({ indexed: input.observation_ids.length }),
   };
@@ -57,8 +61,89 @@ async function main() {
     assert.equal(inertCalls, 0, 'missing/Off/paused settings produce no content work or identity/context growth');
     await applyKeeperMigration(pool);
     await corpus.ensureSchema();
+    const rankingSql = await graphReadMockControls();
+    await query('CREATE SCHEMA ag_catalog; CREATE DOMAIN ag_catalog.agtype AS jsonb;');
+    const fields = ['id', 'name', 'type', 'stale', 'source_system', 'evidence_class', 'observed_at', 'created_at', 'projection_relevance', 'relevance_signals', 'native_id'];
+    const fixtureSql = rankingSql
+      .replace(/FROM ag_catalog\.cypher\('[^']+', \$eligible\$[\s\S]*?\$eligible\$, \$1::ag_catalog\.agtype\)\s+AS \([^)]*\)/,
+        `FROM jsonb_to_recordset($1::jsonb->'nodes') AS fixture(${fields.map(field => field + ' jsonb').join(',')})`)
+      .replace(/FROM ag_catalog\.cypher\('[^']+', \$degrees\$[\s\S]*?\$degrees\$, \$1::ag_catalog\.agtype\)\s+AS \([^)]*\)/,
+        "FROM jsonb_to_recordset($1::jsonb->'degrees') AS fixture(native_id jsonb,degree jsonb)");
+    assert(!fixtureSql.includes('ag_catalog.cypher'), 'both AGE inputs must be replaced, not the ranking logic');
+    const anchors = [
+      { id: 'project', type: 'project', native_id: 1, projection_relevance: 9 },
+      { id: 'concept', type: 'concept', native_id: 2, projection_relevance: 8 },
+      { id: 'infrastructure', type: 'service', native_id: 3, projection_relevance: 2 },
+    ];
+    const ranked = (await query(fixtureSql, [JSON.stringify({ nodes: anchors,
+      degrees: [{ native_id: 1, degree: 0 }, { native_id: 2, degree: 1 }, { native_id: 3, degree: 10000 }] }), 3])).rows;
+    assert.deepEqual(ranked.slice(0, 2).map(row => row.id), ['project', 'concept'],
+      'actual PostgreSQL ranking favors evidence-rich anchors over a 10000-degree infrastructure hub');
+    const identityOwner = 'communication:identity-fixture', identityKeeper = 'identity-keeper-fixture';
+    const contactSource = randomUUID(), messageSource = randomUUID();
+    for (const [id, type] of [[contactSource, 'contacts'], [messageSource, 'whatsapp']]) {
+      await query(`INSERT INTO communication_sources(id,owner,account_id,source_type,provider,label,implementation,enabled,connected)
+        VALUES($1,$2,$3,$3,'fixture',$3,'fixture',true,true)`, [id, identityOwner, type]);
+    }
+    for (const [key, phone] of [['unique', '+12025550111'], ['ambiguous-one', '+12025550112'], ['ambiguous-two', '+12025550112']]) {
+      await corpus.upsert(identityOwner, contactSource, { externalId: key, subject: 'Same display name', text: 'contact',
+        timestamp: '2026-01-01T00:00:00Z', participants: [{ identity: phone, role: 'identity' }] });
+    }
+    const workContactSource = randomUUID();
+    await query(`INSERT INTO communication_sources(id,owner,account_id,source_type,provider,label,implementation,enabled,connected,config)
+      VALUES($1,$2,'work-fixture','contacts','fixture','Work fixture','fixture',true,true,'{"trust_domain":"work"}')`,
+    [workContactSource, identityOwner]);
+    await corpus.upsert(identityOwner, workContactSource, { externalId: 'work-contact', text: 'contact', subject: 'Work fixture contact',
+      timestamp: '2026-01-01T00:00:00Z', participants: [{ identity: '+12025550111', role: 'identity' }] });
+    for (const phone of ['12025550111', '12025550112']) {
+      await corpus.upsert(identityOwner, messageSource, { externalId: phone, text: 'Hi', timestamp: '2026-01-01T00:00:00Z',
+        conversation: { externalId: phone, title: 'Fixture thread' },
+        participants: [{ identity: phone + '@s.whatsapp.net', role: 'sender' }] });
+    }
+    const identities = await reconcileCommunicationIdentities(pool, identityKeeper, identityOwner);
+    assert.equal(identities.evaluated, 2);
+    assert.equal(identities.unique_matches, 1);
+    assert.equal(identities.ambiguous_matches, 1);
+    await reconcileCommunicationIdentities(pool, identityKeeper, identityOwner);
+    assert.equal((await query("SELECT count(*)::int AS count FROM keeper.entities WHERE owner=$1 AND kind='person'", [identityKeeper])).rows[0].count, 1);
+    await reconcileSource(pool, identityKeeper, 'communications',
+      await communicationGraph(await pool.connect(), identityOwner, { keeperOwner: identityKeeper, minSupport: 1 }));
+    const originalPerson = (await query("SELECT id FROM keeper.entities WHERE owner=$1 AND kind='person'", [identityKeeper])).rows[0].id;
+    const participationBefore = (await query(`SELECT count(*)::int AS count FROM keeper.observations o JOIN keeper.revisions r
+      ON r.owner=o.owner AND r.observation_id=o.id AND r.revision=o.revision
+      WHERE o.owner=$1 AND o.predicate='participated_in' AND r.status='asserted'`, [identityKeeper])).rows[0].count;
+    const originalEvidence = (await query('SELECT id FROM keeper.observations WHERE owner=$1 AND entity_id=$2', [identityKeeper, originalPerson])).rows.map(row => row.id);
+    const canonicalPerson = await createKeeperRepository(pool).resolveEntity(identityKeeper, {
+      kind: 'person', name: 'Same display name', observed_at: '2026-01-01T00:00:00Z',
+      identities: [{ namespace: 'fixture-explicit', key: 'canonical-person' }], idempotency_key: 'fixture:canonical-person',
+    });
+    await corpus.link(identityOwner, ['+12025550111'], canonicalPerson.id, 'Fixture explicit retained-contact identity link');
+    assert.equal((await reconcileCommunicationIdentities(pool, identityKeeper, identityOwner)).duplicate_people_reconciled, 1);
+    assert.equal((await reconcileCommunicationIdentities(pool, identityKeeper, identityOwner)).duplicate_people_reconciled, 0);
+    assert.equal((await query(`SELECT count(*)::int AS count FROM keeper.observations o JOIN keeper.revisions r
+      ON r.owner=o.owner AND r.observation_id=o.id AND r.revision=o.revision
+      WHERE o.owner=$1 AND o.predicate='participated_in' AND r.status='asserted'`, [identityKeeper])).rows[0].count, participationBefore,
+      'participation relationships are redirected, not lost');
+    assert.equal((await query(`SELECT count(*)::int AS count FROM keeper.observations o JOIN keeper.revisions r
+      ON r.owner=o.owner AND r.observation_id=o.id AND r.revision=o.revision
+      WHERE o.owner=$1 AND o.entity_id=$2 AND r.status='asserted'`, [identityKeeper, originalPerson])).rows[0].count, 0);
+    assert.equal((await query(`SELECT count(*)::int AS count FROM keeper.revisions WHERE owner=$1
+      AND observation_id=ANY($2::uuid[]) AND revision=1`, [identityKeeper, originalEvidence])).rows[0].count, originalEvidence.length,
+      'proven duplicate retirement preserves every original evidence revision');
+    await reconcileSource(pool, identityKeeper, 'communications', {
+      nodes: [{ key: 'legacy:disconnected', name: 'Recurring participation', kind: 'concept', category: 'pattern' }], edges: [],
+    });
+    await query('UPDATE communication_sources SET connected=false WHERE owner=$1', [identityOwner]);
+    assert.equal((await retireLegacyParticipation(pool, identityKeeper)).retired_observations, 1);
+    assert.equal((await retireLegacyParticipation(pool, identityKeeper)).retired_observations, 0);
+    assert.equal((await query(`SELECT count(*)::int AS count FROM keeper.observations o JOIN keeper.entities e ON e.owner=o.owner AND e.id=o.entity_id
+      JOIN keeper.revisions r ON r.owner=o.owner AND r.observation_id=o.id AND r.revision=o.revision
+      WHERE o.owner=$1 AND e.name='Recurring participation' AND r.status='asserted'`, [identityKeeper])).rows[0].count, 0);
+    assert.equal((await query(`SELECT count(*)::int AS count FROM keeper.revisions r JOIN keeper.observations o
+      ON o.owner=r.owner AND o.id=r.observation_id JOIN keeper.entities e ON e.owner=o.owner AND e.id=o.entity_id
+      WHERE r.owner=$1 AND e.name='Recurring participation'`, [identityKeeper])).rows[0].count, 2,
+      'legacy retirement retains the original evidence revision');
     const repository = createKeeperRepository(pool);
-    const existing = [];
     for (const [kind, name] of [['project', 'Project Beacon'], ['service', 'Relay']]) {
       existing.push(await repository.resolveEntity(owner, { kind, name, observed_at: '2026-01-01T00:00:00Z',
         identities: [{ namespace: 'fixture', key: name }], idempotency_key: 'fixture:' + name }));
@@ -192,12 +277,76 @@ async function main() {
       evidence: [{ record_id: ids.user, quote: commitment }] });
     assert.equal(candidateInput(commitmentInput, [{ ...userEvidence, content: commitment,
       people: [{ ...person, role: 'sender' }] }], [person]).promoted, true, 'first-person commitment uses the trusted sender, not name similarity');
-    assert.throws(() => candidateInput(commitmentInput, [{ ...userEvidence, content: commitment }], [person]), /literally evidenced/);
+    assert.throws(() => candidateInput(commitmentInput, [{ ...userEvidence, content: commitment }], [person]), /resolved identity/);
+    const namedCommitment = `${person.name} committed to deliver the supported work.`;
+    assert.throws(() => candidateInput({ ...commitmentInput,
+      evidence: [{ record_id: userEvidence.record_id, quote: namedCommitment }] },
+    [{ ...userEvidence, content: namedCommitment }], [person]), /resolved identity/,
+    'an exact display name is not stable evidence of person identity');
     assert.throws(() => candidateInput({ ...explicit, evidence: [{ record_id: ids.user, quote: 'fabricated exact support' }] },
       [{ ...userEvidence, content: sentence }], []), /quote/);
     assert.throws(() => candidateInput({ ...explicit, type: 'pattern' }, [{ ...userEvidence, content: sentence }], []), /three independent/);
     assert.equal(candidateInput({ ...explicit, uncertainty: 'Potentially another system' }, [{ ...userEvidence, content: sentence }], []).promoted, false);
     assert.equal(candidateInput({ ...explicit, contradiction_status: 'contradicts' }, [{ ...userEvidence, content: sentence }], []).promoted, false);
+    const negated = 'Project Beacon no longer uses Relay for durable document delivery.';
+    assert.equal(candidateInput({ ...explicit, evidence: [{ record_id: ids.user, quote: negated }] },
+      [{ ...userEvidence, content: negated }], []).promoted, false, 'an exact negative quote never becomes a positive relationship');
+    const inferred = candidateInput({ ...explicit, evidence_class: 'inferred',
+      subject: { kind: 'project', label: 'Project Beacon', existing_entity_id: existing[0].id },
+      object: { kind: 'service', label: 'Relay', existing_entity_id: existing[1].id } },
+    [{ ...userEvidence, content: sentence }], existing.map(row => ({ ...row, name: row.name || (row.kind === 'project' ? 'Project Beacon' : 'Relay') })));
+    assert.equal(inferred.promoted, true);
+    assert.equal(inferred.evidence_class, 'inferred', 'reinforcement never changes inferred knowledge to observed fact');
+    const aliasQuote = 'Beacon Workspace is a durable project for document delivery.';
+    const aliasInput = { ...explicit, type: 'concept', label: 'Beacon Workspace project',
+      subject: { kind: 'project', label: 'Beacon Workspace', existing_entity_id: existing[0].id }, object: null,
+      evidence: [{ record_id: ids.user, quote: aliasQuote }], evidence_class: 'inferred' };
+    const semanticOffer = { id: existing[0].id, name: 'Project Beacon', kind: 'project',
+      semantic_labels: [{ label: 'beacon workspace', similarity: 0.95, ambiguous: false }] };
+    const aliasCandidate = candidateInput(aliasInput, [{ ...userEvidence, content: aliasQuote }], [semanticOffer]);
+    assert.equal(aliasCandidate.subject.canonical_entity_id, existing[0].id);
+    assert.equal(aliasCandidate.promoted, true);
+    assert.equal(candidateInput({ ...aliasInput, evidence_class: 'explicit' },
+      [{ ...userEvidence, content: aliasQuote }], [semanticOffer]).evidence_class, 'inferred',
+    'semantic equivalence remains inferred even when the source label is explicit');
+    assert.throws(() => candidateInput({ ...aliasInput, subject: { ...aliasInput.subject, kind: 'person' } },
+      [{ ...userEvidence, content: aliasQuote }], [{ ...semanticOffer, kind: 'person' }]), /exact evidenced candidate/,
+    'vector similarity never establishes a person identity');
+    const relevant = projectionRelevance({ kind: 'project', identity_count: 1, name: 'Beacon', source_system: 'athena:content',
+      source_key: 'fixture', observed_at: new Date().toISOString(), evidence_class: 'inferred',
+      evidence_metadata: { support_count: 4, provenance: [{ source: 'email' }, { source: 'document' }] } });
+    const technical = projectionRelevance({ kind: 'service', name: 'Configured service', source_system: 'athena:configuration' });
+    assert(relevant.score > technical.score);
+    assert.equal(projectionRelevance({ kind: 'concept', category: 'communication_address', name: 'opaque' }).score, 0);
+    const variants = [['Task.Started', 'Task.Completed'], ['task started', 'task inspected', 'task completed'],
+      ['TASK_STARTED', 'TASK_COMPLETED']].map((stages, index) => ({
+      id: randomUUID(), candidate: { subject: aliasCandidate.subject, stages: stages.map(type => ({ type })) },
+      evidence: [{ source: 'document', record_id: String(index), source_at: `2026-02-0${index + 1}T00:00:00Z` }],
+    }));
+    assert.equal([...episodeGroups(variants).values()][0].length, 3, 'normalized stage order permits an optional stage without hard-coded synonyms');
+    const reversed = { ...variants[2], candidate: { ...variants[2].candidate, stages: [{ type: 'task completed' }, { type: 'task started' }] } };
+    assert.equal(episodeGroups([variants[0], reversed]).size, 2, 'stage order remains meaningful');
+    const semanticEvidence = ['initiated', 'finished'].map((type, index) => ({
+      ...userEvidence, source: 'document', record_id: randomUUID(), evidence_class: 'documented',
+      content: `Project Beacon task ${type} with explicit source evidence.`,
+      source_at: `2026-02-06T0${index}:00:00Z`,
+    }));
+    const semanticEpisodeInput = { ...explicit, type: 'episode',
+      subject: { kind: 'project', label: 'Project Beacon', existing_entity_id: existing[0].id }, object: null,
+      label: 'Project Beacon semantic stage episode',
+      evidence: semanticEvidence.map(row => ({ record_id: row.record_id, quote: row.content })),
+      stages: semanticEvidence.map((row, index) => ({ type: index ? 'finished' : 'initiated',
+        existing_stage_type: index ? 'Task.Completed' : 'Task.Started', record_id: row.record_id, at: row.source_at })),
+    };
+    const stageMatches = semanticEpisodeInput.stages.map(stage => ({
+      source_type: stage.type, type: stage.existing_stage_type, similarity: 0.95,
+    }));
+    const semanticEpisode = candidateInput(semanticEpisodeInput, semanticEvidence, [semanticOffer], owner, stageMatches);
+    assert.equal(semanticEpisode.evidence_class, 'inferred');
+    assert.equal(semanticEpisode.stages[0].type, 'initiated', 'original stage quotation is preserved');
+    assert.equal([...episodeGroups([...variants, { id: randomUUID(), candidate: semanticEpisode, evidence: semanticEpisode.evidence }]).values()][0].length, 4);
+    assert.throws(() => candidateInput(semanticEpisodeInput, semanticEvidence, [semanticOffer], owner,
+      stageMatches.map(match => ({ ...match, similarity: 0.2 }))), /semantic evidence/);
     for (let episode = 1; episode <= 3; episode++) {
       for (const [type, hour] of [['started', 0], ['completed', episode]]) {
         await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain,source_updated_at,updated_at)
@@ -233,6 +382,84 @@ async function main() {
     assert.equal(process.length, 1, 'three disjoint explicit episodes form one process candidate');
     assert.equal(process[0].promoted, false);
     assert.deepEqual(process[0].candidate.durations_ms.toSorted(), [3600000, 7200000, 10800000].toSorted());
+    assert.equal((await consolidateRecentContent(pool, owner, corpusOwner)).status, 'current');
+    assert.equal((await consolidateRecentContent(pool, owner, corpusOwner)).status, 'not_due');
+    assert.equal((await query("SELECT count(*)::int AS count FROM keeper.content_candidates WHERE owner=$1 AND candidate->>'type'='process'", [owner])).rows[0].count, 1,
+      'weekly consolidation reuses the same process identity');
+    const semanticBodies = [aliasQuote, 'Orion Spectrum is a different project for spectral measurement.',
+      'Project Beacon uses Relay for quarterly delivery reports.',
+      'Project Beacon uses Relay to archive verified releases.',
+      'Project Beacon uses Relay for signed document delivery.'];
+    for (const [index, body] of semanticBodies.entries()) {
+      await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain,source_updated_at,updated_at)
+        VALUES($1,'openclaw',$2,$3,'Fixture semantic evidence','private',$4,$4)`,
+      [randomUUID(), `semantic:${index}`, body, `2026-03-0${index + 1}T00:00:00Z`]);
+    }
+    assert.equal((await service.prepare(owner)).evaluated, 5);
+    for (;;) {
+      const batch = await service.next(owner, binding);
+      if (batch.status === 'idle') break;
+      const candidates = batch.records.map(row => {
+        if (row.content === aliasQuote) return { ...aliasInput, subject: { kind: 'project', label: 'Beacon Workspace' },
+          evidence: [{ record_id: row.record_id, quote: aliasQuote }] };
+        if (row.content.includes('Orion Spectrum')) return { ...candidate(row), type: 'concept',
+          subject: { kind: 'concept', label: 'Orion Spectrum' }, object: null, label: 'Orion Spectrum measurement concept',
+          evidence: [{ record_id: row.record_id, quote: row.content }] };
+        return candidate(row, {
+          subject: { kind: 'project', label: 'Project Beacon', existing_entity_id: existing[0].id },
+          object: { kind: 'service', label: 'Relay', existing_entity_id: existing[1].id },
+          evidence: [{ record_id: row.record_id, quote: row.content }],
+        });
+      });
+      await service.complete(owner, binding, { lease_id: batch.lease_id, candidates });
+      binding = { ...binding, runId: randomUUID() };
+    }
+    await query("UPDATE keeper.operations SET recorded_at=now()-interval '8 days' WHERE result->>'source_system'='athena:consolidation'");
+    assert.equal((await consolidateRecentContent(pool, owner, corpusOwner)).semantic_review_source_work, 1,
+      'weekly consolidation queues a bounded source-backed semantic review, not the whole corpus');
+    const semanticReview = await service.next(owner, binding);
+    assert(semanticReview.existing_entities.some(entity => entity.id === existing[0].id));
+    afterSemanticSearch = () => { discoverySettings = { backgroundAI: 'off' }; afterSemanticSearch = () => {}; };
+    await assert.rejects(service.complete(owner, binding, { lease_id: semanticReview.lease_id,
+      candidates: [{ ...aliasInput, evidence: [{ record_id: semanticReview.records[0].record_id, quote: aliasQuote }] }] }), /discovery disabled/,
+    'Off during label-specific semantic validation prevents promotion and preserves the lease');
+    discoverySettings = { backgroundAI: 'auto' };
+    await service.complete(owner, binding, { lease_id: semanticReview.lease_id,
+      candidates: [{ ...aliasInput, evidence: [{ record_id: semanticReview.records[0].record_id, quote: aliasQuote }] }] });
+    binding = { ...binding, runId: randomUUID() };
+    assert.equal((await query("SELECT count(*)::int AS count FROM keeper.content_candidates WHERE owner=$1 AND candidate->>'semantic_review_pending'='true'", [owner])).rows[0].count, 0,
+      'a resolved equivalence does not keep scheduling the old duplicate candidate');
+    assert.equal((await query("SELECT count(*)::int AS count FROM keeper.entities WHERE owner=$1 AND name='Beacon Workspace'", [owner])).rows[0].count, 0,
+      'label-specific pgvector evidence and model equivalence reinforce the existing project');
+    assert.equal((await query("SELECT count(*)::int AS count FROM keeper.entities WHERE owner=$1 AND name='Orion Spectrum'", [owner])).rows[0].count, 1,
+      'clearly different semantics create a separate concept');
+    const typedPatterns = (await query("SELECT candidate FROM keeper.content_candidates WHERE owner=$1 AND candidate->>'type'='pattern'", [owner])).rows;
+    assert.equal(typedPatterns.length, 1);
+    assert.equal(typedPatterns[0].candidate.pattern_type, 'entity_relationship_recurrence');
+    const conflictInput = { expected_revision: 0, entity_id: existing[0].id, target_id: existing[1].id,
+      kind: 'relationship', predicate: 'depends_on', value: { evidence_class: 'confirmed' },
+      source: { system: 'fixture', key: 'existing-dependency' }, observed_at: '2026-01-01T00:00:00Z',
+      valid_from: '2026-01-01T00:00:00Z', idempotency_key: 'fixture:dependency' };
+    const priorDependency = await repository.writeObservation(owner, conflictInput);
+    const conflictBody = 'Project Beacon no longer depends on Relay for durable document delivery.';
+    await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain)
+      VALUES($1,'openclaw','conflicting-dependency',$2,'Fixture contradiction','private')`, [randomUUID(), conflictBody]);
+    await service.prepare(owner);
+    const conflictBatch = await service.next(owner, binding);
+    await service.complete(owner, binding, { lease_id: conflictBatch.lease_id, candidates: [candidate(conflictBatch.records[0], {
+      subject: { kind: 'project', label: 'Project Beacon', existing_entity_id: existing[0].id },
+      object: { kind: 'service', label: 'Relay', existing_entity_id: existing[1].id }, predicate: 'depends_on',
+      label: 'Project Beacon no longer depends on Relay', evidence: [{ record_id: conflictBatch.records[0].record_id, quote: conflictBody }],
+    })] });
+    assert((await repository.listObservations(owner, { entity_id: existing[0].id })).some(row => row.id === priorDependency.id));
+    const conflicting = (await query("SELECT candidate,promoted FROM keeper.content_candidates WHERE candidate->'conflicting_observation_ids' ? $1",
+      [priorDependency.id])).rows[0];
+    assert.equal(conflicting.promoted, false);
+    assert.equal(conflicting.candidate.contradiction_status, 'possible');
+    assert.equal(conflicting.candidate.evidence.length, 1, 'new conflicting evidence and the original observation both survive');
+    await repository.writeObservation(owner, { ...conflictInput, id: priorDependency.id, expected_revision: 1,
+      status: 'retracted', reason: 'Fixture complete', idempotency_key: 'fixture:dependency-retired' });
+    binding = { ...binding, runId: randomUUID() };
     const changing = randomUUID();
     await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain)
       VALUES($1,'openclaw','changing',$2,'Fixture changing source','private')`, [changing, sentence]);
@@ -249,7 +476,8 @@ async function main() {
     await query('UPDATE communication_sources SET connected=false WHERE owner=$1', [corpusOwner]);
     await query('DELETE FROM knowledge_documents');
     assert.deepEqual(await contentVisibility(await pool.connect(), owner), [], 'revoked evidence disappears before graph refresh');
-    assert.deepEqual(await repository.listObservations(owner, { entity_id: entities[0].id }), []);
+    assert.deepEqual((await repository.listObservations(owner, { entity_id: entities[0].id }))
+      .filter(row => row.source_system === 'athena:content'), []);
     assert(visibleStatement('MATCH (a:Entity)-[r:Relation]->(b:Entity) WHERE a.owner=$owner AND b.owner=$owner AND r.owner=$owner RETURN r')
       .includes('r.observation_id IN $visibleCommunicationIds'), 'content relationships between existing entities are also guarded');
     assert.equal(potentialKnowledge('Thanks, hello!'), false);
