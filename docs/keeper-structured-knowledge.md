@@ -591,11 +591,22 @@ matches become bounded context for the same existing native extraction path;
 completion rechecks them. Resolved duplicate candidates retain their evidence
 and stop scheduling review. Model work still yields to interactive requests and
 requires the existing Auto setting; deterministic review itself makes no model call.
+The existing interactive-work check also skips weekly deterministic consolidation
+without advancing its checkpoint, while ordinary identity/source reconciliation
+continues.
 
 Admin distinguishes pending source work, AI-evaluated source records, persisted
-extracted/promoted/retained candidates, concept support records, failed source
-work and completed lease batches.
+extracted/promoted/retained candidate records, reinforcing candidate records,
+rejected low-value source work, failed source work and completed lease batches.
+Reinforcing candidate records reference an existing non-person entity through
+either endpoint, counted once per promoted candidate. The legacy subject-only
+`concept_support_records` API field remains for compatibility but is not shown
+as a concept census.
 Promoted counts are candidate records, not a census of active Keeper entities.
+Admin also shows active legacy Keeper/AGE counts and identity-sweep coverage
+with explicitly per-page evaluated, unique, ambiguous and unresolved measures.
+Partial identity coverage remains a Graph Health concern even if that page
+contains no unresolved identities; unavailable measures remain unknown.
 Legacy API counter names remain for compatibility; the displayed labels use
 the actual underlying records. Background AI Off does not stop deterministic
 identity reconciliation, weekly deterministic consolidation or AGE synchronization.

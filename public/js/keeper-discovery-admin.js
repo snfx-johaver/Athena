@@ -41,27 +41,49 @@
     loaded = true;
   }
   function showStatus(data) {
+    const measure = value => Number.isInteger(value) && value >= 0 ? value : 'Unknown';
+    const counterLabels = { source_records_prepared: 'prepared source work', pending_source_work: 'pending source work',
+      candidates: 'extracted candidate records', ai_evaluated_records: 'AI-evaluated source work',
+      promoted: 'promoted candidate records', reinforcing_candidate_records: 'reinforcing candidate records',
+      retained_candidates: 'retained candidate records', records_rejected_low_value: 'rejected low-value source work',
+      failed_source_work: 'failed source work', batches_completed: 'completed lease batches' };
     const receipts = Array.isArray(data.sources) ? data.sources : [];
     field('sources').innerHTML = receipts.length ? receipts.map(receipt => {
       const discovery = receipt.discovery;
+      const identity = receipt.source_system === 'athena:identity-reconciliation';
       const state = receipt.status || receipt.state || 'unknown';
-      const tone = ['current', 'succeeded', 'ready'].includes(state) ? 'current'
-        : ['stale', 'failed', 'error'].includes(state) ? 'concern' : 'unknown';
+      const tone = ['stale', 'failed', 'error'].includes(state)
+        || identity && (receipt.coverage === 'partial' || receipt.unresolved > 0) ? 'concern'
+        : identity && (receipt.coverage !== 'complete' || !Number.isInteger(receipt.unresolved)) ? 'unknown'
+        : ['current', 'succeeded', 'ready'].includes(state) ? 'current'
+        : 'unknown';
       const checkpoint = discovery?.checkpoint;
       const sourceName = { 'athena:configuration': 'Configuration', 'athena:communications': 'Retained communications',
-        'athena:events': 'Linked task outcomes', 'athena:content': 'Content intelligence' }[receipt.source_system];
+        'athena:events': 'Linked task outcomes', 'athena:content': 'Content intelligence',
+        'athena:identity-reconciliation': 'Communication identities' }[receipt.source_system];
       return `<div class="kd-source" data-state="${tone}"><span class="kd-status-dot" aria-hidden="true"></span>`
         + `<strong>${escape(receipt.name || sourceName || receipt.source_system || receipt.source || receipt.id || 'Source')}</strong><span>${escape(state)}</span>`
+        + (identity ? `<small>Identity sweep coverage: ${escape(receipt.coverage || 'unknown')} · This page: `
+          + [['evaluated', 'identities evaluated'], ['unique_matches', 'unique matches'],
+            ['ambiguous_matches', 'ambiguous'], ['unresolved', 'unresolved']]
+            .map(([key, label]) => `${measure(receipt[key])} ${label}`).join(' · ') + '</small>' : '')
         + (checkpoint ? `<small>${escape(checkpoint.processed ?? 'Unknown')} processed · ${escape(checkpoint.coverage || 'coverage unknown')}</small>` : '')
-        + (receipt.content_intelligence ? `<small>${['source_records_prepared', 'pending_source_work', 'candidates', 'ai_evaluated_records', 'promoted', 'concept_support_records', 'retained_candidates', 'failed_source_work', 'batches_completed']
+        + (receipt.content_intelligence ? `<small>${Object.keys(counterLabels)
           .filter(key => Number.isInteger(receipt.content_intelligence[key]))
-          .map(key => `${receipt.content_intelligence[key]} ${escape(key.replaceAll('_', ' '))}`).join(' · ')}</small>` : '')
+          .map(key => `${receipt.content_intelligence[key]} ${counterLabels[key]}`).join(' · ')}</small>` : '')
         + (discovery ? `<small>${['concepts', 'patterns', 'episodes', 'processes', 'events'].filter(key => Number.isFinite(discovery.counts?.[key]))
           .map(key => `${discovery.counts[key]} ${key}`).join(' · ') || 'No discovery counts reported'}</small>`
           + `<small>${Number.isFinite(discovery.unresolved_candidates) ? discovery.unresolved_candidates : 'Unknown'} unresolved candidates · Semantic: ${escape((discovery.semantic?.status || 'not reported').replace(/_/g, ' '))} · Pipeline ${escape(discovery.pipeline_version || 'unknown')}</small>`
-          : '<small>Discovery counts and checkpoint unknown</small>')
+          : identity ? '' : '<small>Discovery counts and checkpoint unknown</small>')
         + '</div>';
     }).join('') : '<span class="kd-unknown">No source receipts reported</span>';
+    const legacy = data.counts?.legacy_participation;
+    const keeper = measure(legacy?.keeper), age = measure(legacy?.age);
+    const legacyTone = keeper === 0 && age === 0 ? 'current'
+      : Number.isInteger(keeper) && keeper > 0 || Number.isInteger(age) && age > 0 ? 'concern' : 'unknown';
+    field('sources').innerHTML += `<div class="kd-source" data-state="${legacyTone}"><span class="kd-status-dot" aria-hidden="true"></span>`
+      + '<strong>Legacy participation</strong>'
+      + `<small>${keeper} active Keeper entities · ${age} active AGE vertices</small></div>`;
     field('sync').textContent = `AGE sync ${data.sync?.status || 'unknown'}. Background AI Off pauses model extraction only; deterministic reconciliation and graph sync continue.`;
   }
   function setBusy(value) {

@@ -1583,17 +1583,19 @@ app.use('/api/ai/chat', (_req, res, next) => {
 if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   const keeperPool = dal.getPool();
   const keeperExtensions = createKeeperExtensions(keeperPool, { embeddingConfig: getKeeperEmbeddingConfig });
+  const keeperInteractiveBusy = async () => activeFrostRequests > 0 || (await keeperPool.query(
+    `SELECT EXISTS(SELECT 1 FROM frost_agent_tasks WHERE runtime_id='openclaw'
+      AND status IN ('queued','running','delegated','cancellation_requested')) AS busy`)).rows[0].busy;
   keeperContentDiscovery = createKeeperContentDiscovery({
     pool: keeperPool, extensions: keeperExtensions,
     readSettings: async () => (await architectureConfig.read()).knowledgeDiscovery,
     communicationOwner: require('./lib/communicationCorpus').OWNER,
-    isInteractiveBusy: async () => activeFrostRequests > 0 || (await keeperPool.query(
-      `SELECT EXISTS(SELECT 1 FROM frost_agent_tasks WHERE runtime_id='openclaw'
-        AND status IN ('queued','running','delegated','cancellation_requested')) AS busy`)).rows[0].busy,
+    isInteractiveBusy: keeperInteractiveBusy,
     onError: (error, context) => logger.error('keeper', 'Content discovery deferred', { ...context, code: error.code || 'CONTENT_FAILED' }),
   });
   const enrichKeeper = createKeeperAthenaEnrichment({
     pool: keeperPool,
+    isInteractiveBusy: keeperInteractiveBusy,
     readDiscoverySettings: async () => knowledgeDiscoverySettings((await architectureConfig.read()).knowledgeDiscovery),
     readConfiguration: async () => ({
       selection: productModules.snapshot(),

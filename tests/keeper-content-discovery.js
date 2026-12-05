@@ -273,6 +273,26 @@ async function main() {
     const counts = await service.status(owner);
     assert.equal(counts.inferred_candidates, 1, 'assistant proposal cannot become a verified fact');
     assert.equal(counts.patterns, 0, 'copied claims reinforce knowledge but do not manufacture a recurring pattern');
+    const counterOwner = 'counter-fixture';
+    await query('INSERT INTO keeper.owners(owner) VALUES($1)', [counterOwner]);
+    const existingEndpoint = { kind: 'concept', existing_entity_id: randomUUID() };
+    const counterCandidates = [
+      { subject: existingEndpoint, object: null },
+      { subject: { kind: 'project' }, object: existingEndpoint },
+      { subject: existingEndpoint, object: existingEndpoint },
+      { subject: { kind: 'person', existing_entity_id: randomUUID() }, object: null },
+      { subject: existingEndpoint, object: null, promoted: false },
+    ];
+    for (const [index, record] of counterCandidates.entries()) await query(`INSERT INTO keeper.content_candidates
+      (owner,id,claim_key,candidate,evidence,promoted) VALUES($1,$2,$3,$4::jsonb,'[]',$5)`,
+    [counterOwner, randomUUID(), `counter:${index}`, JSON.stringify(record), record.promoted !== false]);
+    await query(`INSERT INTO keeper.content_work(owner,source,record_id,source_version,source_at,state)
+      VALUES($1,'document',$2,'fixture',now(),'low_value')`, [counterOwner, randomUUID()]);
+    const counterStatus = await service.status(counterOwner);
+    assert.equal(counterStatus.reinforcing_candidate_records, 3,
+      'promoted candidate records count either existing non-person endpoint once, excluding people and unpromoted records');
+    assert.equal(counterStatus.concept_support_records, 2, 'the legacy subject-only counter retains its API meaning');
+    assert.equal(counterStatus.records_rejected_low_value, 1, 'low-value count is source work, not Keeper entities');
     const stored = (await query('SELECT candidate FROM keeper.content_candidates WHERE owner=$1', [owner])).rows;
     assert(stored.every(row => row.candidate.evidence.every(ref => ref.authority_scope === 'private')));
     const liveBefore = await contentVisibility(await pool.connect(), owner);

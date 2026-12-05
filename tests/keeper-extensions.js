@@ -116,11 +116,14 @@ async function discoveryControls(pool) {
   const settings = { sources: { configuration: false, events: false }, batchSize: 25, minSupport: 3 };
   const options = { pool, communicationOwner: corpusOwner, readDiscoverySettings: () => settings,
     readConfiguration: () => assert.fail('Excluded sources must not be acquired'), onError: () => {} };
-  const first = (await createKeeperAthenaEnrichment(options)(owner))[1];
+  const first = (await createKeeperAthenaEnrichment({ ...options, isInteractiveBusy: async () => true })(owner))[1];
   assert.equal(first.discovery.checkpoint.coverage, 'partial');
   assert.equal(first.discovery.checkpoint.processed, 25);
   assert.equal(first.discovery.counts.patterns, 0);
   assert.equal(first.entities, 27);
+  assert.equal((await pool.query(`SELECT count(*)::int AS count FROM keeper.operations
+    WHERE owner=$1 AND result->>'source_system'='athena:consolidation'`, [owner])).rows[0].count, 0,
+  'interactive work skips weekly consolidation without advancing its receipt; identity/source reconciliation still commits');
   const failedPool = { ...pool, connect: async () => {
     const client = await pool.connect();
     return { ...client, query: (sql, params) => {
