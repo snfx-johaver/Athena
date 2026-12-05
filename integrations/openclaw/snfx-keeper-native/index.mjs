@@ -335,6 +335,7 @@ async function withKeeperPermissionMode(hookContext, assertOwner, action) {
 
 function createWriteTool({ name, config, context, fetchImpl, now }) {
   const definition = WRITE_TOOLS[name];
+  const nativeDiscovery = name === 'keeper_discovery_next' || name === 'keeper_discovery_complete';
   const prepared = new WeakMap();
   const finalized = new WeakMap();
   const configuredEndpoint = () => endpointFor(config).toString();
@@ -354,7 +355,7 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
       properties: definition.properties, required: definition.required },
     async prepareBeforeToolCallParams(input, { toolCallId, hookContext, signal } = {}) {
       if (definition.operatorOnly && !isDirectOperator(context)) effectDenied();
-      if (typeof hookContext?.getPermissionMode !== 'function') effectDenied();
+      if (!nativeDiscovery && typeof hookContext?.getPermissionMode !== 'function') effectDenied();
       const current = bindNativeRun(context, toolCallId, hookContext);
       assertCurrent(toolCallId, current);
       const params = effectInput(name, input);
@@ -364,7 +365,10 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
         assertCurrent(toolCallId, current);
         if (now() >= deadline) effectDenied();
       };
-      const assertAllowed = action => withKeeperPermissionMode(hookContext, assertOwner, action);
+      // Discovery uses stock native effect admission; its factory/signal revoke stale generations.
+      const assertAllowed = nativeDiscovery
+        ? action => { assertOwner(); action?.(); }
+        : action => withKeeperPermissionMode(hookContext, assertOwner, action);
       await assertAllowed();
       prepared.set(params, { assertAllowed, assertOwner, toolCallId, signal, context: current });
       return params;
@@ -381,6 +385,7 @@ function createWriteTool({ name, config, context, fetchImpl, now }) {
     },
     async execute(toolCallId, params, signal) {
       if (definition.operatorOnly && !isDirectOperator(context)) effectDenied();
+      if (nativeDiscovery && isDirectOperator(context)) effectDenied();
       let binding = finalized.get(params);
       finalized.delete(params);
       if (isDirectOperator(context)) {
