@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.99.8](https://github.com/snfx-johaver/Athena/compare/v5.99.7...v5.99.8) (2026-12-05)
+
+
+### Fixed
+
+* **calls:** use native gateway admission and add contact picker ([#553](https://github.com/snfx-johaver/Athena/issues/553)) ([c016d9c](https://github.com/snfx-johaver/Athena/commit/c016d9cbe827eafd998c0cf5e4690e9dc2114743))
+
 ## [5.99.7](https://github.com/snfx-johaver/Athena/compare/v5.99.6...v5.99.7) (2026-12-05)
 
 
