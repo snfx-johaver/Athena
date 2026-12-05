@@ -21,7 +21,8 @@
   const defaults = {
     lights: { showBrightness: true, useLightColor: true, showMembers: true, showScenes: true,
       membersExpanded: false, membersPerRow: 4, showColorControl: false, showColorTempControl: false,
-      collapsibleControls: false, fullCollapseControls: false, lightIds: [], memberItems: [], discoverScenes: true },
+      collapsibleControls: false, fullCollapseControls: false, lightIds: [], memberItems: [], discoverScenes: true,
+      sceneLayout: 'coverflow' },
     energy: { maxAgeMinutes: 15, maxContentWidth: 1200, flowThreshold: 0, animate: true,
       showValues: true, powerUnit: 'auto' },
     car: { preset: 'compact', vehicleId: '', indicatorItems: [], rangeItems: [], images: [], buttons: [],
@@ -40,6 +41,9 @@
         .map(([key, label]) => field(key, label, 'checkbox', 'Members')),
       field('membersPerRow', 'Members per row', 'number', 'Members', { min: 1, max: 12, step: 1 }),
       field('showScenes', 'Show scenes', 'checkbox', 'Scenes'),
+      field('sceneLayout', 'Scene layout', 'select', 'Scenes', {
+        options: ['coverflow', 'buttons'].map(value => ({ value, label: value === 'coverflow' ? 'Coverflow' : 'Buttons' })),
+      }),
     ],
     energy: [
       field('maxAgeMinutes', 'Maximum reading age (minutes)', 'number', 'Freshness', { min: 1, max: 10080, step: 1 }),
@@ -150,6 +154,7 @@
     kind = kindOf(kind);
     if (!defaults[kind] || !record(value)) throw new Error('Invalid Home Automation widget configuration.');
     const result = { ...defaults[kind], ...value };
+    if (kind === 'lights' && !['coverflow', 'buttons'].includes(result.sceneLayout)) throw new Error('Invalid scene layout.');
     if (kind === 'lights' && value.discoverScenes === undefined) result.discoverScenes = value.sceneItems === undefined;
     for (const [key, fallback] of Object.entries(defaults[kind])) {
       if (typeof fallback === 'boolean' && typeof result[key] !== 'boolean') throw new Error(`${key} must be a boolean.`);
@@ -211,12 +216,13 @@
   }
   function health(capability, now = Date.now(), age = 15) {
     if (!capability) return 'Source missing';
-    if (capability.available === false || ['unavailable', 'unknown'].includes(capability.state)) return 'Unavailable';
+    if (capability.available === false || capability.state === 'unavailable'
+        || capability.state === 'unknown' && role(capability) !== 'light.scene') return 'Unavailable';
     if (capability.attributes?.stale === true) return 'Stale data source';
     const updated = Date.parse(capability.observedAt || '');
     if (!Number.isFinite(updated) || updated > now + 60000) return 'Not specified';
-    // Vehicle observedAt is HA's last state change, not its last successful poll.
-    return !role(capability).startsWith('vehicle.') && now - updated > age * 60000 ? 'Stale data source' : undefined;
+    // Light/vehicle observedAt is HA's last state change, not its last successful poll.
+    return !/^(?:vehicle|light)\./.test(role(capability)) && now - updated > age * 60000 ? 'Stale data source' : undefined;
   }
   function stateText(capability) {
     if (!capability) return 'Unavailable';
@@ -266,9 +272,21 @@
   function actionButton(capability, action, label, revision, disabled = false) {
     return `<button type="button" class="frost-ha-button" ${controlData(capability, action, revision)}${disabled || !supported(capability, action) ? ' disabled' : ''}>${escape(label)}</button>`;
   }
-  function colorHex(value) {
-    return Array.isArray(value) && value.length === 3 && value.every(channel => finite(channel) && channel >= 0 && channel <= 255)
-      ? '#' + value.map(channel => Math.round(channel).toString(16).padStart(2, '0')).join('') : '#ffffff';
+  function lightHue(value) {
+    if (!Array.isArray(value) || value.length !== 3
+        || !value.every(channel => finite(channel) && channel >= 0 && channel <= 255)) return { hue: 0, saturation: 1 };
+    const [red, green, blue] = value.map(channel => channel / 255);
+    const maximum = Math.max(red, green, blue), delta = maximum - Math.min(red, green, blue);
+    const hue = !delta ? 0 : maximum === red ? (green - blue) / delta
+      : maximum === green ? (blue - red) / delta + 2 : (red - green) / delta + 4;
+    return { hue: Math.round((hue * 60 + 360) % 360), saturation: maximum ? delta / maximum : 0 };
+  }
+  function hueRgb(hue, saturation) {
+    const sector = hue / 60, chroma = saturation, secondary = chroma * (1 - Math.abs(sector % 2 - 1));
+    const rgb = sector < 1 ? [chroma, secondary, 0] : sector < 2 ? [secondary, chroma, 0]
+      : sector < 3 ? [0, chroma, secondary] : sector < 4 ? [0, secondary, chroma]
+        : sector < 5 ? [secondary, 0, chroma] : [chroma, 0, secondary];
+    return rgb.map(channel => Math.round((channel + 1 - chroma) * 255));
   }
   function lightControls(capability, config, revision, parentUnavailable = false, title) {
     const attrs = capability.attributes || {}, off = capability.state === 'off';
@@ -278,20 +296,29 @@
     if (off && (config.collapsibleControls || config.fullCollapseControls)) return `<div class="frost-ha-light-controls">${html}</div>`;
     if (config.showBrightness && supported(capability, 'set_brightness')) {
       const raw = numeric(attrs.brightness), brightness = raw >= 0 && raw <= 255 ? raw : undefined;
-      sliders.push(['brightness', 'Brightness', `<label class="frost-ha-slider">Brightness <output>${brightness === undefined ? 'Unavailable' : Math.round(brightness * 100 / 255) + '%'}</output><input type="range" min="0" max="255" step="1" value="${brightness === undefined ? 0 : brightness}" aria-label="${escape(capability.label)} brightness" ${controlData(capability, 'set_brightness', revision)}${disabled ? ' disabled' : ''}></label>`]);
+      const percent = off ? 0 : brightness === undefined ? undefined : Math.max(1, Math.round(brightness * 100 / 255));
+      sliders.push(['brightness', 'Brightness', `<label class="frost-ha-slider">Brightness <output>${percent === undefined ? 'Unavailable' : percent + '%'}</output><input type="range" min="1" max="100" step="1" value="${percent || 1}" data-ha-percent aria-label="${escape(capability.label)} brightness" ${controlData(capability, 'set_brightness', revision)}${disabled ? ' disabled' : ''}></label>`]);
     }
     if (config.showColorControl && supported(capability, 'set_rgb_color')) {
-      sliders.push(['color', 'RGB color', `<label>RGB color <input type="color" value="${colorHex(attrs.rgb_color)}" ${controlData(capability, 'set_rgb_color', revision)}${disabled ? ' disabled' : ''}></label>`]);
+      const { hue, saturation } = lightHue(attrs.rgb_color);
+      sliders.push(['color', 'Color', `<label class="frost-ha-slider">Color <output>${hue}&deg;</output><input class="frost-ha-hue" type="range" min="0" max="360" step="1" value="${hue}" data-ha-hue data-ha-saturation="${saturation}" aria-label="${escape(capability.label)} color" ${controlData(capability, 'set_rgb_color', revision)}${disabled ? ' disabled' : ''}></label>`]);
     }
     if (config.showColorTempControl && supported(capability, 'set_color_temperature')) {
-      const min = numeric(attrs.min_color_temp_kelvin), max = numeric(attrs.max_color_temp_kelvin);
+      const bounds = supported(capability, 'set_color_temperature').parameters?.color_temp_kelvin;
+      const min = numeric(bounds?.min ?? attrs.min_color_temp_kelvin), max = numeric(bounds?.max ?? attrs.max_color_temp_kelvin);
       if (min !== undefined && max !== undefined && min > 0 && max >= min) {
-        sliders.push(['temperature', 'Temperature', `<label class="frost-ha-slider">Temperature (K)<input type="range" min="${min}" max="${max}" step="1" value="${numeric(attrs.color_temp_kelvin) ?? min}" ${controlData(capability, 'set_color_temperature', revision)}${disabled ? ' disabled' : ''}></label>`]);
+        const kelvin = numeric(attrs.color_temp_kelvin) ?? Math.round((min + max) / 2);
+        sliders.push(['temperature', 'Temperature', `<label class="frost-ha-slider">Temperature <output>${kelvin} K</output><input class="frost-ha-temperature" type="range" min="${min}" max="${max}" step="50" value="${kelvin}" aria-label="${escape(capability.label)} color temperature" ${controlData(capability, 'set_color_temperature', revision)}${disabled ? ' disabled' : ''}></label>`]);
       } else html += empty('Color temperature bounds unavailable.');
     }
-    if (sliders.length > 1) html += `<label>Control <select data-ha-slider-select aria-label="${escape(capability.label)} control">${sliders.map(([id, label]) => `<option value="${id}">${label}</option>`).join('')}</select></label>`;
+    if (sliders.length > 1) html += `<div class="frost-ha-control-tabs" role="group" aria-label="${escape(capability.label)} control">${sliders.map(([id, label], index) => `<button type="button" data-ha-slider-select="${id}" aria-label="${label}" title="${label}" aria-pressed="${index === 0}">${iconHtml(id)}</button>`).join('')}</div>`;
     html += sliders.map(([id, , content], index) => `<div data-ha-slider="${id}"${index ? ' hidden' : ''}>${content}</div>`).join('');
-    return `<div class="frost-ha-light-controls">${html}</div>`;
+    return `<div class="frost-ha-light-controls" data-ha-controls="${escape(capability.id)}" data-control="${sliders[0]?.[0] || ''}">${html}</div>`;
+  }
+  function sceneControls(scenes, config, revision, label, id) {
+    const buttons = scenes.map(scene => actionButton(scene, 'activate_scene', scene.label, revision, Boolean(health(scene)))).join('');
+    if (config.sceneLayout === 'buttons') return `<div class="frost-ha-scenes">${buttons}</div>`;
+    return `<div class="frost-ha-scene-carousel"><div class="frost-ha-scenes frost-ha-scene-coverflow" data-ha-scene-track="${escape(id)}" tabindex="0" role="group" aria-label="${escape(label)}">${buttons}</div>${scenes.length > 1 ? '<div class="frost-ha-scene-navigation"><button type="button" data-ha-scene-step="-1" aria-label="Previous scene">&#8249;</button><button type="button" data-ha-scene-step="1" aria-label="Next scene">&#8250;</button></div>' : ''}</div>`;
   }
   function renderLights(data, value = {}) {
     const config = normalizeConfig('lights', value), all = selectCapabilities(data, 'lights');
@@ -321,7 +348,7 @@
       const blocks = {
         controls: section => lightControls(light, config, data?.revision, false, section.label),
         members: section => !fullyCollapsed && config.showMembers && (members.length || missingMembers) ? `<details data-ha-disclosure="members"${config.membersExpanded ? ' open' : ''}><summary class="frost-ha-disclosure-title">${escape(section.label)} (${members.length})</summary>${missingMembers ? empty(`${missingMembers} referenced members unavailable. Coverage is partial.`) : ''}<div class="frost-ha-members" style="--ha-member-columns:${config.membersPerRow}">${members.map(member => `<article class="frost-ha-member" data-state="${escape(member.state)}"><strong>${escape(member.label)}</strong><span>${escape(displayValue(member))}</span>${lightControls(member, config, data?.revision, Boolean(health(light)))}</article>`).join('')}</div></details>` : '',
-        scenes: section => !fullyCollapsed && config.showScenes && scenes.length ? `<details data-ha-disclosure="scenes"><summary class="frost-ha-disclosure-title">${escape(section.label)} (${scenes.length})</summary><div class="frost-ha-scenes">${scenes.map(scene => actionButton(scene, 'activate_scene', scene.label, data?.revision, Boolean(health(scene)))).join('')}</div></details>` : '',
+        scenes: section => !fullyCollapsed && config.showScenes && scenes.length ? `<details data-ha-disclosure="scenes"><summary class="frost-ha-disclosure-title">${escape(section.label)} (${scenes.length})</summary>${sceneControls(scenes, config, data?.revision, light.label + ' scenes', light.id)}</details>` : '',
       };
       const content = sectionOrder('lights', config).map(section => {
         const block = blocks[section.id](section);
@@ -483,6 +510,9 @@
       mileage: 'M3 5h18v14H3z M8 5v14 M16 5v14 M11 9h2v6 M5 9h1v6 M18 9h1v6',
       movement: 'M3 8h12l2 4H5z M3 16h18 M7 12v4 M17 12v4 M19 5h3 M19 8h3',
       location: 'M19 9c0 5-7 12-7 12S5 14 5 9a7 7 0 0 1 14 0 M15 9a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+      brightness: 'M12 2v3 M12 19v3 M2 12h3 M19 12h3 M5 5l2 2 M17 17l2 2 M5 19l2-2 M17 7l2-2 M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0',
+      color: 'M12 3a9 9 0 1 0 0 18h1a2 2 0 0 0 1-4l-1-1a2 2 0 0 1 1-3h4a3 3 0 0 0 3-3 9 9 0 0 0-9-7 M7 9h1 M11 6h1 M16 8h1',
+      temperature: 'M10 14V5a2 2 0 0 1 4 0v9a5 5 0 1 1-4 0 M12 9v9',
     };
     const key = Object.keys(paths).find(key => name.toLowerCase().includes(key)) || 'car';
     return `<svg class="frost-ha-indicator-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[key]}"/></svg>`;
@@ -600,6 +630,55 @@
     let destroyed = false;
     const inFlight = new Set();
     const maps = new Map();
+    let drag;
+    let draggedTrack;
+    function paintScenes(track) {
+      if (!track?.clientWidth) return;
+      const center = track.scrollLeft + track.clientWidth / 2;
+      for (const card of track.querySelectorAll('[data-ha-action="activate_scene"]')) {
+        const distance = Math.abs(card.offsetLeft + card.offsetWidth / 2 - center) / Math.max(1, card.offsetWidth);
+        card.style.setProperty('--ha-scene-depth', Math.min(3, distance) * 80 + 'px');
+      }
+    }
+    const paintAllScenes = () => root.querySelectorAll('[data-ha-scene-track]').forEach(paintScenes);
+    const sceneScroll = event => { if (event.target.matches?.('[data-ha-scene-track]')) paintScenes(event.target); };
+    const scenePointerDown = event => {
+      draggedTrack = null;
+      const track = event.target.closest?.('[data-ha-scene-track]');
+      if (event.pointerType === 'mouse' && event.button === 0 && track && root.contains(track)) {
+        drag = { track, id: event.pointerId, x: event.clientX, left: track.scrollLeft, moved: false };
+      }
+    };
+    const scenePointerMove = event => {
+      if (!drag || drag.id !== event.pointerId) return;
+      const delta = event.clientX - drag.x;
+      if (Math.abs(delta) > 5) drag.moved = true;
+      if (!drag.moved) return;
+      event.preventDefault();
+      drag.track.setPointerCapture(event.pointerId);
+      drag.track.scrollLeft = drag.left - delta;
+      paintScenes(drag.track);
+    };
+    const scenePointerUp = event => {
+      if (!drag || drag.id !== event.pointerId) return;
+      if (drag.track.hasPointerCapture(event.pointerId)) drag.track.releasePointerCapture(event.pointerId);
+      if (drag.moved && event.type !== 'pointercancel') draggedTrack = drag.track;
+      drag = null;
+    };
+    function selectSlider(controls, selected) {
+      controls.dataset.control = selected;
+      for (const panel of controls.querySelectorAll('[data-ha-slider]')) panel.hidden = panel.dataset.haSlider !== selected;
+      for (const button of controls.querySelectorAll('[data-ha-slider-select]')) {
+        button.setAttribute('aria-pressed', String(button.dataset.haSliderSelect === selected));
+      }
+    }
+    const rangePreview = event => {
+      const target = event.target;
+      if (!target.matches?.('input[type="range"]') || target.disabled) return;
+      const output = target.closest('label')?.querySelector('output');
+      if (output) output.textContent = target.value + (target.hasAttribute('data-ha-percent') ? '%'
+        : target.hasAttribute('data-ha-hue') ? '\u00b0' : ' K');
+    };
     async function showMap(target, feedback) {
       if (typeof getMapConfiguration !== 'function') throw new Error('Select a conversation and configure the restricted browser mapping key in Admin > Widgets > Navigator.');
       const configuration = await getMapConfiguration();
@@ -632,8 +711,21 @@
       if (feedback) feedback.textContent = 'Vehicle map loaded using the existing configured provider.';
     }
     async function handle(event) {
-      const target = event.target?.closest?.('[data-ha-action], [data-ha-detail], [data-ha-map], [data-ha-slider-select], [data-ha-image-step]');
+      if (event.type === 'click' && event.detail !== 0 && draggedTrack?.contains(event.target)) {
+        event.preventDefault();
+        draggedTrack = null;
+        return;
+      }
+      const target = event.target?.closest?.('[data-ha-action], [data-ha-detail], [data-ha-map], [data-ha-slider-select], [data-ha-image-step], [data-ha-scene-step]');
       if (!target || !root.contains(target) || target.disabled || destroyed) return;
+      if (target.hasAttribute?.('data-ha-scene-step')) {
+        if (event.type !== 'click') return;
+        const track = target.closest('.frost-ha-scene-carousel').querySelector('[data-ha-scene-track]');
+        const card = track.querySelector('[data-ha-action="activate_scene"]');
+        track.scrollBy({ left: Number(target.dataset.haSceneStep) * card.offsetWidth, behavior: 'instant' });
+        paintScenes(track);
+        return;
+      }
       if (target.hasAttribute?.('data-ha-image-step')) {
         if (event.type !== 'click') return;
         const track = target.closest('.frost-ha-image-carousel').querySelector('.frost-ha-image-track');
@@ -641,10 +733,8 @@
         return;
       }
       if (target.hasAttribute?.('data-ha-slider-select')) {
-        if (event.type === 'change') {
-          for (const panel of target.closest('.frost-ha-light-controls').querySelectorAll('[data-ha-slider]')) {
-            panel.hidden = panel.dataset.haSlider !== target.value;
-          }
+        if (target.matches('select') ? event.type === 'change' : event.type === 'click') {
+          selectSlider(target.closest('.frost-ha-light-controls'), target.dataset.haSliderSelect || target.value);
         }
         return;
       }
@@ -679,16 +769,25 @@
         return;
       }
       const parameters = {}, action = target.dataset.haAction;
-      if (action === 'set_brightness') parameters.brightness = Number(target.value);
-      if (action === 'set_color_temperature') parameters.color_temp_kelvin = Number(target.value);
-      if (action === 'set_rgb_color') {
-        if (!/^#[a-f\d]{6}$/i.test(target.value)) return;
-        parameters.rgb_color = [1, 3, 5].map(index => parseInt(target.value.slice(index, index + 2), 16));
-      }
       inFlight.add(key);
       target.disabled = true;
       if (feedback) feedback.textContent = 'Applying confirmed capability...';
       try {
+        if (action === 'set_brightness') parameters.brightness = target.hasAttribute?.('data-ha-percent')
+          ? Math.round(Number(target.value) * 255 / 100) : Number(target.value);
+        if (action === 'set_color_temperature') parameters.color_temp_kelvin = Number(target.value);
+        if (action === 'set_rgb_color') {
+          if (target.hasAttribute?.('data-ha-hue')) {
+            const hue = Number(target.value), saturation = Number(target.dataset.haSaturation);
+            if (!finite(hue) || hue < 0 || hue > 360 || !finite(saturation) || saturation < 0 || saturation > 1) {
+              throw new Error('Invalid light color.');
+            }
+            parameters.rgb_color = hueRgb(hue, saturation);
+          } else {
+            if (!/^#[a-f\d]{6}$/i.test(target.value)) throw new Error('Invalid light color.');
+            parameters.rgb_color = [1, 3, 5].map(index => parseInt(target.value.slice(index, index + 2), 16));
+          }
+        }
         if (typeof onAction !== 'function') throw new Error('No authorized control adapter is configured.');
         const result = await onAction({ capabilityId: key, action, parameters, expectedRevision: target.dataset.haRevision });
         if (result?.success !== true) throw new Error(result?.error || 'Control adapter did not confirm acceptance.');
@@ -711,17 +810,41 @@
     };
     root.addEventListener('click', handle);
     root.addEventListener('change', handle);
+    root.addEventListener('input', rangePreview);
+    root.addEventListener('scroll', sceneScroll, true);
+    root.addEventListener('toggle', paintAllScenes, true);
+    root.addEventListener('pointerdown', scenePointerDown);
+    root.addEventListener('pointermove', scenePointerMove);
+    root.addEventListener('pointerup', scenePointerUp);
+    root.addEventListener('pointercancel', scenePointerUp);
+    const viewport = root.ownerDocument?.defaultView;
+    viewport?.addEventListener('resize', paintAllScenes);
     root.addEventListener('error', imageError, true);
+    paintAllScenes();
     function cleanup() {
       destroyed = true;
       for (const { map } of maps.values()) map.destroy();
       maps.clear();
       root.removeEventListener('click', handle);
       root.removeEventListener('change', handle);
+      root.removeEventListener('input', rangePreview);
+      root.removeEventListener('scroll', sceneScroll, true);
+      root.removeEventListener('toggle', paintAllScenes, true);
+      root.removeEventListener('pointerdown', scenePointerDown);
+      root.removeEventListener('pointermove', scenePointerMove);
+      root.removeEventListener('pointerup', scenePointerUp);
+      root.removeEventListener('pointercancel', scenePointerUp);
+      viewport?.removeEventListener('resize', paintAllScenes);
+      drag = null;
+      draggedTrack = null;
       root.removeEventListener('error', imageError, true);
     }
     cleanup.render = html => {
       if (destroyed) return;
+      const sliders = new Map([...root.querySelectorAll('[data-ha-controls]')]
+        .map(controls => [controls.dataset.haControls, controls.dataset.control]));
+      const tracks = new Map([...root.querySelectorAll('[data-ha-scene-track]')]
+        .map(track => [track.dataset.haSceneTrack, track.scrollLeft]));
       const disclosures = new Map([...root.querySelectorAll('[data-ha-light]')].map(light => [light.dataset.haLight, {
         open: light.open,
         sections: new Map([...light.querySelectorAll('[data-ha-disclosure]')]
@@ -735,6 +858,12 @@
         light.open = previous.open;
         for (const section of light.querySelectorAll('[data-ha-disclosure]')) {
           if (previous.sections.has(section.dataset.haDisclosure)) section.open = previous.sections.get(section.dataset.haDisclosure);
+        }
+        for (const controls of staging.querySelectorAll('[data-ha-controls]')) {
+          const selected = sliders.get(controls.dataset.haControls);
+          if ([...controls.querySelectorAll('[data-ha-slider]')].some(panel => panel.dataset.haSlider === selected)) {
+            selectSlider(controls, selected);
+          }
         }
       }
       for (const [id, entry] of maps) {
@@ -755,6 +884,10 @@
         entry.target = target;
       }
       root.replaceChildren(...staging.childNodes);
+      for (const track of root.querySelectorAll('[data-ha-scene-track]')) {
+        track.scrollLeft = tracks.get(track.dataset.haSceneTrack) || 0;
+        paintScenes(track);
+      }
       for (const entry of maps.values()) entry.map.update(null, [entry.location]);
     };
     return cleanup;

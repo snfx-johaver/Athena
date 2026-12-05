@@ -51,6 +51,17 @@
 .frost-ha-light-control-header { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
 .frost-ha-light-control-header h3 { margin: 0 auto 0 0; }
 .frost-ha-light-switches, .frost-ha-scenes, .frost-ha-section[data-section="buttons"] { display: flex; flex-wrap: wrap; gap: .5rem; }
+.frost-ha-control-tabs, .frost-ha-scene-navigation { display: flex; justify-content: center; gap: .5rem; }
+.frost-ha-control-tabs button { display: grid; place-items: center; padding: .4rem; }
+.frost-ha-control-tabs button[aria-pressed="true"] { color: var(--ha-light-color, var(--ha-accent)); border-color: currentColor; }
+.frost-ha-widget input.frost-ha-hue { background: linear-gradient(to right, #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00); }
+.frost-ha-widget input.frost-ha-temperature { background: linear-gradient(to right, #ff9d3a, #ffe3b8, #fff, #cfe0ff, #9bbcff); }
+.frost-ha-widget input:is(.frost-ha-hue, .frost-ha-temperature) { appearance: none; height: .6rem; border-radius: .5rem; }
+.frost-ha-scene-carousel { min-width: 0; }
+.frost-ha-scenes.frost-ha-scene-coverflow { position: relative; width: 100%; flex-wrap: nowrap; gap: 0; overflow-x: auto; overscroll-behavior-x: contain; scroll-snap-type: x mandatory; padding: 1rem max(0px, calc(50% - 4rem)); perspective: 600px; scrollbar-width: thin; cursor: grab; }
+.frost-ha-scene-coverflow > button { flex: 0 0 8rem; min-height: 4rem; overflow-wrap: anywhere; scroll-snap-align: center; transform: translateZ(calc(-1 * var(--ha-scene-depth, 0px))); box-shadow: 0 .25rem .75rem #0003; user-select: none; }
+.frost-ha-scene-coverflow > button:focus-visible { transform: none; }
+.frost-ha-scene-navigation button { padding: .2rem .65rem; }
 .frost-ha-section[data-section="buttons"] h3 { flex-basis: 100%; }
 .frost-ha-light-orb { width: 2.2rem; height: 2.2rem; border-radius: 50%; border: 1px solid var(--ha-line); background: color-mix(in srgb, var(--ha-light-color, var(--ha-accent)) 10%, transparent); flex-shrink: 0; }
 .frost-ha-light[data-state="on"] .frost-ha-light-orb { background: var(--ha-light-color, var(--ha-accent)); box-shadow: 0 0 24px color-mix(in srgb, var(--ha-light-color, var(--ha-accent)) 40%, transparent); }

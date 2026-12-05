@@ -677,7 +677,7 @@ async function checkPopupLayouts(client, capture) {
 
 async function checkHomeAutomationLayouts(client, capture) {
   await client.evaluate(`(async()=>{
-    const {createHomeAutomationDomainWidget,createHomeSecurityWidget}=await import('/js/frost/homeAutomationRuntime.js?v=4');
+    const {createHomeAutomationDomainWidget,createHomeSecurityWidget}=await import('/js/frost/homeAutomationRuntime.js?v=6');
     const attrs={vehicleId:'synthetic-vehicle',vehicleLabel:'Example vehicle',stale:false};
     const cap=(id,kind,state,unit=null,attributes={})=>({id,kind,label:id.replace(/-/g,' '),state,unit,
       available:true,observedAt:new Date().toISOString(),attributes:{stale:false,...attributes},controls:[]});
@@ -696,19 +696,33 @@ async function checkHomeAutomationLayouts(client, capture) {
       cap('hall','security.motion','off'),cap('entry','security.motion','on'),
       cap('camera-one','security.camera_privacy','on'),cap('camera-two','security.camera_privacy','off')
     ];
+    const lightControls=[{action:'turn_on'},{action:'turn_off'},{action:'set_brightness'},{action:'set_rgb_color'},
+      {action:'set_color_temperature',parameters:{color_temp_kelvin:{min:2200,max:6500}}}];
+    const scenes=Array.from({length:14},(_,i)=>({...cap('scene-'+i,'light.scene','unknown'),controls:[{action:'activate_scene'}]}));
+    const lights=[{...cap('room','light.group','on',null,{brightness:128,rgb_color:[255,0,0],
+      color_temp_kelvin:4000,sceneIds:scenes.map(x=>x.id)}),controls:lightControls},...scenes];
+    lights.forEach(x=>x.observedAt=new Date(Date.now()-48*3600000).toISOString());
     window.haFixture={version:1,revision:'synthetic-exposure',generatedAt:new Date().toISOString(),
-      capabilities:[...vehicles,...security],groups:{vehicles:vehicles.map(x=>x.id),security:security.map(x=>x.id)},stale:false};
-    const listeners=new Set(),source={subscribe(fn){listeners.add(fn);fn(haFixture,'','');return()=>listeners.delete(fn)},refresh(){}};
+      capabilities:[...vehicles,...security,...lights],groups:{vehicles:vehicles.map(x=>x.id),security:security.map(x=>x.id),
+        lights:lights.map(x=>x.id)},stale:false};
+    window.haActions=[];
+    const listeners=new Set(),source={subscribe(fn){listeners.add(fn);fn(haFixture,'','');return()=>listeners.delete(fn)},refresh(){},
+      async action(input){haActions.push(input);const item=haFixture.capabilities.find(x=>x.id===input.capabilityId);
+        if(input.action==='set_brightness')item.attributes.brightness=input.parameters.brightness;
+        if(input.action==='set_rgb_color')item.attributes.rgb_color=input.parameters.rgb_color;
+        if(input.action==='set_color_temperature')item.attributes.color_temp_kelvin=input.parameters.color_temp_kelvin;
+        haPublish();return {success:true}}};
     window.haPublish=()=>listeners.forEach(fn=>fn(haFixture,'',''));
     for(const node of [...document.body.children]) node.hidden=true;
     const host=document.createElement('main');host.id='ha-layout-fixture';
     host.style.cssText='position:fixed;inset:0;z-index:2147483640;overflow:auto;background:var(--bg);display:flex;gap:16px;flex-wrap:wrap;align-content:start;align-items:flex-start;padding:16px';
     document.body.append(host);window.haViews=[];
-    for(const kind of ['car','security']){
+    for(const kind of ['car','security','lights']){
       const card=document.createElement('article');card.className='frost-cc-widget';card.dataset.haFixture=kind;
       card.style.cssText='position:relative;inset:auto;display:block;width:440px;height:auto;flex:none;container-type:inline-size;padding:12px;border:1px solid var(--border);border-radius:var(--radius)';
-      const view=kind==='car'?createHomeAutomationDomainWidget(kind,{source}):createHomeSecurityWidget({source});
-      card.append(view.element);host.append(card);view.configure({});view.start();haViews.push(view);
+      const view=kind==='security'?createHomeSecurityWidget({source}):createHomeAutomationDomainWidget(kind,{source});
+      card.append(view.element);host.append(card);view.configure(kind==='lights'?{showColorControl:true,showColorTempControl:true}:{});
+      view.start();haViews.push(view);
     }
   })()`);
   const evidence = [];
@@ -742,12 +756,62 @@ async function checkHomeAutomationLayouts(client, capture) {
     assert(layout.imageLoaded, 'The authenticated picture must decode, not merely finish an error load');
     assert.deepEqual(layout.counts, ['1', '0']);
     assert.match(layout.image, /^\/api\/frost\/home-automation\/vehicle-images\/picture\?revision=/);
+    await client.evaluate(`(()=>{const light=document.querySelector('[data-ha-fixture="lights"]');light.scrollIntoView({block:'start'});
+      light.querySelector('.frost-ha-light').open=true;light.querySelector('[data-ha-disclosure="scenes"]').open=true;})()`);
+    const scenes = await client.evaluate(`(()=>{
+      const card=document.querySelector('[data-ha-fixture="lights"]'),track=card.querySelector('[data-ha-scene-track]');
+      return {overflow:card.scrollWidth>card.clientWidth,scrolls:track.scrollWidth>track.clientWidth,
+        count:track.children.length,disabled:[...track.children].some(x=>x.disabled),
+        transforms:[...track.children].map(x=>getComputedStyle(x).transform),
+        stale:card.textContent.includes('Stale data source')};
+    })()`);
+    assert(!scenes.overflow && scenes.scrolls && !scenes.disabled && !scenes.stale, JSON.stringify(scenes));
+    assert.equal(scenes.count, 14);
+    assert(scenes.transforms.every(value => value !== 'none') && new Set(scenes.transforms).size > 1,
+      'Coverflow applies measured depth, rather than displaying a flat row');
+    await capture('home-automation-lights-' + width);
     await client.evaluate(`document.querySelector('[data-ha-fixture="car"]').scrollIntoView({block:'start'})`);
     await capture('home-automation-car-' + width);
     await client.evaluate(`document.querySelector('[data-ha-fixture="security"]').scrollIntoView({block:'start'})`);
     await capture('home-automation-security-' + width);
     evidence.push({ width, ...layout });
   }
+  await client.evaluate(`(()=>{const input=document.querySelector('[data-ha-controls="room"] input[data-ha-percent]');
+    input.value='25';input.dispatchEvent(new Event('input',{bubbles:true}));})()`);
+  assert.equal(await client.evaluate(`document.querySelector('[data-ha-controls="room"] output').textContent`), '25%');
+  assert.equal(await client.evaluate('haActions.length'), 0, 'Dragging a slider does not execute before change');
+  await client.evaluate(`document.querySelector('[data-ha-controls="room"] input[data-ha-percent]').dispatchEvent(new Event('change',{bubbles:true}));`);
+  await client.wait('haActions.length===1', 'Percent brightness command');
+  assert.deepEqual(await client.evaluate('haActions[0].parameters'), { brightness: 64 });
+  await client.evaluate(`document.querySelector('[data-ha-slider-select="color"]').click();haPublish();`);
+  assert.equal(await client.evaluate(`document.querySelector('[data-ha-slider-select="color"]').getAttribute('aria-pressed')`), 'true');
+  assert.equal(await client.evaluate(`document.querySelector('[data-ha-slider="color"]').hidden`), false);
+  await client.evaluate(`(()=>{const input=document.querySelector('input[data-ha-hue]');input.value='120';input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await client.wait('haActions.length===2', 'Hue slider uses the existing RGB action');
+  assert.deepEqual(await client.evaluate('haActions[1].parameters'), { rgb_color: [0, 255, 0] });
+  await client.evaluate(`(()=>{document.querySelector('[data-ha-slider-select="temperature"]').click();
+    const input=document.querySelector('.frost-ha-temperature');input.value='5000';input.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+  await client.wait('haActions.length===3', 'Temperature slider command');
+  assert.deepEqual(await client.evaluate('haActions[2].parameters'), { color_temp_kelvin: 5000 });
+  await client.evaluate(`document.querySelector('[data-ha-scene-step="1"]').click();`);
+  const scroll = await client.evaluate(`document.querySelector('[data-ha-scene-track]').scrollLeft`);
+  assert(scroll > 0, 'Next scene scrolls the real coverflow');
+  assert.equal(await client.evaluate('haActions.length'), 3, 'Browsing scenes does not activate them');
+  await client.evaluate('haPublish()');
+  assert(Math.abs(await client.evaluate(`document.querySelector('[data-ha-scene-track]').scrollLeft`) - scroll) <= 2,
+    'Scene position survives confirmed snapshot refresh within browser snap rounding');
+  const point = await client.evaluate(`(()=>{
+    const track=document.querySelector('[data-ha-scene-track]');track.scrollIntoView({block:'center'});
+    const box=track.getBoundingClientRect();return {x:box.x+box.width/2,y:box.y+box.height/2};
+  })()`);
+  await client.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...point, button: 'left', clickCount: 1 });
+  await client.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: point.x - 100, y: point.y, button: 'left', buttons: 1 });
+  await client.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: point.x - 100, y: point.y, button: 'left', clickCount: 1 });
+  assert.equal(await client.evaluate('haActions.length'), 3, 'Dragging the coverflow never activates a scene');
+  assert(await client.evaluate(`document.querySelector('[data-ha-scene-track]').scrollLeft`) > scroll);
+  await client.evaluate(`document.querySelector('[data-ha-scene-track] button').click()`);
+  await client.wait('haActions.length===4', 'A deliberate scene activation still works after a drag');
+  assert.equal(await client.evaluate('haActions[3].action'), 'activate_scene');
   await client.evaluate(`document.querySelector('[data-ha-vehicle-detail="charging"]').click()`);
   await client.wait(`!!document.querySelector('.frost-ha-capability-detail[open]')`, 'Vehicle tile opens the shared details modal');
   assert.equal(await client.evaluate(`document.querySelector('.frost-ha-capability-detail').textContent.includes('60 %')`), true);
