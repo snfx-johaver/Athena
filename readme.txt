@@ -1820,6 +1820,7 @@ snfx-online/
     communicationMailProviders.js Gmail and personal Microsoft mail adapters
     communicationMessaging.js Native message drafts and reviewed To Do handoff
     communicationModule.js   Optional module surfaces and transactional personal-board preservation
+    communicationRequestGate.js Per-account Microsoft request queue and throttle cooldown
     communicationTodo.js     Shared Microsoft To Do provider operations
     contentSections.js        Content sanitisers shared by the whole-doc & per-section PUTs
     speechEvidence.js         Acoustic verdict on a transcript: was there speech behind it?
