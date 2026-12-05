@@ -116,11 +116,14 @@ async function discoveryControls(pool) {
   const settings = { sources: { configuration: false, events: false }, batchSize: 25, minSupport: 3 };
   const options = { pool, communicationOwner: corpusOwner, readDiscoverySettings: () => settings,
     readConfiguration: () => assert.fail('Excluded sources must not be acquired'), onError: () => {} };
-  const first = (await createKeeperAthenaEnrichment(options)(owner))[1];
+  const first = (await createKeeperAthenaEnrichment({ ...options, isInteractiveBusy: async () => true })(owner))[1];
   assert.equal(first.discovery.checkpoint.coverage, 'partial');
   assert.equal(first.discovery.checkpoint.processed, 25);
   assert.equal(first.discovery.counts.patterns, 0);
   assert.equal(first.entities, 27);
+  assert.equal((await pool.query(`SELECT count(*)::int AS count FROM keeper.operations
+    WHERE owner=$1 AND result->>'source_system'='athena:consolidation'`, [owner])).rows[0].count, 0,
+  'interactive work skips weekly consolidation without advancing its receipt; identity/source reconciliation still commits');
   const failedPool = { ...pool, connect: async () => {
     const client = await pool.connect();
     return { ...client, query: (sql, params) => {
@@ -207,6 +210,10 @@ async function pagingControls(pool) {
   await pool.query(`INSERT INTO keeper.revisions(owner,observation_id,revision,value,status,source_system,source_key,observed_at,valid_from)
     SELECT owner,id,1,'null','asserted','fixture','fixture',now(),now() FROM keeper.observations WHERE owner=$1`, [owner]);
   let entities = [], relations = [], fail = false, mismatch = false, graphWrites = 0;
+  const legacyVertices = [{ native_id: '1', entity_id: inserted.rows[0].id, source_system: 'external-fixture' },
+    { native_id: '2', entity_id: randomUUID(), source_system: 'external-fixture' },
+    ...Array.from({ length: 301 }, (_, index) => ({ native_id: String(index + 3),
+      entity_id: randomUUID(), source_system: 'athena:communications' }))];
   const query = async (sql, params) => {
     if (sql.includes('FROM pg_extension')) return { rows: [{ extname: 'age', nspname: 'ag_catalog' }] };
     if (sql.includes("to_regclass('keeper.revision_embeddings')")) return { rows: [{ vectors: false }] };
@@ -216,6 +223,21 @@ async function pagingControls(pool) {
     if (sql.includes('ag_catalog.cypher')) {
       graphWrites++;
       const payload = JSON.parse(params[0]);
+      if (sql.includes('RETURN id(n) AS native_id')) {
+        assert(sql.includes('coalesce(n.stale,false)=false'));
+        assert(sql.includes('id(n)>toInteger($cursor)'));
+        assert(sql.includes('n.owner=$owner'));
+        return { rows: legacyVertices.filter(row => !row.stale && Number(row.native_id) > Number(payload.cursor || 0))
+          .slice(0, 250).map(row => ({ native_id: row.native_id, entity_id: JSON.stringify(row.entity_id),
+            source_system: JSON.stringify(row.source_system), projection_source: 'null' })) };
+      }
+      if (payload.retired) {
+        assert(!payload.retired.includes('1'), 'an active/unrelated canonical entity is not retired');
+        assert(!payload.retired.includes('2'), 'an unproven external orphan is retained');
+        if (sql.includes('SET n.projection_source')) {
+          for (const row of legacyVertices) if (payload.retired.includes(row.native_id)) row.stale = true;
+        } else assert(sql.includes('r.observation_id IN $retiredObservations'), 'unrelated incident edges are not marked stale');
+      }
       if (payload.entities) { assert(payload.entities.length <= 500); entities.push(...payload.entities); }
       if (payload.relations) {
         assert(payload.relations.length <= 1000);
@@ -233,8 +255,12 @@ async function pagingControls(pool) {
   assert.equal(new Set(entities.map(row => row.entity_id)).size, 1201);
   assert.equal(new Set(relations.map(row => row.observation_id)).size, 1201);
   assert(relations.every(row => row.evidence_class === 'unknown'), 'unclassified canonical evidence must not be presented as confirmed');
+  assert.equal(legacyVertices.filter(row => row.stale).length, 248);
   entities = []; relations = [];
   assert.equal((await fixture.syncGraph(owner)).source_fingerprint, receipt.source_fingerprint);
+  assert.equal(legacyVertices.filter(row => row.stale).length, 301,
+    'the next bounded page retires later proven legacy orphans despite earlier protected vertices');
+  assert(legacyVertices.slice(0, 2).every(row => !row.stale), 'unrelated vertices remain active');
   fail = true;
   await assert.rejects(fixture.syncGraph(owner), /planted AGE write failure/);
   const retained = (await pool.query('SELECT revision,last_succeeded_at FROM keeper.graph_sync_state WHERE owner=$1', [owner])).rows[0];

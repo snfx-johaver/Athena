@@ -18,6 +18,7 @@ function readyIndexRow(graph) {
 async function graphReadMockControls() {
   const owner = 'index-fixture', graph = graphName(owner), trace = [];
   let present = true, owned = true, index = null, failure = false, enabled = true, connects = 0;
+  let identityReceipt = null;
   const query = async (sql, params) => {
     trace.push(sql);
     if (sql.includes('FROM pg_settings')) return { rows: [{ loaded: true }] };
@@ -31,6 +32,8 @@ async function graphReadMockControls() {
       index = readyIndexRow(graph);
     }
     if (sql.includes('to_regclass')) return { rows: [{ present: null }] };
+    if (sql.includes('AS legacy_participation')) return { rows: [{ entities: 0, relationships: 0, legacy_participation: 0 }] };
+    if (sql.includes('SELECT DISTINCT ON (result')) return { rows: identityReceipt ? [{ result: identityReceipt }] : [] };
     return { rows: [] };
   };
   const explorer = createKeeperGraphExplorer({ connect: async () => { connects++; return { query, release() {} }; } }, {
@@ -81,7 +84,8 @@ async function graphReadMockControls() {
   assert.equal(hops.length, 3);
   for (const [offset, sql] of hops.entries()) {
     assert(sql.includes(`n0.entity_id=$start AND n${offset + 1}.entity_id=$end`));
-    assert.equal((sql.match(/visibleCommunicationIds/g) || []).length, offset + 2);
+    assert.equal((sql.match(/visibleCommunicationIds/g) || []).length, 2 * offset + 3,
+      'each vertex and content relationship retains its visibility guard');
     assert(sql.includes('<-[r0:Relation]-') && sql.includes('($predicate IS NULL OR r0.predicate=$predicate)'));
   }
   trace.length = 0;
@@ -89,7 +93,16 @@ async function graphReadMockControls() {
   const degree = trace.find(sql => sql.startsWith('WITH eligible AS MATERIALIZED'));
   assert(degree && degree.includes('degrees AS MATERIALIZED') && degree.includes('LEFT JOIN degrees'));
   assert(degree.includes('MATCH (n:Entity)-[r:Relation]-()'));
-  assert.equal((degree.match(/LIMIT /g) || []).length, 1, 'No limit before global degree ranking');
+  assert.equal((degree.match(/LIMIT /g) || []).length, 1, 'No limit before relevance ranking');
+  assert(degree.includes('PARTITION BY e.type') && degree.includes('projection_relevance::text'),
+    'the bounded Universe ranks by relevance and balances domains before degree');
+  identityReceipt = { source_system: 'athena:identity-reconciliation', status: 'current',
+    coverage: 'partial', evaluated: 250, unique_matches: 250, ambiguous_matches: 0, unresolved: 0 };
+  assert.equal((await explorer.health(owner)).findings.find(row => row.key === 'identity_reconciliation').status, 'concern',
+    'a fully matched page cannot make partial identity-sweep coverage healthy');
+  identityReceipt = { ...identityReceipt, coverage: 'complete' };
+  assert.equal((await explorer.health(owner)).findings.find(row => row.key === 'identity_reconciliation').status, 'measured');
+  return degree;
 }
 
 function observedPool(pool, statements, legacy = false) {

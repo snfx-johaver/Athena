@@ -337,7 +337,12 @@ Path endpoint scalar equalities match that index while retaining the original
 endpoint property maps, complete visibility guards, fixed-hop AGE traversal
 and simple-path ordering. Universe materializes its fully guarded eligible
 vertices separately from one grouped AGE incidence pass, joins native graph
-IDs, and only then ranks globally with the original ID tie-break and sentinel.
+IDs, and only then ranks by explainable projection relevance, balancing
+category ranks before using degree and ID as tie-breakers. Relevance favors
+durable/resolved identities, provenance, independent source support, recent
+support and meaningful knowledge structures; raw communication records and
+configuration-only hubs are penalized. The score and components are returned
+with the bounded nodes. Explicit type filters and search retain technical detail.
 Zero-degree vertices, parallel/self-loop records, untyped neighbors and
 duplicate native vertices retain their previous degree semantics.
 
@@ -433,7 +438,8 @@ Observed configuration/address/event metadata, deterministic derived episodes,
 inferred process candidates, model-derived knowledge, explicitly confirmed
 evidence and unknown legacy classifications remain distinct. The deterministic
 metadata stage makes no model calls. Obsolete recurring-participation patterns
-are retired during page reconciliation rather than replaced with more generic
+are retired in bounded Keeper-only revision batches, independently of current
+source-group enumeration (including disconnected groups), rather than replaced with more generic
 patterns. Metadata episodes require an explicitly linked, chronologically ordered
 `task.created` -> `task.started` -> `task.completed` sequence in the same admitted
 task. Time proximity alone, incomplete stages, foreign owners and work-sensitive
@@ -466,12 +472,35 @@ omit unmeasured discovery counts: clients must show unknown, not a fabricated ze
 
 #### Bounded content intelligence
 
-Only explicit `backgroundAI: "auto"` enables content processing. Missing/Off
-settings stop preparation before source, identity, queue or semantic access.
-They also reject native leasing/completion; no content candidates are promoted
-while Off. Existing metadata/identity reconciliation and previously accepted
+Only explicit `backgroundAI: "auto"` enables model processing. When Discovery
+is enabled, missing/Off settings still permit bounded source eligibility/version
+preparation and pending source work, without semantic retrieval or native work.
+Off rejects native leasing/completion; no content candidates are promoted
+while Off. Disabling Discovery also stops source preparation.
+Existing metadata/identity reconciliation and previously accepted
 knowledge are unchanged. An explicitly saved Auto setting is preserved, not
 silently reset during upgrades; staging must inspect and set it Off.
+
+Historical identity reconciliation separately pages distinct source/identity
+pairs without message bodies. Exact unique retained-contact matches and explicit
+Keeper mappings retain source-scoped aliases; ambiguous/conflicting identity
+links remain unresolved and are retried on subsequent bounded sweeps. Names and
+semantic matches never merge people. Per-page counts and checkpoints appear in
+Graph Health. A contact-backed duplicate is redirected only when the unique
+retained contact explicitly identifies its canonical person, its generated
+identity namespace has no competing contact, and at most 100 active
+communication-only observations can be redirected atomically. Other duplicates
+remain unresolved. Successor observations preserve original evidence and
+validity; retired originals retain revisions and identity provenance.
+Generic participation retirement retains entities, identities and
+original revisions; projection reconciliation removes only the corresponding
+retired Keeper graph material, including older unmarked projection records.
+Active legacy AGE pages advance by native vertex ID with a transactional
+checkpoint. Proven communication/Keeper projection orphans can be retired
+without recreating missing canonical evidence. Unclassified external vertices
+are counted as unproven; unrelated incident edges remain untouched.
+Graph Health reports canonical and active AGE legacy counts without the Explorer
+visibility filter. A code-level fixture is not a live zero-count measurement.
 
 The same five-minute reconciliation cycle, when content Auto is enabled,
 prepares at most `batchSize` new or
@@ -499,9 +528,18 @@ most twelve structured candidates/16 KiB, from the same main/session/run lease.
 Literal quotes, source versions, evidence attribution and current authority are
 revalidated. First-person commitments can use a currently resolved sender;
 display names and vector similarity never prove person identity. New non-person
-identities are context-scoped; matching labels alone cannot merge homonymous
-projects/services across unrelated conversations. Cross-source reinforcement
-uses an explicitly selected existing identity offered by semantic matching.
+identities remain context-scoped unless a source-backed selected semantic
+equivalent resolves them. Only concepts reuse a unique normalized current Keeper
+label automatically; physical/scoped entities still require model selection
+from the current batch's offered entities. Label-specific
+pgvector retrieval keeps cosine similarity in its response. Different labels
+may reinforce a selected non-person entity at similarity >= 0.88; competing
+strong matches within 0.03 remain candidates. These conservative thresholds
+are not calibrated live-provider measurements. Similarity alone never asserts
+equivalence, identity or truth. Person matching still requires stable identity.
+Already-persisted duplicate concept entities are not retired by this matching
+step; their historical equivalence and claim provenance require separate
+validation rather than a name-only or similarity-only merge.
 
 Accepted facts and relationships enter canonical Keeper identities,
 observations and append-only revisions before the existing AGE projection.
@@ -511,15 +549,70 @@ in the candidate evidence or AGE. `projection_relevance` is an explainable
 0-10 selection signal, not an importance or truth score. Proposals, remembered
 observations, unresolved people and contradictions stay inferred, not verified.
 Neither commitments nor process candidates trigger actions.
+Exact explicit content remains observed; model interpretation remains inferred,
+even when automatically reinforced. Inferred promotion requires resolved
+non-person endpoint reinforcement or at least two distinct qualifying evidence
+records with different quotes, without uncertainty/contradiction. Conflicting
+physical-location targets or explicitly negated current relationships retain the
+previous observation and the new evidence-bearing candidate with conflicting
+observation IDs, without silently replacing either. Physical-location
+alternatives are conservatively flagged as possible changes, not proven
+contradictions. Multivalued dependencies remain separate supported
+relationships rather than being treated as contradictions.
+Negated positive relationships and speculative claims remain unpromoted rather
+than relying solely on the model's self-reported uncertainty.
 
 At least `minSupport` distinct, time-separated records with different evidence
 quote hashes supporting the same
-specific relationship can yield a relationship-specific pattern. Content
+specific relationship can yield a typed entity-relationship recurrence or
+concept co-occurrence pattern. Content
 episodes require multiple explicitly quoted stages at actual source times.
-At least `minSupport` disjoint episodes with the same stage structure yield one
+At least `minSupport` disjoint episodes with compatible normalized stage order yield one
 **unpromoted inferred process candidate**, retaining observed duration variation.
-Consolidation inspects at most 200 recent supported candidates per completion;
-there is no weekly whole-corpus model job.
+Normalization folds case and punctuation, compares ordered common stages
+(at least two-thirds), and preserves optional/missing stages and alternate
+variants.
+Incompatible sequences sharing a first stage form separate candidate groups;
+they are not discarded or merged into another branch.
+Frost may select a prior supported stage type from the bounded
+offered vocabulary; completion checks pgvector evidence for different wording,
+retains the literal source stage and marks semantic equivalence inferred.
+No synonym table or missing outcome is invented.
+Consolidation also runs weekly through the existing Keeper reconciliation cycle:
+200 new candidates per checkpointed page, up to 200 supported recent episodes,
+and a rotating 200-candidate validity review. Unsupported records become stale
+and lose active canonical assertions through Keeper revisions. Overflow new
+work and remaining validity-review pages continue on subsequent existing ticks;
+no whole-corpus model job, second scheduler or automatic Background AI activation
+is added.
+At most four current source work items for unresolved semantic duplicates and
+four failed source work items are requeued per weekly review. Prior semantic
+matches become bounded context for the same existing native extraction path;
+completion rechecks them. Resolved duplicate candidates retain their evidence
+and stop scheduling review. Model work still yields to interactive requests and
+requires the existing Auto setting; deterministic review itself makes no model call.
+The existing interactive-work check also skips weekly deterministic consolidation
+without advancing its checkpoint, while ordinary identity/source reconciliation
+continues.
+
+Admin distinguishes pending source work, AI-evaluated source records, persisted
+extracted/promoted/retained candidate records, reinforcing candidate records,
+rejected low-value source work, failed source work and completed lease batches.
+Reinforcing candidate records reference an existing non-person entity through
+either endpoint, counted once per promoted candidate. The legacy subject-only
+`concept_support_records` API field remains for compatibility but is not shown
+as a concept census.
+Promoted counts are candidate records, not a census of active Keeper entities.
+Admin also shows active legacy Keeper/AGE counts and identity-sweep coverage
+with explicitly per-page evaluated, unique, ambiguous and unresolved measures.
+Partial identity coverage remains a Graph Health concern even if that page
+contains no unresolved identities; unavailable measures remain unknown.
+Legacy API counter names remain for compatibility; the displayed labels use
+the actual underlying records. Background AI Off does not stop deterministic
+identity reconciliation, weekly deterministic consolidation or AGE synchronization.
+Deterministic Keeper reconciliation and source preparation run before the AGE
+capability/projection step. AGE failure rejects the graph receipt and retains
+the previous projection without rolling back those committed Keeper changes.
 
 Content receipts expose unique queued-record versions, low-value rejections,
 completed record versions, pending/running/failed work, persisted promoted and

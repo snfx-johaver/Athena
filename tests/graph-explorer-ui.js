@@ -214,7 +214,54 @@ async function checkMountedRefresh() {
   checks++;
 }
 
-checkMountedRefresh().then(() => {
+async function checkDiscoveryAdminStatus() {
+  const fields = new Map(), handlers = {};
+  const field = selector => {
+    if (!fields.has(selector)) fields.set(selector, { classList: { toggle() {} } });
+    return fields.get(selector);
+  };
+  const panel = { querySelector: field, querySelectorAll: () => [], setAttribute() {},
+    addEventListener: (name, handler) => { handlers[name] = handler; } };
+  let overview = { sync: { status: 'stale' }, counts: { legacy_participation: { keeper: 0, age: 3 } },
+    sources: [{ source_system: 'athena:identity-reconciliation', status: 'current', coverage: 'partial',
+      evaluated: 250, unique_matches: 200, ambiguous_matches: 2, unresolved: 48 },
+    { source_system: 'athena:content', status: 'current', content_intelligence: {
+      reinforcing_candidate_records: 7, records_rejected_low_value: 3, promoted: 8, concept_support_records: 99,
+    } }] };
+  vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/js/keeper-discovery-admin.js'), 'utf8'), {
+    document: { querySelector: () => panel }, window: {}, AbortSignal,
+    IntersectionObserver: class { observe() {} },
+    fetch: async url => {
+      assert.equal(url, '/api/frost/keeper/graph-explorer/overview');
+      return { ok: true, json: async () => overview };
+    },
+  });
+  const refresh = () => handlers.click({ target: { closest: () => ({ dataset: { kdAction: 'refresh' } }) } });
+  await refresh();
+  let rendered = field('[data-kd="sources"]').innerHTML;
+  assert.match(rendered, /data-state="concern"[^>]*>[\s\S]*Communication identities/);
+  assert.match(rendered, /Identity sweep coverage: partial.*This page: 250 identities evaluated/);
+  assert.match(rendered, /200 unique matches.*2 ambiguous.*48 unresolved/);
+  assert.match(rendered, /Legacy participation.*0 active Keeper entities.*3 active AGE vertices/);
+  assert.match(rendered, /7 reinforcing candidate records.*3 rejected low-value source work/);
+  assert(rendered.includes('8 promoted candidate records') && !rendered.includes('99 concept'));
+  assert.match(field('[data-kd="sync"]').textContent, /^AGE sync stale/);
+  assert.equal(field('[data-kd="status"]').textContent, 'Source status refreshed. Unsaved controls were left unchanged.');
+  overview = { sync: {}, sources: [] };
+  await refresh();
+  rendered = field('[data-kd="sources"]').innerHTML;
+  assert.match(rendered, /Unknown active Keeper entities.*Unknown active AGE vertices/);
+  assert(!rendered.includes('0 active'), 'missing legacy measures cannot masquerade as zero');
+  overview = { sources: [{ source_system: 'athena:identity-reconciliation',
+    coverage: '<img src=x>', status: 'current' }] };
+  await refresh();
+  rendered = field('[data-kd="sources"]').innerHTML;
+  assert(rendered.includes('&lt;img src=x&gt;') && !rendered.includes('<img'));
+  console.log('  ok  Admin renders legacy counts and partial identity-page measures without inventing zeros or trusting receipt markup');
+  checks++;
+}
+
+checkMountedRefresh().then(checkDiscoveryAdminStatus).then(() => {
   console.log(`\n${checks} Graph Explorer checks passed.`);
 }).catch(error => {
   console.error(error);
