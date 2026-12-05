@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.99.4](https://github.com/snfx-johaver/Athena/compare/v5.99.3...v5.99.4) (2026-12-05)
+
+
+### Fixed
+
+* **lights:** restore controls and scene coverflow ([#549](https://github.com/snfx-johaver/Athena/issues/549)) ([1b596e8](https://github.com/snfx-johaver/Athena/commit/1b596e8f59107595cbf12e85e9170c097ed545da))
+
 ## [5.99.3](https://github.com/snfx-johaver/Athena/compare/v5.99.2...v5.99.3) (2026-12-05)
 
 
