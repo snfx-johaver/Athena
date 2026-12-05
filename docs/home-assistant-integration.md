@@ -195,7 +195,7 @@ complete-household verdict; missing values are not zero, off or secure.
 | **Lights** | Areas/groups collapsed to single-line cards by default; direct members and associated/selected scenes expand within each card; on/off, brightness, RGB and kelvin where explicitly supported; labels/order, density, visibility and unavailable handling |
 | **Energy** | Graphics-first live boundary flows; unit conversion, confirmed grid/battery signs, measured versus explicitly calculated home power, absent equipment, freshness and balance warnings |
 | **Car** | Generic multiple vehicles; compact/advanced views; Indicators, Vehicle range, Images, Map, Buttons and Layout; ordered/visible sections and items; no invented vehicle commands |
-| **Home Security** | Overview, Alarm, Locks, Openings, Motion, Camera privacy, Actions and Layout; unknown coverage and indoor/outdoor motion remain distinct |
+| **Home Security** | Overview, Alarm, Locks, Openings, Motion, Camera privacy, Actions and Layout; Openings, Motion and Camera privacy expand on demand and start collapsed; unknown coverage and indoor/outdoor motion remain distinct |
 | **Cameras** | Native Protect camera selection/order/layout/density, viewing privacy and unavailable presentation; existing authenticated streaming remains unchanged |
 
 Only explicit **Not installed** equipment becomes absent/zero in Energy.
@@ -216,6 +216,13 @@ same-origin; unavailable images do not silently become fabricated vehicle art.
 
 Alarm `disarmed` does not mean secure; no configured openings does not mean
 zero open windows. Viewing privacy and actual Protect recording are separate.
+Door/window counters use explicitly exposed security opening capabilities and
+their device classes. Companion's boolean `coverage.configured` marks an exposed
+source; complete counts still require every covered member to be available.
+Opening groups do not add an extra opening on top of their exposed members.
+Car values may remain unchanged while parked: their last state-change timestamp
+alone does not make them stale. Explicit source staleness, unavailable readings
+and stale snapshot envelopes remain unavailable.
 Unlock/disarm and other sensitive security/vehicle actions are not enabled
 by the new deterministic lighting API.
 

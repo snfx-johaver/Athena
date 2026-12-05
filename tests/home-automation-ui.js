@@ -167,6 +167,89 @@ test('native security DOM displays partial coverage and cannot expose sensitive 
   assert.doesNotMatch(widget.element.textContent, /Alarmdisarmed/);
 });
 
+test('security counters map Companion door/window classes and accept boolean coverage without hiding missing sources', () => {
+  const { projectSnapshot } = require('../lib/homeAutomationCompanion');
+  const dom = fixtureDom();
+  let listener;
+  const { createHomeSecurityWidget } = dom.load('homeAutomationRuntime.js', ['createHomeSecurityWidget']);
+  const widget = createHomeSecurityWidget({ document: dom.document, source: {
+    subscribe(callback) { listener = callback; return () => {}; },
+  } });
+  const now = Date.now();
+  const capability = (id, kind, state, deviceClass) => ({
+    id, kind, state, label: id, available: true, observedAt: new Date(now).toISOString(),
+    unit: null, controls: [], attributes: { deviceClass, coverage: { configured: true, total: 1, available: 1 } },
+  });
+  const data = {
+    version: 1, companionVersion: '0.0.2', generatedAt: new Date(now).toISOString(), revision: 'security1',
+    capabilities: [
+      capability('door', 'security.opening', 'on', 'door'),
+      capability('gate', 'security.opening', 'off', 'gate'),
+      capability('garage', 'security.opening', 'on', 'garage_door'),
+      capability('window', 'security.opening', 'off', 'window'),
+      capability('motion', 'security.motion', 'on', 'motion'),
+      capability('vehicle-door', 'vehicle.opening', 'on', 'door'),
+    ],
+    groups: { home: [], lights: [], energy: [], vehicles: ['vehicle-door'],
+      security: ['door', 'gate', 'garage', 'window', 'motion'], environment: [] },
+  };
+  widget.start();
+  const update = () => listener(projectSnapshot(data, now), '');
+  const counts = () => widget.element.querySelectorAll('.frost-ha-opening-chip').map(chip => chip.textContent);
+  update();
+  assert.deepEqual(counts(), ['2', '0'], 'Only exposed security openings count, separated by device class');
+  assert.equal(securityModel(projectSnapshot(data, now)).openingsText, '2 open among 4 mapped readings');
+  const aggregate = capability('door-group', 'security.opening', 'on', 'door');
+  aggregate.attributes.memberIds = ['door', 'gate', 'garage'];
+  aggregate.attributes.coverage = { configured: true, total: 3, available: 3 };
+  data.capabilities.push(aggregate);
+  data.groups.security.push(aggregate.id);
+  update();
+  assert.deepEqual(counts(), ['2', '0'], 'Groups must not double-count their exposed physical openings');
+  assert.equal(securityModel(projectSnapshot(data, now)).openingsText, '2 open among 4 mapped readings');
+  data.capabilities[3].available = false;
+  data.capabilities[3].attributes.coverage.available = 0;
+  update();
+  assert.deepEqual(counts(), ['2', '?']);
+  data.capabilities[0].attributes.coverage = { configured: true, total: 2, available: 1 };
+  update();
+  assert.deepEqual(counts(), ['2+', '?'], 'Boolean configured does not imply complete member availability');
+  listener({ ...projectSnapshot(data, now), stale: true }, '');
+  assert.deepEqual(counts(), ['?', '?']);
+});
+
+test('security motion and camera privacy start collapsed and retain independent disclosure state on refresh', () => {
+  const dom = fixtureDom();
+  let listener;
+  const { createHomeSecurityWidget } = dom.load('homeAutomationRuntime.js', ['createHomeSecurityWidget']);
+  const widget = createHomeSecurityWidget({ document: dom.document, source: {
+    subscribe(callback) { listener = callback; return () => {}; },
+  } });
+  const data = { groups: { security: ['motion', 'privacy'] }, capabilities: [
+    { id: 'motion', label: 'Indoor motion', kind: 'security.motion', available: true, state: 'off' },
+    { id: 'privacy', label: 'Camera privacy', kind: 'security.camera_privacy', available: true, state: 'on' },
+  ] };
+  widget.start();
+  listener(data, '');
+  const disclosure = id => widget.element.querySelector(`[data-section="${id}"]`).querySelector('details');
+  assert.equal(disclosure('motion').open, false);
+  assert.equal(disclosure('camera-privacy').open, false);
+  assert.equal(disclosure('motion').querySelector('summary').textContent, 'Motion');
+  assert.match(disclosure('motion').textContent, /Indoor motionClear/);
+  assert.match(disclosure('camera-privacy').textContent, /Privacy enabled/);
+  disclosure('motion').open = true;
+  data.capabilities[0].state = 'on';
+  listener(data, '');
+  assert.equal(disclosure('motion').open, true);
+  assert.match(disclosure('motion').textContent, /Motion detected/);
+  assert.equal(disclosure('camera-privacy').open, false);
+  disclosure('motion').open = false;
+  disclosure('camera-privacy').open = true;
+  listener(data, '');
+  assert.equal(disclosure('motion').open, false);
+  assert.equal(disclosure('camera-privacy').open, true);
+});
+
 test('camera presentation filters and orders inventory without changing direct viewer transport', async () => {
   const dom = fixtureDom();
   const { createUnifiCameraWidget } = dom.load('unifiCameraWidget.js', ['createUnifiCameraWidget']);

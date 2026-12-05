@@ -1,6 +1,6 @@
 import './homeAutomationConfig.js?v=1';
-import './homeSecurityModel.js?v=1';
-import './homeAutomationWidgets.js?v=4';
+import './homeSecurityModel.js?v=2';
+import './homeAutomationWidgets.js?v=5';
 import { mountControlWidget } from './controlWidgets.js?v=18';
 import { widgetIcon } from './widgetIcons.js?v=6';
 import { enhanceFrostDialog } from './dialogWindow.js?v=3';
@@ -114,6 +114,8 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
   let latest;
   let failure = '';
   function render(target = body, presentation = config) {
+    const expanded = new Set([...target.querySelectorAll('details')]
+      .filter(item => item.open).map(item => item.dataset.section));
     target.replaceChildren();
     const model = globalThis.FrostHomeSecurity.securityModel(latest || {});
     const showActions = presentation.sections.some(item => item.id === 'actions' && item.visible);
@@ -135,14 +137,13 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
         const counts = doc.createElement('div');
         counts.className = 'frost-ha-opening-counts';
         for (const [label, classes, icon] of [['Doors', ['door', 'garage_door', 'gate'], 'home'], ['Windows', ['window'], 'grid']]) {
-          const items = model.sections.openings.items.filter(item => classes.includes(item.attributes?.deviceClass));
+          const sources = model.sections.openings.items.filter(item => classes.includes(item.attributes?.deviceClass));
+          const items = model.sections.openings.readings.filter(item => classes.includes(item.attributes?.deviceClass));
           const active = items.filter(item => globalThis.FrostHomeSecurity.securityAvailable(item)
             && ['on', 'open', 'opening'].includes(item.state)).length;
-          const complete = items.length && items.every(item => {
-            const coverage = item.attributes?.coverage;
-            return globalThis.FrostHomeSecurity.securityAvailable(item) && coverage
-              && coverage.configured === coverage.total && coverage.available === coverage.total;
-          });
+          const complete = items.length && sources.every(item => globalThis.FrostHomeSecurity.securityAvailable(item)
+            && globalThis.FrostHomeSecurity.completeCoverage(item)
+            && (item.attributes?.memberIds || []).every(id => model.sections.openings.items.some(member => member.id === id)));
           const chip = doc.createElement('span');
           chip.className = 'frost-ha-opening-chip';
           const count = complete ? String(active) : active ? active + '+' : '?';
@@ -157,6 +158,8 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
         group.append(counts);
         if (failure || model.partial || model.headline !== 'No alerts in mapped readings') paragraph(failure || model.headline);
         const coverage = doc.createElement('details');
+        coverage.dataset.section = section.id;
+        coverage.open = expanded.has(section.id);
         const summary = doc.createElement('summary');
         summary.textContent = 'Coverage & privacy';
         const scope = doc.createElement('p');
@@ -169,6 +172,8 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
         if (section.id === 'openings') {
           if (data?.configured) {
             const details = doc.createElement('details');
+            details.dataset.section = section.id;
+            details.open = expanded.has(section.id);
             const summary = doc.createElement('summary');
             summary.textContent = section.label;
             details.append(summary);
@@ -234,6 +239,16 @@ export function createHomeSecurityWidget({ source, document: doc = document } = 
           }
         }
         group.append(tiles);
+        if (['motion', 'camera-privacy'].includes(section.id)) {
+          const details = doc.createElement('details');
+          details.dataset.section = section.id;
+          details.open = expanded.has(section.id);
+          const summary = doc.createElement('summary');
+          summary.textContent = section.label;
+          title.remove();
+          details.append(summary, ...group.children);
+          group.replaceChildren(details);
+        }
       }
       target.append(group);
     }

@@ -162,11 +162,12 @@ export function createInfrastructureRenderer(container, formatUptime) {
       details.textContent = [
         missing.length ? `Unavailable: ${missing.join(', ')}.` : '',
         state === 'unknown' ? 'OS update status unknown.' : state === 'available' ? 'OS update available.'
-          : state === 'installing' ? 'OS update in progress.' : 'OS is current.',
-        updateFresh && value.update?.installed ? `Installed: ${value.update.installed}.` : '',
-        updateFresh && value.update?.latest ? `Latest: ${value.update.latest}.` : '',
+          : state === 'installing' ? 'OS update in progress.' : '',
+        state !== 'current' && updateFresh && value.update?.installed ? `Installed: ${value.update.installed}.` : '',
+        state !== 'current' && updateFresh && value.update?.latest ? `Latest: ${value.update.latest}.` : '',
         target ? '' : 'Console link not configured. Set it in Admin > Widgets > Infrastructure.',
       ].filter(Boolean).join(' ');
+      details.hidden = !details.textContent;
       root.title = value.checkedAt ? `Read ${new Date(value.checkedAt).toLocaleTimeString()}` : 'No current readings';
     } };
   }

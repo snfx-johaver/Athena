@@ -974,7 +974,6 @@
         || age > (model.status.ttlMs || SNAPSHOT_TTL_MS);
       note.setAttribute('role', model.error ? 'alert' : 'status');
       note.textContent = (model.error ? model.error + ' Previous snapshot retained. ' : '')
-        + 'Architecture revision ' + model.status.revision + '. '
         + (Number.isFinite(age) && age >= 0 ? 'Checked ' + ago(age) + '. ' : 'Observation time unavailable. ')
         + (stale ? 'Stale evidence; not verified live.' : '');
     };
