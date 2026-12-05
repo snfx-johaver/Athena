@@ -107,7 +107,20 @@
     thinking.title = 'Reasoning applies to this conversation, including voice. Tools remain available.';
     thinking.disabled = true;
     thinking.hidden = true;
+    const thinkingPicker = doc.createElement('div');
+    thinkingPicker.className = 'frost-thinking-picker';
+    thinkingPicker.hidden = true;
+    const thinkingTrigger = doc.createElement('button');
+    thinkingTrigger.type = 'button';
+    thinkingTrigger.className = 'frost-thinking-trigger';
+    thinkingTrigger.textContent = 'Reason';
+    thinkingTrigger.setAttribute('aria-haspopup', 'listbox');
+    thinkingTrigger.setAttribute('aria-expanded', 'false');
+    thinking.id = 'frost-thinking-list-' + ++menuSequence;
+    thinkingTrigger.setAttribute('aria-controls', thinking.id);
+    thinkingPicker.append(thinkingTrigger, thinking);
     thinking.addEventListener('change', () => {
+      syncThinking();
       if (onThinkingChange) onThinkingChange(thinking.value);
     });
     toolbar.append(attachWrap, modelSwitch, singleModel);
@@ -193,35 +206,55 @@
       syncModels();
       modelSelect.dispatchEvent(new win.Event('change', { bubbles: true }));
     }
-    function closeModelPicker(restoreFocus = false) {
-      modelSelect.hidden = true;
-      modelTrigger.setAttribute('aria-expanded', 'false');
-      if (restoreFocus) modelTrigger.focus({ preventScroll: true });
+    function mountPicker(select, trigger, beforeOpen) {
+      const picker = {
+        close(restoreFocus = false) {
+          select.hidden = true;
+          trigger.setAttribute('aria-expanded', 'false');
+          if (restoreFocus) trigger.focus({ preventScroll: true });
+        },
+        open() {
+          if (!enabled || trigger.disabled) return;
+          beforeOpen();
+          select.size = Math.min(8, Math.max(2, Array.from(select.options || []).filter(option => !option.hidden).length));
+          select.hidden = false;
+          trigger.setAttribute('aria-expanded', 'true');
+          select.focus({ preventScroll: true });
+        },
+      };
+      trigger.addEventListener('click', () => {
+        if (select.hidden) picker.open();
+        else picker.close();
+      });
+      select.addEventListener('change', () => {
+        if (enabled && !select.hidden) picker.close(true);
+      });
+      select.addEventListener('keydown', event => {
+        if (enabled && event.key === 'Escape' && !select.hidden) {
+          event.preventDefault();
+          event.stopPropagation();
+          picker.close(true);
+        } else if (enabled && event.key === 'Tab') picker.close();
+      });
+      return picker;
     }
-    function openModelPicker() {
-      if (modelTrigger.disabled) return;
-      modelSelect.size = Math.min(8, Math.max(2, Array.from(modelSelect.options || []).filter(option => !option.hidden).length));
-      modelSelect.hidden = false;
-      modelTrigger.setAttribute('aria-expanded', 'true');
-      modelSelect.focus({ preventScroll: true });
+    const modelList = mountPicker(modelSelect, modelTrigger, () => thinkingList.close());
+    const thinkingList = mountPicker(thinking, thinkingTrigger, () => modelList.close());
+    function closeModelPicker(restoreFocus = false) { modelList.close(restoreFocus); }
+    function openModelPicker() { modelList.open(); }
+    function syncThinking() {
+      thinkingTrigger.disabled = thinking.disabled;
+      const selected = Array.from(thinking.options || []).find(option => option.value === thinking.value);
+      thinkingTrigger.title = selected?.textContent || thinking.title;
+      thinkingTrigger.setAttribute('aria-label', thinkingTrigger.title);
+      if (thinking.disabled || thinkingPicker.hidden) thinkingList.close();
     }
-    modelTrigger.addEventListener('click', () => {
-      if (modelSelect.hidden) openModelPicker();
-      else closeModelPicker();
-    });
     modelSelect.addEventListener('change', () => {
       if (enabled) {
         const wasOpen = !modelSelect.hidden;
         syncModels();
         if (wasOpen) closeModelPicker(true);
       }
-    });
-    modelSelect.addEventListener('keydown', event => {
-      if (enabled && event.key === 'Escape' && !modelSelect.hidden) {
-        event.preventDefault();
-        event.stopPropagation();
-        closeModelPicker(true);
-      } else if (enabled && event.key === 'Tab') closeModelPicker();
     });
     auto.addEventListener('click', () => { if (!auto.disabled && modelSelect.value) selectModel(''); });
     manual.addEventListener('click', () => {
@@ -250,6 +283,7 @@
     function outsideClick(event) {
       if (!attachWrap.contains(event.target)) closeMenu();
       if (!modelPicker.contains(event.target)) closeModelPicker();
+      if (!thinkingPicker.contains(event.target)) thinkingList.close();
     }
     attach.addEventListener('keydown', event => {
       if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
@@ -358,7 +392,7 @@
           box.append(chips, status, picker, toolbar);
           modelPicker.append(modelSelect);
           modelSelect.hidden = true;
-          toolbar.append(modelRow, thinking, actions);
+          toolbar.append(modelRow, thinkingPicker, actions);
           actions.append(micRow, send, stop);
           doc.addEventListener('click', outsideClick, true);
           if (dictation) actions.insertBefore(dictation.element, micRow);
@@ -372,6 +406,7 @@
         } else {
           closeMenu();
           closeModelPicker();
+          thinkingList.close();
           doc.removeEventListener('click', outsideClick, true);
           for (const { node, parent, next } of [...positions].reverse()) {
             parent.insertBefore(node, next);
@@ -407,6 +442,7 @@
         if (busy) closeMenu();
         send.hidden = enabled && busy;
         thinking.disabled = busy || thinkingDisabled;
+        syncThinking();
         if (media) for (const button of media.element.querySelectorAll('button')) button.disabled = busy;
         if (dictation) dictation.element.disabled = busy;
         syncModels();
@@ -425,6 +461,7 @@
       },
       setEffectiveModel(value) { effectiveModel = value; syncModels(); },
       setThinking({ value = '', levels = [], defaultLevel = '', disabled = false } = {}) {
+        thinkingList.close();
         thinking.replaceChildren();
         const binary = levels.some(level => level.label === 'on') && levels.some(level => level.id === 'off');
         const available = binary ? levels.filter(level => level.id === 'off' || level.label === 'on'
@@ -445,7 +482,8 @@
         thinking.value = value;
         thinkingDisabled = disabled || !available.some(level => level.id !== 'off');
         thinking.disabled = busy || thinkingDisabled;
-        thinking.hidden = available.length < 2;
+        thinkingPicker.hidden = available.length < 2;
+        syncThinking();
       },
       prepare() {
         if (dictation?.busy()) throw new Error('Finish dictation before sending your draft.');
@@ -460,7 +498,7 @@
         render();
       },
       reset() {
-        closeMenu(); generation++; pending = 0; files = [];
+        closeMenu(); thinkingList.close(); generation++; pending = 0; files = [];
         effectiveModel = ''; runtimeModel = ''; runtimeModelSequence = -1;
         media?.stopAll(); dictation?.cancel(); report(''); render(); syncModels();
       },

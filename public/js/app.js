@@ -8378,7 +8378,7 @@
               '</button>' +
             '</div>' +
             '<div class="frost-mic-row">' +
-              '<button class="frost-mic-btn" type="button" title="Start a new voice chat" aria-label="Start a new voice chat">' +
+              '<button class="frost-mic-btn" type="button" title="Start voice chat" aria-label="Start voice chat">' +
                 '<span class="frost-mic-icon" aria-hidden="true"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" focusable="false"><path d="M3 10v4M7 6v12M12 2v20M17 6v12M21 10v4"></path></svg></span>' +
                 '<span class="frost-voice-label">VOICE</span>' +
                 '<div class="frost-mic-particles"></div>' +
@@ -8497,7 +8497,7 @@
         voiceMuteBtn.title = muted ? 'Microphone off - click to enable' : 'Mute microphone';
         var captureBtn = panel.querySelector('.frost-mic-btn');
         captureBtn.disabled = muted;
-        captureBtn.title = muted ? 'Enable microphone first' : 'Start a new voice chat';
+        captureBtn.title = muted ? 'Enable microphone first' : 'Start voice chat';
       }
       voiceMuteBtn.addEventListener('click', function() { muteBtn.click(); });
       syncVoiceMuteControl();
@@ -11335,7 +11335,7 @@
       window._frostStartVoiceConversation = async function() {
         if (window.SNFXNativeAgentModeEnabled !== true) return;
         if (chatInFlight || historyClearing || pendingConversationCreation || experienceSwitching) {
-          throw new Error('Finish the current turn before starting a new voice chat.');
+          throw new Error('Finish the current turn before starting voice chat.');
         }
         nativeComposer.cancelDictation();
         var generation = browserConversationGeneration;
@@ -11349,8 +11349,10 @@
             || historyClearing || chatInFlight || pendingConversationCreation || experienceSwitching) {
           throw new Error('Conversation changed while starting voice chat. Try again.');
         }
-        if (!await startNativeConversation(currentNativeAgentId || nativeFrostAgentId)
-            || scope !== mcpAccountScope || nativeConversationReadOnly) {
+        var conversationId = await ensureConversation('');
+        if (!conversationId || conversationId !== currentConversationId
+            || generation !== browserConversationGeneration || scope !== mcpAccountScope
+            || nativeConversationReadOnly) {
           throw new Error('A writable native conversation is required before recording.');
         }
       };

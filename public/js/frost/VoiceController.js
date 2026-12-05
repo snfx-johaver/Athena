@@ -2509,6 +2509,13 @@ export class VoiceController {
   // with a false-trigger incident in which a washing machine was transcribed;
   // stacking a second endpointer that silently becomes the real authority
   // would discard that evidence while appearing to keep it.
+  dictationStreamConfig() {
+    return VOICE_CONFIG.STT_STREAMING ? {
+      endpoint: VOICE_CONFIG.STT_STREAM_ENDPOINT,
+      language: VOICE_CONFIG.WHISPER_LANGUAGE || 'auto',
+    } : null;
+  }
+
   async _startSttStream(claim) {
     try {
       if (!VOICE_CONFIG.STT_STREAMING) return;
@@ -3101,6 +3108,7 @@ export class VoiceController {
     let speech = null;
     let stopped = false;
     let finished = false;
+    let revised = false;
     const current = () => !stopped && this._nativeSpeech === handle
       && generation === (this._speechGeneration || 0);
     const stop = () => {
@@ -3109,9 +3117,18 @@ export class VoiceController {
     };
     const update = (next) => {
       if (!current() || finished || typeof next !== 'string') return;
+      if (revised) { text = next; return; }
       if (!next.startsWith(text)) {
-        stop();
-        this.onError('The spoken response was revised. Read the updated answer in chat.');
+        if (voiceInput) {
+          stop();
+          this.onError('The spoken response was revised. Read the updated answer in chat.');
+        } else {
+          if (speech) speech.stop();
+          speech = null;
+          revised = true;
+          text = next;
+          this.onError('The spoken response was revised. Reading the final answer when it is ready.');
+        }
         return;
       }
       if (next.length === text.length) return;
@@ -3126,6 +3143,14 @@ export class VoiceController {
         if (this._nativeSpeech !== handle || generation !== (this._speechGeneration || 0) || finished) return;
         if (!stopped && finalText.trimEnd() !== text.trimEnd()) update(finalText);
         finished = true;
+        if (!stopped && revised) {
+          const providerPin = this._ttsProviderPin;
+          const reportedDegradation = this._ttsReportedDegradation;
+          speech = this._createStreamingSpeech({ syncText: false, voiceInput });
+          this._ttsProviderPin = providerPin;
+          this._ttsReportedDegradation = reportedDegradation;
+          speech.feed(finalText);
+        }
         if (!stopped && speech) await speech.finish();
         else if (voiceInput) this._afterSpeaking();
       },

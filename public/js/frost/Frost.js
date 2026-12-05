@@ -5713,8 +5713,8 @@ async function setupVoice() {
       const micIcon = panel.querySelector('.frost-mic-icon');
       if (mic) {
         mic.setAttribute('aria-pressed', String(state.conversationActive === true));
-        mic.setAttribute('aria-label', state.conversationActive ? 'Stop voice chat' : 'Start a new voice chat');
-        mic.title = state.conversationActive ? 'Stop voice chat' : 'Start a new voice chat';
+        mic.setAttribute('aria-label', state.conversationActive ? 'Stop voice chat' : 'Start voice chat');
+        mic.title = state.conversationActive ? 'Stop voice chat' : 'Start voice chat';
       }
       const stateFromFlags = resolveStateFromFlags();
       const visualState = stateFromFlags ? stateFromFlags(state) : null;
