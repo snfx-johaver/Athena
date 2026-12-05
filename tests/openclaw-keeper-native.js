@@ -231,6 +231,134 @@ async function main() {
       }
     }
     await nativeV2Tests();
+    async function discoveryAdmissionTests() {
+      const start = requests.length;
+      const endpoint = 'https://snfx.invalid/api/frost/keeper-native';
+      const savedWrite = process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+      let current = true;
+      let enabled = true;
+      let liveEndpoint = endpoint;
+      let clock = 0;
+      let dispatch = fakeFetch;
+      const factoryContext = {
+        agentId: 'main', sessionKey: 'agent:main:cron:discovery', sessionId: 'discovery-session',
+        assertInvocationCurrent() { if (!current) throw new Error('discovery generation retired'); },
+        getRuntimeConfig: () => ({ plugins: { entries: {
+          'snfx-keeper-native': { enabled, config: { endpoint: liveEndpoint } },
+        } } }),
+      };
+      const hookContext = { agentId: factoryContext.agentId, sessionKey: factoryContext.sessionKey,
+        sessionId: factoryContext.sessionId, runId: context.runId };
+      const tools = Object.fromEntries(pluginModule.createKeeperTools({
+        config: { endpoint }, context: factoryContext,
+        fetchImpl: (...args) => dispatch(...args), now: () => clock,
+      }).map(tool => [tool.name, tool]));
+      const inputs = { keeper_discovery_next: {}, keeper_discovery_complete: {
+        lease_id: '123e4567-e89b-42d3-a456-426614174001',
+        candidates: [{ subject: { label: 'Fixture' }, evidence: [{ quote: 'fixture' }] }],
+      } };
+      const prepare = (tool, input, extra = {}) => tool.prepareBeforeToolCallParams(input, {
+        toolCallId: 'discovery-call', hookContext, ...extra,
+      });
+      const finalize = async (tool, input, extra) => {
+        const original = await prepare(tool, input, extra);
+        return tool.finalizeBeforeToolCallParams(original, original);
+      };
+      try {
+        process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = 'w'.repeat(40);
+        for (const [name, input] of Object.entries(inputs)) {
+          const tool = tools[name];
+          const before = requests.length;
+          await assert.rejects(tool.execute('discovery-call', input), /native final effect authority/);
+          const prepared = await prepare(tool, input);
+          assert.equal(Object.isFrozen(prepared), true);
+          if (name === 'keeper_discovery_complete') {
+            assert.throws(() => { prepared.candidates[0].subject.label = 'changed'; }, TypeError);
+          }
+          await assert.rejects(tool.execute('discovery-call', prepared), /native final effect authority/);
+          assert.throws(() => tool.finalizeBeforeToolCallParams(prepared, { ...prepared }), /native final effect authority/);
+          assert.throws(() => tool.finalizeBeforeToolCallParams({ ...prepared, unexpected: true }, prepared),
+            /Invalid Keeper write input/);
+          assert.throws(() => tool.finalizeBeforeToolCallParams(prepared, prepared), /native final effect authority/);
+          for (const malformed of [null, [], { owner: 'forged' }, { runId: context.runId }]) {
+            await assert.rejects(prepare(tool, malformed), /must be an object|not tool inputs/);
+          }
+          for (const mismatch of [{ agentId: 'other' }, { sessionId: 'other' },
+            { sessionKey: 'agent:main:other' }, { runId: 'cron-request.' + context.runId }]) {
+            await assert.rejects(prepare(tool, input, { hookContext: { ...hookContext, ...mismatch } }),
+              /matching native run invocation|current native OpenClaw invocation/);
+          }
+          assert.equal(requests.length, before, 'Invalid bindings never dispatch discovery HTTP');
+          const final = await finalize(tool, input);
+          await assert.rejects(tool.execute('discovery-call', { ...final }), /native final effect authority/);
+          await tool.execute('discovery-call', final);
+          assert.equal(requests.at(-1).init.headers['x-openclaw-run-id'], context.runId);
+          assert.deepEqual(JSON.parse(requests.at(-1).init.body), input);
+          await assert.rejects(tool.execute('discovery-call', final), /native final effect authority/);
+          const wrongCall = await finalize(tool, input);
+          await assert.rejects(tool.execute('different-call', wrongCall), /native final effect authority/);
+          await assert.rejects(tool.execute('discovery-call', wrongCall), /native final effect authority/);
+          for (const change of [() => { current = false; }, () => { enabled = false; },
+            () => { liveEndpoint = 'https://other.invalid/api/frost/keeper-native'; },
+            () => { clock = 120001; }]) {
+            const final = await finalize(tool, input);
+            const count = requests.length;
+            change();
+            await assert.rejects(tool.execute('discovery-call', final), /retired|native final effect authority/);
+            assert.equal(requests.length, count);
+            current = true; enabled = true; liveEndpoint = endpoint; clock = 0;
+          }
+          const cancelled = new AbortController();
+          const pending = await prepare(tool, input, { signal: cancelled.signal });
+          cancelled.abort(new Error('native generation cancelled'));
+          assert.throws(() => tool.finalizeBeforeToolCallParams(pending, pending), /native generation cancelled/);
+          const executeCancelled = new AbortController();
+          const cancelledFinal = await finalize(tool, input, { signal: executeCancelled.signal });
+          executeCancelled.abort(new Error('native generation cancelled'));
+          await assert.rejects(tool.execute('discovery-call', cancelledFinal), /native generation cancelled/);
+          const transportAbort = new AbortController();
+          let reached;
+          const started = new Promise(resolve => { reached = resolve; });
+          dispatch = (_url, init) => new Promise((_resolve, reject) => {
+            reached();
+            init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+          });
+          const call = tool.execute('discovery-call', await finalize(tool, input, { signal: transportAbort.signal }));
+          await started;
+          transportAbort.abort(new Error('native pending cancellation'));
+          await assert.rejects(call, /native pending cancellation/);
+          const count = requests.length;
+          dispatch = async (...args) => {
+            const response = await fakeFetch(...args);
+            current = false;
+            return response;
+          };
+          const ambiguousFinal = await finalize(tool, input);
+          await assert.rejects(tool.execute('discovery-call', ambiguousFinal), /retired/);
+          assert.equal(requests.length, count + 1, 'Post-dispatch revocation is not success or automatic retry');
+          current = true;
+          await assert.rejects(tool.execute('discovery-call', ambiguousFinal), /native final effect authority/);
+          dispatch = async () => ({ ok: false, status: 403, async text() {
+            return '{"error":"fixture backend admission refused"}';
+          } });
+          const refused = await finalize(tool, input);
+          await assert.rejects(tool.execute('discovery-call', refused), /backend admission refused/);
+          await assert.rejects(tool.execute('discovery-call', refused), /native final effect authority/);
+          dispatch = fakeFetch;
+          const operator = pluginModule.createKeeperTools({ config: { endpoint },
+            context: { ...factoryContext, conversationReadOrigin: 'direct-operator' }, fetchImpl: fakeFetch })
+            .find(item => item.name === name);
+          await assert.rejects(operator.execute('operator-call', input), /native final effect authority/);
+        }
+        await assert.rejects(prepare(tools.keeper_semantic_index, { observation_ids: [context.runId] }),
+          /native final effect authority/, 'Other Keeper writes still require their permission reader');
+      } finally {
+        requests.splice(start);
+        if (savedWrite === undefined) delete process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+        else process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = savedWrite;
+      }
+    }
+    await discoveryAdmissionTests();
     async function writeApprovalTests() {
     const writeToken = process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
     const savedReadToken = process.env.SNFX_KNOWLEDGE_READ_TOKEN;
@@ -465,7 +593,7 @@ async function main() {
     const tool = definitions[0].definition.create(context);
     await assert.rejects(tool.execute('call', {}), /current native OpenClaw invocation/);
   }
-  console.log('OpenClaw Keeper plugin: reads, distinct write credential, immutable single-use native prepare/finalize bindings, approval hook, cancellation and revocation passed');
+  console.log('OpenClaw Keeper plugin: reads, discovery native admission without a permission reader, distinct write credential, immutable single-use bindings, approval hook, cancellation and revocation passed');
 }
 
 main().catch(error => { console.error(error); process.exitCode = 1; });

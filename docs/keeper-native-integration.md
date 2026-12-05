@@ -44,6 +44,16 @@ prepare/finalize effect policy and separate write credential. Both require a
 current native **main model run**: operator RPCs, other agents, read credentials
 and body-supplied ownership cannot extract or promote source content.
 
+Only these two discovery tools rely on stock native tool/action admission rather
+than an extra `getPermissionMode` reader, which the inspected native v2 contexts
+do not supply. Factory invocation currentness, generation cancellation, live
+plugin/endpoint checks, deadlines, and immutable single-use final parameters
+still apply before dispatch and after the response. Other Keeper writes retain
+their existing permission-reader checks. A filesystem permission mode is not
+treated as a blanket plugin-HTTP policy; native denied or retired tool calls
+must still be refused by the host. Offline controls do not establish the live
+prepared harness/tool surface or explain a historical no-extraction run.
+
 `next` returns one owner-bound 15-minute lease, an explicit extraction contract,
 allowed predicates, exact resolved people, existing pgvector entity suggestions
 and at most four retained contributions of 3,000 UTF-8 bytes each. `complete`
