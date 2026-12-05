@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.99.3](https://github.com/snfx-johaver/Athena/compare/v5.99.2...v5.99.3) (2026-12-05)
+
+
+### Fixed
+
+* **keeper:** use native admission for discovery effects ([27e8463](https://github.com/snfx-johaver/Athena/commit/27e8463cf074cd4d90f2ee61be20f4f398e321b5))
+* **widgets:** correct security counts and stale car readings ([#546](https://github.com/snfx-johaver/Athena/issues/546)) ([fb06d29](https://github.com/snfx-johaver/Athena/commit/fb06d29f3a83a8aa6bff388641dfd5bbe20a444c))
+
 ## [5.99.2](https://github.com/snfx-johaver/Athena/compare/v5.99.1...v5.99.2) (2026-12-05)
 
 
