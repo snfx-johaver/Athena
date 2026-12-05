@@ -3,6 +3,13 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.99.2](https://github.com/snfx-johaver/Athena/compare/v5.99.1...v5.99.2) (2026-12-05)
+
+
+### Fixed
+
+* **keeper:** isolate native presentation dependency closure ([#545](https://github.com/snfx-johaver/Athena/issues/545)) ([7ca98c9](https://github.com/snfx-johaver/Athena/commit/7ca98c9bdc3a3a92efe25a6843c573a217a4377f))
+
 ## [5.99.1](https://github.com/snfx-johaver/Athena/compare/v5.99.0...v5.99.1) (2026-12-04)
 
 
