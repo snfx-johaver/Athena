@@ -84,6 +84,15 @@ async function main() {
     await assert.rejects(uncertain.execute({ operation: 'create', confirmed: true, event: change }), /connection lost/);
     assert.equal(uncertain.requests.length, 1);
   });
+  await check('throttled Calendar readback preserves an accepted-write warning and the provider retry delay', async () => {
+    const f = fixture('microsoft', (_url, _init, number) => number === 1 ? reply(graphEvent())
+      : new Response(null, { status: 429, headers: { 'Retry-After': '120' } }));
+    await assert.rejects(f.execute({ operation: 'create', confirmed: true, event: change }),
+      failure => failure.status === 502 && failure.retryAfter === 120 && /change was sent.*readback failed/.test(failure.message));
+    assert.equal(f.requests.filter(request => request.method === 'POST').length, 1);
+    await assert.rejects(f.execute({ operation: 'calendars' }), { status: 429 });
+    assert.equal(f.requests.length, 2);
+  });
   await check('Graph changes retain UTC instants and require real conditional revisions, not a local content digest', async () => {
     const f = fixture('microsoft', () => reply(graphEvent()));
     const result = await f.execute({ operation: 'update', eventId: 'event-1', revision: 'W/"revision-1"',

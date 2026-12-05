@@ -6,7 +6,7 @@ import { createHomeAutomationSource, createHomeAutomationDomainWidget, createHom
 import { createMarkdownWorkspaceWidget } from './markdownWorkspaceWidget.js?v=3';
 import { createWidgetLayoutStore, pulseWidgetLayout } from './widgetLayoutStore.js?v=21';
 import { createMediaWidget } from './mediaWidgets.js?v=7';
-import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=8';
+import { createMicrosoftTodoWidget } from './microsoftTodoWidget.js?v=9';
 import { createCalendarWidget, calendarPresentationIntent } from './calendarWidget.js?v=15';
 import { createNavigatorWidget, draftNavigatorRequest, navigatorPresentationIntent } from './navigatorWidget.js?v=24';
 import { createCallsWidget } from './callsWidget.js?v=6';

@@ -10,10 +10,107 @@ const { createTodoClient, validateRequest, validateConfig, projectTask, graphCha
   require('../integrations/openclaw/snfx-todo/client.cjs');
 const { projectTodoReceipt, projectSettings, createMicrosoftTodoRouter } = require('../lib/microsoftTodo');
 const { createCommunicationTodoService, createCommunicationTodoRouter } = require('../lib/communicationTodo');
+const { createCommunicationRequestGate } = require('../lib/communicationRequestGate');
+const { createCommunicationCalendarService, createCommunicationCalendarRouter } = require('../lib/communicationCalendar');
 const { fixtureDom, settle } = require('./helpers/native-widget-dom.cjs');
 const config = { clientId: '00000000-0000-0000-0000-000000000001', tenant: 'common', defaultListId: '' };
 const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
+test('provider cooldown honors seconds and HTTP dates, backs off invalid delays, and blocks queued requests', async () => {
+  for (const header of ['45', 'Thu, 01 Jan 1970 00:00:45 GMT', null, 'invalid', '0']) {
+    let clock = 0, calls = 0;
+    const gate = createCommunicationRequestGate({ now: () => clock });
+    const send = async () => { calls++; return new Response(null, {
+      status: 429, headers: header === null ? {} : { 'Retry-After': header },
+    }); };
+    const first = await Promise.allSettled([gate.run('one', send), gate.run('one', send)]);
+    const delay = ['45', 'Thu, 01 Jan 1970 00:00:45 GMT'].includes(header) ? 45 : 30;
+    assert.equal(first.every(result => result.status === 'rejected' && result.reason.retryAfter === delay), true);
+    assert.equal(calls, 1, 'queued requests must not reach the provider after the first throttle');
+    await gate.run('two', async () => new Response(null, { status: 204 }));
+    clock = delay * 1000 - 1;
+    await assert.rejects(gate.run('one', send), { status: 429, retryAfter: 1 });
+    assert.equal(calls, 1);
+    clock++;
+    await assert.rejects(gate.run('one', send), { retryAfter: header === '45' ? 45 : 60 });
+    assert.equal(calls, 2);
+  }
+});
+test('To Do and Calendar share account cooldown without replaying provider writes', async () => {
+  let calls = 0;
+  const accounts = { list: async () => [],
+    withAccount: async (id, _capability, callback) => callback({
+      id, provider: 'microsoft', accountType: 'personal', capabilities: ['todo', 'calendar'], accessToken: 'synthetic-access',
+    }) };
+  const fetchImpl = async () => { calls++; return new Response(null, { status: 429, headers: { 'Retry-After': '60' } }); };
+  const todo = createCommunicationTodoService({ accounts, fetchImpl });
+  const calendar = createCommunicationCalendarService({ accounts, fetchImpl });
+  await assert.rejects(todo.execute({ accountId: sharedAccountId, operation: 'snapshot' }), { status: 429, retryAfter: 60 });
+  await assert.rejects(calendar.execute({ accountId: sharedAccountId, operation: 'calendars' }), { status: 429 });
+  await assert.rejects(calendar.execute({ accountId: sharedAccountId, calendarId: 'primary', operation: 'create',
+    confirmed: true, event: { summary: 'Do not replay', start: { date: '2026-12-05' }, end: { date: '2026-12-06' } } }), { status: 429 });
+  assert.equal(calls, 1);
+});
+test('HTTP throttling forwards retry metadata through native-compatible JSON without asking for reconnection', async () => {
+  let calls = 0;
+  const accounts = { list: async () => [],
+    withAccount: async (id, _capability, callback) => callback({
+      id, provider: 'microsoft', accountType: 'personal', capabilities: ['todo', 'calendar'], accessToken: 'synthetic-access',
+    }) };
+  const fetchImpl = async () => { calls++; return new Response(null, { status: 429, headers: { 'Retry-After': '600' } }); };
+  const app = express(); app.use(express.json());
+  app.use('/todo', createCommunicationTodoRouter({ service: createCommunicationTodoService({ accounts, fetchImpl }) }));
+  app.use('/calendar', createCommunicationCalendarRouter({
+    service: createCommunicationCalendarService({ accounts, fetchImpl }), onError: () => {},
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  try {
+    for (const service of ['todo', 'calendar']) {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/${service}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ accountId: sharedAccountId, operation: service === 'todo' ? 'snapshot' : 'calendars' }),
+      });
+      assert.equal(response.status, 429);
+      const body = await response.json();
+      assert.equal(Number(response.headers.get('Retry-After')), body.retryAfter);
+      assert.equal(body.retryAfter >= 599 && body.retryAfter <= 600, true);
+      assert.match(body.message || body.error, /Microsoft is limiting requests/);
+      assert.doesNotMatch(JSON.stringify(body), /Reconnect|synthetic-access/);
+    }
+    assert.equal(calls, 1);
+  } finally { await new Promise(resolve => server.close(resolve)); }
+});
+test('task widget retains data and skips manual and scheduled provider reads throughout Retry-After', async () => {
+  const dom = fixtureDom();
+  let clock = 0, calls = 0;
+  dom.globals.Date = class extends Date { static now() { return clock; } };
+  const { createMicrosoftTodoWidget } = dom.load('microsoftTodoWidget.js', ['createMicrosoftTodoWidget']);
+  const widget = createMicrosoftTodoWidget({ document: dom.document, fetch: async (_url, init) => {
+    if (init.method === 'GET') return json({ accounts: [] });
+    calls++;
+    if (calls === 1) return json({ source: 'microsoft-todo', operation: 'snapshot',
+      checkedAt: '2026-12-05T00:00:00Z', lists: [{ id: 'one', title: 'Retained list' }], listId: 'one', tasks: [] });
+    if (calls === 2) return json({ message: 'Wait for Microsoft.', retryAfter: 600 }, 429);
+    return json({ source: 'microsoft-todo', operation: 'snapshot',
+      checkedAt: '2026-12-05T00:10:00Z', lists: [{ id: 'one', title: 'Fresh list' }], listId: 'one', tasks: [] });
+  } });
+  try {
+    widget.start(); await settle();
+    assert.equal([...dom.timers.values()].some(timer => timer.delay === 300000), true);
+    dom.button(widget.element, 'Refresh tasks').fire('click'); await settle();
+    assert.match(widget.element.textContent, /Retained list/);
+    assert.match(widget.element.textContent, /Wait for Microsoft/);
+    dom.button(widget.element, 'Refresh tasks').fire('click'); await settle();
+    assert.equal(calls, 2);
+    assert.equal([...dom.timers.values()].some(timer => timer.delay === 600000), true);
+    clock = 600000;
+    dom.button(widget.element, 'Refresh tasks').fire('click'); await settle();
+    assert.equal(calls, 3);
+    assert.match(widget.element.textContent, /Fresh list/);
+  } finally { widget.clear(); }
+  assert.equal(dom.timers.size, 0);
+});
 test('real Admin controller saves current revisions, shows device consent, polls and reports errors without leaking tokens', async () => {
   const dom = fixtureDom(), doc = dom.document;
   const form = doc.createElement('section');
