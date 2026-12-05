@@ -23,6 +23,7 @@
 .frost-calls-ask { display: flex; flex-direction: column; gap: 8px; }
 .frost-calls-ask textarea { resize: vertical; min-height: 66px; }
 .frost-calls-ask button { align-self: flex-end; }
+.frost-calls-contacts :is(input, select) { display: block; width: 100%; min-width: 0; margin-bottom: 8px; }
 .frost-calls-body details { font-size: max(var(--site-min-font-size), .78rem); }
 .frost-calls-body summary { cursor: pointer; padding: 8px 0; }
 .frost-calls-examples button { display: block; width: 100%; text-align: left; margin-bottom: 6px; }

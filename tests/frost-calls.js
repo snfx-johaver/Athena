@@ -68,7 +68,7 @@ function fixture(options = {}) {
   const build = () => createCallEngine({ store, config, rpc, readiness: async () => ({ ready: !options.notReady }),
     summarize: async () => { summaries++; return { outcome: 'unavailable', summary: 'No appointments were offered.' }; },
     consulting: () => !!options.consulting });
-  return { engine: build(), build, store, rows, callId, config, initiations: () => initiations, summaries: () => summaries,
+  return { engine: build(), build, store, rows, callId, config, engineRpc: rpc, initiations: () => initiations, summaries: () => summaries,
     setState(value) { callState = value; }, setActive(value) { activeCalls = value; }, states: () => states };
 }
 test('typed briefs reject consequential omissions, invalid dates, unsafe numbers and oversized upstream input', () => {
@@ -240,36 +240,132 @@ test('the actual Calls route explains a stock compliance refusal without exposin
   assert.match(result.message, /never automatically redial/);
   assert.doesNotMatch(JSON.stringify({ result, logged }), /provider-private-detail/);
 });
-test('native tool uses stock invocation-bound Gateway API rather than authenticated RPC-only dispatch', async () => {
+test('external Calls tool prepares and starts through caller-bound SDK admission, never privileged plugin RPC', async () => {
   const source = fs.readFileSync(path.join(__dirname, '../integrations/openclaw/snfx-calls/index.mjs'), 'utf8')
     .replace(/^import .+;\r?$/gm, '').replace('export default definePluginEntry(', 'return definePluginEntry(');
   const requests = require('../integrations/openclaw/snfx-calls/request.cjs');
   const f = fixture(); let factory;
+  const calls = [];
+  let current = true, retiredSession = false, retireDuringRead = false;
   const plugin = new Function('definePluginEntry', 'dispatchGatewayMethod', 'resolveConfiguredRealtimeVoiceProviderAsync',
-    'isBlockedHostnameOrIp', 'requests', 'engines', source)(value => value,
+    'isBlockedHostnameOrIp', 'requests', 'engines', 'callGatewayTool', source)(value => value,
     () => { throw new Error('authenticated RPC-only dispatcher called from a tool'); },
     async () => ({ provider: {} }), () => false, requests,
-    require('../integrations/openclaw/snfx-calls/engine.cjs'));
-  const config = { plugins: { entries: { 'voice-call': { config: { agentId: identity.agentId } } } } };
+    require('../integrations/openclaw/snfx-calls/engine.cjs'), async (method, options, params, authority) => {
+      calls.push(method);
+      assert.equal(options.timeoutMs, 60000);
+      assert.equal(authority.requireAgentRuntimeIdentity, true);
+      assert.equal(authority.scopes, undefined, 'Never manufacture operator grants');
+      authority.signal?.throwIfAborted();
+      if (method === 'sessions.describe') {
+        if (retireDuringRead) current = false;
+        return { session: { key: identity.sessionKey, sessionId: retiredSession ? 'retired' : identity.sessionId } };
+      }
+      return f.engineRpc(method, params);
+    });
+  const config = JSON.parse(fs.readFileSync(path.join(__dirname, '../config/frost-calls.patch.json'), 'utf8'));
+  Object.assign(config.plugins.entries['voice-call'].config, { agentId: identity.agentId, fromNumber: request.telephoneNumber });
   plugin.register({
     pluginConfig: f.config, logger: { warn() {} },
     on() {}, registerGatewayMethod() {},
     registerTool(value) { factory = value.create; },
     runtime: { config: { current: () => config },
       state: { openKeyedStoreV2: (_options, authority) => { authority.assertCurrent(); return f.store; } },
-      gateway: { request: async method => {
-        assert.equal(method, 'sessions.describe');
-        return { session: { key: identity.sessionKey, sessionId: identity.sessionId } };
-      } },
+      gateway: { request: async () => { throw new Error('external plugin Gateway API rejects snfx-calls'); } },
       subagent: { complete: async () => { throw new Error('no extraction is needed to prepare a brief'); } } },
   });
-  let current = true;
   const tool = factory({ ...identity, assertInvocationCurrent() { if (!current) throw new Error('retired invocation'); } });
   const result = await tool.execute('fixture', { operation: 'prepare', request });
   assert.equal(result.structuredContent.request.telephoneNumber, request.telephoneNumber);
   assert.equal(f.initiations(), 0);
+  const started = await tool.execute('fixture-start', { operation: 'start',
+    id: result.structuredContent.id, revision: result.structuredContent.revision });
+  assert.equal(started.structuredContent.callId, f.callId);
+  assert.equal(f.initiations(), 1);
+  assert(calls.includes('voicecall.initiate'));
+  const controller = new AbortController(); controller.abort();
+  const beforeAbort = calls.length;
+  await assert.rejects(tool.execute('fixture-aborted', { operation: 'prepare', request }, controller.signal), { name: 'AbortError' });
+  assert.equal(calls.length, beforeAbort, 'Cancellation must fail before any Gateway request');
+  retiredSession = true;
+  await assert.rejects(tool.execute('fixture', { operation: 'prepare', request }), /conversation changed/);
+  retiredSession = false; retireDuringRead = true;
+  await assert.rejects(tool.execute('fixture', { operation: 'prepare', request }), /retired invocation/);
   current = false;
   await assert.rejects(tool.execute('fixture', { operation: 'prepare', request }), /retired invocation/);
+});
+test('Calls contact picker loads all provider pages, chooses an exact number and only drafts or prefills', async () => {
+  const dom = fixtureDom();
+  const { createCallsWidget } = dom.load('callsWidget.js', ['createCallsWidget']);
+  const operations = [], proposals = [];
+  const widget = createCallsWidget({ document: dom.document, window: dom.globals.window,
+    conversation: () => ({ id: 'conversation' }), propose: text => proposals.push(text),
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body); operations.push({ url, ...body });
+      let result;
+      if (url === '/api/communication/contacts') {
+        result = body.operation === 'accounts' ? { accounts: [{ id: 'fixture', label: 'Personal' }, { id: 'broken', label: 'Unavailable account' }] }
+          : body.continuation ? { contacts: [{ data: { displayName: 'Garage', phones: [
+            { value: '+1 (555) 000-1234', label: 'work' }, { value: '+15550005678', label: 'mobile' }] } }] }
+            : { contacts: [{ data: { displayName: 'Local only', phones: [{ value: '0201234567' }] } }], continuation: 'page-2' };
+        if (body.accountId === 'broken') return { ok: false, json: async () => ({ message: 'Provider unavailable' }) };
+      } else result = body.operation === 'readiness'
+        ? { source: 'frost-calls', ready: true, checks: [], capabilities: {} }
+        : { source: 'frost-calls', calls: [] };
+      return { ok: true, json: async () => result };
+    } });
+  dom.document.body.append(widget.element); widget.start(); await settle();
+  assert.equal(operations.some(row => row.url === '/api/communication/contacts'), false, 'Contacts load only when requested');
+  const picker = widget.element.querySelector('.frost-calls-contacts');
+  picker.open = true; picker.fire('toggle'); await settle();
+  const numbers = widget.element.querySelector('[aria-label="Contact phone number"]');
+  assert.equal(numbers.options.length, 3, 'Both phone numbers on the second page are selectable');
+  assert.match(picker.textContent, /Incomplete contacts.*Provider unavailable/);
+  assert.doesNotMatch(numbers.textContent, /Local only/);
+  const mobile = numbers.options.find(option => option.textContent.includes('mobile'));
+  const work = numbers.options.find(option => option.textContent.includes('work'));
+  numbers.value = mobile.value; numbers.fire('change');
+  dom.button(widget.element, 'Create call brief').fire('click');
+  assert.equal(widget.element.querySelector('[aria-label="Destination"]').value, 'Garage');
+  assert.equal(widget.element.querySelector('[aria-label="Telephone number (international)"]').value, '+15550005678');
+  numbers.value = work.value; numbers.fire('change');
+  assert.equal(widget.element.querySelector('[aria-label="Telephone number (international)"]').value, '+15550001234');
+  const search = widget.element.querySelector('[aria-label="Search contacts for a call"]');
+  search.value = 'no match'; search.fire('input');
+  assert.equal(numbers.value, work.value, 'The selected destination must stay visible when searching');
+  widget.element.querySelector('[aria-label="Call request"]').value = 'Ask about availability';
+  widget.element.querySelector('.frost-calls-ask').fire('submit');
+  assert.match(proposals[0], /Do not dial yet/);
+  assert.match(proposals[0], /"telephoneNumber":"\+15550001234"/);
+  assert.equal(operations.some(row => row.operation === 'start' || row.operation === 'prepare'), false);
+  widget.stop();
+  assert.equal(numbers.options.length, 1, 'Private contacts are cleared when the widget stops');
+});
+test('Calls contact loading rejects repeated pagination and discards late responses after stopping', async () => {
+  const dom = fixtureDom();
+  const { createCallsWidget } = dom.load('callsWidget.js', ['createCallsWidget']);
+  let release, contactRequests = 0, late = false;
+  const widget = createCallsWidget({ document: dom.document, window: dom.globals.window,
+    conversation: () => ({ id: '' }),
+    fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (url !== '/api/communication/contacts') return { ok: true, json: async () => ({ source: 'frost-calls', ready: true, checks: [] }) };
+      contactRequests++;
+      if (late) return new Promise(resolve => { release = () => resolve({ ok: true,
+        json: async () => ({ accounts: [{ id: 'fixture', label: 'Personal' }] }) }); });
+      return { ok: true, json: async () => body.operation === 'accounts'
+        ? { accounts: [{ id: 'fixture', label: 'Personal' }] } : { contacts: [], continuation: 'repeated' } };
+    } });
+  widget.start(); await settle();
+  const picker = widget.element.querySelector('.frost-calls-contacts');
+  picker.open = true; picker.fire('toggle'); await settle();
+  assert.equal(contactRequests, 3, 'A repeated continuation must stop instead of looping');
+  assert.match(picker.textContent, /Incomplete contacts.*pagination is incomplete/);
+  late = true; dom.button(widget.element, 'Refresh contacts').fire('click'); await settle();
+  const requestsBeforeStop = contactRequests;
+  widget.stop(); release(); await settle();
+  assert.equal(contactRequests, requestsBeforeStop, 'Late account responses must not start provider reads');
+  assert.equal(widget.element.querySelector('[aria-label="Contact phone number"]').options.length, 1);
 });
 test('Calls widget renders review/live/results and authorizes no dial during mount, polling or follow-up', async () => {
   const dom = fixtureDom();

@@ -1,5 +1,6 @@
 import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';
 import { dispatchGatewayMethod } from 'openclaw/plugin-sdk/gateway-method-runtime';
+import { callGatewayTool } from 'openclaw/plugin-sdk/agent-harness-runtime';
 import { resolveConfiguredRealtimeVoiceProviderAsync } from 'openclaw/plugin-sdk/realtime-voice';
 import { isBlockedHostnameOrIp } from 'openclaw/plugin-sdk/ssrf-runtime';
 import requests from './request.cjs';
@@ -215,9 +216,10 @@ export default definePluginEntry({
         const assertCurrent = () => { signal?.throwIfAborted(); context.assertInvocationCurrent(); };
         const call = async (method, params) => {
           assertCurrent();
-          // The stock runtime binds tool requests to the current native invocation.
-          // Authenticated RPC dispatch is not available inside an agent tool.
-          return api.runtime.gateway.request(method, params, { timeoutMs: 60000, signal });
+          const result = await callGatewayTool(method, { timeoutMs: 60000 }, params,
+            { requireAgentRuntimeIdentity: true, signal });
+          assertCurrent();
+          return result;
         };
         const identity = { agentId: context.agentId, sessionKey: context.sessionKey, sessionId: context.sessionId };
         await checkIdentity(identity, call);
