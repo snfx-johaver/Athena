@@ -15,6 +15,16 @@ from a hidden tab rechecks the session before relying on its old presentation.
 The server's idle and absolute expiry limits, cookie flags and CSRF checks
 remain authoritative and unchanged.
 
+Dashboard snapshot GET/HEAD requests use a separate 600-request, one-minute
+per-IP budget. Task lists, task status/execution/event reads and browser-task
+status use another 240-request, one-minute per-IP budget. Neither consumes the
+ordinary API's 1,000-request, 15-minute budget: polling cannot block task
+creation/cancellation, and dashboard reads cannot starve task observation.
+Each pool remains bounded and returns HTTP 429 with `Retry-After` when exhausted.
+Only explicitly listed read routes are isolated; route authentication, CSRF and
+write-specific limits are unchanged. POST-based widget/native operations and
+Microsoft-provider throttling retain their existing boundaries.
+
 Run `node tests/auth-session-consistency.js` for offline behavioral controls and
 `node tests/auth-session-browser.cjs` for real-page acceptance in an isolated
 headless browser (`CONTROL_WIDGET_BROWSER` overrides the executable). The

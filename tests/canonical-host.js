@@ -44,6 +44,8 @@ const path = require('path');
 const {
   skipGlobalRateLimit, isSiteBootstrapRequest, createSiteBootstrapLimiter,
   isCameraMediaRequest, createCameraMediaLimiter,
+  isDashboardReadRequest, createDashboardReadLimiter,
+  isTaskReadRequest, createTaskReadLimiter,
 } = require('../lib/globalRateLimitPolicy');
 const http = require('http');
 const express = require('express');
@@ -236,14 +238,14 @@ eq(skipGlobalRateLimit({ method: 'GET', path: '/' }), true,
   'document navigation cannot be locked out by API traffic');
 eq(skipGlobalRateLimit({ method: 'GET', path: '/css/style.css' }), true,
   'static assets do not consume the API budget');
-eq(skipGlobalRateLimit({ method: 'GET', path: '/api/frost/tasks' }), false,
-  'API reads remain globally rate limited');
+eq(skipGlobalRateLimit({ method: 'GET', path: '/api/frost/tasks' }), true,
+  'task observation uses its independent bounded budget');
 eq(skipGlobalRateLimit({ method: 'POST', path: '/api/ai/chat' }), false,
   'API writes remain globally rate limited');
 eq(skipGlobalRateLimit({ method: 'GET', path: '/api/kometa/plex/poster' }), true,
   'Plex posters remain delegated to their dedicated limiter');
-eq(skipGlobalRateLimit({ method: 'GET', path: '/API/FROST/TASKS/' }), false,
-  'case-insensitive Express API routes cannot bypass the general budget');
+eq(isTaskReadRequest({ method: 'GET', path: '/API/FROST/TASKS/' }), true,
+  'case-insensitive Express task routes receive the task observation guard');
 eq(skipGlobalRateLimit({ method: 'PUT', path: '/api/content' }), false,
   'bootstrap read isolation does not exempt content writes');
 eq(isSiteBootstrapRequest({ method: 'GET', path: '/api/content/private' }), false,
@@ -274,10 +276,48 @@ for (const [method, url] of [
   ['GET', cameraStreamPath + '/segment-1.m4s/extra'],
   ['GET', cameraStreamPath + '/private.json'],
   ['GET', '/api/frost/cameras/live/invalid/live.m3u8'],
-  ['GET', '/api/curator/overview'],
+  ['GET', '/api/curator/workbench'],
 ]) {
   eq(isCameraMediaRequest({ method, url }), false, `${method} ${url} is not video delivery`);
   eq(skipGlobalRateLimit({ method, url }), false, `${method} ${url} retains the general API guard`);
+}
+eq(isCameraMediaRequest({ method: 'GET', path: '/api/curator/overview' }), false,
+  'Curator overview is not video delivery');
+eq(isDashboardReadRequest({ method: 'GET', path: '/api/curator/overview' }), true,
+  'Curator overview uses the bounded dashboard read pool');
+const taskReadPath = '/api/frost/tasks/12345678-1234-4123-8123-123456789abc';
+for (const method of ['GET', 'HEAD']) {
+  for (const url of ['/api/health', '/api/telemetry', '/api/frost/widgets/data',
+    '/api/architecture/status', '/API/FROST/WIDGETS/CONTROL/NETWORK/?v=1',
+    '/api/frost/widgets/control/audi', '/api/frost/keeper/graph-explorer/overview']) {
+    eq(isDashboardReadRequest({ method, url }), true, `${method} ${url} has a dashboard budget`);
+    eq(skipGlobalRateLimit({ method, url }), true, `${method} ${url} does not consume the ordinary API pool`);
+  }
+  for (const url of ['/api/frost/tasks', taskReadPath + '?terminal=true',
+    taskReadPath + '/execution', taskReadPath + '/events/stream',
+    '/api/frost/browser/tasks/12345678-1234-4123-8123-123456789abc',
+    '/api/frost/browser/tasks/worker-job_1']) {
+    eq(isTaskReadRequest({ method, url }), true, `${method} ${url} has an observation budget`);
+    eq(isDashboardReadRequest({ method, url }), false, `${method} ${url} does not share the dashboard pool`);
+  }
+}
+for (const [method, url] of [
+  ['POST', '/api/frost/tasks'], ['POST', taskReadPath + '/cancel'],
+  ['POST', '/api/frost/widgets/control/network/refresh'], ['PUT', '/api/frost/widgets'],
+  ['POST', '/api/frost/keeper/graph-explorer/universe'], ['GET', '/api/frost/widgets/data/private'],
+  ['GET', '/api/frost/widgets/control/network/refresh'], ['GET', taskReadPath + '/cancel'],
+  ['GET', taskReadPath + '/events/stream/extra'], ['GET', '/api/frost/tasks/not-a-task'],
+  ['GET', '/api/frost/browser/tasks/worker-job_1/approval'],
+  ['GET', '/api/admin/settings'],
+]) {
+  eq(isDashboardReadRequest({ method, url }), false, `${method} ${url} is not a dashboard snapshot`);
+  eq(isTaskReadRequest({ method, url }), false, `${method} ${url} is not task observation`);
+  eq(skipGlobalRateLimit({ method, url }), false, `${method} ${url} retains the ordinary API guard`);
+}
+for (const name of ['dashboardReadLimiter', 'taskReadLimiter']) {
+  const mount = serverCode.indexOf(`app.use(${name})`);
+  eq(mount > idxRedirect && mount < idxLimiter, true,
+    `${name} runs before general API limiting and after canonical redirects`);
 }
 for (const endpoint of ['/api/login', '/api/auth/microsoft']) {
   eq(serverCode.includes(`app.post('${endpoint}', authLimiter, verifyCsrf`), true,
@@ -398,9 +438,9 @@ async function probeCameraRateLimitIsolation() {
     const hit = (url, method = 'GET') => request(server, { host: 'localhost', url, method });
     try {
       if (exhaustGeneralFirst) {
-        await hit('/api/curator/overview');
-        await hit('/api/curator/overview');
-        eq((await hit('/api/curator/overview')).status, 429, 'the general budget is exhausted before playback');
+        await hit('/api/curator/workbench');
+        await hit('/api/curator/workbench');
+        eq((await hit('/api/curator/workbench')).status, 429, 'the general budget is exhausted before playback');
       }
       for (let i = 0; i < 8; i++) {
         eq((await hit(`${cameraStreamPath}/${i % 2 ? 'segment-' + i + '.m4s' : 'live.m3u8'}`,
@@ -411,13 +451,99 @@ async function probeCameraRateLimitIsolation() {
       eq(rejected.status, 429, 'the independent video budget really exhausts');
       eq(Number(rejected.retryAfter) > 0, true, 'video throttling supplies a finite retry delay');
       if (!exhaustGeneralFirst) {
-        eq((await hit('/api/curator/overview')).status, 200, 'exhausting video does not block Curator');
+        eq((await hit('/api/curator/workbench')).status, 200, 'exhausting video does not block Curator');
         eq((await hit('/api/frost/cameras/live', 'POST')).status, 200, 'stream creation retains an independent general allowance');
         eq((await hit(cameraStreamPath + '/stop', 'POST')).status, 429, 'stream shutdown still consumes the general budget');
       }
     } finally {
       await new Promise(resolve => server.close(resolve));
     }
+  }
+}
+
+async function probeDashboardRateLimitIsolation() {
+  for (const exhausted of ['general', 'dashboard', 'tasks']) {
+    const limitedApp = express();
+    limitedApp.use(createSiteBootstrapLimiter(options => rateLimit({ ...options, max: 8 })));
+    limitedApp.use(createDashboardReadLimiter(options => rateLimit({ ...options, max: 4 })));
+    limitedApp.use(createTaskReadLimiter(options => rateLimit({ ...options, max: 4 })));
+    limitedApp.use(rateLimit({ windowMs: 60000, max: 4, skip: skipGlobalRateLimit }));
+    limitedApp.use((req, res) => res.status(req.headers.authorization === 'fixture' ? 200 : 401).json({ ok: true }));
+    const server = await new Promise(resolve => {
+      const listener = limitedApp.listen(0, '127.0.0.1', () => resolve(listener));
+    });
+    const urls = { general: '/api/admin/settings', dashboard: '/api/frost/widgets/data', tasks: taskReadPath };
+    const hit = (url, method = 'GET', authenticated = true) => request(server, {
+      host: 'localhost', url, method, headers: authenticated ? { Authorization: 'fixture' } : {},
+    });
+    try {
+      for (let i = 0; i < 4; i++) {
+        eq((await hit(urls[exhausted])).status, 200, `${exhausted} pool permits read ${i + 1}`);
+      }
+      const rejected = await hit(urls[exhausted]);
+      eq(rejected.status, 429, `${exhausted} pool is genuinely bounded`);
+      eq(Number(rejected.retryAfter) > 0, true, `${exhausted} exhaustion supplies Retry-After`);
+      for (const pool of ['general', 'dashboard', 'tasks'].filter(pool => pool !== exhausted)) {
+        eq((await hit(urls[pool])).status, 200, `${exhausted} exhaustion does not block ${pool}`);
+      }
+      if (exhausted !== 'general') {
+        eq((await hit('/api/frost/tasks', 'POST')).status, 200,
+          `${exhausted} exhaustion does not prevent a new task`);
+        eq((await hit(taskReadPath + '/cancel', 'POST')).status, 200,
+          `${exhausted} exhaustion does not prevent task cancellation`);
+      }
+      if (exhausted === 'general') {
+        eq((await hit('/api/health')).status, 200, 'health remains observable after ordinary API exhaustion');
+        eq((await hit('/api/frost/tasks', 'POST')).status, 429, 'task creation still consumes the ordinary API pool');
+      }
+      if (exhausted === 'dashboard') {
+        eq((await hit(taskReadPath + '/execution', 'GET', false)).status, 401,
+          'isolating task observation does not grant unauthenticated access');
+      }
+      if (exhausted === 'tasks') {
+        eq((await hit('/api/frost/widgets/control/network', 'GET', false)).status, 401,
+          'isolating dashboard reads does not grant unauthenticated access');
+      }
+      eq((await hit('/api/auth/check')).status, 200, `${exhausted} exhaustion does not block session verification`);
+      eq((await hit('/')).status, 200, `${exhausted} exhaustion does not block document navigation`);
+    } finally {
+      await new Promise(resolve => server.close(resolve));
+    }
+  }
+}
+
+async function probeDashboardPollingAllowance() {
+  const limitedApp = express();
+  limitedApp.use(createDashboardReadLimiter(rateLimit));
+  limitedApp.use(createTaskReadLimiter(rateLimit));
+  limitedApp.use(rateLimit({ windowMs: 15 * 60000, max: 4, skip: skipGlobalRateLimit }));
+  limitedApp.use((req, res) => res.json({ ok: true }));
+  const server = await new Promise(resolve => {
+    const listener = limitedApp.listen(0, '127.0.0.1', () => resolve(listener));
+  });
+  const hit = (url, method = 'GET') => request(server, { host: 'localhost', url, method });
+  try {
+    let accepted = 0;
+    for (let i = 0; i < 600; i++) {
+      const result = await hit(i % 2 ? '/api/telemetry' : '/api/frost/widgets/control/network');
+      if (result.status === 200) accepted++;
+    }
+    eq(accepted, 600, 'production dashboard pool permits a full polling burst without spending the ordinary API budget');
+    eq((await hit('/api/frost/widgets/data')).status, 429, 'production dashboard pool rejects request 601');
+    accepted = 0;
+    for (let i = 0; i < 240; i++) {
+      const result = await hit(taskReadPath + (i % 2 ? '/execution' : '?terminal=true'));
+      if (result.status === 200) accepted++;
+    }
+    eq(accepted, 240, 'production task observation remains available after dashboard exhaustion');
+    eq((await hit('/api/frost/tasks')).status, 429, 'production task pool rejects request 241');
+    for (const url of ['/api/frost/tasks', taskReadPath + '/cancel',
+      '/api/frost/widgets/control/network/refresh', '/api/frost/tasks']) {
+      eq((await hit(url, 'POST')).status, 200, 'polling leaves the ordinary action allowance intact');
+    }
+    eq((await hit('/api/frost/tasks', 'POST')).status, 429, 'ordinary actions still have an enforced independent limit');
+  } finally {
+    await new Promise(resolve => server.close(resolve));
   }
 }
 
@@ -559,6 +685,8 @@ async function main() {
 
   await probeRateLimitIsolation();
   await probeCameraRateLimitIsolation();
+  await probeDashboardRateLimitIsolation();
+  await probeDashboardPollingAllowance();
 
   console.log('\u2500'.repeat(52));
   console.log(`passed ${pass}   failed ${fail}`);
