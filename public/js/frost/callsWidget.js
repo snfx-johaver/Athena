@@ -105,12 +105,44 @@ export function createCallsWidget(options = {}) {
   input.rows = 2; input.maxLength = 2000; input.placeholder = assistantText('Who should Frost call, and what should it achieve?');
   input.setAttribute('aria-label', 'Call request');
   const ask = node('button', 'is-primary', assistantText('Ask Frost')); ask.type = 'submit';
+  const contacts = node('details', 'frost-calls-contacts');
+  contacts.append(node('summary', '', 'Choose from contacts'));
+  const contactStatus = node('p', 'frost-native-message');
+  contactStatus.setAttribute('role', 'status'); contactStatus.setAttribute('aria-live', 'polite');
+  const contactSearch = node('input'); contactSearch.type = 'search'; contactSearch.placeholder = 'Search loaded contacts';
+  contactSearch.setAttribute('aria-label', 'Search contacts for a call');
+  const contactSelect = node('select'); contactSelect.setAttribute('aria-label', 'Contact phone number');
+  const contactRefresh = button('Refresh contacts', () => void loadContacts());
+  contacts.append(contactSearch, contactSelect, contactRefresh, contactStatus);
+  let contactRows = [], selectedContact = null, contactsLoading = false, contactsLoaded = false, contactGeneration = 0;
+  function renderContacts() {
+    contactSelect.replaceChildren();
+    const placeholder = node('option', '', 'Choose a contact and phone number'); placeholder.value = ''; contactSelect.append(placeholder);
+    const needle = contactSearch.value.trim().toLocaleLowerCase();
+    for (const [index, row] of contactRows.entries()) {
+      if (needle && row !== selectedContact && !row.label.toLocaleLowerCase().includes(needle)) continue;
+      const option = node('option', '', row.label); option.value = String(index); contactSelect.append(option);
+    }
+    contactSelect.value = selectedContact ? String(contactRows.indexOf(selectedContact)) : '';
+    contactSelect.disabled = contactsLoading || !contactRows.length;
+  }
+  contactSearch.addEventListener('input', renderContacts);
+  contactSelect.addEventListener('change', () => {
+    selectedContact = contactSelect.value === '' ? null : contactRows[Number(contactSelect.value)] || null;
+    if (selectedContact && editorDraft) {
+      editorDraft.destinationName.value = selectedContact.name;
+      editorDraft.telephoneNumber.value = selectedContact.number;
+    }
+  });
+  contacts.addEventListener('toggle', () => { if (contacts.open && !contactsLoaded) void loadContacts(); });
   form.append(input, ask);
   form.addEventListener('submit', event => {
     event.preventDefault();
     if (!input.value.trim()) return;
     if (!options.propose) return tell(assistantText('The Frost composer is unavailable.'), true);
-    options.propose(`Prepare a telephone call in the Calls widget. Do not dial yet. ${input.value.trim()}`);
+    options.propose(`Prepare a telephone call in the Calls widget. Do not dial yet. `
+      + (selectedContact ? `Selected contact: ${JSON.stringify({ destinationName: selectedContact.name, telephoneNumber: selectedContact.number })}. ` : '')
+      + input.value.trim());
     tell(assistantText('Request drafted in Frost. Send it to resolve the destination and prepare the call brief.'));
   });
   const examples = node('details', 'frost-calls-examples');
@@ -167,7 +199,7 @@ export function createCallsWidget(options = {}) {
     search.value = ''; outcome.value = ''; historyFilters = collectHistoryFilters(); updateScope();
     if (active) void refresh();
   });
-  body.append(hero, readiness, notice, checks, form, examples, manual, editor, current, node('h3', '', 'Recent calls'), history);
+  body.append(hero, readiness, notice, checks, contacts, form, examples, manual, editor, current, node('h3', '', 'Recent calls'), history);
   if (page) {
     hero.replaceChildren(orb, node('strong', '', 'Calls & outcomes'));
     reports.append(node('h3', '', 'Reports from loaded records'));
@@ -187,6 +219,64 @@ export function createCallsWidget(options = {}) {
   let transcript = null;
   let historyPage = null, historyCursor = null, historyCursors = [], historyFilters = {};
   const controllers = new Set();
+  async function loadContacts() {
+    if (!active || contactsLoading) return;
+    const current = ++contactGeneration;
+    contactsLoading = true; contactRefresh.disabled = true; contactSelect.disabled = true;
+    contactRows = []; selectedContact = null; renderContacts();
+    contactStatus.textContent = 'Loading contacts...';
+    const controller = new AbortController(); controllers.add(controller);
+    const deadline = setTimeout(() => controller.abort(), 95000);
+    const read = async body => {
+      const response = await fetcher(options.contactsEndpoint || '/api/communication/contacts', {
+        method: 'POST', cache: 'no-store', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), signal: controller.signal });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.message || 'Contacts could not be loaded.');
+      return result;
+    };
+    const rows = [], failures = [];
+    try {
+      const result = await read({ operation: 'accounts' });
+      if (!active || current !== contactGeneration) return;
+      if (!Array.isArray(result.accounts)) throw new Error('Invalid contacts accounts response.');
+      for (const account of result.accounts) {
+        let continuation = '', pages = 0; const seen = new Set();
+        try {
+          do {
+            const page = await read({ operation: 'list', accountId: account.id, ...(continuation ? { continuation } : {}) });
+            if (!active || current !== contactGeneration) return;
+            if (!Array.isArray(page.contacts)) throw new Error('Invalid contacts response.');
+            for (const contact of page.contacts) {
+              const data = contact.data;
+              const name = data?.displayName || [data?.givenName, data?.familyName].filter(Boolean).join(' ') || data?.company || '(Unnamed contact)';
+              for (const phone of data?.phones || []) {
+                const number = String(phone.value || '').replace(/[\s().-]/g, '');
+                if (!/^\+[1-9][0-9]{7,14}$/.test(number)) continue;
+                rows.push({ name, number, label: `${name} · ${phone.label || 'Phone'} · ${number} · ${account.label}` });
+              }
+            }
+            continuation = page.continuation || '';
+            if (continuation && (seen.has(continuation) || ++pages >= 100)) throw new Error('Contact pagination is incomplete.');
+            if (continuation) seen.add(continuation);
+          } while (continuation);
+        } catch (error) {
+          controller.signal.throwIfAborted();
+          failures.push(`${account.label}: ${error.message}`);
+        }
+      }
+      if (!active || current !== contactGeneration) return;
+      contactRows = rows.sort((a, b) => a.label.localeCompare(b.label));
+      contactsLoaded = true;
+      contactStatus.textContent = (failures.length ? `Incomplete contacts. ${failures.join(' ')} ` : '')
+        + `${rows.length} international phone numbers loaded. Numbers without an international country code are not selectable. Selecting a contact does not dial or approve it.`;
+    } catch (error) {
+      if (active && current === contactGeneration) contactStatus.textContent = error.message;
+    } finally {
+      clearTimeout(deadline); controllers.delete(controller);
+      if (current === contactGeneration) { contactsLoading = false; contactRefresh.disabled = false; renderContacts(); }
+    }
+  }
   function administratorHistory() { return page && Boolean(options.historyEndpoint) && scopeSelect.value === 'deployment'; }
   function eligible(call) { return removableCall(call) && (!administratorHistory() || call.phase === 'started' && call.terminal); }
   function collectHistoryFilters() {
@@ -199,7 +289,7 @@ export function createCallsWidget(options = {}) {
   }
   function updateScope() {
     const admin = administratorHistory();
-    form.hidden = admin; examples.hidden = admin; manual.hidden = admin; checks.hidden = admin;
+    form.hidden = admin; examples.hidden = admin; manual.hidden = admin; checks.hidden = admin; contacts.hidden = admin;
     adminFilters.hidden = !admin; pagination.hidden = !admin;
     for (const option of outcome.children) option.hidden = admin && ['active', 'unknown', 'prepared'].includes(option.value);
     scopeNote.textContent = admin
@@ -220,6 +310,7 @@ export function createCallsWidget(options = {}) {
     scopeSelect.disabled = busy || pending;
     previous.disabled = busy || pending || !historyCursors.length;
     next.disabled = busy || pending || !historyPage?.nextCursor;
+    contactRefresh.disabled = contactsLoading || busy || pending;
   }
   async function request(operation, extra = {}, retained = false) {
     const controller = new AbortController(); controllers.add(controller);
@@ -485,6 +576,9 @@ export function createCallsWidget(options = {}) {
   }
   function clock() { updateDuration(); if (active) clockTimer = setTimeout(clock, 1000); }
   function edit(request = {}) {
+    if (!Object.keys(request).length && selectedContact) request = {
+      destinationName: selectedContact.name, telephoneNumber: selectedContact.number,
+    };
     editor.replaceChildren(); editor.hidden = false; editorDraft = {};
     editor.append(node('h3', '', 'Call brief'));
     const fields = [
@@ -605,9 +699,11 @@ export function createCallsWidget(options = {}) {
     if (page) renderReports();
   }
   return { element: panel,
-    start() { if (active) return; active = true; void refresh(); clock(); },
+    start() { if (active) return; active = true; void refresh(); clock(); if (contacts.open && !contactsLoaded) void loadContacts(); },
     stop() {
       if (!active) return; active = false; generation++; clearTimeout(timer); clearTimeout(clockTimer);
+      contactGeneration++; contactsLoading = false; contactsLoaded = false;
+      contactRows = []; selectedContact = null; renderContacts(); contactStatus.textContent = '';
       for (const controller of controllers) controller.abort();
       pending = false;
     },

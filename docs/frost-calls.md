@@ -167,6 +167,23 @@ details may start through the same native tool without a second confirmation.
 Follow-up calls prepare a new review; no failed, cancelled or completed call
 is automatically redialed. A pre-call edit creates a new immutable brief.
 
+The external companion's chat tool uses the SDK's caller-bound
+`callGatewayTool` with required native run identity, preserving native admission
+and cancellation. It does not use `api.runtime.gateway.request`, which stock
+OpenClaw reserves for bundled or trusted official plugins. Widget RPC handlers
+continue using authenticated-request dispatch; no trust allowlist or operator
+scope is widened to enable chat calls.
+
+Use **Choose from contacts** to load contacts from the existing consented
+Communication accounts, search the loaded names/numbers/accounts and select a
+specific phone number. Selection adds that destination to an Ask Frost draft or
+fills the destination fields in a manual call brief; it never dials, grants
+disclosure permission or expands the approved destination allowlist. Only
+international numbers with an explicit country code are selectable; formatting
+spaces, parentheses, dots and hyphens are removed without guessing a country.
+Provider failures and incomplete pagination are shown explicitly. Contacts load
+only on demand and are cleared when the widget stops.
+
 Live state is stock Voice Call state. The waveform is a restrained **state**
 visual, not an audio meter. Consult indication observes actual native call
 turn hooks and never reveals reasoning, prompts or tool payloads. Transcript
