@@ -1,6 +1,9 @@
 'use strict';
 
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
 const { createKeeperGraphSyncService, DEFAULT_INTERVAL_MS } = require('../lib/keeperGraphSyncService');
 
 function fakeTimers() {
@@ -22,6 +25,24 @@ function fakeTimers() {
 const nextTurn = () => new Promise(resolve => setImmediate(resolve));
 
 async function main() {
+  {
+    const source = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    const body = source.match(/syncGraph: async owner => \{([\s\S]*?)\n    \},\n    owner: PRIVATE_KEEPER_OWNER/);
+    assert(body, 'the production Keeper sync callback must be exercised');
+    const calls = [];
+    const sync = vm.runInNewContext(`(async owner => {${body[1]}})`, {
+      enrichKeeper: async () => { calls.push('keeper_committed'); },
+      keeperContentDiscovery: { prepare: async () => { calls.push('source_work_committed'); } },
+      keeperExtensions: {
+        requireGraph: async () => { calls.push('age_failed'); throw new Error('fixture AGE unavailable'); },
+        syncGraph: async () => { throw new Error('projection must not run after capability failure'); },
+      },
+      logger: { error: () => { throw new Error('unexpected preparation error'); } },
+    });
+    await assert.rejects(sync('private'), /fixture AGE unavailable/);
+    assert.deepEqual(calls, ['keeper_committed', 'source_work_committed', 'age_failed'],
+      'AGE failure rejects the graph receipt only after deterministic Keeper/source work commits');
+  }
   {
     const timers = fakeTimers();
     const owners = [];

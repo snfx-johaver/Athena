@@ -1609,10 +1609,10 @@ if (process.env.SNFX_NATIVE_AGENT_MODE_ENABLED === 'true') {
   });
   keeperGraphSync = createKeeperGraphSyncService({
     syncGraph: async owner => {
-      await keeperExtensions.requireGraph();
       await enrichKeeper(owner);
       try { await keeperContentDiscovery.prepare(owner); }
       catch (error) { logger.error('keeper', 'Content discovery preparation failed; deterministic source projection retained', { code: error.code || 'CONTENT_FAILED' }); }
+      await keeperExtensions.requireGraph();
       return keeperExtensions.syncGraph(owner);
     },
     owner: PRIVATE_KEEPER_OWNER,

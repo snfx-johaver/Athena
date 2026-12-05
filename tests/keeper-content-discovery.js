@@ -48,17 +48,17 @@ async function main() {
   }
   try {
     let inertCalls = 0;
-    const forbiddenWhileOff = async () => { inertCalls++; throw new Error('Off must not access the source/database/native/semantic work path'); };
+    const forbiddenWhileOff = async () => { inertCalls++; throw new Error('Disabled work path must not be accessed'); };
     const inertDependencies = { pool: { query: forbiddenWhileOff, connect: forbiddenWhileOff },
       extensions: { search: forbiddenWhileOff, index: forbiddenWhileOff },
       isInteractiveBusy: forbiddenWhileOff, onError: forbiddenWhileOff };
     for (const disabled of [{}, { backgroundAI: 'off' }, { enabled: false, backgroundAI: 'auto' }]) {
       const staged = createKeeperContentDiscovery({ ...inertDependencies, readSettings: () => disabled });
-      assert.equal((await staged.prepare(owner)).status, 'disabled');
+      if (disabled.enabled === false) assert.equal((await staged.prepare(owner)).status, 'disabled');
       assert.equal((await staged.next(owner, binding)).status, 'disabled');
       await assert.rejects(staged.complete(owner, binding, { lease_id: randomUUID(), candidates: [] }), /discovery disabled/);
     }
-    assert.equal(inertCalls, 0, 'missing/Off/paused settings produce no content work or identity/context growth');
+    assert.equal(inertCalls, 0, 'Off prevents native work; paused Discovery also prevents preparation');
     await applyKeeperMigration(pool);
     await corpus.ensureSchema();
     const rankingSql = await graphReadMockControls();
@@ -95,6 +95,19 @@ async function main() {
     [workContactSource, identityOwner]);
     await corpus.upsert(identityOwner, workContactSource, { externalId: 'work-contact', text: 'contact', subject: 'Work fixture contact',
       timestamp: '2026-01-01T00:00:00Z', participants: [{ identity: '+12025550111', role: 'identity' }] });
+    for (const [key, phone, metadata] of [['synthetic-duplicate', '+12025550111', { synthetic: true }],
+      ['synthetic-only', '+12025550113', { synthetic: true }],
+      ['excluded-only', '+12025550114', { knowledge_discovery_excluded: true }]]) {
+      await corpus.upsert(identityOwner, contactSource, { externalId: key, subject: 'Unadmitted fixture', text: 'contact', metadata,
+        timestamp: '2026-01-01T00:00:00Z', participants: [{ identity: phone, role: 'identity' }] });
+    }
+    const unadmittedContacts = ['+12025550113', '+12025550114'].map(identity => ({ participants: [{ identity }] }));
+    await corpus.matchContacts(identityOwner, unadmittedContacts, { privateOnly: true });
+    assert(unadmittedContacts.every(row => row.participants[0].contactMatch.status === 'UNMATCHED'),
+      'synthetic and excluded contact rows cannot establish Keeper identities');
+    await corpus.matchContacts(identityOwner, unadmittedContacts);
+    assert(unadmittedContacts.every(row => row.participants[0].contactMatch.status === 'MATCHED'),
+      'generic retained contact matching preserves its existing behavior');
     for (const phone of ['12025550111', '12025550112']) {
       await corpus.upsert(identityOwner, messageSource, { externalId: phone, text: 'Hi', timestamp: '2026-01-01T00:00:00Z',
         conversation: { externalId: phone, title: 'Fixture thread' },
@@ -230,7 +243,7 @@ async function main() {
       })) };
       discoverySettings = { backgroundAI: 'off' };
       const beforePause = await query('SELECT count(*)::int AS count FROM keeper.content_candidates WHERE owner=$1', [owner]);
-      assert.equal((await service.prepare(owner)).reason, 'background_ai_off');
+      assert.equal((await service.prepare(owner)).model_processing, 'disabled');
       assert.equal((await service.next(owner, binding)).status, 'disabled');
       await assert.rejects(service.complete(owner, binding, payload), /discovery disabled/);
       assert.deepEqual(await query('SELECT count(*)::int AS count FROM keeper.content_candidates WHERE owner=$1', [owner]), beforePause,
@@ -326,6 +339,16 @@ async function main() {
     assert.equal([...episodeGroups(variants).values()][0].length, 3, 'normalized stage order permits an optional stage without hard-coded synonyms');
     const reversed = { ...variants[2], candidate: { ...variants[2].candidate, stages: [{ type: 'task completed' }, { type: 'task started' }] } };
     assert.equal(episodeGroups([variants[0], reversed]).size, 2, 'stage order remains meaningful');
+    const alternateBranch = variants.map((episode, index) => ({ ...episode, id: randomUUID(),
+      candidate: { ...episode.candidate, stages: ['Task.Started', 'Task.Paused', 'Task.Abandoned'].map(type => ({ type })) },
+      evidence: [{ source: 'document', record_id: `alternate:${index}`, source_at: `2026-02-0${index + 4}T00:00:00Z` }] }));
+    const branches = episodeGroups([...variants, ...alternateBranch]);
+    assert.deepEqual([...branches.values()].map(group => group.length), [3, 3],
+      'incompatible branches with the same first stage each retain three independent episodes');
+    assert.deepEqual([...branches.keys()], [...episodeGroups([...variants, ...alternateBranch]).keys()],
+      'rerunning branch partitioning preserves candidate identities');
+    assert.deepEqual([...branches.keys()], [...episodeGroups([...alternateBranch, ...variants].reverse()).keys()],
+      'input ordering cannot swap independent process candidate identities');
     const semanticEvidence = ['initiated', 'finished'].map((type, index) => ({
       ...userEvidence, source: 'document', record_id: randomUUID(), evidence_class: 'documented',
       content: `Project Beacon task ${type} with explicit source evidence.`,
@@ -471,6 +494,29 @@ async function main() {
     binding = { ...binding, runId: randomUUID() };
     const changed = await service.next(owner, binding);
     assert.equal((await service.complete(owner, binding, { lease_id: changed.lease_id, candidates: [] })).no_useful_durable_knowledge, true);
+    const reviewOwner = 'review-paging-fixture';
+    const reviewSource = (await liveContent(pool, reviewOwner, corpusOwner))[0];
+    await query('INSERT INTO keeper.owners(owner) VALUES($1)', [reviewOwner]);
+    await query(`INSERT INTO keeper.content_candidates(owner,id,claim_key,candidate,evidence,promoted)
+      SELECT $1,gen_random_uuid(),'review:'||i,'{"type":"concept"}',$2::jsonb,true FROM generate_series(1,201) i`,
+    [reviewOwner, JSON.stringify([{ source: reviewSource.source, record_id: reviewSource.record_id, source_version: reviewSource.source_version }])]);
+    const reviewWatermark = (await query(`SELECT recorded_at,id FROM keeper.content_candidates
+      WHERE owner=$1 ORDER BY recorded_at DESC,id DESC LIMIT 1`, [reviewOwner])).rows[0];
+    await query(`INSERT INTO keeper.operations(owner,idempotency_key,fingerprint,result,recorded_at)
+      VALUES($1,'review-seed','fixture',$2::jsonb,now()-interval '8 days')`,
+    [reviewOwner, JSON.stringify({ source_system: 'athena:consolidation', status: 'current',
+      watermark: { at: reviewWatermark.recorded_at, id: reviewWatermark.id }, more: false })]);
+    const firstReview = await consolidateRecentContent(pool, reviewOwner, corpusOwner);
+    assert.equal(firstReview.evaluated, 0, 'review-only backlog is independent of new candidate paging');
+    assert.equal(firstReview.reviewed_candidates, 200);
+    assert.equal(firstReview.more, true);
+    assert(firstReview.review_cursor);
+    const finalReview = await consolidateRecentContent(pool, reviewOwner, corpusOwner);
+    assert.equal(finalReview.status, 'current', 'remaining validity review resumes without waiting another week');
+    assert.equal(finalReview.reviewed_candidates, 1);
+    assert.equal(finalReview.review_cursor, null);
+    assert.equal(finalReview.more, false);
+    assert.equal((await consolidateRecentContent(pool, reviewOwner, corpusOwner)).status, 'not_due');
     await config.bindContentChats(false, 'alice');
     assert(!(await liveContent(await pool.connect(), owner, corpusOwner)).some(row => row.source === 'frost'));
     await query('UPDATE communication_sources SET connected=false WHERE owner=$1', [corpusOwner]);
@@ -486,9 +532,29 @@ async function main() {
     assert.equal(job.enabled, false);
     assert(job.nativeArguments.includes('--agent') && job.nativeArguments.includes('main'));
     assert(!/qwen|llama|ollama\//.test(job.nativeArguments.at(-1)));
+    const offRecord = randomUUID();
     await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain)
-      VALUES($1,'openclaw','paused-handoff',$2,'Fixture paused handoff','private')`, [randomUUID(), sentence]);
-    assert.equal((await service.prepare(owner)).evaluated, 1);
+      VALUES($1,'openclaw','paused-handoff',$2,'Fixture paused handoff','private')`, [offRecord, sentence]);
+    const candidatesBeforeOff = (await service.status(owner)).candidates;
+    for (const offSettings of [{}, { backgroundAI: 'off' }]) {
+      const offService = createKeeperContentDiscovery({ pool, communicationOwner: corpusOwner,
+        extensions: { search: forbiddenWhileOff, index: forbiddenWhileOff },
+        readSettings: () => offSettings, onError: forbiddenWhileOff });
+      const preparedOff = await offService.prepare(owner);
+      assert.equal(preparedOff.status, 'current');
+      assert.equal(preparedOff.model_processing, 'disabled');
+      assert.equal(preparedOff.counts.background_ai, 'off');
+      assert.equal((await offService.next(owner, binding)).status, 'disabled');
+      await assert.rejects(offService.complete(owner, binding, { lease_id: randomUUID(), candidates: [] }), /discovery disabled/);
+      assert.equal((await offService.status(owner)).candidates, candidatesBeforeOff);
+    }
+    const offWork = (await query('SELECT state,attempts,lease_id FROM keeper.content_work WHERE owner=$1 AND record_id=$2',
+      [owner, offRecord])).rows[0];
+    assert.equal(offWork.state, 'pending');
+    assert.equal(offWork.attempts, 0);
+    assert.equal(offWork.lease_id, null);
+    assert.equal(inertCalls, 0, 'Off preparation never performs semantic indexing/retrieval or native handoff');
+    assert.equal((await service.prepare(owner)).evaluated, 0, 'source-only preparation is idempotent');
     binding = { ...binding, runId: randomUUID() };
     afterSemanticSearch = () => { discoverySettings = { backgroundAI: 'off' }; };
     const pausedHandoff = await service.next(owner, binding);
