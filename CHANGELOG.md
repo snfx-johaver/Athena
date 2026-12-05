@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.99.9](https://github.com/snfx-johaver/Athena/compare/v5.99.8...v5.99.9) (2026-12-05)
+
+
+### Fixed
+
+* **frost:** preserve voice continuity and live dictation ([96cd9c8](https://github.com/snfx-johaver/Athena/commit/96cd9c826db96b1f882cd669fca2ba07a6d7fcc1))
+* **test:** cover live dictation language fallback ([5598535](https://github.com/snfx-johaver/Athena/commit/559853567e3f948bb921942060d459e0a9dcaeff))
+
 ## [5.99.8](https://github.com/snfx-johaver/Athena/compare/v5.99.7...v5.99.8) (2026-12-05)
 
 
