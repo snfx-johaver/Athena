@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
+const { packageKeeperNative } = require('../integrations/openclaw/package-keeper-native');
 
 async function main() {
   const directory = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-keeper-native');
@@ -81,6 +82,7 @@ async function main() {
   let revokeInCatalog = false;
   const originalNow = Date.now;
   try {
+    const packaged = packageKeeperNative(path.join(workspace, 'plugin')).output;
     fs.writeFileSync(path.join(workspace, 'FROST.md'), sources.guidance.value.text);
     process.env.SNFX_KNOWLEDGE_READ_TOKEN = 'r'.repeat(40);
     process.env.SNFX_FROST_INGEST_TOKEN = 'p'.repeat(40);
@@ -122,7 +124,7 @@ async function main() {
     assert.equal(pluginSource.split(sdkImport).length, 2);
     assert.equal(pluginSource.split("'./board-tools.mjs'").length, 2);
     pluginSource = pluginSource.replace(sdkImport, 'const definePluginEntry = value => value;')
-      .replace("'./board-tools.mjs'", JSON.stringify(pathToFileURL(path.join(directory, 'board-tools.mjs')).href));
+      .replace("'./board-tools.mjs'", JSON.stringify(pathToFileURL(path.join(packaged, 'board-tools.mjs')).href));
     const plugin = (await import(`data:text/javascript;base64,${Buffer.from(pluginSource).toString('base64')}`)).default;
     const registered = {};
     plugin.register({ pluginConfig: { endpoint: 'https://snfx.invalid/api/frost/keeper-native' },

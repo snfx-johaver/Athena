@@ -9,6 +9,7 @@ const { spawnSync } = require('node:child_process');
 const { generateInstall } = require('../scripts/athena-install');
 const { createDockerDriver } = require('../scripts/athena-host');
 const { runtimeSources, NATIVE_IMAGE, GUIDANCE, PLUGINS } = require('../scripts/frost-install.cjs');
+const { keeperNativeSources } = require('../integrations/openclaw/package-keeper-native');
 
 const repository = path.resolve(__dirname, '..');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'athena-frost-install-'));
@@ -71,9 +72,14 @@ try {
   assert.deepEqual(fs.readFileSync(path.join(buildRoot, 'tools', 'qualify-browser-runtime.mjs')),
     fs.readFileSync(path.join(repository, 'integrations', 'openclaw', 'qualify-browser-runtime.mjs')));
   for (const [plugin, files] of Object.entries(PLUGINS)) {
+    if (plugin === 'snfx-keeper-native') continue;
     for (const name of files) assert.deepEqual(
       fs.readFileSync(path.join(buildRoot, 'extensions', plugin, name)),
       fs.readFileSync(path.join(repository, 'integrations', 'openclaw', plugin, name)));
+  }
+  const keeper = path.join(buildRoot, 'extensions', 'snfx-keeper-native');
+  for (const [name, bytes] of keeperNativeSources()) {
+    assert.deepEqual(fs.readFileSync(path.join(keeper, ...name.split('/'))), bytes);
   }
   const publisher = path.join(buildRoot, 'extensions', 'snfx-board-publisher');
   assert.match(fs.readFileSync(path.join(publisher, 'index.mjs'), 'utf8'), /require\("\.\/safe-mcp-catalogue\.cjs"\)/);
@@ -86,7 +92,7 @@ try {
     path.join(buildRoot, 'extensions', 'snfx-keeper-native', 'board-tools.mjs')],
   { encoding: 'utf8', timeout: 10000 });
   assert.equal(loadBoardTools.status, 0,
-    `Keeper board tools and sibling canonical publisher must load from the actual fresh bundle: ${loadBoardTools.stderr}`);
+    `Keeper board tools must load from their complete package in the actual fresh bundle: ${loadBoardTools.stderr}`);
   const workspace = path.join(root, 'native', 'state', 'workspace');
   assert.deepEqual(fs.readdirSync(workspace).sort(), [...GUIDANCE].sort(), 'no legacy projections or automatic detail loading');
   for (const name of GUIDANCE) assert.deepEqual(fs.readFileSync(path.join(workspace, name)),
@@ -178,6 +184,11 @@ try {
   assert.throws(() => runtimeSources(fixture), /ENOENT/, 'missing required bootstrap is an error, not empty success');
   fs.copyFileSync(path.join(repository, 'integrations', 'openclaw', 'native-guidance', 'AGENTS.md'),
     path.join(integration, 'native-guidance', 'AGENTS.md'));
+  const keeperInput = path.join(integration, 'snfx-keeper-native', 'board-tools.mjs');
+  const keeperBytes = fs.readFileSync(keeperInput);
+  fs.unlinkSync(keeperInput);
+  assert.throws(() => runtimeSources(fixture), /ENOENT/, 'Keeper inputs must come from the selected source root');
+  fs.writeFileSync(keeperInput, keeperBytes);
   fs.appendFileSync(path.join(integration, 'upgrade-runtime.Dockerfile'), '\nCOPY private.json /app/\n');
   assert.deepEqual([...runtimeSources(fixture).keys()], [...safe.keys()],
     'legacy patch recipes cannot change the stock plugin bundle');

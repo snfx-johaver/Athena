@@ -27,7 +27,7 @@
   },
   "name": "Athena Keeper Native",
   "description": "Private/home Keeper reads, native-policy writes and indexing with destructive retraction approval.",
-  "version": "1.7.0",
+  "version": "1.7.1",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,

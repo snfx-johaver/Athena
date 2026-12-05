@@ -1517,6 +1517,7 @@ snfx-online/
         controls.mjs          Native approval requests and final GRID effect guards
         openclaw.plugin.json  Direct UniFi plugin manifest
       package-board-publisher.js Standalone extension dependency closure and SHA-256 manifest
+      package-keeper-native.js Standalone Keeper package with canonical presentation dependency closure
       snfx-xtts.mjs           Bounded stdin-to-WAV adapter for local XTTS
       snfx-communications/
         index.mjs             Opt-in private reads, approved drafts and status-only readiness
@@ -2056,6 +2057,7 @@ snfx-online/
     keeper-knowledge-projection.js Native Knowledge capture, eligibility, exact graph proof and replay controls
     keeper-native-unifi-refresh-postgres.js Disposable native UniFi refresh
     keeper-native.js        Native Keeper integration
+    keeper-native-package.js Isolated complete Keeper import and rejecting old-package dependency control
     keeper-source-boards.js Exact source-generated Keeper facts, immutable snapshots, authority and receipts
     keeper-ontology.js      Keeper ontology controls
     keeper-real-gateway-acceptance.js Isolated real Gateway Keeper integration
