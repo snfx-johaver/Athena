@@ -14,7 +14,7 @@
     lights: ['areas', 'members', 'scenes'],
     energy: ['flow', 'readings', 'freshness'],
     car: ['indicators', 'range', 'images', 'map', 'buttons'],
-    security: ['overview', 'alarm', 'locks', 'openings', 'motion', 'camera-privacy', 'actions'],
+    security: ['overview', 'alarm', 'locks', 'openings', 'motion', 'smoke', 'water', 'camera-privacy', 'actions'],
     cameras: ['viewer', 'privacy'],
   });
   const label = id => id.replace(/-/g, ' ').replace(/^\w/, value => value.toUpperCase());

@@ -146,7 +146,7 @@ test('shared editor previews without saving; applies section order, labels and i
   assert.equal(dialog.open, false);
 });
 
-test('native security DOM displays partial coverage and cannot expose sensitive control buttons', () => {
+test('native security DOM scopes coverage to mapped readings and never invents controls', () => {
   const dom = fixtureDom();
   let listener;
   const { createHomeSecurityWidget } = dom.load('homeAutomationRuntime.js', ['createHomeSecurityWidget']);
@@ -156,15 +156,68 @@ test('native security DOM displays partial coverage and cannot expose sensitive 
   widget.start();
   listener({ groups: { security: ['a'] }, capabilities: [{ id: 'a', label: 'Alarm', kind: 'security.alarm',
     available: true, state: 'disarmed' }] }, '');
-  assert.match(widget.element.textContent, /Partial security coverage/);
+  assert.doesNotMatch(widget.element.textContent, /Partial security coverage/);
   assert.match(widget.element.textContent, /Disarmed does not mean/);
-  assert.equal(widget.element.querySelectorAll('button').length, 3);
-  assert(widget.element.querySelectorAll('button').every(button => button.disabled),
-    'Reference alarm controls must not fabricate authorization');
+  assert.equal(widget.element.querySelectorAll('button').length, 0,
+    'No placeholder alarm buttons masquerading as exposed controls');
   assert(widget.element.querySelectorAll('.frost-ha-opening-chip').every(chip => chip.textContent === '?'),
     'Unknown door/window coverage is never shown as zero');
   widget.clear();
   assert.doesNotMatch(widget.element.textContent, /Alarmdisarmed/);
+});
+test('mapped smoke and water readings are recognized without requiring every optional security category', () => {
+  const snapshot = { groups: { security: ['smoke', 'water'] }, capabilities: [
+    { id: 'smoke', kind: 'security.smoke', state: 'off', available: true },
+    { id: 'water', kind: 'security.water', state: 'off', available: true },
+  ] };
+  assert.equal(securityModel(snapshot).partial, false);
+  assert.equal(securityModel(snapshot).headline, 'No alerts in mapped readings');
+  assert.equal(securityModel(snapshot).openingsText, 'Openings not mapped');
+  snapshot.capabilities[0].state = 'on';
+  assert.equal(securityModel(snapshot).headline, 'Mapped devices need attention');
+  snapshot.capabilities[0].available = false;
+  assert.equal(securityModel(snapshot).partial, true);
+  snapshot.capabilities[0].available = true;
+  snapshot.capabilities[0].state = 'off';
+  snapshot.capabilities[0].attributes = { coverage: { configured: true, total: 1, available: 1, complete: false } };
+  assert.equal(securityModel(snapshot).partial, true, 'Explicit recursive coverage failures cannot be overridden by matching counts');
+});
+test('security controls send only exposed revision-bound plugin actions and show rejection', async () => {
+  const dom = fixtureDom();
+  let listener, finish;
+  const calls = [];
+  const { createHomeSecurityWidget } = dom.load('homeAutomationRuntime.js', ['createHomeSecurityWidget']);
+  const widget = createHomeSecurityWidget({ document: dom.document, source: {
+    subscribe(callback) { listener = callback; return () => {}; },
+    action(input) { calls.push(input); return new Promise(resolve => { finish = resolve; }); },
+  } });
+  dom.document.body.append(widget.element);
+  widget.start();
+  const snapshot = { revision: 'current', groups: { security: ['lock', 'privacy'] }, capabilities: [
+    { id: 'lock', kind: 'security.lock', label: 'Front door', state: 'locked', available: true,
+      controls: [{ action: 'unlock', parameters: {} }] },
+    { id: 'privacy', kind: 'security.camera_privacy', label: 'Camera privacy', state: 'off', available: false,
+      controls: [{ action: 'turn_on', parameters: {} }] },
+  ] };
+  listener(snapshot, '');
+  const buttons = widget.element.querySelectorAll('button');
+  assert.equal(buttons.length, 2);
+  assert.equal(buttons[0].disabled, false);
+  assert.equal(buttons[1].disabled, true);
+  buttons[0].fire('click');
+  buttons[0].fire('click');
+  assert.deepEqual(calls, [{ capabilityId: 'lock', action: 'unlock', parameters: {}, expectedRevision: 'current' }]);
+  assert(widget.element.querySelectorAll('button').every(button => button.disabled));
+  finish({ success: false });
+  await settle();
+  assert.match(widget.element.textContent, /Device action was not accepted/);
+  assert.equal(widget.element.querySelectorAll('button')[0].disabled, false);
+  widget.element.querySelectorAll('button')[0].fire('click');
+  widget.stop();
+  finish({ success: true });
+  await settle();
+  assert.match(widget.element.textContent, /Security updates are paused/);
+  assert.doesNotMatch(widget.element.textContent, /Device action accepted/);
 });
 
 test('security counters map Companion door/window classes and accept boolean coverage without hiding missing sources', () => {

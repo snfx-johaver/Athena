@@ -1,4 +1,4 @@
-import './homeAutomationConfig.js?v=1';
+import './homeAutomationConfig.js?v=2';
 import { enhanceFrostDialog } from './dialogWindow.js?v=3';
 
 let editorSequence = 0;

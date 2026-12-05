@@ -207,9 +207,9 @@ measurements never become inferred allocations or alter household totals.
 This is live telemetry, not energy billing/history or device control.
 
 Car location is rendered only from explicitly exposed tracker data. A real
-street map loads only after **Show map** and uses the existing
-conversation-authorized Navigator Google provider. This explicitly shares the
-displayed location with that provider; there is no automatic new tile service,
+street map loads automatically using the existing
+conversation-authorized Navigator Google provider. This shares the
+displayed location with that configured provider; there is no new tile service,
 tracker, geocoding or copying of private journey/saved-place data. Missing
 mapping configuration/conversation is a visible prerequisite. Images are
 same-origin; unavailable images do not silently become fabricated vehicle art.
@@ -223,15 +223,24 @@ Opening groups do not add an extra opening on top of their exposed members.
 Car values may remain unchanged while parked: their last state-change timestamp
 alone does not make them stale. Explicit source staleness, unavailable readings
 and stale snapshot envelopes remain unavailable.
-Unlock/disarm and other sensitive security/vehicle actions are not enabled
-by the new deterministic lighting API.
+Security coverage describes mapped readings, not a requirement to expose every
+optional category. Smoke and water sources retain their own availability and
+alerts. Missing opening mappings or incomplete group membership still cannot
+produce a complete count.
 
 `POST /api/frost/home-automation/actions` accepts only an opaque capability ID,
 one allowlisted action, its exact bounded parameters and the expected exposure
 revision. Athena re-reads current exposure before forwarding. Both sides
 validate target, support, availability and parameter ranges. The supported
-operations are on/off, brightness, RGB, kelvin and associated scene activation:
-there is no arbitrary domain/service/target input, automatic effect retry or
+operations are light on/off, brightness, RGB, kelvin and associated scene
+activation, plus explicitly exposed lock/unlock, alarm arm modes/disarm,
+camera-privacy on/off, vehicle charging/climate on/off and native vehicle button
+press. Non-light operations accept no parameters and must match both their
+semantic kind and group. Companion exposes them only after individual operator
+selection and native support checks; code-required alarm actions are not exposed
+or forwarded. Compact Car information tiles stay informational, with separate
+named command buttons for exposed actions. There is no arbitrary
+domain/service/target input, automatic effect retry or
 optimistic claim that a device changed.
 
 See the maintained [Mushroom source/parity definition](home-automation-widget-parity.md)
