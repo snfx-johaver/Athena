@@ -19,7 +19,7 @@ coverage stays unknown, and unavailable alarm/vehicle commands stay disabled.
 
 | Reference source | Native equivalent | Deliberate boundary |
 | --- | --- | --- |
-| `src/light-area.ts`, `src/renderers.ts` light renderer, `src/editor-schema.ts` light controls | Area/group/member cards; direct member state; On/Off, brightness, RGB and kelvin controls; light color; member density, expansion, ordering, labels, visibility; normal/full collapse; associated or explicitly selected scenes | Companion performs raw-entity area/group scene discovery. Native RGB picker replaces the source hue-only slider. Controls require an explicit exposed action and fresh state, not just inferred device type. |
+| `src/light-area.ts`, `src/renderers.ts` light renderer, `src/editor-schema.ts` light controls | Area/group/member cards; direct member state; On/Off, percent brightness, hue and kelvin sliders; icon control selection retained during polling; light color; member density, expansion, ordering, labels, visibility; normal/full collapse; associated or explicitly selected scenes in coverflow or button layout | Companion performs raw-entity area/group scene discovery. Hue uses the existing bounded RGB action, preserving source saturation. Coverflow is native scroll-snap with mouse drag, touch, keyboard and previous/next navigation; browsing never activates a scene. Controls require explicit exposed actions and current source availability, not just inferred device type. |
 | `src/energy-monitor/config.ts`, `data.ts`, renderer and editor | Graphics-first boundary-flow scene; signed grid and battery directions; solar, battery, EV, dedicated solar-to-EV/battery-to-EV readings; measured or verified calculated house power; absent equipment; W/kW/MW conversion; stale, bad-unit and balance warnings; width, units, threshold and animation options | No electrical roles inferred from names. Only explicit absence means zero. EV is not subtracted from house or used to infer source allocation. No history, billing, planning or device control. |
 | `src/car-advanced/config.ts`, `card.ts`, `editor.ts`; engine inspected, not copied | Indicators, Vehicle range, Images, Map, Buttons in configurable order; compact/advanced presets; multiple generic vehicles; item labels/icons/state/badge/bar, selection, visibility and ordering; electric range, charge state and progress; ordered state-selected images; authenticated location details; bounded controls or information/status buttons | No HA Jinja, custom Lovelace cards, arbitrary service/action scripts, template subscriptions, engine bundle, HA media descriptor/upload resolver, tire-card engine or hold/double-tap execution. |
 | Car `layout_config.section_order` | Native `sections:[{id,label,visible}]`; explicit omitted sections stay omitted; `[]` hides all | Shared Athena editor owns general density, appearance, layout, preview and persisted presentation. |
@@ -56,6 +56,11 @@ use `memberIds`/`sceneIds`; Energy uses explicit `gridPositive`, `batteryPositiv
 An envelope marked stale disables every control even if individual observations
 have recent timestamps. Missing/unavailable values are never presented as zero,
 unlocked, off, not charging or secure.
+Light and scene observation times describe last changes/activations, not last
+successful reads: unchanged lights and never-activated available scenes remain
+controllable. Explicit source staleness and stale envelopes still disable them.
+Scene position and the selected slider survive confirmed snapshot refreshes;
+slider draft labels update locally, with one bounded action on commit.
 
 The existing compact `audi` renderer remains the integration owner's compatibility
 fallback for an unpaired Companion, preserving existing Q6 mapping and visuals.

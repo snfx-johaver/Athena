@@ -102,9 +102,38 @@ check('stale envelopes and unknown selected lights disable all exposed light con
     attributes: { brightness: 128 }, controls: [{ action: 'set_brightness' }, { action: 'turn_off' }],
   })]);
   assert.match(widgets.renderLights({ ...data, stale: true }), /data-ha-action="set_brightness"[^>]* disabled/);
-  const stale = widgets.renderLights(snapshot([{ ...data.capabilities[0], observedAt: new Date(now - 3600000).toISOString() }]));
+  const unchanged = widgets.renderLights(snapshot([{ ...data.capabilities[0], observedAt: new Date(now - 48 * 3600000).toISOString() }]));
+  assert.doesNotMatch(unchanged, /Stale data source/);
+  assert.match(unchanged, /data-ha-action="turn_off"[^>]*>Off/);
+  const stale = widgets.renderLights(snapshot([{ ...data.capabilities[0], attributes: { stale: true } }]));
   assert.match(stale, /Stale data source/);
   assert.match(stale, /data-ha-action="turn_off"[^>]* disabled/);
+  const scene = capability('scene', 'light.scene', 'unknown', {
+    observedAt: new Date(now - 48 * 3600000).toISOString(), controls: [{ action: 'activate_scene' }],
+  });
+  assert.equal(widgets.health(scene), undefined, 'Never-activated scenes have no meaningful state');
+  assert.equal(widgets.health({ ...scene, available: false }), 'Unavailable');
+  assert.equal(widgets.health({ ...scene, attributes: { stale: true } }), 'Stale data source');
+});
+check('Lights expose reference-style percent, hue and kelvin sliders with an optional scene coverflow', () => {
+  const data = snapshot([
+    capability('room', 'light.group', 'on', { attributes: { brightness: 128, rgb_color: [255, 0, 0], sceneIds: ['scene'] },
+      controls: [{ action: 'set_brightness' }, { action: 'set_rgb_color' },
+        { action: 'set_color_temperature', parameters: { color_temp_kelvin: { min: 2200, max: 6500 } } }] }),
+    capability('scene', 'light.scene', 'unknown', { controls: [{ action: 'activate_scene' }] }),
+  ]);
+  const html = widgets.renderLights(data, { showColorControl: true, showColorTempControl: true });
+  assert.match(html, /min="1" max="100" step="1" value="50" data-ha-percent/);
+  assert.match(html, /data-ha-slider-select="color"/);
+  assert.match(html, /min="0" max="360" step="1" value="0" data-ha-hue/);
+  assert.match(html, /min="2200" max="6500" step="50"/);
+  assert.match(html, /frost-ha-scene-coverflow/);
+  assert.match(html, /data-ha-action="activate_scene"[^>]*>scene/);
+  data.capabilities[0].attributes.rgb_color = [128, 128, 128];
+  assert.match(widgets.renderLights(data, { showColorControl: true }), /data-ha-hue data-ha-saturation="0"/);
+  assert.doesNotMatch(widgets.renderLights(data, { sceneLayout: 'buttons' }), /frost-ha-scene-coverflow/);
+  assert.throws(() => widgets.normalizeConfig('lights', { sceneLayout: 'unknown' }), /scene layout/);
+  assert(widgets.fieldsFor('lights').some(field => field.key === 'sceneLayout'));
 });
 check('signed power units, optional absent equipment and balance calculation match reference', () => {
   const data = snapshot([energy('grid', '-2000', 'W', { gridPositive: 'export' }),
@@ -285,6 +314,27 @@ async function checkControls() {
   assert.match(feedback.textContent, /Waiting for confirmed/);
   assert.equal(input.disabled, false);
   assert.equal(errors.length, 0);
+  input.dataset.haAction = 'set_brightness';
+  input.hasAttribute = name => name === 'data-ha-percent';
+  input.value = '50';
+  await listeners.get('change')({ type: 'change', target: input, preventDefault() {} });
+  assert.deepEqual(actions.at(-1).parameters, { brightness: 128 });
+  input.dataset.haAction = 'set_rgb_color';
+  input.dataset.haSaturation = '1';
+  input.hasAttribute = name => name === 'data-ha-hue';
+  input.value = '120';
+  await listeners.get('change')({ type: 'change', target: input, preventDefault() {} });
+  assert.deepEqual(actions.at(-1).parameters, { rgb_color: [0, 255, 0] });
+  input.dataset.haSaturation = '0';
+  await listeners.get('change')({ type: 'change', target: input, preventDefault() {} });
+  assert.deepEqual(actions.at(-1).parameters, { rgb_color: [255, 255, 255] });
+  input.value = 'invalid';
+  await listeners.get('change')({ type: 'change', target: input, preventDefault() {} });
+  assert.equal(errors.length, 1);
+  assert.match(feedback.textContent, /Invalid light color/);
+  input.hasAttribute = () => false;
+  input.value = '#12abef';
+  errors.length = 0;
   cleanup();
   assert.equal(listeners.size, 0);
   const failed = widgets.bind(root, { onAction: async () => { throw new Error('Rejected capability'); }, onError: error => errors.push(error) });
