@@ -30,7 +30,8 @@ assert.throws(() => parseTranscript('Unverified raw transcript', ['en', 'nl']), 
 const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 assert.match(read('public/js/frost/config.js'), /WHISPER_LANGUAGE:\s*'auto'/);
-assert.equal((read('public/js/frost/VoiceController.js').match(/WHISPER_LANGUAGE \|\| 'auto'/g) || []).length, 2);
+assert.equal((read('public/js/frost/VoiceController.js').match(/WHISPER_LANGUAGE \|\| 'auto'/g) || []).length, 3,
+  'dictation configuration, voice streaming and batch transcription retain automatic language detection');
 assert.match(read('public/js/app.js'), /audio: base64, language: 'auto', source: 'chat-mic'/);
 assert.match(read('public/js/frost/PreListener.js'), /language: 'en'/);
 const server = read('server.js');
