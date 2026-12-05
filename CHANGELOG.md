@@ -3,6 +3,14 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.99.5](https://github.com/snfx-johaver/Athena/compare/v5.99.4...v5.99.5) (2026-12-05)
+
+
+### Fixed
+
+* **communication:** respect Microsoft throttling ([bc6a881](https://github.com/snfx-johaver/Athena/commit/bc6a881dbcd5de3a9a54ef146695a3725af13eb2))
+* **docs:** list communication request gate ([97f7c85](https://github.com/snfx-johaver/Athena/commit/97f7c85708f143150074d726d1b6235a51502444))
+
 ## [5.99.4](https://github.com/snfx-johaver/Athena/compare/v5.99.3...v5.99.4) (2026-12-05)
 
 
