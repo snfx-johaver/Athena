@@ -80,6 +80,14 @@ requires human review in the shared UI; an AI-supplied confirmation does not
 grant approval.
 Ambiguous provider writes are not retried automatically.
 
+To Do refreshes every five minutes; manual refresh remains available. Microsoft
+Calendar and To Do requests share a per-account queue and throttle cooldown in
+Athena. A provider `Retry-After` delay (seconds or HTTP date) is honored; missing
+or invalid delays use increasing backoff. During the cooldown, requests fail
+explicitly without contacting Microsoft. Other connected accounts remain usable.
+Failed reads are not presented as fresh data, and writes are never automatically
+replayed, including when throttling prevents readback of an accepted change.
+
 ## Database and security
 
 The unified hub stores one AES-256-GCM encrypted envelope in the existing

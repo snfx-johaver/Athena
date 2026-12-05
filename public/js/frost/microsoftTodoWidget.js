@@ -120,8 +120,13 @@ export function createMicrosoftTodoWidget(options = {}) {
   let pendingTaskDraft = null;
   let accounts = [];
   let accountDiscovery = 0;
+  let retryAt = 0;
+  const refreshInterval = 300000;
   const expanded = new Set();
   const controllers = new Set();
+  function scheduleRefresh() {
+    if (active) timer = setTimeout(() => void refresh(), Math.min(2147483647, Math.max(refreshInterval, retryAt - Date.now())));
+  }
   function notice(text, error = false) {
     message.textContent = text;
     message.dataset.state = error ? 'error' : 'ready';
@@ -148,6 +153,11 @@ export function createMicrosoftTodoWidget(options = {}) {
         body: JSON.stringify({ ...operation, ...(accountId ? { accountId } : {}) }),
         signal: controller.signal });
       const result = await response.json();
+      const retryAfter = response.headers?.get('Retry-After') || result.retryAfter;
+      if (response.status === 429 || retryAfter) {
+        const delay = Number(retryAfter);
+        retryAt = Date.now() + (Number.isFinite(delay) && delay > 0 ? delay * 1000 : refreshInterval);
+      }
       if (!response.ok) throw new Error(result.message || 'Microsoft To Do request failed.');
       if (result.source !== 'microsoft-todo' || result.operation !== operation.operation) throw new Error('Invalid Microsoft To Do response.');
       if (result.accountId !== undefined && result.accountId !== accountId) throw new Error('Microsoft To Do account changed. Refresh before retrying.');
@@ -221,7 +231,7 @@ export function createMicrosoftTodoWidget(options = {}) {
     if (focus?.isConnected) focus.focus();
   }
   async function mutate(operation, after) {
-    if (busy || readPending || stale || !active) return;
+    if (busy || readPending || stale || !active || Date.now() < retryAt) return;
     busy = true;
     clearTimeout(timer);
     const current = generation;
@@ -251,7 +261,7 @@ export function createMicrosoftTodoWidget(options = {}) {
       if (current === generation) {
         busy = false;
         disabled();
-        if (active) timer = setTimeout(() => void refresh(), 30000);
+        scheduleRefresh();
       }
     }
   }
@@ -516,6 +526,7 @@ export function createMicrosoftTodoWidget(options = {}) {
   }
   async function refresh(manual = false) {
     if (!active || busy || readPending) return;
+    if (Date.now() < retryAt) { clearTimeout(timer); scheduleRefresh(); return; }
     if (manual) void discoverAccounts();
     if (pageSurface && !accountId) {
       notice('Choose a connected personal Microsoft account.');
@@ -535,7 +546,7 @@ export function createMicrosoftTodoWidget(options = {}) {
           draft.task = fresh;
           renderEditorSteps();
         }
-        notice(listId ? `Auto-refresh every 30 seconds. Edits use ${transport}.` : 'Create a list in Microsoft To Do, then refresh.');
+        notice(listId ? `Auto-refresh every 5 minutes. Edits use ${transport}.` : 'Create a list in Microsoft To Do, then refresh.');
       }
     } catch (error) {
       if (active && current === generation) { stale = true; notice(error.message, true); }
@@ -543,7 +554,7 @@ export function createMicrosoftTodoWidget(options = {}) {
       if (current === generation) {
         readPending = false;
         disabled();
-        if (active) timer = setTimeout(() => void refresh(), 30000);
+        scheduleRefresh();
       }
     }
   }
@@ -588,6 +599,7 @@ export function createMicrosoftTodoWidget(options = {}) {
     for (const controller of controllers) controller.abort();
     readPending = false;
     accountId = next;
+    retryAt = 0;
     listId = '';
     snapshot = null;
     stale = true;
