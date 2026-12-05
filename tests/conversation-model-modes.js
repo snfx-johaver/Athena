@@ -182,6 +182,54 @@ async function main() {
   assert.equal(resumeContext.interactionMode, 'agent', 'A new native chat does not inherit a legacy Direct route');
   assert.equal(resumeContext.currentProvider, 'openclaw');
 
+  const voiceStart = app.slice(app.indexOf('      window._frostStartVoiceConversation ='),
+    app.indexOf('      window._frostTryAgentTask ='));
+  let voiceCreations = 0;
+  let browserClosures = 0;
+  const voiceHistory = [{ role: 'user', content: 'Open the browser' }];
+  const voiceContext = {
+    window: { SNFXNativeAgentModeEnabled: true },
+    chatInFlight: false, historyClearing: false, pendingConversationCreation: null, experienceSwitching: false,
+    nativeComposer: { cancelDictation() {}, reset() {} },
+    browserConversationGeneration: 4, mcpAccountScope: 'fixture',
+    historyReady: Promise.resolve(), experience: 'chat', visionPreviousModel: null,
+    currentConversationId: 'browser-conversation', nativeConversationReadOnly: false,
+    currentNativeAgentId: 'main', nativeFrostAgentId: 'main',
+    chatHistory: voiceHistory, systemPrompt: 'Fixture',
+    nativeBrowserView: { close() { browserClosures++; } },
+    experienceStore: { model: () => 'manual/model' },
+    renderNativeThinking() {}, renderInteractionMode() {}, renderEmptyConversation() {},
+    nativeConversationLabel: {}, setHistoryDrawer() {}, inputEl: { focus() {} }, historyStatus: {},
+    openConversation: async () => true,
+    ensureConversation: async () => {
+      if (!voiceContext.currentConversationId) {
+        voiceCreations++;
+        voiceContext.currentConversationId = 'created-conversation';
+      }
+      return voiceContext.currentConversationId;
+    },
+  };
+  vm.runInNewContext(shipped('startNativeConversation') + '\n' + voiceStart, voiceContext);
+  await voiceContext.window._frostStartVoiceConversation();
+  assert.equal(voiceContext.currentConversationId, 'browser-conversation', 'Voice keeps the selected native root');
+  assert.equal(voiceContext.chatHistory, voiceHistory, 'Voice retains the Browser conversation history');
+  assert.equal(browserClosures, 0, 'Starting voice must not close the current Browser dashboard');
+  assert.equal(voiceCreations, 0);
+  voiceContext.nativeConversationReadOnly = true;
+  await assert.rejects(voiceContext.window._frostStartVoiceConversation(), /writable native conversation/);
+  assert.equal(voiceCreations, 0, 'A read-only selection is not silently replaced by a new chat');
+  voiceContext.nativeConversationReadOnly = false;
+  voiceContext.currentConversationId = '';
+  await voiceContext.window._frostStartVoiceConversation();
+  assert.equal(voiceCreations, 1, 'Voice creates a conversation only when none is selected');
+  voiceContext.ensureConversation = async () => {
+    voiceContext.browserConversationGeneration++;
+    voiceContext.currentConversationId = 'other-conversation';
+    return 'created-conversation';
+  };
+  await assert.rejects(voiceContext.window._frostStartVoiceConversation(), /writable native conversation/,
+    'A conversation switch during preparation cannot arm voice on a stale root');
+
   const dispatchStart = app.indexOf('      function doAgentTask(');
   const dispatchEnd = app.indexOf("        if (taskRuntime === 'openclaw' && !openclawConfigured)", dispatchStart);
   assert.ok(dispatchStart > 0 && dispatchEnd > dispatchStart);

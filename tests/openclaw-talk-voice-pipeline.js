@@ -104,6 +104,47 @@ async function main() {
   }
   {
     const f = nativeFixture();
+    const speech = f.controller.createNativeSpeech();
+    f.controller._synthesizeSpeech = async text => {
+      if (f.synthesized.length) assert.strictEqual(f.controller._ttsProviderPin, 'fixture-local',
+        'A corrected final reply must keep the voice already selected for this answer');
+      f.controller._ttsProviderPin = 'fixture-local';
+      f.synthesized.push(text);
+      return { text };
+    };
+    speech.update('The initial spoken answer. ');
+    await tick();
+    speech.update('The revised answer.');
+    await speech.finish('The confirmed corrected answer.');
+    assert.deepStrictEqual(f.synthesized, ['The initial spoken answer.', 'The confirmed corrected answer.']);
+    assert.strictEqual(f.errors.length, 1);
+  }
+  {
+    const f = nativeFixture();
+    const speech = f.controller.createNativeSpeech();
+    speech.update('A preliminary draft');
+    speech.update('The revised answer. ');
+    speech.update('The revised answer. More detail.');
+    assert.deepStrictEqual(f.synthesized, [], 'Discarded typed previews must not be queued again');
+    await speech.finish('The confirmed final answer.');
+    assert.deepStrictEqual(f.synthesized, ['The confirmed final answer.'],
+      'A revised typed reply must speak the confirmed final instead of remaining silent');
+    await speech.finish('The confirmed final answer.');
+    assert.strictEqual(f.synthesized.length, 1, 'Terminal reconciliation cannot repeat revised read-aloud');
+    assert.strictEqual(f.errors.length, 1, 'Revision is reported once, not silently replayed');
+    assert.strictEqual(f.armed, 0, 'Typed revisions never acquire microphone input');
+  }
+  {
+    const f = nativeFixture();
+    const speech = f.controller.createNativeSpeech();
+    speech.update('A preliminary draft');
+    speech.update('The revised answer.');
+    f.controller.stopNativeSpeech();
+    await speech.finish('A cancelled final answer must not play.');
+    assert.deepStrictEqual(f.synthesized, [], 'Final reconciliation cannot revive a cancelled revision');
+  }
+  {
+    const f = nativeFixture();
     const speech = f.controller.createNativeSpeech({ voiceInput: true });
     speech.update('The answer is forty-two. ');
     await tick();

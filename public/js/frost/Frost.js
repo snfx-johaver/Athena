@@ -27,7 +27,7 @@ import { createAgentWidgets, statusDot, statusTone } from './agentWidgets.js?v=2
 import { agentTaskFlows, createAgentTaskFlow } from './agentTaskFlow.js?v=4';
 import { activityWidgetId, activityWidgetLayout, nativeApprovalPending, nativeTaskPresentation } from './nativeActivity.js?v=2';
 import { mountFrostRequestFlowWidget } from './requestFlowWidget.js?v=11';
-import { VoiceController } from './VoiceController.js?v=117';
+import { VoiceController } from './VoiceController.js?v=118';
 import { VOICE_CONFIG, loadVoiceConfig } from './config.js?v=20';
 import { fetchWithDeadline as sharedFetchWithDeadline } from './errors.js?v=3';
 import { createVisualAudioMeter } from './visualAudio.js?v=1';
@@ -5713,8 +5713,8 @@ async function setupVoice() {
       const micIcon = panel.querySelector('.frost-mic-icon');
       if (mic) {
         mic.setAttribute('aria-pressed', String(state.conversationActive === true));
-        mic.setAttribute('aria-label', state.conversationActive ? 'Stop voice chat' : 'Start a new voice chat');
-        mic.title = state.conversationActive ? 'Stop voice chat' : 'Start a new voice chat';
+        mic.setAttribute('aria-label', state.conversationActive ? 'Stop voice chat' : 'Start voice chat');
+        mic.title = state.conversationActive ? 'Stop voice chat' : 'Start voice chat';
       }
       const stateFromFlags = resolveStateFromFlags();
       const visualState = stateFromFlags ? stateFromFlags(state) : null;

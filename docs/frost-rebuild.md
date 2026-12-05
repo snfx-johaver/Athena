@@ -1205,6 +1205,21 @@ reasoning are shown only when there are actual choices. The compact box is about
 20% shorter, with 20% smaller icons, text bounded by the site minimum, and
 unchanged 44px touch targets. The Auto/Manual pill is 10% taller than the icons;
 the controls have 30% less bottom whitespace.
+Reason uses the same compact pill and in-place list as Manual, without stretching
+the closed model selector across the toolbar. Voice Chat continues the selected
+writable native conversation and its Browser dashboard; only an empty selection
+creates a conversation. Read-only selections and changes during voice preparation
+are rejected before recording.
+Dictation displays provisional words in the input through the existing enabled
+local streaming transcription path. The final local transcript replaces that
+preview without duplicating words or overwriting keyboard edits; it never sends
+the draft. If streaming is disabled or unavailable, the composer explicitly
+asks the operator to stop recording for batch transcription. Cancellation and
+rejected final speech remove only unchanged provisional dictation.
+Typed native read-aloud stops superseded streamed audio on a reply revision,
+then reads the confirmed final answer once. Explicit cancellation, conversation
+changes and speaker mute still take precedence; revision handling does not
+restart microphone capture.
 Its indicator sits at the right on the message's first line and
 uses the selected or runtime-reported effective model, not an assumed local
 default; it says Pending until the model is known, including in Auto.

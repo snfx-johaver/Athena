@@ -138,7 +138,7 @@ async function main() {
   }
   const contracts = [
     ['frost-input', 'Message to Frost'],
-    ['frost-mic-btn', 'Start a new voice chat'],
+    ['frost-mic-btn', 'Start voice chat'],
     ['frost-send-btn', 'Send message'],
   ];
   function checkControl(html, className, label) {
@@ -192,7 +192,7 @@ async function main() {
   const composer = mount(panel, win, { onThinkingChange: value => { thinkingChange = value; } });
   composer.setNative(true);
   assert.equal(input.getAttribute('aria-label'), 'Message to Frost');
-  assert.equal(record.getAttribute('aria-label'), 'Start a new voice chat');
+  assert.equal(record.getAttribute('aria-label'), 'Start voice chat');
   assert.equal(send.getAttribute('aria-label'), 'Send message');
   const toolbar = panel.querySelector('.frost-composer-toolbar');
   assert.equal(toolbar.parentNode, box);
@@ -205,6 +205,8 @@ async function main() {
   assert.equal(send.parentNode, actionsRow);
   assert.equal(stop.parentNode, actionsRow);
   const thinking = panel.querySelector('.frost-thinking-select');
+  const thinkingPicker = panel.querySelector('.frost-thinking-picker');
+  const thinkingTrigger = panel.querySelector('.frost-thinking-trigger');
   assert.equal(thinking.getAttribute('aria-label'), 'Conversation reasoning');
   assert.equal(thinking.hidden, true, 'Reasoning stays hidden until native capabilities are known');
   composer.setThinking({ levels: [
@@ -213,22 +215,39 @@ async function main() {
   assert.deepEqual(thinking.children.map(option => [option.value, option.textContent]), [
     ['', 'Reasoning: Default (Off)'], ['off', 'Reasoning: Off'], ['low', 'Reasoning: On'],
   ], 'Binary thinking must not pretend to have multiple effort levels');
+  assert.equal(thinkingPicker.hidden, false);
+  thinkingTrigger.click();
+  assert.equal(thinking.hidden, false, 'Reason opens the same in-place list as Manual');
+  assert.equal(thinkingTrigger.getAttribute('aria-expanded'), 'true');
   thinking.value = 'low';
   thinking.dispatchEvent(new Event('change'));
   assert.equal(thinkingChange, 'low');
+  assert.equal(thinkingTrigger.getAttribute('aria-label'), 'Reasoning: On');
+  assert.equal(thinking.hidden, true);
+  assert.equal(doc.activeElement, thinkingTrigger);
+  thinkingTrigger.click();
+  const thinkingEscape = new Event('keydown', { cancelable: true });
+  Object.defineProperty(thinkingEscape, 'key', { value: 'Escape' });
+  thinking.dispatchEvent(thinkingEscape);
+  assert.equal(thinking.hidden, true);
+  assert.equal(doc.activeElement, thinkingTrigger);
   record.click();
   assert.equal(microphoneClicks, 1, 'Reparenting preserves existing microphone listeners');
   composer.setBusy(true);
   assert.equal(send.hidden, true);
   assert.equal(thinking.disabled, true);
+  thinkingTrigger.click();
+  assert.equal(thinking.hidden, true, 'Busy conversations cannot open their reasoning picker');
   composer.setBusy(false);
   assert.equal(send.hidden, false);
   assert.equal(thinking.disabled, false);
   composer.setThinking({ levels: [] });
   assert.equal(thinking.disabled, true, 'Models without native thinking options cannot expose a fake toggle');
   assert.equal(thinking.hidden, true);
+  assert.equal(thinkingPicker.hidden, true);
   composer.setThinking({ levels: [{ id: 'medium', label: 'medium' }], defaultLevel: 'medium' });
   assert.equal(thinking.hidden, true, 'A fixed reasoning level is not a dropdown choice');
+  assert.equal(thinkingPicker.hidden, true);
   const modelOptions = [
     ['', 'Auto'], ['vllm/first', 'Local first'], ['github-copilot/frontier', 'Frontier'],
     ['vllm/second', 'Local second'],
@@ -424,14 +443,14 @@ async function main() {
   assert.equal(send.textContent, 'Send');
   assert.equal(input.placeholder, 'Ask Frost');
   assert.equal(input.getAttribute('aria-label'), 'Message to Frost');
-  assert.equal(record.getAttribute('aria-label'), 'Start a new voice chat');
+  assert.equal(record.getAttribute('aria-label'), 'Start voice chat');
   assert.equal(send.getAttribute('aria-label'), 'Send message');
 
   const read = file => fs.readFileSync(path.join(__dirname, '..', file), 'utf8');
   const pickerCss = read('public/ui/styles/native-composer.css').match(
-    /body \.frost-panel\[data-native-composer\] \.frost-model-picker \.frost-model-select\s*\{([^}]+)\}/
+    /body \.frost-panel\[data-native-composer\] \.frost-model-picker \.frost-model-select,\s*\.frost-thinking-picker \.frost-thinking-select\s*\{([^}]+)\}/
   );
-  assert(pickerCss, 'The manual model list must have its own layout rule');
+  assert(pickerCss, 'Model and reasoning lists must share their in-place layout');
   assert.match(pickerCss[1], /inset-inline-start:\s*2px/);
   assert.match(pickerCss[1], /box-sizing:\s*border-box/);
   assert.match(pickerCss[1], /width:\s*calc\(100% - 4px\)/,
