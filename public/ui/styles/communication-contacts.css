@@ -127,7 +127,7 @@
 }
 .communication-contacts__chip {
   display: inline-flex; align-items: center; gap: .35rem; padding: .2rem .5rem;
-  border: 1px solid var(--contacts-line); border-radius: 1rem; font-size: .8rem;
+  border: 1px solid var(--contacts-line); border-radius: 1rem; font-size: max(var(--site-min-font-size), .8rem);
 }
 .communication-contacts__card-section,
 .communication-contacts__review-row {
