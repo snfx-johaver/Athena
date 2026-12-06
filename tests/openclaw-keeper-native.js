@@ -266,6 +266,17 @@ async function main() {
       };
       try {
         process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = 'w'.repeat(40);
+        const complete = tools.keeper_discovery_complete;
+        const stockHandle = async input => {
+          const bridged = JSON.parse(JSON.stringify(['keeper_discovery_complete', input]))[1] ?? {};
+          return complete.execute('discovery-call', await finalize(complete, bridged));
+        };
+        const beforeHandle = requests.length;
+        await assert.rejects(stockHandle.call(inputs.keeper_discovery_complete), /Invalid Keeper write input/);
+        assert.equal(requests.length, beforeHandle, 'Function.call does not pass its thisArg as input');
+        await stockHandle(inputs.keeper_discovery_complete);
+        assert.deepEqual(JSON.parse(requests.at(-1).init.body), inputs.keeper_discovery_complete,
+          'Calling the native handle directly preserves lease and candidates');
         for (const [name, input] of Object.entries(inputs)) {
           const tool = tools[name];
           const before = requests.length;

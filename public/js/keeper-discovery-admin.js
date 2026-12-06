@@ -61,6 +61,7 @@
       + ` · Candidates: ${Number.isInteger(receipt.candidates) ? receipt.candidates : 'Unknown'}`
       + ` · Promoted: ${Number.isInteger(receipt.promoted) ? receipt.promoted : 'Unknown'}`
       + ` · Native tool failures: ${Number.isInteger(run.failures) ? run.failures : 'Unknown'}`
+      + `${run.completion_outcome ? ` · Completion: ${escape(run.completion_outcome)}` : ''}`
       + `${Number.isFinite(run.elapsed_ms) ? ` · ${run.elapsed_ms} ms` : ''}`
       + `${sources ? `<br><small>Sources: ${escape(sources)}</small>` : ''}`
       + (Number.isInteger(run.records_offered) ? `<br><small>Records offered: ${run.records_offered}</small>` : '')

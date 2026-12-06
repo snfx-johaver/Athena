@@ -2,6 +2,9 @@
 
 const assert = require('node:assert/strict');
 const { randomUUID } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { PGlite } = require('@electric-sql/pglite');
 const { applyKeeperMigration } = require('../migrate/keeperMigration');
 const { createCommunicationCorpusRepository } = require('../lib/communicationCorpusRepository');
@@ -560,7 +563,8 @@ async function main() {
     assert(!/qwen|llama|ollama\//.test(job.nativeArguments.at(-1)));
     assert.equal(nativeContentDiscoveryMessage(), job.nativeArguments.at(-1), 'the existing scheduled prompt remains unchanged');
     assert.match(nativeContentDiscoveryMessage({ manual: true }), /explicitly requested/);
-    assert.match(nativeContentDiscoveryMessage({ manual: true }), /descriptor\.call\(arguments\)/);
+    assert.match(nativeContentDiscoveryMessage({ manual: true }), /invoke the matching function directly as tool\(arguments\)/);
+    assert.match(nativeContentDiscoveryMessage({ manual: true }), /complete\(\{ lease_id, candidates \}\)/);
     assert.doesNotMatch(nativeContentDiscoveryMessage({ manual: true }), /prefer the policy default\/local model/i);
     const offRecord = randomUUID();
     await query(`INSERT INTO knowledge_documents(id,source_system,source_key,content,title,trust_domain)
@@ -594,6 +598,11 @@ async function main() {
     assert.equal(unexpectedNativeCalls, 0, 'manual execution cannot be used to alter Auto behavior');
     discoverySettings = { backgroundAI: 'off' };
     assert.equal((await service.prepare(owner)).model_processing, 'disabled', 'manual source preparation stays deterministic while Off');
+    const pluginFile = path.join(__dirname, '..', 'integrations', 'openclaw', 'snfx-keeper-native', 'index.mjs');
+    const pluginSource = fs.readFileSync(pluginFile, 'utf8')
+      .replace("import { definePluginEntry } from 'openclaw/plugin-sdk/plugin-entry';", 'const definePluginEntry = entry => entry;')
+      .replace("'./board-tools.mjs'", JSON.stringify(pathToFileURL(path.join(path.dirname(pluginFile), 'board-tools.mjs')).href));
+    const { createKeeperTools } = await import(`data:text/javascript;base64,${Buffer.from(pluginSource).toString('base64')}`);
     let manualRecords = [], manualQuote = '', manualExecutions = 0;
     const manualRun = await service.runManual(owner, async ({ runId, onLifecycleEvent }) => {
       manualExecutions++;
@@ -609,12 +618,45 @@ async function main() {
         [owner, batch.lease_id])).rows[0].count, batch.records.length, 'source refresh cannot revoke a live batch lease');
       const record = batch.records[0];
       manualQuote = record.content.slice(0, 100);
-      const result = await service.complete(owner, manualBinding, { lease_id: batch.lease_id, candidates: [
+      const payload = { lease_id: batch.lease_id, candidates: [
         candidate(record, { evidence: [{ record_id: record.record_id, quote: manualQuote }],
           subject: { kind: 'project', label: 'Project Beacon', existing_entity_id: existing[0].id },
           object: { kind: 'service', label: 'Relay', existing_entity_id: existing[1].id } }),
-      ] });
-      assert.equal(result.status, 'complete');
+      ] };
+      const endpoint = 'https://snfx.invalid/api/frost/keeper-native';
+      const sessionId = 'manual-binding-fixture';
+      const context = { agentId: 'main', sessionKey: 'fixture', sessionId,
+        assertInvocationCurrent() {}, getRuntimeConfig: () => ({ plugins: { entries: {
+          'snfx-keeper-native': { enabled: true, config: { endpoint } },
+        } } }) };
+      let validatedPayload;
+      const complete = createKeeperTools({ config: { endpoint }, context,
+        fetchImpl: async (url, init) => {
+          assert.equal(String(url), `${endpoint}/discovery/complete`);
+          validatedPayload = JSON.parse(init.body);
+          const result = await service.complete(owner, manualBinding, validatedPayload);
+          return { ok: true, status: 200, text: async () => JSON.stringify(result) };
+        } }).find(tool => tool.name === 'keeper_discovery_complete');
+      const savedToken = globalThis.process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+      globalThis.process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = 'w'.repeat(40);
+      try {
+        const handle = async input => {
+          const bridged = JSON.parse(JSON.stringify(['complete', input]))[1] ?? {};
+          const original = await complete.prepareBeforeToolCallParams(bridged, {
+            toolCallId: 'complete-fixture', hookContext: { ...manualBinding, sessionId },
+          });
+          const final = complete.finalizeBeforeToolCallParams(original, original);
+          return complete.execute('complete-fixture', final);
+        };
+        await assert.rejects(handle.call(payload), /Invalid Keeper write input/);
+        assert.equal(validatedPayload, undefined, 'malformed invocation never reaches Keeper');
+        const result = await handle(payload);
+        assert.deepEqual(validatedPayload, payload, 'lease and candidates reach real Keeper validation');
+        assert.equal(result.structuredContent.status, 'complete');
+      } finally {
+        if (savedToken === undefined) delete globalThis.process.env.SNFX_KNOWLEDGE_WRITE_TOKEN;
+        else globalThis.process.env.SNFX_KNOWLEDGE_WRITE_TOKEN = savedToken;
+      }
       onLifecycleEvent({ code: 'native_model_selected', model: 'ollama/fixture-policy-model' });
       return { ok: true, nativeSubmission: { runId, state: 'terminal' }, nativeTimings: { totalMs: 17 } };
     });
@@ -671,7 +713,8 @@ async function main() {
     assert.equal(staleRun.failures, 2);
     assert.equal(staleRun.native_tool_failures.length, 2);
     assert.equal(staleRun.native_tool_failures[0].reason, 'descriptor_method_not_available');
-    assert.equal(staleRun.native_code, null);
+    assert.equal(staleRun.native_code, 'internal_error');
+    assert.equal(staleRun.native_code_source, 'tool');
     const unavailableWork = (await query(`SELECT state,result FROM keeper.content_work WHERE owner=$1 AND record_id=$2`,
       [staleOwner, staleIds[3]])).rows[0];
     assert.equal(unavailableWork.state, 'pending', 'an unadmitted source is not classified as low-value');
@@ -693,6 +736,34 @@ async function main() {
     assert.equal(emptyRun.records_offered, 0);
     assert.equal(emptyRun.rejected_before_ai.source_unavailable, 1);
     assert.equal(emptyRun.receipt.no_useful_durable_knowledge, null);
+    const failureOwner = 'manual-native-failure-fixture';
+    await query('INSERT INTO keeper.owners(owner) VALUES($1)', [failureOwner]);
+    await query(`INSERT INTO keeper.content_work(owner,source,record_id,source_version,source_at,state)
+      VALUES($1,'document',$2,'obsolete',now(),'pending')`, [failureOwner, staleIds[0]]);
+    const failedRun = await service.runManual(failureOwner, async ({ runId, onLifecycleEvent }) => {
+      const failedBinding = { agentId: 'main', sessionKey: 'failure-fixture', runId };
+      assert.equal((await service.next(failureOwner, failedBinding)).status, 'ready');
+      assert.equal((await service.next(failureOwner, { ...failedBinding, toolCallId: 'another-call' })).status, 'disabled');
+      for (let i = 0; i < 2; i++) {
+        onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'keeper_discovery_complete',
+          toolCallId: `child-${i}`, parentToolCallId: `exec-${i}`,
+          toolFailure: { phase: 'input_validation', reason: 'invalid_keeper_write_input' } });
+        onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: `exec-${i}`,
+          toolFailure: { code: 'internal_error', phase: 'bridge' } });
+      }
+      onLifecycleEvent({ stage: 'tool', code: 'tool_failed', tool: 'exec', toolCallId: 'unrelated',
+        toolFailure: { code: 'internal_error', phase: 'guest' } });
+      return { nativeSubmission: { state: 'terminal' } };
+    });
+    assert.equal(failedRun.status, 'failed');
+    assert.equal(failedRun.completion_outcome, 'failed');
+    assert.equal(failedRun.failures, 3, 'two nested failures and one independent failure are counted once each');
+    assert.equal(failedRun.native_tool_failures.length, 3);
+    assert.equal(failedRun.native_tool_failures[0].reason, 'invalid_keeper_write_input');
+    assert.deepEqual(failedRun.native_tool_failures[0].wrapper, { code: 'internal_error', phase: 'bridge' });
+    assert.equal(failedRun.native_code, 'internal_error');
+    assert.equal(failedRun.native_code_source, 'tool');
+    assert(!JSON.stringify(failedRun.native_tool_failures).includes('child-0'), 'correlation ids are not persisted');
     binding = { ...binding, runId: randomUUID() };
     discoverySettings = { backgroundAI: 'auto' };
     afterSemanticSearch = () => { discoverySettings = { backgroundAI: 'off' }; };
