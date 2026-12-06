@@ -98,7 +98,9 @@ function fixtureDom() {
     clearTimeout: id => timers.delete(id) };
   const read = file => fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'js', 'frost', file), 'utf8');
   function load(file, names) {
-    const source = (read('widgetIcons.js') + '\n' + read('resizeIcon.js') + '\n' + read('dialogWindow.js') + '\n' + read(file)).replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
+    const phoneSource = file === 'callsWidget.js'
+      ? fs.readFileSync(path.join(__dirname, '..', '..', 'public', 'js', 'communication', 'contactsQuality.js'), 'utf8') + '\n' : '';
+    const source = (read('widgetIcons.js') + '\n' + read('resizeIcon.js') + '\n' + read('dialogWindow.js') + '\n' + phoneSource + read(file)).replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
     return new Function(...Object.keys(globals), source + '\nreturn {' + names.join(',') + '};')(...Object.values(globals));
   }
   return { document, globals, timers, load, button: (panel, label) => panel.querySelector(`[aria-label="${label}"]`),

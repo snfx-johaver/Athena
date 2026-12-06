@@ -135,11 +135,10 @@ works as the page or a widget with injected OpenClaw request transport. Lifecycl
 methods invalidate late reads and stop/clear abort pending client requests;
 aborted mutations are uncertain, not rolled back. The table searches every
 loaded contact across provider pages, with phrases, exclusions, field predicates,
-field/account/provider filters and sortable columns. The top toolbar offers
-20, 50, 100, 150 or 200 items per page (default 20), with Previous/Next controls
-and a page indicator below the table. Filtering and sorting apply to all loaded
-contacts before paging; changing filters, page size or sorting returns to page
-one. Refresh clamps a page that no longer exists.
+field/account/provider filters and sortable columns. Filtering and sorting apply
+to all loaded contacts before rendering. The scrollable table renders 50 rows
+initially and appends batches of 50 as the user scrolls; scrolling does not fetch
+another provider page.
 **Advanced sorting** selects primary and secondary fields with independent
 ascending/descending directions, natural numeric ordering and missing values
 last. Column headings remain synchronized with the primary sort.
@@ -155,10 +154,47 @@ or focus it and use Left/Right, to resize. **Columns and layouts** selects visib
 fields, order and pixel widths (48–800); Name and the action controls remain
 available. Apply changes for this view, save up to 20 named layouts, or save the
 current/selected layout as the default. Defaults and named layouts use the
-existing account-scoped, revision-checked PostgreSQL layout store, not shared
-browser storage. Failed/conflicting saves retain the open layout draft and do
+existing revision-checked PostgreSQL layout store under the shared `instance`
+owner, not separate per-user layout rows. Its account-scope token guards against
+sign-in changes. Failed/conflicting saves retain the open layout draft and do
 not claim success. The contact editor uses a native top-layer modal so table
 length, section containers and clipping do not move it outside the viewport.
+
+## Detail card, quality suggestions and Apple review
+
+The read-only detail card keeps the native dialog and Frost window controls.
+It shows initials, name, employment, account/provider badges and clean repeated
+field rows with copy controls. Phones use readable NL formatting; addresses
+offer an external maps link and LinkedIn websites an explicit open link.
+Email/phone quick links use `mailto:`/`tel:`; no message or call starts
+automatically. Empty sections say "Not set"; notes remain plain text.
+Provider-only fields are disclosed under plain-language names.
+
+`contactsQuality.js` is a pure browser analysis of already loaded records,
+not a new contact store or provider scan. The health strip and All contacts /
+Duplicates / Needs attention views expose missing values, phone formatting and
+name/capitalization suggestions. Phone parsing reuses Calls' punctuation stripping
+and international validation; Contacts additionally assumes NL for local numbers.
+Duplicate candidates are blocked by phone/email/surname prefix and grouped
+transitively, with strong, medium or weak evidence labels. These are suggestions,
+not proof of identity or merged people. "Not the same person" saves a bounded
+list of record-key pairs alongside Contacts layouts using the same store/owner;
+transitive grouping cannot override a dismissed pair. The optional Health
+column is off by default. Fix opens the existing editor with a proposed draft,
+never auto-saves.
+
+Apple review appears only with a connected Apple Contacts account. Back up all
+contacts as vCard from iCloud.com first. A unique strong phone/email match to
+Microsoft is Covered only when Apple adds no information; additional values or
+provider-only metadata are Adds information. Weak, unmatched and ambiguous
+records stay Apple only and require manual identity review. Copy to Microsoft
+opens the existing editor after its normal fresh read, adds supported missing
+values within Microsoft cardinality/type limits, appends notes and leaves
+existing birthdays untouched. Uncopyable values remain explicitly reported;
+provider-only metadata cannot be copied by this helper. Covered / Apple only
+selection only selects table records for the existing delete / move flows.
+CSV export is browser-local. Partial/failed loading displays a banner and disables
+review selection, copy and export; loading the view never runs a provider write.
 
 ## Providers and deliberate limits
 

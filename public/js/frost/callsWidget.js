@@ -1,4 +1,5 @@
 import { assistantText } from './identity.js?v=4';
+import { normalisePhone } from '../communication/contactsQuality.js?v=1';
 const EXAMPLES = [
   'Call a restaurant in Hilversum and reserve a table for four tomorrow at 19:00.',
   'Call the garage and ask for the earliest appointment next week.',
@@ -251,8 +252,8 @@ export function createCallsWidget(options = {}) {
               const data = contact.data;
               const name = data?.displayName || [data?.givenName, data?.familyName].filter(Boolean).join(' ') || data?.company || '(Unnamed contact)';
               for (const phone of data?.phones || []) {
-                const number = String(phone.value || '').replace(/[\s().-]/g, '');
-                if (!/^\+[1-9][0-9]{7,14}$/.test(number)) continue;
+                const number = normalisePhone(phone.value, '');
+                if (!number) continue;
                 rows.push({ name, number, label: `${name} · ${phone.label || 'Phone'} · ${number} · ${account.label}` });
               }
             }
