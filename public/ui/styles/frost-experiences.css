@@ -123,7 +123,7 @@
 }
 .frost-forge-column h3 {
   margin: 0 0 8px;
-  font-size: .9em;
+  font-size: max(var(--site-min-font-size), .9em);
 }
 .frost-forge-scoped h3 { color: var(--muted, #a8bed5); }
 .frost-forge-building h3 { color: #58a6ff; }
@@ -150,9 +150,9 @@
   border: 1px solid var(--border, #314862);
   border-radius: 999px;
   color: var(--muted, #a8bed5);
-  font-size: .75em;
+  font-size: max(var(--site-min-font-size), .75em);
 }
-.frost-forge-card-meta { color: var(--muted, #a8bed5); font-size: .8em; }
+.frost-forge-card-meta { color: var(--muted, #a8bed5); font-size: max(var(--site-min-font-size), .8em); }
 .frost-forge-state-icon { display: flex; width: 18px; height: 18px; color: var(--accent, #69b9ff); }
 .frost-forge-status-scoped { color: var(--muted, #a8bed5); }
 .frost-forge-status-building { color: #58a6ff; }

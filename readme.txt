@@ -1740,8 +1740,11 @@ snfx-online/
     agentFabric.js            Durable agent task lifecycle and normalized events
     nativeAgentMode.js        Disabled native Agent identity and admission boundary
     frostExperience.js       Bounded Chat, Agent and native Code work-context envelopes
-    codeModelPolicy.js       Deterministic native Auto Code model selection
-    codeWorkspace.js         Revision-checked native project files and bounded previews
+    codeWorkspace.js         Native Quick project changes and diff bridge
+    forgeBoard.js            Read-only Forge issue, PR, CI and health evidence
+    forgeDelivery.js         Forge issue draft validation and approval constants
+    forgeReadiness.js        Evidence-based Forge Gateway readiness
+    forgeSettings.js         Forge repository, model and timeout settings
     markdownWorkspace.js      Native bounded Markdown browsing and revision-checked saves
     mediaWidgets.js           Authenticated native Sonos and Spotify widget bridge
     nativeBrowser.js          Owner-bound native Browser dashboard UI transport
@@ -2069,10 +2072,11 @@ snfx-online/
     native-execution-details.js Exact-run activity, bounded redaction and lazy silent UI
     native-conversations.js   Native session mapping, history, archive and selected-agent controls
     frost-experience-context.js Experience and bounded native work-context isolation
-    frost-experiences.cjs     Project drafts, native activity and request-envelope contracts
+    frost-experiences.cjs     Forge board, native activity and request-envelope contracts
     frost-experiences-browser.cjs Disposable real-browser project editor and preview acceptance
-    code-model-policy.js     Deterministic native model inventory ranking
-    code-workspace.js        Native project containment, revision saves and bounded preview controls
+    forge-board.js           Forge board mapping and health evidence
+    forge-settings.js        Forge settings defaults and readiness evidence
+    code-workspace.js        Native Quick project diff controls
     native-reply-media.js     Native media delivery, persistence, downloads and rejecting controls
     openclaw-runtime-patches.js Generic native patch and transactional preflight controls
     openclaw-tool-replay.cjs Native terminal argument decoding and wrapper controls

@@ -1172,7 +1172,8 @@ async function httpTurnFixture(options = {}) {
     assert.strictEqual(calls.some(call => call.method === 'tools.initialize'), false,
       'a no-tool routing decision must not initialize private domain connectors');
     assert.strictEqual(scenario.agentParams.expectedExistingSessionId, owner.sessionId);
-    assert.match(scenario.agentParams.extraSystemPrompt, /routing operation has no tools/);
+    assert.match(scenario.agentParams.extraSystemPrompt,
+      /This operation has no tools\. Only supplied handoff grants may be selected in the execution receipt\./);
     assert.doesNotMatch(scenario.agentParams.extraSystemPrompt, /"exec"|"web_search"/);
     assert.match(scenario.agentParams.message, /do not call tools/i);
   });
