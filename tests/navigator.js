@@ -848,6 +848,13 @@ test('day map selection uses supplied geometry, preserves uncertain status and s
   assert.equal(lines.at(-1).strokeColor, '#8396a5');
   assert.equal(lines.at(-1).strokeOpacity, .3);
   assert.equal(f.routes(), 1, 'map preview must not recalculate anything');
+  const previousLines = lines.length, previousMarkers = markers.length;
+  const parked = { id: 'vehicle', name: 'Vehicle', coordinates: { latitude: 52, longitude: 5 } };
+  map.update(null, [parked], { history: [{ latitude: 52, longitude: 5 }] });
+  assert.equal(lines.length, previousLines, 'One recorded history point must not produce a line');
+  assert.equal(markers.length, previousMarkers + 1, 'The vehicle marker remains visible');
+  map.update(null, [parked], { history: [{ latitude: 52, longitude: 5 }, { latitude: 52.1, longitude: 5.1 }] });
+  assert.equal(lines.length, previousLines + 1, 'Two recorded points produce a history line');
   map.destroy();
   assert.ok(lines.every(line => line.map === null) && markers.every(marker => marker.map === null));
 });

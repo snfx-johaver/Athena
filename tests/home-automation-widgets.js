@@ -351,6 +351,90 @@ check('unchanged parked vehicle readings remain current, but stale sources and s
   assert.doesNotMatch(widgets.renderCar(data), /--ha-charge:60%/);
 });
 
+check('opt-in car profile uses two current images and six inline pages without extra command tiles', () => {
+  const attributes = { vehicleId: 'v', vehicleLabel: 'Vehicle', cardProfile: 'vehicle_card_v1' };
+  const item = (id, kind, slot, state, controls = []) => capability(id, kind, state, {
+    attributes: { ...attributes, cardSlot: slot }, controls,
+  });
+  const data = snapshot([
+    item('lock', 'vehicle.lock', 'lock', 'locked', [{ action: 'lock', parameters: {} }, { action: 'unlock', parameters: {} }]),
+    item('soc', 'vehicle.reading', 'battery_soc', 55),
+    item('target', 'vehicle.number', 'charge_target', 80, [{ action: 'set_value', parameters: { value: { type: 'number', min: 50, max: 100, step: 5 } } }]),
+    item('mode', 'vehicle.select', 'charge_mode_select', 'manual', [{ action: 'select_option', parameters: { option: { type: 'string', options: ['manual', 'timed'] } } }]),
+    item('charge', 'vehicle.reading', 'charge_state', 'charging'),
+    item('climate-entity', 'vehicle.climate', 'climate_entity', 'heat'),
+    item('climate-state', 'vehicle.reading', 'climate_state', 'on'),
+    item('commands', 'vehicle.command', 'commands', null, [{ action: 'stop_charger', parameters: {} }]),
+    ...[0, 1].map(index => capability('picture' + index, 'vehicle.image', null,
+      { attributes: { ...attributes, pictureIndex: index } })),
+  ]);
+  const html = widgets.renderCar(data, { stopChargingConfirmation: 'Stop this charge?' });
+  assert.equal((html.match(/data-ha-card-open=/g) || []).length, 6);
+  assert.equal((html.match(/data-ha-card-page=/g) || []).length, 6);
+  assert.equal((html.match(/data-ha-image="/g) || []).length, 2);
+  assert.match(html, /vehicle-images\/picture0\?revision=exposure-1&amp;observed=/);
+  const firstUrl = html.match(/src="([^"]*vehicle-images\/picture0[^"]*)"/)[1];
+  data.capabilities.find(value => value.id === 'picture0').observedAt = new Date(now - 1000).toISOString();
+  const updated = widgets.renderCar(data, { stopChargingConfirmation: 'Stop this charge?' });
+  const secondUrl = updated.match(/src="([^"]*vehicle-images\/picture0[^"]*)"/)[1];
+  assert.notEqual(firstUrl, secondUrl, 'A new observation changes the image fetch identity without changing revision or capability ID');
+  assert.match(updated, /data-ha-image="1"/, 'The static slide keeps its stable identity');
+  assert.match(html, /data-ha-confirm="Stop this charge\?"/);
+  assert.doesNotMatch(html, /data-ha-confirm="Stop this charge\?" disabled/);
+  assert.match(html, /data-ha-action="set_value"/);
+  assert.match(html, /data-ha-action="select_option"/);
+  assert.match(html, /title="Charge target 80%"/);
+  assert.match(html, /<dt>Climatisation<\/dt><dd>Heat<\/dd>/);
+  assert.match(html, /<dt>Climate state<\/dt><dd>on<\/dd>/);
+  assert.doesNotMatch(html, /data-ha-capability="climate-entity"/);
+  assert.match(widgets.cardMoreInfo(data.capabilities[0], data.revision), /data-ha-action="unlock"/);
+  assert.doesNotMatch(html.slice(0, html.indexOf('data-ha-card-page=')), /data-ha-action="stop_charger"/);
+  data.capabilities.find(value => value.id === 'picture0').observedAt = null;
+  data.capabilities.find(value => value.id === 'picture1').observedAt = null;
+  assert.match(widgets.renderCar(data), /Image unavailable/);
+  assert.match(widgets.renderCar(data), /vehicle-images\/picture1\?revision=exposure-1&amp;observed=static/);
+  const unavailable = widgets.cardMoreInfo({ ...data.capabilities[0], state: 'unknown' }, data.revision);
+  assert.match(unavailable, /data-ha-action="unlock"[^>]* disabled/);
+});
+
+check('profile slots give Companion readings semantic icons and states, and charging animates only from charge state', () => {
+  const attributes = { vehicleId: 'v', vehicleLabel: 'Vehicle', cardProfile: 'vehicle_card_v1' };
+  const item = (id, kind, state, extra = {}) => capability(id, kind, state, {
+    label: 'Unrelated label', attributes: { ...attributes, cardSlot: id }, ...extra,
+  });
+  const data = snapshot([
+    item('mileage', 'vehicle.reading', '123', { unit: 'km' }),
+    item('movement', 'vehicle.reading', 'on'), item('lock', 'vehicle.lock', 'locked'),
+    item('charging', 'vehicle.switch', 'off'), item('charge_remaining', 'vehicle.reading', '30', { unit: 'min' }),
+    item('opening_doors', 'vehicle.reading', 'on'), item('opening_windows', 'vehicle.reading', 'off'),
+    item('opening_trunk', 'vehicle.reading', 'on'), item('opening_hood', 'vehicle.reading', 'off'),
+    item('battery_soc', 'vehicle.reading', '55'), item('charge_state', 'vehicle.reading', 'charging'),
+  ]);
+  let html = widgets.renderCar(data);
+  for (const [id, icon, value] of [
+    ['mileage', 'mileage', '123 km'], ['movement', 'movement', 'Moving'], ['lock', 'lock', 'Locked'],
+    ['charging', 'charging', 'Not charging'], ['charge_remaining', 'time', '30 min'],
+    ['opening_doors', 'openings', 'Open'], ['opening_windows', 'window', 'Closed'],
+    ['opening_trunk', 'openings', 'Open'], ['opening_hood', 'openings', 'Closed'],
+  ]) {
+    const indicator = html.match(new RegExp(`<button type="button" class="frost-ha-card-indicator" data-ha-detail="${id}">([\\s\\S]*?)</button>`));
+    assert.ok(indicator, `${id} indicator exists`);
+    assert.match(indicator[1], new RegExp(`data-icon="${icon}"`));
+    assert.match(indicator[1], new RegExp(`<strong>${value}</strong>`));
+  }
+  assert.match(html, /frost-ha-card-battery is-charging"><svg[^>]*data-icon="battery"/);
+  const charge = data.capabilities.find(value => value.id === 'charge_state');
+  for (const state of ['off', 'unknown', 'unavailable', 'Charging']) {
+    charge.state = state;
+    html = widgets.renderCar(data);
+    assert.match(html, /frost-ha-card-battery"><svg[^>]*data-icon="battery"/);
+    assert.doesNotMatch(html, /frost-ha-card-battery is-charging/);
+  }
+  charge.state = 'charging';
+  charge.available = false;
+  assert.doesNotMatch(widgets.renderCar(data), /frost-ha-card-battery is-charging/);
+});
+
 async function checkControls() {
   const listeners = new Map(), feedback = { textContent: '' }, errors = [], actions = [];
   const root = {
@@ -404,6 +488,36 @@ async function checkControls() {
   missingConfirmation();
   checks++;
   console.log('  passed: delegated controls carry explicit revision and parameter shape; errors remain visible; cleanup removes handlers');
+}
+async function checkProfileControls() {
+  const listeners = new Map(), actions = [];
+  let feedback = { textContent: '' }, allow = false, rejectPending;
+  const root = {
+    addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name),
+    querySelector: () => feedback, querySelectorAll: () => [], contains: () => true,
+  };
+  const cleanup = widgets.bind(root, {
+    confirm: () => allow,
+    onAction: input => { actions.push(input); return new Promise((_resolve, reject) => { rejectPending = reject; }); },
+  });
+  const button = {
+    dataset: { haCapability: 'cmd', haAction: 'stop_charger', haRevision: 'rev', haConfirm: 'Stop?' },
+    disabled: false, isConnected: true, matches: () => false, hasAttribute: () => false,
+  };
+  button.closest = () => button;
+  await listeners.get('click')({ type: 'click', target: button, preventDefault() {} });
+  assert.equal(actions.length, 0, 'Cancelling confirmation must not dispatch');
+  allow = true;
+  const pending = listeners.get('click')({ type: 'click', target: button, preventDefault() {} });
+  assert.equal(actions.length, 1);
+  assert.deepEqual(actions[0].parameters, {});
+  feedback = { textContent: '' };
+  rejectPending(new Error('Native rejection'));
+  await pending;
+  assert.equal(feedback.textContent, 'Native rejection', 'A late rejection remains visible after a refresh');
+  cleanup();
+  checks++;
+  console.log('  passed: confirmation and late native rejection remain visible');
 }
 async function checkMap() {
   const listeners = new Map(), feedback = { textContent: '' }, calls = [];
@@ -477,16 +591,78 @@ async function checkMap() {
   checks++;
   console.log('  passed: automatic authorized map load, visible failure/retry, live-location update and teardown; no journey data is shared');
 }
+async function checkProfileHistory() {
+  const listeners = new Map(), updates = [], errors = [], feedback = { textContent: '' };
+  const host = { replaceChildren() {} };
+  const target = { dataset: { haMap: 'position', haRevision: 'rev', mapInstance: 'main', mapProfile: 'true',
+    mapHistory: 'true', latitude: '52', longitude: '5', mapZoom: '15', mapInteraction: 'true' },
+  matches: () => false, disabled: false, hidden: true, isConnected: true,
+  parentElement: { querySelector: selector => selector === '.frost-ha-map' ? host : null } };
+  target.closest = () => target;
+  const root = { ownerDocument: {}, contains: () => true,
+    addEventListener: (name, fn) => listeners.set(name, fn), removeEventListener: name => listeners.delete(name),
+    querySelector: () => feedback, querySelectorAll: selector => selector === '[data-ha-map]' ? [target] : [] };
+  let history = [{ latitude: 52, longitude: 5 }, { latitude: 52.1, longitude: 5.1 }];
+  const cleanup = widgets.bind(root, {
+    getMapConfiguration: async () => ({ provider: 'google', configured: true, browserKey: 'fixture' }),
+    getVehicleHistory: async (id, revision) => { assert.equal(id, 'position'); assert.equal(revision, 'rev'); return { samples: history }; },
+    loadMapModule: async () => ({ createNavigatorMap: async () => ({
+      update: (...args) => updates.push(args), destroy() {},
+    }) }),
+    onError: error => errors.push(error.message),
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(updates.at(-1)[0], null, 'History must not be a Navigator journey');
+  assert.deepEqual(updates.at(-1)[2].history, history);
+  cleanup();
+  history = [{ latitude: 52, longitude: 5 }];
+  const parked = widgets.bind(root, {
+    getMapConfiguration: async () => ({ provider: 'google', configured: true, browserKey: 'fixture' }),
+    getVehicleHistory: async () => ({ samples: history }),
+    loadMapModule: async () => ({ createNavigatorMap: async () => ({ update: (...args) => updates.push(args), destroy() {} }) }),
+    onError: error => errors.push(error.message),
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(updates.at(-1)[2].history, history, 'A recorded parked baseline is retained without inventing a second point');
+  assert.equal(target.hidden, true);
+  assert.equal(feedback.textContent, '');
+  parked();
+  history = [];
+  const failed = widgets.bind(root, {
+    getMapConfiguration: async () => ({ provider: 'google', configured: true, browserKey: 'fixture' }),
+    getVehicleHistory: async () => ({ samples: history }),
+    loadMapModule: async () => ({ createNavigatorMap: async () => ({ update: (...args) => updates.push(args), destroy() {} }) }),
+    onError: error => errors.push(error.message),
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(feedback.textContent, /Vehicle location history is unavailable/);
+  assert.equal(target.hidden, false, 'Missing history exposes a retry');
+  assert.equal(updates.at(-1)[2], undefined, 'Missing history never fabricates a path');
+  failed();
+  const rejected = widgets.bind(root, {
+    getMapConfiguration: async () => ({ provider: 'google', configured: true, browserKey: 'fixture' }),
+    getVehicleHistory: async () => { throw new Error('Recorder history unavailable'); },
+    loadMapModule: async () => ({ createNavigatorMap: async () => ({ update: (...args) => updates.push(args), destroy() {} }) }),
+    onError: error => errors.push(error.message),
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(feedback.textContent, /Recorder history unavailable/);
+  assert.equal(target.hidden, false);
+  rejected();
+  checks++;
+  console.log('  passed: opted-in history preserves parked baselines and reports missing data');
+}
 async function checkCarBrowsing() {
   const listeners = new Map();
   const dots = [0, 1].map(index => ({ dataset: { haImageIndex: String(index) }, pressed: false,
     setAttribute(_name, value) { this.pressed = value === 'true'; } }));
   let imageIds = ['front', 'side'];
   const makeTrack = () => {
-    const images = imageIds.map(id => ({ dataset: { haImage: id } }));
+    const images = imageIds.map(id => ({ dataset: { haImage: id }, style: {}, firstElementChild: { style: {} } }));
     return {
     dataset: { haImageTrack: 'car' }, clientWidth: 300, scrollLeft: 0,
     querySelectorAll: selector => selector === '[data-ha-image]' ? images : [],
+    hasAttribute: name => name === 'data-ha-fade',
     closest: () => ({ querySelectorAll: () => dots }),
     matches: selector => selector === '[data-ha-image-track]',
     setPointerCapture() {}, hasPointerCapture: () => false,
@@ -514,6 +690,9 @@ async function checkCarBrowsing() {
   listeners.get('pointerup')({ ...event, type: 'pointerup' });
   assert.equal(track.scrollLeft, 300, 'Mouse swipe snaps to the second image');
   assert.equal(dots[1].pressed, true);
+  assert.equal(track.querySelectorAll('[data-ha-image]')[0].firstElementChild.style.transform, 'translateX(300px)');
+  assert.equal(track.querySelectorAll('[data-ha-image]')[0].style.transform, undefined,
+    'Fade must not transform scroll-snap targets');
   listeners.get('keydown')({ target, key: 'Home', preventDefault() {} });
   assert.equal(track.scrollLeft, 0);
   listeners.get('keydown')({ target, key: 'ArrowRight', preventDefault() {} });
@@ -529,7 +708,7 @@ async function checkCarBrowsing() {
   checks++;
   console.log('  passed: car image drag, keyboard navigation, dots and image/openings state survive refresh');
 }
-checkControls().then(checkMap).then(checkCarBrowsing).then(() => console.log(`${checks} native Home Automation widget checks passed.`)).catch(error => {
+checkControls().then(checkProfileControls).then(checkMap).then(checkProfileHistory).then(checkCarBrowsing).then(() => console.log(`${checks} native Home Automation widget checks passed.`)).catch(error => {
   console.error(error);
   process.exitCode = 1;
 });

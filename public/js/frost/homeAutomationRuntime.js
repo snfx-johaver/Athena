@@ -1,6 +1,6 @@
 import './homeAutomationConfig.js?v=2';
 import './homeSecurityModel.js?v=3';
-import './homeAutomationWidgets.js?v=8';
+import './homeAutomationWidgets.js?v=10';
 import { mountControlWidget } from './controlWidgets.js?v=18';
 import { widgetIcon } from './widgetIcons.js?v=6';
 import { enhanceFrostDialog } from './dialogWindow.js?v=3';
@@ -83,6 +83,17 @@ export function createHomeAutomationSource({ fetcher = (...args) => fetch(...arg
     },
     refresh,
     snapshot: () => snapshot,
+    async history(capabilityId, revision) {
+      const request = new AbortController();
+      const deadline = setTimeout(() => request.abort(), 20000);
+      try {
+        const response = await fetcher('/api/frost/home-automation/vehicle-history/' + encodeURIComponent(capabilityId)
+          + '?revision=' + encodeURIComponent(revision), { cache: 'no-store', signal: request.signal });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.message || result.error || 'Vehicle location history unavailable.');
+        return result;
+      } finally { clearTimeout(deadline); }
+    },
     async action(input) {
       const request = new AbortController();
       const deadline = setTimeout(() => request.abort(), 20000);
@@ -331,11 +342,12 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
   const detailBody = doc.createElement('div');
   const detailWindow = enhanceFrostDialog(detail, { title: 'Vehicle details', content: detailBody,
     close: () => detail.close(), document: doc });
-  detail.addEventListener('close', () => detail.remove());
+  detail.addEventListener('close', () => { unbindDetail?.(); unbindDetail = null; detail.remove(); });
   element.append(heading, refresh, status, body);
   let config = {};
   let unsubscribe;
   let unbind;
+  let unbindDetail;
   let legacy;
   let legacyController;
   let latest;
@@ -355,16 +367,41 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
       && latest.groups.vehicles.includes(item.id));
     if (!capability) {
       if (detail.open) detail.close();
-      detailBody.replaceChildren();
+      unbindDetail?.(); unbindDetail = null; detailBody.replaceChildren();
       detailTarget = null;
       if (open) status.textContent = 'Capability details are unavailable.';
       return;
     }
     detailTarget = target;
-    detailBody.replaceChildren();
     const vehicle = api().vehicleModels(latest).find(item => item.capabilities.some(source => source.id === capability.id));
     const sources = api().vehicleCapabilities(vehicle);
-    detailWindow.setTitle(sources.find(item => item.id === capability.id).label);
+    const selected = sources.find(item => item.id === capability.id);
+    detailWindow.setTitle(target.map ? 'Location' : selected.label);
+    if (selected.attributes?.cardProfile === 'vehicle_card_v1') {
+      const html = target.map ? api().cardMapDetails({ ...vehicle, capabilities: sources }, latest.revision)
+        : api().cardMoreInfo(selected, latest.revision);
+      if (open && !detail.open) { doc.body.append(detail); detailWindow.show(); }
+      if (unbindDetail?.render) unbindDetail.render(html);
+      else {
+        detailBody.innerHTML = html;
+        unbindDetail = api().bind(detailBody, {
+          onAction: async input => {
+            status.textContent = 'Applying device action...';
+            try {
+              const result = await source.action(input);
+              status.textContent = 'Device action accepted. Waiting for confirmed device state.';
+              return result;
+            } catch (failure) { status.textContent = failure.message; throw failure; }
+          },
+          getMapConfiguration: homeAutomationMapConfiguration,
+          getVehicleHistory: (id, revision) => source.history(id, revision),
+          onError: failure => { status.textContent = failure.message || String(failure); },
+        });
+      }
+      return;
+    }
+    unbindDetail?.(); unbindDetail = null;
+    detailBody.replaceChildren();
     const related = target.section ? sources.filter(item => !['vehicle.image', 'vehicle.button'].includes(item.kind)
       && api().vehicleDetailSection(item) === target.section) : sources.filter(item => item.id === capability.id);
     for (const item of related) {
@@ -423,6 +460,7 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
         showDetails(target);
       },
       getMapConfiguration: homeAutomationMapConfiguration,
+      getVehicleHistory: (id, revision) => source.history(id, revision),
       onError: failure => { status.textContent = failure.message || String(failure); },
     });
   }
@@ -449,7 +487,7 @@ export function createHomeAutomationDomainWidget(kind, { source, onNavigate = ()
       });
     },
     stop() { active = false; unsubscribe?.(); unsubscribe = null; unbind?.(); unbind = null; stopLegacy();
-      if (detail.open) detail.close(); detail.remove(); detailBody.replaceChildren(); detailTarget = null; },
+      if (detail.open) detail.close(); unbindDetail?.(); unbindDetail = null; detail.remove(); detailBody.replaceChildren(); detailTarget = null; },
     clear() { this.stop(); latest = null; error = ''; body.replaceChildren(); },
   };
 }

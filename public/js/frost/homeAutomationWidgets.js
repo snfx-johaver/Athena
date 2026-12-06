@@ -28,7 +28,7 @@
     car: { preset: 'compact', vehicleId: '', indicatorItems: [], rangeItems: [], images: [], buttons: [],
       showHeader: true, mapHeight: 180, mapZoom: 14, enablePopup: true, showHomeDistance: true,
       imageFit: 'contain', imageHeight: 180, rangeLayout: 'row', buttonColumns: 3,
-      showMapAddress: true, trackerId: '', disableMapInteraction: false },
+      showMapAddress: true, trackerId: '', disableMapInteraction: false, stopChargingConfirmation: 'Stop charging?' },
   };
   const field = (key, label, type, panel, extra = {}) => ({ key, label, type, panel, ...extra });
   const fields = {
@@ -66,6 +66,7 @@
       field('buttonColumns', 'Button columns', 'number', 'Buttons', { min: 1, max: 6, step: 1 }),
       field('showMapAddress', 'Show location name', 'checkbox', 'Map'),
       field('disableMapInteraction', 'Disable map interaction', 'checkbox', 'Map'),
+      field('stopChargingConfirmation', 'Stop charging confirmation', 'text', 'Buttons'),
     ],
   };
 
@@ -184,6 +185,8 @@
     if (kind === 'car') {
       for (const key of ['indicatorItems', 'rangeItems', 'images', 'buttons']) result[key] = items(result[key], key);
       if (typeof result.vehicleId !== 'string') throw new Error('Invalid vehicle selection.');
+      if (typeof result.stopChargingConfirmation !== 'string' || !result.stopChargingConfirmation.trim()
+          || result.stopChargingConfirmation.length > 200) throw new Error('Invalid stop charging confirmation.');
       if (!Number.isInteger(result.mapZoom)) throw new Error('Map zoom must be an integer.');
       for (const item of [...result.indicatorItems, ...result.rangeItems]) {
         if (item.presentation !== undefined && !['state', 'badge', 'bar'].includes(item.presentation)) throw new Error('Invalid indicator presentation.');
@@ -498,6 +501,16 @@
       ? { ...item, label: text(item.label).slice(prefix.length).trim() } : item);
   }
   function vehicleIcon(capability) {
+    if (capability.attributes?.cardProfile === 'vehicle_card_v1') {
+      const icons = {
+        mileage: 'mileage', movement: 'movement', lock: 'lock', charging: 'charging',
+        charge_remaining: 'time', opening_doors: 'openings', opening_windows: 'window',
+        opening_trunk: 'openings', opening_hood: 'openings',
+        door_front_left: 'openings', door_front_right: 'openings', door_rear_left: 'openings', door_rear_right: 'openings',
+        window_front_left: 'window', window_front_right: 'window', window_rear_left: 'window', window_rear_right: 'window',
+      };
+      if (icons[capability.attributes.cardSlot]) return icons[capability.attributes.cardSlot];
+    }
     const explicit = text(capability.icon || capability.attributes?.icon);
     if (explicit) return explicit;
     if (role(capability) === 'vehicle.openings') {
@@ -524,11 +537,25 @@
   }
   function vehicleValue(capability) {
     if (health(capability)) return displayValue(capability);
+    if (capability.attributes?.cardProfile === 'vehicle_card_v1') {
+      const slot = capability.attributes.cardSlot;
+      const slots = {
+        movement: { on: 'Moving', off: 'Not moving' },
+        charging: { on: 'Charging', off: 'Not charging' },
+        opening_doors: { on: 'Open', off: 'Closed' }, opening_windows: { on: 'Open', off: 'Closed' },
+        opening_trunk: { on: 'Open', off: 'Closed' }, opening_hood: { on: 'Open', off: 'Closed' },
+        door_front_left: { on: 'Open', off: 'Closed' }, door_front_right: { on: 'Open', off: 'Closed' },
+        door_rear_left: { on: 'Open', off: 'Closed' }, door_rear_right: { on: 'Open', off: 'Closed' },
+        window_front_left: { on: 'Open', off: 'Closed' }, window_front_right: { on: 'Open', off: 'Closed' },
+        window_rear_left: { on: 'Open', off: 'Closed' }, window_rear_right: { on: 'Open', off: 'Closed' },
+      };
+      if (slots[slot]?.[capability.state]) return slots[slot][capability.state];
+    }
     const labels = {
       'vehicle.movement': { on: 'Moving', off: 'Not moving' },
       'vehicle.charging': { on: 'Charging', off: 'Not charging' },
       'vehicle.openings': { on: 'Open', off: 'Closed' },
-      'vehicle.lock_state': { locked: 'Locked', unlocked: 'Unlocked' },
+      'vehicle.lock_state': { locked: 'Locked', unlocked: 'Unlocked' }, 'vehicle.lock': { locked: 'Locked', unlocked: 'Unlocked' },
       'vehicle.climate': { heat_cool: 'Heat/Cool', heat: 'Heat', cool: 'Cool', off: 'Off' },
     };
     return labels[role(capability)]?.[capability.state] || displayValue(capability);
@@ -598,7 +625,7 @@
     const map = location.mapUrl ? `<img class="frost-ha-map-image" src="${escape(location.mapUrl)}" alt="${escape(location.label)}" referrerpolicy="no-referrer">`
       : `<div class="frost-ha-location-grid"><span class="frost-ha-location-pin" aria-hidden="true"></span><span>Loading map...</span></div>`;
     const details = `<dl class="frost-ha-readings">${config.showMapAddress ? `<div><dt>Location</dt><dd>${escape(location.label)}</dd></div>` : ''}<div><dt>Coordinates</dt><dd>${location.latitude.toFixed(5)}, ${location.longitude.toFixed(5)}</dd></div>${config.showHomeDistance && location.homeDistanceKm !== undefined ? `<div><dt>Distance from home</dt><dd>${Number(location.homeDistanceKm.toFixed(2))} km</dd></div>` : ''}</dl>`;
-    return `<div class="frost-ha-map" style="height:${config.mapHeight}px" data-zoom="${config.mapZoom}">${map}</div>${!location.mapUrl ? `<button type="button" class="frost-ha-button frost-ha-map-load" data-ha-map="${escape(capability.id)}" data-latitude="${location.latitude}" data-longitude="${location.longitude}" data-map-zoom="${config.mapZoom}" data-map-interaction="${!config.disableMapInteraction}" data-map-label="${escape(vehicle.label)}" hidden>Retry map</button>` : ''}${config.enablePopup ? `<details><summary>Location details</summary>${details}</details>` : `<p>${escape(location.label)}</p>`}`;
+    return `<div class="frost-ha-map" style="height:${config.mapHeight}px" data-zoom="${config.mapZoom}">${map}</div>${!location.mapUrl ? `<button type="button" class="frost-ha-button frost-ha-map-load" data-ha-map="${escape(capability.id)}" data-latitude="${location.latitude}" data-longitude="${location.longitude}" data-map-zoom="${config.mapZoom}" data-map-interaction="${!config.disableMapInteraction}" data-map-label="${escape(vehicle.label)}"${config.profileHistory ? ` data-map-profile="true" data-map-history="${capability.attributes?.historyEnabled === true}" data-map-instance="${escape(config.mapInstance || 'main')}" data-ha-revision="${escape(config.revision)}"` : ''} hidden>Retry map</button>` : ''}${config.enablePopup ? `<details><summary>Location details</summary>${details}</details>` : `<p${config.profileHistory ? ' data-ha-map-zone' : ''}>${escape(location.label)}</p>`}${config.profileHistory && capability.attributes?.historyEnabled !== true ? empty('Location history is not exposed.') : ''}`;
   }
   function vehicleRange(capabilities, config) {
     if (config.preset !== 'compact' || config.rangeItems.length) {
@@ -653,11 +680,151 @@
       return `<button type="button" disabled>${escape(item.label || 'Unavailable action')}</button>`;
     }).join('');
   }
+  const cardPages = [
+    ['charging', 'Charging', 'charging'], ['climate', 'Climate', 'climate'],
+    ['locks', 'Locks & openings', 'lock'], ['heating', 'Heating', 'heating'],
+    ['location', 'Location & refresh', 'location'], ['details', 'Vehicle details', 'mileage'],
+  ];
+  function cardSlot(vehicle, slot) {
+    const matches = vehicle.capabilities.filter(item => item.attributes?.cardProfile === 'vehicle_card_v1'
+      && item.attributes.cardSlot === slot);
+    return matches.length === 1 ? matches[0] : null;
+  }
+  function cardReading(vehicle, slot, label, revision, editable = false) {
+    const item = cardSlot(vehicle, slot);
+    if (!item) return `<div><dt>${escape(label)}</dt><dd>Not exposed</dd></div>`;
+    const disabled = Boolean(health(item));
+    let control = '';
+    const number = supported(item, 'set_value')?.parameters?.value;
+    const select = supported(item, 'select_option')?.parameters?.option;
+    if (editable && number?.type === 'number' && [number.min, number.max, number.step].every(finite)
+        && number.step > 0 && number.min <= number.max) {
+      control = `<input type="number" min="${number.min}" max="${number.max}" step="${number.step}" value="${escape(item.state)}" ${controlData(item, 'set_value', revision)}${disabled ? ' disabled' : ''} aria-label="${escape(label)}">`;
+    } else if (editable && select?.type === 'string' && Array.isArray(select.options)
+        && select.options.length <= 200 && select.options.every(option => typeof option === 'string')) {
+      control = `<select ${controlData(item, 'select_option', revision)}${disabled ? ' disabled' : ''} aria-label="${escape(label)}">${select.options.map(option => `<option value="${escape(option)}"${option === item.state ? ' selected' : ''}>${escape(option)}</option>`).join('')}</select>`;
+    } else if (editable && item.kind === 'vehicle.switch') {
+      const action = item.state === 'on' ? 'turn_off' : 'turn_on';
+      control = actionButton(item, action, item.state === 'on' ? 'Turn off' : 'Turn on', revision,
+        disabled || !['on', 'off'].includes(item.state));
+    }
+    return `<div><dt>${escape(label)}</dt><dd>${escape(vehicleValue(item))}</dd>${control}</div>`;
+  }
+  function cardCommand(vehicle, action, label, revision, confirmation) {
+    if (action === 'refresh_vehicle_data') {
+      const button = cardSlot(vehicle, 'refresh_vehicle_data');
+      if (button) return actionButton(button, 'press', label, revision, Boolean(health(button)));
+    }
+    const commands = vehicle.capabilities.filter(item => item.attributes?.cardProfile === 'vehicle_card_v1'
+      && item.kind === 'vehicle.command' && item.attributes.cardSlot === 'commands' && supported(item, action));
+    if (commands.length !== 1) return `<button type="button" disabled title="Action not exposed">${escape(label)}</button>`;
+    const item = commands[0];
+    return `<button type="button" class="frost-ha-button" ${controlData(item, action, revision)}${confirmation ? ` data-ha-confirm="${escape(confirmation)}"` : ''}${health(item) ? ' disabled' : ''}>${escape(label)}</button>`;
+  }
+  function cardIndicator(vehicle, slot, label) {
+    const item = cardSlot(vehicle, slot);
+    if (!item) return `<div class="frost-ha-card-indicator">${escape(label)}<strong>Not exposed</strong></div>`;
+    return `<button type="button" class="frost-ha-card-indicator" data-ha-detail="${escape(item.id)}">${iconHtml(vehicleIcon(item))}<span>${escape(label)}<strong>${escape(vehicleValue(item))}</strong></span></button>`;
+  }
+  function cardMoreInfo(item, revision) {
+    const controls = ['vehicle.lock_state', 'vehicle.lock'].includes(item.kind)
+      ? `<div class="frost-ha-card-commands">${actionButton(item, 'lock', 'Lock', revision, Boolean(health(item)))}${actionButton(item, 'unlock', 'Unlock', revision, Boolean(health(item)))}</div>`
+      : '';
+    return `<section class="frost-ha-widget frost-ha-card-detail"><h3>${escape(item.label)}</h3><p>${escape(vehicleValue(item))}</p>${controls}<p class="frost-ha-feedback" role="status" aria-live="polite"></p></section>`;
+  }
+  function cardMapDetails(vehicle, revision) {
+    const location = cardSlot(vehicle, 'location');
+    const content = location ? vehicleMap(vehicle, { trackerId: location.id, mapZoom: 15, mapHeight: 300,
+      enablePopup: false, showHomeDistance: false, disableMapInteraction: false, showMapAddress: true,
+      profileHistory: true, mapInstance: 'dialog', revision }) : empty('Location not exposed.');
+    return `<section class="frost-ha-widget frost-ha-profile-map-dialog">${content}<p class="frost-ha-feedback" role="status" aria-live="polite"></p></section>`;
+  }
+  function cardImages(vehicle, revision) {
+    const figures = [0, 1].map(index => {
+      const matches = vehicle.capabilities.filter(item => item.kind === 'vehicle.image'
+        && item.attributes?.cardProfile === 'vehicle_card_v1' && item.attributes.pictureIndex === index);
+      const item = matches.length === 1 ? matches[0] : null;
+      const valid = item && (index === 1 && item.observedAt === null
+        ? item.available && item.attributes?.stale !== true : !health(item));
+      const image = valid ? `<img src="/api/frost/home-automation/vehicle-images/${encodeURIComponent(item.id)}?revision=${encodeURIComponent(revision)}&amp;observed=${encodeURIComponent(item.observedAt || 'static')}" alt="${escape(item.label)}" loading="lazy" draggable="false" referrerpolicy="no-referrer" style="height:180px;object-fit:contain">` : empty('Image unavailable.');
+      return `<figure class="frost-ha-vehicle-image" data-ha-image="${index}">${image}</figure>`;
+    });
+    return `<div class="frost-ha-image-carousel"><div class="frost-ha-image-track" data-ha-image-track="${escape(vehicle.id)}" data-ha-fade tabindex="0" role="group" aria-label="Vehicle pictures">${figures.join('')}</div><div class="frost-ha-image-controls">${figures.map((_, index) => `<button type="button" class="frost-ha-image-dot" data-ha-image-index="${index}" aria-label="Vehicle picture ${index + 1}" aria-pressed="${index === 0}"></button>`).join('')}</div></div>`;
+  }
+  function cardRange(vehicle) {
+    const battery = cardSlot(vehicle, 'battery_soc'), range = cardSlot(vehicle, 'range'), target = cardSlot(vehicle, 'charge_target');
+    const charging = cardSlot(vehicle, 'charge_state');
+    const charge = numeric(battery?.state), goal = numeric(target?.state);
+    const valid = !health(battery) && charge !== undefined && charge >= 0 && charge <= 100;
+    const targetValid = !health(target) && goal !== undefined && goal >= 0 && goal <= 100;
+    const color = charge >= 80 ? '#2e7d32' : charge >= 60 ? '#66bb6a' : charge >= 40 ? '#ffd54f' : charge >= 20 ? '#f0ad4e' : '#d9534f';
+    const batteryIcon = `<span class="frost-ha-card-battery${!health(charging) && charging.state === 'charging' ? ' is-charging' : ''}">${iconHtml('battery')}</span>`;
+    const content = [battery, range].map((item, index) => item ? `<button type="button" data-ha-detail="${escape(item.id)}">${index === 0 ? batteryIcon : ''}${escape(vehicleValue(item))}</button>` : `<span>${index === 0 ? batteryIcon : ''}Not exposed</span>`).join('');
+    return `<div class="frost-ha-card-range" style="--ha-charge:${valid ? charge : 0}%;--ha-charge-color:${color}"><div>${content}</div><div class="frost-ha-card-range-bar">${targetValid ? `<span class="frost-ha-card-target" style="left:${goal}%" title="Charge target ${goal}%" aria-label="Charge target ${goal}%"></span>` : '<span class="frost-ha-card-target-unavailable">Charge target unavailable</span>'}</div></div>`;
+  }
+  function renderVehicleCard(vehicle, config, revision) {
+    const reading = (slot, label, editable = false) => cardReading(vehicle, slot, label, revision, editable);
+    const command = (action, label, confirm) => cardCommand(vehicle, action, label, revision, confirm);
+    const grid = content => `<div class="frost-ha-card-commands">${content}</div>`;
+    const list = entries => `<dl class="frost-ha-readings">${entries.map(entry => reading(...entry)).join('')}</dl>`;
+    const charging = grid(command('start_charger', 'Start charging') + command('stop_charger', 'Stop charging', config.stopChargingConfirmation)
+      + command('start_timed_charger', 'Start timed charging') + command('refresh_vehicle_data', 'Refresh vehicle'))
+      + list([['battery_soc', 'State of charge'], ['charge_target', 'Charge target', true], ['range', 'Range'],
+        ['charge_state', 'Charge state'], ['charge_mode', 'Charge mode'], ['charge_mode_select', 'Charge mode selection', true],
+        ['charge_power', 'Power'], ['charge_rate', 'Charge rate'], ['charge_remaining', 'Remaining'],
+        ['charge_completion', 'Completion'], ['plug_state', 'Plug'], ['plug_lock', 'Plug lock'],
+        ['external_power', 'External power'], ['charge_led', 'LED']]);
+    const climate = grid(command('start_climate_control', 'Start climate 21°C') + command('stop_climatisation', 'Stop climate')
+      + command('start_climate_control_glass_seats', 'Climate 21°C, glass and seats') + command('start_climate_control_glass', 'Climate 21°C and glass'))
+      + list([['climate_entity', 'Climatisation'], ['climate_state', 'Climate state'], ['climate_remaining', 'Remaining'], ['climate_at_unlock', 'Climate at unlock', true],
+        ['seat_front_left', 'Front left seat', true], ['seat_front_right', 'Front right seat', true],
+        ['seat_rear_left', 'Rear left seat', true], ['seat_rear_right', 'Rear right seat', true]]);
+    const lock = cardSlot(vehicle, 'lock');
+    const lockToggle = lock ? actionButton(lock, lock.state === 'locked' ? 'unlock' : 'lock', lock.label + ': ' + vehicleValue(lock), revision,
+      Boolean(health(lock)) || !['locked', 'unlocked'].includes(lock.state)) : '<button type="button" disabled>Toggle lock</button>';
+    const locks = grid(lockToggle) + list([['opening_doors', 'Doors'], ['opening_windows', 'Windows'], ['opening_trunk', 'Trunk'],
+      ['opening_hood', 'Hood'], ['parking_lights', 'Parking lights'], ['door_front_left', 'Front left door'],
+      ['door_front_right', 'Front right door'], ['door_rear_left', 'Rear left door'], ['door_rear_right', 'Rear right door'],
+      ['window_front_left', 'Front left window'], ['window_front_right', 'Front right window'],
+      ['window_rear_left', 'Rear left window'], ['window_rear_right', 'Rear right window']]);
+    const heating = grid(command('start_window_heating', 'Start window heating') + command('stop_window_heating', 'Stop window heating')
+      + command('start_auxiliary_heating_20', 'Auxiliary heating 20 minutes') + command('start_auxiliary_heating_40', 'Auxiliary heating 40 minutes')
+      + command('stop_preheater', 'Stop preheater'))
+      + list([['window_heating', 'Window heating', true], ['preheater', 'Preheater', true]]);
+    const flash = cardSlot(vehicle, 'flash_lights');
+    const locationCapability = cardSlot(vehicle, 'location');
+    const location = (locationCapability ? vehicleMap(vehicle, { ...config, trackerId: locationCapability.id, mapZoom: 15,
+      mapHeight: 180, enablePopup: false, showHomeDistance: false, disableMapInteraction: false, profileHistory: true, mapInstance: 'page', revision }) : empty('Location not exposed.'))
+      + grid(command('refresh_vehicle_data', 'Refresh vehicle') + command('refresh_cloud_data', 'Refresh cloud')
+        + (flash ? actionButton(flash, 'press', 'Flash lights', revision, Boolean(health(flash))) : '<button type="button" disabled>Flash lights</button>'))
+      + list([['location_updated', 'Position updated']]);
+    const details = list([['mileage', 'Mileage'], ['inspection', 'Inspection time'], ['car_type', 'Car type'],
+      ['engine_type', 'Primary engine type'], ['engine_range', 'Primary engine range'], ['last_updated', 'Last update'],
+      ['liability', 'Liability insurance'], ['recall', 'Pending recall'], ['inspection_expiry', 'Inspection expiry'],
+      ['registration', 'Registration date']]);
+    const pages = { charging, climate, locks, heating, location, details };
+    const chargingNotice = cardSlot(vehicle, 'charge_state')?.state === 'charging';
+    const climateNotice = cardSlot(vehicle, 'climate_state')?.state !== 'off';
+    const lockNotice = lock?.state !== 'locked' || ['opening_doors', 'opening_windows'].some(slot => cardSlot(vehicle, slot)?.state === 'on');
+    const heatingNotice = ['window_heating', 'preheater'].some(slot => cardSlot(vehicle, slot)?.state === 'on');
+    const notices = { charging: chargingNotice, climate: climateNotice, locks: lockNotice, heating: heatingNotice };
+    const indicators = [['mileage', 'Mileage'], ['movement', 'Movement'], ['lock', 'Lock'], ['charging', 'Charging'],
+      ['charge_remaining', 'Remaining']].map(([slot, label]) => cardIndicator(vehicle, slot, label)).join('');
+    const openings = [['opening_doors', 'Doors'], ['opening_windows', 'Windows'], ['opening_trunk', 'Trunk'], ['opening_hood', 'Hood']]
+      .map(([slot, label]) => cardIndicator(vehicle, slot, label)).join('');
+    const tiles = cardPages.map(([id, label, icon]) => `<button type="button" class="frost-ha-vehicle-tile" data-ha-card-open="${id}">${iconHtml(icon)}<span><strong>${escape(label)}</strong>${notices[id] ? '<span aria-label="Attention">●</span>' : ''}</span></button>`).join('');
+    const miniMap = locationCapability ? vehicleMap(vehicle, { ...config, trackerId: locationCapability.id, mapZoom: 15,
+      mapHeight: 180, enablePopup: false, showHomeDistance: false, disableMapInteraction: false, profileHistory: true, mapInstance: 'main', revision }) : empty('Location not exposed.');
+    return `<article class="frost-ha-vehicle frost-ha-profile" data-ha-card="${escape(vehicle.id)}"><div data-ha-card-main><div class="frost-ha-card-indicators">${indicators}<details data-ha-openings="${escape(vehicle.id)}"><summary>Openings</summary><div class="frost-ha-card-indicators">${openings}</div></details></div>${cardRange(vehicle)}${cardImages(vehicle, revision)}${miniMap}<div class="frost-ha-button-grid">${tiles}</div></div>${cardPages.map(([id, label]) => `<section data-ha-card-page="${id}" hidden><nav class="frost-ha-card-nav"><button type="button" data-ha-card-close>Close</button><button type="button" data-ha-card-step="-1" aria-label="Previous">Previous</button><strong>${escape(label)}</strong><button type="button" data-ha-card-step="1" aria-label="Next">Next</button></nav>${pages[id]}</section>`).join('')}</article>`;
+  }
   function renderCar(data, value = {}) {
     const config = normalizeConfig('car', value);
     let vehicles = vehicleModels(data);
     if (config.vehicleId) vehicles = vehicles.filter(item => item.id === config.vehicleId);
     const body = vehicles.map(vehicle => {
+      if (vehicle.capabilities.some(item => item.attributes?.cardProfile === 'vehicle_card_v1')) {
+        return renderVehicleCard({ ...vehicle, capabilities: vehicleCapabilities(vehicle) }, config, data?.revision);
+      }
       const visible = vehicleCapabilities(vehicle).filter(item => config.unavailable !== 'hide' || !health(item));
       const range = config.rangeItems.length ? visible.filter(item => config.rangeItems.some(setting => setting.id === item.id))
         : visible.filter(item => ['vehicle.battery', 'vehicle.range', 'vehicle.charging', 'vehicle.charging_power', 'vehicle.charging_time', 'vehicle.plugged_in'].includes(role(item)));
@@ -684,7 +851,7 @@
     return shell('car', config, body || empty('No exposed vehicles. Existing vehicle mappings remain available in the compact Car view.'));
   }
 
-  function bind(root, { onAction, onNavigate, onError, getMapConfiguration, loadMapModule } = {}) {
+  function bind(root, { onAction, onNavigate, onError, getMapConfiguration, getVehicleHistory, loadMapModule, confirm = message => root.ownerDocument.defaultView.confirm(message) } = {}) {
     let destroyed = false;
     const inFlight = new Set();
     const maps = new Map();
@@ -701,9 +868,23 @@
       }
     }
     const paintAllScenes = () => root.querySelectorAll('[data-ha-scene-track]').forEach(paintScenes);
+    function syncCardOpenings(disclosure) {
+      if (!disclosure.matches?.('[data-ha-openings]') || !disclosure.closest?.('.frost-ha-profile')) return;
+      const row = disclosure.parentElement;
+      for (const button of row.querySelectorAll(':scope > .frost-ha-card-indicator')) button.disabled = disclosure.open;
+    }
+    const handleToggle = event => { paintAllScenes(); syncCardOpenings(event.target); };
     function paintImages(track) {
       if (!track?.clientWidth) return;
       const index = Math.round(track.scrollLeft / track.clientWidth);
+      if (track.hasAttribute?.('data-ha-fade')) {
+        [...track.querySelectorAll('[data-ha-image]')].forEach((image, position) => {
+          const content = image.firstElementChild;
+          if (!content) return;
+          content.style.transform = `translateX(${track.scrollLeft - position * track.clientWidth}px)`;
+          content.style.opacity = String(Math.max(0, 1 - Math.abs(track.scrollLeft / track.clientWidth - position)));
+        });
+      }
       for (const button of track.closest('.frost-ha-image-carousel').querySelectorAll('[data-ha-image-index]')) {
         button.setAttribute('aria-pressed', String(Number(button.dataset.haImageIndex) === index));
       }
@@ -773,13 +954,18 @@
       }
       const latitude = Number(target.dataset.latitude), longitude = Number(target.dataset.longitude);
       if (!finite(latitude) || !finite(longitude) || Math.abs(latitude) > 90 || Math.abs(longitude) > 180) throw new Error('Location unavailable.');
-      const module = await (loadMapModule ? loadMapModule() : import('./navigatorMap.js?v=13'));
+      const module = await (loadMapModule ? loadMapModule() : import('./navigatorMap.js?v=14'));
       if (destroyed || !target.isConnected || !root.contains(target)) return;
       const host = target.parentElement.querySelector('.frost-ha-map');
       if (!host) throw new Error('Map container unavailable.');
       host.replaceChildren();
       let map = null, zoomApplied = false;
       map = await module.createNavigatorMap(host, configuration, { quality: 0,
+        onSelect: () => { if (target.dataset.mapProfile === 'true' && typeof onNavigate === 'function') {
+          void Promise.resolve(onNavigate({ capabilityId: target.dataset.haMap, map: true })).catch(error => {
+            if (!destroyed && typeof onError === 'function') onError(error);
+          });
+        } },
         onView(view) {
           if (!destroyed && map && !zoomApplied && finite(view.zoom)) {
             zoomApplied = true;
@@ -789,22 +975,47 @@
       if (destroyed || !target.isConnected || !root.contains(target)) { map.destroy(); return; }
       const location = { id: target.dataset.haMap, name: target.dataset.mapLabel || 'Vehicle',
         coordinates: { latitude, longitude } };
-      maps.set(target.dataset.haMap, { map, host, target, location, mapConfiguration: configuration });
-      mapErrors.delete(target.dataset.haMap);
+      const key = mapKey(target);
+      maps.set(key, { map, host, target, location, mapConfiguration: configuration, resetZoom: () => { zoomApplied = false; } });
+      mapErrors.delete(key);
       map.update(null, [location]);
+      if (target.dataset.mapHistory === 'true') await updateHistory(maps.get(key));
       if (target.dataset.mapInteraction === 'false') map.drivingSafe(true, 0);
       target.hidden = true;
       const feedback = root.querySelector('.frost-ha-feedback');
       if (feedback) feedback.textContent = [...mapErrors.values()][0] || '';
     }
+    const mapKey = target => target.dataset.haMap + (target.dataset.mapInstance ? ':' + target.dataset.mapInstance : '');
+    async function updateHistory(entry) {
+      if (typeof getVehicleHistory !== 'function') throw new Error('Vehicle location history is unavailable.');
+      const target = entry.target;
+      const history = await getVehicleHistory(target.dataset.haMap, target.dataset.haRevision);
+      if (destroyed || maps.get(mapKey(target)) !== entry || entry.target !== target) return;
+      if (!Array.isArray(history?.samples)) throw new Error('Vehicle location history is unavailable.');
+      if (history.samples.length === 0) throw new Error('Vehicle location history is unavailable.');
+      entry.history = history.samples;
+      const zone = target.parentElement?.querySelector('[data-ha-map-zone]');
+      if (zone && typeof history.zone === 'string' && history.zone) zone.textContent = history.zone;
+      entry.map.update(null, [entry.location], { history: entry.history });
+    }
     async function loadVehicleMap(target) {
-      const key = target.dataset.haMap;
-      if (destroyed || inFlight.has(key) || maps.has(key)) return;
+      const key = mapKey(target);
+      if (destroyed || inFlight.has(key) || maps.has(key) && !mapErrors.has(key)) return;
       inFlight.add(key);
       mapAttempts.add(key);
       target.disabled = true;
-      try { await showMap(target); }
+      try {
+        const existing = maps.get(key);
+        if (existing) {
+          await updateHistory(existing);
+          mapErrors.delete(key);
+          const feedback = root.querySelector('.frost-ha-feedback');
+          if (feedback) feedback.textContent = [...mapErrors.values()][0] || '';
+        } else await showMap(target);
+      }
       catch (error) {
+        const existing = maps.get(key);
+        if (existing) { existing.history = undefined; existing.map.update(null, [existing.location]); }
         if (!destroyed) {
           mapErrors.set(key, error.message || 'Map unavailable.');
           const currentFeedback = root.querySelector('.frost-ha-feedback');
@@ -817,17 +1028,19 @@
         inFlight.delete(key);
         if (!destroyed && target.isConnected) {
           target.disabled = false;
-          target.hidden = maps.has(key);
+          target.hidden = maps.has(key) && !mapErrors.has(key);
         } else if (!destroyed) {
-          const current = [...root.querySelectorAll('[data-ha-map]')].find(item => item.dataset.haMap === key);
+          const current = [...root.querySelectorAll('[data-ha-map]')].find(item => mapKey(item) === key);
           if (current) void loadVehicleMap(current);
         }
       }
     }
     function loadMaps() {
       for (const target of root.querySelectorAll('[data-ha-map]')) {
-        if (!mapAttempts.has(target.dataset.haMap)) void loadVehicleMap(target);
-        else if (!maps.has(target.dataset.haMap) && !inFlight.has(target.dataset.haMap)) {
+        if (target.parentElement?.closest?.('[data-ha-card-page][hidden]')) continue;
+        const key = mapKey(target);
+        if (!mapAttempts.has(key)) void loadVehicleMap(target);
+        else if (!maps.has(key) && !inFlight.has(key)) {
           target.hidden = false;
           const placeholder = target.parentElement?.querySelector('.frost-ha-location-grid span:last-child');
           if (placeholder) placeholder.textContent = 'Map unavailable';
@@ -840,8 +1053,25 @@
         draggedTrack = null;
         return;
       }
-      const target = event.target?.closest?.('[data-ha-action], [data-ha-detail], [data-ha-map], [data-ha-slider-select], [data-ha-image-step], [data-ha-image-index], [data-ha-scene-step]');
+      const target = event.target?.closest?.('[data-ha-action], [data-ha-detail], [data-ha-map], [data-ha-slider-select], [data-ha-image-step], [data-ha-image-index], [data-ha-scene-step], [data-ha-card-open], [data-ha-card-close], [data-ha-card-step]');
       if (!target || !root.contains(target) || target.disabled || destroyed) return;
+      if (target.matches('[data-ha-card-open], [data-ha-card-close], [data-ha-card-step]')) {
+        if (event.type !== 'click') return;
+        const card = target.closest('[data-ha-card]');
+        const pages = [...card.querySelectorAll('[data-ha-card-page]')];
+        const current = pages.findIndex(page => !page.hidden);
+        const next = target.hasAttribute('data-ha-card-close') ? -1
+          : target.dataset.haCardOpen ? pages.findIndex(page => page.dataset.haCardPage === target.dataset.haCardOpen)
+            : (current + Number(target.dataset.haCardStep) + pages.length) % pages.length;
+        card.querySelector('[data-ha-card-main]').hidden = next !== -1;
+        pages.forEach((page, index) => { page.hidden = index !== next; });
+        if (next === -1) {
+          const track = card.querySelector('[data-ha-image-track]');
+          if (track) { track.scrollLeft = 0; paintImages(track); }
+        }
+        loadMaps();
+        return;
+      }
       if (target.hasAttribute?.('data-ha-scene-step')) {
         if (event.type !== 'click') return;
         const track = target.closest('.frost-ha-scene-carousel').querySelector('[data-ha-scene-track]');
@@ -865,7 +1095,7 @@
         }
         return;
       }
-      if (target.matches('input') ? event.type !== 'change' : event.type !== 'click') return;
+      if (target.matches('input') || target.matches('select') ? event.type !== 'change' : event.type !== 'click') return;
       if (target.dataset.haDetail) {
         try {
           if (typeof onNavigate !== 'function') throw new Error('Capability information view is unavailable.');
@@ -885,6 +1115,7 @@
         await loadVehicleMap(target);
         return;
       }
+      if (target.dataset.haConfirm && !confirm(target.dataset.haConfirm)) return;
       const parameters = {}, action = target.dataset.haAction;
       inFlight.add(key);
       target.disabled = true;
@@ -893,6 +1124,12 @@
         if (action === 'set_brightness') parameters.brightness = target.hasAttribute?.('data-ha-percent')
           ? Math.round(Number(target.value) * 255 / 100) : Number(target.value);
         if (action === 'set_color_temperature') parameters.color_temp_kelvin = Number(target.value);
+        if (action === 'set_value') {
+          if (!String(target.value).trim() || !Number.isFinite(Number(target.value))
+              || typeof target.checkValidity === 'function' && !target.checkValidity()) throw new Error('Invalid number value.');
+          parameters.value = Number(target.value);
+        }
+        if (action === 'select_option') parameters.option = target.value;
         if (action === 'set_rgb_color') {
           if (target.hasAttribute?.('data-ha-hue')) {
             const hue = Number(target.value), saturation = Number(target.dataset.haSaturation);
@@ -908,13 +1145,18 @@
         if (typeof onAction !== 'function') throw new Error('No authorized control adapter is configured.');
         const result = await onAction({ capabilityId: key, action, parameters, expectedRevision: target.dataset.haRevision });
         if (result?.success !== true) throw new Error(result?.error || 'Control adapter did not confirm acceptance.');
-        if (!destroyed && feedback) feedback.textContent = 'Control accepted. Waiting for confirmed device state.';
+        const currentFeedback = root.querySelector('.frost-ha-feedback');
+        if (!destroyed && currentFeedback) currentFeedback.textContent = 'Control accepted. Waiting for confirmed device state.';
       } catch (error) {
-        if (!destroyed && feedback) feedback.textContent = error.message || 'Control failed.';
+        const currentFeedback = root.querySelector('.frost-ha-feedback');
+        if (!destroyed && currentFeedback) currentFeedback.textContent = error.message || 'Control failed.';
         if (!destroyed && typeof onError === 'function') onError(error);
       } finally {
         inFlight.delete(key);
         if (!destroyed && target.isConnected) target.disabled = false;
+        if (!destroyed) for (const control of root.querySelectorAll('[data-ha-pending]')) {
+          if (control.dataset.haCapability === key) { control.disabled = false; control.removeAttribute('data-ha-pending'); }
+        }
       }
     }
     const imageError = event => {
@@ -929,7 +1171,7 @@
     root.addEventListener('change', handle);
     root.addEventListener('input', rangePreview);
     root.addEventListener('scroll', sceneScroll, true);
-    root.addEventListener('toggle', paintAllScenes, true);
+    root.addEventListener('toggle', handleToggle, true);
     root.addEventListener('pointerdown', scenePointerDown);
     root.addEventListener('pointermove', scenePointerMove);
     root.addEventListener('pointerup', scenePointerUp);
@@ -939,6 +1181,7 @@
     viewport?.addEventListener('resize', paintAllScenes);
     root.addEventListener('error', imageError, true);
     paintAllScenes();
+    root.querySelectorAll('[data-ha-image-track]').forEach(paintImages);
     loadMaps();
     function cleanup() {
       destroyed = true;
@@ -948,7 +1191,7 @@
       root.removeEventListener('change', handle);
       root.removeEventListener('input', rangePreview);
       root.removeEventListener('scroll', sceneScroll, true);
-      root.removeEventListener('toggle', paintAllScenes, true);
+      root.removeEventListener('toggle', handleToggle, true);
       root.removeEventListener('pointerdown', scenePointerDown);
       root.removeEventListener('pointermove', scenePointerMove);
       root.removeEventListener('pointerup', scenePointerUp);
@@ -969,6 +1212,9 @@
         [track.dataset.haImageTrack, track.querySelectorAll('[data-ha-image]')[Math.round(track.scrollLeft / track.clientWidth)]?.dataset.haImage]));
       const openings = new Map([...root.querySelectorAll('[data-ha-openings]')]
         .map(disclosure => [disclosure.dataset.haOpenings, disclosure.open]));
+      const activeCards = new Map([...root.querySelectorAll('[data-ha-card]')].map(card => [
+        card.dataset.haCard, [...card.querySelectorAll('[data-ha-card-page]')].find(page => !page.hidden)?.dataset.haCardPage || '',
+      ]));
       const disclosures = new Map([...root.querySelectorAll('[data-ha-light]')].map(light => [light.dataset.haLight, {
         open: light.open,
         sections: new Map([...light.querySelectorAll('[data-ha-disclosure]')]
@@ -976,10 +1222,24 @@
       }]));
       const staging = root.ownerDocument.createElement('div');
       staging.innerHTML = String(html);
-      const currentMapIds = new Set([...staging.querySelectorAll('[data-ha-map]')].map(target => target.dataset.haMap));
+      for (const control of staging.querySelectorAll('[data-ha-action]')) {
+        if (!control.disabled && inFlight.has(control.dataset.haCapability)) {
+          control.disabled = true;
+          control.setAttribute('data-ha-pending', '');
+        }
+      }
+      const currentMapIds = new Set([...staging.querySelectorAll('[data-ha-map]')].map(mapKey));
+      for (const card of staging.querySelectorAll('[data-ha-card]')) {
+        const selected = activeCards.get(card.dataset.haCard);
+        if (selected) {
+          card.querySelector('[data-ha-card-main]').hidden = true;
+          for (const page of card.querySelectorAll('[data-ha-card-page]')) page.hidden = page.dataset.haCardPage !== selected;
+        }
+      }
       for (const id of mapErrors.keys()) if (!currentMapIds.has(id)) { mapErrors.delete(id); mapAttempts.delete(id); }
       for (const disclosure of staging.querySelectorAll('[data-ha-openings]')) {
         if (openings.has(disclosure.dataset.haOpenings)) disclosure.open = openings.get(disclosure.dataset.haOpenings);
+        syncCardOpenings(disclosure);
       }
       for (const light of staging.querySelectorAll('[data-ha-light]')) {
         const previous = disclosures.get(light.dataset.haLight);
@@ -996,7 +1256,7 @@
         }
       }
       for (const [id, entry] of maps) {
-        const target = [...staging.querySelectorAll('[data-ha-map]')].find(item => item.dataset.haMap === id);
+        const target = [...staging.querySelectorAll('[data-ha-map]')].find(item => mapKey(item) === id);
         const placeholder = target?.parentElement?.querySelector('.frost-ha-map');
         const latitude = Number(target?.dataset.latitude), longitude = Number(target?.dataset.longitude);
         if (!target || !placeholder || !finite(latitude) || !finite(longitude)
@@ -1008,7 +1268,9 @@
         }
         placeholder.replaceWith(entry.host);
         target.hidden = true;
-        entry.location = { id, name: target.dataset.mapLabel || 'Vehicle', coordinates: { latitude, longitude } };
+        if (entry.target.dataset.haRevision !== target.dataset.haRevision || target.dataset.mapHistory !== 'true') entry.history = undefined;
+        if (entry.location.coordinates.latitude !== latitude || entry.location.coordinates.longitude !== longitude) entry.resetZoom?.();
+        entry.location = { id: target.dataset.haMap, name: target.dataset.mapLabel || 'Vehicle', coordinates: { latitude, longitude } };
         entry.target = target;
       }
       root.replaceChildren(...staging.childNodes);
@@ -1026,13 +1288,31 @@
         track.scrollLeft = Math.max(0, index) * track.clientWidth;
         paintImages(track);
       }
-      for (const entry of maps.values()) entry.map.update(null, [entry.location]);
+      for (const entry of maps.values()) {
+        entry.map.update(null, [entry.location], entry.history ? { history: entry.history } : undefined);
+        if (entry.target.dataset.mapHistory === 'true') void updateHistory(entry).then(() => {
+          if (!destroyed && entry.target.isConnected) {
+            mapErrors.delete(mapKey(entry.target));
+            entry.target.hidden = true;
+          }
+        }).catch(error => {
+          if (!destroyed && entry.target.isConnected) {
+            entry.history = undefined;
+            entry.map.update(null, [entry.location]);
+            mapErrors.set(mapKey(entry.target), error.message || 'Vehicle location history unavailable.');
+            entry.target.hidden = false;
+            const feedback = root.querySelector('.frost-ha-feedback');
+            if (feedback) feedback.textContent = error.message || 'Vehicle location history unavailable.';
+            if (typeof onError === 'function') onError(error);
+          }
+        });
+      }
       loadMaps();
     };
     return cleanup;
   }
   const api = Object.freeze({ renderLights, renderEnergy, renderCar, bind, normalizeConfig, fieldsFor, sectionsFor,
-    energyModel, energyReading, vehicleModels, vehicleCapabilities, vehicleDetailSection, locationModel, health, numeric, mushroomLightRgb, localUrl });
+    energyModel, energyReading, vehicleModels, vehicleCapabilities, vehicleDetailSection, cardMoreInfo, cardMapDetails, locationModel, health, numeric, mushroomLightRgb, localUrl });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else scope.FrostHomeAutomationWidgets = api;
 })(typeof window !== 'undefined' ? window : globalThis);
