@@ -172,7 +172,9 @@ test('Frost mutations refresh and retry an explicitly stale CSRF token once', ()
   assert.match(app, /response\.status !== 403/);
   assert.match(app, /body\.error !== 'Invalid CSRF token'/);
   assert.match(app, /token = await fetchCsrf\(\)/);
-  assert.match(app, /window\.snfxCsrfFetch\('\/api\/frost\/tasks'/);
+  assert.match(app, /forgeTask\.action === 'draft'\s*\? '\/api\/frost\/forge\/draft' : forgeTask\.action === 'confirm' \? '\/api\/frost\/forge\/confirm' : ''/);
+  assert.match(app, /window\.snfxCsrfFetch\(forgeEndpoint \|\| '\/api\/frost\/tasks'/);
+  assert.match(app, /window\.snfxCsrfFetch\('\/api\/frost\/forge\/reject'/);
   assert.match(commandCss, /\.frost-cc-task-actions button\s*\{[\s\S]*?min-height:\s*44px/);
 });
 
