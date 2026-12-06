@@ -2108,6 +2108,7 @@ snfx-online/
     apple-integration.js     Personal account consent, existing registration reuse and Apple integration boundaries
     communication-calendar.js Shared Calendar revisions, bounded discovery and verified writes
     communication-contacts.js Reviewed contact transfers and durable recovery controls
+    contacts-quality.js     Browser contact quality, duplicate grouping and Apple review controls
     communication-corpus.js Bounded synchronization, retention and historical retrieval
     communication-dashboards.js Provider-aware Calls, Messaging and shared To Do behavior
     communication-mail.js    Mail reads, attachments and one-use reviewed sending
