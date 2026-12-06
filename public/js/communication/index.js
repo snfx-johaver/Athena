@@ -7,7 +7,7 @@ const navigation = new Map();
 let generation = 0;
 const factories = {
   history: async options => (await import('./history.js?v=5')).createHistoryView(options),
-  contacts: async options => (await import('./contacts.js?v=8')).createContactsView(options),
+  contacts: async options => (await import('./contacts.js?v=9')).createContactsView(options),
   todo: async options => (await import('../frost/microsoftTodoWidget.js?v=9')).createMicrosoftTodoWidget(options),
   calls: async options => (await import('./calls.js?v=4')).createCallsView(options),
   messaging: async options => (await import('./messaging.js?v=3')).createMessagingView(options),
