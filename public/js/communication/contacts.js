@@ -1,7 +1,8 @@
-import { widgetIconButton } from '../frost/widgetIcons.js?v=6';
+import { widgetIcon, widgetIconButton } from '../frost/widgetIcons.js?v=6';
 import { enhanceFrostDialog } from '../frost/dialogWindow.js?v=3';
 import { providerIcon } from './providerIcon.js?v=1';
-import './contactsConfig.js?v=1';
+import './contactsConfig.js?v=2';
+import { recordKey, analyseContacts, contactIssues, normalisePhone, formatPhone, appleReview, microsoftDraft } from './contactsQuality.js?v=1';
 
 const CONTACT_FIELDS = {
   displayName: ['Display name', 'Contact info'], givenName: ['First name', 'Contact info'],
@@ -12,7 +13,7 @@ const CONTACT_FIELDS = {
   addresses: ['Addresses', 'Address'], birthday: ['Birthday (1604 for no year)', 'Other'], websites: ['Websites', 'Other'], notes: ['Notes', 'Notes'],
 };
 const REPEATED = ['emails', 'phones', 'addresses', 'websites'];
-const meaningful = value => Array.isArray(value) ? value.length > 0 : Boolean(value);
+const meaningful = value => Array.isArray(value) ? value.length > 0 : Boolean(typeof value === 'string' ? value.trim() : value);
 const flatten = value => typeof value === 'string' ? value : Array.isArray(value)
   ? value.map(flatten).join(' ') : value ? Object.values(value).map(flatten).join(' ') : '';
 const contactName = contact => contact.data.displayName
@@ -33,7 +34,7 @@ export function filterContacts(rows, { query = '', field = '', provider = '', ac
       return negative ? !found : found;
     }));
   const value = (row, key) => (key === 'name' ? contactName(row.contact) : key === 'account' ? row.account.label
-    : key === 'provider' ? row.account.provider : flatten(row.contact.data[key])).trim();
+    : key === 'provider' ? row.account.provider : key === 'health' ? row.health || '' : flatten(row.contact.data[key])).trim();
   const compare = (a, b, key, order) => {
     if (!key) return 0;
     const left = value(a, key), right = value(b, key);
@@ -52,10 +53,11 @@ export function createContactsView(options = {}) {
   const search = {}, state = { query: '', field: '', provider: '', accountId: '', sort: 'name', direction: 1,
     thenSort: '', thenDirection: 1 };
   const selected = new Set();
-  const rowKey = row => JSON.stringify([row.account.id, row.contact.id]);
+  const rowKey = recordKey;
   const writable = row => !row.account.capabilities.requiresStrongEtag || !row.contact.revision.startsWith('W/');
   const { columns: columnCatalog, defaultColumns, validateContactsConfig } = globalThis.CommunicationContactsConfig;
   let config = { columns: defaultColumns(), savedLayouts: [], defaultLayoutId: '' }, savingLayout = false;
+  let analysis, analysedRows, analysedPairs, complete = false, viewMode = 'all', healthFilter = '', appleCategory = 'covered';
   const controls = doc.createElement('div'), status = doc.createElement('p'), content = doc.createElement('div');
   controls.className = 'communication-contacts__toolbar';
   status.setAttribute('role', 'status'); status.setAttribute('aria-live', 'polite');
@@ -147,9 +149,142 @@ export function createContactsView(options = {}) {
       });
     }
   }
+  function quality() {
+    if (analysedRows !== rows || analysedPairs !== config.dismissedPairs) {
+      analysis = analyseContacts(rows, config.dismissedPairs);
+      analysis.apple = appleReview(rows, config.dismissedPairs);
+      analysedRows = rows; analysedPairs = config.dismissedPairs;
+    }
+    return analysis;
+  }
+  const nameIssue = issue => ['repeated-surname', 'surname-middle', 'missing-name'].includes(issue.code);
+  function segment(parent, label, active, action) {
+    const control = button(label, parent, action);
+    control.setAttribute('aria-pressed', String(active));
+    return control;
+  }
+  function healthStrip() {
+    const current = quality(), strip = node('div', undefined, content);
+    strip.className = 'communication-contacts__health';
+    const count = predicate => rows.filter(row => predicate(current.issues.get(rowKey(row)))).length;
+    for (const [key, label, value] of [['', 'Total contacts', rows.length],
+      ['duplicates', 'Duplicate groups', current.groups.length],
+      ['missing-phone', 'Missing phone', count(issues => issues.some(i => i.code === 'missing-phone'))],
+      ['phone-format', 'Non-international numbers', count(issues => issues.some(i => i.code === 'phone-format'))],
+      ['names', 'Name issues', count(issues => issues.some(nameIssue))]]) {
+      segment(strip, `${label}: ${value}`, healthFilter === key, () => { healthFilter = key; render(); });
+    }
+    const modes = node('div', undefined, content); modes.className = 'communication-contacts__segments';
+    modes.setAttribute('aria-label', 'Contact views');
+    for (const [key, label] of [['all', 'All contacts'], ['duplicates', 'Duplicates'], ['attention', 'Needs attention']]) {
+      segment(modes, label, viewMode === key, () => { viewMode = key; render(); });
+    }
+    if (!complete) {
+      const warning = node('p', 'Analysis is partial: contacts are loading or a provider/page could not be loaded. Apple review actions are disabled.', content);
+      warning.className = 'communication-contacts__warning'; warning.setAttribute('role', 'status');
+    }
+  }
+  function dismissGroup(group) {
+    const panel = modal('Not the same person'), opened = dialog;
+    node('p', 'Choose the two records that belong to different people. This only changes duplicate suggestions, not provider data.', panel);
+    const entries = group.rows.map(row => [rowKey(row), `${contactName(row.contact)} - ${row.account.label}`]);
+    const first = select('First record', entries, panel), second = select('Second record', entries, panel);
+    second.value = entries[1][0];
+    const message = node('p', '', panel);
+    const save = button('Save decision', panel, async () => {
+      if (first.value === second.value) { message.textContent = 'Choose two different records.'; return; }
+      if (savingLayout) return;
+      save.disabled = true; savingLayout = true;
+      try {
+        const pair = [first.value, second.value].sort();
+        const pairs = config.dismissedPairs || [];
+        const next = validateContactsConfig({ ...config, dismissedPairs: pairs.some(p => JSON.stringify(p) === JSON.stringify(pair)) ? pairs : [...pairs, pair] });
+        if (!options.onConfig || await options.onConfig(next) !== true) throw new Error('Decision was not saved. Resolve the layout settings notice before trying again.');
+        if (!running || dialog !== opened) return;
+        config = next; closeDialog(); render();
+      } catch (error) { if (dialog === opened) message.textContent = error.message; }
+      finally { savingLayout = false; save.disabled = false; }
+    });
+  }
+  function renderAppleReview() {
+    if (!accounts.some(account => account.provider === 'apple')) return;
+    const review = node('details', undefined, content); review.className = 'communication-contacts__apple';
+    node('summary', 'Apple review', review);
+    const warning = node('p', 'Back up first: export all contacts as vCard from iCloud.com before deleting anything.', review);
+    warning.className = 'communication-contacts__warning';
+    node('p', 'Suggestions, not proof of identity. Only a unique phone/email match is classified as covered. Weak or ambiguous matches stay Apple only. Provider-only data stays under Adds information.', review);
+    const results = quality().apple, tabs = node('div', undefined, review);
+    tabs.className = 'communication-contacts__segments';
+    for (const [key, label] of [['covered', 'Covered'], ['adds-information', 'Adds information'], ['apple-only', 'Apple only']]) {
+      segment(tabs, `${label} (${results.filter(r => r.category === key).length})`, key === appleCategory, () => {
+        appleCategory = key; render();
+        content.querySelector('.communication-contacts__apple').open = true;
+      });
+    }
+    const categoryRows = results.filter(r => r.category === appleCategory);
+    if (appleCategory !== 'adds-information') {
+      const choose = button('Select in table', review, () => {
+        if (!complete) return;
+        selected.clear();
+        categoryRows.forEach(item => selected.add(rowKey(item.row)));
+        state.query = ''; state.field = ''; state.provider = 'apple'; state.accountId = '';
+        viewMode = 'all'; healthFilter = ''; toolbar(); render();
+        status.textContent = `${categoryRows.length} Apple contacts selected. Review them, then use the existing ${appleCategory === 'covered' ? 'bulk delete' : 'bulk move and choose Microsoft'} flow. Nothing has been changed.`;
+      });
+      choose.disabled = !complete || !categoryRows.length;
+    }
+    const download = button('Download review (CSV)', review, () => {
+      const csvCell = value => {
+        const valueText = String(value || '');
+        return '"' + (/^[\s]*[=+@-]/.test(valueText) ? "'" : '') + valueText.replace(/"/g, '""') + '"';
+      };
+      const csv = [['Name', 'Category', 'Matched Microsoft record', 'Fields to copy'],
+        ...results.map(item => [contactName(item.row.contact), item.category,
+          item.matched ? `${contactName(item.matched.contact)} - ${item.matched.account.label} - ${item.matched.contact.id}` : '',
+          [...Object.keys(item.missing), ...item.providerOnly.map(key => 'Provider-only: ' + key)].join('; ')])]
+        .map(line => line.map(csvCell).join(',')).join('\r\n');
+      const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+      const link = node('a'); link.href = url; link.download = 'apple-contacts-review.csv'; doc.body.append(link);
+      link.click(); link.remove(); URL.revokeObjectURL(url);
+    });
+    download.disabled = !complete;
+    for (const item of categoryRows) {
+      const card = node('div', undefined, review); card.className = 'communication-contacts__review-row';
+      button(`${contactName(item.row.contact)} - ${item.row.account.label}`, card, () => openContact(item.row, true));
+      if (item.matched) {
+        button('Microsoft: ' + contactName(item.matched.contact) + ' - ' + item.matched.account.label, card, () => openContact(item.matched, true));
+      }
+      if (item.category === 'adds-information') {
+        node('p', [...Object.keys(item.missing), ...item.providerOnly.map(key => 'Provider-only: ' + providerDetailName(key))].join(', '), card);
+        const copy = button('Copy to Microsoft', card, () => {
+          if (!complete) return;
+          openContact(item.matched, false, fresh => microsoftDraft(item.row.contact.data, fresh.data, item.matched.account.capabilities));
+        });
+        copy.disabled = !complete || !item.matched.account.capabilities.update || !Object.keys(item.missing).length;
+      } else if (!item.matched && item.candidates.length) node('p', 'Possible or ambiguous matches: review manually before moving or deleting.', card);
+    }
+    if (!categoryRows.length) node('p', 'No contacts in this category.', review);
+  }
   function render() {
     content.replaceChildren();
-    const filtered = filterContacts(rows, state);
+    const current = quality();
+    healthStrip();
+    const candidates = rows.filter(row => {
+      const issues = current.issues.get(rowKey(row)), duplicate = current.byKey.has(rowKey(row));
+      return (viewMode !== 'duplicates' || duplicate) && (viewMode !== 'attention' || issues.length)
+        && (!healthFilter || (healthFilter === 'duplicates' ? duplicate : healthFilter === 'names'
+          ? issues.some(nameIssue) : issues.some(i => i.code === healthFilter)));
+    }).map(row => ({ ...row, health: current.issues.get(rowKey(row)).map(i => i.message).join(' ') || 'No issues detected' }));
+    let filtered = filterContacts(candidates, state);
+    if (viewMode === 'duplicates') {
+      const orderedGroups = new Map();
+      for (const row of filtered) {
+        const group = current.byKey.get(rowKey(row));
+        if (!orderedGroups.has(group.id)) orderedGroups.set(group.id, []);
+        orderedGroups.get(group.id).push(row);
+      }
+      filtered = [...orderedGroups.values()].flat();
+    }
     node('p', `${filtered.length} matching contacts (${rows.length} loaded)`, content);
     for (const key of ['sort', 'direction', 'thenSort', 'thenDirection']) {
       if (search[key]) search[key].value = String(state[key]);
@@ -209,9 +344,20 @@ export function createContactsView(options = {}) {
     node('col', undefined, colgroup).style.width = '112px';
     node('th', 'Actions', head).scope = 'col';
     const tbody = node('tbody', undefined, table);
-    let rendered = 0;
+    let rendered = 0, lastGroup;
     function appendBatch() {
     for (const row of filtered.slice(rendered, rendered + 50)) {
+      if (viewMode === 'duplicates') {
+        const duplicate = current.byKey.get(rowKey(row));
+        if (duplicate.id !== lastGroup) {
+          lastGroup = duplicate.id;
+          const groupRow = node('tr', undefined, tbody), cell = node('td', undefined, groupRow);
+          groupRow.className = 'communication-contacts__group';
+          cell.colSpan = config.columns.length + 2;
+          node('span', `${duplicate.score} match - ${duplicate.reason} (${duplicate.rows.length} records) `, cell);
+          button('Not the same person', cell, () => dismissGroup(duplicate));
+        }
+      }
       const tr = node('tr', undefined, tbody), data = row.contact.data;
       const currentWritable = writable(row);
       tr.dataset.letter = (contactName(row.contact).trim().charAt(0).toLocaleUpperCase() || '#');
@@ -225,7 +371,7 @@ export function createContactsView(options = {}) {
       });
       for (const { key } of config.columns) {
         const text = key === 'name' ? contactName(row.contact) : key === 'account' ? row.account.label
-          : key === 'provider' ? row.account.provider : ['emails', 'phones', 'websites'].includes(key)
+          : key === 'provider' ? row.account.provider : key === 'health' ? row.health : ['emails', 'phones', 'websites'].includes(key)
             ? (data[key] || []).map(item => item.value).join(', ') : flatten(data[key]);
         const cell = node('td', undefined, tr); cell.title = text;
         const open = button('', cell, () => openContact(row, true));
@@ -255,6 +401,7 @@ export function createContactsView(options = {}) {
     });
     updateSelection();
     if (!filtered.length) node('p', 'No contacts match the current filters.', content);
+    renderAppleReview();
   }
   function toolbar() {
     controls.replaceChildren();
@@ -375,6 +522,8 @@ export function createContactsView(options = {}) {
   }
   async function load() {
     const current = ++generation;
+    complete = false;
+    render();
     status.textContent = 'Loading contacts…';
     try {
       const result = await request({ operation: 'accounts' });
@@ -397,12 +546,12 @@ export function createContactsView(options = {}) {
           failures.push(`${account.label}: ${error.message}`);
         }
       }
-      accounts = nextAccounts; rows = nextRows;
+      accounts = nextAccounts; rows = nextRows; complete = !failures.length;
       toolbar(); render();
       status.textContent = failures.length ? `Incomplete results. ${failures.join(' ')}` : `${rows.length} contacts loaded from ${accounts.length} connected accounts.`;
       return !failures.length;
     } catch (error) {
-      if (running && current === generation) status.textContent = error.message;
+      if (running && current === generation) { complete = false; render(); status.textContent = error.message; }
       return false;
     }
   }
@@ -412,47 +561,133 @@ export function createContactsView(options = {}) {
     const account = select('Destination account', available.map(item => [item.id, item.label]), panel);
     button('Continue', panel, () => editor(accounts.find(item => item.id === account.value), null));
   }
-  async function openContact(row, viewOnly = false) {
+  async function openContact(row, viewOnly = false, prefill) {
     const panel = modal('Loading contact'), message = node('p', 'Reading current revision…', panel), opened = dialog;
     try {
       const result = await request({ operation: 'get', accountId: row.account.id, contactId: row.contact.id });
       if (!running || dialog !== opened) return;
       if (viewOnly) contactViewer(row.account, result.contact);
-      else editor(row.account, result.contact);
+      else editor(row.account, result.contact, prefill?.(result.contact));
     } catch (error) { if (dialog === opened) message.textContent = error.message; }
+  }
+  function providerDetailName(key) {
+    const names = { fileAs: 'Outlook sort name', primaryEmailAddress: 'Primary email',
+      'photo-and-nonportable-provider-metadata': 'Photo and provider-only data',
+      PHOTO: 'Contact photo', photos: 'Contact photos', categories: 'Outlook categories' };
+    return names[key] || key.replace(/:additional/g, ': additional entries').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]/g, ' ');
+  }
+  function webUrl(value) {
+    try {
+      const url = new URL(/^[a-z][a-z0-9+.-]*:/i.test(value) ? value : 'https://' + value);
+      return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url : null;
+    } catch { return null; }
+  }
+  function link(label, href, parent, external = false) {
+    const control = node('a', label, parent); control.href = href;
+    if (external) { control.target = '_blank'; control.rel = 'noopener noreferrer'; }
+    return control;
   }
   function contactViewer(account, contact) {
     const panel = modal('Contact — ' + contactName(contact));
-    node('p', `${account.label} · ${account.provider}`, panel);
-    const fields = node('dl', undefined, panel); fields.className = 'communication-contacts__viewer';
-    for (const [key, value] of Object.entries(contact.data)) {
-      if (!meaningful(value)) continue;
-      node('dt', CONTACT_FIELDS[key]?.[0] || key, fields);
-      const description = node('dd', undefined, fields);
-      if (Array.isArray(value)) {
-        for (const item of value) node('div', typeof item === 'object'
-          ? Object.entries(item).filter(([, part]) => part).map(([name, part]) => `${name}: ${part}`).join(' · ')
-          : String(item), description);
-      } else description.textContent = typeof value === 'object' ? flatten(value) : String(value);
+    panel.classList.add('communication-contacts__card');
+    const row = { account, contact }, d = contact.data, group = quality().byKey.get(rowKey(row));
+    const canEdit = account.capabilities.update && writable(row);
+    const header = node('header', undefined, panel); header.className = 'communication-contacts__card-header';
+    const initials = contactName(contact).split(/\s+/).filter(Boolean).slice(0, 2).map(word => word[0]).join('').toUpperCase();
+    const avatar = node('span', initials, header); avatar.className = 'communication-contacts__avatar'; avatar.setAttribute('aria-hidden', 'true');
+    const heading = node('div', undefined, header);
+    node('h2', contactName(contact), heading);
+    if (d.jobTitle || d.company) node('p', [d.jobTitle, d.company].filter(Boolean).join(' · '), heading);
+    const badges = node('div', undefined, heading); badges.className = 'communication-contacts__badges';
+    const otherRows = (group?.rows || []).filter(other => rowKey(other) !== rowKey(row));
+    const badgeAccounts = new Map([account, ...otherRows.map(other => other.account)].map(a => [a.id, a]));
+    for (const a of badgeAccounts.values()) {
+      const badge = node('span', undefined, badges); badge.className = 'communication-contacts__chip';
+      badge.append(providerIcon(a.provider, doc)); node('span', `${a.label} (${a.provider})`, badge);
     }
-    if (contact.extra?.length) node('p', 'Additional provider data (preserved but not exposed): ' + contact.extra.join(', '), panel);
-    if (account.capabilities.update && (!account.capabilities.requiresStrongEtag || !contact.revision.startsWith('W/'))) {
-      button('Edit contact', panel, () => editor(account, contact));
+    const actions = node('div', undefined, panel); actions.className = 'communication-contacts__quick-actions';
+    if (d.emails?.[0]?.value && !/[\r\n]/.test(d.emails[0].value)) link('Email', 'mailto:' + encodeURIComponent(d.emails[0].value), actions);
+    const phone = (d.phones || []).map(p => normalisePhone(p.value)).find(Boolean);
+    if (phone) link('Phone', 'tel:' + phone, actions);
+    if (canEdit) {
+      button('Edit contact', actions, () => editor(account, contact));
+    }
+    const copyStatus = node('p', '', panel); copyStatus.setAttribute('role', 'status');
+    function valueRow(field, item, parent) {
+      const line = node('div', undefined, parent); line.className = 'communication-contacts__value-row';
+      line.append(widgetIcon({ emails: 'mail', phones: 'phone', websites: 'connect', addresses: 'map' }[field], doc));
+      const raw = field === 'addresses' ? [item.street, item.city, item.region, item.postalCode, item.country].filter(Boolean).join(', ') : item.value || '';
+      const value = field === 'phones' ? formatPhone(raw) : raw;
+      const url = field === 'websites' ? webUrl(raw) : null;
+      if (url) {
+        const linkedin = url.hostname === 'linkedin.com' || url.hostname.endsWith('.linkedin.com');
+        link(linkedin ? 'Open LinkedIn' : value, url.href, line, true);
+      } else node('span', value, line);
+      if (item.label) { const chip = node('span', item.label, line); chip.className = 'communication-contacts__chip'; }
+      if (field === 'addresses' && raw) link('Open in maps', 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(raw), line, true);
+      button('Copy', line, async () => {
+        try {
+          if (!globalThis.navigator?.clipboard?.writeText) throw new Error('Clipboard is unavailable. Select and copy the displayed text.');
+          await globalThis.navigator.clipboard.writeText(raw); copyStatus.textContent = 'Copied.';
+        } catch (error) { copyStatus.textContent = 'Copy failed: ' + error.message; }
+      });
+    }
+    for (const [title, fields] of [['Contact', ['givenName', 'middleName', 'familyName', 'prefix', 'suffix', 'nickname', 'emails', 'phones']],
+      ['Work', ['company', 'department', 'jobTitle', 'office']], ['Address', ['addresses']],
+      ['Other', ['birthday', 'websites']], ['Notes', ['notes']]]) {
+      const section = node('section', undefined, panel); section.className = 'communication-contacts__card-section';
+      node('h3', title, section);
+      const set = fields.filter(key => meaningful(d[key]));
+      if (!set.length) { const empty = node('p', 'Not set', section); empty.className = 'communication-contacts__muted'; }
+      for (const field of set) {
+        if (REPEATED.includes(field)) {
+          for (const item of d[field]) valueRow(field, item, section);
+        } else {
+          const line = node('p', undefined, section);
+          if (field !== 'notes') node('strong', CONTACT_FIELDS[field][0] + ': ', line);
+          node('span', d[field], line);
+        }
+      }
+    }
+    const health = node('section', undefined, panel); health.className = 'communication-contacts__card-section';
+    node('h3', 'Data quality', health);
+    const issues = contactIssues(d);
+    if (!issues.length) node('p', 'No issues detected. This is not a provider completeness check.', health);
+    for (const issue of issues) {
+      const line = node('div', undefined, health); line.className = 'communication-contacts__value-row';
+      node('span', issue.message, line);
+      if (canEdit) button('Fix', line, () => editor(account, contact, { patch: issue.suggested || {},
+        section: issue.code.startsWith('caps-') ? 'Work' : 'Contact info' }));
+    }
+    if (otherRows.length) {
+      const others = node('section', undefined, panel); others.className = 'communication-contacts__card-section';
+      node('h3', 'Also stored in', others);
+      node('p', 'Possible duplicates, not merged records.', others);
+      for (const other of otherRows) button(`${contactName(other.contact)} - ${other.account.label} (${other.account.provider})`, others, () => openContact(other, true));
+    }
+    const provider = node('details', undefined, panel); node('summary', 'Provider details', provider);
+    const details = node('ul', undefined, provider);
+    for (const key of contact.extra || []) node('li', providerDetailName(key), details);
+    if (!contact.extra?.length) node('p', 'No additional provider-only fields reported.', provider);
+    if (canEdit) {
+      node('p', 'Suggestions never save automatically. Review changes in the existing editor.', panel);
     }
   }
-  function editor(account, contact) {
+  function editor(account, contact, prefill = {}) {
     const panel = modal((contact ? 'Contact — ' : 'New contact — ') + account.label), opened = dialog;
     const caps = { ...account.capabilities };
     if (contact && caps.requiresStrongEtag && contact.revision.startsWith('W/')) caps.update = false;
     const draft = JSON.parse(JSON.stringify(contact?.data || {})), original = JSON.parse(JSON.stringify(draft));
+    Object.assign(draft, structuredClone(prefill.patch || {}));
     node('p', `Provider: ${account.provider}. Only supported writable fields are shown.`, panel);
     if (contact?.extra?.length) node('p', `Additional provider data is preserved when untouched: ${contact.extra.join(', ')}`, panel);
     const nav = node('nav', undefined, panel), body = node('div', undefined, panel), footer = node('div', undefined, panel);
     nav.setAttribute('aria-label', 'Contact sections'); nav.className = 'communication-contacts__tabs';
     body.className = 'communication-contacts__fields'; footer.className = 'communication-contacts__footer';
     const message = node('p', '', footer); message.setAttribute('role', 'status');
+    if (prefill.blocked?.length) message.textContent = 'Not copied (field limit or existing value): ' + prefill.blocked.join(', ') + '. Review these manually; no values were overwritten.';
     const sections = [...new Set(caps.fields.map(key => CONTACT_FIELDS[key]?.[1]).filter(Boolean))];
-    let active = sections[0];
+    let active = sections.includes(prefill.section) ? prefill.section : sections[0];
     function renderSection() {
       body.replaceChildren();
       for (const tab of nav.querySelectorAll('button')) tab.setAttribute('aria-pressed', String(tab.textContent === active));
@@ -684,7 +919,7 @@ export function createContactsView(options = {}) {
     async start() { if (running) return; running = true; controller = new AbortController(); await load(); },
     stop() { running = false; generation++; controller?.abort(); closeDialog(); },
     clear() {
-      running = false; generation++; controller?.abort(); rows = []; accounts = []; selected.clear();
+      running = false; complete = false; generation++; controller?.abort(); rows = []; accounts = []; selected.clear();
       closeDialog(); controls.replaceChildren(); content.replaceChildren(); status.textContent = '';
     },
   };

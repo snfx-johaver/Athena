@@ -7,6 +7,7 @@
     prefix: ['Title', 80], suffix: ['Suffix', 80], nickname: ['Nickname', 130],
     department: ['Department', 130], office: ['Office', 130], addresses: ['Addresses', 240],
     birthday: ['Birthday', 120], websites: ['Websites', 180], notes: ['Notes', 240],
+    health: ['Health', 180],
   };
   const defaultColumns = () => Object.entries(columns).slice(0, 7).map(([key, [, width]]) => ({ key, width }));
   const record = value => value && typeof value === 'object' && !Array.isArray(value);
@@ -21,7 +22,7 @@
     return value.map(item => ({ key: item.key, width: item.width }));
   }
   function validateContactsConfig(value) {
-    if (!record(value) || Object.keys(value).some(key => !['columns', 'savedLayouts', 'defaultLayoutId'].includes(key))
+    if (!record(value) || Object.keys(value).some(key => !['columns', 'savedLayouts', 'defaultLayoutId', 'dismissedPairs'].includes(key))
         || !Array.isArray(value.savedLayouts) || value.savedLayouts.length > 20
         || typeof value.defaultLayoutId !== 'string') throw new Error('Invalid Contacts layout preferences.');
     const ids = new Set();
@@ -34,7 +35,21 @@
       return { id: saved.id, name: saved.name.trim(), columns: validateColumns(saved.columns) };
     });
     if (value.defaultLayoutId && !ids.has(value.defaultLayoutId)) throw new Error('Contacts default layout was not found.');
-    return { columns: validateColumns(value.columns), savedLayouts, defaultLayoutId: value.defaultLayoutId };
+    const dismissedPairs = value.dismissedPairs === undefined ? [] : value.dismissedPairs;
+    const validKey = key => {
+      if (typeof key !== 'string' || key.length > 2400) return false;
+      try {
+        const parts = JSON.parse(key);
+        return Array.isArray(parts) && parts.length === 2 && parts.every(part =>
+          typeof part === 'string' && part && !/[\u0000-\u001f\u007f]/.test(part));
+      } catch { return false; }
+    };
+    if (!Array.isArray(dismissedPairs) || dismissedPairs.length > 500 || dismissedPairs.some(pair =>
+      !Array.isArray(pair) || pair.length !== 2 || pair[0] === pair[1] || !pair.every(validKey))) {
+      throw new Error('Invalid dismissed Contacts pairs (maximum 500).');
+    }
+    return { columns: validateColumns(value.columns), savedLayouts, defaultLayoutId: value.defaultLayoutId,
+      ...(dismissedPairs.length ? { dismissedPairs: dismissedPairs.map(pair => [...pair].sort()) } : {}) };
   }
   const api = Object.freeze({ columns, defaultColumns, validateContactsConfig });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

@@ -2,7 +2,7 @@ import { validFloatingWidget } from './floatingWidgets.js?v=8';
 import './calendarConfig.js?v=5';
 import './todoConfig.js?v=1';
 import './homeAutomationConfig.js?v=2';
-import '../communication/contactsConfig.js?v=1';
+import '../communication/contactsConfig.js?v=2';
 const endpoint = '/api/frost/widgets/layout';
 const cachePrefix = 'frost-widget-account-v1:';
 const clone = value => JSON.parse(JSON.stringify(value));
