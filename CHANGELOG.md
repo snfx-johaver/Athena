@@ -3,6 +3,30 @@
 All notable changes to SNFX Online are documented here.
 This project follows [Semantic Versioning](https://semver.org/) and [Conventional Commits](https://www.conventionalcommits.org/).
 
+## [5.100.0](https://github.com/snfx-johaver/Athena/compare/v5.99.11...v5.100.0) (2026-12-06)
+
+
+### Added
+
+* **contacts:** add detail card, quality layer and Apple review ([4771c5b](https://github.com/snfx-johaver/Athena/commit/4771c5b36c69e90b7ac6c4393d9c797bf9c6c01e))
+* **contacts:** add detail card, quality layer and Apple review ([#559](https://github.com/snfx-johaver/Athena/issues/559)) ([703b0ae](https://github.com/snfx-johaver/Athena/commit/703b0ae17e9a7792993397dde188ebef77c8f6b0))
+
+
+### Fixed
+
+* **contacts:** identify maps link as navigation ([183e484](https://github.com/snfx-johaver/Athena/commit/183e484402087e88697f5bbc29216f023f1bfce9))
+* **contacts:** preserve minimum readable chip text ([9075df4](https://github.com/snfx-johaver/Athena/commit/9075df4b02638fa76ae50c73e377893a10f5588f))
+
+
+### Documentation
+
+* **contacts:** list quality regression suite in structure tree ([81ab48e](https://github.com/snfx-johaver/Athena/commit/81ab48e7b74d42b669c7f5afa81a49059ddad1ff))
+
+
+### Maintenance
+
+* **contacts:** resolve main conflicts and preserve asset versions ([7a7c0e2](https://github.com/snfx-johaver/Athena/commit/7a7c0e20edd750e32af81595e9fc04be2ff08304))
+
 ## [5.99.11](https://github.com/snfx-johaver/Athena/compare/v5.99.10...v5.99.11) (2026-12-06)
 
 
